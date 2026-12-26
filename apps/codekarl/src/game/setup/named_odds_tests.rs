@@ -188,7 +188,10 @@ fn ck636_odds_match_serial_and_rebuild_for_changed_snapshot() {
                     place(&rules, "alpha", &[10]),
                     place(&rules, "zeta", &[]), // duplicate must never win
                 ];
-                let cause = set_population_rate(&rules, &mut places[0], 1, 1_000);
+                // Use population rates above the fast-path eligibility limit (1/1000 per person)
+                // so character 7 evaluates exact odds in both snapshots while character 42 in
+                // alpha (zero disease) continues to exercise the conservative fast-path miss.
+                let cause = set_population_rate(&rules, &mut places[0], 1, 10_000);
                 let census = BTreeMap::from([
                     ("zeta".into(), vec![adults(2), adults(1)]),
                     ("alpha".into(), vec![adults(2)]),
@@ -248,7 +251,7 @@ fn ck636_odds_match_serial_and_rebuild_for_changed_snapshot() {
                     fallback > &ExactRatio::ZERO,
                     "the named-only cell uses the whole-place rate"
                 );
-                set_population_rate(&rules, &mut places[0], 1, 2_000);
+                set_population_rate(&rules, &mut places[0], 1, 20_000);
                 temperatures.insert("zeta".into(), 120);
                 let after = compare_ok(
                     &rules,
@@ -259,6 +262,8 @@ fn ck636_odds_match_serial_and_rebuild_for_changed_snapshot() {
                     day(13),
                     seed,
                 );
+                let fallback_after = &after[&7].iter().find(|(key, _)| *key == cause).unwrap().1;
+                assert_ne!(fallback_after, fallback);
                 assert_ne!(before[&7], after[&7]);
             });
     }

@@ -119,6 +119,78 @@ pub(crate) fn eligible_counts_for_home(
         .collect()
 }
 
+/// Validates the same disease and condition pool invariants as [`eligible_counts_for_home`]
+/// without allocating a per-cause count vector.
+pub(crate) fn validate_eligible_home(
+    rules: &Rules,
+    pop: &crate::PopState,
+    home: &Population,
+    sex: Sex,
+    stage: Stage,
+) -> Result<(), DataError> {
+    let people = home.cell_count(sex, stage);
+    let cell = DeathPlans::index(sex, stage);
+    for cause in &rules.causes.cause {
+        match cause.category.as_str() {
+            "infectious" => {
+                if cause.id == "plague_bubonic" || cause.id == "plague_pneumonic" {
+                    let p = &pop.disease_state.plague[cell];
+                    if [p.susceptible, p.bubonic, p.pneumonic, p.immune]
+                        .into_iter()
+                        .try_fold(0_u64, u64::checked_add)
+                        != Some(people)
+                    {
+                        return Err(fail());
+                    }
+                } else if let Some(track) = pop.disease_state.diseases.get(&cause.id) {
+                    let d = &track.cells[cell];
+                    if [d.susceptible, d.infected, d.immune]
+                        .into_iter()
+                        .try_fold(0_u64, u64::checked_add)
+                        != Some(people)
+                    {
+                        return Err(fail());
+                    }
+                }
+            }
+            "genetic" | "environmental" => {
+                let id = match cause.id.as_str() {
+                    "haemophilia" => "bleeder",
+                    "phenylketonuria" => "pku_mark",
+                    id => id,
+                };
+                let Some(conditions) = &pop.condition_states else {
+                    continue;
+                };
+                let Ok(pos) = conditions.ids().binary_search_by(|s| s.as_str().cmp(id)) else {
+                    continue;
+                };
+                let states = conditions
+                    .cell(cell)
+                    .ok_or_else(fail)?
+                    .states()
+                    .nth(pos)
+                    .ok_or_else(fail)?;
+                if states.iter().try_fold(0_u64, |sum, &n| sum.checked_add(n)) != Some(people) {
+                    return Err(fail());
+                }
+                if id == "pku_mark" {
+                    states
+                        .get(2)
+                        .and_then(|a| states.get(3).and_then(|b| a.checked_add(*b)))
+                        .ok_or_else(fail)?;
+                } else {
+                    states
+                        .get(if id == "haemochromatosis" { 2 } else { 1 })
+                        .ok_or_else(fail)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Replace all noon plans atomically, retaining and capping signed prior credits.
 /// Disease deaths are exact people from the pre-transition snapshot.
 ///

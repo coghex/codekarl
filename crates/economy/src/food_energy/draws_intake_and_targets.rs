@@ -562,11 +562,15 @@ impl PlaceFoodContext {
     /// Precomputes building owner shares and protected supplies once for `place`.
     #[must_use]
     pub fn new(rules: &crate::Rules, place: &crate::PlaceState) -> Option<Self> {
-        let mut buildings = place.buildings.clone();
-        let mut owners = Vec::with_capacity(buildings.len());
-        for index in 0..buildings.len() {
-            owners.push(crate::resolve_owner_shares_for(&place.pops, &mut buildings, index).ok()?);
-        }
+        let mut memo =
+            crate::ownership_shares::ReadonlyMemo::new(place.buildings.len(), place.pops.len());
+        crate::ownership_shares::owner_shares_readonly_all_into(
+            place,
+            crate::ownership_shares::OwnershipRead::Contract,
+            &mut memo,
+        )
+        .ok()?;
+        let owners = memo.into_shares();
         let (_, protected) =
             crate::building_supply_protection(rules, place, &place.prices_milli).ok()?;
         Some(Self { owners, protected })

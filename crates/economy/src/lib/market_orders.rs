@@ -3,8 +3,8 @@
 use super::{
     BTreeMap, BuildingState, Canonical, CanonicalError, DataError, PlaceState, PopState, Reader,
     Rules, budget, clothing, comfort_groups, contracts, culture_goods, fuel,
-    live_comfort_targets_cultured, live_food_targets, live_food_targets_cultured, live_species,
-    market, missing_data, status, storehouse_physical_stock_checked, swap, tier_target_units,
+    live_comfort_targets_cultured, live_food_targets, live_species, market, missing_data, status,
+    storehouse_physical_stock_checked, swap, tier_target_units,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -244,6 +244,7 @@ pub(super) fn daily_market_orders_with_pop_orders(
             sell_orders: vec![0; goods],
         })
         .collect();
+    let mut food_shares = None;
     for (pop_index, pop) in place.pops.iter().enumerate() {
         let supply_pop = supply
             .pops
@@ -256,7 +257,14 @@ pub(super) fn daily_market_orders_with_pop_orders(
                 .get(&pop.culture)
                 .ok_or_else(|| missing_data("market.culture".into(), "culture is missing"))?;
             (
-                live_food_targets_cultured(rules, supply, pop_index, culture, snapshot.present)?,
+                super::food_targets::live_food_targets_cultured_with_shares(
+                    rules,
+                    supply,
+                    pop_index,
+                    culture,
+                    snapshot.present,
+                    &mut food_shares,
+                )?,
                 Some(live_comfort_targets_cultured(
                     rules,
                     pop,
@@ -266,7 +274,15 @@ pub(super) fn daily_market_orders_with_pop_orders(
                 )?),
             )
         } else {
-            (live_food_targets(rules, supply, pop_index)?, None)
+            (
+                super::food_targets::live_food_targets_with_shares(
+                    rules,
+                    supply,
+                    pop_index,
+                    &mut food_shares,
+                )?,
+                None,
+            )
         };
         let target = fuel::fuel_year_target(rules, place, pop)?;
         let mut spare = fuel::fuel_spare(

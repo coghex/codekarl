@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::daily_sequence::with_consumption_retry;
+use crate::run_supper_staged;
 use ck_sim::Canonical;
 
 fn stages(
@@ -287,4 +288,83 @@ fn ck630_late_failure_does_not_replay_successful_noon() {
     assert_eq!(result.unwrap_err(), late);
     assert_eq!(calls, [true]);
     assert_eq!(source, before);
+}
+
+#[test]
+fn run_supper_staged_matches_run_supper_and_validates_original_places() {
+    let rules = fixtures::shipped();
+    let date = Date {
+        month: 11,
+        day: 1,
+        ..DATE
+    };
+    let evening = Date { hour: 18, ..date };
+    for threads in [1, 8] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        pool.install(|| {
+            for use_stage in [false, true] {
+                let mut base = if use_stage {
+                    staged_world(&rules)
+                } else {
+                    world(&rules)
+                };
+                let rows = prices(&base);
+                let stage_arg = stages(&rules, &base, use_stage);
+                let mut segs = prefix(&rules);
+                run_noon_consumption(
+                    &rules,
+                    &mut base,
+                    date,
+                    &rows,
+                    &BTreeMap::new(),
+                    &BTreeMap::new(),
+                    &BTreeMap::new(),
+                    Some(&mut segs),
+                    stage_arg,
+                )
+                .unwrap();
+                base.supper.finish_noon(&rules, &base.places).unwrap();
+
+                let mut control = base.clone();
+                let mut staged = base.clone();
+                let expected = run_supper(&rules, &mut control, evening, &BTreeMap::new()).unwrap();
+                let actual =
+                    run_supper_staged(&rules, &mut staged, &base.places, evening, &BTreeMap::new())
+                        .unwrap();
+                assert_eq!(actual, expected);
+                assert_eq!(staged.to_bytes().unwrap(), control.to_bytes().unwrap());
+
+                // Mismatched original_places length is rejected cleanly.
+                let mut bad_len = base.clone();
+                let err = run_supper_staged(
+                    &rules,
+                    &mut bad_len,
+                    &base.places[..base.places.len() - 1],
+                    evening,
+                    &BTreeMap::new(),
+                )
+                .unwrap_err();
+                assert_eq!(err.entry, "supper.boundary");
+
+                // Wrong hour returns the same error as run_supper.
+                let wrong_hour = Date { hour: 17, ..date };
+                let mut ctrl_err = base.clone();
+                let mut staged_err = base.clone();
+                let expected_err =
+                    run_supper(&rules, &mut ctrl_err, wrong_hour, &BTreeMap::new()).unwrap_err();
+                let actual_err = run_supper_staged(
+                    &rules,
+                    &mut staged_err,
+                    &base.places,
+                    wrong_hour,
+                    &BTreeMap::new(),
+                )
+                .unwrap_err();
+                assert_eq!(actual_err, expected_err);
+            }
+        });
+    }
 }

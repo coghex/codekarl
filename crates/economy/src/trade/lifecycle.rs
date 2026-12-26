@@ -598,35 +598,69 @@ fn run_hour(
     let now = GameTime::from_date(date)
         .map_err(|_| missing_data("trade.hour".to_owned(), "the date is outside the calendar"))?
         .hours();
-    // Stage only active places. Workers clone independent borrowed values;
-    // the ordered hour still owns all counters, estate locks and supper updates.
+    // Stage only places whose hour can touch pops, buildings, counters or supper.
+    // Places whose only activity is waiting jobs or mid-leg expeditions never clone `PlaceState`.
+    // Expedition stepping is deferred until the ordered place-index loop so earlier full-path
+    // errors always take precedence before any later expedition is stepped.
     let mut counters = state.trade.clone();
     let mut interval = state.supper.clone();
-    let active: Vec<_> = state
-        .places
-        .iter()
-        .enumerate()
-        .filter_map(|(index, place)| {
-            (!place.trade.jobs.is_empty() || !place.trade.expeditions.is_empty()).then_some(index)
-        })
-        .collect();
+    let mut active: Vec<(usize, PlacePlan)> = Vec::new();
+    let mut full_indices: Vec<usize> = Vec::new();
+    for (index, place) in state.places.iter().enumerate() {
+        if place.trade.jobs.is_empty() && place.trade.expeditions.is_empty() {
+            continue;
+        }
+        match classify_quiet_place(rules, place, &state.contracts, &counters, date, now) {
+            PlacePlan::Skip => {}
+            PlacePlan::MaybeQuietExpeditions => {
+                active.push((index, PlacePlan::MaybeQuietExpeditions));
+            }
+            PlacePlan::Full => {
+                active.push((index, PlacePlan::Full));
+                full_indices.push(index);
+            }
+        }
+    }
     let places = &state.places;
     let clone_place = |index: usize| (index, places[index].clone());
-    let mut worked: Vec<_> = if active.len() <= 1 {
-        active.into_iter().map(clone_place).collect()
+    let mut pre_cloned: std::collections::VecDeque<_> = if full_indices.len() <= 1 {
+        full_indices.into_iter().map(clone_place).collect()
     } else {
-        active.into_par_iter().map(clone_place).collect()
+        full_indices
+            .into_par_iter()
+            .map(clone_place)
+            .collect::<Vec<_>>()
+            .into()
     };
 
     let unscaled = crate::FarmlandQuality::uniform(1000);
+    let mut fast_expeditions: Vec<(usize, Vec<crate::expedition::Expedition>)> = Vec::new();
+    let mut worked: Vec<(usize, PlaceState)> = Vec::with_capacity(pre_cloned.len());
     let mut built = Vec::new();
-    for (index, place) in &mut worked {
-        let original = &state.places[*index];
+    for (index, plan) in active {
+        let original = &state.places[index];
+        let mut place = match plan {
+            PlacePlan::Skip => continue,
+            PlacePlan::MaybeQuietExpeditions => {
+                if let Some(stepped) =
+                    try_step_quiet_expeditions(rules, &original.trade.expeditions, now)
+                {
+                    fast_expeditions.push((index, stepped));
+                    continue;
+                }
+                original.clone()
+            }
+            PlacePlan::Full => {
+                let (cloned_index, place) = pre_cloned.pop_front().expect("full place pre-cloned");
+                debug_assert_eq!(cloned_index, index);
+                place
+            }
+        };
         let locks = crate::contracts::PlaceEstateLocks::snapshot(original, &state.contracts)
             .ok_or_else(|| missing_data("trade.estate".into(), "invalid estate locks"))?;
         for pop in hour_of_place(
             rules,
-            place,
+            &mut place,
             &mut counters,
             date,
             now,
@@ -636,11 +670,15 @@ fn run_hour(
             &locks,
             &mut interval,
         )? {
-            built.push((*index, pop));
+            built.push((index, pop));
         }
+        worked.push((index, place));
     }
     state.trade = counters;
     state.supper = interval;
+    for (index, expeditions) in fast_expeditions {
+        state.places[index].trade.expeditions = expeditions;
+    }
     for (index, place) in &mut worked {
         std::mem::swap(&mut state.places[*index], place);
     }
@@ -652,6 +690,73 @@ fn run_hour(
         worked.into_par_iter().for_each(drop);
     }
     Ok(built)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PlacePlan {
+    Skip,
+    MaybeQuietExpeditions,
+    Full,
+}
+
+/// Classifies an active place without stepping expeditions or cloning `PlaceState`.
+fn classify_quiet_place(
+    rules: &Rules,
+    place: &PlaceState,
+    contracts: &crate::contracts::ContractBook,
+    counters: &TradeCounters,
+    date: Date,
+    now: u64,
+) -> PlacePlan {
+    let jobs_quiet = place.trade.jobs.iter().all(|job| {
+        !(job.given_up.is_some()
+            || job.ready()
+            || job.hands.as_ref().is_some_and(|hands| hands.done <= now)
+            || (job.waiting() && job.made.saturating_add(rules.job_giveup_hours) <= now))
+    }) && place
+        .trade
+        .job_spoilage
+        .keys()
+        .all(|number| place.trade.jobs.iter().any(|job| job.number == *number))
+        && (date.hour != NOON
+            || (place
+                .trade
+                .expeditions
+                .iter()
+                .all(|expedition| expedition.number <= counters.expeditions)
+                && !place.trade.jobs.iter().any(|waiting| {
+                    waiting.waiting()
+                        && place.trade.jobs.iter().any(|staffed| {
+                            staffed.hands.is_some() && staffed.number == waiting.number
+                        })
+                })));
+    if !jobs_quiet || crate::contracts::PlaceEstateLocks::snapshot(place, contracts).is_none() {
+        return PlacePlan::Full;
+    }
+    if place.trade.expeditions.is_empty() {
+        PlacePlan::Skip
+    } else {
+        PlacePlan::MaybeQuietExpeditions
+    }
+}
+
+/// Steps only a quiet place's expeditions; returns `None` if any expedition arrives or errors,
+/// signaling fallback to the full `hour_of_place` path.
+fn try_step_quiet_expeditions(
+    rules: &Rules,
+    expeditions: &[crate::expedition::Expedition],
+    now: u64,
+) -> Option<Vec<crate::expedition::Expedition>> {
+    let mut stepped = expeditions.to_vec();
+    for expedition in &mut stepped {
+        if !expedition.daily && expedition.left == now {
+            continue;
+        }
+        if !matches!(crate::expedition::step(rules, expedition, now), Ok(false)) {
+            return None;
+        }
+    }
+    Some(stepped)
 }
 
 #[expect(

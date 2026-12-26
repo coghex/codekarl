@@ -336,3 +336,286 @@ fn ck632_later_vehicle_exhaustion_wins_and_rolls_back() {
         }
     }
 }
+
+#[test]
+fn quiet_waiting_jobs_mid_leg_expeditions_and_malformed_noon_match_control() {
+    let (rules, initial) = sparse_world();
+    // Place 0 has a mid-leg expedition, place 2 has one building job + one waiting job.
+    // Make place 2 purely waiting and NOT ready (missing hardwood) so `QuietHour::Unchanged` runs.
+    let mut source = initial.clone();
+    source.places[2].trade.jobs.remove(0);
+    source.places[2].trade.jobs[0].stock[good(&rules, "hardwood")] = 0;
+    source.places[4].trade.jobs.clear();
+    assert!(
+        source.places[2]
+            .trade
+            .jobs
+            .iter()
+            .all(|job| job.waiting() && !job.ready())
+    );
+    assert_eq!(source.places[0].trade.expeditions.len(), 1);
+    assert_eq!(source.places[4].trade.expeditions.len(), 1);
+
+    for date in [at(10, 9), at(10, 12)] {
+        let mut base = source.clone();
+        if date.hour == 12 {
+            pending_noon(&rules, &mut base, date);
+        }
+        assert_eq!(
+            classify_quiet_place(
+                &rules,
+                &base.places[2],
+                &base.contracts,
+                &base.trade,
+                date,
+                hours(date)
+            ),
+            PlacePlan::Skip
+        );
+        assert_eq!(
+            classify_quiet_place(
+                &rules,
+                &base.places[0],
+                &base.contracts,
+                &base.trade,
+                date,
+                hours(date)
+            ),
+            PlacePlan::MaybeQuietExpeditions
+        );
+        assert!(
+            try_step_quiet_expeditions(&rules, &base.places[0].trade.expeditions, hours(date))
+                .is_some()
+        );
+        let mut control = base.clone();
+        let expected = accepted_run(&rules, &mut control, date, None).unwrap();
+        for threads in [1, 8] {
+            let mut actual = base.clone();
+            let got = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| run_hour(&rules, &mut actual, date, None))
+                .unwrap();
+            assert_eq!(got, expected);
+            assert_eq!(actual, control);
+        }
+    }
+}
+
+#[test]
+fn malformed_noon_and_invalid_locks_fall_back_to_control() {
+    let (rules, initial) = sparse_world();
+    let mut source = initial.clone();
+    source.places[2].trade.jobs.remove(0);
+    source.places[2].trade.jobs[0].stock[good(&rules, "hardwood")] = 0;
+    source.places[4].trade.jobs.clear();
+
+    // Malformed save at NOON where an expedition carries a number above `counters.expeditions`
+    // and holds a building assignment must fall back to `PlacePlan::Full` so `count_noon_for`
+    // updates `days_away` identically to `accepted_run`.
+    let mut malformed = source.clone();
+    let noon = at(10, 12);
+    pending_noon(&rules, &mut malformed, noon);
+    malformed.places[0].trade.expeditions[0].number = malformed.trade.expeditions + 5;
+    malformed.places[0].trade.expeditions[0].groups[0]
+        .by_building
+        .push((0, 1));
+    let before_days = malformed.places[0]
+        .trade
+        .days_away
+        .get(&(0, u32::try_from(PEASANT).unwrap()))
+        .copied()
+        .unwrap_or(0);
+    assert_eq!(
+        classify_quiet_place(
+            &rules,
+            &malformed.places[0],
+            &malformed.contracts,
+            &malformed.trade,
+            noon,
+            hours(noon)
+        ),
+        PlacePlan::Full
+    );
+    let mut control = malformed.clone();
+    let expected = accepted_run(&rules, &mut control, noon, None).unwrap();
+    assert!(
+        control.places[0]
+            .trade
+            .days_away
+            .get(&(0, u32::try_from(PEASANT).unwrap()))
+            .copied()
+            .unwrap_or(0)
+            > before_days
+    );
+    let mut actual = malformed;
+    let got = run_hour(&rules, &mut actual, noon, None).unwrap();
+    assert_eq!(got, expected);
+    assert_eq!(actual, control);
+}
+
+#[test]
+fn duplicate_job_number_at_noon_and_invalid_locks_fall_back_to_control() {
+    let (rules, initial) = sparse_world();
+    let mut source = initial.clone();
+    source.places[2].trade.jobs.remove(0);
+    source.places[2].trade.jobs[0].stock[good(&rules, "hardwood")] = 0;
+    source.places[4].trade.jobs.clear();
+
+    // Malformed save at NOON where an unfinished staffed job shares its number with a later
+    // non-ready waiting job must fall back to `PlacePlan::Full` so `position()` -> `count_job`
+    // updates `days_away` identically to `accepted_run`.
+    let mut dup = initial;
+    let dup_noon = at(10, 12);
+    pending_noon(&rules, &mut dup, dup_noon);
+    // Keep job 0 unfinished at noon (push `done` forward) and make job 1 non-ready with same number.
+    let staffed_number = dup.places[2].trade.jobs[0].number;
+    dup.places[2].trade.jobs[0].hands.as_mut().unwrap().done = hours(dup_noon) + 10;
+    dup.places[2].trade.jobs[1].number = staffed_number;
+    dup.places[2].trade.jobs[1].stock[good(&rules, "hardwood")] = 0;
+    assert!(dup.places[2].trade.jobs[1].waiting() && !dup.places[2].trade.jobs[1].ready());
+    assert_eq!(
+        classify_quiet_place(
+            &rules,
+            &dup.places[2],
+            &dup.contracts,
+            &dup.trade,
+            dup_noon,
+            hours(dup_noon)
+        ),
+        PlacePlan::Full
+    );
+    let before_dup_days = dup.places[2]
+        .trade
+        .days_away
+        .get(&(0, u32::try_from(PEASANT).unwrap()))
+        .copied()
+        .unwrap_or(0);
+    let mut control = dup.clone();
+    let expected = accepted_run(&rules, &mut control, dup_noon, None).unwrap();
+    assert!(
+        control.places[2]
+            .trade
+            .days_away
+            .get(&(0, u32::try_from(PEASANT).unwrap()))
+            .copied()
+            .unwrap_or(0)
+            > before_dup_days
+    );
+    let mut actual = dup;
+    let got = run_hour(&rules, &mut actual, dup_noon, None).unwrap();
+    assert_eq!(got, expected);
+    assert_eq!(actual, control);
+
+    // Invalid estate lock on a quiet place must still fail with `trade.estate` and leave state untouched.
+    let mut bad = source;
+    let place_id = bad.places[0].id.clone();
+    for (pop, quantity) in [(2000, u64::MAX), (2001, 1)] {
+        bad.contracts.estates.insert(
+            pop,
+            crate::contracts::EstateHold {
+                pop,
+                place: place_id.clone(),
+                buildings: BTreeMap::from([(
+                    0,
+                    BTreeMap::from([(crate::contracts::Resource::Good(0), quantity)]),
+                )]),
+                ..crate::contracts::EstateHold::default()
+            },
+        );
+    }
+    let mut control = bad.clone();
+    let expected = accepted_run(&rules, &mut control, at(10, 9), None).unwrap_err();
+    assert_eq!(expected.entry, "trade.estate");
+    let mut actual = bad.clone();
+    let got = run_hour(&rules, &mut actual, at(10, 9), None).unwrap_err();
+    assert_eq!(got, expected);
+    assert_eq!(actual, bad);
+}
+
+#[test]
+fn expedition_error_fallback_and_earlier_error_precedence() {
+    let (rules, initial) = sparse_world();
+    let date = at(10, 9);
+    let mut base = initial;
+    base.places[2].trade.jobs.clear();
+    base.places[4].trade.jobs.clear();
+
+    // Case 1: earlier quiet expedition succeeds while later moving expedition has an invalid
+    // vehicle kind -> fallback returns `expeditions.vehicles` and rolls back cleanly.
+    let mut bad_veh = base.clone();
+    bad_veh.places[4].trade.expeditions[0].vehicles[0].kind = u32::MAX;
+    assert_eq!(
+        classify_quiet_place(
+            &rules,
+            &bad_veh.places[0],
+            &bad_veh.contracts,
+            &bad_veh.trade,
+            date,
+            hours(date)
+        ),
+        PlacePlan::MaybeQuietExpeditions
+    );
+    assert!(
+        try_step_quiet_expeditions(&rules, &bad_veh.places[4].trade.expeditions, hours(date))
+            .is_none()
+    );
+    let mut control = bad_veh.clone();
+    let expected = accepted_run(&rules, &mut control, date, None).unwrap_err();
+    assert_eq!(expected.entry, "expeditions.vehicles");
+    for threads in [1, 8] {
+        let mut actual = bad_veh.clone();
+        let got = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(|| run_hour(&rules, &mut actual, date, None))
+            .unwrap_err();
+        assert_eq!(got, expected);
+        assert_eq!(actual, bad_veh);
+    }
+
+    // Case 2: earlier place fails `trade.estate` while later expedition has empty vehicles,
+    // `u64::MAX` group count, and zero-duration water->land transition that would panic if
+    // stepped eagerly. Deferred stepping returns `trade.estate` without touching place 4.
+    let mut earlier_wins = base;
+    let place_id = earlier_wins.places[0].id.clone();
+    for (pop, quantity) in [(3000, u64::MAX), (3001, 1)] {
+        earlier_wins.contracts.estates.insert(
+            pop,
+            crate::contracts::EstateHold {
+                pop,
+                place: place_id.clone(),
+                buildings: BTreeMap::from([(
+                    0,
+                    BTreeMap::from([(crate::contracts::Resource::Good(0), quantity)]),
+                )]),
+                ..crate::contracts::EstateHold::default()
+            },
+        );
+    }
+    let exp = &mut earlier_wins.places[4].trade.expeditions[0];
+    exp.vehicles.clear();
+    exp.groups[0].count = u64::MAX;
+    let water_leg = crate::expedition::Leg {
+        mode: crate::expedition::Mode::Water,
+        terms: Vec::new(),
+        fixed: crate::expedition::Hours::ZERO,
+        delays: crate::expedition::Delays::Along,
+        key: [0; 4],
+        path: Vec::new(),
+        along: Vec::new(),
+        tide: None,
+    };
+    let mut land_leg = water_leg.clone();
+    land_leg.mode = crate::expedition::Mode::Land;
+    exp.plan.out = vec![water_leg, land_leg];
+    let mut control = earlier_wins.clone();
+    let expected = accepted_run(&rules, &mut control, date, None).unwrap_err();
+    assert_eq!(expected.entry, "trade.estate");
+    let mut actual = earlier_wins.clone();
+    let got = run_hour(&rules, &mut actual, date, None).unwrap_err();
+    assert_eq!(got, expected);
+    assert_eq!(actual, earlier_wins);
+}

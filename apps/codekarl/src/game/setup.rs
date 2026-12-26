@@ -2698,9 +2698,14 @@ fn register_supper(
                 let mut characters = state.characters.clone();
                 ck_economy::validate_supper_state_at(&rules, &economy, tick.time().hours())
                     .map_err(io::Error::other)?;
-                let (ledger, _) =
-                    ck_economy::run_supper(&rules, &mut economy, tick.date(), &latitudes)
-                        .map_err(io::Error::other)?;
+                let (ledger, _) = ck_economy::run_supper_staged(
+                    &rules,
+                    &mut economy,
+                    &state.economy.places,
+                    tick.date(),
+                    &latitudes,
+                )
+                .map_err(io::Error::other)?;
                 let weights = within(&phases, Phase::SupperCharacters);
                 characters
                     .run_supper_weights(

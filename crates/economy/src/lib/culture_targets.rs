@@ -2,7 +2,7 @@
 
 use super::{
     BTreeMap, DataError, EconomyState, PlaceState, PopState, Rules, culture_goods, diet_classes,
-    food_target_components, missing_data, spoilage,
+    missing_data, spoilage,
 };
 
 /// Comfort wants for a cultural profile, taking the larger whole-unit want across tiers, and a year of table salt for a pop that is
@@ -154,12 +154,25 @@ fn class_trial_goods(
 /// The goods a pop's culture has a positive trial target for at the day's snapshot, whether or not the row is funded (CK-463 section
 /// 1.2): the unknown goods present at the place that a diet or comfort profile of the pop lists, whose floored trial target (CK-462
 /// section 3.3) is above 0.
+#[cfg(test)]
 pub(super) fn trial_target_goods(
     rules: &Rules,
     place: &PlaceState,
     pop_index: usize,
     culture: &[culture_goods::CultureGood],
     present: &[bool],
+) -> Result<Vec<usize>, DataError> {
+    let mut food_shares = None;
+    trial_target_goods_with_shares(rules, place, pop_index, culture, present, &mut food_shares)
+}
+
+fn trial_target_goods_with_shares(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+    culture: &[culture_goods::CultureGood],
+    present: &[bool],
+    food_shares: &mut Option<super::food_targets::PlaceFoodShares>,
 ) -> Result<Vec<usize>, DataError> {
     use ck_sim::exact_ratio::ExactRatio;
     use num_bigint::BigInt;
@@ -182,7 +195,12 @@ pub(super) fn trial_target_goods(
         }
     };
     if let Some(profile) = rules.diet_profiles.get(&pop.kind) {
-        let (total, _, _) = food_target_components(rules, place, pop_index)?;
+        let (total, _, _) = super::food_targets::food_target_components_with_shares(
+            rules,
+            place,
+            pop_index,
+            food_shares,
+        )?;
         if let Some(rows) = culture_goods::profile_rows(rules, profile, culture, present) {
             let targets =
                 culture_goods::targets(total, &rows, rules.goods_foundation.trial_pm, wealth)
@@ -257,6 +275,7 @@ pub(super) fn record_trial_contacts(
             .market
             .day_presence(rules.goods.len())
             .ok_or_else(|| missing_data("market.presence".into(), "invalid saved snapshot"))?;
+        let mut food_shares = None;
         for (pop_index, pop) in place.pops.iter().enumerate() {
             let Some(entries) = state.culture_goods.get(&pop.culture) else {
                 continue;
@@ -271,7 +290,14 @@ pub(super) fn record_trial_contacts(
             {
                 continue;
             }
-            for index in trial_target_goods(rules, place, pop_index, entries, &presence)? {
+            for index in trial_target_goods_with_shares(
+                rules,
+                place,
+                pop_index,
+                entries,
+                &presence,
+                &mut food_shares,
+            )? {
                 if unmet(&entries[index], true) {
                     contacts.push((pop.culture.clone(), index));
                 }
@@ -305,6 +331,7 @@ pub fn culture_trial_places(
             .market
             .day_presence(rules.goods.len())
             .ok_or_else(|| missing_data("market.presence".into(), "invalid saved snapshot"))?;
+        let mut food_shares = None;
         for (pop_index, pop) in place.pops.iter().enumerate() {
             let Some(entries) = state.culture_goods.get(&pop.culture) else {
                 continue;
@@ -316,7 +343,14 @@ pub fn culture_trial_places(
             {
                 continue;
             }
-            for index in trial_target_goods(rules, place, pop_index, entries, &presence)? {
+            for index in trial_target_goods_with_shares(
+                rules,
+                place,
+                pop_index,
+                entries,
+                &presence,
+                &mut food_shares,
+            )? {
                 let places = result.entry((pop.culture.clone(), index)).or_default();
                 if places.last() != Some(&place.id) {
                     places.push(place.id.clone());
