@@ -535,7 +535,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     - **Food pay to expect (CK-685, CK-717).** A household that works for pay starts the game with all the food its work earned in the replayed
       year in its record of food coming in, wherever that food went, a twelfth in each month. The owners of the buildings that paid have the
       same in their record of food paid out. Pay that came back (CK-709) is nobody's income.
-    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (21 with batch 18).
+    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (23 with batch 19).
     1. **Historical imports.** With looks on, the opening imports goods demanded by households and buildings from reachable places.
        The replay handoff records each place's gross production and unreserved export surplus, which bound the estimated imports.
        Import quantities also depend on distance, the seeded share, survival in transit and receipt room. Cold coverage and fuel
