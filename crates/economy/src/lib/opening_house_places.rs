@@ -7,6 +7,7 @@ use super::{
     building_job_pools, first_payday_for_start, labourer_household_heads, make_pop, missing_data,
     opening_employment::{call_next, opening_space},
     opening_output_for_records,
+    place_hiring::{Idle, most_idle},
     population::{PersonCell, Population, Sex, Stage},
     population_moves::append_pop,
     report_unstaffed_shearers, seed_unpaid_work,
@@ -118,6 +119,28 @@ impl Giver {
     }
 }
 
+/// The household of this kind that gives the next of a sex: the one with the most of its people idle (CK-745).
+fn next_giver<'a>(
+    givers: &'a mut [Giver],
+    pops: &[PopState],
+    kind: &str,
+    sex: Sex,
+) -> &'a mut Giver {
+    let asked = givers.iter().enumerate();
+    let index = most_idle(
+        asked
+            .filter(|(_, giver)| pops[giver.slot].kind == kind)
+            .map(|(pop, giver)| Idle {
+                pop,
+                kind,
+                free: of(&giver.free, sex),
+                adults: giver.home.cell_count(sex, Stage::Adult),
+            }),
+    )
+    .expect("a called sex has somebody without work");
+    &mut givers[index]
+}
+
 const fn of(counts: &SexCounts, sex: Sex) -> u64 {
     match sex {
         Sex::Woman => counts.women,
@@ -225,11 +248,10 @@ fn hire_managers(
     for mut turn in turns {
         for kind in turn.job.pop_types.clone() {
             while empty_places(&place.buildings[turn.building], &turn) > 0 {
-                let asked = |home: &&mut Giver| place.pops[home.slot].kind == kind;
                 let raw = [Sex::Woman, Sex::Man].map(|sex| {
                     homes
-                        .iter_mut()
-                        .filter(asked)
+                        .iter()
+                        .filter(|home| place.pops[home.slot].kind == kind)
                         .map(|home| u128::from(of(&home.free, sex)))
                         .sum()
                 });
@@ -239,11 +261,7 @@ fn hire_managers(
                 let Some(sex) = call_next(&mut turn, 1, raw, space) else {
                     break;
                 };
-                let home = homes
-                    .iter_mut()
-                    .filter(asked)
-                    .find(|home| of(&home.free, sex) > 0)
-                    .expect("a called sex has somebody without work");
+                let home = next_giver(&mut homes, &place.pops, &kind, sex);
                 *of_mut(&mut home.free, sex) -= 1;
                 let mut one = SexCounts::default();
                 *of_mut(&mut one, sex) = 1;
@@ -356,10 +374,7 @@ fn choose(place: &mut PlaceState, mut turns: Vec<OpeningTurn>, givers: &mut [Giv
                 let Some(sex) = call_next(turn, pass, raw, space) else {
                     break;
                 };
-                let giver = givers
-                    .iter_mut()
-                    .find(|giver| of(&giver.free, sex) > 0)
-                    .expect("a called sex has somebody without work");
+                let giver = next_giver(givers, &place.pops, "peasant", sex);
                 *of_mut(&mut giver.free, sex) -= 1;
                 *of_mut(taken, sex) += 1;
                 let job = (turn.building, turn.job.id.clone());

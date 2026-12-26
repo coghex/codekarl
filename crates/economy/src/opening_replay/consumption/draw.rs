@@ -2,8 +2,9 @@
 use super::super::{Holding, PlaceLedger, add, make::MonthMake};
 use super::{error, people};
 use crate::{
-    DataError, PlaceState, Rules, building_supply_protection, debit_storehouse, largest_remainder,
-    needs_draw_order, owner_shares_readonly, pop_store_accepts,
+    DataError, OwnerTurn, PlaceState, Rules, TurnPool, building_supply_protection,
+    debit_storehouse, largest_remainder, needs_draw_order, owner_shares_readonly,
+    pop_store_accepts,
     spoilage::{self, Ages},
 };
 
@@ -29,6 +30,7 @@ pub(in crate::opening_replay) struct DayDraw<'a> {
     storehouse: Option<usize>,
     protected: Vec<Vec<u64>>,
     dirty: bool,
+    turn: OwnerTurn<'static>,
 }
 
 impl<'a> DayDraw<'a> {
@@ -88,7 +90,13 @@ impl<'a> DayDraw<'a> {
             storehouse,
             protected: Vec::new(),
             dirty: true,
+            turn: OwnerTurn::outside(),
         })
+    }
+
+    /// Starts a household's turn in one of the day's four passes, with nothing taken in it yet (CK-744).
+    pub(in crate::opening_replay) fn begin_turn(&mut self, pop: usize) {
+        self.turn = OwnerTurn::of(pop, &[]);
     }
 
     /// The live annual plan is distinct from the thirty-day replay ledger.
@@ -153,7 +161,8 @@ impl<'a> DayDraw<'a> {
                 .as_ref()
                 .map_or(0, |accounts| accounts.pops[pop][g]),
             Holding::Building(b) => {
-                self.place.buildings[b].stock[g].saturating_sub(self.protected[b][g])
+                let free = self.place.buildings[b].stock[g].saturating_sub(self.protected[b][g]);
+                self.turn.most(&self.owners[b], b, TurnPool::Free(g), free)
             }
             Holding::Communal(b) => self.place.buildings[b]
                 .storehouse_accounts
@@ -234,9 +243,12 @@ impl<'a> DayDraw<'a> {
         }
     }
 
-    fn debit_allowance(&mut self, pop: usize, source: Holding, g: usize, units: u64) {
-        if matches!(source, Holding::Communal(_)) {
-            self.allowances[pop][g] -= units;
+    /// Counts a household's own withdrawal against its part of what it holds with others.
+    fn debit_part(&mut self, pop: usize, source: Holding, g: usize, units: u64) {
+        match source {
+            Holding::Communal(_) => self.allowances[pop][g] -= units,
+            Holding::Building(b) => self.turn.took(b, TurnPool::Free(g), units),
+            Holding::Pop(_) | Holding::PopAccount { .. } => {}
         }
     }
 
@@ -248,7 +260,7 @@ impl<'a> DayDraw<'a> {
         units: u64,
     ) -> Result<u128, DataError> {
         let age = self.withdraw(source, g, units)?;
-        self.debit_allowance(pop, source, g, units);
+        self.debit_part(pop, source, g, units);
         add(&mut self.ledger.household_opened[g], units)?;
         add(&mut self.consumed[pop][g], units)?;
         Ok(age)
@@ -324,7 +336,7 @@ impl<'a> DayDraw<'a> {
         }
         let key = u32::try_from(g).map_err(|_| error("historical good index overflow"))?;
         let age = self.withdraw(source, g, units)?;
-        self.debit_allowance(pop, source, g, units);
+        self.debit_part(pop, source, g, units);
         let local = &mut self.place.pops[pop];
         let (_, after) = spoilage::transfer_remainders(
             (units, age),

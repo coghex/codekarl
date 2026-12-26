@@ -1,8 +1,8 @@
 //! Live source selection and recruitment movement candidates.
 
 use super::{
-    Choice, DataError, PlaceState, Population, ProductionJob, Quitter, QuitterInputs, Rules, Sex,
-    SexCounts, choose, fail, quitters, unemployed_pools,
+    Choice, DataError, Idle, PlaceState, Population, ProductionJob, Quitter, QuitterInputs, Rules,
+    Sex, SexCounts, choose, fail, most_idle, quitters, unemployed_pools,
 };
 
 /// A movement source already filtered for range, leave, offer and destination eligibility.
@@ -162,13 +162,7 @@ pub fn next_hire(
     ) else {
         return Ok(None);
     };
-    let has = |people: &SexCounts| {
-        if choice.sex == Sex::Man {
-            people.men > 0
-        } else {
-            people.women > 0
-        }
-    };
+    let has = |people: &SexCounts| people.of(choice.sex) > 0;
     let source = match choice.source {
         0 => HireSource::Quitter(
             quitters
@@ -177,11 +171,13 @@ pub fn next_hire(
                 .ok_or_else(fail)?,
         ),
         1 => HireSource::Unemployed(
-            unemployed
-                .into_iter()
-                .find(|entry| has(&entry.people))
-                .ok_or_else(fail)?
-                .pop,
+            most_idle(unemployed.iter().map(|entry| Idle {
+                pop: entry.pop,
+                kind: &place.pops[entry.pop].kind,
+                free: entry.people.of(choice.sex),
+                adults: entry.adults.of(choice.sex),
+            }))
+            .ok_or_else(fail)?,
         ),
         2 => {
             let row = input

@@ -248,12 +248,17 @@ pub(super) fn draw(
         owners,
         allowances,
         &crate::contracts::PlaceEstateLocks::default(),
+        &mut crate::OwnerTurn::outside(),
     )
 }
 
 #[expect(
     clippy::too_many_lines,
     reason = "The owner draw coordinates supply assignments and estate locks in priority order."
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The draw needs the stock, its locks and the household's turn."
 )]
 pub(super) fn draw_with_locks(
     rules: &crate::Rules,
@@ -263,6 +268,7 @@ pub(super) fn draw_with_locks(
     owners: &[Vec<u64>],
     allowances: &mut [Vec<u64>],
     locks: &crate::contracts::PlaceEstateLocks,
+    turn: &mut crate::OwnerTurn<'_>,
 ) -> Result<(), crate::DataError> {
     let fail = || {
         crate::missing_data(
@@ -350,8 +356,11 @@ pub(super) fn draw_with_locks(
                 )
                 .ok_or_else(fail)?
                 .saturating_sub(protected[building_index][i]);
+            let pool = crate::TurnPool::Free(i);
             if storehouse {
                 available = available.min(allowances[pop_index][i]);
+            } else {
+                available = turn.most(owner_shares, building_index, pool, available);
             }
             let wanted = (target - holding)
                 .div_ceil(supply)
@@ -359,6 +368,7 @@ pub(super) fn draw_with_locks(
             let offered = u64::try_from(wanted).map_err(|_| fail())?;
             let moved =
                 offered - crate::receive_pop(rules, &mut place.pops[pop_index], i, offered)?;
+            turn.took(building_index, pool, moved);
             let good = u32::try_from(i).map_err(|_| fail())?;
             let before = place.pops[pop_index].stock[i]
                 .checked_sub(moved)

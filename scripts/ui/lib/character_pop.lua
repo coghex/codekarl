@@ -17,6 +17,7 @@ local pointer = require("lib.pointer")
 local relations = require("lib.character_relations")
 local docs = require("lib.contract_document")
 local contracts_window = require("lib.contracts_window")
+local points_text = require("lib.text").points_text
 
 local pop_tab = {}
 
@@ -172,11 +173,6 @@ end
 
 local STATUS_COLOURS = {cattle = "#bb8b54", horses = "#819dd0", land = "#80ad70", luxuries = "#bd85b9"}
 
-local function points_text(pm)
-  if pm % 10 == 0 then return tostring(pm // 10) end
-  return string.format("%.1f", pm / 10)
-end
-
 local function signed_points(pm)
   if pm > 0 then return "+" .. points_text(pm) end
   if pm < 0 then return "-" .. points_text(-pm) end
@@ -253,8 +249,8 @@ local function status_section(data, inner, kit)
       end
       draw.rect(result, group, math.min(width - 1, fill_of(status.wanted_pm, 1000, width)), top, 1, 7, "#e0b84f")
       hits[#hits + 1] = {part = "status", x = 0, y = 10, width = inner, height = 10,
-        content = {"status " .. (status.value_pm / 10) .. "/100; wanted " .. (status.wanted_pm / 10),
-          "gap " .. (math.max(0, status.wanted_pm - status.value_pm) / 10) .. "; satisfaction cost " .. status.cost,
+        content = {"status " .. points_text(status.value_pm) .. "/100; wanted " .. points_text(status.wanted_pm),
+          "gap " .. points_text(math.max(0, status.wanted_pm - status.value_pm)) .. "; satisfaction cost " .. status.cost,
           "no bonus above the wanted level", "profile: " .. status.culture}}
       for index, part in ipairs(status.components) do
         local row = top + 10 + (index - 1) * ROW
@@ -264,7 +260,7 @@ local function status_section(data, inner, kit)
         draw.rect(result, group, bar_x, row + 2, length, 3, theme.colour("track"))
         draw.rect(result, group, bar_x, row + 2, fill_of(part.fill_pm, 1000, length), 3, STATUS_COLOURS[part.kind] or theme.colour("text"))
         local tip = {part.kind .. ": " .. part.held .. " of " .. part.full,
-          "share " .. (part.share_pm / 10) .. "% of status"}
+          "share " .. points_text(part.share_pm) .. "% of status"}
         if part.per_person then tip[#tip + 1] = part.per_person .. " a person" end
         if part.kind == "cattle" or part.kind == "horses" then
           if not status.orders then

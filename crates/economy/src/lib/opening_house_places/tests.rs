@@ -131,13 +131,28 @@ impl Fort {
     }
 
     fn staff(&mut self, building: &str, job: &str, kind: &str, women: u64, men: u64) {
-        let (index, slot) = (self.building(building), self.slot(kind));
+        self.staff_slot(building, job, self.slot(kind), women, men);
+    }
+
+    fn staff_slot(&mut self, building: &str, job: &str, slot: usize, women: u64, men: u64) {
+        let index = self.building(building);
         let place = &mut self.state.places[0];
         let row = &mut place.buildings[index].employment[slot];
         for (sex, count) in [(Sex::Woman, women), (Sex::Man, men)] {
             assert!(count == 0 || row.add_sex_job(job, sex, count));
         }
         place.pops[slot].employment[index] = row.clone();
+    }
+
+    /// Another household of a kind the place has, of another religion, at the end of the list.
+    fn second(&mut self, kind: &str, cells: Population) -> usize {
+        let culture = self.place().pops[self.slot(kind)].culture.clone();
+        let mut pop = make_pop(&self.rules, kind, &culture, "irish_paganism", 0).unwrap();
+        pop.id = allocate_pop_id(&mut self.state.next_pop_serial).unwrap();
+        pop.workers = cells.workers();
+        pop.dependents = cells.dependents();
+        pop.cells = cells;
+        append_pop(&mut self.state.places[0], pop)
     }
 
     /// The women and men of a household kind in a job, the same in both records of employment.
@@ -816,6 +831,54 @@ fn a_start_whose_list_names_nobody_offers_no_stewards_place() {
 }
 
 #[test]
+fn ck745_an_estate_takes_peasants_from_the_household_with_most_of_them_idle() {
+    let rules = rules_with_places(&[("monastery", "monastic_farming", "field_hands", 20)]);
+    let mut fort = Fort::new(rules, None, |_| {});
+    fort.methods("monastery", &["monastic_farming"]);
+    fort.staff("monastery", "prior", "clergy", 0, 1);
+    // Ten of the first household's hundred men have no work, and thirty of the second's.
+    fort.people("peasant", adults(0, 100));
+    fort.staff("farm", "peasant_labour", "peasant", 0, 90);
+    let second = fort.second("peasant", adults(0, 100));
+    fort.staff_slot("farm", "peasant_labour", second, 0, 70);
+    let heads = fort.heads();
+    let old = fort.place().pops.len();
+    fort.turn();
+
+    // All twenty are the second's. They are of its religion, so they set up a household of their own.
+    assert_eq!(fort.cells("peasant"), &adults(0, 100));
+    let place = fort.place();
+    assert_eq!(place.pops.len(), old + 1);
+    let joined = &place.pops[old];
+    assert_eq!(
+        (joined.kind.as_str(), &joined.religion),
+        ("labourer", &place.pops[second].religion)
+    );
+    let monastery = &place.buildings[fort.building("monastery")];
+    let hands = |slot: usize| monastery.employment[slot].sex_jobs.get("field_hands");
+    assert_eq!(hands(old).map(|counts| counts.men), Some(20));
+    assert!((0..old).all(|slot| hands(slot).is_none()));
+    assert_eq!(fort.heads(), heads);
+}
+
+#[test]
+fn ck745_a_manager_comes_from_the_household_with_most_of_its_people_idle() {
+    let (mut fort, named) = seat(&[("demesne_farming", 1)], adults(0, 10));
+    fort.staff("farm", "peasant_labour", "labourer", 0, 9);
+    let second = fort.second("labourer", adults(0, 10));
+    fort.staff_slot("farm", "peasant_labour", second, 0, 7);
+    let named = &named["fort"];
+    let hired = hire_managers(&fort.rules, &mut fort.state.places[0], named).unwrap();
+    let demesne = fort.building("demesne");
+    assert_eq!(hired, BTreeSet::from([demesne]));
+    let employment = &fort.place().buildings[demesne].employment;
+    let stewards: Vec<_> = (0..employment.len())
+        .filter(|&slot| employment[slot].sex_jobs.contains_key("steward"))
+        .collect();
+    assert_eq!(stewards, [second]);
+}
+
+#[test]
 fn the_opening_rules_have_a_new_version() {
-    assert_eq!(OPENING_STOCKS_RULE_VERSION, 21);
+    assert_eq!(OPENING_STOCKS_RULE_VERSION, 23);
 }

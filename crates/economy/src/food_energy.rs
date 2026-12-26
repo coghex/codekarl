@@ -36,6 +36,7 @@ pub use burn_and_staffing::sustainability;
 pub use draws_intake_and_targets::PlaceFoodContext;
 pub use draws_intake_and_targets::draw_kcal;
 pub(crate) use draws_intake_and_targets::draw_kcal_in_place;
+use draws_intake_and_targets::draw_kcal_in_turn;
 pub use draws_intake_and_targets::drawable_kcal;
 pub use draws_intake_and_targets::eat_kcal;
 pub(crate) use draws_intake_and_targets::eat_kcal_with_diet;

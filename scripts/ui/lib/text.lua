@@ -74,6 +74,12 @@ function text.colour_segments(segments, number_colour, term_colour)
   return out
 end
 
+-- A whole, non-negative per-mille value as points out of a hundred: "50" for 500, "33.3" for 333.
+function text.points_text(pm)
+  if pm % 10 == 0 then return tostring(pm // 10) end
+  return string.format("%d.%d", pm // 10, pm % 10)
+end
+
 -- An empty line whose top-left corner is the point (x, y), in points, snapped to the UI-pixel grid. Its glyph quads go into `group`
 -- (a group token) when one is given, and the position is then local to the group. The glyphs are white art tinted `colour` (a
 -- colour string; the theme's text colour when not given).

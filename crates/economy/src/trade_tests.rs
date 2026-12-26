@@ -26,6 +26,7 @@ mod group_movement;
 mod hiring_transactions;
 mod hourly_world;
 mod household_movement;
+mod idle_households;
 mod job_animals;
 mod monthly_hiring;
 mod movement_recruitment;

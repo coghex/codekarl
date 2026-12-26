@@ -267,7 +267,7 @@ end
         &prelude,
         &steps_after_open(&[
             "announce_pop_items() announce_pop_tips(4) check_status_bar()",
-            "local s=VIEWS[1].ailech.pops[2].status; s.orders={}; s.room={cattle=false,horses=false}; screen_object:refresh(1, 0); announce_pop_tips(4)",
+            "local s=VIEWS[1].ailech.pops[2].status; s.value_pm=333; s.orders={}; s.room={cattle=false,horses=false}; screen_object:refresh(1, 0); announce_pop_tips(4)",
             "local s=VIEWS[1].ailech.pops[2].status; s.room.horses=true; s.orders={{species='horses',building='demesne',heads=2}}; screen_object:refresh(1, 0); announce_pop_tips(4)",
             "local s=VIEWS[1].ailech.pops[2].status; s.orders={}; s.unmet={cattle=false,horses=true}; s.room={cattle=false,horses=true}; screen_object:refresh(1, 0); announce_pop_tips(4)",
         ]),
@@ -302,6 +302,11 @@ end
         "{text}"
     );
     assert!(text.matches("cattle: 40 of 160").count() >= 3, "{text}");
+    assert!(
+        text.contains("status 33.3/100; wanted 90 / gap 56.7; ")
+            && text.contains("share 40% of status"),
+        "{text}"
+    );
 }
 
 #[test]

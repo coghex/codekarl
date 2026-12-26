@@ -472,6 +472,7 @@ pub(super) fn draw_and_burn_with_owners(
         allowances,
         degree_hours,
         &mut crate::contracts::PlaceEstateLocks::default(),
+        &mut crate::OwnerTurn::outside(),
     )
 }
 
@@ -557,6 +558,7 @@ pub(super) fn draw_and_burn_with_locks(
     allowances: &mut [Vec<u64>],
     degree_hours: u64,
     locks: &mut crate::contracts::PlaceEstateLocks,
+    turn: &mut crate::OwnerTurn<'_>,
 ) -> Result<(), DataError> {
     let need = fuel_daily_need_at(rules, &place.pops[pop_index], degree_hours)?;
     let survival_target = fuel_year_target(rules, place, &place.pops[pop_index])?;
@@ -690,12 +692,24 @@ pub(super) fn draw_and_burn_with_locks(
                     }
                     FuelPass::Spare | FuelPass::Comfort => free,
                 };
+                let pool = match pass {
+                    FuelPass::Spare | FuelPass::Comfort => crate::TurnPool::Free(index),
+                    FuelPass::SetAside => crate::TurnPool::SetAside(index),
+                    FuelPass::WorkshopMonth => crate::TurnPool::WorkshopMonth(index),
+                    FuelPass::Repairs => crate::TurnPool::Repairs(index),
+                };
+                let available = if is_storehouse {
+                    available
+                } else {
+                    turn.most(owner_shares, building_index, pool, available)
+                };
                 let wanted = shortfall.div_ceil(supply).min(u128::from(available));
                 let offered = u64::try_from(wanted)
                     .map_err(|_| missing_data("fuel.draw".to_owned(), "draw exceeds u64"))?;
                 let before = place.pops[pop_index].stock[index];
                 let rejected = receive_pop(rules, &mut place.pops[pop_index], index, offered)?;
                 let moved = offered - rejected;
+                turn.took(building_index, pool, moved);
                 let building = &mut place.buildings[building_index];
                 let ages = if is_storehouse {
                     &mut building.recipe_state.communal_spoilage

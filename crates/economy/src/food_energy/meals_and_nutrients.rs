@@ -2,7 +2,7 @@
 
 use super::{
     ExactRatio, FoodEnergyRules, HouseholdBurn, NutrientStatus, Sex, Stage, apply_weight,
-    draw_kcal_in_place, drawable_kcal, eat_kcal_with_diet, eat_kcal_with_locks, floor_div,
+    draw_kcal_in_turn, drawable_kcal, eat_kcal_with_diet, eat_kcal_with_locks, floor_div,
     held_kcal_at_prices, household_burn, household_staffing, meal_diet, nearest, requested_intake,
     sustainability,
 };
@@ -136,6 +136,7 @@ pub fn feed_noon(
         &prices,
         None,
         &crate::contracts::PlaceEstateLocks::default(),
+        &mut crate::OwnerTurn::outside(),
     )
 }
 
@@ -156,6 +157,7 @@ pub(crate) fn feed_noon_at_prices(
     prices: &[u64],
     culture: Option<&[crate::culture_goods::CultureGood]>,
     locks: &crate::contracts::PlaceEstateLocks,
+    turn: &mut crate::OwnerTurn<'_>,
 ) -> Option<NoonMeal> {
     feed_at_prices(
         rules,
@@ -170,6 +172,7 @@ pub(crate) fn feed_noon_at_prices(
         prices,
         culture,
         locks,
+        turn,
         true,
     )
 }
@@ -191,6 +194,7 @@ pub(crate) fn feed_supper_at_prices(
     prices: &[u64],
     culture: Option<&[crate::culture_goods::CultureGood]>,
     locks: &crate::contracts::PlaceEstateLocks,
+    turn: &mut crate::OwnerTurn<'_>,
 ) -> Option<NoonMeal> {
     feed_at_prices(
         rules,
@@ -205,6 +209,7 @@ pub(crate) fn feed_supper_at_prices(
         prices,
         culture,
         locks,
+        turn,
         false,
     )
 }
@@ -227,6 +232,7 @@ fn feed_at_prices(
     prices: &[u64],
     culture: Option<&[crate::culture_goods::CultureGood]>,
     locks: &crate::contracts::PlaceEstateLocks,
+    turn: &mut crate::OwnerTurn<'_>,
     immediate_health: bool,
 ) -> Option<NoonMeal> {
     let mut next = place.clone();
@@ -269,7 +275,7 @@ fn feed_at_prices(
     let sustained = sustainability(&rules.food_energy, u128::from(burn), available)?;
     let requested = requested_intake(&rules.food_energy, burn, available)?;
     let target = u128::from(burn).checked_mul(u128::from(rules.food_energy.target_min_days))?;
-    draw_kcal_in_place(
+    draw_kcal_in_turn(
         rules,
         &mut next,
         pop,
@@ -278,6 +284,7 @@ fn feed_at_prices(
         target,
         prices,
         locks,
+        turn,
     )?;
     let floor = u128::from(burn.div_ceil(2));
     let supply = if locks.is_empty() {
@@ -286,8 +293,16 @@ fn feed_at_prices(
         Some(locks.supply_view(&next, rules)?)
     };
     if drawable_kcal(rules, &supply.as_ref().unwrap_or(&next).pops[pop])? < floor {
-        crate::butcher_emergency_with_locks(rules, &mut next, pop, floor, &mut next_ledger, locks)
-            .ok()?;
+        crate::butcher_emergency_with_locks(
+            rules,
+            &mut next,
+            pop,
+            floor,
+            &mut next_ledger,
+            locks,
+            turn,
+        )
+        .ok()?;
     }
     let before = next.pops[pop].stock.clone();
     let pantry_before = next.pops[pop].consumption.pantry_kcal.clone();

@@ -12,6 +12,7 @@ local draw = require("lib.draw")
 local theme = require("lib.theme")
 local pointer = require("lib.pointer")
 local place_names = require("lib.place_names")
+local points_text = require("lib.text").points_text
 
 local P = ui.P
 local DOC_W = 360
@@ -217,7 +218,7 @@ function contract_document.tooltip(c)
     if #term_all > 0 then fourth[#fourth + 1] = "each period: " .. contract_document.bundle_text(term_all) end
     local protected_pm = c.parties[1].protection_pm or c.parties[2].protection_pm
     if type(protected_pm) == "number" and protected_pm > 0 then
-      fourth[#fourth + 1] = "protection +" .. (protected_pm / 10)
+      fourth[#fourth + 1] = "protection +" .. points_text(protected_pm)
     end
     if c.winter_hospitality then fourth[#fourth + 1] = (c.winter_hospitality_days or 10) .. " days hospitality" end
     if c.harvest_labour then fourth[#fourth + 1] = "harvest labour" end
@@ -302,7 +303,7 @@ local function build_half_sections(c, side_idx, col_w)
   if side_idx == 1 and c.harvest_labour then
     local days = c.harvest_labour_days
     local text = days ~= nil and days ~= false and days > 0
-      and ("labour on the demesne (" .. days .. " worker-days)")
+      and ("labour on the demesne (" .. days .. " worker-days each in Aug and Sep)")
       or "labour on the demesne"
     push_section("each harvest", {text})
   end
@@ -311,7 +312,7 @@ local function build_half_sections(c, side_idx, col_w)
     push_section("at the end", {fief_end_text(c, final_items)})
   end
   if type(other.protection_pm) == "number" and other.protection_pm > 0 and gives_effects then
-    push_section("throughout", {"protection: +" .. (other.protection_pm / 10) .. " security"})
+    push_section("throughout", {"protection: +" .. points_text(other.protection_pm) .. " security"})
   end
   local has_fief = c.fief_end == "kept" or c.fief_end == "given_back"
   local fails = consequence_text(party, other, has_fief and final_items or {})
@@ -493,7 +494,7 @@ local function render_doc(self)
     end
     local unit = c.period_kind == "monthly" and "months" or "periods"
     local paying = paying_party(c)
-    local summary = "elapsed " .. elapsed .. " of " .. total .. " " .. unit .. "  ·  credit " .. (paying.credit_pm / 10)
+    local summary = "elapsed " .. elapsed .. " of " .. total .. " " .. unit .. "  ·  credit " .. points_text(paying.credit_pm)
     draw.text(self.result, self.group, tx, line_y, summary, ink, "small")
   end
 
