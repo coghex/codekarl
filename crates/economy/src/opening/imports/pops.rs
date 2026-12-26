@@ -1,12 +1,13 @@
 //! What each pop asks for (design §8.2, systems 1 to 3): food, comforts, sea salt and ticking goods against its trader's view; the
 //! heat its fuel must supply; and the person-days its clothing must cover.
 
-use std::cmp::Ordering;
+use std::{cmp::Ordering, collections::BTreeMap};
 
 use super::ship::{Ask, Who, ship};
 use super::{Home, Run, error};
 use crate::choose::Ways;
 use crate::expedition::species_of;
+use crate::meal_energy::class_burning_order;
 use crate::{DataError, EconomyState, Rules, clothing, fuel, swap};
 
 /// The pops of one place, in index order, through the three systems each.
@@ -77,13 +78,41 @@ fn food_need(
     let current = &state.places[place].pops[pop];
     let people = u128::from(current.workers) + u128::from(current.dependents);
     let (target, deficit) = (view.target[good], view.deficit[good]);
+    let burned = |rates: &BTreeMap<String, u64>| {
+        people * u128::from(rates.get(&current.kind).copied().unwrap_or(0)) * days
+    };
+    if let Some((class, rates)) = rules
+        .ticking_rates_million
+        .iter()
+        .find(|(class, _)| **class != item.id && item.category_supplied(class, 1) > 0)
+    {
+        let members = class_burning_order(rules, class, &[]);
+        // One member is asked for the whole class: the first in the order of burning that these imports may bring.
+        let asked = members
+            .iter()
+            .find(|&&(member, _)| !pure_fuel_or_clothing(&rules.goods[member]));
+        let Some(&(_, supply)) = asked.filter(|&&(member, _)| member == good) else {
+            return (target, deficit);
+        };
+        // Supplies are thousandths of the class's unit, the amount millionths.
+        let unit = supply * 1000;
+        let have = members
+            .iter()
+            .map(|&(member, supply)| held(state, place, pop, member) * supply * 1000)
+            .sum();
+        let amount = burned(rates);
+        return (
+            target.max(amount.div_ceil(unit)),
+            deficit.max(amount.saturating_sub(have).div_ceil(unit)),
+        );
+    }
     let wanted = if item.id == "sea_salt" {
         Some((25 * people * days).div_ceil(1000))
     } else {
-        rules.ticking_rates_million.get(&item.id).map(|rates| {
-            let rate = u128::from(rates.get(&current.kind).copied().unwrap_or(0));
-            (people * rate * days).div_ceil(1_000_000)
-        })
+        rules
+            .ticking_rates_million
+            .get(&item.id)
+            .map(|rates| burned(rates).div_ceil(1_000_000))
     };
     match wanted {
         Some(tick) => (

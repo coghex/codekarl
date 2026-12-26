@@ -1017,6 +1017,36 @@ The `island-inishmurray` edit paints the island's five existing marsh cells as p
 | `edits.toml` | `9ac4af3a16074dfc49520d4c6434a9e46eb3b77fa7cfebb8707a6561d95e6b43` |
 | `edits.applied` | `de443fce9c9e30e43b0e27982660586cc67c499d349d9b7243f4262e4ea94af2` |
 
+### CK-733 Tailtiu's raised bog, 25 December 2026
+
+The `tailtiu-raised-bog` edit paints 15 pasture cells as bog, 4.9 km north-northwest of Tailtiu. Eight lie on Tailtiu's land and seven
+beside it, outside every place. The owner approved the eight in record BC and the seven, with the path round the bog, in record BG
+(both 25 December 2026).
+
+**Source.** Gilet, L., Morley, T. R., Flynn, R. and Connolly, J. (2024), Irish Peat Soils Map,
+[doi:10.17605/OSF.IO/27HJ3](https://doi.org/10.17605/OSF.IO/27HJ3), with the paper
+[doi:10.1016/j.geoderma.2024.116933](https://doi.org/10.1016/j.geoderma.2024.116933), under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The archive is the `peat` entry of `materials/sources.toml`, SHA-256
+`052207e4aaa165b58f24ba36a45da414a211074cd94575f5a5744c92eca7076a`.
+
+**Selection.** From `IPSM_shared_june24/raster_dataset/IPSM_soiltype.tif`, class 1, raised bog: the one deposit whose 100 m squares
+share sides, starting at row 1825, column 2633 (near Irish Grid 280744 277450), 384 ha. Each map cell's four corners were taken from
+EPSG:3857 to EPSG:29902, and a cell is painted where the deposit covers more than half of it. Two cells at the edge stay pasture,
+(549, 413) at 46.2% and (544, 413) at 42.4%, and so does the assembly site, (549, 425).
+
+**Confidence.** High that the deposit is there, medium for its area in 768, low for its exact edge: the source is modern and works in
+squares of 100 m.
+
+**Procedure.** As for CK-488, this one edit was applied to the accepted finished layers and the derived layers were made again. Only the
+terrain and fertility of the 15 cells changed; every other layer kept its bytes.
+
+| File | SHA-256 |
+|---|---|
+| `terrain.png` | `31b54f30e6dd1ec3b855c9179546003bee87e2c674d7ee2c20a98839bf1d32ab` |
+| `fertility.png` | `4a3720722c96fcf9867185496c445c7ea1904d742e614f305c69fea51d0c6b4a` |
+| `edits.toml` | `78fd59e3db8aaf37a820fac3f4617e8a911db614a0fe016dd60597db8ee60c46` |
+| `edits.applied` | `604f8a465c0713fa3acaabb025e4416c13eb049ad5a296c381328aac42e5a0bf` |
+
 ## CK-496 material layers
 
 The material layers use the source extracts, their exact releases, checksums and

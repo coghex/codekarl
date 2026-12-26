@@ -1123,6 +1123,7 @@ class IrelandPreviewTests(unittest.TestCase):
                 "path-tory",
                 "path-taghmon",
                 "path-ardmore",
+                "path-connor",
             },
         )
         self.assertEqual(len(baseline["completions"]), 12)
@@ -2261,9 +2262,25 @@ class IrelandStoredTests(unittest.TestCase):
                 "path-tory",
                 "path-taghmon",
                 "path-ardmore",
+                "path-connor",
+                "path-moynagh",
             },
         )
         self.assertEqual(len(seed["completions"]), 12)
+
+    def test_the_moynagh_path_passes_east_of_the_bog(self) -> None:
+        runs = [(549, 398, 401), (548, 403, 410), (549, 412, 421), (548, 423, 423), (549, 425, 425)]
+        course = [[x, y] for x, first, last in runs for y in range(first, last + 1)]
+        link = self.links["path-moynagh"]
+        self.assertEqual(
+            [self.nodes[link[end]]["place"] for end in ("from_node", "to_node")],
+            ["moynagh", "tailtiu"],
+        )
+        stretch = self.stretches[link["stretches"][0][0]]
+        self.assertEqual(len(link["stretches"]), 1)
+        self.assertEqual(stretch["cells"], course)
+        self.assertEqual((stretch["length_m"], stretch["wades"]), (13_861, []))
+        self.assertEqual((stretch["category"], stretch["level"]), ("path", 1))
 
     def test_new_paths_and_connectivity_without_shannon_crossings(self) -> None:
         import hashlib  # noqa: PLC0415  # Compare the unchanged stored courses.
@@ -2278,7 +2295,7 @@ class IrelandStoredTests(unittest.TestCase):
         digest = hashlib.sha256(
             json.dumps(other, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
-        self.assertEqual(digest, "d83b24c6a833bd94f9ca80d9ae917d860bf8c9ac41ba18e696a2f46db2da6028")
+        self.assertEqual(digest, "2d4584228588a8dc3ba79de6568569550df698988520ead2a068b737bcdd883b")
         wide_metres = 20
         context = network.load_context(self.map_dir, self.scenario)
         places = {node["place"]: node for node in self.nodes.values() if node["kind"] == "place"}
@@ -4201,7 +4218,7 @@ class IrelandWaterTests(unittest.TestCase):
             report,
         )
         self.assertIn("stretch 260: landings 214, 163; barge crosses; currach crosses", report)
-        self.assertEqual(len(self.graph["landing"]), 214)
+        self.assertEqual(len(self.graph["landing"]), 213)
         self.assertEqual(self.graph["next_landing_id"], 215)
         section = report.split("## Places joined by land and water\n")[1]
         lines = section.splitlines()

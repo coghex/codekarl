@@ -150,6 +150,7 @@ fn ck539_aged_home_stock_and_retiming_use_the_fresh_count() {
                 wants: &[],
                 cargo_goods: &cargo_goods(looker.rules, &view),
                 available: None,
+                makeable: None,
                 home_snapshot: &home.snapshot,
             },
             journey: &mut journey,
@@ -167,7 +168,7 @@ fn ck539_aged_home_stock_and_retiming_use_the_fresh_count() {
             .unwrap()
             .unwrap();
         assert_eq!(evaluation.meal_suppers(&settled.timing), 2);
-        let units = settled.supplies[fish];
+        let units = settled.supplies.units[fish];
         let roster = crate::food_expedition::planning_roster(
             &rules,
             &state.places[0],
@@ -202,7 +203,7 @@ fn ck539_aged_home_stock_and_retiming_use_the_fresh_count() {
                 1,
                 &settled.cargo,
                 (&empty, 3),
-                &settled.supplies,
+                &settled.supplies.units,
             )
             .unwrap()
             .unwrap();

@@ -30,6 +30,7 @@ fn plan_there(
         wants,
         cargo_goods: &cargo_goods(rules, &view),
         available: None,
+        makeable: None,
         home_snapshot: &home.snapshot,
     };
     work_destination(

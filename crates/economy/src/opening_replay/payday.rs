@@ -176,7 +176,7 @@ fn household_good(rules: &Rules, good: &Good) -> bool {
     good.kcal > 0
         || good.category_supplied("fuel", 1) > 0
         || good.clothing_person_days > 0
-        || rules.ticking_rates_million.contains_key(&good.id)
+        || crate::meal_energy::burned_daily(rules, good)
         || good.niceties_centi > 0
         || good.luxuries_centi > 0
 }

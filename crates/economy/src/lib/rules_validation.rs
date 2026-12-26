@@ -1352,12 +1352,32 @@ impl Rules {
                 ));
             }
         }
+        // A row is a good's or a class's. No good may be burned by two rows (CK-728).
+        let mut burned = BTreeMap::new();
         for (good, rates) in &self.ticking_rates_million {
-            if !goods.contains(good.as_str()) {
-                return Err(refuse(
-                    format!("ticking_rates_million.{good}"),
-                    "unknown good".to_owned(),
-                ));
+            let entry = || format!("ticking_rates_million.{good}");
+            let mut reached = self
+                .goods
+                .iter()
+                .filter(|item| item.id == *good || item.category_supplied(good, 1) > 0)
+                .map(|item| item.id.as_str())
+                .peekable();
+            if reached.peek().is_none() {
+                return Err(refuse(entry(), "unknown good or class".to_owned()));
+            }
+            for id in reached {
+                if goods.contains(good.as_str()) && id != good {
+                    return Err(refuse(
+                        entry(),
+                        format!("names a good and a class with \"{id}\""),
+                    ));
+                }
+                if let Some(other) = burned.insert(id, good) {
+                    return Err(refuse(
+                        entry(),
+                        format!("\"{id}\" is burned by the row of \"{other}\" too"),
+                    ));
+                }
             }
             for pop_type in rates.keys() {
                 if !self.pop_types.iter().any(|item| item.id == *pop_type) {
@@ -1429,10 +1449,11 @@ impl Rules {
                 }
                 for (good, share) in shares {
                     let Some(definition) = self.goods.iter().find(|item| item.id == *good) else {
-                        return Err(refuse(
-                            format!("comfort_profiles.{profile}.{tier}.{good}"),
-                            "unknown good".to_owned(),
-                        ));
+                        self.check_comfort_class(tier, shares, good)
+                            .map_err(|why| {
+                                refuse(format!("comfort_profiles.{profile}.{tier}.{good}"), why)
+                            })?;
+                        continue;
                     };
                     let tier_value = if tier == "niceties" {
                         definition.niceties_centi
@@ -1624,6 +1645,47 @@ impl Rules {
                 "job_giveup_hours".to_owned(),
                 "the give-up and slaughter times must be positive".to_owned(),
             ));
+        }
+        Ok(())
+    }
+}
+
+impl Rules {
+    /// A class may stand in a tier's list of comforts when every member is worth the same there for a unit of the class, and none is
+    /// also listed by itself (CK-729).
+    fn check_comfort_class(
+        &self,
+        tier: &str,
+        shares: &BTreeMap<String, u16>,
+        class: &str,
+    ) -> Result<(), String> {
+        let mut worth: Option<(u128, u128)> = None;
+        for good in &self.goods {
+            let supply = good.category_supplied(class, 1);
+            if supply == 0 {
+                continue;
+            }
+            if shares.contains_key(&good.id) {
+                return Err(format!("its member \"{}\" is listed too", good.id));
+            }
+            let value = u128::from(if tier == "niceties" {
+                good.niceties_centi
+            } else {
+                good.luxuries_centi
+            });
+            if value == 0 {
+                return Err(format!("\"{}\" has zero value in this tier", good.id));
+            }
+            let (first, first_supply) = *worth.get_or_insert((value, supply));
+            if value * first_supply != first * supply {
+                return Err(format!(
+                    "\"{}\" has another value for a unit of the class",
+                    good.id
+                ));
+            }
+        }
+        if worth.is_none() {
+            return Err("unknown good or class".to_owned());
         }
         Ok(())
     }

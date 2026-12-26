@@ -64,7 +64,7 @@ chooses which one shows (default English; a place with no `name_en` shows `name`
   (Ráth Ardachaidh) lies beside Ardagh, which is a place of its own here. `carraig_aille` has none because its established name is its
   Irish one.
 - **Source of each name:** the English label of the place's item in Wikidata (CC0), matched to the authored place by its Irish name and
-  position (the nearest such item, all within 6 km, and a hand check of each; the farthest, Connor, is the only item with its name), with the item's Placenames Database of Ireland (logainm.ie) place number
+  position (the nearest such item, all within 6 km, and a hand check of each; Connor is the only item with its name), with the item's Placenames Database of Ireland (logainm.ie) place number
   (Wikidata property P5097) and its English Wikipedia article where it has them. The submission evidence for CK-423 lists all 125
   places with the item, the logainm.ie number and the article that each name rests on.
 - **Four names rest on other sources, from the CK-423 review and its recheck:** `rathmore` (Rathmore: the Dál nAraidi site of the 682 battle, whose
@@ -147,7 +147,7 @@ The `name` is modern Irish; the English form is given here.
 | `ardagh` | Ardach | Ardagh | monastery | 1 | medium | Gwynn & Hadcock, Medieval Religious Houses: Ireland (1970); annals (AU, AFM) |
 | `scattery` | Inis Cathaigh | Scattery Island | monastery | 2 | high | Gwynn & Hadcock, Medieval Religious Houses: Ireland (1970); annals (AU, AFM) |
 | `nendrum` | Naondroim | Nendrum | monastery | 2 | high | Gwynn & Hadcock, Medieval Religious Houses: Ireland (1970); annals (AU, AFM) |
-| `connor` | Coinnire | Connor | monastery | 1 | low | Gwynn & Hadcock, Medieval Religious Houses: Ireland (1970); annals (AU, AFM) |
+| `connor` | Coinnire | Connor | monastery | 1 | medium | Gwynn & Hadcock, Medieval Religious Houses: Ireland (1970); annals (AU, AFM) |
 | `antrim` | Aontroim | Antrim | monastery | 1 | medium | Gwynn & Hadcock, Medieval Religious Houses: Ireland (1970); annals (AU, AFM) |
 | `saul` | Sabhall | Saul | monastery | 1 | medium | Gwynn & Hadcock, Medieval Religious Houses: Ireland (1970); annals (AU, AFM) |
 | `dromore` | Droim Mór | Dromore | monastery | 1 | medium | Gwynn & Hadcock, Medieval Religious Houses: Ireland (1970); annals (AU, AFM) |
@@ -201,6 +201,7 @@ Each row is a judgement that later research can correct. Each place's own note (
 | G13 | Name forms | Moynagh Lough has no logainm.ie entry; the crannog takes its townland's form, **Maigh nEach**. An Ráth Mhór (Rathmore, Grange of Nilteen, Co. Antrim) remains the designer's form: no Irish form was found online, and Placenames NI is still to be checked. |
 | G14 | Sizes | Sizes rank prominence in the 8th-century annals, not population, which is unknown. Size 4 is for Armagh, Clonmacnoise and Kildare. |
 | G15 | Lagore position | The two references disagree by about 1.5 km (see its note); the draft takes the excavation report's. The preview will show it against the terrain. |
+| G16 | Connor position | Moved on 25 December 2026 from 54.8, -6.295 to 54.806, -6.2106 by the owner's decision (BE): to the village of Connor, 5.5 km east, where the church of the early monastery was rebuilt as the medieval cathedral and St Saviour's stands today (Wikishire, "Connor, County Antrim", and Wikipedia, "Kells and Connor", both read on 25 December 2026). Medium confidence: the position is the village's, not one surveyed to the church. |
 
 ### Notes by place
 
@@ -268,7 +269,7 @@ Each row is a judgement that later research can correct. Each place's own note (
 | `ardagh` | Mel's church |
 | `scattery` | Senán's island monastery |
 | `nendrum` | Mahee Island, Strangford Lough; triple cashel |
-| `connor` | Dál nAraidi church; site position uncertain |
+| `connor` | Dál nAraidi church; at the village of Connor, where the church of the early monastery became the medieval cathedral (St Saviour's) |
 | `antrim` | Early monastery, Steeple site |
 | `saul` | Patrician church |
 | `dromore` | Colmán's monastery |
@@ -406,6 +407,9 @@ and the first proposal;
 approval, then run `python3 assets/map/ireland/network.py accept --record 'approval record'`. The separate
 `python3 assets/map/ireland/network.py check` verifies the stored network without writing it, and `report` prints the stored report. To preview changed costs, use
 `build --recalculate LINK_ID` or `build --recalculate --all`. The tool reads Pillow for the map PNGs.
+
+**The Moynagh path (CK-733).** On 25 December 2026 Tailtiu's raised bog went on the map, and the path from Moynagh to Tailtiu moved to
+the bog's east side: 13,861 m where it was 14,184 m. This is a map decision of the owner (record BG), not evidence of a road of 768.
 
 ## Water a boat can use, and landings (CK-401, slice 3b)
 

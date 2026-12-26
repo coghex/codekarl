@@ -283,6 +283,7 @@ fn outgoing_age_matches_the_original_draw_from_each_stock_source() {
                 wants: &[],
                 cargo_goods: &cargo_goods(&rules, &view),
                 available: None,
+                makeable: None,
                 home_snapshot: &home.snapshot,
             },
             journey: &mut |_, _, _, _, _| Ok(None),
@@ -614,6 +615,7 @@ fn gathering_preserves_the_observer_and_cache_prefix_and_ranks_the_successes() {
         hours: whole(hours),
         paces: (Paces::uniform(1000), Paces::uniform(1000)),
         new: Vec::new(),
+        parts: Vec::new(),
         yearly: 0,
     };
     let early = missing_data("trade.look.journey".into(), "earliest");

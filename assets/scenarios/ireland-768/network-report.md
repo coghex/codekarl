@@ -31,7 +31,7 @@
 - clonmacnoise: node 30
 - cloyne: node 31
 - cong: node 32
-- connor: node 33
+- connor: node 313
 - corco_modruad: node 34
 - cork: node 35
 - croaghan_hill: node 36
@@ -220,7 +220,7 @@
 ## Totals
 - 123 links, 300 stretches, 312 nodes
 - path level 0: 163.443 km
-- path level 1: 1665.899 km
+- path level 1: 1671.123 km
 - path level 3: 579.126 km
 - road level 1: 878.180 km
 - Starting-state disagreements: 19, 20, 23, 25, 28, 29, 31, 42, 43, 45, 47, 60, 61
@@ -482,7 +482,6 @@
 - clonard place node 25: landing 157, crossing stretch 68 from end, left bank, shore (522, 480), approach 0 m; barge 1, currach 0
 - clonmacnoise place node 30: landing 5, river shannon-13 run 0, left bank, shore (386, 508), approach 0 m; barge 20, currach 14
 - cong place node 32: landing 6, river cong-01 run 0, left bank, shore (214, 460), approach 0 m; barge 1, currach 0
-- connor place node 33: landing 7, river main-05 run 0, left bank, shore (610, 175), approach 484 m; barge 1, currach 0
 - cork place node 35: landing 8, river lee-11 run 0, right bank, shore (321, 820), approach 518 m; barge 1, currach 0
 - derry place node 37: landing 9, river foyle-02 run 0, left bank, shore (475, 130), approach 0 m; barge 1, currach 0
 - devenish place node 38: landing 10, open cell (429, 272), shore (429, 273), approach 0 m; barge 10, currach 6
@@ -715,6 +714,7 @@
 - clones: no usable water reached
 - clonfert: no usable water reached
 - cloyne: no usable water reached
+- connor: no usable water reached
 - corco_modruad: no usable water reached
 - croaghan_hill: no usable water reached
 - downpatrick: no usable water reached

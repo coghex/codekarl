@@ -226,7 +226,13 @@ pub fn taste_signals(
             *slot |= wanted;
         }
         for id in tiers.values().flat_map(|tier| tier.keys()) {
-            let index = rules.goods.iter().position(|good| good.id == *id)?;
+            let Some(index) = rules.goods.iter().position(|good| good.id == *id) else {
+                // Of a class every member the culture knows is wanted, and none is under trial (CK-729).
+                for ((slot, good), entry) in added.iter_mut().zip(&rules.goods).zip(culture) {
+                    *slot |= entry.known && good.category_supplied(id, 1) > 0;
+                }
+                continue;
+            };
             added[index] |=
                 culture[index].known || (rules.goods_foundation.trial_pm > 0 && present[index]);
         }

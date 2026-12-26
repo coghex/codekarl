@@ -57,7 +57,8 @@ fn the_noble_pop_type_loads_at_exactly_the_approved_values() {
     assert_eq!(
         rules.comfort_profiles["noble"]["niceties"],
         BTreeMap::from([
-            ("ale".to_owned(), 600),
+            ("light".to_owned(), 12),
+            ("ale".to_owned(), 588),
             ("mead".to_owned(), 200),
             ("honey".to_owned(), 100),
             ("apples".to_owned(), 100),
@@ -72,7 +73,7 @@ fn the_noble_pop_type_loads_at_exactly_the_approved_values() {
         ])
     );
     assert_eq!(rules.ticking_rates_million["herbs"]["noble"], 2000);
-    assert_eq!(rules.ticking_rates_million["beeswax"]["noble"], 2000);
+    assert_eq!(rules.ticking_rates_million["light"]["noble"], 8000);
 }
 
 #[test]

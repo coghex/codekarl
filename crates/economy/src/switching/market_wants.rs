@@ -58,15 +58,19 @@ pub(super) fn wanted_base(
         ));
         let pop_orders = crate::projected_pop_orders(rules, pop)?;
         for (i, good) in rules.goods.iter().enumerate() {
+            let order = Fraction::integer(pop_orders[i]);
             if good.category_supplied("fuel", 1) == 0 {
-                goods[i] = goods[i].add(&Fraction::integer(pop_orders[i]));
+                goods[i] = goods[i].add(&order);
+            } else {
+                // A fuel ordered as a comfort is taken out of the place's output before the rest counts as heat (CK-729).
+                shortages[i] = shortages[i].add(&order);
             }
         }
     }
     for (i, good) in rules.goods.iter().enumerate() {
         let job = Fraction::integer(u128::from(jobs.get(&good.id).copied().unwrap_or(0)));
         if good.category_supplied("fuel", 1) > 0 {
-            shortages[i] = job;
+            shortages[i] = shortages[i].add(&job);
         } else {
             goods[i] = goods[i].add(&job);
         }

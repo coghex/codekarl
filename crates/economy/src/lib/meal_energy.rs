@@ -1,9 +1,11 @@
 //! Meal energy, non-food consumption and household need balances.
 
 use super::{
-    DailyConsumptionLedger, DataError, PlaceState, PopHousing, Rules, add_daily_good, contracts,
-    credit_benefits, culture_goods, drift_value, food_energy, missing_data, spoilage,
+    DailyConsumptionLedger, DataError, Good, PlaceState, PopHousing, PopState, Rules,
+    add_daily_good, contracts, credit_benefits, culture_goods, drift_value, food_energy,
+    missing_data, spoilage,
 };
+use std::collections::BTreeMap;
 
 struct EnergyNeeds {
     necessities: u16,
@@ -55,6 +57,7 @@ pub(super) fn consume_pop_energy(
         fuel_need,
         fuel_burned,
         &meal,
+        prices,
         ledger,
     )
 }
@@ -71,6 +74,7 @@ pub(super) fn finish_pop_energy_meal(
     fuel_need: u64,
     fuel_burned: u64,
     meal: &food_energy::NoonMeal,
+    day_prices: &[u64],
     ledger: &mut DailyConsumptionLedger,
 ) -> Result<u16, DataError> {
     credit_meal(rules, place, pop_index, meal, ledger)?;
@@ -81,6 +85,7 @@ pub(super) fn finish_pop_energy_meal(
         housing,
         fuel_need,
         fuel_burned,
+        day_prices,
         ledger,
     )
 }
@@ -125,6 +130,10 @@ pub(super) fn credit_meal(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The necessities' parts and the day's prices are read together after a meal."
+)]
 pub(super) fn finish_noon_energy(
     rules: &Rules,
     place: &mut PlaceState,
@@ -132,6 +141,7 @@ pub(super) fn finish_noon_energy(
     housing: &PopHousing,
     fuel_need: u64,
     fuel_burned: u64,
+    day_prices: &[u64],
     ledger: &mut DailyConsumptionLedger,
 ) -> Result<u16, DataError> {
     let size = place.pops[pop_index]
@@ -184,6 +194,7 @@ pub(super) fn finish_noon_energy(
         rules,
         place,
         pop_index,
+        day_prices,
         ledger,
         size,
         u128::from(size) * 100,
@@ -193,6 +204,139 @@ pub(super) fn finish_noon_energy(
             surplus_niceties,
         }),
     )
+}
+
+/// Whether homes burn a good a little each day: by a row of its own in the table, or by the row of a class it belongs to.
+pub(crate) fn burned_daily(rules: &Rules, good: &Good) -> bool {
+    rules
+        .ticking_rates_million
+        .keys()
+        .any(|key| *key == good.id || good.category_supplied(key, 1) > 0)
+}
+
+/// The members of a class burned daily with what a unit supplies, in thousandths: the cheapest for its supply first, on a tie the one
+/// that supplies less, then the rules' order (CK-728). A good without a price here has the rules' price.
+pub(crate) fn class_burning_order(
+    rules: &Rules,
+    class: &str,
+    prices_milli: &[u64],
+) -> Vec<(usize, u128)> {
+    let price = |index: usize| {
+        prices_milli.get(index).map_or_else(
+            || u128::from(rules.goods[index].base_price) * 1000,
+            |&price| u128::from(price),
+        )
+    };
+    let mut members = rules
+        .goods
+        .iter()
+        .enumerate()
+        .map(|(index, good)| (index, good.category_supplied(class, 1)))
+        .filter(|&(_, supply)| supply > 0)
+        .collect::<Vec<_>>();
+    members.sort_by(|&(a, a_supply), &(b, b_supply)| {
+        (price(a) * b_supply)
+            .cmp(&(price(b) * a_supply))
+            .then(a_supply.cmp(&b_supply))
+            .then(a.cmp(&b))
+    });
+    members
+}
+
+/// Burn a day's amount of a class from the members a household holds, in whole units. What no unit met waits for the next day while
+/// the household still holds a member; it is then less than a unit of any of them. It is kept at the class's first member.
+fn burn_class(
+    rules: &Rules,
+    pop: &mut PopState,
+    (class, rates): (&str, &BTreeMap<String, u64>),
+    size: u64,
+    day_prices: &[u64],
+    ledger: &mut DailyConsumptionLedger,
+) -> Result<(), DataError> {
+    let rate = rates.get(&pop.kind).copied();
+    if rate == Some(0) {
+        return Ok(());
+    }
+    let refused = |reason| missing_data(format!("ticking_rates_million.{class}"), reason);
+    let members = class_burning_order(rules, class, day_prices);
+    let Some(anchor) = members.iter().map(|&(index, _)| index).min() else {
+        return Ok(());
+    };
+    let holds = |pop: &PopState| members.iter().any(|&(index, _)| pop.stock[index] > 0);
+    if !holds(pop) {
+        if let Some(owed) = pop.consumption.ticking_carries.get_mut(anchor) {
+            *owed = 0;
+        }
+        return Ok(());
+    }
+    let rate = rate.ok_or_else(|| {
+        missing_data(
+            format!("ticking_rates_million.{class}.{}", pop.kind),
+            "rate is missing",
+        )
+    })?;
+    let mut due =
+        u128::from(size) * u128::from(rate) + u128::from(pop.consumption.ticking_carries[anchor]);
+    for &(index, supply) in &members {
+        // Supplies are thousandths of the class's unit, the amount due millionths.
+        let unit = supply
+            .checked_mul(1000)
+            .ok_or_else(|| refused("supply overflow"))?;
+        let used = u64::try_from(due / unit)
+            .unwrap_or(u64::MAX)
+            .min(pop.stock[index]);
+        if used > 0 {
+            burn_units(rules, pop, index, used, ledger)?;
+            due -= u128::from(used) * unit;
+        }
+    }
+    pop.consumption.ticking_carries[anchor] = if holds(pop) {
+        u64::try_from(due).map_err(|_| refused("tick carry exceeds u64"))?
+    } else {
+        0
+    };
+    Ok(())
+}
+
+/// Take whole units of a good burned daily out of a household's store and credit its values.
+fn burn_units(
+    rules: &Rules,
+    pop: &mut PopState,
+    index: usize,
+    used: u64,
+    ledger: &mut DailyConsumptionLedger,
+) -> Result<(), DataError> {
+    let good = &rules.goods[index];
+    add_daily_good(&mut ledger.ticked, index, used, "ledger.daily.ticked")?;
+    ledger.record_culture_opening(&pop.culture, index, used)?;
+    let key = u32::try_from(index)
+        .map_err(|_| missing_data("ticking.spoilage".into(), "good index overflow"))?;
+    let age = pop.consumption.stock_spoilage.get(key);
+    let removed = spoilage::moved_remainder(pop.stock[index], age, used)
+        .ok_or_else(|| missing_data("ticking.spoilage".into(), "invalid spoilage age"))?;
+    pop.consumption.stock_spoilage.set(key, age - removed);
+    pop.stock[index] -= used;
+    // Light from a good that is also a fuel leaves the comfort set-aside no greater than the fuel still held (CK-724).
+    crate::fuel::debit_comfort_first(rules, pop, index, used);
+    credit_benefits(pop, good, used)?;
+    for (tier, value) in [
+        good.necessities_centi,
+        good.niceties_centi,
+        good.luxuries_centi,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        ledger.ticked_benefits_centi[tier] = ledger.ticked_benefits_centi[tier]
+            .checked_add(u128::from(used) * u128::from(value))
+            .ok_or_else(|| {
+                missing_data(
+                    "ledger.daily.ticked_benefits".to_owned(),
+                    "benefit total overflow",
+                )
+            })?;
+    }
+    Ok(())
 }
 
 // Consume non-food goods and update the three slowly moving need tiers after a meal.
@@ -208,6 +352,7 @@ fn finish_pop_consumption(
     rules: &Rules,
     place: &mut PlaceState,
     pop_index: usize,
+    day_prices: &[u64],
     ledger: &mut DailyConsumptionLedger,
     size: u64,
     need: u128,
@@ -217,9 +362,16 @@ fn finish_pop_consumption(
     // The table alone says which goods are burned a little each day; wool, linen and hides have no row (owner ruling, clothing r1).
     for (id, rates) in &rules.ticking_rates_million {
         let Some(index) = rules.goods.iter().position(|good| good.id == *id) else {
+            burn_class(
+                rules,
+                &mut place.pops[pop_index],
+                (id, rates),
+                size,
+                day_prices,
+                ledger,
+            )?;
             continue;
         };
-        let good = &rules.goods[index];
         if place.pops[pop_index].stock[index] == 0 {
             continue;
         }
@@ -258,8 +410,6 @@ fn finish_pop_consumption(
                 )
             })?
             .min(pop.stock[index]);
-        add_daily_good(&mut ledger.ticked, index, used, "ledger.daily.ticked")?;
-        ledger.record_culture_opening(&pop.culture, index, used)?;
         pop.consumption.ticking_carries[index] =
             u64::try_from(numerator % 1_000_000).map_err(|_| {
                 missing_data(
@@ -267,33 +417,7 @@ fn finish_pop_consumption(
                     "tick carry exceeds u64",
                 )
             })?;
-        let key = u32::try_from(index)
-            .map_err(|_| missing_data("ticking.spoilage".into(), "good index overflow"))?;
-        let age = pop.consumption.stock_spoilage.get(key);
-        let removed = spoilage::moved_remainder(pop.stock[index], age, used)
-            .ok_or_else(|| missing_data("ticking.spoilage".into(), "invalid spoilage age"))?;
-        pop.consumption.stock_spoilage.set(key, age - removed);
-        pop.stock[index] -= used;
-        // Light from a good that is also a fuel leaves the comfort set-aside no greater than the fuel still held (CK-724).
-        crate::fuel::debit_comfort_first(rules, pop, index, used);
-        credit_benefits(pop, good, used)?;
-        for (tier, value) in [
-            good.necessities_centi,
-            good.niceties_centi,
-            good.luxuries_centi,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            ledger.ticked_benefits_centi[tier] = ledger.ticked_benefits_centi[tier]
-                .checked_add(u128::from(used) * u128::from(value))
-                .ok_or_else(|| {
-                    missing_data(
-                        "ledger.daily.ticked_benefits".to_owned(),
-                        "benefit total overflow",
-                    )
-                })?;
-        }
+        burn_units(rules, pop, index, used, ledger)?;
     }
     let pop_type = rules
         .pop_types

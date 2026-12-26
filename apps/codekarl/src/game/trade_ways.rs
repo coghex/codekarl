@@ -3198,7 +3198,8 @@ mod tests {
     }
 
     /// CK-455 section 1: the fixture's reference trace. CK-451 changes the opening economy and goods, so its trace is refreshed;
-    /// so does CK-683, by which a party takes out goods only for what fits its way back, and CK-724 with the good tallow. Further changes to the clipper, caches or searches
+    /// so does CK-683, by which a party takes out goods only for what fits its way back, CK-724 with the good tallow, CK-731 with the
+    /// vehicles, own animals and trip food a trader reckons with, and CK-732 and CK-733 with Connor's new place and the Moynagh path. Further changes to the clipper, caches or searches
     /// must reproduce this opening byte for byte. `CK455_RECORD_TRACE=1` writes it anew.
     #[test]
     fn the_fixture_look_trace_is_the_one_recorded_with_the_original_clipper() {

@@ -79,6 +79,7 @@ fn job_collection_leaves_personal_and_account_estate_goods_in_place() {
         &locks,
         &vec![0; rules.goods.len()],
         &mut crate::spoilage::Ages::default(),
+        false,
     )
     .unwrap();
     assert_eq!(held[oats], 0);
@@ -101,6 +102,7 @@ fn job_collection_leaves_personal_and_account_estate_goods_in_place() {
         &locks,
         &vec![0; rules.goods.len()],
         &mut crate::spoilage::Ages::default(),
+        false,
     )
     .unwrap();
     assert_eq!(other[oats], 10);
@@ -149,6 +151,7 @@ fn waiting_collection_respects_the_live_status_reserve() {
         &locks,
         &vec![0; rules.goods.len()],
         &mut crate::spoilage::Ages::default(),
+        false,
     )
     .unwrap();
     assert_eq!(
@@ -165,6 +168,7 @@ fn waiting_collection_respects_the_live_status_reserve() {
         &locks,
         &vec![0; rules.goods.len()],
         &mut crate::spoilage::Ages::default(),
+        false,
     )
     .unwrap();
     assert_eq!(got[cattle], 0);
@@ -203,6 +207,7 @@ fn waiting_collection_respects_the_estate_aware_reserve() {
         &locks,
         &vec![0; rules.goods.len()],
         &mut crate::spoilage::Ages::default(),
+        false,
     )
     .unwrap();
     assert_eq!(got[0], 0);
@@ -237,6 +242,7 @@ fn job_collection_cannot_draw_another_owners_building_lock() {
         &locks,
         &vec![0; rules.goods.len()],
         &mut crate::spoilage::Ages::default(),
+        false,
     )
     .unwrap();
     assert!(got[oats] > 0);

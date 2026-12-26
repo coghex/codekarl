@@ -471,6 +471,7 @@ mod wages;
 pub(crate) use stock::deliver_good;
 pub(crate) use stock::fill_job_with_locks;
 pub(crate) use stock::good_index;
+pub(crate) use stock::in_harness;
 pub(crate) use stock::lack_of;
 pub(crate) use stock::lacks;
 pub(crate) use stock::place_head;

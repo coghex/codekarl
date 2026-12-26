@@ -85,6 +85,7 @@ fn loads(rules: &Rules, place: &PlaceState, pop: usize, good: usize, units: u64)
         &PlaceEstateLocks::default(),
         &vec![0; rules.goods.len()],
         &mut crate::spoilage::Ages::default(),
+        false,
     )
     .unwrap()
     .goods[good]

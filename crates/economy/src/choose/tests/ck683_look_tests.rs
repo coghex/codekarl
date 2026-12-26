@@ -82,6 +82,7 @@ pub(super) fn look_with<R>(
             wants,
             cargo_goods: &cargo_goods(rules, view),
             available: None,
+            makeable: None,
             home_snapshot: &home.snapshot,
         },
         journey: &mut journey,
@@ -274,7 +275,7 @@ fn food_for(rules: &Rules, state: &EconomyState, suppers: u64) -> Option<Vec<(St
         evaluation.supplies_for(&timing, &ON_FOOT, &[], 1)
     })
     .map(|supplies| {
-        let taken = supplies.iter().zip(&rules.goods);
+        let taken = supplies.units.iter().zip(&rules.goods);
         taken
             .filter(|(units, _)| **units > 0)
             .map(|(units, item)| (item.id.clone(), *units))
@@ -327,9 +328,10 @@ fn ck683_a_trip_without_a_supper_takes_only_what_the_cart_wears() {
         assert_eq!(evaluation.meal_suppers(&timing), 0);
         evaluation.supplies_for(&timing, &WITH_CART, &vehicles, 1)
     });
+    let supplies = supplies.map(|supplies| (supplies.units, supplies.food));
     let mut worn = nothing;
     worn[good(&rules, "hardwood")] = 4;
-    assert_eq!(supplies, Some(worn));
+    assert_eq!(supplies, Some((worn, None)));
 }
 
 #[test]
@@ -347,10 +349,93 @@ fn ck683_the_food_is_chosen_again_when_the_trip_gets_longer() {
             .settle(&ON_FOOT, &[], 1, &nothing, &nothing, 2)
             .unwrap()
             .unwrap();
-        (settled.supplies, evaluation.meal_suppers(&settled.timing))
+        (
+            settled.supplies.units,
+            evaluation.meal_suppers(&settled.timing),
+        )
     });
     let mut oats = nothing;
     oats[good(&rules, "oats")] = suppers;
     assert!(suppers > 2);
     assert_eq!(supplies, oats);
+}
+
+#[test]
+fn ck731_a_trip_is_charged_for_the_food_it_eats_and_for_all_of_a_food_that_does_not_keep() {
+    // What a cart that wears four wood packs for these suppers, and what the food of it costs.
+    let packed = |rules: &Rules, state: &EconomyState, suppers: u64| {
+        let nothing = vec![0; rules.goods.len()];
+        let supplies = look(rules, state, &[], &mut || 2, |evaluation| {
+            let vehicles = WITH_CART.vehicles();
+            let trade = (&nothing[..], suppers + 1);
+            let timing = evaluation
+                .timing(&WITH_CART, &vehicles, 1, &nothing, trade, &nothing)
+                .unwrap()
+                .unwrap();
+            assert_eq!(evaluation.meal_suppers(&timing), suppers);
+            evaluation.supplies_for(&timing, &WITH_CART, &vehicles, 1)
+        })
+        .unwrap();
+        let home = &state.places[0];
+        let wood = good(rules, "hardwood");
+        let wear = u128::from(supplies.units[wood]) * price(home, wood);
+        assert!(wear > 0);
+        let cost = supplies.cost(rules, home, (SUPPER * suppers).into());
+        let food = supplies.food.unwrap();
+        (food, cost - i128::try_from(wear).unwrap())
+    };
+    // Peas at 1,000 thousandths: 3,411 of the 7,000 kcal of the one unit are eaten, 487.3 thousandths' worth. They spoil as slowly
+    // as the shipped grain, so none is packed against it.
+    let (mut rules, state) = walker(1, false, 80);
+    rules.expedition.wear_hours = 1;
+    let peas = good(&rules, "peas_beans");
+    rules.goods[peas].kcal = 7000;
+    for spoil_ppm in [0, 141] {
+        rules.goods[peas].spoil_ppm = spoil_ppm;
+        let (food, cost) = packed(&rules, &state, 1);
+        assert_eq!((food.good, food.units, food.keeps), (peas, 1, true));
+        assert_eq!(cost, 488);
+    }
+    // Fish at 2,000 for five suppers of a unit each: more than five are packed, for some spoil, and all are charged.
+    let (mut rules, state) = walker(1, true, 80);
+    rules.expedition.wear_hours = 1;
+    rules.goods[peas].kcal = 0;
+    let (food, cost) = packed(&rules, &state, 5);
+    assert_eq!((food.good, food.keeps), (good(&rules, "white_fish"), false));
+    assert!(food.units > 5);
+    assert_eq!(cost, i128::from(food.units) * 2000);
+}
+
+#[test]
+fn ck731_a_trip_that_would_lose_by_the_food_it_brings_home_is_made() {
+    // Two casks, eight hours each way: one supper, from a great sack of oats, the cheapest food for its hunger.
+    let (mut rules, mut state, wants) = cask_trade(2);
+    let oats = good(&rules, "oats");
+    rules.goods[oats].kcal = 100_000_000;
+    for place in &mut state.places {
+        settle_the_rest(&rules, place, &[]);
+    }
+    let [home, dest] = &mut state.places[..] else {
+        panic!("two places");
+    };
+    want(&rules, home, PEASANT, "white_fish", 20);
+    spare(&rules, home, PEASANT, "barley", 60);
+    spare(&rules, dest, CLERGY, "white_fish", 40_000);
+    want(&rules, dest, CLERGY, "barley", 60);
+    let gain = |state: &EconomyState| {
+        let parties = BTreeMap::from([(WITH_CART.party(&rules), vec!["dest".to_owned()])]);
+        let worked = look(&rules, state, &wants, &mut || 8, |evaluation| {
+            evaluation.cheapest(&[WITH_CART], &parties)
+        });
+        let Worked { plan, gain, .. } = worked.unwrap().expect("a plan that gains");
+        assert_eq!(plan.supplies[oats], 1);
+        assert!((1..100_000).contains(&plan.planned_food_kcal));
+        gain
+    };
+    let cheap = gain(&state);
+    // Now the sack is worth more than the whole trip gains, but nine tenths of it and more come home.
+    let sack = u64::try_from(cheap / 1000).unwrap() + 2;
+    set_price(&rules, &mut state.places[0], "oats", sack);
+    let dear = gain(&state);
+    assert!(dear > 0 && dear < cheap);
 }

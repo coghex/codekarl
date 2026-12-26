@@ -444,6 +444,34 @@ fn a_ticking_good_is_asked_for_against_the_larger_target() {
 }
 
 #[test]
+fn ck728_a_class_burned_daily_is_asked_for_once_as_its_wax_less_every_member_held() {
+    let mut rules = rules();
+    let (tallow, wax) = (good(&rules, "tallow"), good(&rules, "beeswax"));
+    rules.goods[wax].pop_limit_milli = 1_000_000_000;
+    // 625 monks burn five of light a day, 1,200 in 240 days: 240 pounds of wax. Tallow they hold counts.
+    for (kind, held, given) in [
+        ("clergy", 0, 240),
+        ("clergy", 201, 200),
+        ("clergy", 1200, 0),
+        ("peasant", 0, 0),
+    ] {
+        let mut home = place(&rules, "home", 625, 0);
+        home.pops[0].kind = kind.to_owned();
+        home.pops[0].stock[tallow] = held;
+        let maker = place(&rules, "maker", 6, 4);
+        let mut state = state(vec![home, maker]);
+        let handoff = handoff(&rules, &state, &[("maker", "beeswax", 1000, 1000)]);
+        ok(
+            &rules,
+            &mut state,
+            &handoff,
+            &mut Table::new(&[("home", "maker", 0)]),
+        );
+        assert_eq!(state.places[0].pops[0].stock[wax], given, "{kind} {held}");
+    }
+}
+
+#[test]
 fn pooled_clothing_asks_the_dearest_per_person_day_first_and_stops_when_the_year_is_covered() {
     let mut rules = rules();
     rules.expedition.opening.target_days = 365;

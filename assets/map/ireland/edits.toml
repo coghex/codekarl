@@ -2118,3 +2118,12 @@ confidence = "high on the site, low on the extent (one cell of about 70 ha, larg
 paint = "pasture"
 region = { circle = [54.21, -10.128, 0.3] }
 where = { terrain = ["sea"] }
+
+[[edit]]
+id = "tailtiu-raised-bog"
+area = "Raised bog NNW of Tailtiu, continuing north of its land"
+reason = "Gilet et al. Irish Peat Soils Map 2024, IPSM_soiltype class 1, DOI 10.17605/OSF.IO/27HJ3. Majority cover of one contiguous deposit near Irish Grid 280744 277450. Keep the assembly ground open."
+confidence = "high for presence, medium for extent in 768, low for the precise edge"
+paint = "bog"
+region = { polygon = [[53.7575671, -6.7945464], [53.7575671, -6.7643989], [53.7441975, -6.7643989], [53.7441975, -6.7719358], [53.7397400, -6.7719358], [53.7397400, -6.7945464]] }
+where = { terrain = ["pasture"] }

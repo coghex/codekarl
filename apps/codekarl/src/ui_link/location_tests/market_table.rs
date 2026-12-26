@@ -635,10 +635,8 @@ note('after_all ' .. #panel_shown)",
     );
     // CK-588's replayed stocks change the visible market rows on this shipped start. CK-681 adds clay, dug in the summer before, CK-724 tallow.
     assert_eq!(pnote(&rig, "goods "), "goods 43");
-    assert_eq!(
-        pnote(&rig, "untagged "),
-        "untagged herbs,beeswax,wrought iron"
-    );
+    // CK-728 tags beeswax, with tallow, as light.
+    assert_eq!(pnote(&rig, "untagged "), "untagged herbs,wrought iron");
     assert_eq!(
         pnote(&rig, "pcount "),
         "pcount ",
@@ -648,7 +646,7 @@ note('after_all ' .. #panel_shown)",
     rig.opened();
     assert_eq!(
         pnote(&rig, "ppicker "),
-        "ppicker filter clay,clothing,container,cordage,dairy,fabric,fish,food,fresh fish,fresh meat,fuel,herd,meat,milk,roundwood,straw,tools,wood",
+        "ppicker filter clay,clothing,container,cordage,dairy,fabric,fish,food,fresh fish,fresh meat,fuel,herd,light,meat,milk,roundwood,straw,tools,wood",
         "the tags the goods carry, with no heading"
     );
     ppick_click(&mut rig, "herd");

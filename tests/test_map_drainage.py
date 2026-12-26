@@ -115,10 +115,15 @@ class IslandEditTests(unittest.TestCase):
             ("island-inis-patraic", (640, 450), "sea"),
             ("island-inishglora", (102, 310), "sea"),
         ]
-        self.assertEqual([entry["id"] for entry in edits[-7:]], [item[0] for item in expected])
+        names = [entry["id"] for entry in edits]
+        for name, _, _ in expected:
+            self.assertEqual(names.count(name), 1, name)
+        first = names.index(expected[0][0])
+        islands = edits[first : first + len(expected)]
+        self.assertEqual([entry["id"] for entry in islands], [item[0] for item in expected])
         earth = 6_378_137.0
         half = math.pi * earth
-        for edit, (name, target, water) in zip(edits[-7:], expected, strict=True):
+        for edit, (name, target, water) in zip(islands, expected, strict=True):
             with self.subTest(edit=name):
                 self.assertEqual(edit["paint"], "pasture")
                 self.assertEqual(edit["where"], {"terrain": [water]})

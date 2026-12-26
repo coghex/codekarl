@@ -29,6 +29,7 @@ mod routes;
 mod support;
 mod tides;
 mod timing;
+mod vehicle_parts;
 
 use support::{
     Table, all_looked, at_paces, fixed, look, paced, peasant, plan_of, rules, step, the_job, water,

@@ -3864,13 +3864,19 @@ fn ck467_accepted_seed_768_reference() {
         // So do the opening's cattle (CK-715), a base client's render of 1% (CK-721) and the good tallow (CK-724), here together.
         // CK-727 raises the infirm's cold rate to the elders', which moves the saved shares of a cold death in their cells after the first day.
         // CK-730 moves the births of three generated place children away from their siblings', which changes their life logs. The archive is unchanged.
+        // CK-728 and CK-729 give monks and nobles light from tallow or wax and a store of it, from the year before the start on; the archive and
+        // the logs are unchanged.
+        // CK-732 puts Connor at its village with a lumber camp, which changes its land, buildings, people and trade from the start, and with them
+        // the economy. The archive and the logs are unchanged.
+        // CK-733 puts Tailtiu's raised bog on the map, where its farm cuts turf from the start, and takes the Moynagh path round it; both move the
+        // economy. The archive and the logs are unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_796,
                 0x6603_4af0_e3f3_b339,
-                0xa1c4_a701_f15b_cb9e,
+                0x44c1_0800_4b0f_f5cc,
             )
         } else {
             (
@@ -3878,7 +3884,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_110_060,
                 0xb1c0_c9ce_6b4a_7052,
-                0xf600_a929_6752_6da6,
+                0x704f_1f14_37e7_37e4,
             )
         };
         actuals.push((
@@ -4276,6 +4282,10 @@ fn recorded() -> Vec<RecordedPlace> {
     places
 }
 
+/// Camps that the scenario gained after `ck498_recorded_fuel_picture.txt` was recorded, with their levels: Connor's came with its move to
+/// the village (CK-732).
+const CAMPS_ADDED_SINCE: [(&str, u32); 1] = [("connor", 1)];
+
 /// CK-498 section 4, the placement: for every 768 place with `L` of the recorded woodcutting levels at least 1, a peasant lumber camp of
 /// `L` levels, and the farm written in units as the baseline farm's occupied units less `5L` (`farm_units`): the opening's farm occupies
 /// at most that many, so the moved units are never refilled with food. Every shipped camp fits (the opening placed it and the data load).
@@ -4298,9 +4308,13 @@ fn the_768_start_moves_the_recorded_woodcutting_into_peasant_camps() {
             .filter(|building| building.kind == "lumber_camp")
             .collect();
         let place = &recorded.place;
+        let added = CAMPS_ADDED_SINCE
+            .iter()
+            .find(|(id, _)| id == place)
+            .map_or(0, |(_, levels)| *levels);
         assert_eq!(
             camps.iter().map(|camp| camp.levels).sum::<u32>(),
-            recorded.wood,
+            recorded.wood + added,
             "{place}: camp levels"
         );
         assert!(
@@ -4310,7 +4324,11 @@ fn the_768_start_moves_the_recorded_woodcutting_into_peasant_camps() {
             "{place}: owner type"
         );
         if recorded.wood == 0 {
-            assert!(data.places[place].lumber_camps.is_empty(), "{place}");
+            assert_eq!(
+                data.places[place].lumber_camps.is_empty(),
+                added == 0,
+                "{place}"
+            );
             assert_eq!(data.places[place].farm_units, None, "{place}");
             continue;
         }
@@ -4385,6 +4403,57 @@ fn the_768_start_keeps_its_recorded_fuel_capacity() {
         fs::write(path, report.join("\n") + "\n").unwrap();
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// CK-733: Tailtiu's land holds eight cells of raised bog, and its farm cuts turf there on two levels, chosen by the start itself, beside
+/// its fields and the herds it had without the bog.
+#[test]
+fn the_768_start_cuts_turf_on_tailtius_raised_bog() {
+    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    // The game as a player starts it. The economy fixtures without named people open with other herds here.
+    let (_dir, game, _) = shipped(768);
+    let scenario = ck_map::load_scenario(assets().join("scenarios/ireland-768")).unwrap();
+    let economy = &game.simulation.state().economy;
+    let land = crate::game::economy::land_counts(&scenario, &rules.terrain_order).unwrap();
+    let at = scenario
+        .locations
+        .iter()
+        .position(|location| location.id == "tailtiu")
+        .unwrap();
+    assert_eq!(land[at].land_cells.get("bog"), Some(&8));
+    let place = economy
+        .places
+        .iter()
+        .find(|place| place.id == "tailtiu")
+        .unwrap();
+    let farm = place
+        .buildings
+        .iter()
+        .find(|building| building.kind == "farm")
+        .unwrap();
+    let methods = &rules
+        .buildings
+        .iter()
+        .find(|item| item.id == "farm")
+        .unwrap()
+        .methods;
+    let grounds = |id: &str| -> Vec<Option<&str>> {
+        farm.level_records
+            .iter()
+            .filter(|record| methods[record.method as usize].id == id && !record.paused)
+            .map(|record| record.ground.as_deref())
+            .collect()
+    };
+    assert_eq!(grounds("turf_cutting"), [Some("bog"); 2]);
+    assert_eq!(grounds("mixed_farming").len(), 20);
+    let herds: Vec<(&str, u64)> = rules
+        .herd_species
+        .iter()
+        .zip(&farm.herds)
+        .filter(|(_, head)| **head > 0)
+        .map(|(species, head)| (species.animal.as_str(), *head))
+        .collect();
+    assert_eq!(herds, [("cattle", 161), ("sheep", 135)]);
 }
 
 /// The annual hardwood the 768 start's forestry levels make at the staffing its opening hired, fully ramped, in thousandths of a load,

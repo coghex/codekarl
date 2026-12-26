@@ -30,6 +30,7 @@ mod choose;
 pub mod clientship;
 pub mod clothing;
 pub mod cold;
+mod comfort_groups;
 pub mod condition_opening;
 pub mod condition_seed;
 pub mod condition_start;

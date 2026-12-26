@@ -388,7 +388,8 @@ fn shipped_goods_have_the_owner_approved_tags() {
         ("bog_ore", &["iron_ore"][..]),
         ("shells", &["lime_source"][..]),
         ("iron_tools", &["tools"][..]),
-        ("tallow", &["fuel"][..]),
+        ("tallow", &["fuel", "light"][..]),
+        ("beeswax", &["light"][..]),
     ]);
     for good in &rules.goods {
         let expected_tags = expected.get(good.id.as_str()).copied().unwrap_or_default();
@@ -415,21 +416,22 @@ fn shipped_ticking_rate_matrix_matches_owner_signoff() {
         ])
     );
     assert_eq!(
-        rules.ticking_rates_million["beeswax"],
+        rules.ticking_rates_million["light"],
         BTreeMap::from([
-            ("clergy".to_owned(), 4_000),
-            ("labourer".to_owned(), 500),
-            ("noble".to_owned(), 2_000),
-            ("peasant".to_owned(), 250),
+            ("clergy".to_owned(), 8_000),
+            ("labourer".to_owned(), 0),
+            ("noble".to_owned(), 8_000),
+            ("peasant".to_owned(), 0),
         ])
     );
+    assert_eq!(rules.ticking_rates_million.len(), 2);
     let beeswax = rules
         .goods
         .iter()
         .find(|good| good.id == "beeswax")
         .unwrap();
     assert_eq!(beeswax.niceties_centi, 500);
-    assert!(!rules.ticking_rates_million.contains_key("wool"));
+    assert_eq!(beeswax.category_supplied("light", 1), 5000);
 }
 
 #[test]
