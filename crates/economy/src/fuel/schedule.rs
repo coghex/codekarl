@@ -138,7 +138,10 @@ impl Schedule {
                 .iter()
                 .filter(|building| !building.abandoned)
             {
-                add_credits(rules, building, &quality, start, &mut credits)?;
+                for made in level_fuels(rules, building, &quality, start)? {
+                    let heat = StartDemand::fuel_credit(rules, &vec![(made.good, made.units)]);
+                    credits.push((made.season.to_vec(), heat));
+                }
             }
         }
         Ok(Self { used, credits })
@@ -208,46 +211,63 @@ impl Schedule {
     }
 }
 
-/// Add the season and heat of every home fuel that each level of `building` makes in a season, as the start credits the level.
-fn add_credits(
-    rules: &Rules,
+/// A home fuel that one level makes in a season: the units of its yearly output, as the start credits the level.
+pub(super) struct LevelFuel<'a> {
+    pub(super) good: usize,
+    pub(super) season: &'a [u16],
+    pub(super) units: u128,
+}
+
+/// Every home fuel that each level of `building` makes in a season.
+pub(super) fn level_fuels<'a>(
+    rules: &'a Rules,
     building: &BuildingState,
     quality: &FarmlandQuality,
     start: (u16, u8),
-    credits: &mut Vec<(Vec<u16>, u128)>,
-) -> Result<(), DataError> {
+) -> Result<Vec<LevelFuel<'a>>, DataError> {
     let definition = rules
         .buildings
         .iter()
         .find(|definition| definition.id == building.kind)
         .ok_or_else(|| fail("unknown building"))?;
+    let by_method = definition
+        .methods
+        .iter()
+        .map(|method| {
+            rules
+                .goods
+                .iter()
+                .enumerate()
+                .filter(|(_, good)| {
+                    is_home_fuel(good) && method.annual_output.contains_key(&good.id)
+                })
+                .filter_map(|(index, good)| {
+                    let season = rules.seasons.get(production_season(method, &good.id))?;
+                    Some((index, good, season.as_slice()))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let mut fuels = Vec::new();
     for record in &building.level_records {
-        let method = definition
-            .methods
+        let made = by_method
             .get(record.method as usize)
             .ok_or_else(|| fail("unknown method"))?;
-        let fuels = rules
-            .goods
-            .iter()
-            .enumerate()
-            .filter(|(_, good)| is_home_fuel(good) && method.annual_output.contains_key(&good.id))
-            .filter_map(|(index, good)| {
-                let season = rules.seasons.get(production_season(method, &good.id))?;
-                Some((index, good, season))
-            })
-            .collect::<Vec<_>>();
-        if fuels.is_empty() {
+        if made.is_empty() {
             continue;
         }
         let one = std::slice::from_ref(record);
         let output = opening_output_for_records(rules, definition, one, None, start, quality)?;
-        for (index, good, season) in fuels {
+        for &(index, good, season) in made {
             let units = u128::from(output.get(&good.id).copied().unwrap_or(0));
-            let heat = StartDemand::fuel_credit(rules, &vec![(index, units)]);
-            credits.push((season.clone(), heat));
+            fuels.push(LevelFuel {
+                good: index,
+                season,
+                units,
+            });
         }
     }
-    Ok(())
+    Ok(fuels)
 }
 
 #[cfg(test)]

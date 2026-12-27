@@ -279,6 +279,7 @@ fn the_picture_shades_free_forest_and_bog_and_colours_the_cells_cut_there() {
         ore_factor_pm: 900,
         weight_pm: 900,
         boat: None,
+        boat_wear: ck_economy::boat_wear::BoatWear::default(),
         paused: false,
         number: 0,
         method: 0,
@@ -569,6 +570,9 @@ fn prepare_inner(
                 .map_err(|error| format!("save {}: {error}", path.display()))?;
             ck_economy::validate_switch_years(&save.state.economy, date.year, date.month)
                 .map_err(|error| format!("save {}: {error}", path.display()))?;
+            ck_economy::boat_wear::set_ways(rules, &land_for_switching, &mut save.state.economy)
+                .and_then(|()| ck_economy::boat_wear::validate(rules, &save.state.economy, date))
+                .map_err(|error| format!("save {}: {error}", path.display()))?;
         }
         validate_weather_list(weather.as_deref(), &save.state.lows)?;
         super::character_storage::Storage::validate(&storage.path, &save.state)
@@ -858,6 +862,7 @@ fn prepare_inner(
         }
         state.economy.waters.seed = seed;
         if let Some(rules) = economy_rules.as_deref() {
+            ck_economy::boat_wear::set_ways(rules, &land_for_switching, &mut state.economy)?;
             ck_economy::initialize_supper(rules, &mut state.economy, start_time.hours())
                 .map_err(|e| e.to_string())?;
         }
@@ -1490,7 +1495,7 @@ impl ViewWiring {
     /// carries are below their denominators, which depend on each place's mean fertility.
     pub(super) fn level_validation(
         &self,
-    ) -> impl Fn(&GameState, Date) -> Result<(), String> + Send + 'static {
+    ) -> impl Fn(&mut GameState, Date) -> Result<(), String> + Send + 'static {
         let rules = self.rules.clone();
         let weather = self.weather.clone();
         let lands = self.land_by_place.clone();
@@ -1501,7 +1506,9 @@ impl ViewWiring {
                     ck_economy::validate_level_records(rules, &state.economy)?;
                     ck_economy::validate_water_access(rules, &lands, &state.economy)?;
                     ck_economy::ore_claims::validate_saved_claims(rules, &lands, &state.economy)?;
-                    ck_economy::validate_switch_years(&state.economy, date.year, date.month)
+                    ck_economy::validate_switch_years(&state.economy, date.year, date.month)?;
+                    ck_economy::boat_wear::set_ways(rules, &lands, &mut state.economy)?;
+                    ck_economy::boat_wear::validate(rules, &state.economy, date)
                 }
                 None => Ok(()),
             }
@@ -3550,7 +3557,8 @@ pub(crate) fn nearby_places(
     nearby_places_for_locations(&locations, max_range_m)
 }
 
-/// Direct projected map distances between authored positions, through an inclusive metre limit.
+/// The other places within `limit_m` of each place, the limit included, nearest first and ties in scenario order: the great-circle
+/// distance on the ground in whole metres between authored positions, as in [`marriage_reach`].
 fn sea_neighbours(
     scenario: &ck_map::Scenario,
     limit_m: u32,
@@ -3567,8 +3575,6 @@ fn sea_neighbours_for_positions(
     locations: &[(String, ck_map::FixedPoint)],
     limit_m: u32,
 ) -> BTreeMap<String, Vec<ck_economy::NearbyPlace>> {
-    let bound = u128::from(limit_m) * 32_768;
-    let bound_squared = bound * bound;
     let mut result = BTreeMap::new();
     for (index, (id, point)) in locations.iter().enumerate() {
         let mut neighbours = Vec::new();
@@ -3576,12 +3582,9 @@ fn sea_neighbours_for_positions(
             if index == other_index {
                 continue;
             }
-            let dx = i128::from(point.x) - i128::from(other.x);
-            let dy = i128::from(point.y) - i128::from(other.y);
-            let square =
-                u128::try_from(dx * dx + dy * dy).expect("squared map distance is nonnegative");
-            if square * 839_u128.pow(2) <= bound_squared {
-                let metres = square.isqrt() * 839 / 32_768;
+            if let Some(metres) = ck_map::great_circle_metres(*point, *other)
+                && metres <= u64::from(limit_m)
+            {
                 neighbours.push((metres, other_index, other_id.clone()));
             }
         }
@@ -3877,21 +3880,33 @@ mod nearby_place_tests {
 
     #[test]
     fn sea_neighbours_use_exact_authored_positions_and_an_inclusive_limit() {
+        // At 53.4 degrees north 100 cells (83,900 m on the projected map) are 50,023 m on the ground and 60 cells are 30,014 m.
+        let source = ck_map::project(53.4, -6.0).expect("a real position");
+        let east = |fixed: i32| ck_map::FixedPoint {
+            x: source.x + fixed,
+            y: source.y,
+        };
         let positions = vec![
-            ("a".to_owned(), ck_map::FixedPoint { x: 0, y: 0 }),
-            ("b".to_owned(), ck_map::FixedPoint { x: 32_768, y: 0 }),
-            ("c".to_owned(), ck_map::FixedPoint { x: 32_769, y: 0 }),
+            ("source".to_owned(), source),
+            // A metre past "east", in the same cell.
+            ("beyond".to_owned(), east(100 * 32_768 + 66)),
+            ("east".to_owned(), east(100 * 32_768)),
+            ("west".to_owned(), east(-100 * 32_768)),
+            ("near".to_owned(), east(60 * 32_768)),
         ];
-        let sea = sea_neighbours_for_positions(&positions, 839);
         assert_eq!(
-            sea["a"]
+            ck_map::cell_of(positions[1].1),
+            ck_map::cell_of(positions[2].1)
+        );
+        let sea = sea_neighbours_for_positions(&positions, 50_023);
+        assert_eq!(
+            sea["source"]
                 .iter()
                 .map(|p| (p.id.as_str(), p.distance_m))
                 .collect::<Vec<_>>(),
-            [("b", 839)]
+            [("near", 30_014), ("east", 50_023), ("west", 50_023)],
+            "nearest first, a tie in scenario order"
         );
-        assert_eq!(sea["b"][0].id, "c");
-        assert_eq!(sea["b"][1].id, "a");
     }
 
     #[test]
@@ -4058,6 +4073,15 @@ mod nearby_place_tests {
             .find(|place| place.id == "drumcliff")
             .expect("Drumcliff is inside the 100 km list");
         assert!(drumcliff.distance_m <= 30_000);
+
+        // The sea links the disease pass reads, measured on the ground too.
+        let seas = super::JointMaps::new(&scenario).seas;
+        for (from, to) in [("bangor", "lusk"), ("lusk", "bangor")] {
+            let link = seas[from].iter().find(|place| place.id == to);
+            let metres = link.expect("within 200 km on the ground").distance_m;
+            assert!((129_900..=129_950).contains(&metres), "{metres}");
+        }
+        assert!(seas.values().flatten().all(|p| p.distance_m <= 200_000));
     }
 
     #[test]
@@ -7885,7 +7909,7 @@ pub(super) mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "c54746982b5604ba"
+            "941d8a863fbc6dc2"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();

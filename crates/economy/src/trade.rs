@@ -41,14 +41,17 @@ pub struct VehicleAnimal {
     pub count: u64,
 }
 
-/// What a stretch of 30 days' travel uses up (T23).
+/// What a stretch of travel uses up (T23).
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct VehicleWear {
     /// The good used up.
     pub good: String,
-    /// Whole units for each 30 days of travel.
+    /// Whole units for each stretch.
     pub units: u64,
+    /// The hours of movement in a stretch; none for the expedition rules' `wear_hours` (CK-741).
+    #[serde(default)]
+    pub hours: Option<u64>,
 }
 
 /// One kind of vehicle: a row of the spec's section 3.1, in the order the rules list them.
@@ -94,6 +97,12 @@ pub struct VehicleKind {
 }
 
 impl VehicleKind {
+    /// The hours of movement for which it uses up its wear once.
+    #[must_use]
+    pub fn wear_hours(&self, rules: &Rules) -> u64 {
+        self.wear.hours.unwrap_or(rules.expedition.wear_hours)
+    }
+
     /// Refuses a kind the economy cannot build or carry.
     pub(crate) fn validate(&self, rules: &Rules, file: &str) -> Result<(), DataError> {
         let refuse = |field: &str, problem: &str| DataError {
@@ -156,6 +165,9 @@ impl VehicleKind {
         }
         if !rules.goods.iter().any(|good| good.id == self.wear.good) || self.wear.units == 0 {
             return Err(refuse("wear", "names an unknown good or no units"));
+        }
+        if self.wear.hours == Some(0) {
+            return Err(refuse("wear", "its hours must be positive"));
         }
         Ok(())
     }

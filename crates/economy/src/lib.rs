@@ -23,6 +23,7 @@ use start_levels::{Candidate, LevelOutput, StartDemand};
 pub mod away;
 pub mod bigint;
 pub mod births;
+pub mod boat_wear;
 pub mod body;
 mod budget;
 pub mod building_condition;

@@ -585,6 +585,7 @@ pub(super) fn monthly_production(
                 &locks,
             )?;
         }
+        crate::boat_wear::settle(rules, place, &locks, &mut place_ledger.boat_wear)?;
         let land = switch_inputs.and_then(|(lands, _)| lands.get(&place.id));
         let coming_days = u64::from(
             days_in_month(date.year, date.month)
@@ -670,6 +671,11 @@ pub(super) fn monthly_production(
             *total = total
                 .checked_add(*part)
                 .ok_or_else(|| missing_data("ledger.recipe".into(), "input total overflow"))?;
+        }
+        for (total, part) in ledger.boat_wear.iter_mut().zip(&place_ledger.boat_wear) {
+            *total = total
+                .checked_add(*part)
+                .ok_or_else(|| missing_data("ledger.boats".into(), "wear total overflow"))?;
         }
         for (total, part) in ledger.lost.iter_mut().zip(&place_ledger.lost) {
             *total = total

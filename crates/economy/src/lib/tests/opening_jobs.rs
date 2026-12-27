@@ -365,6 +365,7 @@ fn starting_state_fills_jobs_without_monthly_limits() {
                         ore_factor_pm: 1000,
                         weight_pm: 1000,
                         boat: None,
+                        boat_wear: boat_wear::BoatWear::default(),
                         paused: false,
                         number: 0,
                         method: 0,

@@ -6,6 +6,7 @@ use std::path::Path;
 
 mod allocation;
 mod annual_planning;
+mod boats;
 mod cache;
 mod opening;
 mod support;

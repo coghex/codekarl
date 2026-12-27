@@ -164,6 +164,7 @@ fn run_daily_economy_attempt(
         }
     }
     let mut next = stage_daily_state(state);
+    crate::boat_wear::fill_ways(rules, land_by_place, &mut next)?;
     // Before anything else can change who works where.
     for place in &mut next.places {
         record_workshop_owners(place)?;
@@ -854,8 +855,8 @@ fn run_daily_economy_attempt(
         partial_segments[index].push(result?);
     }
     // The exchange uses moved prices; fuel uses the price as the day began.
-    let dig_day = (!rules.dug_goods.is_empty())
-        .then(|| crate::market::DigDay::new(rules, &next.places, date, land_by_place));
+    let noon_day =
+        crate::market::NoonDay::new(rules, &next.places, date, land_by_place, quality_by_place);
     for (index, exchange) in swap::run_noon_exchange_traced(
         rules,
         &mut next,
@@ -863,7 +864,7 @@ fn run_daily_economy_attempt(
         trade_by_place,
         now,
         Some(&noon_locks),
-        dig_day.as_ref(),
+        Some(&noon_day),
     )?
     .into_iter()
     .enumerate()

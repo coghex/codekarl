@@ -1,9 +1,10 @@
 //! Monthly pause and reopening decisions.
 
 use super::{
-    Big, DataError, Date, ExactRatio, LandCounts, PlaceState, Rules, SignedFraction, definition,
-    derive_level_sums, missing_data, monthly_forecast_values, monthly_level_profit,
-    settle_sex_jobs, trim_and_rank_jobs_for_days, validate_carries_across_levels,
+    Big, BuildingState, BuildingType, DataError, Date, ExactRatio, LandCounts, LevelRecord,
+    PlaceState, Rules, SignedFraction, definition, derive_level_sums, missing_data,
+    monthly_forecast_values, monthly_level_profit, settle_sex_jobs, trim_and_rank_jobs_for_days,
+    validate_carries_across_levels,
 };
 
 #[cfg(test)]
@@ -51,6 +52,7 @@ pub(crate) fn monthly_pause_seeded(
     );
     for building_index in 0..place.buildings.len() {
         if place.buildings[building_index].abandoned {
+            keep_owing_boats_home(rules, &mut place.buildings[building_index], date)?;
             continue;
         }
         let owners = crate::resolve_owner_shares(place, building_index)?;
@@ -86,6 +88,11 @@ pub(crate) fn monthly_pause_seeded(
         let mut decisions = Vec::with_capacity(building.level_records.len());
         for (index, record) in building.level_records.iter().enumerate() {
             let method = &def.methods[record.method as usize];
+            // A boat without the good for its wear stays home (CK-741).
+            if crate::boat_wear::owes(rules, method, record)? {
+                decisions.push(true);
+                continue;
+            }
             if crate::land_claims::MATERIALS.contains(&method.resource.as_str()) {
                 let key = crate::production_season(method, "");
                 let season = rules.seasons.get(key).ok_or_else(|| {
@@ -155,16 +162,10 @@ pub(crate) fn monthly_pause_seeded(
             if paused == record.paused {
                 continue;
             }
-            record.paused = paused;
             if paused {
-                if def.methods[record.method as usize].grows {
-                    record.paydays_at_pause = Some(record.paydays);
-                    record.paused_month = Some((date.year, date.month));
-                }
-                for account in record.unpaid_work.values_mut() {
-                    *account = Big::default();
-                }
+                close_for_the_month(def, record, date);
             } else {
+                record.paused = false;
                 building.resumed = true;
                 record.paydays = if def.methods[record.method as usize].grows {
                     match (record.paydays_at_pause.take(), record.paused_month.take()) {
@@ -225,6 +226,46 @@ pub(crate) fn monthly_pause_seeded(
                 &place.waters,
             )?;
         }
+    }
+    Ok(())
+}
+
+fn close_for_the_month(def: &BuildingType, record: &mut LevelRecord, date: Date) {
+    record.paused = true;
+    if def.methods[record.method as usize].grows {
+        record.paydays_at_pause = Some(record.paydays);
+        record.paused_month = Some((date.year, date.month));
+    }
+    for account in record.unpaid_work.values_mut() {
+        *account = Big::default();
+    }
+}
+
+/// An abandoned building has no owner to decide its levels' month, but a boat in arrears stays home there too, so that nobody
+/// hired during the month works it (CK-741).
+fn keep_owing_boats_home(
+    rules: &Rules,
+    building: &mut BuildingState,
+    date: Date,
+) -> Result<(), DataError> {
+    if building.level_records.iter().all(|it| it.boat.is_none()) {
+        return Ok(());
+    }
+    let def = definition(rules, building)?;
+    let old_working = crate::working_method_levels(building)?;
+    let mut closed = false;
+    for record in &mut building.level_records {
+        let method = &def.methods[record.method as usize];
+        if !record.paused && crate::boat_wear::owes(rules, method, record)? {
+            close_for_the_month(def, record, date);
+            closed = true;
+        }
+    }
+    if closed {
+        let new_working = crate::working_method_levels(building)?;
+        validate_carries_across_levels(rules, building, def, &old_working, &new_working)?;
+        (building.method_suitability, building.herd_grazing_sums) =
+            derive_level_sums(rules, def, &building.level_records)?;
     }
     Ok(())
 }

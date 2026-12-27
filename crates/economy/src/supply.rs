@@ -64,6 +64,8 @@ struct TargetsKey {
     levels: Vec<u32>,
     /// Each level's distance factor and its weight (CK-740).
     ore_factors: Vec<(u16, u16)>,
+    /// Each level's boat and its way (CK-741).
+    boats: Vec<Option<(u32, Option<crate::boat_wear::BoatWay>)>>,
     year: u16,
     prices: Vec<u64>,
     condition_value: u32,
@@ -91,6 +93,10 @@ struct CachedBuilding {
     materials: Option<std::sync::Arc<BTreeSet<usize>>>,
 }
 
+fn boat_key(level: &crate::LevelRecord) -> Option<(u32, Option<crate::boat_wear::BoatWay>)> {
+    level.boat.map(|kind| (kind, level.boat_wear.way))
+}
+
 impl TargetsKey {
     fn matches(&self, building: &crate::BuildingState, year: u16, prices: &[u64]) -> bool {
         self.year == year
@@ -113,6 +119,11 @@ impl TargetsKey {
                 .all(|(&o, rec)| o == (rec.ore_factor_pm, rec.weight_pm))
             && self.condition_value == building.condition.value
             && self.recovery_carry == building.condition.recovery_carry
+            && self
+                .boats
+                .iter()
+                .zip(&building.level_records)
+                .all(|(&boat, rec)| boat == boat_key(rec))
             && self.repair_intent == building.condition.repair_intent
     }
 
@@ -132,6 +143,7 @@ impl TargetsKey {
                 .iter()
                 .map(|level| (level.ore_factor_pm, level.weight_pm))
                 .collect(),
+            boats: building.level_records.iter().map(boat_key).collect(),
             year,
             prices: prices.to_vec(),
             condition_value: building.condition.value,
@@ -308,6 +320,7 @@ fn building_targets(
         annual_targets_parts(rules, definition, building, place.supply_year, prices)?;
     let recipe_count = purposes.len();
     purposes.extend(upkeep);
+    purposes.extend(boat_purposes(rules, building)?);
     Ok(BuildingTargets {
         purposes,
         groups: group::groups(rules, definition, building, place.supply_year, prices)?,
@@ -405,6 +418,7 @@ pub(crate) use walk::walk_purposes;
 
 pub use targets::annual_targets;
 use targets::annual_targets_parts;
+use targets::boat_purposes;
 
 pub use allocation::assign;
 pub use allocation::choose_payer;

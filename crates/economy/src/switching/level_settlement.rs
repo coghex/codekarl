@@ -103,6 +103,7 @@ pub(super) fn replace_levels(
                 ore_factor_pm,
                 weight_pm: ore_factor_pm,
                 boat: None,
+                boat_wear: crate::boat_wear::BoatWear::default(),
                 paused: false,
                 number: 0,
                 method: u32::try_from(target_index).map_err(|_| {

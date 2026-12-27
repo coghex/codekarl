@@ -2423,7 +2423,7 @@ peat=[0,0,0,0,0,0,0,500,500,0,0,0]
 hemp=[0,0,0,0,0,0,0,0,1000,0,0,0]
 linen=[0,0,0,0,0,0,0,0,0,500,500,0]
 grain=[0,0,0,0,0,0,0,0,1000,0,0,0]
-vegetables=[0,0,0,0,0,0,250,250,250,250,0,0]
+vegetables=[45,45,40,35,0,0,170,190,190,180,55,50]
 apples=[0,0,0,0,0,0,0,250,250,250,250,0]
 cow_milk=[20,20,40,80,130,150,150,130,110,80,50,40]
 sheep_milk=[0,0,0,250,300,300,150,0,0,0,0,0]
@@ -2593,7 +2593,8 @@ pigs=100
 # included (r139). `land_pace_pm` is the share of walking pace on land, and a vehicle with none cannot move on land by itself.
 # `water` names the travel profile that moves it on water, and one with none is carried over water. A vehicle with no `carried_*`
 # cannot be carried. An input names a `category` (any good that supplies it, the cheapest at the place) or one `good`. `wear` is what
-# one 30-day stretch of travel uses up.
+# one stretch of travel uses up: its `hours` of movement, or without them the `wear_hours` of [expedition], 30 days. A currach uses one
+# hide in 120 days (CK-741).
 [[vehicles]]
 id = "hand_cart"
 build_hours = 4
@@ -2663,7 +2664,7 @@ carried_ml = 2000000
 crew_full = 4
 crew_fewest = 2
 water = "currach"
-wear = { good = "hides", units = 1 }
+wear = { good = "hides", units = 1, hours = 2880 }
 
 # Expeditions (CK-432, trade spec sections 3.2 and 3.3; every number is a placeholder the owner approved, r160). Weights and spaces
 # are grams and millilitres, paces per-mille of walking pace. A person's pack and the drovers' ratio are section 3.2's; the slowings are

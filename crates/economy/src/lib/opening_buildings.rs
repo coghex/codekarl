@@ -50,6 +50,7 @@ pub fn craft_workshop(
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
+            boat_wear: crate::boat_wear::BoatWear::default(),
             paused: false,
             number,
             method: 0,

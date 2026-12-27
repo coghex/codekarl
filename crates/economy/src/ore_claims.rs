@@ -624,7 +624,9 @@ fn hold_standing_cut(
         // A level without a claim stands on own ground, and only the place says whether that takes a boat (CK-740).
         let carriage = match cut.zip(place) {
             Some((cut, place)) => {
-                place.standing_carriage(rules, method, cut, need, &[], record.boat)?
+                place
+                    .standing_carriage(rules, method, cut, need, &[], record.boat)?
+                    .0
             }
             None if record.boat.is_some() => return Err("a boat on a level that cuts nothing"),
             None => across_water::Carriage::FULL,
@@ -650,7 +652,8 @@ fn hold_standing_cut(
         return Err("claim on a level of another ground");
     }
     let own = free_ground::check_amounts(claim, need)?;
-    let carriage = place.standing_carriage(rules, method, cut, own, &claim.cells, record.boat)?;
+    let (carriage, _) =
+        place.standing_carriage(rules, method, cut, own, &claim.cells, record.boat)?;
     if record.ore_factor_pm != carriage.factor_pm {
         return Err("carry factor does not match claim");
     }
@@ -662,6 +665,34 @@ fn hold_standing_cut(
     } else {
         Err("outside cell has two holders")
     }
+}
+
+/// The longest way that the boat of a standing level goes to its cells (CK-741).
+///
+/// # Errors
+/// Returns the rule that the level's claim or boat breaks.
+pub(crate) fn standing_way(
+    rules: &crate::Rules,
+    land: Option<&crate::LandCounts>,
+    method: &crate::Method,
+    record: &crate::LevelRecord,
+) -> Result<crate::boat_wear::BoatWay, &'static str> {
+    let cut = rules
+        .outside_ground
+        .reach_of(method)
+        .ok_or("a boat on a level that cuts nothing")?;
+    let place = land
+        .and_then(|land| land.ore_reach.as_ref())
+        .ok_or("a boat at a place without water")?;
+    let need = u64::from(method.cells_per_level.unwrap_or(0));
+    let (own, cells) = match &record.ore_claim {
+        Some(claim) => (free_ground::check_amounts(claim, need)?, &claim.cells[..]),
+        None => (need, &[][..]),
+    };
+    place
+        .standing_carriage(rules, method, cut, own, cells, record.boat)?
+        .1
+        .ok_or("a boat and nothing across the water")
 }
 
 /// Whether the levels of a method cut wood or turf on whole cells of forest or bog.

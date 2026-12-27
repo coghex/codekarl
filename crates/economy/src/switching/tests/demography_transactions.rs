@@ -221,15 +221,16 @@ fn ck621_linked_world_and_daily_plans_match_accepted() {
     assert_eq!(one, eight);
     // Accepted disease plans, disease world, demography world, daily world and ledger.
     // CK-724 adds a good, tallow, to every list kept by good.
+    // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
     assert_eq!(
         one,
         [
             0x8f16_e629_0dee_c867,
-            0x9db0_ea9d_3bd2_dd6e,
-            0x1e32_7756_a346_ebf2,
+            0x9c5e_8db6_97ee_071d,
+            0x4249_2d37_e55c_8939,
             // B18 adds `pantry_left` to each place of the pending supper; the ledger is unchanged.
-            0x41ce_916a_9e19_83e6,
-            0x53e9_deac_d5b3_eb54
+            0x8b56_fd99_d90f_56bf,
+            0xd7e9_747a_f0b1_5e98
         ]
     );
 }

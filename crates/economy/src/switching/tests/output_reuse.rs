@@ -163,7 +163,8 @@ fn ck620_mixed_maturity_matches_accepted_projection() {
     assert!(!short.lost_mature_by_level[1][oats].numerator.is_zero());
     assert_ne!(short.lost_mature_by_level[1], short.lost_ramped_by_level[1]);
     // CK-724 adds a good, tallow, to every list kept by good.
-    assert_eq!(projection_digest(&short), 0x250b_ed37_b1d5_1e05);
+    // CK-773 spreads the garden's season; the developing level's vegetables move.
+    assert_eq!(projection_digest(&short), 0x54d2_d031_a3c8_730f);
 
     for id in ["hardwood", "hemp", "iron_tools"] {
         place.buildings[0].stock[crate::tests::good_at(&rules, id)] = 10_000;
@@ -345,8 +346,9 @@ fn ck620_mixed_capacity_look_matches_accepted_order_and_after() {
     assert_eq!(one.after.len(), one.moves.len());
     assert_eq!(one, eight);
     // CK-724 adds a good, tallow, to every list kept by good.
+    // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
     assert_eq!(
         ck_sim::fnv1a(format!("{one:?}").as_bytes()),
-        0xb9c6_946f_2638_6624
+        0xadf1_6fcb_c89a_0dba
     );
 }

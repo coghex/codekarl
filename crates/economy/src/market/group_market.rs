@@ -1,6 +1,6 @@
 //! Independent `GroupMarket` clearing engine (one intact `impl`) and pop fuel heat targets.
 
-use super::fair_payment::{Basket, PayGood, Terms, search};
+use super::fair_payment::{Basket, PayGood, Terms, search_above};
 use super::repair_orders::Purse;
 use super::{
     BTreeMap, Bid, DataError, Destination, Exchange, MarketFill, Participant, ParticipantKind,
@@ -9,21 +9,25 @@ use super::{
     pop_store_limits, receipt_capacity_ml, volume_used, willing_price,
 };
 
+mod fuel_under_year;
 mod repair_step;
 mod second_sharing;
 #[cfg(test)]
 mod turn_demand_tests;
 
+use crate::swap::Unpaid;
 use repair_step::StepOrder;
 
 /// Cached seller valuation of a buyer's surplus goods (rules 15a, 19).
 pub(super) struct SellerValuation {
     /// Total worth `B` to the seller of the buyer's maximum feasible payment basket.
-    total_worth: u128,
+    pub(super) total_worth: u128,
     /// Buyer's surplus goods in payment order, at the seller's willing price.
     goods: Vec<PayGood>,
     /// What a buyer in the repair step may give. Nothing for any other buyer, or for one short of food, fuel or clothing.
     purse: Option<Purse>,
+    /// By the seller's whole wishes, for a deal that takes fuel from under its year (CK-762).
+    for_need: bool,
 }
 
 /// Planned source debits for one side giving `units` of `good`.
@@ -73,6 +77,8 @@ pub(super) struct TradePlan {
     buyer_final_rows: Option<Vec<Want>>,
     /// Updated seller funded rows after all payment legs (for resident sellers).
     seller_final_rows: Option<Vec<Want>>,
+    /// What the seller's budget still leaves of its wishes, if it gave fuel from under its year.
+    seller_unpaid: Option<Vec<Unpaid>>,
     /// Payment basket legs in buyer surplus order.
     payments: Vec<PaymentLeg>,
     /// The order in the repair step that the trade fills, if any.
@@ -91,6 +97,8 @@ pub(super) struct GroupMarket<'a> {
     pub(super) places: Vec<PlaceState>,
     pub(super) days: Vec<PlaceDay>,
     pub(super) local_adj: Vec<Vec<bool>>,
+    /// The places directly beside each, by local number. Set with the fuel bars.
+    beside: Vec<Vec<usize>>,
     pub(super) participants: Vec<Participant>,
     pub(super) sales: Vec<Sale>,
     posted_goods: Vec<Vec<bool>>,
@@ -222,6 +230,7 @@ impl<'a> GroupMarket<'a> {
                     .position(|b| b.storehouse_accounts.is_some())
             })
             .collect();
+        let beside = vec![Vec::new(); places.len()];
         Self {
             #[cfg(test)]
             suppress_barred_record: false,
@@ -233,6 +242,7 @@ impl<'a> GroupMarket<'a> {
             global_places,
             places,
             days,
+            beside,
             local_adj,
             participants,
             sales: Vec::new(),
@@ -486,7 +496,7 @@ impl<'a> GroupMarket<'a> {
                 return true;
             }
         }
-        !has_want
+        !has_want || self.whole_wish_fits_pool(lp, seller, good)
     }
 
     /// Runs market rounds until a full round posts no new sale and makes zero trades
@@ -521,7 +531,7 @@ impl<'a> GroupMarket<'a> {
         Ok(())
     }
 
-    /// Posts the participant's biggest unposted surplus good (rule 13).
+    /// Posts the participant's biggest unposted surplus good (rule 13), a fuel with what a home offers of it under its year (CK-762).
     /// Returns `true` if a new sale was posted.
     fn post_sale_turn(&mut self, part: usize, wants: Option<&[u128]>) -> Result<bool, DataError> {
         let lp = self.participants[part].local_place;
@@ -534,7 +544,7 @@ impl<'a> GroupMarket<'a> {
                 wanted_sizes.push((g, u128::from(item.volume_ml), u128::from(item.weight_g)));
             }
         }
-        let mut best: Option<(u128, usize, u128)> = None;
+        let mut best: Option<(u128, usize, u128, u128)> = None;
         for good in 0..goods_count {
             if self.posted_goods[part][good] {
                 continue;
@@ -558,21 +568,22 @@ impl<'a> GroupMarket<'a> {
                     break;
                 }
             }
-            if has_other_want && !fits_pair {
+            if has_other_want && !fits_pair && !self.whole_wish_fits_pool(lp, part, good) {
                 continue;
             }
             let surplus = self.turn_surplus(part, good, wants)?;
-            if surplus == 0 {
+            let amount = surplus.saturating_add(self.under_year_offer(part, good));
+            if amount == 0 {
                 continue;
             }
-            let value = surplus.saturating_mul(self.day_price(part, good));
-            if best.is_none_or(|(best_val, best_good, _)| {
+            let value = amount.saturating_mul(self.day_price(part, good));
+            if best.is_none_or(|(best_val, best_good, _, _)| {
                 value > best_val || (value == best_val && good < best_good)
             }) {
-                best = Some((value, good, surplus));
+                best = Some((value, good, surplus, amount));
             }
         }
-        if let Some((_, good, surplus)) = best {
+        if let Some((_, good, surplus, amount)) = best {
             let ask = self.participant_asking_price(part, good, surplus);
             let id = self.sales.len();
             self.sales.push(Sale {
@@ -581,7 +592,7 @@ impl<'a> GroupMarket<'a> {
                 local_place: lp,
                 good,
                 ask,
-                amount: surplus,
+                amount,
                 bids: Vec::new(),
             });
             self.posted_goods[part][good] = true;
@@ -672,30 +683,7 @@ impl<'a> GroupMarket<'a> {
             {
                 continue;
             }
-            let valuation = if bid.repair.is_some() {
-                self.bid_valuation(bid, sale.seller, good)?
-            } else {
-                let sorted = if let Some(cached) = buyer_surpluses.as_deref() {
-                    cached
-                } else {
-                    let built = self.sorted_buyer_surpluses(bid.buyer)?;
-                    buyer_surpluses.insert(built).as_slice()
-                };
-                self.value_sorted_surpluses(sale.seller, good, sorted)?
-            };
-            let quote = willing.min(valuation.total_worth);
-            if quote < ask {
-                continue;
-            }
-            // Rule 15b: some positive quantity must be feasible at `ask` ignoring the pool.
-            let terms = Terms {
-                price: ask,
-                bid: quote,
-            };
-            if self
-                .bid_quantity(sale_idx, bid, terms, false, &valuation)?
-                .is_some()
-            {
+            if let Some((quote, _)) = self.quote_at_ask(sale_idx, bid, willing, buyer_surpluses)? {
                 best = Some((ask, sale_idx, quote));
             }
         }
@@ -707,6 +695,50 @@ impl<'a> GroupMarket<'a> {
             || self.participant_willing_price(bid.buyer, good),
             |order| self.repair_willing_price(order),
         )
+    }
+
+    /// What a buyer who pays no more than `most` for one unit can quote on a sale, and the seller's valuation for it. Nothing if no
+    /// amount is feasible at the asking price, ignoring the pool (rule 15b). A deal that takes fuel from under the seller's year
+    /// comes first; else the buyer has the surplus, as any other. `buyer_surpluses` keeps what the buyer can give while nothing is traded.
+    fn quote_at_ask(
+        &self,
+        sale_idx: usize,
+        bid: &Bid,
+        most: u128,
+        buyer_surpluses: &mut Option<Vec<(u128, usize, u128)>>,
+    ) -> Result<Option<(u128, SellerValuation)>, DataError> {
+        let sale = &self.sales[sale_idx];
+        for for_need in [true, false] {
+            if for_need && !self.sells_for_need(sale_idx, bid)? {
+                continue;
+            }
+            let valuation = if bid.repair.is_some() {
+                self.bid_valuation(bid, sale.seller, sale.good)?
+            } else {
+                let sorted = if let Some(cached) = buyer_surpluses.as_deref() {
+                    cached
+                } else {
+                    let built = self.sorted_buyer_surpluses(bid.buyer)?;
+                    buyer_surpluses.insert(built).as_slice()
+                };
+                self.value_sorted_surpluses(sale.seller, sale.good, sorted, for_need)?
+            };
+            let quote = most.min(valuation.total_worth);
+            if quote < sale.ask {
+                continue;
+            }
+            let terms = Terms {
+                price: sale.ask,
+                bid: quote,
+            };
+            if self
+                .bid_quantity(sale_idx, bid, terms, false, &valuation)?
+                .is_some()
+            {
+                return Ok(Some((quote, valuation)));
+            }
+        }
+        Ok(None)
     }
 
     fn bid_valuation(
@@ -750,10 +782,10 @@ impl<'a> GroupMarket<'a> {
                 let good = self.sales[sale_idx].good;
                 let seller = self.sales[sale_idx].seller;
                 let ask = self.sales[sale_idx].ask;
-                // Keep sale amount synced with seller's remaining surplus.
-                let seller_surplus = self.participant_surplus(seller, good)?;
-                if seller_surplus < self.sales[sale_idx].amount {
-                    self.sales[sale_idx].amount = seller_surplus;
+                // Keep sale amount synced with what the seller still offers.
+                let limit = self.sale_limit(seller, good)?;
+                if limit < self.sales[sale_idx].amount {
+                    self.sales[sale_idx].amount = limit;
                 }
                 if self.sales[sale_idx].amount == 0 {
                     break;
@@ -768,23 +800,13 @@ impl<'a> GroupMarket<'a> {
                     if w < ask {
                         continue;
                     }
-                    let valuation = self.bid_valuation(&bid, seller, good)?;
-                    let requote = w.min(valuation.total_worth).min(bid.quote);
-                    if requote < ask {
-                        continue;
-                    }
                     // Drop if no positive quantity is feasible at `ask` ignoring the pool.
-                    let terms = Terms {
-                        price: ask,
-                        bid: requote,
-                    };
-                    if self
-                        .bid_quantity(sale_idx, &bid, terms, false, &valuation)?
-                        .is_none()
+                    let most = w.min(bid.quote);
+                    if let Some((requote, valuation)) =
+                        self.quote_at_ask(sale_idx, &bid, most, &mut None)?
                     {
-                        continue;
+                        live_bids.push((bid, requote, valuation));
                     }
-                    live_bids.push((bid, requote, valuation));
                 }
 
                 if live_bids.is_empty() {
@@ -818,7 +840,15 @@ impl<'a> GroupMarket<'a> {
                     self.commit_trade(round, plan)?;
                     trades += 1;
                 } else {
-                    self.record_barred_bid(sale_idx, &winner_bid, terms, &winner_val)?;
+                    if winner_val.for_need {
+                        // Without fuel from under the seller's year it is a bid as any other: it is quoted, ranked and priced anew.
+                        self.sales[sale_idx].bids.push(Bid {
+                            surplus_only: true,
+                            ..winner_bid
+                        });
+                    } else {
+                        self.record_barred_bid(sale_idx, &winner_bid, terms, &winner_val)?;
+                    }
                     // Rule 3: if the seller's place pool can no longer fit any trade on this sale,
                     // close it so later rounds do not trap neighbour buyers on an exhausted place.
                     let sale_place = self.sales[sale_idx].local_place;
@@ -855,6 +885,12 @@ impl<'a> GroupMarket<'a> {
         seller: usize,
         sale_good: usize,
     ) -> Result<SellerValuation, DataError> {
+        let surpluses = self.means(buyer, sale_good)?;
+        self.value_surpluses(buyer, seller, sale_good, surpluses)
+    }
+
+    /// The `(good, units)` a buyer can give for the good on sale.
+    fn means(&self, buyer: usize, sale_good: usize) -> Result<Vec<(usize, u128)>, DataError> {
         let mut surpluses = Vec::new();
         for g in (0..self.rules.goods.len()).filter(|&g| g != sale_good) {
             let s = self.participant_surplus(buyer, g)?;
@@ -862,7 +898,7 @@ impl<'a> GroupMarket<'a> {
                 surpluses.push((g, s));
             }
         }
-        self.value_surpluses(buyer, seller, sale_good, surpluses)
+        Ok(surpluses)
     }
 
     /// The seller's valuation of the `(good, units)` a buyer can give, none of them the good on sale.
@@ -879,10 +915,11 @@ impl<'a> GroupMarket<'a> {
             .collect();
         // Buyer's surplus goods ordered biggest surplus by buyer's D first, then good index.
         buyer_surpluses.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        self.value_sorted_surpluses(seller, sale_good, &buyer_surpluses)
+        self.value_sorted_surpluses(seller, sale_good, &buyer_surpluses, false)
     }
 
-    /// The seller's valuation of pre-sorted `(value, good, units)` buyer surpluses, skipping `sale_good`.
+    /// The seller's valuation of pre-sorted `(value, good, units)` buyer surpluses, skipping `sale_good`. With `for_need` it
+    /// reads all that the seller wishes for its own home, since the fuel from under its year is its means.
     #[expect(
         clippy::too_many_lines,
         reason = "Values buyer surplus goods in D-order against both resident funded routes and caravan plans."
@@ -892,6 +929,7 @@ impl<'a> GroupMarket<'a> {
         seller: usize,
         sale_good: usize,
         buyer_surpluses: &[(u128, usize, u128)],
+        for_need: bool,
     ) -> Result<SellerValuation, DataError> {
         let goods_count = self.rules.goods.len();
 
@@ -901,28 +939,30 @@ impl<'a> GroupMarket<'a> {
         match self.participants[seller].kind {
             ParticipantKind::Pop(sp) => {
                 let slp = self.participants[seller].local_place;
-                let Some(base_rows) = self.days[slp].book.funded.as_ref().and_then(|r| r.get(sp))
-                else {
+                let book = &self.days[slp].book;
+                let whole = for_need.then(|| book.whole_wishes(sp));
+                let base_rows = whole
+                    .as_ref()
+                    .or_else(|| book.funded.as_ref().and_then(|rows| rows.get(sp)));
+                let Some(base_rows) = base_rows.filter(|rows| !rows.is_empty()) else {
                     return Ok(SellerValuation {
                         total_worth: 0,
                         goods,
                         purse: None,
+                        for_need,
                     });
                 };
-                if base_rows.is_empty() {
-                    return Ok(SellerValuation {
-                        total_worth: 0,
-                        goods,
-                        purse: None,
-                    });
-                }
                 // Filter to goods the seller actually values before cloning funded rows or job lacks.
                 let mut candidates = Vec::new();
                 for &(_, g, buyer_surplus) in buyer_surpluses {
                     if g == sale_good {
                         continue;
                     }
-                    let w_seller = self.participant_willing_price(seller, g);
+                    let w_seller = if for_need {
+                        self.whole_wish_price(seller, base_rows, g)
+                    } else {
+                        self.participant_willing_price(seller, g)
+                    };
                     if w_seller > 0 {
                         candidates.push((g, buyer_surplus, w_seller));
                     }
@@ -932,12 +972,13 @@ impl<'a> GroupMarket<'a> {
                         total_worth: 0,
                         goods,
                         purse: None,
+                        for_need,
                     });
                 }
                 // Determine whether a resident seller's live-animal sale pays into a building (no personal
                 // given-up-job animals on offer, so every unit comes from a building herd).
-                let building_only_live_sale = self.live[sale_good].is_some()
-                    && self.days[slp].book.position(sp, sale_good).spare == 0;
+                let building_only_live_sale =
+                    self.live[sale_good].is_some() && book.position(sp, sale_good).spare == 0;
                 let mut sim_rows = base_rows.clone();
                 let needs_jobs = !self.places[slp].trade.jobs.is_empty()
                     && sim_rows
@@ -1031,6 +1072,7 @@ impl<'a> GroupMarket<'a> {
             total_worth,
             goods,
             purse: None,
+            for_need,
         })
     }
 
@@ -1054,9 +1096,15 @@ impl<'a> GroupMarket<'a> {
         if let Some(limit) = bid_want_cap {
             buyer_want = buyer_want.min(limit);
         }
-        let seller_avail = sale.amount.min(self.participant_surplus(seller, good)?);
-        let mut cap = buyer_want.min(seller_avail);
-        if cap == 0 || valuation.total_worth < terms.price {
+        let surplus = self.participant_surplus(seller, good)?;
+        // A home short of fuel may take more than the surplus, for its own fire alone (CK-762).
+        let (above, limit) = if valuation.for_need {
+            (surplus, self.most_for_need(sale_idx, buyer, surplus))
+        } else {
+            (0, surplus)
+        };
+        let mut cap = buyer_want.min(sale.amount).min(limit);
+        if cap <= above || valuation.total_worth < terms.price {
             return Ok(None);
         }
 
@@ -1077,19 +1125,19 @@ impl<'a> GroupMarket<'a> {
         self.search_quantity(
             sale_idx,
             terms,
-            cap,
+            (above, cap),
             check_pool,
             valuation,
             |q, basket, agreed| self.plan_trade(sale_idx, buyer, agreed, q, check_pool, basket),
         )
     }
 
-    /// The search from `cap` down, as far as the payment and the pool reach.
+    /// The search from `cap` down to more than `above`, as far as the payment and the pool reach.
     fn search_quantity(
         &self,
         sale_idx: usize,
         terms: Terms,
-        mut cap: u128,
+        (above, mut cap): (u128, u128),
         check_pool: bool,
         valuation: &SellerValuation,
         mut check: impl FnMut(u64, &Basket, Agreed) -> Result<Option<TradePlan>, DataError>,
@@ -1139,13 +1187,13 @@ impl<'a> GroupMarket<'a> {
             }
         }
 
-        let Ok(start) = u64::try_from(cap) else {
+        let (Ok(above), Ok(start)) = (u64::try_from(above), u64::try_from(cap)) else {
             return Ok(None);
         };
-        search(
+        search_above(
             &valuation.goods,
             terms,
-            start,
+            (above, start),
             !check_pool,
             |q, basket, value| check(q, basket, Agreed { price, value }),
         )
@@ -1262,7 +1310,13 @@ impl<'a> GroupMarket<'a> {
         let receipt = match self.participants[buyer].kind {
             ParticipantKind::Pop(bp) => {
                 let blp = self.participants[buyer].local_place;
-                match self.plan_buyer_receipt(blp, bp, good, q, basket, &buyer_debits)? {
+                let seller = self.sales[sale_idx].seller;
+                let planned = if self.units_under_year(seller, good, q)? > 0 {
+                    self.plan_need_receipt(blp, bp, good, q, basket, &buyer_debits)?
+                } else {
+                    self.plan_buyer_receipt(blp, bp, good, q, basket, &buyer_debits)?
+                };
+                match planned {
                     Some((rows, deliveries)) => (Some(rows), deliveries),
                     None => return Ok(None),
                 }
@@ -1301,18 +1355,35 @@ impl<'a> GroupMarket<'a> {
     ) -> Result<Option<TradePlan>, DataError> {
         let good = self.sales[sale_idx].good;
         let seller = self.sales[sale_idx].seller;
-        let Some(seller_debit) = self.plan_source_debit(seller, good, q)? else {
+        let Some(seller_debit) = self.plan_sale_debit(seller, good, q)? else {
             return Ok(None);
         };
 
         // 4. Arithmetic check: resident seller receipt room AFTER `q` leaves seller (rule 18).
+        let for_need = self.units_under_year(seller, good, q)? > 0;
+        let mut seller_unpaid = None;
         let (seller_final_rows, seller_leg_deliveries) = match self.participants[seller].kind {
             ParticipantKind::Pop(sp) => {
                 let slp = self.participants[seller].local_place;
                 let repair = repair
                     .filter(|_| self.participants[buyer].local_place == slp)
                     .map(|index| (index, q, buyer_debits.as_slice()));
-                match self.plan_seller_receipts(slp, sp, good, &seller_debit, basket, repair)? {
+                let book = &self.days[slp].book;
+                let rows = if for_need {
+                    Some(book.whole_wishes(sp))
+                } else {
+                    book.funded.as_ref().and_then(|rows| rows.get(sp)).cloned()
+                };
+                let Some(rows) = rows else {
+                    return Ok(None);
+                };
+                let source = (good, &seller_debit);
+                match self.plan_seller_receipts(slp, sp, rows, source, basket, repair)? {
+                    Some((left, legs)) if for_need => {
+                        let (rows, unpaid) = book.split_wishes(sp, left);
+                        seller_unpaid = Some(unpaid);
+                        (Some(rows), legs)
+                    }
                     Some((rows, legs)) => (Some(rows), legs),
                     None => return Ok(None),
                 }
@@ -1372,6 +1443,7 @@ impl<'a> GroupMarket<'a> {
             buyer_deliveries,
             buyer_final_rows,
             seller_final_rows,
+            seller_unpaid,
             payments,
             repair,
         }))
@@ -1605,29 +1677,20 @@ impl<'a> GroupMarket<'a> {
             return Ok(None);
         };
 
-        let has_live_payment = self.live[good].is_none()
-            && basket_items.iter().any(|&(pg, _)| self.live[pg].is_some());
-
-        // CK-430 symmetry: when a buyer pays solely in live animals drawn from building herds for
-        // a non-animal good, the receipt goes into those buildings' communal stock.
-        let herd_targets: Option<(Vec<Option<usize>>, Vec<u64>)> = if has_live_payment
-            && basket_items.iter().all(|&(pg, _)| self.live[pg].is_some())
-            && buyer_debits
-                .iter()
-                .all(|d| !d.sources.is_empty() && d.sources.iter().all(|&(src, _)| src > 0))
-        {
-            let mut by_bld: BTreeMap<usize, u64> = BTreeMap::new();
-            for d in buyer_debits {
-                for &(src, amt) in &d.sources {
-                    *by_bld.entry(src - 1).or_default() += amt;
+        let herd_targets: Option<(Vec<Option<usize>>, Vec<u64>)> =
+            if self.paid_from_herds(good, basket_items, buyer_debits) {
+                let mut by_bld: BTreeMap<usize, u64> = BTreeMap::new();
+                for d in buyer_debits {
+                    for &(src, amt) in &d.sources {
+                        *by_bld.entry(src - 1).or_default() += amt;
+                    }
                 }
-            }
-            let targets = by_bld.keys().map(|&b| Some(b)).collect();
-            let weights = by_bld.values().copied().collect();
-            Some((targets, weights))
-        } else {
-            None
-        };
+                let targets = by_bld.keys().map(|&b| Some(b)).collect();
+                let weights = by_bld.values().copied().collect();
+                Some((targets, weights))
+            } else {
+                None
+            };
 
         if let Some((targets, weights)) = herd_targets {
             let splits: Vec<(Option<usize>, u64)> = if targets.len() == 1 {
@@ -1672,19 +1735,7 @@ impl<'a> GroupMarket<'a> {
             return Ok(Some((sim_rows, deliveries)));
         }
 
-        let people = Exchange::people(place, pop)?;
-        let (_, capacity) = pop_store_limits(self.rules, people, good)?;
-        let mut used_ml = volume_used(self.rules, &place.pops[pop].stock, None)?;
-        for (&(pg, _), debit) in basket_items.iter().zip(buyer_debits) {
-            if debit.from_own_store > 0 && !self.rules.goods[pg].stacked_outside {
-                let freed = u128::from(debit.from_own_store)
-                    .saturating_mul(u128::from(self.rules.goods[pg].volume_ml));
-                used_ml = used_ml.saturating_sub(freed);
-            }
-        }
-        let free_ml = capacity.saturating_sub(used_ml);
-        let house_room =
-            self.pop_store_room_from(people, good, place.pops[pop].stock[good], free_ml)?;
+        let house_room = self.home_room_after(lp, pop, good, basket_items, buyer_debits)?;
 
         // Compute building input rooms after any basket units leave those buildings.
         let mut input_rooms = Vec::new();
@@ -1730,6 +1781,46 @@ impl<'a> GroupMarket<'a> {
         Ok(Some((final_rows, vec![(None, q, route)])))
     }
 
+    /// Whether a buyer pays for a good that is no animal solely in animals drawn from building herds. The receipt then goes into
+    /// those buildings' communal stock (CK-430 symmetry).
+    fn paid_from_herds(
+        &self,
+        good: usize,
+        basket: &[(usize, u64)],
+        buyer_debits: &[SourceDebit],
+    ) -> bool {
+        self.live[good].is_none()
+            && !basket.is_empty()
+            && basket.iter().all(|&(pg, _)| self.live[pg].is_some())
+            && buyer_debits
+                .iter()
+                .all(|d| !d.sources.is_empty() && d.sources.iter().all(|&(src, _)| src > 0))
+    }
+
+    /// Room for `good` in a home's own store, counted after the payment has left it.
+    fn home_room_after(
+        &self,
+        lp: usize,
+        pop: usize,
+        good: usize,
+        basket: &[(usize, u64)],
+        buyer_debits: &[SourceDebit],
+    ) -> Result<u128, DataError> {
+        let place = &self.places[lp];
+        let people = Exchange::people(place, pop)?;
+        let (_, capacity) = pop_store_limits(self.rules, people, good)?;
+        let mut used_ml = volume_used(self.rules, &place.pops[pop].stock, None)?;
+        for (&(pg, _), debit) in basket.iter().zip(buyer_debits) {
+            if debit.from_own_store > 0 && !self.rules.goods[pg].stacked_outside {
+                let freed = u128::from(debit.from_own_store)
+                    .saturating_mul(u128::from(self.rules.goods[pg].volume_ml));
+                used_ml = used_ml.saturating_sub(freed);
+            }
+        }
+        let free_ml = capacity.saturating_sub(used_ml);
+        self.pop_store_room_from(people, good, place.pops[pop].stock[good], free_ml)
+    }
+
     /// Checks whether a resident seller can receive the entire payment basket by its funded routes
     /// in CK-445 §5.1 tier order, counted after `q` units of `sale_good` have left it (rules 10, 18, 20). A `repair` in the same
     /// place, an order of the last step with the units bought and the payment's sources, is brought in first (CK-659).
@@ -1741,22 +1832,12 @@ impl<'a> GroupMarket<'a> {
         &self,
         lp: usize,
         pop: usize,
-        sale_good: usize,
-        seller_debit: &SourceDebit,
+        mut sim_rows: Vec<Want>,
+        (sale_good, seller_debit): (usize, &SourceDebit),
         basket_items: &[(usize, u64)],
         repair: Option<(usize, u64, &[SourceDebit])>,
     ) -> Result<Option<SellerReceiptPlan>, DataError> {
         let place = &self.places[lp];
-        let day = &self.days[lp];
-        let Some(mut sim_rows) = day
-            .book
-            .funded
-            .as_ref()
-            .and_then(|rows| rows.get(pop))
-            .cloned()
-        else {
-            return Ok(None);
-        };
         if basket_items.is_empty() {
             return Ok(Some((sim_rows, Vec::new())));
         }
@@ -2090,6 +2171,9 @@ impl<'a> GroupMarket<'a> {
                         )?;
                     }
                 }
+                if let Some(unpaid) = plan.seller_unpaid {
+                    self.days[seller_lp].book.set_unpaid(sp, unpaid);
+                }
                 if let Some(final_rows) = plan.seller_final_rows {
                     self.days[seller_lp]
                         .book
@@ -2168,17 +2252,14 @@ impl<'a> GroupMarket<'a> {
 
         // 7. Shrink seller's sale and any open sale of buyer for goods paid (rules 13, 19).
         self.sales[sale_idx].amount = self.sales[sale_idx].amount.saturating_sub(u128::from(q));
-        let seller_surplus = self.participant_surplus(seller, good)?;
-        self.sales[sale_idx].amount = self.sales[sale_idx].amount.min(seller_surplus);
+        let limit = self.sale_limit(seller, good)?;
+        self.sales[sale_idx].amount = self.sales[sale_idx].amount.min(limit);
 
         for &(pg, pu) in &payment_trace {
-            let buyer_surplus = self.participant_surplus(buyer, pg)?;
+            let limit = self.sale_limit(buyer, pg)?;
             for open in &mut self.sales {
                 if open.seller == buyer && open.good == pg {
-                    open.amount = open
-                        .amount
-                        .saturating_sub(u128::from(pu))
-                        .min(buyer_surplus);
+                    open.amount = open.amount.saturating_sub(u128::from(pu)).min(limit);
                 }
             }
         }

@@ -805,6 +805,7 @@ fn wage_comparison_excludes_equal_sources_and_orders_below_posted_by_wage_per_he
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
+            boat_wear: boat_wear::BoatWear::default(),
             paused: false,
             number: 0,
             method: 0,

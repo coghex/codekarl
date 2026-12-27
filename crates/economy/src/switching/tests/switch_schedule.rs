@@ -22,6 +22,7 @@ fn a_non_growing_move_is_mature_and_drops_old_accounts() {
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
+            boat_wear: crate::boat_wear::BoatWear::default(),
             paused: false,
             number: 0,
             method: 2,

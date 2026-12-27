@@ -116,7 +116,8 @@ fn ck625_atomic_two_months_keep_opened_tool_and_protected_stock() {
         assert_eq!(
             snapshot(&building, &result.factors, &result.costs),
             // CK-724 adds a good, tallow, to every list kept by good.
-            [1_086_224_473_770_679_423, 10_056_421_908_816_395_841][month]
+            // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
+            [14_338_580_569_621_210_501, 4_370_133_960_942_204_839][month]
         );
     }
 }
@@ -151,7 +152,8 @@ fn ck625_disposable_two_months_match_atomic_complete_state() {
     let mut atomic = f.building.clone();
     let mut direct = f.building.clone();
     // CK-724 adds a good, tallow, to every list kept by good.
-    for expected in [1_086_224_473_770_679_423, 10_056_421_908_816_395_841] {
+    // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
+    for expected in [14_338_580_569_621_210_501, 4_370_133_960_942_204_839] {
         let staged =
             forecast_month_upkeep(&f.rules, &f.prices, &mut atomic, &f.needs, &f.gross).unwrap();
         let owned =

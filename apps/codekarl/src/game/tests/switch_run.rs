@@ -557,6 +557,7 @@ fn fixture_record(number: u32, method: u32, ground: Option<&str>) -> ck_economy:
         ore_factor_pm: 1000,
         weight_pm: 1000,
         boat: None,
+        boat_wear: ck_economy::boat_wear::BoatWear::default(),
         paused: false,
         number,
         method,

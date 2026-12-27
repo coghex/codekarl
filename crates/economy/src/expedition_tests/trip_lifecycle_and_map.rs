@@ -349,6 +349,7 @@ fn returning_expedition_offers_a_flagged_worker_a_place() {
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
+            boat_wear: boat_wear::BoatWear::default(),
             paused: false,
             number: 0,
             method: 0,

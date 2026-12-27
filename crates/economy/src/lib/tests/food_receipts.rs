@@ -494,6 +494,7 @@ fn drawing_uses_the_pop_account_before_owner_stock_and_communal_account() {
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
+            boat_wear: boat_wear::BoatWear::default(),
             paused: false,
             number: 0,
             method: 0,

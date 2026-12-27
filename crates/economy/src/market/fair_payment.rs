@@ -133,20 +133,32 @@ fn payment(goods: &[PayGood], cost: u128, most: u128, tries: &mut u32) -> Paymen
     Payment::Beyond(by_bid, most_under)
 }
 
-/// Finds an amount from `start` down that has a fair payment and passes `check`, and returns what
-/// `check` made of the largest one found. `check` gets the amount, its payment and what the deal is
-/// worth. A few possible trades are missed, by design.
+/// `search_above` from nothing.
+#[cfg(test)]
 pub(super) fn search<T>(
     goods: &[PayGood],
-    Terms { price, bid }: Terms,
+    terms: Terms,
     start: u64,
+    first_pass_only: bool,
+    check: impl FnMut(u64, &Basket, u128) -> Result<Option<T>, DataError>,
+) -> Result<Option<T>, DataError> {
+    search_above(goods, terms, (0, start), first_pass_only, check)
+}
+
+/// Finds an amount from `start` down, but more than `above`, that has a fair payment and passes `check`, and returns what
+/// `check` made of the largest one found. `check` gets the amount, its payment and what the deal is
+/// worth. A few possible trades are missed, by design.
+pub(super) fn search_above<T>(
+    goods: &[PayGood],
+    Terms { price, bid }: Terms,
+    (above, start): (u64, u64),
     first_pass_only: bool,
     mut check: impl FnMut(u64, &Basket, u128) -> Result<Option<T>, DataError>,
 ) -> Result<Option<T>, DataError> {
-    let (mut passed, mut failed, mut amount) = (0, start, start);
+    let (mut passed, mut failed, mut amount) = (above, start, start);
     let mut tries = 0;
     let mut best = None;
-    while amount > 0 {
+    while amount > above {
         let units = u128::from(amount);
         let cost = units.checked_mul(price);
         let (offer, under) = match cost {

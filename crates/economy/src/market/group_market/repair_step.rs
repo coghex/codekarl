@@ -50,7 +50,9 @@ impl GroupMarket<'_> {
         for (lp, place) in self.places.iter().enumerate() {
             let mut on_sale = vec![false; self.rules.goods.len()];
             for sale in self.sales.iter().filter(|sale| sale.amount > 0) {
-                if sale.local_place == lp || self.local_adj[lp][sale.local_place] {
+                if (sale.local_place == lp || self.local_adj[lp][sale.local_place])
+                    && !self.only_under_year(sale.seller, sale.good)?
+                {
                     on_sale[sale.good] = true;
                 }
             }
@@ -88,10 +90,8 @@ impl GroupMarket<'_> {
         for index in mine {
             let order = self.repairs[index].order;
             let mut bid = Bid {
-                buyer,
-                quote: 0,
-                want: order.units.into(),
                 repair: Some(index),
+                ..Bid::new(buyer, 0, order.units.into())
             };
             let willing = self.bid_willing_price(&bid, order.good);
             if let Some((sale, quote)) = self.best_sale(&bid, order.good, willing)? {
@@ -159,7 +159,7 @@ impl GroupMarket<'_> {
         self.search_quantity(
             sale_idx,
             terms,
-            most,
+            (0, most),
             check_pool,
             valuation,
             |q, basket, agreed| {

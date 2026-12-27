@@ -644,13 +644,16 @@ fn the_boats_of_lost_levels_go_to_the_owners_kind_of_pop() {
         record.ore_claim = Some(claim(0, &[cell, cell + 1, cell + 2, cell + 3]));
         record.ore_factor_pm = 686;
         record.boat = boat;
+        // Each owes a wear many times over (CK-741).
+        record.boat_wear.days = crate::boat_wear::tests::part(9_000 + u128::from(cell), 1);
     }
     let mut counters = crate::trade::TradeCounters {
         vehicles: 7,
         ..Default::default()
     };
     let before = place.trade.vehicles.len();
-    let mut collapse = |place: &mut PlaceState| {
+    // The first is given up as a downsize does, by its number, and the last falls with the building.
+    let mut lose = |place: &mut PlaceState, order: Option<&[u32]>| {
         place.buildings[camp].condition.value = 0;
         let prices = place.prices_milli.clone();
         let mut ledger = crate::PlaceProductionLedger::new(
@@ -658,7 +661,7 @@ fn the_boats_of_lost_levels_go_to_the_owners_kind_of_pop() {
             rules.goods.len(),
             rules.herd_species.len(),
         );
-        settle_collapse(
+        settle_lost_units(
             &rules,
             place,
             camp,
@@ -668,20 +671,30 @@ fn the_boats_of_lost_levels_go_to_the_owners_kind_of_pop() {
             &mut ledger,
             42,
             &mut crate::contracts::ContractBook::default(),
+            order,
         )
         .unwrap();
+        assert!(ledger.boat_wear.iter().all(|&units| units == 0));
         crate::trade::give_freed_boats(std::slice::from_mut(place), &mut counters).unwrap();
     };
-    collapse(&mut place);
+    // What it holds pays nothing when a level is lost.
+    let wood = crate::tests::good_at(&rules, "hardwood");
+    place.buildings[camp].stock[wood] = 7;
+    lose(&mut place, Some(&[0]));
     let left = &place.buildings[camp].level_records;
     assert_eq!(left.len(), 1);
     assert_eq!((left[0].number, left[0].boat), (0, boat));
+    assert_eq!(
+        left[0].boat_wear.days,
+        crate::boat_wear::tests::part(9_020, 1)
+    );
+    assert!(place.buildings[camp].stock[wood] >= 7);
     let given = place.trade.vehicles[before..].to_vec();
     assert_eq!(given.len(), 1);
     assert!(given[0].free);
     assert_eq!(Some(given[0].kind), boat);
     assert_eq!(place.pops[given[0].pop as usize].kind, "peasant");
-    collapse(&mut place);
+    lose(&mut place, None);
     assert!(place.buildings[camp].level_records.is_empty());
     let numbers: Vec<_> = place.trade.vehicles[before..]
         .iter()

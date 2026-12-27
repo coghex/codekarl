@@ -2,7 +2,7 @@
 
 use super::{
     Assignment, BigInt, DataError, ExactRatio, Input, Purpose, Rules, StockPlan,
-    annual_targets_parts, assign, fuel, group, missing_data, order, recipe,
+    annual_targets_parts, assign, boat_purposes, fuel, group, missing_data, order, recipe,
 };
 
 pub(super) fn building_members(
@@ -129,6 +129,7 @@ fn order_purposes(
     let (mut targets, upkeep) = annual_targets_parts(rules, definition, view, year, prices)?;
     let recipe_count = targets.len();
     targets.extend(upkeep);
+    targets.extend(boat_purposes(rules, view)?);
     if let (Some(intent), Some(reserve)) = (
         physical.condition.repair_intent.as_ref(),
         physical

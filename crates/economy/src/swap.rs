@@ -11,6 +11,8 @@ use crate::{
 use std::collections::BTreeMap;
 
 mod exchange;
+mod under_year;
+pub(crate) use under_year::Unpaid;
 mod visit;
 pub(crate) use exchange::Exchange;
 pub(crate) use visit::{Visit, capacity_bound, max_fitting};
@@ -94,9 +96,9 @@ pub(crate) fn run_noon_exchange_traced(
     neighbours: &BTreeMap<String, Vec<crate::NearbyPlace>>,
     now: u64,
     reservations: Option<&[crate::contracts::PlaceEstateLocks]>,
-    dig_day: Option<&crate::market::DigDay>,
+    day: Option<&crate::market::NoonDay<'_>>,
 ) -> Result<Vec<crate::daily_ledger::Segment>, DataError> {
-    crate::market::run_noon_market(rules, state, prices, neighbours, now, reservations, dig_day)
+    crate::market::run_noon_market(rules, state, prices, neighbours, now, reservations, day)
         .map(|outcome| outcome.segments)
 }
 
@@ -221,6 +223,16 @@ pub(crate) struct Book {
     comfort_store: Vec<Vec<u128>>,
     /// The heat each pop lacks of its year's fuel, and whether it lacks any of that or of its comfort heat.
     heat_lack: Vec<(u128, bool)>,
+    /// The heat each pop holds for need, and that of its year.
+    need_heat: Vec<under_year::NeedHeat>,
+    /// Down to what share of a year, in thousandths, a home here sells fuel to homes with less (CK-762). 0 before the noon sets it.
+    fuel_bar_pm: u128,
+    /// What each home keeps of heat for need until its own camp or bog gives again, in thousandths of a load. Empty before the bar is set.
+    fuel_floor: Vec<u128>,
+    /// What each pop holds of each fuel above that share and below its year, none of it spare. Empty if none.
+    under_year: Vec<Vec<u128>>,
+    /// What the budget leaves of each wish of a pop's own home, in the order of `funded`, for sales of such fuel (CK-762).
+    unpaid: Vec<Vec<Unpaid>>,
     /// Per-pop annual clothing target in tenths of person-days, for market pricing.
     pub(crate) clothing_target_tenths: Vec<u128>,
     /// Whether each good is a live animal: a pop's want for one is its herds' shortfall, it holds none, and what it receives joins a
@@ -368,6 +380,11 @@ impl Book {
             clothing_target_tenths: Vec::with_capacity(place.pops.len()),
             comfort_store: Vec::with_capacity(place.pops.len()),
             heat_lack: vec![(0, false); place.pops.len()],
+            need_heat: vec![under_year::NeedHeat::default(); place.pops.len()],
+            fuel_bar_pm: 0,
+            fuel_floor: Vec::new(),
+            under_year: vec![Vec::new(); place.pops.len()],
+            unpaid: Vec::new(),
             live: live_species(rules).iter().map(Option::is_some).collect(),
             communal: vec![vec![0; rules.goods.len()]; rows],
             lack: vec![vec![0; rules.goods.len()]; rows],
@@ -456,23 +473,7 @@ impl Book {
         locks: Option<&crate::contracts::PlaceEstateLocks>,
     ) -> Result<(), DataError> {
         let pop = &place.pops[pop_index];
-        let available = if let Some(locks) = locks.filter(|locks| !locks.is_empty()) {
-            Some(
-                pop.stock
-                    .iter()
-                    .enumerate()
-                    .map(|(good, &amount)| {
-                        locks
-                            .personal_available(pop_index, good, amount)
-                            .ok_or_else(|| {
-                                missing_data("swap.estate".into(), "invalid personal lock")
-                            })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?,
-            )
-        } else {
-            None
-        };
+        let available = unlocked_stock(place, pop_index, locks)?;
         let stock = available.as_deref().unwrap_or(&pop.stock);
         let target = fuel::fuel_year_target(rules, place, pop)?;
         let holding = fuel::fuel_holding(rules, stock, pop.consumption.hearth_milli)?;
@@ -493,8 +494,13 @@ impl Book {
             .enumerate()
             .map(|(i, good)| self.communal[pop_index][i] * good.category_supplied("fuel", 1))
             .sum::<u128>();
+        let held_for_need = holding.saturating_sub(u128::from(pop.consumption.comfort_milli));
+        self.need_heat[pop_index] = under_year::NeedHeat {
+            held: held_for_need,
+            year: target,
+        };
         let short = target
-            .saturating_sub(holding.saturating_sub(u128::from(pop.consumption.comfort_milli)))
+            .saturating_sub(held_for_need)
             .saturating_sub(paid_heat);
         let whole_target = self.fuel_target_heat[pop_index];
         self.heat_lack[pop_index] = (short, holding.saturating_add(paid_heat) < whole_target);
@@ -513,10 +519,7 @@ impl Book {
                 };
                 if self.comfort_store[pop_index][i] > 0 {
                     // It is a comfort too: only what is beyond the store is spare, and the store's lack is wanted beside the heat's.
-                    let account = pop_market_holding(place, pop_index, i)?
-                        - u128::from(pop.stock[i])
-                        - account_locked(place, pop_index, i, locks);
-                    let held = u128::from(stock[i]) + account;
+                    let held = comfort_held(place, pop_index, i, stock, locks)?;
                     let target = self.target[pop_index][i];
                     position.spare = position.spare.min(held.saturating_sub(target));
                     position.want += target.saturating_sub(held);
@@ -548,7 +551,7 @@ impl Book {
                 });
             }
         }
-        Ok(())
+        self.refresh_under_year(rules, place, pop_index, stock, locks)
     }
 
     /// The target a pop's own price of a good is reckoned with: its heat target in loads of a fuel, its clothing target in pieces of a
@@ -595,6 +598,14 @@ impl Book {
         let Some(rows) = self.funded.as_ref().and_then(|rows| rows.get(pop)) else {
             return old;
         };
+        Position {
+            spare: old.spare,
+            want: self.want_in(rows, good),
+        }
+    }
+
+    /// The units of a good that these wishes pay for.
+    fn want_in(&self, rows: &[crate::budget::Want], good: usize) -> u128 {
         let mut classes = FundedClasses::default();
         let mut want = 0_u128;
         for row in rows {
@@ -602,10 +613,7 @@ impl Book {
                 want = want.saturating_add(row.funded);
             }
         }
-        Position {
-            spare: old.spare,
-            want: self.with_class_wants(good, want, &classes),
-        }
+        self.with_class_wants(good, want, &classes)
     }
 
     /// Derives the resident's wants for one posting/bidding turn.
@@ -650,6 +658,40 @@ impl Book {
             self.holding[pop][good] -= u128::from(routed.job) + u128::from(routed.building_input);
         }
     }
+}
+
+/// A pop's own store without what estate locks hold of it, or none if there are no locks.
+fn unlocked_stock(
+    place: &PlaceState,
+    pop: usize,
+    locks: Option<&crate::contracts::PlaceEstateLocks>,
+) -> Result<Option<Vec<u64>>, DataError> {
+    let Some(locks) = locks.filter(|locks| !locks.is_empty()) else {
+        return Ok(None);
+    };
+    let stock = place.pops[pop].stock.iter().enumerate();
+    stock
+        .map(|(good, &amount)| {
+            locks
+                .personal_available(pop, good, amount)
+                .ok_or_else(|| missing_data("swap.estate".into(), "invalid personal lock"))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
+/// What a pop holds of a good in its unlocked `stock` and in its own storehouse account.
+fn comfort_held(
+    place: &PlaceState,
+    pop: usize,
+    good: usize,
+    stock: &[u64],
+    locks: Option<&crate::contracts::PlaceEstateLocks>,
+) -> Result<u128, DataError> {
+    let account = pop_market_holding(place, pop, good)?
+        - u128::from(place.pops[pop].stock[good])
+        - account_locked(place, pop, good, locks);
+    Ok(u128::from(stock[good]) + account)
 }
 
 /// What estate locks hold of a good in a pop's own storehouse account.

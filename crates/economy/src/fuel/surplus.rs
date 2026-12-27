@@ -61,7 +61,7 @@ pub(super) fn month_days(year: u16, month: u8) -> Result<u64, DataError> {
         .map_err(|_| fail("invalid month"))
 }
 
-fn next_month(year: &mut u16, month: &mut u8) {
+pub(super) fn next_month(year: &mut u16, month: &mut u8) {
     if *month == 12 {
         *year = year.saturating_add(1);
         *month = 1;

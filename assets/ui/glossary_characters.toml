@@ -269,8 +269,8 @@ text = "The hot, wet {humour} of spring and childhood. Much blood makes a charac
 # affects: stress intake (D), drift (D), battle (F), temperament (D) | from: birth, age (parked hook; r97, r98)
 [term.yellow_bile]
 title = "yellow bile"
-text = "The hot, dry {humour} of summer and youth. It makes a {character} bold and quick to anger. Insult and defeat bring them greater {stress}, and they lean towards {wrath_patience|wrath} and {pride_humility|pride}."
-proposed_note = "The hot, dry {humour} of summer and youth. It makes a {character} bold and quick to anger. Insult and defeat bring them greater {stress}, and they lean towards {wrath_patience|wrath} and {pride_humility|pride}. They are quick to decide and to seize the initiative in battle."
+text = "The hot, dry {humour} of summer and youth. It makes a {character} bold and quick to anger. Insult brings them greater {stress}, and they lean towards {wrath_patience|wrath} and {pride_humility|pride}."
+proposed_note = "The hot, dry {humour} of summer and youth. It makes a {character} bold and quick to anger. Insult brings them greater {stress}, and they lean towards {wrath_patience|wrath} and {pride_humility|pride}. They are quick to decide and to seize the initiative in battle."
 
 # affects: stress recovery (D), drift (D), temperament (D) | from: birth, age (parked hook; r97, r98)
 [term.black_bile]

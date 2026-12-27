@@ -23,6 +23,8 @@ pub struct LevelRecord {
     /// The kind of the boat that a level cutting across the water holds while it stands (CK-740). It is no pop's vehicle and has
     /// no number.
     pub boat: Option<u32>,
+    /// That boat's wear (CK-741); nothing for a level without one.
+    pub boat_wear: crate::boat_wear::BoatWear,
     /// Whether production on this standing level is paused.
     pub paused: bool,
     /// The level's place in the order the start placed the building's levels, from 0. It never changes.
@@ -469,6 +471,9 @@ pub(super) fn encode_level_records(
         record.ore_factor_pm.encode(out)?;
         record.weight_pm.encode(out)?;
         record.boat.encode(out)?;
+        if record.boat.is_some() {
+            crate::expedition::encode_ratio(&record.boat_wear.days, out)?;
+        }
     }
     Ok(())
 }
@@ -479,7 +484,7 @@ pub(super) fn decode_level_records(
     let count = input.length()?;
     let mut records = Vec::with_capacity(count);
     for _ in 0..count {
-        records.push(LevelRecord {
+        let mut record = LevelRecord {
             paused: bool::decode(input)?,
             number: u32::decode(input)?,
             method: u32::decode(input)?,
@@ -509,7 +514,12 @@ pub(super) fn decode_level_records(
             ore_factor_pm: u16::decode(input)?,
             weight_pm: u16::decode(input)?,
             boat: Option::decode(input)?,
-        });
+            boat_wear: crate::boat_wear::BoatWear::default(),
+        };
+        if record.boat.is_some() {
+            record.boat_wear.days = crate::expedition::decode_ratio(input)?;
+        }
+        records.push(record);
     }
     Ok(records)
 }

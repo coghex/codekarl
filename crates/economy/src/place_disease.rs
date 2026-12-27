@@ -644,7 +644,7 @@ pub struct WorldInputs<'a> {
     pub crowding_pm: &'a BTreeMap<String, Vec<u64>>,
     /// Ground-distance neighbours through 30 km.
     pub neighbours: &'a BTreeMap<String, Vec<crate::NearbyPlace>>,
-    /// Straight-line map-position neighbours through 200 km.
+    /// Ground-distance neighbours between authored positions through 200 km.
     pub sea_neighbours: &'a BTreeMap<String, Vec<crate::NearbyPlace>>,
     /// Land and sea access for each place.
     pub land: &'a BTreeMap<String, crate::LandCounts>,

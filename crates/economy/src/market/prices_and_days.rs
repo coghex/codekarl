@@ -125,6 +125,8 @@ pub(super) struct Bid {
     pub(super) want: u128,
     /// The order it is for, in the repair step.
     pub(super) repair: Option<usize>,
+    /// Whether it is for the seller's surplus alone, since no deal with fuel from under the seller's year can be made any more.
+    pub(super) surplus_only: bool,
 }
 
 impl Bid {
@@ -135,6 +137,7 @@ impl Bid {
             quote,
             want,
             repair: None,
+            surplus_only: false,
         }
     }
 }

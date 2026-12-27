@@ -313,6 +313,7 @@ fn fuel_levels_and_stacks_survive_saves_before_and_after_noon() {
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
+            boat_wear: ck_economy::boat_wear::BoatWear::default(),
             paused: false,
             number: u32::try_from(number).unwrap(),
             method: u32::try_from(method).unwrap(),

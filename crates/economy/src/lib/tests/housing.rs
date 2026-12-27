@@ -64,6 +64,7 @@ fn housing_fill_splits_non_divisible_overflow_and_preserves_totals() {
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
+            boat_wear: boat_wear::BoatWear::default(),
             paused: false,
             number: 0,
             method: 0,
