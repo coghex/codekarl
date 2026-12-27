@@ -136,6 +136,16 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
 - **What becomes of the boat.** The start gives each such level its boat for nothing. While the level stands, paused or not, no one
   else can use the boat. When the level is given up or lost it becomes an ordinary free boat of the building's owners. In play no
   level across the water is founded yet, and a farm's turf level there that switches away does not come back.
+- **Boats wear by their kind (CK-741; owner BN).** A kind of vehicle may name its own hours of movement for one wear (`hours` in its
+  `wear`); without them the `wear_hours` of `[expedition]` count, 720. A currach uses up one hide for 2,880 hours, 120 days under way, on a
+  trading trip and at a camp alike.
+- **A camp's boat wears by the work of its level.** Each noon the level adds its staffed days to a saved balance. Only the time on the
+  water counts, not loading, landing and rest. On the 1st, before the month's hiring, the building pays each wear that is due from the
+  stock its tools may draw on. The payday books it as an outflow of its own.
+- **A boat without its hide stays home.** A level that cannot pay is paused on that 1st, and keeps its cells, its boat and what it owes. It
+  works again after a 1st on which it paid, if its season and its forecast allow. Nobody stops in the middle of a month.
+- **The owners look for it ahead.** In play the yearly targets of a building hold the wear of its levels' boats at full work. The year before
+  the start neither uses nor keeps any. When a level is given up nothing is paid, and the boat is freed without wear.
 - **One forest budget.** Every camp claims its cells from the place's shared land budget, with or without a herding or recipe method
   in the rules, so two camps of different owner types never occupy the same four cells; a later pick sees what the camps took. Free cells are held
   in one index for all places, so no two places cut the same forest either. Places take theirs in the scenario's order (CK-734).

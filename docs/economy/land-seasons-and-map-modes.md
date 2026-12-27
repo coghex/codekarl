@@ -10,7 +10,7 @@ harvest rule. r16's `season_months` is withdrawn: crops are paid in their months
 | Product | Season |
 |---|---|
 | oats, barley, peas and beans | September 1000 (Firm: the harvest is in September) |
-| vegetables | July to October, 250 each |
+| vegetables | July 170, August 190, September 190, October 180, November 55, December 50, January 45, February 45, March 40, April 35; none in May and June (sum 1000; CK-773, owner CJ: the garden stands through the winter and is picked as it is wanted) |
 | apples | August to November, 250 each (Firm) |
 | dairy | §3.14's table: all year, low but not zero in winter |
 | herd births | March 233, April 234, May 233; January 34, February 34, June 34; July–December 33 each (sum 1000; Firm: herds produce in winter too, at a lesser rate) |
