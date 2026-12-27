@@ -30,7 +30,7 @@ fn pooled_days_are_attributed_once_to_working_records() {
         .iter()
         .find(|job| !job.manager)
         .unwrap();
-    let pools = building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = level_job_pools(definition, &building.method_levels).unwrap();
     let employment = Employment {
         sex_jobs: BTreeMap::new(),
         jobs: BTreeMap::from([(job.id.clone(), 2)]),
@@ -47,7 +47,7 @@ fn pooled_days_are_attributed_once_to_working_records() {
     assert_eq!(days, vec![ExactRatio::from_signed(1, 2); 2]);
     building.level_records[1].paused = true;
     let working = working_method_levels(building).unwrap();
-    let pools = building_job_pools(definition, &working).unwrap();
+    let pools = level_job_pools(definition, &working).unwrap();
     let mut staffed = vec![0; pools.len()];
     let index = pools.iter().position(|pool| pool.job.id == job.id).unwrap();
     staffed[index] = 40;
@@ -210,7 +210,7 @@ fn noons_charge_ordinary_jobs_and_the_payday_uses_those_days() {
         trade::count_days_away(place);
     }
     assert_eq!(place.trade.days_away.get(&(1, 0)), Some(&10));
-    let pools = building_job_pools(&rules.buildings[0], &[1]).unwrap();
+    let pools = level_job_pools(&rules.buildings[0], &[1]).unwrap();
     let days = staffed_job_days(&pools, &place.buildings[1].employment[0], 30, 10).unwrap();
     assert_eq!((days[0], days[1]), (30, 50));
     let result = run_closing_payday(
@@ -234,7 +234,7 @@ fn absence_charges_ordinary_jobs_before_managers_and_respects_bounds() {
     let demesne = rules.buildings.iter().find(|b| b.id == "demesne").unwrap();
     let mut levels = vec![0; demesne.methods.len()];
     levels[0] = 1;
-    let pools = building_job_pools(demesne, &levels).unwrap();
+    let pools = level_job_pools(demesne, &levels).unwrap();
     let mut employment = Employment::default();
     employment.jobs.insert("steward".into(), 1);
     employment.jobs.insert("field_hands".into(), 2);
@@ -276,7 +276,7 @@ fn mixed_monastery_pool_jobs_across_methods_in_manager_first_order() {
     let mut levels = vec![0; monastery.methods.len()];
     levels[0] = 1;
     levels[1] = 1;
-    let pools = building_job_pools(monastery, &levels).unwrap();
+    let pools = level_job_pools(monastery, &levels).unwrap();
     assert_eq!(
         pools
             .iter()
@@ -289,5 +289,5 @@ fn mixed_monastery_pool_jobs_across_methods_in_manager_first_order() {
         .iter()
         .find(|b| b.id == "storehouse")
         .unwrap();
-    assert_eq!(building_job_pools(storehouse, &[2]).unwrap()[0].places, 4);
+    assert_eq!(level_job_pools(storehouse, &[2]).unwrap()[0].places, 4);
 }

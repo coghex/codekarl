@@ -66,7 +66,7 @@ fn milking_shares_monthly_work_by_output_value_and_keeps_the_herd() {
         .unwrap();
     building.herds[cattle] = 20;
     building.herds[sheep] = 20;
-    let pools = building_job_pools(farm, &building.method_levels).unwrap();
+    let pools = level_job_pools(farm, &building.method_levels).unwrap();
     let staffed = pool_staffing(&pools, &building.employment, &[0, 0, 0], 1).unwrap();
     let mut prices = vec![0; rules.goods.len()];
     let cow_milk = rules.goods.iter().position(|g| g.id == "cow_milk").unwrap();
@@ -367,7 +367,7 @@ fn contested_stock_goes_to_the_higher_value_recipe_once() {
         .position(|g| g.id == "sheep_milk")
         .unwrap();
     building.stock[oats] = 1;
-    let pools = building_job_pools(farm, &building.method_levels).unwrap();
+    let pools = level_job_pools(farm, &building.method_levels).unwrap();
     let staffed = pool_staffing(&pools, &building.employment, &[0, 0, 0], 1).unwrap();
     let mut prices = vec![0; rules.goods.len()];
     prices[cow] = 60;

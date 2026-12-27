@@ -80,6 +80,12 @@ function text.points_text(pm)
   return string.format("%d.%d", pm // 10, pm % 10)
 end
 
+-- A whole, non-negative per-mille value as a number with two decimals, rounded half up: "1.50" for 1500, "2.34" for 2335.
+function text.hundredths_text(pm)
+  local hundredths = (pm + 5) // 10
+  return string.format("%d.%02d", hundredths // 100, hundredths % 100)
+end
+
 -- An empty line whose top-left corner is the point (x, y), in points, snapped to the UI-pixel grid. Its glyph quads go into `group`
 -- (a group token) when one is given, and the position is then local to the group. The glyphs are white art tinted `colour` (a
 -- colour string; the theme's text colour when not given).

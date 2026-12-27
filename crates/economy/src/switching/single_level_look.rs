@@ -139,7 +139,7 @@ pub(super) fn look_in_year_with_context(
                         quality,
                         true,
                         None,
-                        Some(level.ore_factor_pm),
+                        Some(level),
                     )?
                 };
                 let old_value = value(rules, &old, &want, prices);

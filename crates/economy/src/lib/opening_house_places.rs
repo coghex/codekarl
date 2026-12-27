@@ -162,11 +162,7 @@ fn job_pools(rules: &Rules, building: &BuildingState) -> Result<Vec<JobPool>, Da
         .iter()
         .find(|def| def.id == building.kind)
         .ok_or_else(|| missing_data("employment".into(), "building missing"))?;
-    if def.methods.is_empty() {
-        building_job_pools(def, &[building.levels])
-    } else {
-        building_job_pools(def, &building.method_levels)
-    }
+    building_job_pools(def, building)
 }
 
 /// The offer of a job's places, with the building's saved carry.
@@ -180,6 +176,7 @@ fn turn_for(index: usize, building: &BuildingState, pool: JobPool) -> OpeningTur
             .unwrap_or_default(),
         job: pool.job,
         places: pool.places,
+        fuel_hands: None,
     }
 }
 

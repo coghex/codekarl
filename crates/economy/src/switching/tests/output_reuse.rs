@@ -50,7 +50,7 @@ fn ck620_exact_raw_rows_preserve_price_indices() {
 
     let (rules, place) = fixture(1200, "oats");
     let def = definition(&rules, &place.buildings[0]).unwrap();
-    let pools = building_job_pools(
+    let pools = level_job_pools(
         def,
         &crate::working_method_levels(&place.buildings[0]).unwrap(),
     )
@@ -108,7 +108,7 @@ fn mixed_fixture() -> (Rules, PlaceState) {
 fn projected(rules: &Rules, place: &PlaceState) -> Result<JointProjection, DataError> {
     let building = &place.buildings[0];
     let def = definition(rules, building)?;
-    let pools = building_job_pools(def, &crate::working_method_levels(building)?)?;
+    let pools = level_job_pools(def, &crate::working_method_levels(building)?)?;
     let staffed = pools
         .iter()
         .map(|pool| ExactRatio::from(pool.places))
@@ -185,7 +185,7 @@ fn ck620_mixed_maturity_matches_accepted_projection() {
     // the fields used to compute the output, in their original order.
     let mut building = place.buildings[0].clone();
     let def = definition(&rules, &building).unwrap();
-    let pools = building_job_pools(def, &crate::working_method_levels(&building).unwrap()).unwrap();
+    let pools = level_job_pools(def, &crate::working_method_levels(&building).unwrap()).unwrap();
     let staffed = pools
         .iter()
         .map(|pool| ExactRatio::from(pool.places))
@@ -248,7 +248,7 @@ fn ck620_missing_season_at_zero_count_precedes_later_error() {
     let (mut rules, mut place) = mixed_fixture();
     place.buildings[0].level_records[0].paydays = 0;
     let def = definition(&rules, &place.buildings[0]).unwrap();
-    let pools = building_job_pools(
+    let pools = level_job_pools(
         def,
         &crate::working_method_levels(&place.buildings[0]).unwrap(),
     )
@@ -347,6 +347,6 @@ fn ck620_mixed_capacity_look_matches_accepted_order_and_after() {
     // CK-724 adds a good, tallow, to every list kept by good.
     assert_eq!(
         ck_sim::fnv1a(format!("{one:?}").as_bytes()),
-        0x591a_08fe_b70c_5e4b
+        0xb9c6_946f_2638_6624
     );
 }

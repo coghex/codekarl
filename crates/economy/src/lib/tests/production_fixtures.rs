@@ -69,6 +69,8 @@ pub(crate) fn sync_levels(rules: &Rules, building: &mut BuildingState) {
             building.level_records.push(LevelRecord {
                 ore_claim: None,
                 ore_factor_pm: 1000,
+                weight_pm: 1000,
+                boat: None,
                 paused: false,
                 number: u32::try_from(building.level_records.len()).unwrap(),
                 method: u32::try_from(method_index).unwrap(),
@@ -216,6 +218,7 @@ fn shipped_production_fixture_unsynced(rules: &Rules) -> EconomyState {
                     digging: Digging::default(),
                     storage: None,
                     hire_carries: BTreeMap::new(),
+                    fuel_hands: BTreeMap::new(),
                     records_version: 0,
                     planned_move: None,
                     paused_owners: BTreeMap::new(),
@@ -231,6 +234,8 @@ fn shipped_production_fixture_unsynced(rules: &Rules) -> EconomyState {
                     level_records: vec![LevelRecord {
                         ore_claim: None,
                         ore_factor_pm: 1000,
+                        weight_pm: 1000,
+                        boat: None,
                         paused: false,
                         number: 0,
                         method: 0,
@@ -298,6 +303,7 @@ fn shipped_production_fixture_unsynced(rules: &Rules) -> EconomyState {
                     digging: Digging::default(),
                     storage: None,
                     hire_carries: BTreeMap::new(),
+                    fuel_hands: BTreeMap::new(),
                     records_version: 0,
                     planned_move: None,
                     paused_owners: BTreeMap::new(),
@@ -359,6 +365,7 @@ fn shipped_production_fixture_unsynced(rules: &Rules) -> EconomyState {
                     digging: Digging::default(),
                     storage: None,
                     hire_carries: BTreeMap::new(),
+                    fuel_hands: BTreeMap::new(),
                     records_version: 0,
                     planned_move: None,
                     paused_owners: BTreeMap::new(),
@@ -559,6 +566,8 @@ pub(crate) fn level(number: u32, method: u32, ground: Option<&str>, paydays: u8)
     LevelRecord {
         ore_claim: None,
         ore_factor_pm: 1000,
+        weight_pm: 1000,
+        boat: None,
         paused: false,
         number,
         method,
@@ -595,7 +604,7 @@ pub(crate) fn farm_with(rules: &Rules, state: &mut EconomyState, records: Vec<Le
     }
     (farm.method_suitability, farm.herd_grazing_sums) =
         derive_level_sums(rules, definition, &farm.level_records).unwrap();
-    let workers = building_job_pools(definition, &farm.method_levels)
+    let workers = level_job_pools(definition, &farm.method_levels)
         .unwrap()
         .iter()
         .find(|pool| pool.job.id == "peasant_labour")

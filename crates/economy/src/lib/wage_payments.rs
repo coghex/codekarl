@@ -3,7 +3,7 @@
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, PendingOverflow, PlaceState, PopState, Rules,
     bigint, building_job_pools, contracts, daily_production, food_credit, missing_data,
-    settle_claim_class_traced, staffed_job_days, wages, working_method_levels, workshop_earnings,
+    settle_claim_class_traced, staffed_job_days, wages, workshop_earnings,
 };
 
 pub(super) const WAGE_HISTORY_MONTHS: usize = 12;
@@ -80,7 +80,7 @@ pub(super) fn pay_committed_wages_with_locks(
             "saved dimensions do not match",
         ));
     }
-    let pools = building_job_pools(definition, &working_method_levels(building)?)?;
+    let pools = building_job_pools(definition, building)?;
     let mut arrears = vec![0; pops.len()];
     let mut current = vec![0; pops.len()];
     let mut owner_wages = vec![0; pops.len()];
@@ -224,12 +224,7 @@ pub(super) fn pop_wage_per_head(
             .ok_or_else(|| {
                 missing_data("movement.wage".to_owned(), "building definition missing")
             })?;
-        let levels = if definition.methods.is_empty() {
-            vec![building.levels]
-        } else {
-            working_method_levels(building)?
-        };
-        for pool in building_job_pools(definition, &levels)? {
+        for pool in building_job_pools(definition, building)? {
             let rate = if definition.methods.is_empty() {
                 u128::from(building.posted_wage()) * u128::from(pool.job.wage_weight_pm) / 1000
             } else {

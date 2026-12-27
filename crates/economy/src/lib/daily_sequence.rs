@@ -485,6 +485,7 @@ fn run_daily_economy_attempt(
                 )
             })?);
         }
+        trade::give_freed_boats(&mut next.places, &mut next.trade)?;
     }
     ledger.stock_before.fill(0);
     for (index, entry) in ledger.places.iter_mut().enumerate() {
@@ -538,7 +539,7 @@ fn run_daily_economy_attempt(
                             missing_data("building.repair_work".into(), "unknown building")
                         })?;
                     let active = working_method_levels(building)?;
-                    let pools = building_job_pools(definition, &active)?;
+                    let pools = building_job_pools(definition, building)?;
                     let staffed = daily_production::pooled_effective_days(
                         u32::try_from(building_index).map_err(|_| {
                             missing_data("building.repair_work".into(), "building index overflow")
@@ -631,10 +632,7 @@ fn run_daily_economy_attempt(
                         rules,
                         place,
                         building_index,
-                        &building_job_pools(
-                            definition,
-                            &working_method_levels(&place.buildings[building_index])?,
-                        )?,
+                        &building_job_pools(definition, &place.buildings[building_index])?,
                         &crews,
                     )
                     .ok_or_else(|| {

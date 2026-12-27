@@ -3,7 +3,7 @@
 use super::{
     BTreeMap, BuildingState, BuildingType, CounterBuckets, DataError, EconomyState, JobPool,
     PopConsumption, PopGenetics, PopState, Rules, births, building_job_pools, clothing, cold,
-    deaths, disease, fill_starting_employment, missing_data, population, weight,
+    deaths, disease, fill_starting_employment, level_job_pools, missing_data, population, weight,
 };
 
 /// The heads (workers and dependents) of every culture with a pop, over all places.
@@ -53,18 +53,13 @@ fn labourers_jobs(rules: &Rules, building: &BuildingState) -> Result<Vec<JobPool
         .ok_or_else(|| {
             missing_data(format!("buildings.{}", building.kind), "definition missing")
         })?;
-    let levels = if definition.methods.is_empty() {
-        vec![building.levels]
-    } else {
-        building.method_levels.clone()
-    };
-    labourers_pools(definition, &levels)
+    building_job_pools(definition, building).map(for_labourers)
 }
 
-fn labourers_pools(definition: &BuildingType, levels: &[u32]) -> Result<Vec<JobPool>, DataError> {
-    let mut pools = building_job_pools(definition, levels)?;
+/// The jobs that a labourer may hold.
+fn for_labourers(mut pools: Vec<JobPool>) -> Vec<JobPool> {
     pools.retain(|pool| pool.job.pop_types.iter().any(|kind| kind == "labourer"));
-    Ok(pools)
+    pools
 }
 
 /// The people of the smallest labourer household with a worker for each place of a demesne's `levels` that a labourer
@@ -74,7 +69,7 @@ pub(super) fn demesne_household_heads(
     demesne: &BuildingType,
     levels: &[u32],
 ) -> Result<u64, DataError> {
-    let mut pools = labourers_pools(demesne, levels)?;
+    let mut pools = for_labourers(level_job_pools(demesne, levels)?);
     pools.retain(|pool| !pool.job.manager);
     labourer_household_heads(rules, places_of(&pools)?)
 }

@@ -331,7 +331,7 @@ fn the_witness_start_has_valid_mixed_levels_and_partial_staffing() {
             .annual_output
             .is_empty()
     }));
-    let pools = building_job_pools(definition, &farm.method_levels).unwrap();
+    let pools = level_job_pools(definition, &farm.method_levels).unwrap();
     let filled: u64 = farm
         .employment
         .iter()

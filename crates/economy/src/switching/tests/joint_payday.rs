@@ -213,8 +213,8 @@ fn ck480_eight_place_payday_reference() {
                 // CK-680 adds `digging` to each building and `dug_ground` to each place; the ledgers are unchanged.
                 // B18 adds `pantry_left` to each place of the pending supper; the ledgers are unchanged.
                 // CK-724 adds a good, tallow, to every list kept by good.
-                (13_940_385_529_379_483_178, 14_601_151_364_722_928_363),
-                (5_341_405_245_981_475_601, 8_472_533_093_733_023_474)
+                (16_848_756_013_727_947_130, 14_601_151_364_722_928_363),
+                (12_655_516_970_505_427_361, 8_472_533_093_733_023_474)
             ]
         );
     }

@@ -1,5 +1,7 @@
 //! Opening buildings.
 
+use super::opening_free_ground::{FreeGround, carried};
+use super::opening_level_selection::{direct_output, opening_level};
 use super::{
     BTreeMap, BuildingAssignment, BuildingForm, BuildingState, CampStart, DataError, Employment,
     LandCounts, LevelRecord, MATURE_PAYDAYS, PopState, RecipeState, Rules, StartDemand,
@@ -46,6 +48,8 @@ pub fn craft_workshop(
         .map(|number| LevelRecord {
             ore_claim: None,
             ore_factor_pm: 1000,
+            weight_pm: 1000,
+            boat: None,
             paused: false,
             number,
             method: 0,
@@ -70,6 +74,7 @@ pub fn craft_workshop(
         digging: crate::Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
+        fuel_hands: BTreeMap::new(),
         records_version: 0,
         planned_move: None,
         paused_owners: BTreeMap::new(),
@@ -114,10 +119,41 @@ pub fn craft_workshop(
     })
 }
 
+/// The next level of a camp listed at an island place, on what it holds or reaches by boat and credited at its factor (CK-740); none
+/// where that is not enough for a level.
+fn island_level(
+    rules: &Rules,
+    definition: &crate::BuildingType,
+    budget: &mut land_claims::LandBudget,
+    free: &mut FreeGround,
+    demand: &mut StartDemand,
+    quality_pm: &crate::FarmlandQuality,
+    number: usize,
+) -> Result<Option<LevelRecord>, DataError> {
+    let method = &definition.methods[0];
+    let Some(level) = free.level(method, budget) else {
+        return Ok(None);
+    };
+    free.take(method, &level, budget)?;
+    let ground = Some(method.resource.clone());
+    let mut output = direct_output(rules, definition, method, ground.as_deref(), quality_pm)?;
+    for (_, units) in &mut output {
+        *units = carried(*units, level.carriage.factor_pm);
+    }
+    demand.provide(rules, &output);
+    let accounts = seasonal_accounts(rules, definition, method);
+    let mut record = opening_level(number, 0, ground, accounts)?;
+    record.ore_claim = level.claim;
+    record.ore_factor_pm = level.carriage.factor_pm;
+    record.weight_pm = level.carriage.weight_pm;
+    record.boat = level.boat;
+    Ok(Some(record))
+}
+
 /// Places one authored lumber camp (CK-498) before any other building of its place: each level claims its forest cells from the place's
 /// shared budget on its owned land and is credited to the fuel need, before any need-first pick, by the function that credits any picked
-/// level (the terrain-adjusted estimate of its annual output, 3,000,000 fuel units of hardwood). A camp that does not fit refuses the
-/// load.
+/// level (the terrain-adjusted estimate of its annual output, 3,000,000 fuel units of hardwood). At an island place a level takes its
+/// ground and its boat as any other level there does (CK-740). A camp that does not fit refuses the load.
 ///
 /// # Errors
 /// Returns an error naming the place and the camp when its claim does not fit, or when the rules have no lumber camp.
@@ -135,6 +171,7 @@ pub(super) fn place_camp(
     demand: &mut StartDemand,
     quality_pm: &crate::FarmlandQuality,
     mut budget: Option<&mut land_claims::LandBudget>,
+    free: &mut FreeGround,
     calendar: (u16, u8),
 ) -> Result<BuildingAssignment, DataError> {
     let entry = format!("places.{place}.lumber_camps.{index}");
@@ -151,7 +188,29 @@ pub(super) fn place_camp(
         .checked_mul(method.size_units)
         .ok_or_else(|| missing_data(entry.clone(), "camp units overflow"))?;
     let mut used_units = 0_u32;
+    let island = land
+        .ore_reach
+        .as_ref()
+        .is_some_and(|place| place.across.is_some());
     while used_units < capacity {
+        if island && let Some(budget) = budget.as_deref_mut() {
+            let record = island_level(
+                rules,
+                definition,
+                budget,
+                free,
+                demand,
+                quality_pm,
+                level_records.len(),
+            )?
+            .ok_or_else(|| {
+                missing_data(entry.clone(), "no boat reaches enough forest for the camp")
+            })?;
+            level_records.push(record);
+            used_units += method.size_units;
+            assigned[0] += 1;
+            continue;
+        }
         let mut candidates = level_candidates(
             rules,
             definition,
@@ -184,25 +243,12 @@ pub(super) fn place_camp(
         }
         used_units += method.size_units;
         assigned[candidate.index] += 1;
-        level_records.push(LevelRecord {
-            ore_claim: None,
-            ore_factor_pm: 1000,
-            paused: false,
-            number: u32::try_from(level_records.len())
-                .map_err(|_| missing_data(entry.clone(), "level count overflow"))?,
-            method: u32::try_from(candidate.index)
-                .map_err(|_| missing_data(entry.clone(), "method count overflow"))?,
-            ground: candidate.terrain,
-            paydays: MATURE_PAYDAYS,
-            unpaid_work: seasonal_accounts(rules, definition, method),
-            unpaid_month: BTreeMap::new(),
-            shear_month: upkeep::ShearMonth::default(),
-            upkeep_year: BTreeMap::new(),
-            last_switch: None,
-            byproduct_carries: BTreeMap::new(),
-            paydays_at_pause: None,
-            paused_month: None,
-        });
+        level_records.push(opening_level(
+            level_records.len(),
+            candidate.index,
+            candidate.terrain,
+            seasonal_accounts(rules, definition, method),
+        )?);
     }
     let (method_suitability, herd_grazing_sums) =
         derive_level_sums(rules, definition, &level_records)?;
@@ -224,6 +270,7 @@ pub(super) fn place_camp(
         used_units,
         output,
         cut_for_room: None,
+        fuel_hands: BTreeMap::new(),
     })
 }
 
@@ -251,6 +298,7 @@ pub(super) fn camp_building(
         storage: None,
         owner_type: Some(owner_type.to_owned()),
         hire_carries: BTreeMap::new(),
+        fuel_hands: assignment.fuel_hands,
         records_version: 0,
         planned_move: None,
         paused_owners: BTreeMap::new(),

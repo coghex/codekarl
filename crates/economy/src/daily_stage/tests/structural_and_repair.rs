@@ -145,7 +145,7 @@ fn ck499_repair_quota_sizes_dairy_reservation_and_carcass() {
     };
     place.buildings[farm].condition.repair_intent = Some(plan(R::from_signed(69, 5)));
     let def = &rules.buildings[farm_kind];
-    let pools = crate::building_job_pools(def, &place.buildings[farm].method_levels).unwrap();
+    let pools = crate::level_job_pools(def, &place.buildings[farm].method_levels).unwrap();
     let remaining = crate::building_condition::take_daily_repair_work(
         def,
         &mut place.buildings[farm],
@@ -224,8 +224,7 @@ fn ck499_repair_quota_sizes_dairy_reservation_and_carcass() {
     butcher_place.prices_milli[cattle_good] = 1;
     butcher_place.prices_milli[beef] = 1000;
     let def = &rules.buildings[farm_kind];
-    let pools =
-        crate::building_job_pools(def, &butcher_place.buildings[farm].method_levels).unwrap();
+    let pools = crate::level_job_pools(def, &butcher_place.buildings[farm].method_levels).unwrap();
     let remaining = crate::building_condition::take_daily_repair_work(
         def,
         &mut butcher_place.buildings[farm],
@@ -321,7 +320,7 @@ fn ck499_live_daily_repair_takes_work_before_raw_and_processing() {
         .iter()
         .find(|kind| kind.id == "farm")
         .unwrap();
-    let pools = crate::building_job_pools(
+    let pools = crate::level_job_pools(
         definition,
         &crate::working_method_levels(&snapshot.buildings[0]).unwrap(),
     )
@@ -536,7 +535,7 @@ fn ck459_a_strong_crew_on_a_repair_day_keeps_raw_and_recipe_on_one_pool() {
     let wood = crate::fixtures::good(&rules, "hardwood");
     building.stock[wood] = 100;
     let pools =
-        crate::building_job_pools(definition, &crate::working_method_levels(building).unwrap())
+        crate::level_job_pools(definition, &crate::working_method_levels(building).unwrap())
             .unwrap();
     let heavy = pools
         .iter()
@@ -685,7 +684,7 @@ fn ck459_a_strong_crew_on_a_repair_day_accrues_raw_output_on_the_same_post_repai
             let mut snapshot = place.clone();
             let today = daily_production::sample_attendance(&mut snapshot, false).unwrap();
             let definition = &rules.buildings[kind];
-            let pools = crate::building_job_pools(
+            let pools = crate::level_job_pools(
                 definition,
                 &crate::working_method_levels(&snapshot.buildings[0]).unwrap(),
             )

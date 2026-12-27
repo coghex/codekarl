@@ -15,7 +15,7 @@ fn every_forecast_uses_the_ground_of_the_level() {
     let field = &def.methods[0];
     let oats = crate::tests::good_at(&rules, "oats");
     let quality = crate::FarmlandQuality::of(&pasture_and_bog()).unwrap();
-    let pools = building_job_pools(def, &crate::working_method_levels(building).unwrap()).unwrap();
+    let pools = level_job_pools(def, &crate::working_method_levels(building).unwrap()).unwrap();
     let staffed = pools
         .iter()
         .map(|pool| ExactRatio::from(pool.places))

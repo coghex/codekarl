@@ -1,9 +1,10 @@
-//! What the start cuts beyond a place's own land: lumber camps by need, and turf on free bog (CK-735).
+//! What the start cuts beyond a place's own land: lumber camps by need, and turf on free bog (CK-735); and what islanders cut
+//! across the water, each level with its boat (CK-740).
 //!
 //! The need that counts is one year's fuel of the people the start counts when it places levels, less what the levels
 //! placed so far are credited with. It is never the target that a raise has lifted.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::opening_level_selection::{direct_output, opening_level};
 use super::{
@@ -11,25 +12,15 @@ use super::{
     StartDemand, derive_level_sums, land_claims, missing_data, opening_output_for_records,
     seasonal_accounts,
 };
-use crate::ore_claims::free_ground::{CutGround, WHOLE_CELL_PM, plan_cuts};
-use crate::ore_claims::{OutsideCell, SavedOreClaim};
+use crate::ore_claims::SavedOreClaim;
+use crate::ore_claims::across_water::{Carriage, CutLevel, CutReach};
+use crate::ore_claims::free_ground::CutGround;
 
-/// The cells of one level that cuts wood or turf, and what it makes of them.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct CutLevel {
-    /// Whole cells of the place's own ground.
-    pub(super) own_cells: u64,
-    /// The claim its record keeps: none for a level wholly on own ground.
-    pub(super) claim: Option<SavedOreClaim>,
-    /// The part of a level's yield it makes, in thousandths.
-    pub(super) factor_pm: u16,
-}
-
-/// The forest and bog that nobody holds when a place's turn comes, the nearest first. A look ahead works on a copy.
+/// The forest and bog that nobody holds when a place's turn comes. A look ahead works on a copy.
 #[derive(Clone, Debug, Default)]
 pub(super) struct FreeGround {
-    forest: Vec<OutsideCell>,
-    bog: Vec<OutsideCell>,
+    /// What a level of each method of the rules that cuts may take, by the method's own figures.
+    reaches: Vec<(CutGround, Method, CutReach)>,
     /// The fuel that camps by need could give the place, as reckoned before its buildings are filled.
     pub(super) wood_in_reach: u128,
 }
@@ -42,75 +33,77 @@ pub(super) fn carried(units: u128, factor_pm: u16) -> u128 {
 impl FreeGround {
     /// The free ground in a place's reach, without the cells that places before it hold.
     pub(super) fn of(rules: &Rules, land: &LandCounts, held: &BTreeSet<u32>) -> Self {
+        let mut free = Self::default();
         let Some(place) = land.ore_reach.as_ref() else {
-            return Self::default();
+            return free;
         };
-        let cells = |ground, reach: Option<_>| {
-            let mut cells = reach.map_or_else(Vec::new, |reach| place.free_cells(ground, reach));
-            cells.retain(|cell| u32::try_from(cell.index).is_ok_and(|cell| !held.contains(&cell)));
-            cells
-        };
-        Self {
-            forest: cells(CutGround::Forest, rules.outside_ground.forest),
-            bog: cells(CutGround::Bog, rules.outside_ground.bog),
-            wood_in_reach: 0,
+        for method in rules.buildings.iter().flat_map(|kind| &kind.methods) {
+            if free.reach(method).is_some() {
+                continue;
+            }
+            let Some(((ground, _), mut reach)) = rules
+                .outside_ground
+                .reach_of(method)
+                .zip(CutReach::of(rules, place, method))
+            else {
+                continue;
+            };
+            reach.without(|cell| held.contains(&cell));
+            free.reaches.push((ground, method.clone(), reach));
         }
+        free
+    }
+
+    /// What a level of `method` may take. Two methods that need and make the same on the same ground reach the same.
+    fn reach(&self, method: &Method) -> Option<&CutReach> {
+        self.reaches
+            .iter()
+            .find(|(_, known, _)| {
+                known.resource == method.resource
+                    && known.cells_per_level == method.cells_per_level
+                    && known.annual_output == method.annual_output
+                    && known.byproducts == method.byproducts
+                    && known.jobs == method.jobs
+            })
+            .map(|(_, _, reach)| reach)
     }
 
     /// The kinds of free ground left in reach.
     pub(super) fn left(&self) -> Vec<&'static str> {
-        [("forest", &self.forest), ("bog", &self.bog)]
+        [("forest", CutGround::Forest), ("bog", CutGround::Bog)]
             .into_iter()
-            .filter(|(_, cells)| !cells.is_empty())
+            .filter(|(_, kind)| {
+                self.reaches
+                    .iter()
+                    .any(|(ground, _, reach)| ground == kind && reach.any_free())
+            })
             .map(|(name, _)| name)
             .collect()
     }
 
-    /// The cells of one more level of `method`: the place's own as far as its budget holds, then the nearest free ones.
+    /// The cells of one more level of `method`, and its boat: the place's own as far as its budget holds, then the nearest free
+    /// ones.
     pub(super) fn level(
         &self,
-        rules: &Rules,
         method: &Method,
         budget: &land_claims::LandBudget,
     ) -> Option<CutLevel> {
-        let need = u64::from(method.cells_per_level?);
-        let cells = match CutGround::named(&method.resource)? {
-            CutGround::Forest => &self.forest,
-            CutGround::Bog => &self.bog,
-        };
-        let own_fits = |own| {
+        self.reach(method)?.level(|own| {
             budget
                 .terrains
                 .get(&method.resource)
                 .is_some_and(|claim| claim.can_extract(own))
-        };
-        let claim = plan_cuts(need, 1, own_fits, cells.iter().copied()).pop()?;
-        let own_cells = claim.local_pm / u64::from(WHOLE_CELL_PM);
-        if claim.cells.is_empty() {
-            return Some(CutLevel {
-                own_cells,
-                claim: None,
-                factor_pm: 1000,
-            });
-        }
-        let (_, reach) = rules.outside_ground.reach_of(method)?;
-        Some(CutLevel {
-            own_cells,
-            claim: Some(claim.saved()?),
-            factor_pm: claim.factor_pm(reach.half_m),
         })
     }
 
     /// Nobody else can have these cells any more.
     pub(super) fn hold(&mut self, claim: &SavedOreClaim) {
-        for cells in [&mut self.forest, &mut self.bog] {
-            cells.retain(|cell| {
-                u32::try_from(cell.index).is_ok_and(|cell| !claim.cells.contains(&cell))
-            });
+        for (_, _, reach) in &mut self.reaches {
+            reach.without(|cell| claim.cells.contains(&cell));
         }
     }
 
-    fn take(
+    pub(super) fn take(
         &mut self,
         method: &Method,
         level: &CutLevel,
@@ -126,12 +119,22 @@ impl FreeGround {
     }
 }
 
-/// Whether water lies between a place and the land it cuts on, and so its own forest too: it gets no camp by need until
-/// its people have boats (CK-740).
-pub(super) fn across_the_water(land: &LandCounts) -> bool {
-    land.ore_reach
+/// A level wholly on the place's own ground, which the caller finds room for: as it always was, but where that ground lies across
+/// the water it holds a boat and makes no more than the crossing allows. None where no boat reaches it.
+pub(super) fn own_level(rules: &Rules, land: &LandCounts, method: &Method) -> Option<CutLevel> {
+    let across = land
+        .ore_reach
         .as_ref()
-        .is_some_and(|place| place.piece.is_none())
+        .and_then(|place| CutReach::own(rules, place, method));
+    match across {
+        Some(reach) => reach.level(|_| true),
+        None => Some(CutLevel {
+            own_cells: u64::from(method.cells_per_level.unwrap_or(0)),
+            claim: None,
+            carriage: Carriage::FULL,
+            boat: None,
+        }),
+    }
 }
 
 /// Who would own a camp by need: the place's peasants, or without any its clergy, or else its nobles. None where
@@ -153,6 +156,13 @@ pub(super) fn camp_owner(pops: &[PopState], nobles: u64) -> Option<&'static str>
     } else {
         (nobles > 0).then_some("noble")
     }
+}
+
+/// How many of the `places` that camps by need add must be filled for the fuel that was `lacking`, when all of them are
+/// credited with `credit`: at most all.
+fn fuel_hands(places: u64, lacking: u128, credit: u128) -> Option<u64> {
+    let hands = u128::from(places).checked_mul(lacking)?;
+    u64::try_from(hands.div_ceil(credit).min(u128::from(places))).ok()
 }
 
 /// A place's levels of woodcutting by need.
@@ -202,11 +212,12 @@ impl CampsByNeed<'_> {
         let (mut free, mut budget) = (free.clone(), budget.clone());
         let mut wood = 0_u128;
         while wood < lacking {
-            let Some(level) = free.level(self.rules, method, &budget) else {
+            let Some(level) = free.level(method, &budget) else {
                 break;
             };
             free.take(method, &level, &mut budget)?;
-            let credit = StartDemand::fuel_credit(self.rules, &self.output(level.factor_pm)?);
+            let credit =
+                StartDemand::fuel_credit(self.rules, &self.output(level.carriage.factor_pm)?);
             if credit == 0 {
                 break;
             }
@@ -217,6 +228,9 @@ impl CampsByNeed<'_> {
 
     /// Add levels to the place's `camp`, or to a new one, one at a time until the year's fuel is met or no full claim
     /// can be made. None when no level was placed and there was no camp.
+    ///
+    /// The camp keeps as its fuel hands so many of the added levels' people as the fuel then lacking takes, besides the
+    /// people of the levels it had (CK-740).
     pub(super) fn place(
         &self,
         camp: Option<BuildingAssignment>,
@@ -230,14 +244,21 @@ impl CampsByNeed<'_> {
         let (definition, method) = self.camp()?;
         let overflow = || missing_data("buildings.lumber_camp".into(), "level count overflow");
         let mut assignment = camp;
+        let lacking = demand.fuel_lacking();
+        let had = assignment
+            .as_ref()
+            .map_or(0, |camp| camp.level_records.len());
+        let mut credit = 0_u128;
         while demand.fuel_lacking() > 0 {
-            let Some(level) = free.level(self.rules, method, budget) else {
+            let Some(level) = free.level(method, budget) else {
                 break;
             };
-            let output = self.output(level.factor_pm)?;
-            if StartDemand::fuel_credit(self.rules, &output) == 0 {
+            let output = self.output(level.carriage.factor_pm)?;
+            let fuel = StartDemand::fuel_credit(self.rules, &output);
+            if fuel == 0 {
                 break;
             }
+            credit = credit.saturating_add(fuel);
             free.take(method, &level, budget)?;
             demand.provide(self.rules, &output);
             let camp = assignment.get_or_insert_with(|| BuildingAssignment {
@@ -248,8 +269,9 @@ impl CampsByNeed<'_> {
                 used_land: 0,
                 used_sea: 0,
                 used_units: 0,
-                output: std::collections::BTreeMap::new(),
+                output: BTreeMap::new(),
                 cut_for_room: None,
+                fuel_hands: BTreeMap::new(),
             });
             let mut record = opening_level(
                 camp.level_records.len(),
@@ -258,7 +280,9 @@ impl CampsByNeed<'_> {
                 seasonal_accounts(self.rules, definition, method),
             )?;
             record.ore_claim = level.claim;
-            record.ore_factor_pm = level.factor_pm;
+            record.ore_factor_pm = level.carriage.factor_pm;
+            record.weight_pm = level.carriage.weight_pm;
+            record.boat = level.boat;
             camp.level_records.push(record);
             camp.method_levels[0] += 1;
             camp.used_units = camp
@@ -267,6 +291,20 @@ impl CampsByNeed<'_> {
                 .ok_or_else(overflow)?;
         }
         if let Some(camp) = &mut assignment {
+            if camp.level_records.len() > had {
+                for job in &method.jobs {
+                    let places = |records: &[crate::LevelRecord]| {
+                        records
+                            .iter()
+                            .map(|record| record.places_of(job.places))
+                            .sum::<u64>()
+                    };
+                    let (before, added) = camp.level_records.split_at(had);
+                    let hands = fuel_hands(places(added), lacking, credit).ok_or_else(overflow)?;
+                    camp.fuel_hands
+                        .insert(job.id.clone(), places(before).saturating_add(hands));
+                }
+            }
             (camp.method_suitability, camp.herd_grazing_sums) =
                 derive_level_sums(self.rules, definition, &camp.level_records)?;
             camp.output = opening_output_for_records(

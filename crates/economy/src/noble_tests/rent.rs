@@ -284,6 +284,8 @@ fn intervening_store_receipt_is_reconciled_before_a_lost_rent() {
     place.buildings[0].level_records.push(LevelRecord {
         ore_claim: None,
         ore_factor_pm: 1000,
+        weight_pm: 1000,
+        boat: None,
         paused: false,
         number: 0,
         method: 0,

@@ -310,12 +310,7 @@ pub fn hire_unemployed(
         .iter()
         .find(|item| item.id == state.kind)
         .ok_or_else(fail)?;
-    let levels = if definition.methods.is_empty() {
-        vec![state.levels]
-    } else {
-        crate::working_method_levels(state)?
-    };
-    let actual = crate::building_job_pools(definition, &levels)?
+    let actual = crate::building_job_pools(definition, state)?
         .into_iter()
         .find(|pool| pool.job.id == job.id)
         .ok_or_else(fail)?;

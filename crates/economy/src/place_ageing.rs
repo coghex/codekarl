@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use crate::{
     DataError, PlaceState, Rules, building_job_pools, missing_data,
     population::{EmploymentChoice, EmploymentJob, Population, Sex, Stage},
-    working_method_levels,
 };
 
 fn fail() -> DataError {
@@ -80,12 +79,7 @@ pub(crate) fn rosters(
             .buildings
             .iter()
             .find(|item| item.id == building.kind)?;
-        let levels = if definition.methods.is_empty() {
-            vec![building.levels]
-        } else {
-            working_method_levels(building).ok()?
-        };
-        let pools = building_job_pools(definition, &levels).ok()?;
+        let pools = building_job_pools(definition, building).ok()?;
         let employment = building.employment.get(pop)?;
         if !employment.sex_totals_valid()
             || employment

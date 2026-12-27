@@ -104,7 +104,7 @@ fn shipped_setup() -> Shipped {
     let scenario = ck_map::load_scenario(&directory).unwrap();
     let rules = Rules::load(assets().join("game/economy.toml")).unwrap();
     let (state, _) = crate::testing::shared_shipped_economy(0);
-    let lands = land_counts(&scenario, &rules.terrain_order).unwrap();
+    let lands = land_counts(&scenario, &rules).unwrap();
     let mut land_by_place = BTreeMap::<String, LandCounts>::new();
     let mut quality = BTreeMap::new();
     let mut shelter = BTreeMap::new();
@@ -555,6 +555,8 @@ fn fixture_record(number: u32, method: u32, ground: Option<&str>) -> ck_economy:
     ck_economy::LevelRecord {
         ore_claim: None,
         ore_factor_pm: 1000,
+        weight_pm: 1000,
+        boat: None,
         paused: false,
         number,
         method,

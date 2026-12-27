@@ -104,7 +104,7 @@ pub(super) fn run(arguments: impl IntoIterator<Item = String>) -> Result<String,
         }
         rules.expedition.limit_hours.insert(kind.clone(), *hours);
     }
-    let quality_by_place = crate::game::economy::land_counts(&map, &rules.terrain_order)?
+    let quality_by_place = crate::game::economy::land_counts(&map, &rules)?
         .into_iter()
         .enumerate()
         .map(|(index, land)| {
@@ -114,7 +114,7 @@ pub(super) fn run(arguments: impl IntoIterator<Item = String>) -> Result<String,
             ))
         })
         .collect::<Result<BTreeMap<_, _>, String>>()?;
-    let land_by_place = crate::game::economy::land_counts(&map, &rules.terrain_order)?;
+    let land_by_place = crate::game::economy::land_counts(&map, &rules)?;
     let shelter_by_place = land_by_place
         .iter()
         .enumerate()
@@ -263,7 +263,7 @@ fn simulate_with_supply(
         initialize_soak(rules, &mut state, date, seed, scenario, weather)?;
     }
     let land: BTreeMap<_, _> = match scenario {
-        Some(scenario) => crate::game::economy::land_counts(scenario, &rules.terrain_order)?
+        Some(scenario) => crate::game::economy::land_counts(scenario, rules)?
             .into_iter()
             .enumerate()
             .map(|(index, land)| (scenario.locations[index].id.clone(), land))
@@ -2248,7 +2248,7 @@ mod tests {
         let map = ck_map::load_scenario(&scenario).unwrap();
         let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
         let (state, _) = crate::game::economy::starting_economy(assets, &scenario, &map).unwrap();
-        let land_by_place = crate::game::economy::land_counts(&map, &rules.terrain_order).unwrap();
+        let land_by_place = crate::game::economy::land_counts(&map, &rules).unwrap();
         let quality_by_place = land_by_place
             .iter()
             .enumerate()

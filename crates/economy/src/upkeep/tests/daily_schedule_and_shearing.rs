@@ -189,7 +189,7 @@ fn ck499_daily_schedule_uses_exact_work_after_repair() {
     crate::tests::sync_levels(&rules, &mut place.buildings[index]);
     let building = &mut place.buildings[index];
     let levels = crate::working_method_levels(building).unwrap();
-    let pools = crate::building_job_pools(definition, &levels).unwrap();
+    let pools = crate::level_job_pools(definition, &levels).unwrap();
     let days = vec![ExactRatio::from_signed(1, 3); pools.len()];
     let before = building.clone();
     let preview = preview_daily_tool_needs(definition, building, &pools, &days, 365).unwrap();

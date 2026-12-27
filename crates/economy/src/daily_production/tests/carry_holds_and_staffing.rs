@@ -87,8 +87,7 @@ fn ck499_raw_yield_uses_exact_level_factors_before_tick_floor() {
         .unwrap();
     place.buildings[farm].method_levels[method] = 1;
     crate::tests::sync_levels(&rules, &mut place.buildings[farm]);
-    let pools =
-        crate::building_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
     let staffed = pools
         .iter()
         .map(|pool| pool.places * 1_000_000)
@@ -335,7 +334,7 @@ fn ck519_daily_herd_limits_match_exact_half_staffing() {
     let building = &mut place.buildings[farm];
     building.method_levels[method] = 1;
     crate::tests::sync_levels(&rules, building);
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let micro = pools
         .iter()
         .map(|pool| pool.places * 500_000)
@@ -508,7 +507,7 @@ fn heavy_pools() -> Vec<crate::JobPool> {
     place.buildings[farm].method_levels[turf] = 1;
     crate::tests::sync_levels(&rules, &mut place.buildings[farm]);
     let levels = crate::working_method_levels(&place.buildings[farm]).unwrap();
-    crate::building_job_pools(definition, &levels).unwrap()
+    crate::level_job_pools(definition, &levels).unwrap()
 }
 
 #[test]

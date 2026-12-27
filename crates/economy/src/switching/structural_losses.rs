@@ -96,6 +96,14 @@ pub(super) fn settle_lost_units(
             .snapshot_ruin_owners(&owners)
             .map_err(|_| fail())?;
     }
+    let freed = original
+        .level_records
+        .iter()
+        .filter(|record| geometry.plan.removed_records.contains(&record.number))
+        .filter_map(|record| record.boat)
+        .collect::<Vec<_>>();
+    let owner = crate::owner_pop_kind(original);
+    staged.trade.free_boats(owner, freed);
     staged.buildings[building_index] = geometry.building;
     let building = &mut staged.buildings[building_index];
     let new_working = crate::working_method_levels(building)?;

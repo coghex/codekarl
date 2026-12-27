@@ -32,8 +32,7 @@ pub(super) fn fill_resumed(
             .iter()
             .find(|item| item.id == state.kind)
             .ok_or_else(fail)?;
-        let levels = crate::working_method_levels(state)?;
-        for pool in crate::building_job_pools(definition, &levels)? {
+        for pool in crate::building_job_pools(definition, state)? {
             let mut turn = OwnersTurn {
                 rules,
                 next,

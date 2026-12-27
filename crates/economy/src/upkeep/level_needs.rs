@@ -270,10 +270,8 @@ pub fn schedule_levels_exact(
             .methods
             .get(record.method as usize)
             .ok_or_else(|| missing_data("upkeep.level".into(), "unknown method"))?;
-        let workers = method
-            .jobs
-            .iter()
-            .try_fold(0_u64, |sum, job| sum.checked_add(u64::from(job.places)))
+        let workers = record
+            .all_places(method)
             .ok_or_else(|| missing_data("upkeep.level".into(), "worker count overflow"))?;
         if workers == 0 {
             if period.closes_year {

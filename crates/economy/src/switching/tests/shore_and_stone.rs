@@ -199,7 +199,7 @@ fn shore_gathering_forecasts_a_full_year_of_shells_for_each_house() {
             None,
             13,
         )];
-        let pool = building_job_pools(def, &building.method_levels)
+        let pool = level_job_pools(def, &building.method_levels)
             .unwrap()
             .into_iter()
             .find(|pool| pool.job.id == job)

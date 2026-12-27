@@ -347,8 +347,10 @@ strong_milli = 1000
 stunted_milli_cm = -3000
 
 # How far beyond the edge of its own land a place may cut unowned forest and bog, and the distance at which a cell
-# yields half (owner, BA and BI of 2026-12-25). Ore keeps its own figures in the code.
+# yields half (owner, BA and BI of 2026-12-25). Ore keeps its own figures in the code. Islanders cross at most
+# `water_limit_m` of water, one way, to cut (owner, BO of 2026-12-25; to tune).
 [outside_ground]
+water_limit_m = 30000
 forest = { limit_m = 10000, half_m = 10000 }
 bog = { limit_m = 10000, half_m = 10000 }
 

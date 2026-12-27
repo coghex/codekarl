@@ -9,7 +9,7 @@ use super::{
     production::Production,
     stock_rows,
 };
-use crate::{Method, Recipe, RecipeInput, daily_recipe, switching::Fraction};
+use crate::{Method, Recipe, RecipeInput, daily_recipe, fuel::Origin, switching::Fraction};
 use ck_sim::exact_ratio::ExactRatio as Q;
 
 pub(super) fn protection(
@@ -199,7 +199,8 @@ impl RecipeDay<'_> {
                     self.receipts
                         .route_main_good(self.rules, place, b, g, units)?
                 } else {
-                    self.receipts.route_output(self.rules, place, b, g, units)?
+                    self.receipts
+                        .route_output(self.rules, place, b, Origin::Recipe, (g, units))?
                 };
                 add(&mut ledger.overflow_loss[g], dropped)?;
             }

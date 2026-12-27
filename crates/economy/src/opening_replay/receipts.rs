@@ -4,8 +4,9 @@ use std::rc::Rc;
 
 use super::{Households, add, add_stock, caps::CapTable, make::MonthMake};
 use crate::{
-    BuildingState, DataError, PlaceState, ReceiptCaps, Rules, alms_order, is_craft_workshop,
-    receive_pop,
+    BuildingState, DataError, Date, LandCounts, PlaceState, ReceiptCaps, Rules, alms_order,
+    fuel::{Homes, Origin, Schedule, SurplusDay, is_home_fuel},
+    is_craft_workshop, owner_shares_readonly, receive_pop,
     stock_receipts::{ProjectedStock, storehouse_stock_with_communal},
     storehouse_physical_stock_checked,
     supply::reserve::{workshop_lacks, workshop_month},
@@ -22,6 +23,65 @@ pub(super) struct Receipts {
     pub(super) pop_other: Vec<Vec<u64>>,
     historical_food: Vec<Vec<u64>>,
     pub(super) caps: Rc<CapTable>,
+    homes: Option<HomeDay>,
+}
+
+/// What a surplus of fuel needs to be shared by the homes' need: the day, the month of the start, by which the place's record of twelve
+/// months is read, each building's owners, and what keeps the homes on schedule before the workshops.
+#[derive(Clone, Debug)]
+pub(super) struct HomeDay {
+    day: Date,
+    start_month: u8,
+    owners: Rc<Vec<Vec<u64>>>,
+    schedule: Rc<Schedule>,
+}
+
+/// Up to what the homes take of a lot of fuel.
+#[derive(Clone, Copy)]
+enum Cover {
+    /// Before the workshops: what keeps them on schedule for their year (CK-760).
+    Schedule,
+    /// After the workshops: their need until the fuel is made again (CK-757).
+    Need,
+}
+
+impl HomeDay {
+    /// Nobody moves and nothing changes hands in the replayed year, so the owners are the same every day.
+    pub(super) fn new(
+        rules: &Rules,
+        place: &PlaceState,
+        land: &LandCounts,
+        day: Date,
+        start: Date,
+    ) -> Result<Self, DataError> {
+        let owners = (0..place.buildings.len())
+            .map(|building| owner_shares_readonly(place, building).map(|(shares, _)| shares))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            day,
+            start_month: start.month,
+            owners: Rc::new(owners),
+            schedule: Rc::new(Schedule::new(
+                rules,
+                place,
+                land,
+                (start.year, start.month),
+            )?),
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_schedule(mut self, schedule: Schedule) -> Self {
+        self.schedule = Rc::new(schedule);
+        self
+    }
+
+    pub(super) fn on(&self, day: Date) -> Self {
+        Self {
+            day,
+            ..self.clone()
+        }
+    }
 }
 
 // Equality describes the books. Filling a shared cap table changes no receipt.
@@ -54,6 +114,7 @@ impl Receipts {
             pop_other: vec![empty.clone(); place.pops.len()],
             historical_food: vec![empty; place.pops.len()],
             caps,
+            homes: None,
         }
     }
 
@@ -71,6 +132,12 @@ impl Receipts {
         let mut receipts = Self::new_with_caps(rules, place, caps);
         receipts.historical_food = households.food_rows();
         receipts
+    }
+
+    /// Share surplus fuel among the homes by their need, as of this day (CK-757).
+    pub(super) fn covering_homes(mut self, homes: HomeDay) -> Self {
+        self.homes = Some(homes);
+        self
     }
 
     pub(super) fn building_projection(
@@ -276,17 +343,26 @@ impl Receipts {
         add(&mut self.building_other[index][good], units)
     }
 
-    /// The first two hops of the daily route, updating the receipts before
-    /// another output can compete for the same room. Return the undelivered part.
+    /// The homes' part of a day's wood on schedule (CK-760), then the first two
+    /// hops of the daily route, updating the receipts before another output can
+    /// compete for the same room. Return the undelivered part.
     pub(super) fn route_operational(
         &mut self,
         rules: &Rules,
         place: &PlaceState,
         source: usize,
-        good: usize,
-        amount: u64,
+        origin: Origin,
+        (good, amount): (usize, u64),
     ) -> Result<u64, DataError> {
-        let remaining = self.keep_own_make(rules, place, source, good, amount)?;
+        // A recipe draws wood from any maker's store, so the homes take their part before the maker stores its own.
+        let left = self.cover_homes(
+            rules,
+            place,
+            (source, origin),
+            (good, amount),
+            Cover::Schedule,
+        )?;
+        let remaining = self.keep_own_make(rules, place, source, good, left)?;
         if remaining == 0 {
             return Ok(0);
         }
@@ -408,6 +484,54 @@ impl Receipts {
         Ok(0)
     }
 
+    /// Give each home what it takes of a building's fuel for its need, and return the rest.
+    fn cover_homes(
+        &mut self,
+        rules: &Rules,
+        place: &PlaceState,
+        (source, origin): (usize, Origin),
+        (good, units): (usize, u64),
+        cover: Cover,
+    ) -> Result<u64, DataError> {
+        let Some(homes) = &self.homes else {
+            return Ok(units);
+        };
+        if units == 0 || !is_home_fuel(&rules.goods[good]) {
+            return Ok(units);
+        }
+        let mut stocks = Vec::with_capacity(place.pops.len());
+        for (pop, waiting) in place.pops.iter().zip(&self.pop_other) {
+            let mut stock = pop.stock.clone();
+            add_stock(&mut stock, waiting)?;
+            stocks.push(stock);
+        }
+        let day = SurplusDay {
+            origin,
+            date: homes.day,
+            anchor: homes.start_month,
+            degree_hours: &place.dh_months,
+            days: &place.dh_month_days,
+        };
+        let building = &place.buildings[source];
+        let takers = Homes {
+            pops: &place.pops,
+            stocks,
+            owners: &homes.owners[source],
+        };
+        let lot = (good, units);
+        let shares = match cover {
+            Cover::Schedule => homes.schedule.shares(rules, &day, building, takers, lot)?,
+            Cover::Need => day.shares(rules, building, takers, lot, None)?,
+        };
+        let mut left = units;
+        for (waiting, share) in self.pop_other.iter_mut().zip(shares) {
+            add(&mut waiting[good], share)?;
+            left -= share;
+        }
+        Ok(left)
+    }
+
+    #[cfg(test)]
     pub(super) fn route(
         &mut self,
         rules: &Rules,
@@ -416,8 +540,21 @@ impl Receipts {
         good: usize,
         amount: u64,
     ) -> Result<u64, DataError> {
+        self.route_from(rules, place, source, Origin::Raw, (good, amount))
+    }
+
+    fn route_from(
+        &mut self,
+        rules: &Rules,
+        place: &PlaceState,
+        source: usize,
+        origin: Origin,
+        (good, amount): (usize, u64),
+    ) -> Result<u64, DataError> {
         add(&mut self.today_made[source][good], amount)?;
-        let mut remaining = self.route_operational(rules, place, source, good, amount)?;
+        let left = self.route_operational(rules, place, source, origin, (good, amount))?;
+        let mut remaining =
+            self.cover_homes(rules, place, (source, origin), (good, left), Cover::Need)?;
         if remaining > 0 {
             for index in self.historical_alms_order(rules, place)? {
                 if remaining == 0 {
@@ -459,10 +596,10 @@ impl Receipts {
         rules: &Rules,
         place: &PlaceState,
         source: usize,
-        good: usize,
-        amount: u64,
+        origin: Origin,
+        (good, amount): (usize, u64),
     ) -> Result<u64, DataError> {
-        let left = self.route(rules, place, source, good, amount)?;
+        let left = self.route_from(rules, place, source, origin, (good, amount))?;
         if left == 0
             || rules.goods[good].stack_spoil_ppm.is_none()
             || place.buildings[source].storehouse_accounts.is_some()

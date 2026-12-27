@@ -347,6 +347,7 @@ fn starting_state_fills_jobs_without_monthly_limits() {
                         "peasant_labour".into(),
                         population::HireCarry::from_permille(437).unwrap()
                     )]),
+                    fuel_hands: BTreeMap::new(),
                     records_version: 0,
                     planned_move: None,
                     paused_owners: BTreeMap::new(),
@@ -362,6 +363,8 @@ fn starting_state_fills_jobs_without_monthly_limits() {
                     level_records: vec![LevelRecord {
                         ore_claim: None,
                         ore_factor_pm: 1000,
+                        weight_pm: 1000,
+                        boat: None,
                         paused: false,
                         number: 0,
                         method: 0,
@@ -423,6 +426,7 @@ fn starting_state_fills_jobs_without_monthly_limits() {
                         "keepers".into(),
                         population::HireCarry::from_permille(500).unwrap()
                     )]),
+                    fuel_hands: BTreeMap::new(),
                     records_version: 0,
                     planned_move: None,
                     paused_owners: BTreeMap::new(),

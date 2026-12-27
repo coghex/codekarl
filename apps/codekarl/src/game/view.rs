@@ -1544,12 +1544,7 @@ fn pop_view(
         let Some(definition) = rules.buildings.iter().find(|kind| kind.id == building.kind) else {
             continue;
         };
-        let levels = if definition.methods.is_empty() {
-            vec![building.levels]
-        } else {
-            ck_economy::working_method_levels(building).unwrap_or_default()
-        };
-        if let Ok(pools) = ck_economy::building_job_pools(definition, &levels) {
+        if let Ok(pools) = ck_economy::building_job_pools(definition, building) {
             for pool in pools {
                 let count = building
                     .employment
@@ -2286,14 +2281,7 @@ fn building_view(
         .find(|candidate| candidate.id == building.kind);
     let methods = building_methods(definition, building);
     let jobs = definition
-        .and_then(|definition| {
-            let levels = if definition.methods.is_empty() {
-                vec![building.levels]
-            } else {
-                ck_economy::working_method_levels(building).ok()?
-            };
-            ck_economy::building_job_pools(definition, &levels).ok()
-        })
+        .and_then(|definition| ck_economy::building_job_pools(definition, building).ok())
         .unwrap_or_default()
         .into_iter()
         .map(|pool| {
@@ -2833,6 +2821,7 @@ pub(crate) mod tests {
                     digging: ck_economy::Digging::default(),
                     storage: None,
                     hire_carries: BTreeMap::new(),
+                    fuel_hands: BTreeMap::new(),
                     records_version: 0,
                     planned_move: None,
                     paused_owners: std::collections::BTreeMap::new(),
@@ -2886,6 +2875,7 @@ pub(crate) mod tests {
                     digging: ck_economy::Digging::default(),
                     storage: None,
                     hire_carries: BTreeMap::new(),
+                    fuel_hands: BTreeMap::new(),
                     records_version: 0,
                     planned_move: None,
                     paused_owners: std::collections::BTreeMap::new(),
@@ -3078,6 +3068,8 @@ pub(crate) mod tests {
             .map(|number| ck_economy::LevelRecord {
                 ore_claim: None,
                 ore_factor_pm: 1000,
+                weight_pm: 1000,
+                boat: None,
                 number,
                 method: 0,
                 ground: Some("pasture".into()),
@@ -3446,6 +3438,8 @@ pub(crate) mod tests {
         monastery.level_records = vec![ck_economy::LevelRecord {
             ore_claim: None,
             ore_factor_pm: 1000,
+            weight_pm: 1000,
+            boat: None,
             paused: false,
             number: 0,
             method: 0,
@@ -4401,6 +4395,8 @@ pub(crate) mod tests {
         ck_economy::LevelRecord {
             ore_claim: None,
             ore_factor_pm: 1000,
+            weight_pm: 1000,
+            boat: None,
             number,
             method: 0,
             ground: Some(ground.to_owned()),
@@ -4531,6 +4527,8 @@ pub(crate) mod tests {
         farm.level_records = vec![ck_economy::LevelRecord {
             ore_claim: None,
             ore_factor_pm: 1000,
+            weight_pm: 1000,
+            boat: None,
             number: 0,
             method: u32::try_from(method).unwrap(),
             ground: Some("pasture".into()),

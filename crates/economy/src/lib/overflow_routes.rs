@@ -2,8 +2,10 @@
 
 use super::{
     BuildingState, DataError, PlaceProductionLedger, PlaceState, PopState, Rules, bigint,
-    food_credit, missing_data, receive_building, receive_pop, receive_storehouse,
-    resolve_owner_shares_for, settle_overflow_credited, split_with_caps, spoilage, switching,
+    food_credit,
+    fuel::{Origin, SurplusDay},
+    missing_data, receive_building, receive_pop, receive_storehouse, resolve_owner_shares_for,
+    settle_own_output, split_with_caps, spoilage, switching,
 };
 
 /// A pop's held kcal over its daily burn, kept as the two whole numbers and compared by cross-multiplying.
@@ -155,7 +157,7 @@ pub(super) fn route_pop_surplus_aged(
     )
 }
 
-/// Route daily raw output through its source, alms and the communal storehouse.
+/// Route daily raw output through its source, the homes' need of fuel, alms and the communal storehouse.
 /// Units retained at their source become make; food credits follow where units land.
 ///
 /// # Errors
@@ -165,6 +167,7 @@ pub fn route_daily_raw(
     place: &mut PlaceState,
     source: usize,
     output: &[u64],
+    date: ck_sim::Date,
     ledger: &mut PlaceProductionLedger,
 ) -> Result<(), DataError> {
     if output.len() != rules.goods.len() || source >= place.buildings.len() {
@@ -173,6 +176,13 @@ pub fn route_daily_raw(
             "invalid output dimensions",
         ));
     }
+    let day = SurplusDay {
+        origin: Origin::Raw,
+        date,
+        anchor: date.month,
+        degree_hours: &place.dh_months,
+        days: &place.dh_month_days,
+    };
     for (good, &units) in output.iter().enumerate() {
         if units == 0 {
             continue;
@@ -185,7 +195,7 @@ pub fn route_daily_raw(
             owner_move: None,
             own_make: true,
         };
-        settle_overflow_credited(
+        settle_own_output(
             rules,
             &mut place.pops,
             &mut place.buildings,
@@ -195,6 +205,7 @@ pub fn route_daily_raw(
             &mut place.counters,
             ledger,
             true,
+            Some(&day),
         )?;
     }
     Ok(())
@@ -211,6 +222,7 @@ pub fn route_daily_recipe(
     source: usize,
     output: &[u64],
     rates: &[Option<switching::Fraction>],
+    date: ck_sim::Date,
     ledger: &mut PlaceProductionLedger,
 ) -> Result<(), DataError> {
     let fail = || {
@@ -225,6 +237,13 @@ pub fn route_daily_recipe(
     {
         return Err(fail());
     }
+    let day = SurplusDay {
+        origin: Origin::Recipe,
+        date,
+        anchor: date.month,
+        degree_hours: &place.dh_months,
+        days: &place.dh_month_days,
+    };
     for (good, &units) in output.iter().enumerate() {
         if units == 0 {
             continue;
@@ -246,7 +265,7 @@ pub fn route_daily_recipe(
         };
         let mut lot = food_credit::CreditLot::new(units, kcal).ok_or_else(fail)?;
         lot.own_make = true;
-        settle_overflow_credited(
+        settle_own_output(
             rules,
             &mut place.pops,
             &mut place.buildings,
@@ -256,6 +275,7 @@ pub fn route_daily_recipe(
             &mut place.counters,
             ledger,
             true,
+            Some(&day),
         )?;
     }
     Ok(())

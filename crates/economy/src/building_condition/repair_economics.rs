@@ -155,7 +155,7 @@ pub fn repair_economics_for_building(
         return Ok(None);
     }
     let active = crate::working_method_levels(building)?;
-    let pools = crate::building_job_pools(definition, &active)?;
+    let pools = crate::building_job_pools(definition, building)?;
     let producer_pools = producer_pool_indices(definition, &active, &pools);
     if producer_pools.is_empty() {
         return Ok(None);
@@ -319,7 +319,7 @@ pub fn has_filled_producer(
         .find(|item| item.id == building.kind)
         .ok_or_else(fail)?;
     let active = crate::working_method_levels(building)?;
-    let pools = crate::building_job_pools(definition, &active)?;
+    let pools = crate::building_job_pools(definition, building)?;
     for index in producer_pool_indices(definition, &active, &pools) {
         let pool = &pools[index];
         if pool.places > 0

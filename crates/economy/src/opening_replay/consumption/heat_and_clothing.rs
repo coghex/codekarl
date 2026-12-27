@@ -68,6 +68,7 @@ fn open_fuel(
     Ok(())
 }
 
+/// Burn a home's fuel for the day's need, and then for comfort out of what it has set aside, as in play (CK-757).
 pub(in crate::opening_replay) fn burn(
     draw: &mut DayDraw<'_>,
     pop: usize,
@@ -77,19 +78,39 @@ pub(in crate::opening_replay) fn burn(
     ranking: &[(usize, u128)],
 ) -> Result<(), DataError> {
     let survival = fuel::fuel_daily_need_at(draw.rules, &draw.place.pops[pop], degree_hours)?;
-    let comfort = fuel::comfort_target(draw.rules, draw.place, &draw.place.pops[pop])?
+    let allowance = fuel::comfort_target(draw.rules, draw.place, &draw.place.pops[pop])?
         / u128::from(year_days);
+    let hearth =
+        |heat: u128| u64::try_from(heat).map_err(|_| error("historical hearth exceeds u64"));
+    let home = &draw.place.pops[pop];
+    history.set_aside = fuel::comfort_set_aside(
+        draw.rules,
+        draw.place,
+        home,
+        &home.stock,
+        hearth(history.hearth)?,
+        history.set_aside,
+    )?;
     open_fuel(draw, pop, ranking, &mut history.hearth, survival)?;
     let used = history.hearth.min(survival);
     history.hearth -= used;
+    // What the need took from the home's own store is no longer there for comfort.
+    let left = fuel::comfort_holding(
+        draw.rules,
+        &draw.place.pops[pop].stock,
+        hearth(history.hearth)?,
+    )?;
+    history.set_aside = history.set_aside.min(left);
     if used == survival {
+        let comfort = allowance.min(history.set_aside);
         let extra = ranking
             .iter()
             .copied()
             .filter(|&(g, _)| fuel::comfort_heat(&draw.rules.goods[g], 1) > 0)
             .collect::<Vec<_>>();
-        open_fuel(draw, pop, &extra, &mut history.hearth, comfort)?;
-        history.hearth = history.hearth.saturating_sub(comfort);
+        draw.open_into(pop, Order::Personal, &extra, &mut history.hearth, comfort)?;
+        history.hearth -= comfort;
+        history.set_aside -= comfort;
     }
     Ok(())
 }

@@ -65,6 +65,20 @@ pub struct NextInputs<'a> {
     pub carry: &'a crate::population::HireCarry,
 }
 
+/// Whether a camp holds its fuel hands: from there up to its places it takes only its own place's people without work (CK-740).
+fn has_its_fuel_hands(building: &crate::BuildingState, job: &str) -> Result<bool, DataError> {
+    let Some(&hands) = building.fuel_hands.get(job) else {
+        return Ok(false);
+    };
+    let held = building
+        .employment
+        .iter()
+        .map(|entry| entry.jobs.get(job).copied().unwrap_or(0))
+        .try_fold(0_u64, u64::checked_add)
+        .ok_or_else(fail)?;
+    Ok(held >= hands)
+}
+
 /// Select the sex across all sources, then select that sex in source order.
 /// No carry or population changes until the caller commits the returned hire.
 ///
@@ -99,11 +113,12 @@ pub fn next_hire(
         || place.buildings[input.building].storage.is_some()
         || (!input.job.pop_types.is_empty()
             && input.job.pop_types.iter().all(|kind| kind == "clergy"));
-    let quitters = if special {
-        Vec::new()
-    } else {
-        quitters(rules, place, &quitter_input)?
-    };
+    let quitters =
+        if special || has_its_fuel_hands(&place.buildings[input.building], &input.job.id)? {
+            Vec::new()
+        } else {
+            quitters(rules, place, &quitter_input)?
+        };
     let unemployed = unemployed_pools(rules, place, input.named, input.job, input.eligible)?;
     let mut pools = [
         SexCounts::default(),
@@ -217,6 +232,7 @@ pub struct MovementInputs<'a> {
 
 /// Find eligible movement sources in local then nearest-neighbour order.
 /// Counts are the individual next-hire pool, not capped by shared leave slots.
+/// A camp that holds its fuel hands is offered only its own place's people without work.
 ///
 /// # Errors
 /// Rejects inconsistent place data, wages, ranges, leave budgets or censuses.
@@ -251,7 +267,10 @@ pub fn movement_candidates(
     };
     let range = definition.recruit_range_m.ok_or_else(fail)?;
     let mut locations = vec![input.destination_place];
-    if let Some(nearby) = input.nearby.get(&destination.id) {
+    let only_idle = has_its_fuel_hands(building, &input.job.id)?;
+    if let Some(nearby) = input.nearby.get(&destination.id)
+        && !only_idle
+    {
         for neighbour in nearby {
             if neighbour.distance_m > range {
                 continue;
@@ -291,6 +310,7 @@ pub fn movement_candidates(
                 source_pop,
                 &input.named[source_place][source_pop],
                 input.ledger,
+                only_idle,
             )?;
             if people.men > 0 || people.women > 0 {
                 result.push(MovementPool {

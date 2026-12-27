@@ -353,9 +353,18 @@ pub struct PlaceTrade {
     /// What the place held when the last noon closed, or at the start: units of each good in rules order, with the heads in its building
     /// herds for a live animal good. Every place has one or none has. Saved, and never compared with what is held now (CK-653).
     pub(crate) market_report: Option<Vec<u64>>,
+    /// Boats of levels that are gone, by the kind of pop they fall to and the kind of vehicle, until the step that took the levels
+    /// stands and they are numbered (CK-740). Always empty between steps, and not saved.
+    freed_boats: Vec<(&'static str, u32)>,
 }
 
 impl PlaceTrade {
+    /// Keep the boats of levels that are being taken away, for [`lifecycle::give_freed_boats`].
+    pub(crate) fn free_boats(&mut self, owner: &'static str, kinds: impl IntoIterator<Item = u32>) {
+        self.freed_boats
+            .extend(kinds.into_iter().map(|kind| (owner, kind)));
+    }
+
     /// Add sick-work loss in millionths, returning false without mutation on overflow.
     pub fn accrue_sick_days(&mut self, building: usize, pop: usize, amount: u64) -> bool {
         let (Ok(building), Ok(pop)) = (u32::try_from(building), u32::try_from(pop)) else {
@@ -495,6 +504,7 @@ pub(crate) use hands::plan_reserve_hands;
 pub(crate) use hands::reserve_hands;
 
 pub(crate) use lifecycle::end_unstarted_jobs;
+pub(crate) use lifecycle::give_freed_boats;
 pub(crate) use lifecycle::give_vehicle;
 pub use lifecycle::run_trade_hour;
 pub use lifecycle::run_trade_hour_with_looks;

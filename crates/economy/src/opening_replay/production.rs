@@ -108,7 +108,7 @@ impl Production {
             .iter()
             .find(|def| def.id == building.kind)
             .ok_or_else(|| error("unknown building definition"))?;
-        let pools = crate::building_job_pools(def, &crate::working_method_levels(building)?)?;
+        let pools = crate::building_job_pools(def, building)?;
         let away = vec![0; building.employment.len()];
         let staffed = crate::pool_staffing(&pools, &building.employment, &away, 1)?
             .into_iter()
@@ -152,7 +152,7 @@ impl Production {
             .find(|def| def.id == building.kind)
             .ok_or_else(|| error("unknown building definition"))?;
         let working = crate::working_method_levels(building)?;
-        let pools = crate::building_job_pools(def, &working)?;
+        let pools = crate::building_job_pools(def, building)?;
         let away = vec![0; building.employment.len()];
         let staffed = crate::pool_staffing(&pools, &building.employment, &away, 1)?;
         let manager_pm = crate::manager_factor(def, building, &away, 1)?;

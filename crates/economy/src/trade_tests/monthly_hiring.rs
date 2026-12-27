@@ -18,7 +18,7 @@ fn monthly_target_hiring_keeps_blocked_carry_and_excludes_named_people() {
     let building = add_building(&rules, &mut place, "farm", 1);
     place.buildings[building].method_levels = vec![1, 0, 0, 0];
     let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
-    let mut job = building_job_pools(definition, &[1, 0, 0, 0])
+    let mut job = level_job_pools(definition, &[1, 0, 0, 0])
         .unwrap()
         .into_iter()
         .find(|p| p.job.id == "peasant_labour")
@@ -162,7 +162,7 @@ fn unemployed_hiring_respects_job_pop_type_order() {
     let building = add_building(&rules, &mut place, "farm", 1);
     place.buildings[building].method_levels = vec![1, 0, 0, 0];
     let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
-    let mut job = building_job_pools(definition, &[1, 0, 0, 0])
+    let mut job = level_job_pools(definition, &[1, 0, 0, 0])
         .unwrap()
         .into_iter()
         .find(|p| p.job.id == "peasant_labour")
@@ -304,7 +304,7 @@ fn hiring_turn_spends_one_budget_and_keeps_blocked_target_carry() {
     let building = add_building(&rules, &mut place, "farm", 1);
     place.buildings[building].method_levels = vec![1, 0, 0, 0];
     let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
-    let pool = building_job_pools(definition, &[1, 0, 0, 0])
+    let pool = level_job_pools(definition, &[1, 0, 0, 0])
         .unwrap()
         .into_iter()
         .find(|p| p.job.id == "peasant_labour")
@@ -385,7 +385,7 @@ fn keeper_turn_hires_only_unemployed_owners_without_quitting() {
         .iter()
         .find(|b| b.id == "storehouse")
         .unwrap();
-    let pool = building_job_pools(definition, &[1])
+    let pool = level_job_pools(definition, &[1])
         .unwrap()
         .into_iter()
         .find(|p| p.job.id == "keepers")

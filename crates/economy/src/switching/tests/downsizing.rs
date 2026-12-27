@@ -128,7 +128,8 @@ fn an_opening_the_look_built_rescues_the_building_on_the_same_demand_snapshot() 
             Span::Year,
         )
         .unwrap();
-        as_rational(&units[oats]) * as_rational(&crew.good_factor(&def.methods[0], "oats"))
+        as_rational(&units[oats])
+            * as_rational(&crew.good_factor(&def.methods[0], "oats", &building.level_records[0]))
     };
     let per_thousand = made(&rules);
     assert!(wanted > ExactRatio::from_integer(0.into()));

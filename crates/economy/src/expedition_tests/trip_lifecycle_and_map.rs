@@ -347,6 +347,8 @@ fn returning_expedition_offers_a_flagged_worker_a_place() {
         .push(LevelRecord {
             ore_claim: None,
             ore_factor_pm: 1000,
+            weight_pm: 1000,
+            boat: None,
             paused: false,
             number: 0,
             method: 0,

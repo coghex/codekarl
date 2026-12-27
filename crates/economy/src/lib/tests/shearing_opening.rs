@@ -77,6 +77,7 @@ fn opening_shearer_uses_only_units_left_after_all_food_picks() {
         used_units: used,
         output: BTreeMap::new(),
         cut_for_room: Some(false),
+        fuel_hands: BTreeMap::new(),
     };
     let mut no_room = assignment();
     place_opening_shearing(&rules, farm, &mut no_room, used, true).unwrap();
@@ -144,7 +145,7 @@ fn opening_shearing_uses_the_shared_pool_and_reports_only_an_empty_pool() {
         sex_jobs: BTreeMap::from([("peasant_labour".into(), SexCounts { men: 3, women: 0 })]),
         labour: BTreeMap::new(),
     };
-    let pools = building_job_pools(def, &building.method_levels).unwrap();
+    let pools = level_job_pools(def, &building.method_levels).unwrap();
     let pool = pools
         .iter()
         .position(|pool| pool.job.id == "peasant_labour")
@@ -446,6 +447,7 @@ fn shearing_trades_the_least_hunger_and_last_equal_pick() {
         used_units: 4,
         output: BTreeMap::new(),
         cut_for_room: None,
+        fuel_hands: BTreeMap::new(),
     };
     let before = opening_output_for_records(
         &rules,
@@ -668,6 +670,7 @@ fn shearing_trade_releases_the_removed_food_levels_land_and_output() {
         used_units: 2,
         output: BTreeMap::new(),
         cut_for_room: None,
+        fuel_hands: BTreeMap::new(),
     };
     let original = LandCounts {
         land_cells: BTreeMap::from([("pasture".into(), 4)]),
@@ -805,7 +808,7 @@ fn a_dedicated_shearing_job_leaves_its_unfilled_place_vacant() {
         .iter()
         .find(|building| building.id == "farm")
         .unwrap();
-    let pools = building_job_pools(definition, &buildings[0].method_levels).unwrap();
+    let pools = level_job_pools(definition, &buildings[0].method_levels).unwrap();
     assert_eq!(
         pools
             .iter()

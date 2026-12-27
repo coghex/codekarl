@@ -49,7 +49,7 @@ pub(super) struct Candidate {
     /// Processor methods placed together with this herding pick.
     pub(super) accompanies: Vec<usize>,
     /// The cells of a level that takes ground beyond the place's land.
-    pub(super) cut: Option<super::CutLevel>,
+    pub(super) cut: Option<crate::ore_claims::across_water::CutLevel>,
 }
 
 /// Food provided so far, before the rooms and the stores cut it.

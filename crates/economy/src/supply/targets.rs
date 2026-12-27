@@ -52,21 +52,19 @@ pub(super) fn annual_targets_parts(
         if count == 0 {
             continue;
         }
-        let workers = method
-            .jobs
-            .iter()
-            .try_fold(0_u64, |sum, job| sum.checked_add(u64::from(job.places)))
-            .ok_or_else(|| missing_data("supply.targets".into(), "workers overflow"))?;
-        let factor_sum: u64 = building
+        // Each level's own places at its own factor.
+        let worked: u64 = building
             .level_records
             .iter()
             .filter(|record| record.method as usize == method_index)
-            .map(|record| u64::from(record.ore_factor_pm))
-            .sum();
-        tools += ExactRatio::new(
-            BigInt::from(factor_sum) * BigInt::from(workers),
-            10_000.into(),
-        );
+            .map(|record| {
+                record
+                    .all_places(method)?
+                    .checked_mul(u64::from(record.ore_factor_pm))
+            })
+            .try_fold(0_u64, |sum, places| sum.checked_add(places?))
+            .ok_or_else(|| missing_data("supply.targets".into(), "workers overflow"))?;
+        tools += ExactRatio::new(BigInt::from(worked), 10_000.into());
         tools += ExactRatio::new(
             BigInt::from(count)
                 * BigInt::from(method.gear_annual_milli.get("tools").copied().unwrap_or(0)),

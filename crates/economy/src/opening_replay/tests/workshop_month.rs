@@ -15,7 +15,7 @@ fn staffed(rules: &Rules, kind: &str, levels: u32, ground: Option<&str>) -> Buil
         record.ground = ground.map(Into::into);
     }
     let def = rules.buildings.iter().find(|b| b.id == kind).unwrap();
-    let jobs = crate::building_job_pools(def, &building.method_levels)
+    let jobs = crate::level_job_pools(def, &building.method_levels)
         .unwrap()
         .iter()
         .map(|pool| (pool.job.id.clone(), pool.places))
@@ -68,7 +68,7 @@ fn taken(
 ) -> u64 {
     amount
         - receipts
-            .route_operational(rules, place, CAMP, good, amount)
+            .route_operational(rules, place, CAMP, Origin::Raw, (good, amount))
             .unwrap()
 }
 

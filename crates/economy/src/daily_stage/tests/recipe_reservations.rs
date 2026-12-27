@@ -125,7 +125,7 @@ fn ck519_noon_cheaper_fuel_does_not_replace_the_reserved_member() {
     let wood = crate::fixtures::good(&rules, "hardwood");
     let peat = crate::fixtures::good(&rules, "peat");
     building.stock[wood] = 1;
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let today = pools
         .iter()
         .map(|pool| {
@@ -342,6 +342,7 @@ fn ck499_processing_multiplies_exact_tools_with_other_shortages() {
         &nominal,
         &[],
         &zeros,
+        crate::fixtures::noon(768, 3, 1),
         ledger,
     )
     .unwrap();

@@ -96,6 +96,8 @@ pub(super) fn make_building(
             records.push(crate::LevelRecord {
                 ore_claim: None,
                 ore_factor_pm: 1000,
+                weight_pm: 1000,
+                boat: None,
                 number: next_number,
                 method: u32::try_from(method).expect("method fits"),
                 ground: Some("pasture".to_owned()),
@@ -129,6 +131,7 @@ pub(super) fn make_building(
         storage: None,
         owner_type: None,
         hire_carries: BTreeMap::new(),
+        fuel_hands: BTreeMap::new(),
         records_version: 0,
         planned_move: None,
         paused_owners: BTreeMap::new(),

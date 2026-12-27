@@ -2,11 +2,11 @@
 
 use super::{
     BuildingState, BuildingType, DataError, Fraction, HerdSwitch, LevelRecord, Method, PlaceState,
-    Rules, amount, building_job_pools, missing_data,
+    Rules, amount, level_job_pools, missing_data,
 };
 
 #[cfg(test)]
-use super::{SignedFraction, manager_factor, pool_staffing};
+use super::{SignedFraction, building_job_pools, manager_factor, pool_staffing};
 
 #[expect(
     clippy::unnecessary_wraps,
@@ -35,7 +35,7 @@ pub(super) fn natural_herd_value(
 ) -> Result<SignedFraction, DataError> {
     let rooms = crate::herd_rooms(rules, building)?;
     let limits = crate::herd_maximums(rules, building)?;
-    let pools = building_job_pools(def, &crate::working_method_levels(building)?)?;
+    let pools = building_job_pools(def, building)?;
     let staffed = pool_staffing(
         &pools,
         &building.employment,
@@ -191,7 +191,7 @@ pub(super) fn switching_heads_for(
         .fold(0_u64, |sum, (_, levels)| {
             sum.saturating_add(u64::from(*levels))
         });
-    let pools = building_job_pools(def, levels)?;
+    let pools = level_job_pools(def, levels)?;
     let herder = pools.iter().find(|pool| pool.job.id == "herder");
     let has_butcher = pools.iter().any(|pool| pool.job.id == "butcher");
     let herders = herder.map_or(0, |pool| {

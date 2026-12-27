@@ -2,10 +2,9 @@
 
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, Date, LevelRecord, MoveLook, MovePlan,
-    PlaceState, PopState, Rules, add_counter_units, building_job_pools, definition,
-    derive_level_sums, is_land, level_claim, missing_data, monthly_forecast_values,
-    seasonal_accounts, settle_overflow, settle_sex_jobs, switching_heads_for,
-    trim_and_rank_jobs_for_days,
+    PlaceState, PopState, Rules, add_counter_units, definition, derive_level_sums, is_land,
+    level_claim, level_job_pools, missing_data, monthly_forecast_values, seasonal_accounts,
+    settle_overflow, settle_sex_jobs, switching_heads_for, trim_and_rank_jobs_for_days,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,7 +52,7 @@ pub(super) fn replace_levels(
     month: u8,
     prices: &[u64],
     quality: &crate::FarmlandQuality,
-    settlement: Option<SettlementContext<'_>>,
+    mut settlement: Option<SettlementContext<'_>>,
     waters: &crate::PlaceWaters,
     forecast_place: Option<PlaceState>,
 ) -> Result<(), DataError> {
@@ -82,6 +81,16 @@ pub(super) fn replace_levels(
         .records_version
         .checked_add(1)
         .ok_or_else(|| missing_data("switch.records_version".into(), "version overflow"))?;
+    let freed = building
+        .level_records
+        .iter()
+        .filter(|record| sources.contains(&record.number))
+        .filter_map(|record| record.boat)
+        .collect::<Vec<_>>();
+    if let Some(context) = &mut settlement {
+        let owner = crate::owner_pop_kind(building);
+        context.trade.free_boats(owner, freed);
+    }
     building
         .level_records
         .retain(|record| !sources.contains(&record.number));
@@ -92,6 +101,8 @@ pub(super) fn replace_levels(
             LevelRecord {
                 ore_claim,
                 ore_factor_pm,
+                weight_pm: ore_factor_pm,
+                boat: None,
                 paused: false,
                 number: 0,
                 method: u32::try_from(target_index).map_err(|_| {
@@ -403,8 +414,8 @@ pub(crate) fn validate_carries_across_levels(
     levels: &[u32],
 ) -> Result<(), DataError> {
     // Fixed ticks do not depend on the number of active places (CK-519 §5.1).
-    building_job_pools(definition, old_levels)?;
-    building_job_pools(definition, levels)?;
+    level_job_pools(definition, old_levels)?;
+    level_job_pools(definition, levels)?;
     if building.production_carries.len() > definition.methods.len()
         || building
             .production_carries

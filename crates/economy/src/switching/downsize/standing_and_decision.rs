@@ -110,7 +110,7 @@ pub(super) fn demand_snapshot(
             quality,
             false,
             None,
-            Some(record.ore_factor_pm),
+            Some(record),
         )?;
         crate::switching::add_quantities(&mut own, &made);
     }

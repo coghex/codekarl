@@ -654,7 +654,8 @@ fn monthly_arrival_memberships_cannot_be_selected_as_outgoing_people() {
         Some(EmploymentChoice::Unemployed)
     );
     assert_eq!(
-        place_movement::movement_pool(&rules, &economy.places[0], 0, 1, &named, &ledger).unwrap(),
+        place_movement::movement_pool(&rules, &economy.places[0], 0, 1, &named, &ledger, false)
+            .unwrap(),
         SexCounts { men: 1, women: 0 }
     );
     let second_move = place_movement::LocalMove {
@@ -685,7 +686,8 @@ fn monthly_arrival_memberships_cannot_be_selected_as_outgoing_people() {
         None
     );
     assert_eq!(
-        place_movement::movement_pool(&rules, &economy.places[0], 0, 1, &named, &ledger).unwrap(),
+        place_movement::movement_pool(&rules, &economy.places[0], 0, 1, &named, &ledger, false)
+            .unwrap(),
         SexCounts::default()
     );
     ledger
@@ -742,7 +744,7 @@ fn ck619_shared_source_live_cap_and_remainder_match_accepted() {
     // CK-724 adds a good, tallow, to every list kept by good.
     assert_eq!(
         transfer_digest(&economy, &snapshot, &first),
-        0x6e32_3e2a_4c2b_0068
+        0x9f15_c7d2_d350_8cdd
     );
 
     // The final pair can take only the four remaining opening oats, even
@@ -759,7 +761,7 @@ fn ck619_shared_source_live_cap_and_remainder_match_accepted() {
     assert_eq!(economy.places[0].pops[0].stock[oats], 1);
     assert_eq!(
         transfer_digest(&economy, &snapshot, &second),
-        0x5131_6dac_5741_a03a
+        0x8965_9c1a_a556_dfc5
     );
 }
 
@@ -771,7 +773,7 @@ fn ck619_standalone_salt_overflow_preserves_first_pair_and_retries() {
     // CK-724 adds a good, tallow, to every list kept by good.
     assert_eq!(
         transfer_digest(&economy, &snapshot, &first),
-        0x79ec_4fbf_02f2_3220
+        0x8cc0_398d_6dd3_5271
     );
 
     let mut clean = economy.clone();
@@ -782,7 +784,7 @@ fn ck619_standalone_salt_overflow_preserves_first_pair_and_retries() {
     assert_eq!(clean.places[0].pops[2].consumption.salt_pantry_milli, 488);
     assert_eq!(
         transfer_digest(&clean, &clean_snapshot, &expected_goods),
-        0xd0c5_1791_8847_92dd
+        0xa795_ff9d_0ae8_f2e2
     );
 
     let saved_salt = economy.places[0].pops[2].consumption.salt_pantry_milli;

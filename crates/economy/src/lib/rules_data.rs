@@ -237,6 +237,9 @@ pub struct Rules {
     /// beside it, and every stretch is then open.
     #[serde(skip)]
     pub tide: Option<ck_sim::tide::Tide>,
+    /// What the same travel rules say of a crossing over water (CK-740); none when none lie beside this file.
+    #[serde(skip)]
+    pub crossings: Option<crate::ore_claims::across_water::CrossingRules>,
 }
 
 const fn default_job_giveup_hours() -> u64 {
@@ -259,12 +262,21 @@ fn default_swap_loss_limit_pm() -> u16 {
 /// them, strictly (so the removed `tide_thousandths`, or any unknown key, is refused here by name, whether or not the game plans trips),
 /// over the cosine table of the weather rules beside them, which the planning reads too. A file that is absent means no tide, and every
 /// strand is then open; a file that cannot be read is an error and never an open strand. Travel rules with no weather rules beside them
-/// (a game with no weather) are validated all the same and give no tide.
-pub(super) fn load_tide(path: &Path) -> Result<Option<ck_sim::tide::Tide>, DataError> {
+/// (a game with no weather) are validated all the same and give no tide. The crossings are theirs with or without a weather.
+pub(super) fn load_travel(
+    path: &Path,
+) -> Result<
+    (
+        Option<ck_sim::tide::Tide>,
+        Option<crate::ore_claims::across_water::CrossingRules>,
+    ),
+    DataError,
+> {
+    use crate::ore_claims::across_water::CrossingRules;
     let travel_path = path.with_file_name("travel.toml");
     let text = match fs::read_to_string(&travel_path) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((None, None)),
         Err(error) => {
             return Err(DataError {
                 file: travel_path.display().to_string(),
@@ -285,16 +297,16 @@ pub(super) fn load_tide(path: &Path) -> Result<Option<ck_sim::tide::Tide>, DataE
             // A game with no weather rules has no cosine table to compute a tide over: the travel rules are validated as they are
             // read (the removed key is refused by name), and the game then has no tide. A scenario that has a tidal stretch is refused
             // by the application when it starts (`require_the_tide_for_tidal_stretches`).
-            ck_sim::travel::TravelRules::parse(&text)
+            let rules = ck_sim::travel::TravelRules::parse(&text)
                 .map_err(|problem| refuse(&travel_path, problem))?;
-            return Ok(None);
+            return Ok((None, Some(CrossingRules::of(&rules))));
         }
         Err(error) => return Err(refuse(&weather_path, error.to_string())),
     };
     let weather = ck_sim::weather::WeatherRules::parse(&weather)
         .map_err(|problem| refuse(&weather_path, problem))?;
     ck_sim::travel::TravelRules::parse_with_cosine(&text, &weather.cosine)
-        .map(|rules| Some(rules.tide()))
+        .map(|rules| (Some(rules.tide()), Some(CrossingRules::of(&rules))))
         .map_err(|problem| refuse(&travel_path, problem))
 }
 

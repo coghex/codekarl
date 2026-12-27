@@ -64,7 +64,7 @@ pub(crate) fn two_fields(annual: u64) -> (Rules, EconomyState) {
 /// A day of October at full staffing, in ticks: the season's whole harvest divided by 31.
 fn day(rules: &Rules, building: &mut BuildingState, quality: &FarmlandQuality) -> u128 {
     let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
-    let pools = building_job_pools(definition, &working_method_levels(building).unwrap()).unwrap();
+    let pools = level_job_pools(definition, &working_method_levels(building).unwrap()).unwrap();
     let staffed = pools
         .iter()
         .map(|pool| pool.places * 1_000_000)

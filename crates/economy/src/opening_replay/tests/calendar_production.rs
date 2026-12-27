@@ -65,7 +65,7 @@ fn exact_noon_window_including_virtual_year_zero() {
     assert!(ledger.gross_produced.iter().any(|&units| units > 0));
 }
 
-fn method_mut<'a>(rules: &'a mut Rules, id: &str) -> &'a mut Method {
+pub(super) fn method_mut<'a>(rules: &'a mut Rules, id: &str) -> &'a mut Method {
     rules
         .buildings
         .iter_mut()
@@ -77,7 +77,7 @@ fn method_mut<'a>(rules: &'a mut Rules, id: &str) -> &'a mut Method {
         .unwrap()
 }
 
-fn only_output(method: &mut Method, good: &str, annual: u64) {
+pub(super) fn only_output(method: &mut Method, good: &str, annual: u64) {
     method.annual_output = BTreeMap::from([(good.to_owned(), annual)]);
     method.byproducts.clear();
     method.weight_byproducts.clear();

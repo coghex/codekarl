@@ -22,6 +22,8 @@ pub(super) struct PopHistory {
     pub(super) food: Vec<FoodBucket>,
     pub(super) salt: u128,
     pub(super) hearth: u128,
+    /// The heat the home keeps for an extra fire, out of what it holds beyond a year's need. It is not handed to the start (CK-757).
+    pub(super) set_aside: u128,
     pub(super) clothing: u128,
     pub(super) comfort: Vec<Q>,
 }
@@ -42,6 +44,7 @@ impl Households {
                     food: vec![FoodBucket::default(); goods],
                     salt: 0,
                     hearth: 0,
+                    set_aside: 0,
                     clothing: 0,
                     comfort: vec![Q::ZERO; goods],
                 })

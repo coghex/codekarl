@@ -47,7 +47,8 @@ fn a_piece_of_land_joins_eight_neighbours_and_stops_at_sea_and_lake() {
 }
 
 #[test]
-fn an_island_place_beside_a_mainland_place_cuts_nothing_beyond_its_land() {
+fn an_island_place_beside_a_mainland_place_is_joined_and_cuts_nothing_on_foot() {
+    use Standing::{Apart, Joined, Mainland};
     let ids = ["island", "tidal", "mainland", "alone", "neighbour"];
     let list = [
         access("island", LandAccessQuality::Offshore),
@@ -55,15 +56,18 @@ fn an_island_place_beside_a_mainland_place_cuts_nothing_beyond_its_land() {
         access("alone", LandAccessQuality::Offshore),
         access("neighbour", LandAccessQuality::Offshore),
     ];
-    let own = [Some(1), Some(1), Some(1), Some(2), Some(2)];
+    let home = [Some(1), Some(1), Some(1), Some(2), Some(2)];
+    let standings = standings_of(&home, &ids, &list);
+    assert_eq!(standings, [Joined, Mainland, Mainland, Apart, Apart]);
+    let on_foot = |standing: Standing| standing.on_foot(Some(1));
     assert_eq!(
-        not_across_the_water(&own, &ids, &list),
-        [None, Some(1), Some(1), Some(2), Some(2)]
+        [Joined, Mainland, Apart].map(on_foot),
+        [None, Some(1), Some(1)]
     );
     // Without the mainland place the tidal place still stands on the island place's piece of land.
-    let own = [Some(1), Some(1), None, Some(2), Some(2)];
+    let home = [Some(1), Some(1), None, Some(2), Some(2)];
     assert_eq!(
-        not_across_the_water(&own, &ids, &list),
-        [None, Some(1), None, Some(2), Some(2)]
+        standings_of(&home, &ids, &list),
+        [Joined, Mainland, Mainland, Apart, Apart]
     );
 }

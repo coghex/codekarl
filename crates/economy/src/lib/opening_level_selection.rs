@@ -6,7 +6,7 @@ use super::{
     BTreeMap, BuildingType, Candidate, DataError, FOOD_NEED, FreeGround, LandCounts, LevelOutput,
     LevelRecord, MATURE_PAYDAYS, Method, Rules, StartDemand, bigint, carried, choose_terrain,
     derive_level_sums, land_claims, missing_data, opening_output_for_records,
-    opening_output_of_herds, opening_recipes, place_opening_shearing, seasonal_accounts,
+    opening_output_of_herds, opening_recipes, own_level, place_opening_shearing, seasonal_accounts,
     starting_method_output, trade_food_for_opening_shearing, upkeep, water_access,
 };
 
@@ -28,6 +28,8 @@ pub(super) struct BuildingAssignment {
     /// Why the building's levels were cut, when they were: no method had room (`Some(true)`), or a method had room and none
     /// served food or an unmet need (`Some(false)`).
     pub(super) cut_for_room: Option<bool>,
+    /// The people of each job that a camp may call from other work, where levels were added to it by need (CK-740).
+    pub(super) fuel_hands: BTreeMap<String, u64>,
 }
 
 /// The building whose levels are placed, and what its output is worked with.
@@ -88,6 +90,8 @@ pub(super) fn opening_level(
     Ok(LevelRecord {
         ore_claim: None,
         ore_factor_pm: 1000,
+        weight_pm: 1000,
+        boat: None,
         paused: false,
         number: u32::try_from(number)
             .map_err(|_| missing_data("projection".into(), "level count overflow"))?,
@@ -402,6 +406,18 @@ pub(super) fn level_candidates(
             continue;
         }
         let mut output = direct_output(rules, building, method, terrain.as_deref(), quality_pm)?;
+        // A level on own ground is as it always was, except where that ground lies across the water (CK-740).
+        let cut = if ["forest", "bog"].contains(&method.resource.as_str()) {
+            let Some(level) = own_level(rules, land, method) else {
+                continue;
+            };
+            for (_, units) in &mut output {
+                *units = carried(*units, level.carriage.factor_pm);
+            }
+            Some(level).filter(|level| level.boat.is_some())
+        } else {
+            None
+        };
         let mut removed = Vec::new();
         let mut accompanies = Vec::new();
         if let (Some(species), Some(culture)) = (&method.herding, culture) {
@@ -507,7 +523,7 @@ pub(super) fn level_candidates(
             output,
             removed,
             accompanies,
-            cut: None,
+            cut,
         });
     }
     Ok(candidates)
@@ -530,7 +546,7 @@ fn candidates_beyond(
         {
             continue;
         }
-        let Some(cut) = free.level(site.rules, method, budget) else {
+        let Some(cut) = free.level(method, budget) else {
             continue;
         };
         let mut output = direct_output(
@@ -541,7 +557,7 @@ fn candidates_beyond(
             site.quality_pm,
         )?;
         for (_, units) in &mut output {
-            *units = carried(*units, cut.factor_pm);
+            *units = carried(*units, cut.carriage.factor_pm);
         }
         candidates.push(Candidate {
             index,
@@ -1158,7 +1174,9 @@ impl Placing {
             }
             own_cells = cut.own_cells;
             record.ore_claim = cut.claim;
-            record.ore_factor_pm = cut.factor_pm;
+            record.ore_factor_pm = cut.carriage.factor_pm;
+            record.weight_pm = cut.carriage.weight_pm;
+            record.boat = cut.boat;
         }
         self.level_records.push(record);
         for (good, units) in removed {
@@ -1242,6 +1260,7 @@ impl Placing {
             used_units: self.used_units,
             output: self.output,
             cut_for_room: self.cut_for_room,
+            fuel_hands: BTreeMap::new(),
         })
     }
 }

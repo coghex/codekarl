@@ -209,7 +209,7 @@ pub(crate) fn earnings(
                 continue;
             }
             let mut amount = as_rational(amount)
-                * as_rational(&crew.good_factor(method, &rules.goods[good].id))
+                * as_rational(&crew.good_factor(method, &rules.goods[good].id, record))
                 * development(
                     rules,
                     crate::production_season(method, &rules.goods[good].id),
@@ -305,7 +305,7 @@ pub(crate) fn earnings(
             .jobs
             .iter()
             .filter(|job| method.producer.as_ref().is_none_or(|id| *id == job.id))
-            .map(|job| u64::from(job.places))
+            .map(|job| record.places_of(job.places))
             .sum::<u64>()
     };
     let budgets = working
@@ -573,7 +573,7 @@ pub(crate) fn earnings(
     let mut offered = BTreeMap::<String, u64>::new();
     for record in &working {
         for job in &def.methods[record.method as usize].jobs {
-            *offered.entry(job.id.clone()).or_default() += u64::from(job.places);
+            *offered.entry(job.id.clone()).or_default() += record.places_of(job.places);
         }
     }
     let filled = |id: &str| {
@@ -589,15 +589,15 @@ pub(crate) fn earnings(
         let mut workers = 0_u64;
         let mut staffed = zero();
         for job in &method.jobs {
-            workers += u64::from(job.places);
+            let places = record.places_of(job.places);
+            workers += places;
             let all = offered.get(&job.id).copied().unwrap_or(0);
             if all > 0 {
-                staffed += ratio(filled(&job.id).min(all) * u64::from(job.places), all);
+                staffed += ratio(filled(&job.id).min(all) * places, all);
             }
             let offer = building.wage_offers.get(&job.id).copied().unwrap_or(0);
             let paid = as_rational(&paid_share(&frame.place.pops, building, job, frame.owners));
-            wages[at] +=
-                R::from_integer(BigInt::from(job.places) * BigInt::from(offer) * 12) * paid;
+            wages[at] += R::from_integer(BigInt::from(places) * BigInt::from(offer) * 12) * paid;
         }
         if workers > 0 {
             for class in ["tools", "cordage"] {

@@ -8,7 +8,14 @@ use ck_economy::{LandCounts, Rules, ScenarioEconomy, StartLocation};
 use ck_map::{Scenario, Surface};
 
 /// Count owned land, fertility and sea cells; glaciers and lakes are not land.
-pub(crate) fn land_counts(
+pub(crate) fn land_counts(scenario: &Scenario, rules: &Rules) -> Result<Vec<LandCounts>, String> {
+    let mut counts = land_counts_on_foot(scenario, &rules.terrain_order)?;
+    super::island_boats::add_ground_across(scenario, rules, &mut counts)?;
+    Ok(counts)
+}
+
+/// The land of every place, without what islanders reach by boat.
+fn land_counts_on_foot(
     scenario: &Scenario,
     terrain_order: &[String],
 ) -> Result<Vec<LandCounts>, String> {
@@ -54,7 +61,8 @@ fn add_outside_reach(
         return Err("ore map dimensions do not match scenario".into());
     }
     let cut = super::free_ground::cut_map(scenario, terrain_order)?;
-    let pieces = super::free_ground::cutting_pieces(scenario, &cut.pieces);
+    let home = super::free_ground::home_pieces(scenario, &cut.pieces);
+    let standings = super::free_ground::standings(scenario, &home);
     let grid = Arc::new(OreGrid {
         width: data.crop.width,
         height: data.crop.height,
@@ -90,7 +98,8 @@ fn add_outside_reach(
                 row_scale: ck_map::ground_scale_for_row(i64::from(location.cell.y)),
                 catchment_metres,
             },
-            piece: pieces[index],
+            piece: standings[index].on_foot(home[index]),
+            across: None,
             place: index,
             holders: Arc::new(ck_economy::ore_claims::OreHolders::default()),
         });
@@ -520,7 +529,7 @@ pub(crate) fn starting_economy_inputs(
             Some(_) => {}
         }
     }
-    let land = land_counts(scenario, &rules.terrain_order)?;
+    let land = land_counts(scenario, &rules)?;
     let starts = scenario
         .locations
         .iter()
@@ -568,15 +577,15 @@ mod tests {
         };
         scenario.map.river_network = None;
         let terrain = vec!["pasture".to_owned(), "mountain".to_owned()];
-        let lake_island = land_counts(&scenario, &terrain).unwrap();
+        let lake_island = land_counts_on_foot(&scenario, &terrain).unwrap();
         assert!(!lake_island[0].marine_island);
         assert!(!lake_island[0].river);
         scenario.catchment_owners[index(4, 3)] = Some(0);
-        let lake = land_counts(&scenario, &terrain).unwrap();
+        let lake = land_counts_on_foot(&scenario, &terrain).unwrap();
         assert_eq!(lake[0].lake, 1);
         assert!(ck_economy::water_access(&lake[0], "river_fishing"));
         scenario.map.data.cells[index(4, 3)] = Surface::Sea { depth: 0 };
-        let island = land_counts(&scenario, &terrain).unwrap();
+        let island = land_counts_on_foot(&scenario, &terrain).unwrap();
         assert!(island[0].marine_island);
         assert_eq!(island[0].shore, 1);
         assert!(ck_economy::water_access(&island[0], "seabird_fowling"));
@@ -591,10 +600,10 @@ mod tests {
         };
         network.stretches[0].points = vec![point(1, 4), point(7, 4)];
         scenario.map.river_network = Some(network);
-        assert!(land_counts(&scenario, &terrain).unwrap()[0].river);
+        assert!(land_counts_on_foot(&scenario, &terrain).unwrap()[0].river);
         scenario.map.river_network.as_mut().unwrap().stretches[0].points =
             vec![point(1, 6), point(7, 6)];
-        assert!(!land_counts(&scenario, &terrain).unwrap()[0].river);
+        assert!(!land_counts_on_foot(&scenario, &terrain).unwrap()[0].river);
 
         scenario.map.river_network = None;
         scenario.map.data.crop.width = 25;
@@ -610,7 +619,7 @@ mod tests {
         scenario.map.data.fertility = vec![1000; 500];
         scenario.map.data.glacier = vec![false; 500];
         scenario.catchment_owners = vec![Some(0); 500];
-        let mainland = land_counts(&scenario, &terrain).unwrap();
+        let mainland = land_counts_on_foot(&scenario, &terrain).unwrap();
         assert_eq!(mainland[0].cliff, 0);
         assert!(!mainland[0].marine_island);
         assert!(!ck_economy::water_access(&mainland[0], "seabird_fowling"));
@@ -675,7 +684,7 @@ mod tests {
             turf_places += usize::from(turf);
             neither_places += usize::from(!wood && !turf);
         }
-        let counts = land_counts(&scenario, &rules.terrain_order).unwrap();
+        let counts = land_counts(&scenario, &rules).unwrap();
         let cannot_cut = counts
             .iter()
             .filter(|land| {
@@ -791,7 +800,7 @@ mod tests {
         let directory = assets.join("scenarios/ireland-768");
         let scenario = ck_map::load_scenario(&directory).expect("the scenario loads");
         let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
-        let land = land_counts(&scenario, &rules.terrain_order).unwrap();
+        let land = land_counts(&scenario, &rules).unwrap();
         let (mut state, _) = crate::testing::shared_shipped_economy(0);
         let fish = rules
             .goods
@@ -953,7 +962,7 @@ mod tests {
         let directory = ireland_assets().join("scenarios/ireland-768");
         let scenario = ck_map::load_scenario(&directory).unwrap();
         let rules = Rules::load(ireland_assets().join("game/economy.toml")).unwrap();
-        let counts = land_counts(&scenario, &rules.terrain_order).unwrap();
+        let counts = land_counts(&scenario, &rules).unwrap();
         let ore = &scenario.map.data.materials["iron_ore"];
         let first = counts
             .iter()
@@ -1002,7 +1011,7 @@ mod tests {
         let directory = assets.join("scenarios/ireland-768");
         let scenario = ck_map::load_scenario(&directory).unwrap();
         let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
-        let counts = land_counts(&scenario, &rules.terrain_order).unwrap();
+        let counts = land_counts(&scenario, &rules).unwrap();
         assert_eq!(counts.len(), scenario.locations.len());
 
         let mut expected = vec![LandCounts::default(); scenario.locations.len()];
@@ -1413,7 +1422,7 @@ mod tests {
         let directory = assets.join("scenarios/ireland-768");
         let (scenario, state, _) = shipped_structural_fixture();
         let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
-        let counts = land_counts(&scenario, &rules.terrain_order).unwrap();
+        let counts = land_counts(&scenario, &rules).unwrap();
         for (index, place) in scenario
             .locations
             .iter()

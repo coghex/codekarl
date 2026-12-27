@@ -248,8 +248,8 @@ pub(super) fn opening_land_hash(starts: &[ck_economy::StartLocation]) -> String 
                 &mut bytes,
                 "ore",
                 format!(
-                    "{grid} {:?} {:?} {} {:?}",
-                    ore.site, ore.piece, ore.place, ore.holders
+                    "{grid} {:?} {:?} {:?} {} {:?}",
+                    ore.site, ore.piece, ore.across, ore.place, ore.holders
                 )
                 .as_bytes(),
             );

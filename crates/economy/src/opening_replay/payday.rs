@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     BuildingState, BuildingType, DataError, Date, Good, PlaceState, Rules, building_job_pools,
-    largest_remainder, owner_shares_readonly, staffed_job_days, working_method_levels,
+    largest_remainder, owner_shares_readonly, staffed_job_days,
 };
 use ck_sim::exact_ratio::ExactRatio;
 
@@ -120,12 +120,7 @@ fn worker_weights(
     building: &BuildingState,
     owners: &[u64],
 ) -> Result<Vec<u64>, DataError> {
-    let levels = if def.methods.is_empty() {
-        vec![building.levels]
-    } else {
-        working_method_levels(building)?
-    };
-    let pools = building_job_pools(def, &levels)?;
+    let pools = building_job_pools(def, building)?;
     building
         .employment
         .iter()

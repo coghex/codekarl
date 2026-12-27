@@ -47,7 +47,7 @@ fn ck744_a_farms_food_and_salt_are_opened_by_shares() {
 }
 
 #[test]
-fn ck744_need_and_comfort_burn_from_one_share() {
+fn ck744_the_need_burns_a_farms_wood_by_shares_and_comfort_none_of_it() {
     let mut rules = shipped();
     let wood = good(&rules, "hardwood");
     let kind = pop_type_mut(&mut rules, "peasant");
@@ -59,10 +59,15 @@ fn ck744_need_and_comfort_burn_from_one_share() {
     place.dh_months[0] = 100 * 365 * 240_000;
     let comfort = crate::fuel::comfort_target(&rules, &place, &place.pops[0]).unwrap() / 365;
     assert!(comfort > 100_000, "more than all the wood there is");
-    place.buildings[0].stock[wood] = 100;
-    let (opened, place) = day(&rules, place, wood);
-    assert_eq!(opened, [90, 10]);
-    assert_eq!(place.buildings[0].stock[wood], 0);
+    // The other home needs 20 loads. An extra fire opens nothing at the farm (CK-757).
+    for (stock, expected) in [(50, [45, 5]), (100, [50, 20])] {
+        let mut place = place.clone();
+        place.buildings[0].stock[wood] = stock;
+        let (opened, place) = day(&rules, place, wood);
+        assert_eq!(opened, expected);
+        let left = stock - expected.iter().sum::<u64>();
+        assert_eq!(place.buildings[0].stock[wood], left);
+    }
 }
 
 #[test]

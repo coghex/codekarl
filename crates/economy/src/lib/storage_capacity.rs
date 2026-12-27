@@ -2,7 +2,7 @@
 
 use super::{
     BuildingState, DataError, RecipeInput, Rules, StorehouseAccounts, building_condition,
-    building_job_pools, is_farm_like, largest_remainder, missing_data, supply, workshop_store,
+    is_farm_like, largest_remainder, level_job_pools, missing_data, supply, workshop_store,
 };
 
 // Split a receipt by weight, repeatedly redistributing shares that do not fit.
@@ -100,7 +100,8 @@ pub(super) fn standing_places(rules: &Rules, building: &BuildingState) -> Result
         .iter()
         .find(|definition| definition.id == building.kind)
         .ok_or_else(|| missing_data("storage.building".into(), "building definition missing"))?;
-    building_job_pools(definition, &building.method_levels)?
+    // The store is as large as the levels were built, whatever their boats bring in (CK-740).
+    level_job_pools(definition, &building.method_levels)?
         .iter()
         .try_fold(0_u128, |sum, pool| sum.checked_add(u128::from(pool.places)))
         .ok_or_else(|| missing_data("storage.capacity".into(), "standing places overflow"))

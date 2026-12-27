@@ -19,7 +19,7 @@ mod recipes;
 mod stage_a;
 mod surplus;
 
-use crate::{DataError, Date, LandCounts, PlaceState, Rules, missing_data};
+use crate::{DataError, Date, LandCounts, PlaceState, Rules, fuel::Origin, missing_data};
 use ck_sim::{Canonical, exact_ratio::ExactRatio as Ratio};
 use consumption::Households;
 use digging::DiggingYear;
@@ -35,12 +35,12 @@ pub use readiness::{
     FoodReadiness, FuelCause, FuelReadiness, ProductionReadiness, ReadinessReport,
     readiness_report, staffed_made_goods,
 };
-use receipts::Receipts;
+use receipts::{HomeDay, Receipts};
 use recipes::RecipeDay;
 pub use stage_a::{StageAInput, replay_world};
 
 /// Version of the historical opening rules.
-pub const OPENING_STOCKS_RULE_VERSION: u32 = 23;
+pub const OPENING_STOCKS_RULE_VERSION: u32 = 26;
 
 /// Historical provenance in scenario place order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -376,6 +376,7 @@ fn replay_place_inner(
     let mut pantries = Pantries::default();
     let mut households = Households::new(rules, place);
     let caps = std::rc::Rc::new(caps::CapTable::default());
+    let homes = HomeDay::new(rules, place, land, window[0], start)?;
     for (day, degree_hours) in window.into_iter().zip(climate) {
         // 1. Advance old physical holdings before any new units can arrive.
         losses::spoil(
@@ -387,7 +388,8 @@ fn replay_place_inner(
             &caps,
         )?;
         households.spoil_food(rules, &mut ledger)?;
-        let mut receipts = Receipts::with_food_and_caps(rules, place, &households, caps.clone());
+        let mut receipts = Receipts::with_food_and_caps(rules, place, &households, caps.clone())
+            .covering_homes(homes.on(day));
         // 2. Close the previous month's fleece, pay the share of what was made from what is kept, then clear both.
         if day.day == 1 {
             production.advance_month(rules, day)?;
@@ -404,7 +406,7 @@ fn replay_place_inner(
             {
                 add(&mut ledger.gross_produced[g], amount)?;
                 add(&mut ledger.gross_raw[g], amount)?;
-                let dropped = receipts.route_output(rules, place, b, g, amount)?;
+                let dropped = receipts.route_output(rules, place, b, Origin::Raw, (g, amount))?;
                 add(&mut ledger.overflow_loss[g], dropped)?;
             }
         }

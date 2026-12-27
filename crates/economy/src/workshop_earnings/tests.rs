@@ -551,7 +551,16 @@ fn paydays_and_overflow() {
     output[brushwood] = 1_000_000;
     let rates = vec![None; output.len()];
     let mut ledger = empty_ledger(&rules);
-    crate::route_daily_recipe(&rules, &mut place, index, &output, &rates, &mut ledger).unwrap();
+    crate::route_daily_recipe(
+        &rules,
+        &mut place,
+        index,
+        &output,
+        &rates,
+        crate::fixtures::noon(768, 3, 1),
+        &mut ledger,
+    )
+    .unwrap();
     assert!(place.pops[1].stock[brushwood] > held);
     assert_eq!(place.buildings[index].earnings, WorkshopEarnings::default());
 }

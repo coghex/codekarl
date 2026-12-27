@@ -1,9 +1,9 @@
 //! Projected method output and weighted by-products.
 
 use super::{
-    BuildingState, BuildingType, DataError, Fraction, Method, PlaceState, Rules, amount,
-    building_job_pools, forecast_staffing_crew, herd_supplies, method_suitability_pm, missing_data,
-    projected_staffing_candidate, staffing,
+    BuildingState, BuildingType, DataError, Fraction, LevelRecord, Method, PlaceState, Rules,
+    amount, building_job_pools, forecast_staffing_crew, herd_supplies, method_suitability_pm,
+    missing_data, projected_staffing_candidate, staffing,
 };
 
 #[expect(
@@ -26,7 +26,7 @@ pub(super) fn output(
     quality: &crate::FarmlandQuality,
     full: bool,
     candidate: Option<&BuildingState>,
-    ore_factor_pm: Option<u16>,
+    level: Option<&LevelRecord>,
 ) -> Result<Vec<Fraction>, DataError> {
     let mut values = vec![Fraction::integer(0); rules.goods.len()];
     let (_, _, efficiency) = staffing(place, building, def)?;
@@ -34,7 +34,7 @@ pub(super) fn output(
         rules,
         &place.pops,
         building,
-        &building_job_pools(def, &crate::working_method_levels(building)?)?,
+        &building_job_pools(def, building)?,
         None,
     )
     .ok_or_else(|| missing_data("look.jobs".into(), "strength factor overflow"))?;
@@ -74,14 +74,17 @@ pub(super) fn output(
             (workers, places, factor.clone())
         } else {
             // The standing crew counts at its own cells' strength factor (CK-459 §2.4).
-            let (workers, places) = forecast_staffing_crew(
-                def,
-                building,
-                method,
-                good,
-                &crate::working_method_levels(building)?,
-                &standing_scales,
-            )?;
+            let (workers, places) =
+                forecast_staffing_crew(def, building, method, good, &standing_scales)?;
+            // The boat carries no more for a strong crew (CK-740).
+            let full = Fraction::integer(u128::from(places));
+            let workers = if level.is_some_and(LevelRecord::held_by_boat)
+                && workers.cmp(&full) == std::cmp::Ordering::Greater
+            {
+                full
+            } else {
+                workers
+            };
             (workers, places, Fraction::integer(u128::from(efficiency)))
         };
         if positions == 0 {
@@ -150,7 +153,7 @@ pub(super) fn output(
     add_weight_byproducts(rules, method, &mut values)?;
     // The candidate's new levels average the factors of the claims the look planned for them.
     let carried = candidate.map_or_else(
-        || ore_factor_pm.is_some_and(|factor| factor != 1000),
+        || level.is_some_and(|record| record.ore_factor_pm != 1000),
         |exact| {
             building
                 .level_records
@@ -184,7 +187,10 @@ pub(super) fn output(
                 )
             }
         } else {
-            Fraction::ratio(u128::from(ore_factor_pm.unwrap_or(1000)), 1000)
+            Fraction::ratio(
+                u128::from(level.map_or(1000, |record| record.ore_factor_pm)),
+                1000,
+            )
         };
         for value in &mut values {
             *value = value.mul(&factor);

@@ -1,8 +1,7 @@
 //! Household validation.
 
 use super::{
-    DataError, EconomyState, Rules, building_job_pools, fuel, missing_data,
-    resolve_owner_shares_for,
+    DataError, EconomyState, Rules, fuel, level_job_pools, missing_data, resolve_owner_shares_for,
 };
 
 /// Validate saved death-plan totals against the active cause profiles.
@@ -153,7 +152,7 @@ pub fn validate_wage_state(rules: &Rules, state: &EconomyState) -> Result<(), Da
             } else if def.methods.is_empty() {
                 std::collections::BTreeSet::new()
             } else {
-                building_job_pools(def, &vec![1; def.methods.len()])?
+                level_job_pools(def, &vec![1; def.methods.len()])?
                     .into_iter()
                     .map(|pool| pool.job.id)
                     .collect::<std::collections::BTreeSet<_>>()

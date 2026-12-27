@@ -55,6 +55,7 @@ fn around(free: &[(u32, CutGround, u32)]) -> OreReach {
             catchment_metres: 0,
         },
         piece: Some(1),
+        across: None,
         place: 0,
         holders: Arc::new(OreHolders::default()),
     }
@@ -294,7 +295,6 @@ fn a_look_ahead_holds_nothing_and_the_earlier_place_takes_the_cells() {
         9_996_000
     );
     assert_eq!(free.left(), ["forest"]);
-    assert_eq!(free.forest.len(), 4);
     assert_eq!(budget.terrains["forest"].extraction_cells, 0);
 
     let (state, _) = begin(
@@ -338,8 +338,6 @@ fn the_camp_goes_to_who_is_there_and_needs_somebody_to_fell() {
 fn a_tidal_place_cuts_as_the_mainland_does_and_its_camp_is_loaded_again() {
     let rules = rules(240);
     let shore = land(0, 0, &[(2_000, Forest, 4), (2_500, Forest, 4)]);
-    let mut offshore = shore.clone();
-    offshore.ore_reach.as_mut().unwrap().piece = None;
     let start = |second: &LandCounts| {
         begin(
             &rules,
@@ -373,9 +371,6 @@ fn a_tidal_place_cuts_as_the_mainland_does_and_its_camp_is_loaded_again() {
     ]);
     let holders = ore_claims::validate_saved_claims(&rules, &lands, &loaded).unwrap();
     assert_eq!(holders.cells.len(), 8);
-
-    let state = start(&offshore);
-    assert!(cuts(&rules, &state.places[1]).0.is_empty());
 }
 
 #[test]
@@ -453,15 +448,119 @@ fn herds_that_take_the_wood_counted_before_them_leave_the_place_short_and_named(
     );
 }
 
+/// Peasants whose year of fuel is 4,000,400 at 274 a day.
+fn few() -> StartOverride {
+    people(40, 0, 0)
+}
+
+fn boats(place: &PlaceState) -> Vec<Option<u32>> {
+    place
+        .buildings
+        .iter()
+        .flat_map(|building| &building.level_records)
+        .filter_map(|record| record.boat)
+        .map(Some)
+        .collect()
+}
+
 #[test]
-fn a_place_across_the_water_gets_no_camp_by_need_on_its_own_forest() {
-    let rules = rules(240);
-    let shore = land(4, 0, &[(2_000, Forest, 4)]);
-    let mut island = shore.clone();
-    island.ore_reach.as_mut().unwrap().piece = None;
-    let camps = |land: &LandCounts| {
-        let (state, _) = begin(&rules, 4, &[("abbey", people(0, 60, 40), land)]);
-        camp_owners(&state.places[0]).len()
+fn an_island_place_starts_with_a_level_across_the_water_and_its_boat() {
+    use crate::ore_claims::across_water::tests::{boat, currach_island};
+    let rules = rules(274);
+    let mut island = land(0, 0, &[]);
+    island.ore_reach = Some(currach_island(&rules));
+    let bare = land(0, 0, &[]);
+    let start = |land: &LandCounts| begin(&rules, 4, &[("abbey", few(), land)]).0;
+    let state = start(&island);
+    let place = &state.places[0];
+    assert_eq!(cuts(&rules, place).0, [(vec![10, 11, 12, 13], 402)]);
+    assert_eq!(camp_owners(place), ["peasant"]);
+    assert_eq!(boats(place), [boat(&rules, "currach")]);
+    // Nine places, of which 4,000,400 of 4,824,000 take eight.
+    let camp = place.buildings.iter().find(|b| b.kind == "lumber_camp");
+    assert_eq!(camp.unwrap().fuel_hands, fellers(8));
+    assert_eq!(place.trade.vehicles, start(&bare).places[0].trade.vehicles);
+
+    // The look ahead credits the level and takes nothing.
+    let quality = FarmlandQuality::of(&island).unwrap();
+    let by_need = CampsByNeed {
+        rules: &rules,
+        quality_pm: &quality,
+        calendar: (768, 9),
     };
-    assert_eq!((camps(&shore), camps(&island)), (1, 0));
+    let budget = land_claims::LandBudget::new(&island);
+    let free = FreeGround::of(&rules, &island, &BTreeSet::new());
+    let wood = by_need.wood_in_reach(&free, &budget, 4_000_400);
+    assert_eq!(wood.unwrap(), 4_824_000);
+    assert_eq!(free.left(), ["forest"]);
+}
+
+#[test]
+fn a_listed_camp_on_own_forest_across_the_water_has_a_boat() {
+    use crate::ore_claims::across_water::tests::{boat, joined_island};
+    let rules = rules(274);
+    let mut island = land(4, 0, &[]);
+    island.ore_reach = Some(joined_island(&rules, false));
+    let few = StartOverride {
+        lumber_camps: listed(1).lumber_camps,
+        ..few()
+    };
+    let (state, _) = begin(&rules, 4, &[("abbey", few, &island)]);
+    let place = &state.places[0];
+    assert_eq!(cuts(&rules, place).0, [(vec![], 811)]);
+    assert_eq!(boats(place), [boat(&rules, "barge")]);
+    let quality = FarmlandQuality::of(&island).unwrap();
+    let by_need = CampsByNeed {
+        rules: &rules,
+        quality_pm: &quality,
+        calendar: (768, 9),
+    };
+    let made = by_need.output(811).unwrap();
+    assert_eq!(StartDemand::fuel_credit(&rules, &made), 9_732_000);
+}
+
+fn fellers(people: u64) -> BTreeMap<String, u64> {
+    BTreeMap::from([("fellers".to_owned(), people)])
+}
+
+#[test]
+fn a_camp_by_need_calls_its_fuel_hands_and_then_only_people_without_work() {
+    use crate::ore_claims::across_water::tests::currach_island;
+    let rules = rules(274);
+    let mut island = land(0, 0, &[]);
+    island.ore_reach = Some(currach_island(&rules));
+    let (state, _) = begin(&rules, 4, &[("abbey", few(), &island)]);
+    let place = &state.places[0];
+    let of = |kind: &str| place.buildings.iter().find(|b| b.kind == kind).unwrap();
+    let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+    // How many the camp and a farm with one job of so many places hold after the start's hiring, and how many are left.
+    let hired = |method: &str, levels: u32| {
+        let mut farm = of("farm").clone();
+        farm.method_levels = definition
+            .methods
+            .iter()
+            .map(|item| if item.id == method { levels } else { 0 })
+            .collect();
+        crate::tests::sync_levels(&rules, &mut farm);
+        let mut buildings = [of("lumber_camp").clone(), farm];
+        let mut pops = place.pops.clone();
+        fill_starting_employment(&rules, &mut pops, &mut buildings);
+        let held = buildings.each_ref().map(|building| {
+            building
+                .employment
+                .iter()
+                .map(|entry| entry.workers)
+                .sum::<u64>()
+        });
+        let adults = pops
+            .iter()
+            .map(|pop| pop.cells.women.adults + pop.cells.men.adults);
+        (held, adults.sum::<u64>() - held[0] - held[1])
+    };
+    let ([camp, farm], left) = hired("mixed_farming", 4);
+    assert_eq!((camp, left), (8, 0));
+    assert!(farm > 8);
+    let (held, left) = hired("sea_fishing", 1);
+    assert_eq!(held, [9, 6]);
+    assert!(left > 0);
 }

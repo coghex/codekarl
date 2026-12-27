@@ -151,16 +151,11 @@ fn select_hands(
             .iter()
             .find(|def| def.id == building.kind)
             .ok_or_else(|| missing_data("trade.hands".into(), "building missing"))?;
-        let levels = if definition.methods.is_empty() {
-            vec![building.levels]
-        } else {
-            building.method_levels.clone()
-        };
         let employment = building
             .employment
             .get(pop)
             .ok_or_else(|| missing_data("trade.hands".into(), "employment missing"))?;
-        for (order, pool) in crate::building_job_pools(definition, &levels)?
+        for (order, pool) in crate::standing_job_pools(definition, building)?
             .into_iter()
             .enumerate()
         {

@@ -271,7 +271,7 @@ pub(super) fn look_capacity(
                                 quality,
                                 true,
                                 None,
-                                Some(record.ore_factor_pm),
+                                Some(record),
                             )?
                         };
                         ranked.push((

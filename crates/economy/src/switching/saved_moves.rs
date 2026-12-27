@@ -3,8 +3,8 @@
 use super::{
     BuildingState, BuildingType, DataError, Date, Fraction, LandCounts, LevelRecord, Method,
     MoveLook, MovePlan, PlaceState, Rules, SignedFraction, Usage, cells_of, cutting_reach,
-    definition, free_capacity, joint_budget, make_move, missing_data, own_cells, own_ground_fits,
-    saved_cuts, settle_lost_units,
+    definition, free_capacity, joint_budget, make_move, missing_data, own_cells, own_ground_across,
+    own_ground_fits, saved_cuts, settle_lost_units,
 };
 use crate::workshop_earnings::WorkshopEarnings;
 
@@ -151,6 +151,9 @@ pub(super) fn saved_grounds_fit(
     }
     if !ore_claims.is_empty() {
         return Ok(saved_cuts(rules, land, &usage, sources, target, grounds, ore_claims).is_some());
+    }
+    if own_ground_across(rules, land, target) {
+        return Ok(false);
     }
     let joint = joint_budget(rules);
     for ground in grounds {

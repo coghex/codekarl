@@ -124,7 +124,7 @@ fn placement_keeps_held_workers_and_respects_the_destination_sex_limit() {
     assert_eq!(place.pops[0].employment[0], *entry);
     let mut invalid = place.buildings[0].clone();
     invalid.employment[0].sex_jobs.clear();
-    let pools = building_job_pools(&def, &invalid.method_levels).unwrap();
+    let pools = level_job_pools(&def, &invalid.method_levels).unwrap();
     let high = pools.iter().find(|pool| pool.job.id == "high").unwrap();
     assert!(transfer_sex(&invalid, "low", high, 0, &[], true).is_err());
 }

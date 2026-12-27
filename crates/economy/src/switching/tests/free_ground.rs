@@ -181,7 +181,7 @@ fn made_in_a_year(rules: &Rules, building: &BuildingState, method: usize, id: &s
         || (def.methods[method].byproducts[id], true),
         |annual| (*annual, false),
     );
-    let days = building_job_pools(def, &building.method_levels)
+    let days = level_job_pools(def, &building.method_levels)
         .unwrap()
         .iter()
         .map(|pool| ((0, 0, pool.job.id.clone()), pool.places * 1_000_000))
@@ -246,7 +246,7 @@ fn a_camp_level_on_free_forest_makes_and_uses_its_factor_and_pays_whole_wages() 
     }
 
     let def = definition(&rules, &own).unwrap();
-    let pools = building_job_pools(def, &own.method_levels).unwrap();
+    let pools = level_job_pools(def, &own.method_levels).unwrap();
     let tools = |building: &BuildingState| {
         crate::upkeep::level_tool_needs(def, building, &pools, &[10], 1, 31, 365)
             .unwrap()
@@ -262,7 +262,7 @@ fn a_camp_level_on_free_forest_makes_and_uses_its_factor_and_pays_whole_wages() 
     assert_eq!(tools(&far), expected);
 
     let pay = |camp: &BuildingState| {
-        building_job_pools(def, &camp.method_levels)
+        level_job_pools(def, &camp.method_levels)
             .unwrap()
             .iter()
             .map(|pool| (pool.job.id.clone(), pool.places, pool.job.wage_weight_pm))
@@ -541,4 +541,178 @@ fn plans_for_the_same_cells_load_and_the_first_place_gets_them() {
     assert_eq!(levels, [Some(claim(0, &[0, 40])), None]);
     assert_eq!(state.places[1].buildings[0].level_records[0].method, 0);
     assert!(holders.cells.values().all(|holder| holder.place == 0));
+}
+
+#[test]
+fn no_look_and_no_saved_plan_founds_a_level_across_the_water() {
+    use crate::ore_claims::across_water::ByGround;
+    use crate::ore_claims::across_water::tests::{island, joined_island};
+    let (rules, place) = cold_farm();
+    let turf = u32::try_from(method_at(&rules, "farm", "turf_cutting")).unwrap();
+    let ground = |reach: crate::ore_claims::OreReach, bog| {
+        let mut land = land(FAR_BOG, 0, bog);
+        land.ore_reach = Some(reach);
+        land
+    };
+    let bog = [
+        (
+            crate::ore_claims::free_ground::CutGround::Bog,
+            10,
+            1_000,
+            6_000,
+        ),
+        (
+            crate::ore_claims::free_ground::CutGround::Bog,
+            11,
+            1_000,
+            6_000,
+        ),
+    ];
+    let apart = |own: u32| {
+        ground(
+            island(&rules, ByGround::default(), &[("currach", None, &bog)]),
+            own,
+        )
+    };
+    let joined = ground(joined_island(&rules, false), 2);
+    let planned = |land: &LandCounts| {
+        let mut place = place.clone();
+        for (month, days) in [(11, 30), (12, 31)] {
+            for day in 1..=days {
+                let today = Date { day, ..date(month) };
+                plan_place_switches(&rules, &mut place, land, today, 0).unwrap();
+            }
+        }
+        place.buildings[0]
+            .planned_move
+            .as_ref()
+            .map(|plan| plan.target)
+    };
+    assert_ne!(planned(&apart(0)), Some(turf), "free bog across the water");
+    assert_ne!(planned(&joined), Some(turf), "own bog across the water");
+    assert_eq!(planned(&apart(2)), Some(turf), "own bog on the island");
+
+    let load = |land: &LandCounts, claims| {
+        let mut state = crate::tests::shipped_production_fixture(&rules);
+        let mut place = place.clone();
+        place.buildings[0].planned_move = Some(turf_plan(&rules, &place, 1, claims));
+        let lands = BTreeMap::from([(place.id.clone(), land.clone())]);
+        state.places = vec![place];
+        crate::ore_claims::validate_saved_claims(&rules, &lands, &state).map(|_| state)
+    };
+    assert!(load(&joined, Vec::new()).is_err());
+    assert!(load(&joined, vec![claim(0, &[24, 25])]).is_err());
+    let mut dropped = place.clone();
+    dropped.buildings[0].planned_move = Some(turf_plan(&rules, &place, 1, Vec::new()));
+    let mut holders = crate::ore_claims::OreHolders::default();
+    settle(&rules, &mut dropped, &joined, 6, &mut holders);
+    assert!(dropped.buildings[0].planned_move.is_none());
+    assert_eq!(dropped.buildings[0].level_records[0].method, 0);
+    let mut place = load(&apart(2), Vec::new()).unwrap().places.remove(0);
+    settle(&rules, &mut place, &apart(2), 6, &mut holders);
+    let level = &place.buildings[0].level_records[0];
+    assert_eq!(level.method, turf);
+    assert_eq!((level.boat, level.ore_factor_pm), (None, 1000));
+}
+
+#[test]
+fn the_boats_of_lost_levels_go_to_the_owners_kind_of_pop() {
+    let (rules, mut place) = farm(5);
+    let camp = crate::swap_tests::add_building(&rules, &mut place, "lumber_camp", 2);
+    place.buildings[camp].owner_type = Some("peasant".into());
+    let boat = rules
+        .vehicles
+        .iter()
+        .position(|kind| kind.water.as_deref() == Some("barge"))
+        .map(|kind| u32::try_from(kind).unwrap());
+    let felling = method_at(&rules, "lumber_camp", "woodcutting");
+    place.buildings[camp].method_levels = vec![0; felling + 1];
+    place.buildings[camp].method_levels[felling] = 2;
+    let size = rules
+        .buildings
+        .iter()
+        .find(|kind| kind.id == "lumber_camp")
+        .unwrap()
+        .methods[felling]
+        .size_units;
+    place.buildings[camp].units = 2 * size;
+    let def = definition(&rules, &place.buildings[camp]).unwrap().clone();
+    test_offers(&def, &mut place.buildings[camp]);
+    crate::tests::sync_levels(&rules, &mut place.buildings[camp]);
+    assert_eq!(place.buildings[camp].level_records.len(), 2);
+    for (record, cell) in place.buildings[camp].level_records.iter_mut().zip([10, 20]) {
+        record.ore_claim = Some(claim(0, &[cell, cell + 1, cell + 2, cell + 3]));
+        record.ore_factor_pm = 686;
+        record.boat = boat;
+    }
+    let mut counters = crate::trade::TradeCounters {
+        vehicles: 7,
+        ..Default::default()
+    };
+    let before = place.trade.vehicles.len();
+    let mut collapse = |place: &mut PlaceState| {
+        place.buildings[camp].condition.value = 0;
+        let prices = place.prices_milli.clone();
+        let mut ledger = crate::PlaceProductionLedger::new(
+            &place.id,
+            rules.goods.len(),
+            rules.herd_species.len(),
+        );
+        settle_collapse(
+            &rules,
+            place,
+            camp,
+            date(4),
+            &prices,
+            &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
+            &mut ledger,
+            42,
+            &mut crate::contracts::ContractBook::default(),
+        )
+        .unwrap();
+        crate::trade::give_freed_boats(std::slice::from_mut(place), &mut counters).unwrap();
+    };
+    collapse(&mut place);
+    let left = &place.buildings[camp].level_records;
+    assert_eq!(left.len(), 1);
+    assert_eq!((left[0].number, left[0].boat), (0, boat));
+    let given = place.trade.vehicles[before..].to_vec();
+    assert_eq!(given.len(), 1);
+    assert!(given[0].free);
+    assert_eq!(Some(given[0].kind), boat);
+    assert_eq!(place.pops[given[0].pop as usize].kind, "peasant");
+    collapse(&mut place);
+    assert!(place.buildings[camp].level_records.is_empty());
+    let numbers: Vec<_> = place.trade.vehicles[before..]
+        .iter()
+        .map(|vehicle| vehicle.number)
+        .collect();
+    assert_eq!(numbers, [8, 9]);
+    let mut holders = crate::ore_claims::OreHolders::default();
+    assert!(holders.refresh_place(0, &place) && holders.cells.is_empty());
+}
+
+#[test]
+fn a_level_that_becomes_a_field_gives_its_boat_up() {
+    let (rules, mut place) = farm(5);
+    let turf = method_at(&rules, "farm", "turf_cutting");
+    let ground = land("P", 0, 2);
+    let mut holders = crate::ore_claims::OreHolders::default();
+    place.buildings[0].planned_move = Some(turf_plan(&rules, &place, 1, Vec::new()));
+    settle(&rules, &mut place, &ground, 6, &mut holders);
+    let level = &mut place.buildings[0].level_records[0];
+    assert_eq!(level.method as usize, turf);
+    level.boat = Some(0);
+    let mut back = turf_plan(&rules, &place, 1, Vec::new());
+    back.target = 0;
+    back.grounds = vec![Some("pasture".into())];
+    place.buildings[0].planned_move = Some(back);
+    settle(&rules, &mut place, &ground, 7, &mut holders);
+    let level = &place.buildings[0].level_records[0];
+    assert_eq!((level.method, level.boat), (0, None));
+    let before = place.trade.vehicles.len();
+    let mut counters = crate::trade::TradeCounters::default();
+    crate::trade::give_freed_boats(std::slice::from_mut(&mut place), &mut counters).unwrap();
+    assert_eq!(place.trade.vehicles.len(), before + 1);
+    assert_eq!(place.trade.vehicles[before].kind, 0);
 }

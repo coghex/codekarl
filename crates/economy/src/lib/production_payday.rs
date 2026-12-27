@@ -9,7 +9,7 @@ use super::{
     pay_committed_wages_with_locks, place_hour, pool_staffing, prepare_place_counters,
     resolve_owner_shares, roll_counter_month, roll_counter_month_preserving_demography,
     settle_overflow_credited, storage_keeper_claims_with_days, switching, total_herds,
-    total_stored_goods, trade, upkeep, water, working_method_levels,
+    total_stored_goods, trade, upkeep, water,
 };
 
 /// The land counts of each place by id, and the place's prices as the day began, in place order: what the month's switching looks
@@ -253,8 +253,7 @@ pub(super) fn monthly_production(
                 .fold(0_u64, |sum, days| sum.saturating_add(*days));
             let day_scale = if away_total == 0 { 1 } else { month_days };
             let manager_efficiency = manager_factor(definition, building, &away, day_scale)?;
-            let working_levels = working_method_levels(building)?;
-            let job_pools = building_job_pools(definition, &working_levels)?;
+            let job_pools = building_job_pools(definition, building)?;
             let job_staffed = pool_staffing(&job_pools, &building.employment, &away, day_scale)?;
             // A payday counts itself first: each level's count for the day is its completed paydays and one more, at most
             // thirteen, and after the day that is the number it has completed.
@@ -747,6 +746,7 @@ pub(super) fn monthly_production(
     ledger
         .production_stock_after
         .clone_from(&ledger.stock_after);
+    trade::give_freed_boats(&mut next.places, &mut next.trade)?;
     *state = next;
     Ok(ledger)
 }

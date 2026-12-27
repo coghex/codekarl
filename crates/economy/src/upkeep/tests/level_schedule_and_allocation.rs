@@ -15,7 +15,7 @@ fn level_tool_need_uses_the_actual_staffed_share() {
         .iter()
         .find(|item| item.id == building.kind)
         .unwrap();
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     assert_eq!(pools.len(), 1);
     let full = level_tool_needs(definition, building, &pools, &[10], 1, 31, 365).unwrap();
     let half = level_tool_needs(definition, building, &pools, &[5], 1, 31, 365).unwrap();
@@ -37,7 +37,7 @@ fn ore_carry_factor_scales_tools_before_the_single_rounding() {
         .find(|item| item.id == building.kind)
         .unwrap();
     building.level_records[0].ore_factor_pm = 400;
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let exact = level_tool_needs(definition, building, &pools, &[10], 1, 31, 365).unwrap();
     assert_eq!(exact[0].amount, q(62, 1825));
     let scheduled = schedule_levels_exact(
@@ -69,7 +69,7 @@ fn projected_fractional_staffing_uses_the_same_monthly_baseline() {
         .iter()
         .find(|item| item.id == building.kind)
         .unwrap();
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let needs = schedule_levels_exact(
         definition,
         building,
@@ -103,7 +103,7 @@ fn paused_level_adds_no_need_and_retains_its_scheduled_baseline() {
         .iter()
         .find(|item| item.id == building.kind)
         .unwrap();
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     schedule_levels_exact(
         definition,
         building,
@@ -120,7 +120,7 @@ fn paused_level_adds_no_need_and_retains_its_scheduled_baseline() {
     let baseline = building.level_records[0].upkeep_year["tools"].clone();
     building.level_records[0].paused = true;
     let working = crate::working_method_levels(building).unwrap();
-    let paused_pools = crate::building_job_pools(definition, &working).unwrap();
+    let paused_pools = crate::level_job_pools(definition, &working).unwrap();
     let paused_staff = vec![q(0, 1); paused_pools.len()];
     let needs = schedule_levels_exact(
         definition,
@@ -152,7 +152,7 @@ fn scheduled_levels_keep_the_year_baseline_until_december_settles() {
         .iter()
         .find(|item| item.id == building.kind)
         .unwrap();
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let january = schedule_levels_exact(
         definition,
         building,
@@ -219,7 +219,7 @@ fn a_sea_fishing_crew_schedules_tools_and_cordage() {
     building.method_levels[sea] = 1;
     building.level_records[0].method = u32::try_from(sea).unwrap();
     building.level_records[0].ground = None;
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let needs = schedule_levels_exact(
         definition,
         building,

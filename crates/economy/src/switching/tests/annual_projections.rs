@@ -100,7 +100,7 @@ fn joint_projection_does_not_let_dead_or_butchered_heads_produce_again() {
     building.herd_death_carries.fill(0);
     building.herd_grazing_sums.fill(0);
     building.recipe_state.culture = Some("connachta".into());
-    let pools = building_job_pools(def, &building.method_levels).unwrap();
+    let pools = level_job_pools(def, &building.method_levels).unwrap();
     let staff = vec![ExactRatio::from_signed(22, 31)];
     assert_eq!(pools.len(), 1);
     let mut prices = vec![0; rules.goods.len()];
@@ -163,7 +163,7 @@ fn joint_projection_milks_only_each_months_survivors() {
     building.herd_death_carries.fill(0);
     building.herd_grazing_sums.fill(0);
     building.recipe_state.culture = Some("connachta".into());
-    let pools = building_job_pools(def, &building.method_levels).unwrap();
+    let pools = level_job_pools(def, &building.method_levels).unwrap();
     let staff = vec![ExactRatio::from(2)];
     let mut prices = vec![0; rules.goods.len()];
     prices[animal] = 20;
@@ -311,7 +311,7 @@ fn november_look_forecasts_december_through_the_next_november_once() {
     (building.method_suitability, building.herd_grazing_sums) =
         derive_level_sums(&rules, def, &building.level_records).unwrap();
     building.recipe_state.culture = Some("connachta".into());
-    let pools = building_job_pools(def, &building.method_levels).unwrap();
+    let pools = level_job_pools(def, &building.method_levels).unwrap();
     let staff = pools
         .iter()
         .map(|pool| ExactRatio::from(pool.places))
@@ -380,7 +380,7 @@ fn joint_projection_applies_birth_season_before_that_months_milk() {
     building.herd_birth_carries.fill(0);
     building.herd_death_carries.fill(0);
     building.recipe_state.culture = Some("connachta".into());
-    let pools = building_job_pools(def, &building.method_levels).unwrap();
+    let pools = level_job_pools(def, &building.method_levels).unwrap();
     let staff = pools
         .iter()
         .map(|pool| ExactRatio::from(pool.places))
@@ -441,7 +441,7 @@ fn joint_projection_opens_a_stored_input_once_over_the_year() {
     building.stock.fill(0);
     building.stock[input] = 1;
     crate::tests::stock_fixture_upkeep(&rules, building);
-    let pools = building_job_pools(def, &building.method_levels).unwrap();
+    let pools = level_job_pools(def, &building.method_levels).unwrap();
     let staff = pools
         .iter()
         .map(|pool| ExactRatio::from(pool.places))
@@ -580,7 +580,7 @@ fn joint_projection_accumulates_mature_loss_when_ramped_output_is_zero() {
     place.buildings[0].stock.fill(0);
     place.buildings[0].recipe_state.pantry_milli.clear();
     place.buildings[0].level_records[0].paydays = 0;
-    let pools = building_job_pools(
+    let pools = level_job_pools(
         def,
         &crate::working_method_levels(&place.buildings[0]).unwrap(),
     )

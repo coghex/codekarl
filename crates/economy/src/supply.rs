@@ -60,7 +60,8 @@ struct TargetsKey {
     units: u32,
     storage_levels: u32,
     levels: Vec<u32>,
-    ore_factors: Vec<u16>,
+    /// Each level's distance factor and its weight (CK-740).
+    ore_factors: Vec<(u16, u16)>,
     year: u16,
     prices: Vec<u64>,
     repair_intent: Option<crate::building_condition::RepairIntent>,
@@ -105,7 +106,7 @@ impl TargetsKey {
                 .ore_factors
                 .iter()
                 .zip(&building.level_records)
-                .all(|(&o, rec)| o == rec.ore_factor_pm)
+                .all(|(&o, rec)| o == (rec.ore_factor_pm, rec.weight_pm))
             && self.repair_intent == building.condition.repair_intent
     }
 
@@ -123,7 +124,7 @@ impl TargetsKey {
             ore_factors: building
                 .level_records
                 .iter()
-                .map(|level| level.ore_factor_pm)
+                .map(|level| (level.ore_factor_pm, level.weight_pm))
                 .collect(),
             year,
             prices: prices.to_vec(),

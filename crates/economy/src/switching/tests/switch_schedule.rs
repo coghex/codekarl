@@ -20,6 +20,8 @@ fn a_non_growing_move_is_mature_and_drops_old_accounts() {
         vec![LevelRecord {
             ore_claim: None,
             ore_factor_pm: 1000,
+            weight_pm: 1000,
+            boat: None,
             paused: false,
             number: 0,
             method: 2,

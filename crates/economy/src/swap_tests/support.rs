@@ -72,6 +72,7 @@ pub(crate) fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize
         digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
+        fuel_hands: BTreeMap::new(),
         records_version: 0,
         planned_move: None,
         paused_owners: std::collections::BTreeMap::new(),
@@ -329,6 +330,8 @@ pub(crate) fn cattle_farm(
     farm.level_records = vec![LevelRecord {
         ore_claim: None,
         ore_factor_pm: 1000,
+        weight_pm: 1000,
+        boat: None,
         paused: false,
         number: 0,
         method: u32::try_from(farming).unwrap(),

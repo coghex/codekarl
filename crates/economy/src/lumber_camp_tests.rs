@@ -48,6 +48,7 @@ fn place(
         demand,
         &FarmlandQuality::uniform(1000),
         budget,
+        &mut FreeGround::default(),
         (768, 10),
     )
 }

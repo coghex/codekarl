@@ -422,7 +422,7 @@ fn monthly_pause_and_reopening_keep_farm_owner_until_new_hire() {
     let building = &mut place.buildings[0];
     building.abandoned = false;
     building.heir = Some(1);
-    building.wage_offers = building_job_pools(def, &vec![1; def.methods.len()])
+    building.wage_offers = level_job_pools(def, &vec![1; def.methods.len()])
         .unwrap()
         .into_iter()
         .map(|pool| (pool.job.id, u64::MAX / 100))
@@ -497,7 +497,7 @@ fn growing_field_restores_saved_maturity_only_for_a_pause_shorter_than_a_year() 
         building.abandoned = false;
         building.heir = Some(1);
         building.level_records[0].paydays = saved;
-        building.wage_offers = building_job_pools(def, &vec![1; def.methods.len()])
+        building.wage_offers = level_job_pools(def, &vec![1; def.methods.len()])
             .unwrap()
             .into_iter()
             .map(|p| (p.job.id, u64::MAX / 100))

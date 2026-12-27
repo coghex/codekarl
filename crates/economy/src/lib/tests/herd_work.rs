@@ -77,7 +77,7 @@ fn butchering_forecast_includes_the_coming_months_births() {
     building.method_suitability = suitability;
     building.herd_grazing_sums = grazing;
     building.herds.fill(0);
-    let pools = building_job_pools(farm, &building.method_levels).unwrap();
+    let pools = level_job_pools(farm, &building.method_levels).unwrap();
     let staffed = pools
         .iter()
         .map(|p| ck_sim::exact_ratio::ExactRatio::from(p.places))
@@ -141,7 +141,7 @@ fn butchering_ranks_species_by_value_and_shares_work() {
     building.herds[cattle] = 2;
     building.herds[pigs] = 2;
     building.recipe_state.culture = Some("connachta".into());
-    let pools = building_job_pools(def, &building.method_levels).unwrap();
+    let pools = level_job_pools(def, &building.method_levels).unwrap();
     let staff = vec![ck_sim::exact_ratio::ExactRatio::ONE];
     let mut prices = vec![0; rules.goods.len()];
     prices[pork] = 100_000;

@@ -21,7 +21,7 @@ pub(super) fn monthly_level_value(
     month: u8,
     quality: &crate::FarmlandQuality,
     waters: &crate::PlaceWaters,
-    crew: Option<&CrewFactors>,
+    crew: Option<(&CrewFactors, &LevelRecord)>,
 ) -> Result<Fraction, DataError> {
     let units = method_units(
         rules,
@@ -42,8 +42,8 @@ pub(super) fn monthly_level_value(
             .ok_or_else(|| missing_data("wages.prices".into(), "missing price"))?;
         let mut value = quantity.mul(&Fraction::integer(u128::from(price)));
         // Each good is made by its own job, at that crew's factor (CK-459 §2.4).
-        if let (Some(crew), Some(good)) = (crew, rules.goods.get(index)) {
-            value = value.mul(&crew.good_factor(method, &good.id));
+        if let (Some((crew, record)), Some(good)) = (crew, rules.goods.get(index)) {
+            value = value.mul(&crew.good_factor(method, &good.id, record));
         }
         sum = sum.add(&value);
     }
@@ -63,7 +63,7 @@ impl CrewFactors {
         building: &BuildingState,
         def: &BuildingType,
     ) -> Result<Self, DataError> {
-        let pools = building_job_pools(def, &crate::working_method_levels(building)?)?;
+        let pools = building_job_pools(def, building)?;
         let staffed = crew_production_staffing(rules, pops, building, &pools, true)?;
         let by_job = pools
             .iter()
@@ -74,8 +74,24 @@ impl CrewFactors {
         Ok(Self { by_job })
     }
 
-    /// The factor of the job that makes `good` on `method`; where no one job does, the places-weighted mean of its jobs'.
-    pub(super) fn good_factor(&self, method: &Method, good: &str) -> Fraction {
+    /// The factor of the job that makes `good` on a level of `method`; where no one job does, the places-weighted mean of its
+    /// jobs'. A level held by its boat makes no more with a strong crew (CK-740).
+    pub(super) fn good_factor(
+        &self,
+        method: &Method,
+        good: &str,
+        record: &LevelRecord,
+    ) -> Fraction {
+        let factor = self.crew_factor(method, good, record);
+        let one = Fraction::integer(1);
+        if record.held_by_boat() && factor.cmp(&one) == std::cmp::Ordering::Greater {
+            one
+        } else {
+            factor
+        }
+    }
+
+    fn crew_factor(&self, method: &Method, good: &str, record: &LevelRecord) -> Fraction {
         let one = || Fraction::integer(1);
         if let Some(job) = method.made_by.get(good) {
             return self.by_job.get(job).map_or_else(one, scale_fraction);
@@ -83,7 +99,7 @@ impl CrewFactors {
         let mut sum = Fraction::integer(0);
         let mut places = 0_u128;
         for job in &method.jobs {
-            let weight = u128::from(job.places);
+            let weight = u128::from(record.places_of(job.places));
             if let Some(factor) = self.by_job.get(&job.id) {
                 sum = sum.add(&scale_fraction(factor).mul(&Fraction::integer(weight)));
                 places += weight;
@@ -393,7 +409,7 @@ pub(super) fn prime_forecast_raw(
         for record in &mut projected.level_records {
             record.paused = false;
         }
-        let pools = building_job_pools(definition, &projected.method_levels)?;
+        let pools = building_job_pools(definition, &projected)?;
         let staffed = crew_production_staffing(rules, &place.pops, &projected, &pools, true)?;
         (pools, staffed, 1000)
     };
@@ -496,7 +512,7 @@ pub(super) fn monthly_level_forecasts(
         rules,
         &place.pops,
         &source,
-        &building_job_pools(def, &source.method_levels)?,
+        &crate::standing_job_pools(def, &source)?,
         true,
     )?;
     let project = |tools: Option<&[ExactRatio]>| {
@@ -618,7 +634,7 @@ fn projected_upkeep(
             month,
             quality,
             &place.waters,
-            Some(&crew),
+            Some((&crew, record)),
         )?);
         let mut recipes = ExactRatio::ZERO;
         for (id, amount) in &projection.nominal[index] {
@@ -677,7 +693,7 @@ pub(super) fn monthly_level_profit(
         month,
         quality,
         waters,
-        Some(&crew),
+        Some((&crew, record)),
     )?
     .mul(&Fraction::ratio(u128::from(record.ore_factor_pm), 1000));
     let herd = monthly_herding_value(rules, def, prices, method, record.ground.as_deref())?;
@@ -693,7 +709,7 @@ pub(super) fn monthly_level_profit(
             .get(&job.id)
             .copied()
             .ok_or_else(|| missing_data("pause.offer".into(), "missing committed offer"))?;
-        let cost = Fraction::integer(u128::from(job.places) * u128::from(offer))
+        let cost = Fraction::integer(u128::from(record.places_of(job.places)) * u128::from(offer))
             .mul(&paid_share(pops, building, job, owners));
         wages = wages.add(&cost);
     }

@@ -264,6 +264,35 @@ impl Causes {
         job: &str,
         sex: crate::population::Sex,
     ) -> Option<(ExactRatio, ExactRatio)> {
+        self.pooled_rate(building, levels, |_, _| 0, job, sex)
+    }
+
+    /// [`Self::work_rate`] of a standing building, by the places of its working levels.
+    #[must_use]
+    pub fn standing_work_rate(
+        &self,
+        building: &crate::BuildingType,
+        state: &crate::BuildingState,
+        job: &str,
+        sex: crate::population::Sex,
+    ) -> Option<(ExactRatio, ExactRatio)> {
+        let levels = if building.methods.is_empty() {
+            vec![state.levels]
+        } else {
+            crate::working_method_levels(state).ok()?
+        };
+        let idle = |method, places| crate::idle_places(state, method, places);
+        self.pooled_rate(building, &levels, idle, job, sex)
+    }
+
+    fn pooled_rate(
+        &self,
+        building: &crate::BuildingType,
+        levels: &[u32],
+        idle: impl Fn(usize, u16) -> u64,
+        job: &str,
+        sex: crate::population::Sex,
+    ) -> Option<(ExactRatio, ExactRatio)> {
         if !building.methods.is_empty() && levels.len() != building.methods.len() {
             return None;
         }
@@ -289,12 +318,14 @@ impl Causes {
         let mut places = 0_u64;
         let mut death = BigInt::from(0);
         let mut injury = BigInt::from(0);
-        for (method, jobs, levels) in entries {
+        for (index, (method, jobs, levels)) in entries.into_iter().enumerate() {
             if levels == 0 {
                 continue;
             }
             for definition in jobs.iter().filter(|definition| definition.id == job) {
-                let count = u64::from(definition.places).checked_mul(levels)?;
+                let count = u64::from(definition.places)
+                    .checked_mul(levels)?
+                    .checked_sub(idle(index, definition.places))?;
                 if count == 0 {
                     continue;
                 }

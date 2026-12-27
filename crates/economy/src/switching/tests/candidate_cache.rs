@@ -59,7 +59,7 @@ fn ck519_forecast_makes_own_raw_input_available_to_its_recipe() {
             .is_some_and(|amount| amount > &ExactRatio::ZERO)
     );
     let building = &place.buildings[0];
-    let pools = building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = level_job_pools(definition, &building.method_levels).unwrap();
     let staffed = pools
         .iter()
         .map(|pool| ExactRatio::from(pool.places))

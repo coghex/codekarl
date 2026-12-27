@@ -98,7 +98,7 @@ pub(super) fn wanted_base(
                 quality,
                 false,
                 None,
-                Some(record.ore_factor_pm),
+                Some(record),
             )?;
             for (total, item) in produced.iter_mut().zip(made) {
                 *total = total.add(&item);
@@ -190,7 +190,7 @@ pub(super) fn own_output(
             quality,
             false,
             None,
-            Some(record.ore_factor_pm),
+            Some(record),
         )?
     };
     for (total, item) in own.iter_mut().zip(herd_output(

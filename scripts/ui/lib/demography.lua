@@ -1,5 +1,6 @@
 -- Population and health sections, rendered from the immutable economy view.
 local draw = require('lib.draw')
+local text = require('lib.text')
 local theme = require('lib.theme')
 local relations = require('lib.character_relations')
 local food_display = require('lib.food')
@@ -206,7 +207,7 @@ function ui.health(pop, width, kit)
     hits[#hits + 1] = {x = 0, y = 47, width = width, height = 11,
       content = {'condition ' .. (condition // 10) .. '%',
         'annual coverage ' .. (d.clothing_days and ((d.clothing_days * 100 // 365) .. '%') or '—'),
-        'cold exposure factor ' .. ((1000 + 2 * (1000 - condition)) / 1000)}}
+        'cold exposure factor ' .. text.hundredths_text(3000 - 2 * condition)}}
   end)
   items[#items + 1] = relations.item_of(kit, 16 + #diseases * 22, function(result, group, y, _, hits)
     kit.heading(result, group, 0, y, width, 'disease and immunity')

@@ -331,7 +331,7 @@ fn owned_place(rules: &Rules, people: &[u64], owners: &[u64]) -> PlaceState {
             .iter()
             .find(|item| item.id == building.kind)
             .unwrap();
-        building.wage_offers = building_job_pools(kind, &vec![1; kind.methods.len()])
+        building.wage_offers = level_job_pools(kind, &vec![1; kind.methods.len()])
             .unwrap()
             .into_iter()
             .map(|pool| (pool.job.id, 0))
@@ -578,7 +578,7 @@ fn indebted_monastery(kind: &str, men: u64, elders: u64) -> (Rules, EconomyState
             .find(|item| item.id == building.kind)
             .unwrap();
         if !kind.methods.is_empty() {
-            building.wage_offers = building_job_pools(kind, &vec![1; kind.methods.len()])
+            building.wage_offers = level_job_pools(kind, &vec![1; kind.methods.len()])
                 .unwrap()
                 .into_iter()
                 .map(|pool| (pool.job.id, 0))

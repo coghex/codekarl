@@ -183,7 +183,11 @@ fn every_room_agrees_before_and_after_replay_with_booked_receipts() {
         let mut booked = 0;
         for b in 0..place.buildings.len() {
             for g in 0..rules.goods.len() {
-                if receipts.route_operational(&rules, &place, b, g, 1).unwrap() == 0 {
+                if receipts
+                    .route_operational(&rules, &place, b, Origin::Raw, (g, 1))
+                    .unwrap()
+                    == 0
+                {
                     booked += 1;
                     break;
                 }

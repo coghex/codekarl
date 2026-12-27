@@ -3,7 +3,7 @@
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, MATURE_PAYDAYS, Method, PopState, Rules,
     bigint, building_job_pools, good_staffing, herd_supplies, land_claims, manager_factor,
-    missing_data, pool_staffing, working_method_levels,
+    missing_data, pool_staffing,
 };
 
 pub(super) fn seasonal_accounts(
@@ -45,7 +45,7 @@ pub(super) fn seed_unpaid_work(
         }
         let away = vec![0; pops.len()];
         let efficiency = manager_factor(definition, building, &away, 1)?;
-        let pools = building_job_pools(definition, &working_method_levels(building)?)?;
+        let pools = building_job_pools(definition, building)?;
         let staffed = pool_staffing(&pools, &building.employment, &away, 1)?;
         for record in &mut building.level_records {
             let method = &definition.methods[record.method as usize];

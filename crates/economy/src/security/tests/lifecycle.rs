@@ -22,6 +22,8 @@ fn open_farm_building(rules: &Rules) -> crate::BuildingState {
         level_records: vec![crate::LevelRecord {
             ore_claim: None,
             ore_factor_pm: 1000,
+            weight_pm: 1000,
+            boat: None,
             paused: false,
             number: 0,
             method: 0,
@@ -50,6 +52,7 @@ fn open_farm_building(rules: &Rules) -> crate::BuildingState {
         herd_product_carries: vec![0; 2],
         herd_grazing_sums: vec![0; rules.herd_species.len()],
         hire_carries: BTreeMap::new(),
+        fuel_hands: BTreeMap::new(),
         wage_offers: BTreeMap::from([("peasant_labour".to_owned(), 1_000)]),
         wage_arrears: BTreeMap::new(),
         wage_current: BTreeMap::new(),

@@ -880,5 +880,5 @@ fn ck745_a_manager_comes_from_the_household_with_most_of_its_people_idle() {
 
 #[test]
 fn the_opening_rules_have_a_new_version() {
-    assert_eq!(OPENING_STOCKS_RULE_VERSION, 23);
+    assert_eq!(OPENING_STOCKS_RULE_VERSION, 26);
 }

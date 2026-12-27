@@ -183,7 +183,7 @@ fn ck519_raw_levels_sum_before_the_single_tick_floor() {
         .iter()
         .find(|kind| kind.id == "farm")
         .unwrap();
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let staffed = pools.iter().map(|_| 5_000_000).collect::<Vec<_>>();
     assert_eq!(
         crate::daily_production::level_staffed_micro(definition, building, &pools, &staffed)
@@ -295,7 +295,7 @@ fn ck519_daily_raw_accrues_a_month_from_the_saved_attendance() {
     let building = &mut place.buildings[farm];
     building.method_levels[method] = 1;
     crate::tests::sync_levels(&rules, building);
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let today = pools
         .iter()
         .map(|pool| {
@@ -359,8 +359,7 @@ fn ck519_raw_month_matches_after_midmonth_world_reload() {
         .unwrap();
     place.buildings[farm].method_levels[method] = 1;
     crate::tests::sync_levels(&rules, &mut place.buildings[farm]);
-    let pools =
-        crate::building_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
     let today = pools
         .iter()
         .map(|pool| {
@@ -565,8 +564,7 @@ fn ck519_daily_bog_output_preserves_ck524_carry_factor() {
     let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 5);
     place.buildings[farm].method_levels[method] = 1;
     crate::tests::sync_levels(&rules, &mut place.buildings[farm]);
-    let pools =
-        crate::building_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
     let today = pools
         .iter()
         .map(|pool| {
@@ -619,7 +617,7 @@ fn ck519_daily_bog_output_preserves_ck524_carry_factor() {
         crate::tests::sync_levels(&rules, &mut mixed);
         mixed.level_records[0].ore_factor_pm = 1000;
         mixed.level_records[1].ore_factor_pm = 400;
-        let pools = crate::building_job_pools(definition, &mixed.method_levels).unwrap();
+        let pools = crate::level_job_pools(definition, &mixed.method_levels).unwrap();
         let days = pools
             .iter()
             .map(|pool| {

@@ -311,6 +311,8 @@ fn fuel_levels_and_stacks_survive_saves_before_and_after_noon() {
         .map(|(number, (method, ground))| ck_economy::LevelRecord {
             ore_claim: None,
             ore_factor_pm: 1000,
+            weight_pm: 1000,
+            boat: None,
             paused: false,
             number: u32::try_from(number).unwrap(),
             method: u32::try_from(method).unwrap(),

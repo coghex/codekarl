@@ -63,11 +63,11 @@ fn land_pieces(cells: &[Surface], width: usize) -> Result<Vec<u32>, String> {
     Ok(pieces)
 }
 
-/// The piece of land each place may cut on beyond its own, in the order of the locations.
-pub(super) fn cutting_pieces(scenario: &Scenario, pieces: &[u32]) -> Vec<Option<u32>> {
+/// The piece of land each place stands on, in the order of the locations; none for a place whose cell is no land.
+pub(super) fn home_pieces(scenario: &Scenario, pieces: &[u32]) -> Vec<Option<u32>> {
     let crop = scenario.map.data.crop;
     let (width, height) = (i64::from(crop.width), i64::from(crop.height));
-    let own: Vec<Option<u32>> = scenario
+    scenario
         .locations
         .iter()
         .map(|location| {
@@ -79,7 +79,30 @@ pub(super) fn cutting_pieces(scenario: &Scenario, pieces: &[u32]) -> Vec<Option<
             let piece = *pieces.get(usize::try_from(y * width + x).ok()?)?;
             (piece != 0).then_some(piece)
         })
-        .collect();
+        .collect()
+}
+
+/// How a place stands to the land that its people cut on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Standing {
+    /// On the mainland, or offshore at high tide only: reached on foot.
+    Mainland,
+    /// Offshore at all tides, on one piece of land with a mainland place: the map's cells are too coarse to show the strait
+    /// between them, and all its ground lies across the water.
+    Joined,
+    /// Offshore at all tides, on a piece of land without a mainland place.
+    Apart,
+}
+
+impl Standing {
+    /// The piece of land the place's people cut on without a boat.
+    pub(super) fn on_foot(self, home: Option<u32>) -> Option<u32> {
+        home.filter(|_| self != Self::Joined)
+    }
+}
+
+/// How each place stands, in the order of the locations.
+pub(super) fn standings(scenario: &Scenario, home: &[Option<u32>]) -> Vec<Standing> {
     let access = scenario
         .network
         .as_ref()
@@ -89,34 +112,31 @@ pub(super) fn cutting_pieces(scenario: &Scenario, pieces: &[u32]) -> Vec<Option<
         .iter()
         .map(|location| location.id.as_str())
         .collect();
-    not_across_the_water(&own, &ids, access)
+    standings_of(home, &ids, access)
 }
 
-/// Take its piece of land from each island place that shares it with a mainland place.
-///
-/// The map's cells are too coarse to show every strait. When a place offshore at all tides stands on one piece with a
-/// mainland place, a boat lies between them, and nothing is fetched across the water. A place offshore at high tide only is
-/// reached on foot at low tide, and is a mainland place here.
-fn not_across_the_water(
-    own: &[Option<u32>],
-    ids: &[&str],
-    access: &[LandAccess],
-) -> Vec<Option<u32>> {
+fn standings_of(home: &[Option<u32>], ids: &[&str], access: &[LandAccess]) -> Vec<Standing> {
     let offshore: BTreeSet<&str> = access
         .iter()
         .filter(|access| access.quality == LandAccessQuality::Offshore)
         .map(|access| access.place.as_str())
         .collect();
-    let mainland: BTreeSet<u32> = own
+    let mainland: BTreeSet<u32> = home
         .iter()
         .zip(ids)
         .filter(|(_, id)| !offshore.contains(*id))
         .filter_map(|(piece, _)| *piece)
         .collect();
-    own.iter()
+    home.iter()
         .zip(ids)
         .map(|(piece, id)| {
-            piece.filter(|piece| !offshore.contains(id) || !mainland.contains(piece))
+            if !offshore.contains(id) {
+                Standing::Mainland
+            } else if piece.is_some_and(|piece| mainland.contains(&piece)) {
+                Standing::Joined
+            } else {
+                Standing::Apart
+            }
         })
         .collect()
 }

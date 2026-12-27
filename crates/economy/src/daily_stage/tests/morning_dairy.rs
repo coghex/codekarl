@@ -54,7 +54,7 @@ fn ck519_same_day_milk_supplies_butter_without_double_counting_food() {
     building.herds = vec![0; rules.herd_species.len()];
     building.herds[cattle] = 100;
     building.stock[salt] = 1;
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let today = pools
         .iter()
         .map(|pool| {
@@ -294,7 +294,7 @@ fn ck519_raw_stage_milks_daily_using_the_fixed_tools_factor() {
     building.herds = vec![0; rules.herd_species.len()];
     building.herds[cattle] = 100;
     building.recipe_state.culture = Some("connachta".into());
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let today = pools
         .iter()
         .map(|pool| {
@@ -447,7 +447,7 @@ fn ck519_morning_milk_pays_containers_before_routing() {
         .recipe_state
         .pantry_milli
         .insert("hardwood".into(), 50);
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let today = pools
         .iter()
         .map(|pool| {

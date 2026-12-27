@@ -248,6 +248,8 @@ fn economy_with_held_claim(
     building.level_records.push(ck_economy::LevelRecord {
         ore_claim: Some(claim.saved().unwrap()),
         ore_factor_pm: claim.carry_factor_pm(),
+        weight_pm: claim.carry_factor_pm(),
+        boat: None,
         paused: false,
         number: 0,
         method: u32::try_from(method).unwrap(),
@@ -325,6 +327,7 @@ fn save_with_held_cell(scratch: &Scratch, path: &std::path::Path) -> usize {
         material_pm: BTreeMap::from([("iron_ore".into(), local)]),
         ore_reach: Some(OreReach {
             piece: None,
+            across: None,
             grid,
             site,
             place: 0,

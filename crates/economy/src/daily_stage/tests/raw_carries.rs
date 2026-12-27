@@ -100,8 +100,7 @@ fn ck519_bog_weight_byproduct_uses_the_carried_ore_factor() {
     let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 5);
     place.buildings[farm].method_levels[method] = 1;
     crate::tests::sync_levels(&rules, &mut place.buildings[farm]);
-    let pools =
-        crate::building_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
     let staffed = pools
         .iter()
         .map(|pool| pool.places * 1_000_000)
@@ -219,8 +218,7 @@ fn ck519_straw_accumulates_exact_level_yield_across_reload() {
     let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
     place.buildings[farm].method_levels[method] = 1;
     crate::tests::sync_levels(&rules, &mut place.buildings[farm]);
-    let pools =
-        crate::building_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
     let staffed = pools
         .iter()
         .map(|pool| pool.places * 1_000_000)
@@ -250,7 +248,7 @@ fn ck519_straw_accumulates_exact_level_yield_across_reload() {
             denominator: vec![2],
         },
     );
-    let two_pools = crate::building_job_pools(definition, &two.method_levels).unwrap();
+    let two_pools = crate::level_job_pools(definition, &two.method_levels).unwrap();
     let two_staffed = two_pools
         .iter()
         .map(|pool| pool.places * 1_000_000)

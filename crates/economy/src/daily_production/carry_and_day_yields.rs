@@ -346,8 +346,7 @@ impl CatchDay<'_> {
         {
             return Err(fail());
         }
-        let levels = crate::working_method_levels(building)?;
-        let pools = crate::building_job_pools(self.definition, &levels)?;
+        let pools = crate::building_job_pools(self.definition, building)?;
         let staffed = pooled_effective_days(
             u32::try_from(self.building_index).map_err(|_| fail())?,
             &pools,
