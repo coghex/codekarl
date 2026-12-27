@@ -12,6 +12,8 @@ mod consumption;
 mod craft;
 mod field_ground;
 mod herd;
+mod home_fuel;
+mod homes_before_workshops;
 mod last_summer;
 mod local_materials;
 mod manure;
@@ -70,7 +72,7 @@ fn farm(rules: &Rules, levels: &[(&str, u32)], ground: &str) -> BuildingState {
     for record in &mut building.level_records {
         record.ground = Some(ground.into());
     }
-    let pools = crate::building_job_pools(def, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(def, &building.method_levels).unwrap();
     let jobs = pools
         .iter()
         .map(|p| (p.job.id.clone(), p.places))
@@ -110,11 +112,13 @@ fn the_year_before_counts_each_level_at_its_carrying_factor_once() {
             .map(|(&factor, number)| LevelRecord {
                 number,
                 ore_factor_pm: factor,
+                weight_pm: factor,
+                boat: None,
                 ..record.clone()
             })
             .collect();
         let def = rules.buildings.iter().find(|b| b.id == kind).unwrap();
-        let jobs = crate::building_job_pools(def, &building.method_levels)
+        let jobs = crate::level_job_pools(def, &building.method_levels)
             .unwrap()
             .iter()
             .map(|pool| (pool.job.id.clone(), pool.places))

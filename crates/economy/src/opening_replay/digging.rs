@@ -52,7 +52,7 @@ impl DiggingYear {
                 diggers.push(None);
                 continue;
             }
-            let pools = crate::building_job_pools(def, &crate::working_method_levels(building)?)?;
+            let pools = crate::building_job_pools(def, building)?;
             let away = vec![0; building.employment.len()];
             let staffed = crate::pool_staffing(&pools, &building.employment, &away, 1_000_000)?;
             let mut worker_days = 0;

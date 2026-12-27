@@ -65,7 +65,7 @@ fn fractional_good_inputs_survive_across_paydays() {
     building.method_levels[method_index] = 1;
     building.stock.fill(0);
     building.stock[input] = 1;
-    let pools = building_job_pools(def, &building.method_levels).unwrap();
+    let pools = level_job_pools(def, &building.method_levels).unwrap();
     let staff = vec![ExactRatio::from_signed(1, 3)];
     let mut prices = vec![0; rules.goods.len()];
     prices[output_good] = 1000;
@@ -145,7 +145,7 @@ fn fractional_butcher_days_survive_across_paydays() {
     building.herds.fill(0);
     building.herds[cattle] = 1;
     building.recipe_state.culture = Some("connachta".into());
-    let pools = building_job_pools(def, &building.method_levels).unwrap();
+    let pools = level_job_pools(def, &building.method_levels).unwrap();
     let staff = vec![ExactRatio::from_signed(1, 3)];
     let mut prices = vec![0; rules.goods.len()];
     prices[beef] = 1000;

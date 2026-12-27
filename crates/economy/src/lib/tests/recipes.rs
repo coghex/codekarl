@@ -46,7 +46,7 @@ fn mead_batch_consumes_three_honey_and_makes_one_gallon_exactly() {
     building.employment[0]
         .jobs
         .insert("peasant_labour".into(), 1);
-    let pools = building_job_pools(farm, &building.method_levels).unwrap();
+    let pools = level_job_pools(farm, &building.method_levels).unwrap();
     let staffed = pool_staffing(&pools, &building.employment, &[0, 0, 0], 1).unwrap();
     let staffed = staffed
         .iter()
@@ -108,7 +108,7 @@ fn brewing_draws_barley_and_makes_eight_ale() {
     building.employment[0]
         .jobs
         .insert("peasant_labour".into(), 1);
-    let pools = building_job_pools(farm, &building.method_levels).unwrap();
+    let pools = level_job_pools(farm, &building.method_levels).unwrap();
     let staffed = pool_staffing(&pools, &building.employment, &[0, 0, 0], 1).unwrap();
     let staffed = staffed
         .iter()

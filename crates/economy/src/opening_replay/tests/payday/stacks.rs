@@ -24,7 +24,7 @@ fn a_kept_unit_waits_for_the_day_to_end_and_never_joins_the_make() {
     let mut make = MonthMake::new(&rules, &place);
     let mut receipts = Receipts::new(&rules, &place);
     let lost = receipts
-        .route_output(&rules, &place, 0, peat, 5000)
+        .route_output(&rules, &place, 0, Origin::Raw, (peat, 5000))
         .unwrap();
     assert_eq!(lost, 0);
     // Recipes draw from the stock, which holds nothing of today's turf yet. The room of the farm counts it.
@@ -41,7 +41,7 @@ fn a_kept_unit_waits_for_the_day_to_end_and_never_joins_the_make() {
     // Brushwood has no such rate, so what nobody takes is lost.
     let brushwood = good(&rules, "brushwood");
     let mut receipts = Receipts::new(&rules, &place);
-    let lost = receipts.route_output(&rules, &place, 0, brushwood, 5_000_000);
+    let lost = receipts.route_output(&rules, &place, 0, Origin::Raw, (brushwood, 5_000_000));
     assert!(lost.unwrap() > 0);
 }
 

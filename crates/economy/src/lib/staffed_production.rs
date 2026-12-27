@@ -14,12 +14,91 @@ pub struct JobPool {
     pub places: u64,
 }
 
-/// Pool the jobs of the active levels in method-table order, managers first.
+/// Pool the jobs of a building's working levels in method-table order, managers first: each level's places from its own record,
+/// so that one held by its boat has only those that the boat keeps busy (CK-740).
 ///
 /// # Errors
 /// Returns an error if the levels do not match the definition, or job definitions
 /// with the same id disagree about eligibility, weight or management.
 pub fn building_job_pools(
+    definition: &BuildingType,
+    building: &BuildingState,
+) -> Result<Vec<JobPool>, DataError> {
+    recorded_job_pools(
+        definition,
+        building,
+        &working_method_levels(building)?,
+        false,
+    )
+}
+
+/// [`building_job_pools`] with the paused levels counted as if they worked.
+///
+/// # Errors
+/// As [`building_job_pools`].
+pub(super) fn standing_job_pools(
+    definition: &BuildingType,
+    building: &BuildingState,
+) -> Result<Vec<JobPool>, DataError> {
+    recorded_job_pools(definition, building, &building.method_levels, true)
+}
+
+/// How many of a job's `places` on a method's working levels their boats leave without use (CK-740).
+pub(super) fn idle_places(building: &BuildingState, method: usize, places: u16) -> u64 {
+    building
+        .level_records
+        .iter()
+        .filter(|record| !record.paused && record.held_by_boat())
+        .filter(|record| usize::try_from(record.method).ok() == Some(method))
+        .map(|record| u64::from(places) - record.places_of(places))
+        .sum()
+}
+
+fn recorded_job_pools(
+    definition: &BuildingType,
+    building: &BuildingState,
+    levels: &[u32],
+    paused: bool,
+) -> Result<Vec<JobPool>, DataError> {
+    if definition.methods.is_empty() {
+        return level_job_pools(definition, &[building.levels]);
+    }
+    let mut pools = level_job_pools(definition, levels)?;
+    for record in &building.level_records {
+        if !record.held_by_boat() || (record.paused && !paused) {
+            continue;
+        }
+        let fail = || {
+            missing_data(
+                "employment.jobs".to_owned(),
+                "level names no counted method",
+            )
+        };
+        let method = definition
+            .methods
+            .get(record.method as usize)
+            .ok_or_else(fail)?;
+        for job in &method.jobs {
+            let idle = u64::from(job.places) - record.places_of(job.places);
+            if idle == 0 {
+                continue;
+            }
+            let pool = pools.iter_mut().find(|pool| pool.job.id == job.id);
+            let pool = pool.ok_or_else(fail)?;
+            pool.places = pool.places.checked_sub(idle).ok_or_else(fail)?;
+        }
+    }
+    pools.retain(|pool| pool.places > 0);
+    Ok(pools)
+}
+
+/// Pool the jobs of so many levels of each method in method-table order, managers first, with all the places of the method:
+/// for levels that have no record yet. A standing building's are [`building_job_pools`].
+///
+/// # Errors
+/// Returns an error if the levels do not match the definition, or job definitions
+/// with the same id disagree about eligibility, weight or management.
+pub fn level_job_pools(
     definition: &BuildingType,
     levels: &[u32],
 ) -> Result<Vec<JobPool>, DataError> {
@@ -224,7 +303,7 @@ pub(super) fn attributed_job_days_exact(
                 .jobs
                 .iter()
                 .find(|job| job.id == job_id)
-                .map_or(0, |job| u64::from(job.places))
+                .map_or(0, |job| record.places_of(job.places))
         };
         total_places = total_places
             .checked_add(places)
@@ -311,7 +390,7 @@ pub(super) fn manager_factor(
     if working_levels == 0 && building.levels > 0 {
         return Ok(u64::from(definition.penalty_pm));
     }
-    let pools = building_job_pools(definition, &working)?;
+    let pools = building_job_pools(definition, building)?;
     if !pools.iter().any(|pool| pool.job.manager) {
         return Ok(1000);
     }

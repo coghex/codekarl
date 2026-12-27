@@ -10,7 +10,7 @@ pub(super) fn staffed(rules: &Rules, kind: &str, ground: Option<&str>) -> Buildi
         record.ground = ground.map(Into::into);
     }
     let def = rules.buildings.iter().find(|b| b.id == kind).unwrap();
-    let jobs = crate::building_job_pools(def, &building.method_levels)
+    let jobs = crate::level_job_pools(def, &building.method_levels)
         .unwrap()
         .iter()
         .map(|pool| (pool.job.id.clone(), pool.places))

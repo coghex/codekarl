@@ -188,6 +188,15 @@ pub fn clipped_way(name: &str, clipper: &str) -> ClippedWay {
     panic!("no recorded way {name} by the {clipper} clipper")
 }
 
+pub fn noon(year: u16, month: u8, day: u8) -> ck_sim::Date {
+    ck_sim::Date {
+        year,
+        month,
+        day,
+        hour: 12,
+    }
+}
+
 pub fn good(rules: &Rules, id: &str) -> usize {
     rules.goods.iter().position(|item| item.id == id).unwrap()
 }
@@ -642,6 +651,7 @@ pub fn fishery(rules: &Rules, place: &mut PlaceState) {
         wage_arrears: BTreeMap::new(),
         wage_current: BTreeMap::new(),
         hire_carries: BTreeMap::new(),
+        fuel_hands: BTreeMap::new(),
         fee_pending: vec![0; goods],
         last_made: Vec::new(),
         current_made: Vec::new(),
@@ -754,8 +764,7 @@ pub fn opening_forestry_estimate_milli(
         }
         let away = vec![0_u64; building.employment.len()];
         let manager = crate::manager_factor(definition, building, &away, 1)?;
-        let working = crate::working_method_levels(building)?;
-        let pools = crate::building_job_pools(definition, &working)?;
+        let pools = crate::building_job_pools(definition, building)?;
         let staffed = crate::pool_staffing(&pools, &building.employment, &away, 1)?;
         let exact = staffed
             .iter()

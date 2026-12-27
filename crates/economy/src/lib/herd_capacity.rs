@@ -3,7 +3,7 @@
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, Deserialize, JobPool, PlaceState, Rules,
     attributed_job_days_exact, building_job_pools, contracts, missing_data, owner_shares_readonly,
-    status, swap, working_method_levels,
+    status, swap,
 };
 
 /// One good received for each slaughtered animal.
@@ -169,7 +169,7 @@ fn herding_soft_maximums(
     definition: &BuildingType,
     building: &BuildingState,
 ) -> Result<Vec<Option<u64>>, DataError> {
-    let pools = building_job_pools(definition, &working_method_levels(building)?)?;
+    let pools = building_job_pools(definition, building)?;
     let staffed = pools
         .iter()
         .map(|pool| {

@@ -205,8 +205,8 @@ pub(super) fn shipped_place_fixture() -> (HostFunction, String) {
         .iter()
         .map(|location| location.id.clone())
         .collect();
-    let land = crate::game::economy::land_counts(&scenario, &rules.terrain_order)
-        .expect("the shipped catchments load");
+    let land =
+        crate::game::economy::land_counts(&scenario, &rules).expect("the shipped catchments load");
     let land_by_place = scenario
         .locations
         .iter()

@@ -343,6 +343,8 @@ pub(super) fn place_opening_shearing(
     assignment.level_records.push(LevelRecord {
         ore_claim: None,
         ore_factor_pm: 1000,
+        weight_pm: 1000,
+        boat: None,
         paused: false,
         number: u32::try_from(assignment.level_records.len())
             .map_err(|_| missing_data("projection.shearing".into(), "level count overflow"))?,

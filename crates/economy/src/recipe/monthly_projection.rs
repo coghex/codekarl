@@ -924,7 +924,7 @@ pub(crate) fn monthly_projection_with_tools(
         record.paused = false;
     }
     projected.recipe_state.output_milli.clear();
-    let pools = crate::building_job_pools(definition, &projected.method_levels)?;
+    let pools = crate::building_job_pools(definition, &projected)?;
     // The full pool at its nominal days, which upkeep keeps; production reads `production` when the crew is strength-scaled
     // (CK-459 §2.4: the incumbent crew at its cells' factor, an open place at one).
     let nominal_staffed = pools

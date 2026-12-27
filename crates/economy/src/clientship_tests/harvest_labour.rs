@@ -205,8 +205,7 @@ fn labour_attendance_output_zero_wages_save_reload_death_switch_and_exclusions()
     );
     // CK-439 headcount attendance excludes labour workers.
     let def = rules.buildings.iter().find(|b| b.id == "demesne").unwrap();
-    let pools =
-        crate::building_job_pools(def, &state.places[0].buildings[0].method_levels).unwrap();
+    let pools = crate::level_job_pools(def, &state.places[0].buildings[0].method_levels).unwrap();
     let headcount =
         crate::staffed_job_days(&pools, &state.places[0].buildings[0].employment[1], 31, 0)
             .unwrap();
@@ -279,6 +278,8 @@ fn labour_attendance_output_zero_wages_save_reload_death_switch_and_exclusions()
         .push(crate::LevelRecord {
             ore_claim: None,
             ore_factor_pm: 1000,
+            weight_pm: 1000,
+            boat: None,
             number: 99,
             method: u32::try_from(bee_method).unwrap(),
             ground: Some("pasture".to_owned()),

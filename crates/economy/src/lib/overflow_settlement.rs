@@ -2,11 +2,37 @@
 
 use super::{
     BuildingState, CounterBuckets, DataError, PlaceProductionLedger, PopState, Rules,
-    add_counter_units, alms_order, daily_production, food_credit, missing_data, receive_building,
-    receive_pop, receive_storehouse_at, record_food_kcal, record_shared_food_kcal,
-    record_shared_food_payment, resolve_owner_shares_for, route_pop_surplus_aged, spoilage,
-    take_food_credit, workshop_earnings,
+    add_counter_units, alms_order, daily_production, food_credit,
+    fuel::{Homes, SurplusDay, is_home_fuel},
+    missing_data, receive_building, receive_pop, receive_storehouse_at, record_food_kcal,
+    record_shared_food_kcal, record_shared_food_payment, resolve_owner_shares_for,
+    route_pop_surplus_aged, spoilage, take_food_credit, workshop_earnings,
 };
+
+/// Put into a home's store what it takes of `offered` units out of the `left` that a building could not keep, with their age, and
+/// return how many it took.
+fn give_to_home(
+    rules: &Rules,
+    pop: &mut PopState,
+    good: usize,
+    (offered, left): (u64, u64),
+    age: &mut spoilage::Ages,
+) -> Result<u64, DataError> {
+    let key = u32::try_from(good)
+        .map_err(|_| missing_data("spoilage.route".into(), "good index overflow"))?;
+    let before = pop.stock[good];
+    let taken = offered - receive_pop(rules, pop, good, offered)?;
+    age.transfer(
+        &mut pop.consumption.stock_spoilage,
+        key,
+        left,
+        taken,
+        before,
+        1,
+    )
+    .ok_or_else(|| missing_data("spoilage.route".into(), "invalid alms receipt age"))?;
+    Ok(taken)
+}
 
 #[expect(
     clippy::too_many_arguments,
@@ -83,7 +109,6 @@ pub(super) fn settle_overflow_tracked(
 
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "Food credit follows every overflow landing."
 )]
 pub(super) fn settle_overflow_credited(
@@ -96,6 +121,39 @@ pub(super) fn settle_overflow_credited(
     place_counters: &mut CounterBuckets,
     ledger: &mut PlaceProductionLedger,
     record_food: bool,
+) -> Result<(), DataError> {
+    settle_own_output(
+        rules,
+        pops,
+        buildings,
+        source_building,
+        good_index,
+        contributions,
+        place_counters,
+        ledger,
+        record_food,
+        None,
+    )
+}
+
+/// Settle lots as [`settle_overflow_credited`] does. With a day given, a building's own output of wood, turf or manure that its store
+/// cannot take first covers what the homes need, the owners' before the others' (CK-757).
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "Food credit follows every overflow landing."
+)]
+pub(super) fn settle_own_output(
+    rules: &Rules,
+    pops: &mut [PopState],
+    buildings: &mut [BuildingState],
+    source_building: usize,
+    good_index: usize,
+    contributions: &[(Option<usize>, food_credit::CreditLot)],
+    place_counters: &mut CounterBuckets,
+    ledger: &mut PlaceProductionLedger,
+    record_food: bool,
+    surplus: Option<&SurplusDay<'_>>,
 ) -> Result<(), DataError> {
     let storehouse_index = buildings
         .iter()
@@ -235,6 +293,29 @@ pub(super) fn settle_overflow_credited(
             if remaining == 0 {
                 continue;
             }
+            if let Some(day) = surplus
+                && lot.own_make
+                && is_home_fuel(&rules.goods[good_index])
+            {
+                let owners = resolve_owner_shares_for(pops, buildings, source_building)?;
+                let homes = Homes {
+                    pops,
+                    stocks: pops.iter().map(|pop| pop.stock.clone()).collect(),
+                    owners: &owners,
+                };
+                let units = (good_index, remaining);
+                let shares = day.shares(rules, &buildings[source_building], homes, units, None)?;
+                for (pop, share) in pops.iter_mut().zip(shares) {
+                    let taken = give_to_home(rules, pop, good_index, (share, remaining), &mut age)?;
+                    remaining -= taken;
+                    if record_food {
+                        record_food_kcal(pop, take_food_credit(&mut lot, taken)?)?;
+                    }
+                }
+                if remaining == 0 {
+                    continue;
+                }
+            }
             let priorities = alms_order(
                 rules,
                 pops,
@@ -247,20 +328,10 @@ pub(super) fn settle_overflow_credited(
                 let pop = pops.get_mut(pop_index).ok_or_else(|| {
                     missing_data("alms.population".to_owned(), "pop index is missing")
                 })?;
-                let offered = remaining;
-                let before = pop.stock[good_index];
-                remaining = receive_pop(rules, pop, good_index, remaining)?;
-                age.transfer(
-                    &mut pop.consumption.stock_spoilage,
-                    key,
-                    offered,
-                    offered - remaining,
-                    before,
-                    1,
-                )
-                .ok_or_else(|| missing_data("spoilage.route".into(), "invalid alms receipt age"))?;
+                let taken = give_to_home(rules, pop, good_index, (remaining, remaining), &mut age)?;
+                remaining -= taken;
                 if record_food {
-                    record_food_kcal(pop, take_food_credit(&mut lot, offered - remaining)?)?;
+                    record_food_kcal(pop, take_food_credit(&mut lot, taken)?)?;
                 }
             }
             if remaining == 0 {

@@ -1,9 +1,6 @@
 //! Local employment.
 
-use super::{
-    DataError, PlaceState, Rules, building_job_pools, missing_data, trade, wages,
-    working_method_levels,
-};
+use super::{DataError, PlaceState, Rules, building_job_pools, missing_data, trade, wages};
 
 #[cfg(test)]
 use super::{
@@ -95,7 +92,7 @@ pub(super) fn fill_monthly_hiring(
         if definition.methods.is_empty() {
             continue;
         }
-        let pools = building_job_pools(definition, &working_method_levels(building)?)?;
+        let pools = building_job_pools(definition, building)?;
         for pool in pools {
             if pool.job.pop_types.iter().all(|kind| kind == "clergy") {
                 continue;
@@ -160,12 +157,7 @@ pub(super) fn fill_monthly_hiring(
             .ok_or_else(|| {
                 missing_data("employment.jobs".to_owned(), "building definition missing")
             })?;
-        let levels = if definition.methods.is_empty() {
-            vec![place.buildings[building_index].levels]
-        } else {
-            working_method_levels(&place.buildings[building_index])?
-        };
-        let pools = building_job_pools(definition, &levels)?;
+        let pools = building_job_pools(definition, &place.buildings[building_index])?;
         let building_budgets = pools
             .into_iter()
             .map(|pool| {
@@ -322,7 +314,7 @@ pub(super) fn hire_offer_turn(
             if def.methods.is_empty() {
                 continue;
             }
-            for pool in building_job_pools(def, &working_method_levels(source)?)? {
+            for pool in building_job_pools(def, source)? {
                 if pool.job.pop_types.iter().all(|kind| kind == "clergy") {
                     continue;
                 }

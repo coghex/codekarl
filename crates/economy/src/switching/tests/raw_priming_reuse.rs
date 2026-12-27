@@ -92,8 +92,7 @@ impl PrimingFixture {
         building.method_levels = vec![3, 1];
         building.stock.fill(0);
         building.recipe_state.pantry_milli.clear();
-        let pools =
-            building_job_pools(def, &crate::working_method_levels(building).unwrap()).unwrap();
+        let pools = level_job_pools(def, &crate::working_method_levels(building).unwrap()).unwrap();
         let staffed = pools
             .iter()
             .map(|pool| ExactRatio::from(pool.places))

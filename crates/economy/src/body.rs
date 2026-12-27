@@ -543,11 +543,10 @@ pub(crate) fn production_factors_for(
         .buildings
         .iter()
         .find(|kind| kind.id == building.kind)?;
-    let levels = crate::working_method_levels(building).ok()?;
     let mut result = Vec::with_capacity(pools.len());
     for pool in pools {
         // A job is heavy at the places-weighted activity of the methods that staff it.
-        let heavy = crate::food_energy::pooled_activity(definition, &levels, &pool.job.id)
+        let heavy = crate::food_energy::pooled_activity(definition, building, &pool.job.id)
             .is_some_and(|activity| is_heavy(body, activity));
         if !heavy {
             result.push(one.clone());

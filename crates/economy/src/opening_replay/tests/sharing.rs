@@ -106,7 +106,9 @@ fn earlier_downstream_receipt_limits_the_middle_buildings_share() {
     let mut receipts = Receipts::new(&rules, &place);
     assert_eq!(receipts.operational_room(&rules, &place, 0, x).unwrap(), 15);
     assert_eq!(
-        receipts.route_operational(&rules, &place, 0, y, 1).unwrap(),
+        receipts
+            .route_operational(&rules, &place, 0, Origin::Raw, (y, 1))
+            .unwrap(),
         0
     );
     assert_eq!(receipts.operational_room(&rules, &place, 0, x).unwrap(), 11);
@@ -155,7 +157,9 @@ fn ineligible_buildings_take_no_share_of_the_second_hop() {
     let mut receipts = Receipts::new(&rules, &place);
     assert_eq!(receipts.operational_room(&rules, &place, 0, x).unwrap(), 15);
     assert_eq!(
-        receipts.route_operational(&rules, &place, 0, x, 6).unwrap(),
+        receipts
+            .route_operational(&rules, &place, 0, Origin::Raw, (x, 6))
+            .unwrap(),
         0
     );
     commit(&rules, receipts, &mut place);

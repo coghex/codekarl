@@ -61,6 +61,34 @@ pub fn weighted_suitability(
     quality: Option<&crate::FarmlandQuality>,
     upkeep_pm: &[u16],
 ) -> Option<u128> {
+    weighted_over(
+        rules,
+        definition,
+        building,
+        method_index,
+        good,
+        fixed,
+        quality,
+        upkeep_pm,
+        |_| true,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The pooled sum keeps every per-level factor before its one rounding."
+)]
+fn weighted_over(
+    rules: &crate::Rules,
+    definition: &crate::BuildingType,
+    building: &crate::BuildingState,
+    method_index: usize,
+    good: &str,
+    fixed: bool,
+    quality: Option<&crate::FarmlandQuality>,
+    upkeep_pm: &[u16],
+    counts: impl Fn(&crate::LevelRecord) -> bool,
+) -> Option<u128> {
     if upkeep_pm.len() != building.level_records.len() {
         return None;
     }
@@ -71,7 +99,9 @@ pub fn weighted_suitability(
         .iter()
         .zip(upkeep_pm)
         .filter(|(record, _)| {
-            !record.paused && usize::try_from(record.method).ok() == Some(method_index)
+            !record.paused
+                && usize::try_from(record.method).ok() == Some(method_index)
+                && counts(record)
         })
         .try_fold(0_u128, |sum, (record, &factor)| {
             let suitability = if fixed {
@@ -113,6 +143,34 @@ pub fn weighted_suitability_exact(
     quality: Option<&crate::FarmlandQuality>,
     factors: &[crate::switching::Fraction],
 ) -> Option<ck_sim::exact_ratio::ExactRatio> {
+    weighted_exact_over(
+        rules,
+        definition,
+        building,
+        method_index,
+        good,
+        fixed,
+        quality,
+        factors,
+        |_| true,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The pooled sum keeps every per-level factor before its one rounding."
+)]
+fn weighted_exact_over(
+    rules: &crate::Rules,
+    definition: &crate::BuildingType,
+    building: &crate::BuildingState,
+    method_index: usize,
+    good: &str,
+    fixed: bool,
+    quality: Option<&crate::FarmlandQuality>,
+    factors: &[crate::switching::Fraction],
+    counts: impl Fn(&crate::LevelRecord) -> bool,
+) -> Option<ck_sim::exact_ratio::ExactRatio> {
     use ck_sim::exact_ratio::ExactRatio as R;
     if factors.len() != building.level_records.len() {
         return None;
@@ -124,7 +182,10 @@ pub fn weighted_suitability_exact(
         if factor.cmp(&crate::switching::Fraction::integer(1)) == std::cmp::Ordering::Greater {
             return None;
         }
-        if record.paused || usize::try_from(record.method).ok() != Some(method_index) {
+        if record.paused
+            || usize::try_from(record.method).ok() != Some(method_index)
+            || !counts(record)
+        {
             continue;
         }
         let suitability = if fixed {
@@ -142,6 +203,45 @@ pub fn weighted_suitability_exact(
         sum += R::from_integer(weighted) * factor.to_exact_ratio();
     }
     Some(sum)
+}
+
+/// The production days and the share of them left after repair that one level can use: a level held by its boat uses no more
+/// than its places (CK-740).
+pub(crate) fn within_the_boat(
+    record: &crate::LevelRecord,
+    (filled, places): (u64, u64),
+    work_share: Option<ck_sim::exact_ratio::ExactRatio>,
+) -> (u64, Option<ck_sim::exact_ratio::ExactRatio>) {
+    use ck_sim::exact_ratio::ExactRatio as R;
+    let one = R::ONE;
+    let days = R::from(filled) * work_share.as_ref().unwrap_or(&one);
+    if record.held_by_boat() && days > R::from(places) {
+        (places, work_share.map(|_| one))
+    } else {
+        (filled, work_share)
+    }
+}
+
+/// The part of a strong crew's day that a level held by its boat cannot use: the crew cuts more than its places would, and the
+/// boat carries no more (CK-740). None where every crew is within its places or no working level of the method is so held.
+fn beyond_the_boat(
+    building: &crate::BuildingState,
+    method_index: usize,
+    (filled, places): (u64, u64),
+    work_share: &ck_sim::exact_ratio::ExactRatio,
+) -> Option<ck_sim::exact_ratio::ExactRatio> {
+    use ck_sim::exact_ratio::ExactRatio as R;
+    let held = building.level_records.iter().any(|record| {
+        !record.paused
+            && record.held_by_boat()
+            && usize::try_from(record.method).ok() == Some(method_index)
+    });
+    if !held || filled <= places {
+        return None;
+    }
+    let days = R::from(filled) * work_share;
+    let places = R::from(places);
+    (days > places).then(|| (&days - &places) / &days)
 }
 
 /// Accrue a non-water raw output or fixed by-product for one method and good.
@@ -170,8 +270,7 @@ pub fn accrue_raw_good(
     withheld_micro: u128,
 ) -> Result<u64, crate::DataError> {
     let fail = || crate::missing_data("production.daily".into(), "invalid daily raw yield");
-    let levels = crate::working_method_levels(building)?;
-    let pools = crate::building_job_pools(definition, &levels)?;
+    let pools = crate::building_job_pools(definition, building)?;
     let staffed = pooled_effective_days(building_index, &pools, today).ok_or_else(fail)?;
     let manager =
         effective_manager_factor(definition, building, &pools, &staffed).ok_or_else(fail)?;
@@ -255,12 +354,11 @@ pub(crate) fn accrue_raw_pooled(
         })
         .ok_or_else(fail)?;
     let month_days = ck_sim::days_in_month(date.year, date.month).map_err(|_| fail())?;
-    let carried = CarryScale::for_building(building);
     let yield_today = RawYield {
         annual,
         season_pm: season,
         weighted_suitability: weighted,
-        weighted_scale: carried.scale(),
+        weighted_scale: CarryScale::for_building(building).scale(),
         filled,
         places,
         manager_pm: u16::try_from(manager).map_err(|_| fail())?,
@@ -276,20 +374,37 @@ pub(crate) fn accrue_raw_pooled(
         .ok_or_else(fail)?;
     let one = ck_sim::exact_ratio::ExactRatio::ONE;
     let share = work_share.unwrap_or(&one);
-    let (units, next) = if share == &one {
-        yield_today.accrue_at_condition(carry, withheld_micro, building.condition.value)
-    } else {
-        yield_today.accrue_at_work_and_condition(
-            carry,
-            share,
-            withheld_micro,
-            building.condition.value,
-        )
-    }
-    .ok_or_else(fail)?;
-    let full = yield_today
-        .full_at_work(share, withheld_micro)
-        .ok_or_else(fail)?;
+    let condition = building.condition.value;
+    let made =
+        if let Some(beyond) = beyond_the_boat(building, method_index, (filled, places), share) {
+            weighted_over(
+                rules,
+                definition,
+                building,
+                method_index,
+                &good.id,
+                fixed,
+                quality,
+                upkeep_pm,
+                crate::LevelRecord::held_by_boat,
+            )
+            .and_then(|held| {
+                let exact = |amount| ck_sim::exact_ratio::ExactRatio::from_unsigned(amount, 1);
+                let weighted = exact(weighted) - exact(held) * beyond;
+                let withheld =
+                    ck_sim::exact_ratio::ExactRatio::from_unsigned(withheld_micro, 1_000_000);
+                yield_today.accrue_with_exact_weight(carry, &weighted, share, &withheld, condition)
+            })
+        } else {
+            let day = if share == &one {
+                yield_today.accrue_at_condition(carry, withheld_micro, condition)
+            } else {
+                yield_today.accrue_at_work_and_condition(carry, share, withheld_micro, condition)
+            };
+            day.zip(yield_today.full_at_work(share, withheld_micro))
+                .map(|((units, next), full)| (units, next, full))
+        };
+    let (units, next, full) = made.ok_or_else(fail)?;
     let value = full * num_bigint::BigInt::from(opening_price);
     building
         .condition
@@ -344,7 +459,7 @@ pub fn accrue_raw_pooled_exact(
     } else {
         (None, 1)
     };
-    let weighted = weighted_suitability_exact(
+    let mut weighted = weighted_suitability_exact(
         rules,
         definition,
         building,
@@ -387,6 +502,21 @@ pub fn accrue_raw_pooled_exact(
         .ok_or_else(fail)?;
     let one = ck_sim::exact_ratio::ExactRatio::ONE;
     let share = work_share.unwrap_or(&one);
+    if let Some(beyond) = beyond_the_boat(building, method_index, (filled, places), share) {
+        let held = weighted_exact_over(
+            rules,
+            definition,
+            building,
+            method_index,
+            &good.id,
+            fixed,
+            quality,
+            upkeep_factors,
+            crate::LevelRecord::held_by_boat,
+        )
+        .ok_or_else(fail)?;
+        weighted -= held * beyond;
+    }
     let (units, next, full) = yield_today
         .accrue_with_exact_weight(carry, &weighted, share, withheld, building.condition.value)
         .ok_or_else(fail)?;
@@ -613,7 +743,7 @@ pub fn level_staffed_micro(
                     .iter()
                     .position(|pool| pool.job.id == job.id)
                     .ok_or_else(fail)?;
-                let places = u64::from(job.places);
+                let places = record.places_of(job.places);
                 totals[index] = totals[index].checked_add(places).ok_or_else(fail)?;
                 let pool = pools[index].places;
                 if pool != 0 {
@@ -678,7 +808,7 @@ pub fn level_staffed_exact(
                     .iter()
                     .position(|pool| pool.job.id == job.id)
                     .ok_or_else(fail)?;
-                let places = u64::from(job.places);
+                let places = record.places_of(job.places);
                 totals[index] = totals[index].checked_add(places).ok_or_else(fail)?;
                 if pools[index].places != 0 {
                     attributed +=

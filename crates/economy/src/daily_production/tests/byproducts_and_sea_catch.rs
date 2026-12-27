@@ -21,8 +21,7 @@ fn ck519_material_byproduct_uses_the_material_season() {
     let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
     place.buildings[farm].method_levels[method] = 1;
     crate::tests::sync_levels(&rules, &mut place.buildings[farm]);
-    let pools =
-        crate::building_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
     let today = pools
         .iter()
         .map(|pool| {
@@ -81,7 +80,7 @@ fn ck528_shells_month_uses_shellfish_daily_draws_across_reload() {
     building.method_levels.fill(0);
     building.method_levels[method] = 1;
     crate::tests::sync_levels(&rules, building);
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let today = pools
         .iter()
         .map(|pool| ((0, 0, pool.job.id.clone()), pool.places * 1_000_000))
@@ -155,8 +154,7 @@ fn ck525_daily_sea_catch_scales_with_the_staffed_crew() {
     let fish = crate::fixtures::good(&rules, "white_fish");
     place.buildings[farm].method_levels[method] = 1;
     crate::tests::sync_levels(&rules, &mut place.buildings[farm]);
-    let pools =
-        crate::building_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
     let mut waters = crate::PlaceWaters::default();
     waters.rough_pm[6] = 0;
     let run = |parts: u64, condition, work: Option<&ck_sim::exact_ratio::ExactRatio>| {
@@ -264,8 +262,7 @@ fn ck499_catch_retains_exact_level_tools_before_tick_floor() {
     let fish = crate::fixtures::good(&rules, "white_fish");
     place.buildings[farm].method_levels[method] = 1;
     crate::tests::sync_levels(&rules, &mut place.buildings[farm]);
-    let pools =
-        crate::building_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
     let today = pools
         .iter()
         .map(|pool| {
@@ -341,7 +338,7 @@ fn ck519_closed_sea_day_preserves_carry_then_open_day_advances_it() {
     let building = &mut place.buildings[farm];
     building.method_levels[method] = 1;
     crate::tests::sync_levels(&rules, building);
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let today = pools
         .iter()
         .map(|pool| {

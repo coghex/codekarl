@@ -48,8 +48,7 @@ pub(crate) fn pop_wage(rules: &Rules, place: &PlaceState, pop: usize) -> u64 {
     let Some(definition) = rules.buildings.iter().find(|item| item.id == building.kind) else {
         return 0;
     };
-    let Ok(pools) = crate::building_job_pools(definition, &vec![1; definition.methods.len()])
-    else {
+    let Ok(pools) = crate::level_job_pools(definition, &vec![1; definition.methods.len()]) else {
         return 0;
     };
     let Some(employment) = building.employment.get(pop) else {

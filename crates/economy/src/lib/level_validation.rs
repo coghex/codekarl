@@ -3,7 +3,7 @@
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, EconomyState, LevelRecord, PlaceState, Rules,
     building_job_pools, check_level_records, check_production_carries, check_recipe_state,
-    is_craft_workshop, is_farm_like, method_suitability_pm, missing_data, working_method_levels,
+    is_craft_workshop, is_farm_like, method_suitability_pm, missing_data,
 };
 
 /// What a producing building knows as sums, derived from its level records: the suitability of each method for each of its goods
@@ -119,13 +119,7 @@ pub fn validate_level_records(rules: &Rules, state: &EconomyState) -> Result<(),
             if building.employment.len() != place.pops.len() {
                 return Err(format!("{name}: employment dimensions do not match pops"));
             }
-            let levels = if definition.methods.is_empty() {
-                vec![building.levels]
-            } else {
-                working_method_levels(building)
-                    .map_err(|error| format!("{name}: {}", error.problem))?
-            };
-            let pools = building_job_pools(definition, &levels)
+            let pools = building_job_pools(definition, building)
                 .map_err(|error| format!("{name}: {}", error.problem))?;
             let mut filled = BTreeMap::<String, u64>::new();
             for (pop_index, entry) in building.employment.iter().enumerate() {
@@ -152,6 +146,18 @@ pub fn validate_level_records(rules: &Rules, state: &EconomyState) -> Result<(),
             for pool in &pools {
                 if filled.get(&pool.job.id).copied().unwrap_or(0) > pool.places {
                     return Err(format!("{name}: job {} exceeds its places", pool.job.id));
+                }
+            }
+            for (id, hands) in &building.fuel_hands {
+                if *hands == 0 {
+                    return Err(format!("{name}: fuel hands of 0 for job {id}"));
+                }
+                if !definition
+                    .methods
+                    .iter()
+                    .any(|method| method.jobs.iter().any(|job| job.id == *id))
+                {
+                    return Err(format!("{name}: fuel hands for unknown job {id}"));
                 }
             }
             if !building.paused_owners.is_empty() {

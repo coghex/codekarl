@@ -23,7 +23,7 @@ fn ck499_daily_repair_leaves_exact_work_in_real_producer_pool() {
     crate::tests::sync_levels(&rules, &mut place.buildings[farm]);
     let building = &mut place.buildings[farm];
     let active = crate::working_method_levels(building).unwrap();
-    let pools = crate::building_job_pools(definition, &active).unwrap();
+    let pools = crate::level_job_pools(definition, &active).unwrap();
     building.condition.repair_intent = Some(RepairIntent {
         target: 120_000,
         remaining_materials: std::collections::BTreeMap::new(),

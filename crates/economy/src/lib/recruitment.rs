@@ -6,7 +6,7 @@ use super::{DataError, PlaceState, PopState, Rules, missing_data, pop_wage_per_h
 use super::{
     BTreeMap, JobBudget, building_job_pools, hire_offer_turn, hire_special_turn, hiring_cap,
     largest_remainder, leave_allowance, release_excess_employment, tag_moved_job, transfer_pop,
-    wages, working_method_levels,
+    wages,
 };
 
 /// A nearby destination in deterministic nearest-first order.
@@ -195,12 +195,7 @@ pub(super) fn move_open_positions(
                 .iter()
                 .find(|kind| kind.id == building.kind)
                 .unwrap();
-            let levels = if definition.methods.is_empty() {
-                vec![building.levels]
-            } else {
-                working_method_levels(building)?
-            };
-            let pools = building_job_pools(definition, &levels)?;
+            let pools = building_job_pools(definition, building)?;
             per_building.push(
                 pools
                     .into_iter()
@@ -288,12 +283,7 @@ pub(super) fn move_open_positions_with_serial(
                     .ok_or_else(|| {
                         missing_data("employment.jobs".into(), "building definition missing")
                     })?;
-                let levels = if definition.methods.is_empty() {
-                    vec![state.levels]
-                } else {
-                    working_method_levels(state)?
-                };
-                let pools = building_job_pools(definition, &levels)?;
+                let pools = building_job_pools(definition, state)?;
                 for (order, budget) in budgets.iter().enumerate() {
                     if let Some(pool) = pools.iter().find(|pool| pool.job.id == budget.id) {
                         let category = if state.kind == "storehouse" {

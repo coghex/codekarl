@@ -83,7 +83,7 @@ fn ck519_morning_stage_commits_and_records_slaughter() {
     building.herds = vec![0; rules.herd_species.len()];
     building.herds[cattle] = 1;
     building.recipe_state.culture = Some("connachta".into());
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let today = pools
         .iter()
         .map(|pool| {
@@ -293,8 +293,7 @@ fn ck519_first_morning_uses_the_herd_after_payday_death() {
     assert_eq!(state.places[0].buildings[farm].herds[cattle], 7);
     let definition = &rules.buildings[kind];
     let pools =
-        crate::building_job_pools(definition, &state.places[0].buildings[farm].method_levels)
-            .unwrap();
+        crate::level_job_pools(definition, &state.places[0].buildings[farm].method_levels).unwrap();
     let staffed = pools
         .iter()
         .map(|pool| pool.places * 1_000_000)
@@ -496,8 +495,7 @@ fn status_births_between_market_reads_protect_the_new_heads() {
     assert_eq!(settlement_read.buy_units[cattle_good], 0);
     let definition = &rules.buildings[kind];
     let pools =
-        crate::building_job_pools(definition, &state.places[0].buildings[farm].method_levels)
-            .unwrap();
+        crate::level_job_pools(definition, &state.places[0].buildings[farm].method_levels).unwrap();
     let today = pools
         .iter()
         .map(|pool| {

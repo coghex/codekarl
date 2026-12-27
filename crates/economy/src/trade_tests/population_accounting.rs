@@ -281,7 +281,7 @@ fn ck519_attendance_keeps_job_days_sickness_and_reload() {
         .find(|kind| kind.id == "farm")
         .unwrap();
     let levels = working_method_levels(&place.buildings[building]).unwrap();
-    let pools = building_job_pools(definition, &levels).unwrap();
+    let pools = level_job_pools(definition, &levels).unwrap();
     let staffed = daily_production::pooled_effective_days(id, &pools, &today).unwrap();
     let labour_pool = pools
         .iter()
@@ -294,7 +294,7 @@ fn ck519_attendance_keeps_job_days_sickness_and_reload() {
             job.manager = job.id == "peasant_labour";
         }
     }
-    let managed_pools = building_job_pools(&managed_definition, &levels).unwrap();
+    let managed_pools = level_job_pools(&managed_definition, &levels).unwrap();
     let mut half_sick = today.clone();
     half_sick.insert(labour.clone(), 500_000);
     let managed_days =

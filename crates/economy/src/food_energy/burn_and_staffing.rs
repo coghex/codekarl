@@ -229,9 +229,10 @@ pub fn cohort_burn(
 #[must_use]
 pub fn pooled_activity(
     building: &crate::BuildingType,
-    levels: &[u32],
+    state: &crate::BuildingState,
     job: &str,
 ) -> Option<crate::body::Activity> {
+    let levels = crate::working_method_levels(state).ok()?;
     if !building.methods.is_empty() && levels.len() != building.methods.len() {
         return None;
     }
@@ -246,15 +247,17 @@ pub fn pooled_activity(
         building
             .methods
             .iter()
-            .zip(levels)
+            .zip(&levels)
             .map(|(method, &n)| (method.jobs.as_slice(), u64::from(n)))
             .collect()
     };
     let mut places = 0_u64;
     let mut sum = 0_u64;
-    for (jobs, levels) in entries {
+    for (method, (jobs, levels)) in entries.into_iter().enumerate() {
         for row in jobs.iter().filter(|row| row.id == job) {
-            let count = u64::from(row.places).checked_mul(levels)?;
+            let count = u64::from(row.places)
+                .checked_mul(levels)?
+                .checked_sub(crate::idle_places(state, method, row.places))?;
             places = places.checked_add(count)?;
             sum = sum.checked_add(count.checked_mul(u64::from(row.activity))?)?;
         }
@@ -353,8 +356,7 @@ pub fn household_staffing(
         }
         let state = place.buildings.get(building as usize)?;
         let definition = rules.buildings.iter().find(|item| item.id == state.kind)?;
-        let levels = crate::working_method_levels(state).ok()?;
-        let Some(activity) = pooled_activity(definition, &levels, &id) else {
+        let Some(activity) = pooled_activity(definition, state, &id) else {
             if definition
                 .jobs
                 .iter()

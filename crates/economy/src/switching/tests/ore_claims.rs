@@ -31,6 +31,7 @@ fn ore_capacity_uses_local_then_free_outside_cells() {
         material_pm: BTreeMap::from([("iron_ore".into(), 3000)]),
         ore_reach: Some(OreReach {
             piece: None,
+            across: None,
             grid: Arc::clone(&grid),
             site,
             place: 0,
@@ -163,6 +164,7 @@ fn contested_saved_moves_apply_only_the_first_claim() {
         fertility_pm: BTreeMap::from([("pasture".into(), 10_000)]),
         ore_reach: Some(OreReach {
             piece: None,
+            across: None,
             grid: Arc::clone(&grid),
             site,
             place,
@@ -364,6 +366,7 @@ fn contested_multi_level_move_reserves_no_partial_claim() {
         material_pm: BTreeMap::from([("iron_ore".into(), 6000)]),
         ore_reach: Some(OreReach {
             piece: None,
+            across: None,
             grid,
             site,
             place: 0,
@@ -454,6 +457,7 @@ fn ore_look_replans_the_far_cell_after_the_near_claim_is_taken() {
         fertility_pm: BTreeMap::from([("pasture".into(), 10_000)]),
         ore_reach: Some(OreReach {
             piece: None,
+            across: None,
             grid: Arc::clone(&grid),
             site,
             place: 0,
@@ -525,6 +529,9 @@ fn annual_ore_look_values_source_with_its_carry_factor() {
         .find(|method| method.id == "bog_ore_digging")
         .unwrap();
     let project = |factor| {
+        let mut record = crate::tests::level(0, 0, Some("bog"), 1);
+        record.ore_factor_pm = factor;
+        record.weight_pm = factor;
         output(
             &rules,
             &place,
@@ -537,7 +544,7 @@ fn annual_ore_look_values_source_with_its_carry_factor() {
             &crate::FarmlandQuality::uniform(1000),
             true,
             None,
-            Some(factor),
+            Some(&record),
         )
         .unwrap()
     };
@@ -567,7 +574,7 @@ fn carried_ore_look_scales_both_monthly_outputs() {
     record.ore_factor_pm = 766;
     let mut levels = vec![0; def.methods.len()];
     levels[index] = 1;
-    let pools = building_job_pools(def, &levels).unwrap();
+    let pools = level_job_pools(def, &levels).unwrap();
     let staffed: Vec<_> = pools
         .iter()
         .map(|pool| ExactRatio::from(pool.places))

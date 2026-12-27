@@ -326,12 +326,7 @@ fn assign_destination(
         .iter()
         .find(|item| item.id == building.kind)
         .ok_or_else(fail)?;
-    let levels = if definition.methods.is_empty() {
-        vec![building.levels]
-    } else {
-        crate::working_method_levels(building)?
-    };
-    let pool = crate::building_job_pools(definition, &levels)?
+    let pool = crate::building_job_pools(definition, building)?
         .into_iter()
         .find(|pool| pool.job.id == request.destination_job)
         .ok_or_else(fail)?;

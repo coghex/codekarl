@@ -261,7 +261,7 @@ fn turf_farm(
         .sex_jobs
         .insert("peasant_labour".into(), crate::SexCounts { men, women: 0 });
     let levels = crate::working_method_levels(&place.buildings[farm]).unwrap();
-    let pools = crate::building_job_pools(definition, &levels).unwrap();
+    let pools = crate::level_job_pools(definition, &levels).unwrap();
     (rules, place, farm, pools)
 }
 
@@ -442,7 +442,7 @@ fn a_light_job_keeps_its_days_whatever_the_cells_say() {
     place.buildings[farm].method_levels[milking] = 1;
     crate::tests::sync_levels(&rules, &mut place.buildings[farm]);
     let levels = crate::working_method_levels(&place.buildings[farm]).unwrap();
-    let pools = crate::building_job_pools(definition, &levels).unwrap();
+    let pools = crate::level_job_pools(definition, &levels).unwrap();
     assert!(
         production_factors(&rules, &place, farm, &pools, &no_crews())
             .unwrap()

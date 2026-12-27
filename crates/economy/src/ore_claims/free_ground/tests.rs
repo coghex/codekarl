@@ -58,6 +58,7 @@ pub(crate) fn strip(row: &str) -> OreReach {
             catchment_metres: 0,
         },
         piece: Some(pieces[x]),
+        across: None,
         place: 0,
         holders: Arc::new(OreHolders::default()),
     }
@@ -193,10 +194,12 @@ fn saved() -> Saved {
     let mut wood = crate::tests::level(0, 0, Some("forest"), 13);
     wood.ore_claim = Some(claim(1000, &[0, 1, 2]));
     wood.ore_factor_pm = factor(&claim(1000, &[0, 1, 2]), 4, CutGround::Forest);
+    wood.weight_pm = wood.ore_factor_pm;
     place.buildings[camp].level_records = vec![wood];
     let mut peat = crate::tests::level(0, turf, Some("bog"), 13);
     peat.ore_claim = Some(claim(1000, &[4]));
     peat.ore_factor_pm = factor(&claim(1000, &[4]), 2, CutGround::Bog);
+    peat.weight_pm = peat.ore_factor_pm;
     place.buildings[0].level_records = vec![peat];
     place.buildings[0].planned_move = Some(crate::PlannedMove {
         records_version: 0,

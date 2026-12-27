@@ -392,7 +392,7 @@ local function food_statuses(pop, d, total)
   -- Rationing is what a supper did. An estimate made before one is not evidence of it (CK-641).
   if f.meal_recorded ~= false and type(s) == 'number' and s < t[1] then
     add('bowl_empty', s < t[2] and 3 or 2, s < t[2] and 'over_limit' or 'lock',
-      {'Rationing: food for the year ' .. (s / 1000), 'Food intake falls with supplies.'})
+      {'Rationing: food for the year ' .. food_display.label(s), 'Food intake falls with supplies.'})
   end
   if food_display.is_gorging(f) then
     add('bowl_full', 0, 'number', {'Gorging: ' .. food_display.format_int(f.eaten_kcal or 0) .. ' kcal eaten, ' .. food_display.format_int(f.burn_kcal or 0) .. ' kcal burned.', 'Surplus food raises weight.'})

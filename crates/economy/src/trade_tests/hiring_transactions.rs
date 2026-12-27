@@ -71,7 +71,7 @@ fn field_building(rules: &Rules, place: &mut PlaceState) -> usize {
 
 fn field_job(rules: &Rules, place: &PlaceState, building: usize) -> JobPool {
     let definition = rules.buildings.iter().find(|b| b.id == "demesne").unwrap();
-    building_job_pools(definition, &place.buildings[building].method_levels)
+    level_job_pools(definition, &place.buildings[building].method_levels)
         .unwrap()
         .into_iter()
         .find(|pool| pool.job.id == "field_hands")
@@ -232,7 +232,8 @@ fn ck617_ordered_hiring_matches_accepted_transaction() {
                 i,
                 pop,
                 &f.named[i][pop],
-                &f.ledger
+                &f.ledger,
+                false
             )
             .unwrap(),
             SexCounts::default()
@@ -245,13 +246,13 @@ fn ck617_ordered_hiring_matches_accepted_transaction() {
     // The complete pre-settlement state (including carry and private ledger)
     // and the complete settled state/flows are pinned to the accepted build.
     // CK-724 adds a good, tallow, to every list kept by good.
-    assert_eq!(f.economy_digest(), 0x8a66_e93b_9d75_b5c4);
+    assert_eq!(f.economy_digest(), 0x6cff_9b60_031b_207e);
     assert_eq!(f.ledger_digest(), 0x2831_51f6_c51a_425f);
     let movement = f
         .ledger
         .settle_with_movement(&f.rules, &mut f.economy, &f.named)
         .unwrap();
-    assert_eq!(f.economy_digest(), 0xd4d5_f816_a0a1_6d3a);
+    assert_eq!(f.economy_digest(), 0x4e79_b990_c9dc_a2d2);
     assert_eq!(f.ledger_digest(), 0x753e_46fd_fd08_9d74);
     let flows = f.ledger.stock_flows();
     assert_eq!(
@@ -520,7 +521,7 @@ fn ck619_second_pair_salt_failure_rolls_back_entire_settlement() {
         ck_sim::fnv1a(
             format!("{clean:?}\n{movement:?}\n{:?}", clean_ledger.stock_flows()).as_bytes()
         ),
-        0x72ab_004a_a43a_d702
+        0x391c_5670_ce61_c728
     );
 
     let salt = f.economy.places[1].pops[0].consumption.salt_pantry_milli;
@@ -567,4 +568,90 @@ fn ck619_second_pair_salt_failure_rolls_back_entire_settlement() {
         format!("{other_economy:?}\n{other_ledger:?}"),
         format!("{clean:?}\n{clean_ledger:?}")
     );
+}
+
+/// CK-740: a camp of nine places, eight of them its fuel hands, holds seven; its place has a farm of three men and so many
+/// without work, and the next place a labourer without work.
+fn camp_turn(idle: u64, held: u64) -> (u64, [u64; 2], u64) {
+    let mut rules = fixtures::shipped();
+    rules.hire_pm = 1000;
+    rules.leave_pm = 1000;
+    let mut local = adults(&rules, "local", held + 3 + idle, 0);
+    let camp = add_building(&rules, &mut local, "lumber_camp", 1);
+    let farm = add_building(&rules, &mut local, "farm", 1);
+    for building in [camp, farm] {
+        local.buildings[building].method_levels = vec![1];
+        tests::sync_levels(&rules, &mut local.buildings[building]);
+    }
+    let record = &mut local.buildings[camp].level_records[0];
+    (record.weight_pm, record.ore_factor_pm, record.boat) = (475, 402, Some(0));
+    local.buildings[camp].fuel_hands.insert("fellers".into(), 8);
+    for (building, job, people) in [(camp, "fellers", held), (farm, "peasant_labour", 3)] {
+        let entry = &mut local.buildings[building].employment[0];
+        assert!(entry.add_sex_job(job, Sex::Man, people));
+        local.pops[0].employment[building] = entry.clone();
+        local.buildings[building].wage_offers.insert(job.into(), 1);
+    }
+    let mut near = adults(&rules, "near", 1, 0);
+    near.pops[0].id = 7;
+    near.pops[0].kind = "labourer".into();
+    let mut economy = EconomyState {
+        places: vec![local, near],
+        next_pop_serial: 100,
+        ..EconomyState::default()
+    };
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|b| b.id == "lumber_camp")
+        .unwrap();
+    let pool = building_job_pools(definition, &economy.places[0].buildings[camp])
+        .unwrap()
+        .remove(0);
+    assert_eq!(pool.places, 9);
+    let mut named = vec![vec![Population::default()]; 2];
+    let mut leave = vec![vec![10], vec![10]];
+    let mut ledger = place_movement::StagedLedger::snapshot_world(&rules, &economy).unwrap();
+    let nearby = BTreeMap::from([(
+        "local".into(),
+        vec![NearbyPlace {
+            id: "near".into(),
+            distance_m: 1_000,
+        }],
+    )]);
+    let hired = place_hiring::run_turn(
+        &rules,
+        &mut economy,
+        &mut ledger,
+        &mut named,
+        &mut leave,
+        &place_hiring::TurnInputs {
+            destination_place: 0,
+            destination_building: camp,
+            job: &pool.job,
+            places: pool.places,
+            offer: 1_000_000,
+            pass: 2,
+            budget: 9,
+            nearby: &nearby,
+            degree_hours: 0,
+        },
+    )
+    .unwrap()
+    .hired;
+    let workers = [camp, farm].map(|building| {
+        let employment = &economy.places[0].buildings[building].employment;
+        employment.iter().map(|entry| entry.workers).sum()
+    });
+    let near = economy.places[1].pops[0].cells.men.adults;
+    (hired, workers, near)
+}
+
+#[test]
+fn a_camp_with_its_fuel_hands_takes_only_the_places_people_without_work() {
+    // The eighth man leaves the farm. A second would, and the labourer would come, but only a man without work is the ninth.
+    assert_eq!(camp_turn(1, 7), (2, [9, 2], 1));
+    assert_eq!(camp_turn(0, 7), (1, [8, 2], 1));
+    assert_eq!(camp_turn(0, 8), (0, [8, 3], 1));
+    assert_eq!(camp_turn(1, 8), (1, [9, 3], 1));
 }

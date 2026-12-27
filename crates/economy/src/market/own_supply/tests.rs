@@ -514,7 +514,15 @@ fn an_owner_offers_turf_that_stands_stacked_at_the_farm() {
     pop.stock[peat] =
         crate::pop_store_accepts(&rules, people, &vec![0; rules.goods.len()], peat, u64::MAX)
             .unwrap();
-    crate::route_daily_raw(&rules, &mut place, farm, &output, &mut ledger).unwrap();
+    crate::route_daily_raw(
+        &rules,
+        &mut place,
+        farm,
+        &output,
+        crate::fixtures::noon(768, 3, 1),
+        &mut ledger,
+    )
+    .unwrap();
     assert_eq!(
         (ledger.lost[peat], place.buildings[farm].stock[peat]),
         (0, limit + 300)

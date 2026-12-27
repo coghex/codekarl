@@ -100,54 +100,76 @@ fn fuel_ages_and_make_retire_old_stock_first() {
     case.finish(&rules);
 }
 
-#[test]
-fn independent_comfort_allowance_burns_only_after_full_survival() {
+/// Rules by which a home of one person needs a load for every 240,000 degree-hours of the place's year `heat`, and 365 thousandths of
+/// that again for comfort.
+fn comfort_home(heat: u64) -> (Rules, PlaceState) {
     let mut rules = shipped();
     let pop = pop_type_mut(&mut rules, "peasant");
-    pop.fuel_need_milli_day = 900;
-    pop.fuel_heat_micro_per_degree_day = 1000;
-    rules.comfort_heat_pm = 1000;
-    for sufficient in [false, true] {
-        let mut place = fixture(&rules, 1);
-        place.dh_months.fill(0);
-        place.dh_months[0] = 35_040_000;
-        place.pops[0].consumption.comfort_milli = 0;
-        let wood = good(&rules, "hardwood");
-        let peat = good(&rules, "peat");
-        if sufficient {
-            place.pops[0].stock[wood] = 2;
-        } else {
-            place.pops[0].stock[peat] = 1;
-        }
-        let allowance = crate::fuel::comfort_target(&rules, &place, &place.pops[0]).unwrap() / 365;
-        assert_eq!(allowance, 400);
+    pop.fuel_need_milli_day = 0;
+    pop.fuel_heat_micro_per_degree_day = 10_000;
+    rules.comfort_heat_pm = 365;
+    let mut place = fixture(&rules, 1);
+    place.dh_months.fill(0);
+    place.dh_months[0] = heat;
+    place.pops[0].consumption.comfort_milli = 0;
+    (rules, place)
+}
+
+#[test]
+fn comfort_is_burned_only_from_what_a_home_holds_beyond_its_year() {
+    // A year's need of 1,000 loads and 365 for comfort, one a day. The day needs two.
+    let (rules, base) = comfort_home(24_000_000);
+    let (wood, manure) = (good(&rules, "hardwood"), good(&rules, "manure"));
+    for (what, held, set_aside, left) in [
+        ("plenty", (wood, 1200), [199, 198], 1194),
+        ("less than a year", (wood, 900), [0, 0], 896),
+        // Manure keeps out the cold and gives no comfort: 20 pieces a day for the need, a tenth of a load each.
+        ("manure alone", (manure, 12_000), [0, 0], 11_960),
+    ] {
+        let mut place = base.clone();
+        place.pops[0].stock[held.0] = held.1;
         let mut case = Case::new(&rules, place);
-        let (mut draw, hist) = case.draw(&rules);
-        burn(
-            &mut draw,
-            0,
-            &mut hist.pops[0],
-            0,
-            365,
-            &fuel_ranking(&rules),
-        )
-        .unwrap();
-        assert_eq!(
-            hist.pops[0].hearth,
-            if sufficient {
-                2000 - 900 - allowance
-            } else {
-                0
-            }
-        );
-        assert_eq!(draw.place.pops[0].consumption.comfort_milli, 0);
-        assert_eq!(
-            draw.ledger.household_opened[wood],
-            if sufficient { 2 } else { 0 }
-        );
-        assert_eq!(draw.ledger.household_opened[peat], u64::from(!sufficient));
+        for day in set_aside {
+            let (mut draw, history) = case.draw(&rules);
+            let home = &mut history.pops[0];
+            burn(&mut draw, 0, home, 48_000, 365, &fuel_ranking(&rules)).unwrap();
+            assert_eq!((home.set_aside, home.hearth), (day * 1000, 0), "{what}");
+        }
+        assert_eq!(case.place.pops[0].stock[held.0], left, "{what}");
+        assert_eq!(case.place.pops[0].consumption.comfort_milli, 0);
         case.finish(&rules);
     }
+}
+
+#[test]
+fn the_need_takes_the_last_load_before_comfort() {
+    // A year's comfort of 3,650 thousandths, ten a day. The day needs 100.
+    let (rules, mut place) = comfort_home(240_000);
+    let wood = good(&rules, "hardwood");
+    place.pops[0].stock[wood] = 1;
+    let mut case = Case::new(&rules, place);
+    case.history.pops[0].set_aside = 100;
+    let (mut draw, history) = case.draw(&rules);
+    let home = &mut history.pops[0];
+    burn(&mut draw, 0, home, 2400, 365, &fuel_ranking(&rules)).unwrap();
+    assert_eq!((home.set_aside, home.hearth), (0, 900));
+    assert_eq!(case.place.pops[0].stock[wood], 0);
+    case.finish(&rules);
+}
+
+#[test]
+fn wood_at_its_maker_covers_the_need_and_no_comfort() {
+    let (rules, mut place) = comfort_home(24_000_000);
+    let wood = good(&rules, "hardwood");
+    let camp = owned(&rules, &mut place, "lumber_camp", 0);
+    place.buildings[camp].stock[wood] = 1200;
+    let mut case = Case::new(&rules, place);
+    let (mut draw, history) = case.draw(&rules);
+    let home = &mut history.pops[0];
+    burn(&mut draw, 0, home, 48_000, 365, &fuel_ranking(&rules)).unwrap();
+    assert_eq!((home.set_aside, home.hearth), (0, 0));
+    assert_eq!(case.place.buildings[camp].stock[wood], 1198);
+    case.finish(&rules);
 }
 
 #[test]

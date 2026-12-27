@@ -43,8 +43,7 @@ fn ck519_material_tools_use_today_ore_factor_and_water_has_no_nominal_supply() {
     for record in &mut place.buildings[farm].level_records {
         record.paydays = 13;
     }
-    let pools =
-        crate::building_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
     let staffed = pools
         .iter()
         .map(|pool| pool.places * 1_000_000)
@@ -239,8 +238,7 @@ fn ck499_raw_stage_applies_exact_tools_and_preserves_full_condition_value() {
     place.buildings[index].method_levels[method] = 1;
     crate::tests::sync_levels(&rules, &mut place.buildings[index]);
     place.buildings[index].level_records[0].paydays = 13;
-    let pools =
-        crate::building_job_pools(definition, &place.buildings[index].method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &place.buildings[index].method_levels).unwrap();
     let today = pools
         .iter()
         .map(|pool| {
@@ -437,7 +435,7 @@ fn ck519_raw_stage_fixes_short_tools_before_making_output() {
     building
         .monthly_make
         .insert(u32::try_from(wood).unwrap(), 1);
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let today = pools
         .iter()
         .map(|pool| {
@@ -544,6 +542,7 @@ fn ck519_raw_stage_fixes_short_tools_before_making_output() {
         farm,
         &recipe_output,
         &rates,
+        crate::fixtures::noon(768, 3, 1),
         &mut ledger,
     )
     .unwrap();

@@ -52,3 +52,4 @@ pub use raw_accrual_and_staffing::remaining_raw_work_share;
 pub use raw_accrual_and_staffing::save_shearing_work;
 pub use raw_accrual_and_staffing::weighted_suitability;
 pub use raw_accrual_and_staffing::weighted_suitability_exact;
+pub(crate) use raw_accrual_and_staffing::within_the_boat;

@@ -73,7 +73,7 @@ pub(super) fn source_evaluation(
             quality,
             false,
             None,
-            Some(source.ore_factor_pm),
+            Some(source),
         )?;
         if let Some(joint) = joint_before {
             let index = building
@@ -103,7 +103,7 @@ pub(super) fn source_evaluation(
                 quality,
                 true,
                 None,
-                Some(source.ore_factor_pm),
+                Some(source),
             )?,
         );
         unpaid = unpaid.add(&unpaid_value(rules, source, prices)?);
@@ -128,7 +128,7 @@ type CandidateRecordKey = (
     Option<String>,
     bool,
     u8,
-    u16,
+    (u16, u16),
     Vec<(String, u64, u64, ExactRatio)>,
 );
 
@@ -161,7 +161,7 @@ fn forecast_record_key(record: &LevelRecord) -> CandidateRecordKey {
         record.ground.clone(),
         record.paused,
         record.paydays,
-        record.ore_factor_pm,
+        (record.ore_factor_pm, record.weight_pm),
         record
             .upkeep_year
             .iter()
@@ -283,7 +283,7 @@ pub(super) fn single_sources<'a>(
     prices: &[u64],
     base: &WantedBase,
 ) -> Result<Vec<&'a LevelRecord>, DataError> {
-    let mut groups = BTreeMap::<(u32, Option<String>, u16), (&LevelRecord, Fraction)>::new();
+    let mut groups = BTreeMap::<(u32, Option<String>, (u16, u16)), (&LevelRecord, Fraction)>::new();
     for record in eligible {
         let own = own_output(rules, place, building, def, record, month, quality)?;
         let wanted = wanted_without(rules, base, &own);
@@ -302,11 +302,15 @@ pub(super) fn single_sources<'a>(
                 quality,
                 true,
                 None,
-                Some(record.ore_factor_pm),
+                Some(record),
             )?
         };
         let rank = value(rules, &old, &wanted, prices).add(&unpaid_value(rules, record, prices)?);
-        let key = (record.method, record.ground.clone(), record.ore_factor_pm);
+        let key = (
+            record.method,
+            record.ground.clone(),
+            (record.ore_factor_pm, record.weight_pm),
+        );
         match groups.entry(key) {
             std::collections::btree_map::Entry::Vacant(entry) => {
                 entry.insert((record, rank));

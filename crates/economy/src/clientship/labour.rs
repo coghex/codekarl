@@ -42,7 +42,7 @@ fn crop_producer_jobs(
     if crop_job_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let pools = crate::building_job_pools(definition, &working)?;
+    let pools = crate::building_job_pools(definition, building)?;
     Ok(pools
         .into_iter()
         .filter(|pool| crop_job_ids.contains(pool.job.id.as_str()))

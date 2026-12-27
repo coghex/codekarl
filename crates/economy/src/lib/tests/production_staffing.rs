@@ -313,6 +313,7 @@ fn forestry_cannot_use_todays_hardwood_as_tools() {
         &mut StartDemand::fixture(&rules, 0, 100_000_000),
         &FarmlandQuality::uniform(1000),
         None,
+        &mut FreeGround::default(),
         (768, 1),
     )
     .unwrap();
@@ -833,7 +834,7 @@ fn nunnery_split_keeps_linen_on_nuns_and_offers_no_water_method() {
     }
     let mut counts = vec![0; nunnery.methods.len()];
     counts[0] = 1;
-    let pools = building_job_pools(nunnery, &counts).unwrap();
+    let pools = level_job_pools(nunnery, &counts).unwrap();
     for (nuns, expected) in [(0, (0, 2)), (2, (2, 2))] {
         let entry = Employment {
             sex_jobs: BTreeMap::new(),
@@ -920,7 +921,7 @@ fn mixed_monastery_outputs_use_each_pooled_job_share() {
     let mut levels = vec![0; monastery.methods.len()];
     levels[0] = 1;
     levels[1] = 1;
-    let pools = building_job_pools(monastery, &levels).unwrap();
+    let pools = level_job_pools(monastery, &levels).unwrap();
     let employment = Employment {
         sex_jobs: BTreeMap::new(),
         jobs: BTreeMap::from([

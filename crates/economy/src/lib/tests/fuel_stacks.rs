@@ -52,7 +52,15 @@ fn make(rules: &Rules, place: &mut PlaceState, farm: usize, good: usize, units: 
     let mut ledger = ledger(rules, place);
     let mut output = vec![0; rules.goods.len()];
     output[good] = units;
-    route_daily_raw(rules, place, farm, &output, &mut ledger).unwrap();
+    route_daily_raw(
+        rules,
+        place,
+        farm,
+        &output,
+        fixtures::noon(768, 8, 1),
+        &mut ledger,
+    )
+    .unwrap();
     assert_eq!(place.counters.current.losses, ledger.lost[good]);
     ledger.lost[good]
 }

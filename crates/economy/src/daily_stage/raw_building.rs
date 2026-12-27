@@ -24,8 +24,7 @@ impl RawBuildingDay<'_> {
             });
         }
         let mut staged = building.clone();
-        let levels = crate::working_method_levels(&staged)?;
-        let pools = crate::building_job_pools(self.definition, &levels)?;
+        let pools = crate::building_job_pools(self.definition, &staged)?;
         let staffed = daily_production::pooled_effective_days(
             u32::try_from(self.building_index).map_err(|_| fail())?,
             &pools,
@@ -182,8 +181,7 @@ impl RawBuildingDay<'_> {
         {
             return Err(fail());
         }
-        let levels = crate::working_method_levels(building)?;
-        let pools = crate::building_job_pools(self.definition, &levels)?;
+        let pools = crate::building_job_pools(self.definition, building)?;
         let staffed = daily_production::pooled_effective_days(
             u32::try_from(self.building_index).map_err(|_| fail())?,
             &pools,
@@ -798,6 +796,14 @@ impl RawBuildingDay<'_> {
                     } else {
                         1
                     };
+                    let share = match (exact_factors, exact_staffed) {
+                        (Some(_), Some(days)) => Some(daily_production::remaining_raw_work_share(
+                            method, good, pools, staffed, days,
+                        )?),
+                        _ => None,
+                    };
+                    let (filled, share) =
+                        daily_production::within_the_boat(record, (filled, places), share);
                     let daily = [
                         u128::from(annual),
                         u128::from(suitability),
@@ -820,14 +826,7 @@ impl RawBuildingDay<'_> {
                         let mut exact_daily = daily;
                         *exact_daily.last_mut().ok_or_else(fail)? = 1000;
                         let mut factor = factor.clone();
-                        if let Some(staffed_exact) = exact_staffed {
-                            let share = daily_production::remaining_raw_work_share(
-                                method,
-                                good,
-                                pools,
-                                staffed,
-                                staffed_exact,
-                            )?;
+                        if let Some(share) = share {
                             factor = factor.mul(
                                 &crate::switching::Fraction::from_nonnegative_rational(&share)
                                     .ok_or_else(fail)?,
@@ -913,6 +912,13 @@ impl RawBuildingDay<'_> {
                     id,
                     record.ground.as_deref(),
                 );
+                let share = exact
+                    .map(|days| {
+                        daily_production::remaining_raw_work_share(method, id, pools, staffed, days)
+                    })
+                    .transpose()?;
+                let (filled, share) =
+                    daily_production::within_the_boat(record, (filled, places), share);
                 let carry = daily_production::CarryScale::for_level(record);
                 let weighted = u128::from(suitability)
                     * u128::from(record.paydays.saturating_sub(1))
@@ -939,10 +945,7 @@ impl RawBuildingDay<'_> {
                     month_days: ck_sim::days_in_month(self.date.year, self.date.month)
                         .map_err(|_| fail())?,
                 };
-                amounts[index][good] = if let Some(days) = exact {
-                    let share = daily_production::remaining_raw_work_share(
-                        method, id, pools, staffed, days,
-                    )?;
+                amounts[index][good] = if let Some(share) = share {
                     let nominal = yield_today.full_at_work(&share, 0).ok_or_else(fail)?;
                     u64::try_from((nominal * num_bigint::BigInt::from(1000)).to_integer())
                         .map_err(|_| fail())?

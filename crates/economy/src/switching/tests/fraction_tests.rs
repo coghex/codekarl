@@ -23,6 +23,8 @@ mod fraction_support;
 mod free_ground;
 #[path = "fuel_and_wood.rs"]
 mod fuel_and_wood;
+#[path = "held_levels.rs"]
+mod held_levels;
 #[path = "herd_capacity.rs"]
 mod herd_capacity;
 #[path = "job_ranking.rs"]

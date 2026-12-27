@@ -16,8 +16,13 @@ pub const MATURE_PAYDAYS: u8 = 13;
 pub struct LevelRecord {
     /// Local and outside ore assigned for the life of this level.
     pub ore_claim: Option<ore_claims::SavedOreClaim>,
-    /// Per-mille carrying factor, verified against the claim on load.
+    /// Per-mille carrying factor, verified against the claim on load: the part of a full level's yield that this one makes.
     pub ore_factor_pm: u16,
+    /// The mean weight of its cells by their distance, in per-mille. Only a level held by its boat has a lesser factor (CK-740).
+    pub weight_pm: u16,
+    /// The kind of the boat that a level cutting across the water holds while it stands (CK-740). It is no pop's vehicle and has
+    /// no number.
+    pub boat: Option<u32>,
     /// Whether production on this standing level is paused.
     pub paused: bool,
     /// The level's place in the order the start placed the building's levels, from 0. It never changes.
@@ -49,6 +54,32 @@ pub struct LevelRecord {
     /// when it arose, so that no harvest rounds it. Each level keeps its own; a level that pauses keeps it and a level that is replaced
     /// loses it.
     pub byproduct_carries: BTreeMap<String, RecipeFraction>,
+}
+
+impl LevelRecord {
+    /// Whether the level's boat carries less in a year than its cells would give (CK-740).
+    #[must_use]
+    pub fn held_by_boat(&self) -> bool {
+        self.boat.is_some() && self.ore_factor_pm < self.weight_pm
+    }
+
+    /// The places this level has of a job of its method with `places`: no more than its boat can keep busy (CK-740).
+    /// Every count of a standing level's places is made here.
+    #[must_use]
+    pub fn places_of(&self, places: u16) -> u64 {
+        if self.held_by_boat() {
+            (u64::from(places) * u64::from(self.ore_factor_pm)).div_ceil(u64::from(self.weight_pm))
+        } else {
+            u64::from(places)
+        }
+    }
+
+    /// The places of all jobs of the level's `method`.
+    pub(crate) fn all_places(&self, method: &crate::Method) -> Option<u64> {
+        method.jobs.iter().try_fold(0_u64, |sum, job| {
+            sum.checked_add(self.places_of(job.places))
+        })
+    }
 }
 
 /// A non-negative proper fraction, encoded as little-endian numerator and denominator.
@@ -270,6 +301,9 @@ pub struct BuildingState {
     pub owner_type: Option<String>,
     /// Saved target-sex hiring carries by job.
     pub hire_carries: BTreeMap<String, population::HireCarry>,
+    /// The people of a job who may be called from other work or another place, where the start added levels to a camp by need
+    /// (CK-740): above that number, up to its places, it takes only its own place's people without work. It never changes.
+    pub fuel_hands: BTreeMap<String, u64>,
     /// Version of the ordered level records, incremented whenever their identities can change.
     pub records_version: u64,
     /// A decision waiting for the next month's payday.
@@ -433,6 +467,8 @@ pub(super) fn encode_level_records(
         record.byproduct_carries.encode(out)?;
         record.ore_claim.encode(out)?;
         record.ore_factor_pm.encode(out)?;
+        record.weight_pm.encode(out)?;
+        record.boat.encode(out)?;
     }
     Ok(())
 }
@@ -471,6 +507,8 @@ pub(super) fn decode_level_records(
             byproduct_carries: BTreeMap::decode(input)?,
             ore_claim: Option::decode(input)?,
             ore_factor_pm: u16::decode(input)?,
+            weight_pm: u16::decode(input)?,
+            boat: Option::decode(input)?,
         });
     }
     Ok(records)

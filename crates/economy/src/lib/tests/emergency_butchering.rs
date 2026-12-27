@@ -106,6 +106,7 @@ fn emergency_butchering_respects_and_can_waive_the_breeding_floor() {
             digging: Digging::default(),
             storage: None,
             hire_carries: BTreeMap::new(),
+            fuel_hands: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
@@ -121,6 +122,8 @@ fn emergency_butchering_respects_and_can_waive_the_breeding_floor() {
             level_records: vec![LevelRecord {
                 ore_claim: None,
                 ore_factor_pm: 1000,
+                weight_pm: 1000,
+                boat: None,
                 paused: false,
                 number: 0,
                 method: 1,
@@ -460,6 +463,7 @@ fn emergency_butchering_skips_owned_buildings_without_herds() {
         digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
+        fuel_hands: BTreeMap::new(),
         records_version: 0,
         planned_move: None,
         paused_owners: BTreeMap::new(),
@@ -475,6 +479,8 @@ fn emergency_butchering_skips_owned_buildings_without_herds() {
         level_records: vec![LevelRecord {
             ore_claim: None,
             ore_factor_pm: 1000,
+            weight_pm: 1000,
+            boat: None,
             paused: false,
             number: 0,
             method: 0,

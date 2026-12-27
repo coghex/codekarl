@@ -11,9 +11,9 @@ use super::{
     workshop_earnings::WorkshopEarnings,
 };
 
-// CK-718 adds the value given ahead to each direction of a contract. The explicit marker prevents an older economy from being
+// CK-740 adds the boat of a level that cuts across the water. The explicit marker prevents an older economy from being
 // interpreted as the new field layout.
-const ECONOMY_STATE_SCHEMA_CK739: u32 = 0x434b_3339;
+const ECONOMY_STATE_SCHEMA_CK740: u32 = 0x434b_3430;
 
 impl Canonical for EconomyState {
     #[expect(
@@ -27,7 +27,7 @@ impl Canonical for EconomyState {
                 tag: 1,
             });
         }
-        ECONOMY_STATE_SCHEMA_CK739.encode(out)?;
+        ECONOMY_STATE_SCHEMA_CK740.encode(out)?;
         encode_length(self.places.len(), out)?;
         for place in &self.places {
             place.id.encode(out)?;
@@ -111,6 +111,7 @@ impl Canonical for EconomyState {
                 building.herd_product_carries.encode(out)?;
                 building.herd_grazing_sums.encode(out)?;
                 building.hire_carries.encode(out)?;
+                building.fuel_hands.encode(out)?;
                 building.wage_offers.encode(out)?;
                 building.wage_arrears.encode(out)?;
                 building.wage_current.encode(out)?;
@@ -154,7 +155,7 @@ impl Canonical for EconomyState {
         reason = "The decoder follows the canonical economy field order."
     )]
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        if u32::decode(input)? != ECONOMY_STATE_SCHEMA_CK739 {
+        if u32::decode(input)? != ECONOMY_STATE_SCHEMA_CK740 {
             return Err(CanonicalError::BadTag {
                 ty: "economy schema",
                 tag: 0,
@@ -275,6 +276,7 @@ impl Canonical for EconomyState {
                     herd_product_carries: Vec::<u64>::decode(input)?,
                     herd_grazing_sums: Vec::<u64>::decode(input)?,
                     hire_carries: BTreeMap::decode(input)?,
+                    fuel_hands: BTreeMap::decode(input)?,
                     wage_offers: BTreeMap::decode(input)?,
                     wage_arrears: BTreeMap::decode(input)?,
                     wage_current: BTreeMap::decode(input)?,

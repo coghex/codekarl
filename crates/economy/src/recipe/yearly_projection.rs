@@ -81,7 +81,7 @@ pub(crate) fn yearly_goods_value(
         record.paused = false;
     }
     projected.recipe_state.output_milli.clear();
-    let pools = crate::building_job_pools(definition, &projected.method_levels)?;
+    let pools = crate::building_job_pools(definition, &projected)?;
     let staffed = pools.iter().map(|pool| pool.places).collect::<Vec<_>>();
     let mut value = BigInt::from(0);
     for step in 0..12 {
@@ -205,7 +205,7 @@ pub(crate) fn yearly_butcher_value(
             );
         }
     }
-    let pools = crate::building_job_pools(definition, &projected.method_levels)?;
+    let pools = crate::building_job_pools(definition, &projected)?;
     let staffed = pools.iter().map(|pool| pool.places).collect::<Vec<_>>();
     let mut value = BigInt::from(0);
     for step in 0..12 {
@@ -359,7 +359,7 @@ fn yearly_recipe_projection_inner(
     projected.recipe_state.output_milli.clear();
     projected.recipe_state.output_fractions.clear();
     let rooms = crate::herd_rooms(rules, &projected)?;
-    let pools = crate::building_job_pools(definition, &projected.method_levels)?;
+    let pools = crate::building_job_pools(definition, &projected)?;
     let staffed = pools
         .iter()
         .map(|pool| ExactRatio::from(pool.places))
@@ -654,7 +654,7 @@ pub(crate) fn yearly_shearing_value(
     }
     projected.recipe_state.output_milli.clear();
     let rooms = crate::herd_rooms(rules, &projected)?;
-    let pools = crate::building_job_pools(definition, &projected.method_levels)?;
+    let pools = crate::building_job_pools(definition, &projected)?;
     let staffed = pools.iter().map(|pool| pool.places).collect::<Vec<_>>();
     let mut output = vec![0_u64; rules.goods.len()];
     for step in 0..12 {

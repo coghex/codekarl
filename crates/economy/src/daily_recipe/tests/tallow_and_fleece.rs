@@ -231,7 +231,7 @@ fn ck724_a_forecast_counts_the_wool_and_its_money() {
         // A forecast that butchers from a surplus it is given takes no fleece and gives no wool.
         let mut building = flock(rules, 100, 600_000);
         let definition = &rules.buildings[kind];
-        let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+        let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
         let staffed = pools
             .iter()
             .map(|pool| ExactRatio::from(pool.places))

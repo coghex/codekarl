@@ -22,12 +22,7 @@ fn place_jobs(rules: &Rules, place: &PlaceState) -> Result<Vec<PlaceJob>, DataEr
             .iter()
             .find(|item| item.id == state.kind)
             .ok_or_else(fail)?;
-        let levels = if definition.methods.is_empty() {
-            vec![state.levels]
-        } else {
-            crate::working_method_levels(state)?
-        };
-        for (order, pool) in crate::building_job_pools(definition, &levels)?
+        for (order, pool) in crate::building_job_pools(definition, state)?
             .into_iter()
             .enumerate()
         {

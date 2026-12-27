@@ -15,7 +15,7 @@ pub(super) fn trim_jobs(
     building_index: usize,
 ) -> Result<(), DataError> {
     let owned = crate::building_owners(pops, std::slice::from_ref(building), 0)?;
-    let pools = building_job_pools(definition, &building.method_levels)?;
+    let pools = crate::standing_job_pools(definition, building)?;
     if building.employment.len() != pops.len() {
         return Err(missing_data(
             "employment.jobs".into(),
@@ -125,8 +125,7 @@ pub(super) fn ranked_jobs(
     forecast: Option<&[ExactRatio]>,
     waters: &crate::PlaceWaters,
 ) -> Result<Vec<String>, DataError> {
-    let levels = crate::working_method_levels(building)?;
-    let pools = building_job_pools(def, &levels)?;
+    let pools = building_job_pools(def, building)?;
     let recipe_values = if let Some(forecast) = forecast {
         forecast.to_vec()
     } else {
@@ -157,7 +156,9 @@ pub(super) fn ranked_jobs(
             let weight = method
                 .jobs
                 .iter()
-                .map(|job| u128::from(job.places) * u128::from(job.wage_weight_pm))
+                .map(|job| {
+                    u128::from(record.places_of(job.places)) * u128::from(job.wage_weight_pm)
+                })
                 .sum::<u128>();
             if weight == 0 {
                 continue;
@@ -322,7 +323,7 @@ pub(super) fn trim_and_rank_jobs_for_days(
     // Read before anybody is freed: a freed worker of a household that owned the building takes a job whatever it pays (CK-700).
     let owned = crate::building_owners(pops, buildings, building_index)?;
     let building = &mut buildings[building_index];
-    let mut pools = building_job_pools(definition, &crate::working_method_levels(building)?)?;
+    let mut pools = building_job_pools(definition, building)?;
     if building.employment.len() != pops.len() {
         return Err(missing_data(
             "employment.jobs".into(),

@@ -59,6 +59,16 @@ pub(super) fn cutting_reach<'a>(
     Some((place, ground, reach))
 }
 
+/// Whether a move into this method would stand on the place's own ground across the water. No move does until one can
+/// take a boat (CK-740).
+pub(super) fn own_ground_across(rules: &Rules, land: &LandCounts, method: &Method) -> bool {
+    rules
+        .outside_ground
+        .reach_of(method)
+        .zip(land.ore_reach.as_ref())
+        .is_some_and(|((ground, _), place)| place.own_across(ground))
+}
+
 /// The cells that the sources of a move give back.
 fn released_cells(sources: &[&LevelRecord]) -> BTreeSet<u32> {
     sources
@@ -81,6 +91,7 @@ pub(super) fn planned_cuts(
     let (place, ground, reach) = cutting_reach(rules, land, target)?;
     let released = released_cells(sources);
     let joint = joint_budget(rules);
+    let across = place.own_across(ground);
     let nearest = std::iter::once_with(|| usage.free_cells(place, ground, reach))
         .flatten()
         .copied()
@@ -92,7 +103,7 @@ pub(super) fn planned_cuts(
     Some(free_ground::plan_cuts(
         cells_of(target),
         count,
-        |own| own_ground_fits(joint, land, usage, &target.resource, own),
+        |own| !across && own_ground_fits(joint, land, usage, &target.resource, own),
         nearest,
     ))
 }

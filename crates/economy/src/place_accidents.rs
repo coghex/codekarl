@@ -70,12 +70,7 @@ pub(crate) fn quiet(
             .iter()
             .find(|row| row.id == building.kind)
             .ok_or_else(fail)?;
-        let levels = if def.methods.is_empty() {
-            vec![building.levels]
-        } else {
-            crate::working_method_levels(building).map_err(|_| fail())?
-        };
-        let pools = crate::building_job_pools(def, &levels).map_err(|_| fail())?;
+        let pools = crate::building_job_pools(def, building).map_err(|_| fail())?;
         for pool in pools {
             let mut roster = Vec::with_capacity(next.pops.len());
             for jobs in &job_rosters {
@@ -103,11 +98,11 @@ pub(crate) fn quiet(
             }
             let men = rules
                 .causes
-                .work_rate(def, &levels, &pool.job.id, Sex::Man)
+                .standing_work_rate(def, building, &pool.job.id, Sex::Man)
                 .ok_or_else(fail)?;
             let women = rules
                 .causes
-                .work_rate(def, &levels, &pool.job.id, Sex::Woman)
+                .standing_work_rate(def, building, &pool.job.id, Sex::Woman)
                 .ok_or_else(fail)?;
             let rates = [men, women];
             let expected = (0..2)
@@ -181,12 +176,7 @@ pub(crate) fn hour_in_place(
             .iter()
             .find(|row| row.id == building.kind)
             .ok_or_else(fail)?;
-        let levels = if def.methods.is_empty() {
-            vec![building.levels]
-        } else {
-            crate::working_method_levels(building).map_err(|_| fail())?
-        };
-        let pools = crate::building_job_pools(def, &levels).map_err(|_| fail())?;
+        let pools = crate::building_job_pools(def, building).map_err(|_| fail())?;
         for pool in pools {
             let mut roster = Vec::with_capacity(next.pops.len());
             for jobs in &job_rosters {
@@ -212,13 +202,14 @@ pub(crate) fn hour_in_place(
             if n == 0 {
                 continue;
             }
+            let building = &next.buildings[building_index];
             let men = rules
                 .causes
-                .work_rate(def, &levels, &pool.job.id, Sex::Man)
+                .standing_work_rate(def, building, &pool.job.id, Sex::Man)
                 .ok_or_else(fail)?;
             let women = rules
                 .causes
-                .work_rate(def, &levels, &pool.job.id, Sex::Woman)
+                .standing_work_rate(def, building, &pool.job.id, Sex::Woman)
                 .ok_or_else(fail)?;
             let rates = [men, women];
             let expected = (0..2)

@@ -32,7 +32,7 @@ fn ck625_joint_forecast_late_upkeep_failure_preserves_source_and_retries() {
     let mut source = clean.clone();
     source.monthly_make.insert(u32::MAX, 1);
     let before = source.clone();
-    let pools = building_job_pools(def, &crate::working_method_levels(&source).unwrap()).unwrap();
+    let pools = level_job_pools(def, &crate::working_method_levels(&source).unwrap()).unwrap();
     let staffed = pools
         .iter()
         .map(|p| ExactRatio::from(p.places))

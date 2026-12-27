@@ -51,6 +51,7 @@ pub(crate) mod gameplay;
 pub(crate) mod hashes;
 mod history;
 pub(crate) mod history_view;
+mod island_boats;
 mod lows;
 pub(crate) mod owner;
 pub(crate) mod phases;

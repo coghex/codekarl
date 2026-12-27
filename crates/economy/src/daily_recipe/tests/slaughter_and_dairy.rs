@@ -234,6 +234,7 @@ fn ck519_shared_morning_ranks_slaughter_milk_and_stock_work() {
     let mut live_place = place.clone();
     live_place.buildings[farm] = dairy.clone();
     let mut morning = crate::daily_stage::BuildingMorning {
+        date: crate::fixtures::noon(768, 4, 1),
         recipes: no_surplus.stock,
         level_work: no_surplus.remaining,
         reservation_splits: vec![crate::daily_production::HoldSplit::default(); rules.goods.len()],

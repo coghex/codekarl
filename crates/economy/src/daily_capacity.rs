@@ -230,29 +230,23 @@ pub fn good_cap(
     let mut tools = 0_u128;
     let mut cordage = 0_u128;
     let mut containers = Sum::default();
-    for (method, count) in definition.methods.iter().zip(counts) {
+    for (method_index, (method, count)) in definition.methods.iter().zip(counts).enumerate() {
         if count == 0 {
             continue;
         }
-        let workers = method
-            .jobs
+        let workers = building
+            .level_records
             .iter()
-            .try_fold(0_u64, |sum, job| sum.checked_add(u64::from(job.places)))
-            .ok_or_else(fail)?;
-        let method_tools = u128::from(workers)
-            .checked_mul(100)
-            .and_then(|n| {
-                n.checked_add(u128::from(
-                    *method.gear_annual_milli.get("tools").unwrap_or(&0),
-                ))
+            .filter(|record| record.method as usize == method_index)
+            .try_fold(0_u64, |sum, record| {
+                sum.checked_add(record.all_places(method)?)
             })
             .ok_or_else(fail)?;
-        tools = tools
-            .checked_add(
-                u128::from(count)
-                    .checked_mul(method_tools)
-                    .ok_or_else(fail)?,
-            )
+        let gear = u128::from(*method.gear_annual_milli.get("tools").unwrap_or(&0));
+        tools = u128::from(workers)
+            .checked_mul(100)
+            .zip(u128::from(count).checked_mul(gear))
+            .and_then(|(workers, gear)| tools.checked_add(workers)?.checked_add(gear))
             .ok_or_else(fail)?;
         cordage = cordage
             .checked_add(

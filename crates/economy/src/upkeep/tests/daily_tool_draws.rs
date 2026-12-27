@@ -613,7 +613,7 @@ fn ck519_daily_tools_preserve_ck524_single_rounding() {
         .gear_annual_milli
         .insert("tools".into(), 1000);
     building.level_records[0].ore_factor_pm = 400;
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let mut tool_total = 0;
     for _ in 0..61 {
         let needs = schedule_daily(definition, building, &pools, &[10_000_000], 365).unwrap();

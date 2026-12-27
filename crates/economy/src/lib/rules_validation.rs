@@ -3,7 +3,7 @@
 use super::{
     BTreeMap, BuildingCost, BuildingForm, DataError, EventRules, FOOD_NEED, FUEL_NEED, Genetics,
     Good, LifeCycle, Path, Peoples, Personality, RecipeInput, Rules, events, fs, good_categories,
-    land_claims, lifecycle, load_demographic_rules, load_tide, missing_data, spoilage, status,
+    land_claims, lifecycle, load_demographic_rules, load_travel, missing_data, spoilage, status,
     unique_ids,
 };
 
@@ -126,7 +126,7 @@ impl Rules {
                 religions: &rules.religions,
             },
         )?;
-        rules.tide = load_tide(path)?;
+        (rules.tide, rules.crossings) = load_travel(path)?;
         if rules.status_profile.is_empty() {
             return Err(DataError {
                 file: file.clone(),

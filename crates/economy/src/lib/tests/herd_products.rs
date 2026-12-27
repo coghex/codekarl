@@ -67,7 +67,7 @@ fn butcher_finishes_a_carcass_without_debiting_another_head() {
         .unwrap();
     building.herds[cattle] = 10;
     building.herds[pigs] = 10;
-    let pools = building_job_pools(farm, &building.method_levels).unwrap();
+    let pools = level_job_pools(farm, &building.method_levels).unwrap();
     let staffed = pool_staffing(&pools, &building.employment, &[0, 0, 0], 1).unwrap();
     let mut prices = vec![0; rules.goods.len()];
     let good = |id: &str| rules.goods.iter().position(|g| g.id == id).unwrap();
@@ -261,7 +261,7 @@ fn june_shearing_drains_the_flock_and_discards_unworked_fleece() {
         .recipe_state
         .fleece
         .insert("sheep".into(), 105 * 12_000);
-    let pools = building_job_pools(farm, &building.method_levels).unwrap();
+    let pools = level_job_pools(farm, &building.method_levels).unwrap();
     let staffed = pool_staffing(&pools, &building.employment, &[0, 0, 0], 1).unwrap();
     let mut output = vec![0; rules.goods.len()];
     let prices = vec![1; rules.goods.len()];

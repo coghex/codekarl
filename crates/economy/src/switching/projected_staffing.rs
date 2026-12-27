@@ -6,7 +6,7 @@ use super::{
 };
 
 #[cfg(test)]
-use super::trim_jobs;
+use super::{level_job_pools, trim_jobs};
 
 pub(super) fn definition<'a>(
     rules: &'a Rules,
@@ -79,8 +79,8 @@ pub(super) fn forecast_staffing(
     good: &str,
     levels: &[u32],
 ) -> Result<(u64, u64), DataError> {
-    let current = building_job_pools(def, &crate::working_method_levels(building)?)?;
-    let future = building_job_pools(def, levels)?;
+    let current = building_job_pools(def, building)?;
+    let future = level_job_pools(def, levels)?;
     let staffed = pool_staffing(
         &current,
         &building.employment,
@@ -129,72 +129,46 @@ pub(super) fn scale_fraction(scale: &ExactRatio) -> Fraction {
     }
 }
 
-/// [`forecast_staffing`] with each existing crew counted at its own cells' output factor (CK-459 §2.4): `scales` holds one
-/// factor per pool of the building's current levels. A job nobody holds yet is not here, so a hire counts at one.
+/// The standing crew of `good`'s job on `method`, each counted at its own cells' output factor (CK-459 §2.4), and its places:
+/// `scales` holds one factor per pool of the building's current levels.
 pub(super) fn forecast_staffing_crew(
     def: &BuildingType,
     building: &BuildingState,
     method: &Method,
     good: &str,
-    levels: &[u32],
     scales: &[ExactRatio],
 ) -> Result<(Fraction, u64), DataError> {
-    let current = building_job_pools(def, &crate::working_method_levels(building)?)?;
-    let future = building_job_pools(def, levels)?;
+    let pools = building_job_pools(def, building)?;
     let staffed = pool_staffing(
-        &current,
+        &pools,
         &building.employment,
         &vec![0; building.employment.len()],
         1,
     )?;
-    let crew = |index: usize, count: u64| {
-        Fraction::integer(u128::from(count)).mul(
-            &scales
-                .get(index)
-                .map_or_else(|| Fraction::integer(1), scale_fraction),
-        )
-    };
-    if let Some(id) = method.made_by.get(good) {
-        if let Some(target) = future.iter().find(|pool| pool.job.id == *id)
-            && let Some(index) = current.iter().position(|pool| pool.job.id == *id)
-        {
-            return Ok((
-                crew(index, staffed[index].min(target.places)),
-                target.places,
-            ));
-        }
-    } else {
-        let capacity = future
-            .iter()
-            .filter(|pool| !pool.job.manager)
-            .try_fold(0_u64, |sum, pool| sum.checked_add(pool.places))
-            .ok_or_else(|| missing_data("look.jobs".into(), "capacity overflow"))?;
-        let mut filled = 0_u64;
-        let mut workers = Fraction::integer(0);
-        for (index, (pool, &count)) in current.iter().zip(&staffed).enumerate() {
-            if pool.job.manager {
-                continue;
-            }
-            filled = filled
-                .checked_add(count)
-                .ok_or_else(|| missing_data("look.jobs".into(), "staffing overflow"))?;
-            workers = workers.add(&crew(index, count));
-        }
-        if filled > capacity {
-            workers = workers.mul(&Fraction::ratio(u128::from(capacity), u128::from(filled)));
-        }
-        return Ok((workers, capacity));
-    }
+    let one = pools
+        .iter()
+        .position(|pool| method.made_by.get(good) == Some(&pool.job.id));
+    let mut filled = 0_u64;
     let mut places = 0_u64;
     let mut workers = Fraction::integer(0);
-    for (index, (pool, &count)) in current.iter().zip(&staffed).enumerate() {
-        if pool.job.manager {
+    for (index, (pool, &count)) in pools.iter().zip(&staffed).enumerate() {
+        // The good's own job where it has one, or else every job but the managers'.
+        if one.map_or(pool.job.manager, |one| one != index) {
             continue;
         }
+        filled = filled
+            .checked_add(count)
+            .ok_or_else(|| missing_data("look.jobs".into(), "staffing overflow"))?;
         places = places
             .checked_add(pool.places)
-            .ok_or_else(|| missing_data("look.jobs".into(), "staffing overflow"))?;
-        workers = workers.add(&crew(index, count));
+            .ok_or_else(|| missing_data("look.jobs".into(), "capacity overflow"))?;
+        let scale = scales
+            .get(index)
+            .map_or_else(|| Fraction::integer(1), scale_fraction);
+        workers = workers.add(&Fraction::integer(u128::from(count)).mul(&scale));
+    }
+    if filled > places {
+        workers = workers.mul(&Fraction::ratio(u128::from(places), u128::from(filled)));
     }
     Ok((workers, places))
 }
@@ -252,7 +226,7 @@ fn projected_staffing_with(
     exact: &BuildingState,
     by_strength: bool,
 ) -> Result<(Vec<crate::JobPool>, Vec<Fraction>, Fraction), DataError> {
-    let before = building_job_pools(def, &crate::working_method_levels(building)?)?;
+    let before = building_job_pools(def, building)?;
     let current = pool_staffing(
         &before,
         &building.employment,
@@ -268,7 +242,7 @@ fn projected_staffing_with(
         })
         .ok_or_else(|| missing_data("look.jobs".into(), "staffing overflow"))?;
     let levels = crate::working_method_levels(exact)?;
-    let pools = building_job_pools(def, &levels)?;
+    let pools = building_job_pools(def, exact)?;
     let counts = pool_staffing(
         &pools,
         &exact.employment,

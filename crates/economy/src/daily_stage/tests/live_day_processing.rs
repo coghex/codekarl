@@ -139,7 +139,7 @@ fn ck519_same_step_raw_output_can_feed_a_recipe_without_double_credit() {
     let building = &mut place.buildings[farm];
     building.method_levels[method] = 1;
     crate::tests::sync_levels(&rules, building);
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let today = pools
         .iter()
         .map(|pool| {
@@ -256,7 +256,7 @@ fn ck519_place_morning_builds_reservations_from_effective_job_days() {
     crate::tests::sync_levels(&rules, building);
     let wood = crate::fixtures::good(&rules, "hardwood");
     building.stock[wood] = 2;
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let today = pools
         .iter()
         .map(|pool| {
@@ -350,4 +350,85 @@ fn ck519_place_morning_builds_reservations_from_effective_job_days() {
         place.pops[0].consumption.food_history.expected_kcal() - before,
         u128::from(rules.goods[oats].kcal)
     );
+}
+
+/// CK-757: a surplus fuel that a recipe made covers the homes' need from the day it was made.
+#[test]
+fn a_recipes_surplus_fuel_is_shared_by_the_need_of_its_day() {
+    let mut rules = crate::fixtures::shipped();
+    for kind in &mut rules.pop_types {
+        kind.fuel_need_milli_day = 0;
+        kind.fuel_heat_micro_per_degree_day = 9400;
+    }
+    let kind = rules
+        .buildings
+        .iter()
+        .position(|kind| kind.id == "farm")
+        .unwrap();
+    let method = rules.buildings[kind]
+        .methods
+        .iter()
+        .position(|method| method.id == "butter_making")
+        .unwrap();
+    rules.buildings[kind].methods[method].recipes = vec![crate::Recipe {
+        input: crate::RecipeInput::Good("oats".into()),
+        input_units: 1,
+        input_denominator: 1,
+        extra_inputs: vec![],
+        physical_byproducts: vec![],
+        work_milli: 1000,
+        outputs_milli: BTreeMap::from([("hardwood".into(), 4000)]),
+        season: None,
+    }];
+    let definition = &rules.buildings[kind];
+    let (oats, wood) = (
+        crate::fixtures::good(&rules, "oats"),
+        crate::fixtures::good(&rules, "hardwood"),
+    );
+    let prices = rules
+        .goods
+        .iter()
+        .map(|good| good.base_price)
+        .collect::<Vec<_>>();
+    // Only October has degree-hours: 26 in 31 days. From the 1st the year ahead has all of them in one run, a thousandth of a load a
+    // person. From the 31st it has 1 day and 30 days, which come to nothing, and the wood is alms.
+    for (day, expected) in [(1, [1, 1, 1, 1]), (31, [0, 0, 4, 0])] {
+        let (mut place, farm) =
+            crate::fuel::surplus::tests::four_homes(&rules, "farm", "butter_making");
+        for pop in &mut place.pops {
+            pop.stock.fill(0);
+        }
+        place.dh_months.fill(0);
+        place.dh_months[0] = 26;
+        place.dh_month_days = vec![31, 30, 31, 31, 28, 31, 30, 31, 30, 31, 31, 30];
+        place.buildings[farm].stock[oats] = 1;
+        let pools =
+            crate::level_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
+        let today = pools
+            .iter()
+            .map(|pool| {
+                (
+                    (u32::try_from(farm).unwrap(), 0, pool.job.id.clone()),
+                    pool.places * 1_000_000,
+                )
+            })
+            .collect();
+        let mut morning = plan_place_morning_at(
+            &rules,
+            &place,
+            &crate::contracts::ContractBook::default(),
+            &prices,
+            crate::fixtures::noon(769, 10, day),
+            &today,
+            &daily_production::PresentCrews::new(),
+        )
+        .unwrap();
+        let rates = crate::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
+        let made = morning[farm]
+            .process_reserved(&rules, &mut place, farm, &prices, 10, &[1000], &rates)
+            .unwrap();
+        assert_eq!(made.produced[wood], 4);
+        let held = place.pops.iter().map(|pop| pop.stock[wood]);
+        assert_eq!(held.collect::<Vec<_>>(), expected, "{day} October");
+    }
 }

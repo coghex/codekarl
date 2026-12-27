@@ -40,7 +40,7 @@ pub fn select_primary_for_month(
 
 /// Count original anonymous adults who can be selected for the next movement hire.
 /// All eligible workers count while a shared leave slot remains; the caller applies
-/// leave, range, offer and destination sex-capacity eligibility.
+/// leave, range, offer and destination sex-capacity eligibility. With `only_idle` nobody who has work counts.
 ///
 /// # Errors
 /// Rejects an inconsistent home or employment roster.
@@ -51,6 +51,7 @@ pub fn movement_pool(
     pop: usize,
     named: &Population,
     ledger: &StagedLedger,
+    only_idle: bool,
 ) -> Result<SexCounts, DataError> {
     let population = place.pops.get(pop).ok_or_else(fail)?;
     let home = place
@@ -69,6 +70,12 @@ pub fn movement_pool(
             .checked_sub(employed)
             .ok_or_else(fail)?;
     }
+    if only_idle {
+        return Ok(SexCounts {
+            men: unemployed[0],
+            women: unemployed[1],
+        });
+    }
     let mut original_ordinary = [0_u64; 2];
     let mut original_managers = [0_u64; 2];
     let mut all_ordinary = 0_u64;
@@ -78,13 +85,8 @@ pub fn movement_pool(
             .iter()
             .find(|item| item.id == building.kind)
             .ok_or_else(fail)?;
-        let levels = if definition.methods.is_empty() {
-            vec![building.levels]
-        } else {
-            crate::working_method_levels(building)?
-        };
         let id = u32::try_from(index).map_err(|_| fail())?;
-        for pool in crate::building_job_pools(definition, &levels)? {
+        for pool in crate::building_job_pools(definition, building)? {
             for sex_index in 0..2 {
                 let sex = if sex_index == 0 { Sex::Man } else { Sex::Woman };
                 let live = rosters[sex_index]
@@ -169,12 +171,7 @@ fn select_primary_impl(
             .iter()
             .find(|item| item.id == building.kind)
             .ok_or_else(fail)?;
-        let levels = if definition.methods.is_empty() {
-            vec![building.levels]
-        } else {
-            crate::working_method_levels(building)?
-        };
-        let pools = crate::building_job_pools(definition, &levels)?;
+        let pools = crate::building_job_pools(definition, building)?;
         let id = u32::try_from(index).map_err(|_| fail())?;
         let count = |s: usize, job: &str| {
             let sex = if s == 0 { Sex::Man } else { Sex::Woman };

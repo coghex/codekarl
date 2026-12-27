@@ -34,7 +34,7 @@ fn ck519_recipe_work_uses_the_producer_pool_and_manager_factor() {
     let building = &mut place.buildings[index];
     building.method_levels[method] = 1;
     crate::tests::sync_levels(&rules, building);
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let staffed = pools
         .iter()
         .map(|pool| pool.places * 1_000_000)

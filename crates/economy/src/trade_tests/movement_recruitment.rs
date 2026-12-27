@@ -27,7 +27,7 @@ fn movement_candidates_follow_local_then_nearby_range_and_leave_limits() {
     };
     let ledger = place_movement::StagedLedger::snapshot_world(&rules, &economy).unwrap();
     let definition = rules.buildings.iter().find(|b| b.id == "demesne").unwrap();
-    let job = building_job_pools(definition, &[1])
+    let job = level_job_pools(definition, &[1])
         .unwrap()
         .into_iter()
         .find(|p| p.job.id == "milkers")
@@ -118,7 +118,7 @@ fn chosen_hires_commit_source_leave_and_carry_only_after_success() {
     assert!(staff.add_sex_job("peasant_labour", Sex::Man, 1));
     place.pops[0].employment[source] = staff.clone();
     let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
-    let pool = building_job_pools(definition, &[1, 0, 0, 0])
+    let pool = level_job_pools(definition, &[1, 0, 0, 0])
         .unwrap()
         .into_iter()
         .find(|p| p.job.id == "peasant_labour")
@@ -266,7 +266,7 @@ fn chosen_movement_creates_a_local_destination_and_settles_it() {
     ];
     place.buildings[destination].method_levels[0] = 1;
     let definition = rules.buildings.iter().find(|b| b.id == "demesne").unwrap();
-    let pool = building_job_pools(definition, &place.buildings[destination].method_levels)
+    let pool = level_job_pools(definition, &place.buildings[destination].method_levels)
         .unwrap()
         .into_iter()
         .find(|p| p.job.id == "field_hands")

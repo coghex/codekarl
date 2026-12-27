@@ -103,11 +103,12 @@ pub fn heavy_work_at_home(
             .buildings
             .iter()
             .find(|definition| definition.id == building.kind)?;
-        let levels = crate::working_method_levels(building).ok()?;
         let employment = building.employment.get(pop)?;
         for (job, counts) in &employment.sex_jobs {
             for sex in [Sex::Man, Sex::Woman] {
-                let (rate, _) = rules.causes.work_rate(definition, &levels, job, sex)?;
+                let (rate, _) = rules
+                    .causes
+                    .standing_work_rate(definition, building, job, sex)?;
                 if rate < ck_sim::exact_ratio::ExactRatio::from(1000) {
                     continue;
                 }

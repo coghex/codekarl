@@ -141,12 +141,7 @@ pub fn reconcile_named_staff(
                 .iter()
                 .find(|d| d.id == building.kind)
                 .ok_or_else(|| missing_data("employment".into(), "building missing"))?;
-            let levels = if def.methods.is_empty() {
-                vec![building.levels]
-            } else {
-                building.method_levels.clone()
-            };
-            for (order, pool) in building_job_pools(def, &levels)?.into_iter().enumerate() {
+            for (order, pool) in building_job_pools(def, building)?.into_iter().enumerate() {
                 let count = entry.sex_jobs.get(&pool.job.id).map_or(0, |s| match sex {
                     population::Sex::Woman => s.women,
                     population::Sex::Man => s.men,
@@ -207,12 +202,7 @@ pub(super) fn select_provisional_release(
                 .iter()
                 .find(|d| d.id == building.kind)
                 .ok_or_else(|| missing_data("employment".into(), "building missing"))?;
-            let levels = if definition.methods.is_empty() {
-                vec![building.levels]
-            } else {
-                building.method_levels.clone()
-            };
-            for (order, pool) in building_job_pools(definition, &levels)?
+            for (order, pool) in building_job_pools(definition, building)?
                 .into_iter()
                 .enumerate()
             {
@@ -318,12 +308,7 @@ pub(super) fn fill_starting_employment(
             .iter()
             .find(|d| d.id == state.kind)
             .expect("validated building");
-        let levels = if def.methods.is_empty() {
-            vec![state.levels]
-        } else {
-            state.method_levels.clone()
-        };
-        let mut pools = building_job_pools(def, &levels).expect("validated job pools");
+        let mut pools = building_job_pools(def, state).expect("validated job pools");
         // After the managers, the jobs women may hold least come first, so that men are not hired away from them (CK-704).
         pools.sort_by_key(|pool| {
             let women = pool.job.sex_max.as_ref().map_or(1000, |most| most.women);
@@ -332,17 +317,28 @@ pub(super) fn fill_starting_employment(
         for pool in pools {
             turns.push(OpeningTurn {
                 building,
+                fuel_hands: state.fuel_hands.get(&pool.job.id).copied(),
                 job: pool.job,
                 places: pool.places,
                 carry: population::HireCarry::default(),
             });
         }
     }
-    for pass in 0..2 {
+    // The third pass fills a camp by need above its fuel hands, from the people still without work (CK-740).
+    for pass in 0..3 {
         for turn in &mut turns {
-            if pass == 0 && turn.job.sex_target.is_none() {
+            let sits_out = match pass {
+                0 => turn.job.sex_target.is_none(),
+                1 => false,
+                _ => turn.fuel_hands.is_none(),
+            };
+            if sits_out {
                 continue;
             }
+            let most = turn
+                .fuel_hands
+                .filter(|_| pass < 2)
+                .map_or(turn.places, |hands| hands.min(turn.places));
             let eligible = opening_eligible(pops, buildings, turn);
             loop {
                 let filled: u64 = buildings[turn.building]
@@ -350,7 +346,7 @@ pub(super) fn fill_starting_employment(
                     .iter()
                     .map(|e| e.jobs.get(&turn.job.id).copied().unwrap_or(0))
                     .sum();
-                let open = turn.places.saturating_sub(filled);
+                let open = most.saturating_sub(filled);
                 if open == 0 {
                     break;
                 }
@@ -365,7 +361,7 @@ pub(super) fn fill_starting_employment(
                 });
                 let space = [Sex::Woman, Sex::Man]
                     .map(|sex| opening_space(&buildings[turn.building], turn, sex));
-                let Some(selected) = call_next(turn, pass, raw, space) else {
+                let Some(selected) = call_next(turn, pass.min(1), raw, space) else {
                     break;
                 };
                 opening_assign(pops, buildings, &mut available, turn, &eligible, selected);

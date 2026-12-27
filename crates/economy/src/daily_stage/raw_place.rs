@@ -207,7 +207,7 @@ impl RawPlaceDay<'_> {
                 .checked_add(opened)
                 .ok_or_else(fail)?;
         }
-        crate::route_daily_raw(self.rules, place, index, output, ledger)
+        crate::route_daily_raw(self.rules, place, index, output, self.date, ledger)
     }
 
     /// Gather today's manure at a building, let what is drying dry another day, and give the bundles that are now dry, by good.
@@ -255,8 +255,7 @@ impl RawPlaceDay<'_> {
     ) -> Result<u64, DataError> {
         let fail = || crate::missing_data("production.raw".into(), "invalid herders' work");
         let building = &place.buildings[index];
-        let pools =
-            crate::building_job_pools(definition, &crate::working_method_levels(building)?)?;
+        let pools = crate::building_job_pools(definition, building)?;
         let nominal = daily_production::pooled_effective_days(
             u32::try_from(index).map_err(|_| fail())?,
             &pools,
@@ -515,10 +514,7 @@ impl RawPlaceDay<'_> {
                 self.rules,
                 place,
                 index,
-                &crate::building_job_pools(
-                    definition,
-                    &crate::working_method_levels(&place.buildings[index])?,
-                )?,
+                &crate::building_job_pools(definition, &place.buildings[index])?,
                 self.crews,
             )
             .ok_or_else(fail)?;

@@ -294,6 +294,30 @@ pub(crate) fn give_vehicle(
     Ok(number)
 }
 
+/// Makes free vehicles of the boats whose levels are gone, once the step that took the levels stands: place by place, each to the
+/// first pop of its building's kind of owner that has people, else to the first pop that has any. Without people it is lost.
+///
+/// # Errors
+/// Vehicle numbers used up.
+pub(crate) fn give_freed_boats(
+    places: &mut [PlaceState],
+    counters: &mut TradeCounters,
+) -> Result<(), DataError> {
+    for place in places {
+        for (owner, kind) in std::mem::take(&mut place.trade.freed_boats) {
+            let first = |kind: Option<&str>| {
+                place.pops.iter().position(|pop| {
+                    pop.workers + pop.dependents > 0 && kind.is_none_or(|kind| pop.kind == kind)
+                })
+            };
+            if let Some(pop) = first(Some(owner)).or_else(|| first(None)) {
+                give_vehicle(place, counters, pop, kind as usize)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Gives up a job that was not started in time: it holds no people, a live animal goes back as 11b.1 says and the rest stays with it
 /// and is on offer, and its goods go back to the trader as room allows (r5 3.4).
 fn give_up(rules: &Rules, place: &mut PlaceState, index: usize, now: u64) -> Result<(), DataError> {

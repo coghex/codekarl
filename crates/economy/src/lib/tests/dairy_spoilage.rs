@@ -224,7 +224,7 @@ fn butter_uses_pooled_production_path_for_milk_salt_and_byproduct() {
     building.employment[0]
         .jobs
         .insert("peasant_labour".into(), 1);
-    let pools = building_job_pools(farm, &building.method_levels).unwrap();
+    let pools = level_job_pools(farm, &building.method_levels).unwrap();
     let staffed = vec![ExactRatio::ONE];
     let prices: Vec<_> = rules.goods.iter().map(|good| good.base_price).collect();
     let mut output = vec![0; rules.goods.len()];
@@ -297,7 +297,7 @@ fn constrained_butter_pool_fills_levels_in_record_order() {
     building.stock.fill(0);
     building.stock[cow] = 50;
     building.stock[salt] = 2;
-    let pools = building_job_pools(farm, &building.method_levels).unwrap();
+    let pools = level_job_pools(farm, &building.method_levels).unwrap();
     let staffed = vec![ExactRatio::from(2)];
     let prices = rules
         .goods

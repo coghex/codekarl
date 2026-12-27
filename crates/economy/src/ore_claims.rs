@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ck_sim::{Canonical, CanonicalError, Reader};
 
+pub mod across_water;
 pub mod free_ground;
 
 /// The method that takes ore, with its own limit, weights and claims that may run over.
@@ -314,8 +315,11 @@ pub struct OreReach {
     pub grid: std::sync::Arc<OreGrid>,
     /// This place's position and range.
     pub site: OreSite,
-    /// The piece of land this place may cut wood and turf on; none when the water lies between, or on a map without them.
+    /// The piece of land this place may cut wood and turf on without a boat; none when the water lies between, or on a map
+    /// without them.
     pub piece: Option<u32>,
+    /// What an island place cuts across the water; none for every other place.
+    pub across: Option<std::sync::Arc<across_water::AcrossWater>>,
     /// Scenario-order place index.
     pub place: usize,
     /// Snapshot of standing holders for this look; pending plans do not reserve cells.
@@ -528,6 +532,10 @@ pub fn validate_saved_claims(
                     cuts |= cuts_wood_or_turf(method);
                     continue;
                 }
+                // Only wood and turf are fetched by boat (CK-740), and a level given up frees the boat its record names.
+                if record.boat.is_some() {
+                    return Err(format!("{name}: a boat on a level that digs ore"));
+                }
                 let claim = record
                     .ore_claim
                     .as_ref()
@@ -539,6 +547,9 @@ pub fn validate_saved_claims(
                     .carry_factor_pm();
                 if record.ore_factor_pm != factor {
                     return Err(format!("{name}: ore carry factor does not match claim"));
+                }
+                if record.weight_pm != factor {
+                    return Err(format!("{name}: weight does not match claim"));
                 }
                 if claim
                     .cells
@@ -606,30 +617,45 @@ fn hold_standing_cut(
     holder: OreHolder,
     holders: &mut OreHolders,
 ) -> Result<(), &'static str> {
+    let cut = rules.outside_ground.reach_of(method);
+    let place = land.and_then(|land| land.ore_reach.as_ref());
+    let need = u64::from(method.cells_per_level.unwrap_or(0));
     let Some(claim) = &record.ore_claim else {
-        return if record.ore_factor_pm == 1000 {
-            Ok(())
+        // A level without a claim stands on own ground, and only the place says whether that takes a boat (CK-740).
+        let carriage = match cut.zip(place) {
+            Some((cut, place)) => {
+                place.standing_carriage(rules, method, cut, need, &[], record.boat)?
+            }
+            None if record.boat.is_some() => return Err("a boat on a level that cuts nothing"),
+            None => across_water::Carriage::FULL,
+        };
+        return if record.ore_factor_pm != carriage.factor_pm {
+            Err(if carriage == across_water::Carriage::FULL {
+                "carry factor of a level without a claim is not 1000"
+            } else {
+                "carry factor does not match own ground across the water"
+            })
+        } else if record.weight_pm != carriage.weight_pm {
+            Err("weight does not match own ground")
         } else {
-            Err("carry factor of a level without a claim is not 1000")
+            Ok(())
         };
     };
-    let (ground, reach) = rules
-        .outside_ground
-        .reach_of(method)
-        .ok_or("claim on another method")?;
-    let place = land
-        .and_then(|land| land.ore_reach.as_ref())
-        .ok_or("outside cell is not free ground for the place")?;
+    let cut = cut.ok_or("claim on another method")?;
+    let place = place.ok_or("outside cell is not free ground for the place")?;
     if claim.cells.is_empty() {
         return Err("claim takes no free cell");
     }
     if record.ground.as_deref() != Some(method.resource.as_str()) {
         return Err("claim on a level of another ground");
     }
-    let need = u64::from(method.cells_per_level.unwrap_or(0));
-    let placed = free_ground::check_cut(claim, need, place, ground, reach)?;
-    if record.ore_factor_pm != placed.factor_pm(reach.half_m) {
+    let own = free_ground::check_amounts(claim, need)?;
+    let carriage = place.standing_carriage(rules, method, cut, own, &claim.cells, record.boat)?;
+    if record.ore_factor_pm != carriage.factor_pm {
         return Err("carry factor does not match claim");
+    }
+    if record.weight_pm != carriage.weight_pm {
+        return Err("weight does not match claim");
     }
     if holders.hold_cells(holder, &claim.cells) {
         Ok(())
@@ -658,16 +684,21 @@ fn check_pending_cuts(
     {
         return Err("destination on another ground than the method cuts");
     }
+    let cut = rules.outside_ground.reach_of(target);
+    let place = land.and_then(|land| land.ore_reach.as_ref());
     if plan.ore_claims.is_empty() {
-        return Ok(());
+        // No move founds a level across the water, and a missing claim does not make its ground local (CK-740).
+        return if cut
+            .zip(place)
+            .is_some_and(|((ground, _), place)| place.own_across(ground))
+        {
+            Err("a move onto own ground across the water")
+        } else {
+            Ok(())
+        };
     }
-    let (ground, reach) = rules
-        .outside_ground
-        .reach_of(target)
-        .ok_or("claims on another method")?;
-    let place = land
-        .and_then(|land| land.ore_reach.as_ref())
-        .ok_or("outside cell is not free ground for the place")?;
+    let (ground, reach) = cut.ok_or("claims on another method")?;
+    let place = place.ok_or("outside cell is not free ground for the place")?;
     let need = u64::from(target.cells_per_level.unwrap_or(0));
     free_ground::check_cut_plan(
         &plan.ore_claims,
@@ -748,20 +779,30 @@ impl OreClaim {
     /// The exact whole-per-mille weighted factor of this claim, where a cell yields half at `half_metres` beyond the edge.
     #[must_use]
     pub fn factor_pm(&self, half_metres: u32) -> u16 {
-        let half = u64::from(half_metres);
-        let mut weight = u128::from(self.local_pm) * 1_000;
-        let mut amount = u128::from(self.local_pm);
-        for cell in &self.cells {
-            let value = u128::from(cell.ore_pm);
-            let factor = 1_000 * half / (half + u64::from(cell.carry_metres));
-            weight += value * u128::from(factor);
-            amount += value;
-        }
-        if amount == 0 {
-            return 0;
-        }
-        u16::try_from(weight / amount).unwrap_or(1000)
+        mean_factor_pm(
+            half_metres,
+            std::iter::once((self.local_pm, 0)).chain(
+                self.cells
+                    .iter()
+                    .map(|cell| (u64::from(cell.ore_pm), cell.carry_metres)),
+            ),
+        )
     }
+}
+
+/// The mean weight of amounts at their distances in whole metres, in thousandths, where one yields half at `half_metres`.
+fn mean_factor_pm(half_metres: u32, amounts: impl Iterator<Item = (u64, u32)>) -> u16 {
+    let half = u64::from(half_metres);
+    let (mut weight, mut amount) = (0_u128, 0_u128);
+    for (value, metres) in amounts {
+        let value = u128::from(value);
+        weight += value * u128::from(1_000 * half / (half + u64::from(metres)));
+        amount += value;
+    }
+    if amount == 0 {
+        return 0;
+    }
+    u16::try_from(weight / amount).unwrap_or(1000)
 }
 
 #[cfg(test)]

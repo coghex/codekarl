@@ -41,7 +41,7 @@ fn day(rules: &Rules, state: &mut EconomyState, date: Date, work_pm: u64) -> u64
     let kind = &place.buildings[0].kind;
     let definition = rules.buildings.iter().find(|b| b.id == *kind).unwrap();
     let levels = crate::working_method_levels(&place.buildings[0]).unwrap();
-    let today = crate::building_job_pools(definition, &levels)
+    let today = crate::level_job_pools(definition, &levels)
         .unwrap()
         .iter()
         .map(|pool| ((0, 0, pool.job.id.clone()), pool.places * 1000 * work_pm))

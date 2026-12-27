@@ -3874,6 +3874,9 @@ fn ck467_accepted_seed_768_reference() {
         // manure, which homes gather and burn from the year before the start on. The archive and the logs are unchanged.
         // CK-744 has the owner households of one building draw from its store by their shares, and CK-745 shares open places between households of
         // one kind; both change the opening's economy where a place has two such households. The archive and the logs are unchanged.
+        // CK-740 lets islanders cut wood and turf across the water by boat, CK-757 has surplus wood, turf and manure cover the homes' need month by
+        // month, and CK-760 puts the homes' year of fuel before the workshops' wood in the year before the start; all three change the opening's
+        // economy. The archive and the logs are unchanged.
         // The lovers' kinship fix makes a grandparent and grandchild kin, which takes three lines of two such pairs out of the life logs. The archive
         // and the economy are unchanged.
         let expected = if day == 0 {
@@ -3882,7 +3885,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_608,
                 0x8d28_45be_d297_f93a,
-                0xa348_0c25_b94c_d55b,
+                0x40ec_ede0_a7b5_e5bb,
             )
         } else {
             (
@@ -3890,7 +3893,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_872,
                 0xe8ef_c2a9_a3c6_45ed,
-                0xdc16_91f4_5bd3_a69a,
+                0x7ce6_5e11_cd04_30b4,
             )
         };
         actuals.push((
@@ -3995,7 +3998,7 @@ fn ck536_report_opening(
     rules: &ck_economy::Rules,
     output: &std::ffi::OsStr,
 ) {
-    let land = crate::game::economy::land_counts(scenario, &rules.terrain_order).unwrap();
+    let land = crate::game::economy::land_counts(scenario, rules).unwrap();
     let old_ids: Vec<_> = scenario
         .locations
         .iter()
@@ -4138,7 +4141,7 @@ fn the_768_start_places_a_wrights_workshop_exactly_where_the_rule_says() {
     let directory = assets().join("scenarios/ireland-768");
     let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
     let (scenario, economy, _) = super::shipped_structural_fixture();
-    let land = land_counts(&scenario, &rules.terrain_order).unwrap();
+    let land = land_counts(&scenario, &rules).unwrap();
     let (mut with, mut two) = (0, 0);
     for (location, land) in scenario
         .locations
@@ -4367,8 +4370,8 @@ fn the_768_start_moves_the_recorded_woodcutting_into_peasant_camps() {
     );
 }
 
-/// CK-735: a place that the water cuts off from its forest at all tides gets no camp by need, and one that a tide joins
-/// to the shore does.
+/// CK-735 and CK-740: a place that the water cuts off from its forest at all tides cuts it across the water, each level with a
+/// boat, and one that a tide joins to the shore goes on foot.
 #[test]
 fn the_768_start_cuts_on_free_ground_by_need() {
     let (_, economy, _) = super::shipped_structural_fixture();
@@ -4395,10 +4398,19 @@ fn the_768_start_cuts_on_free_ground_by_need() {
         "church_island_valentia",
         "church_island_currane",
     ] {
-        assert!(camp(island).is_none() && claims(island) == 0, "{island}");
+        let levels = &camp(island)
+            .unwrap_or_else(|| panic!("{island}"))
+            .level_records;
+        assert!(
+            levels.iter().all(|level| level.boat.is_some()) && !levels.is_empty(),
+            "{island}"
+        );
     }
-    assert!(camp("tara").is_some() && claims("tara") > 0);
-    assert!(camp("inishkeel").is_some(), "its listed camp");
+    let on_foot = |id| {
+        camp(id).is_some_and(|camp| camp.level_records.iter().all(|level| level.boat.is_none()))
+    };
+    assert!(on_foot("tara") && claims("tara") > 0);
+    assert!(on_foot("inishkeel"), "its listed camp");
     // Its own land has forest enough for the one level.
     let levels = camp("illaunloughan").map(|camp| (camp.levels, camp.owner_type.as_deref()));
     assert_eq!(levels, Some((1, Some("religious"))));
@@ -4467,7 +4479,7 @@ fn the_768_start_cuts_turf_on_tailtius_raised_bog() {
     let (_dir, game, _) = shipped(768);
     let scenario = ck_map::load_scenario(assets().join("scenarios/ireland-768")).unwrap();
     let economy = &game.simulation.state().economy;
-    let land = crate::game::economy::land_counts(&scenario, &rules.terrain_order).unwrap();
+    let land = crate::game::economy::land_counts(&scenario, &rules).unwrap();
     let at = scenario
         .locations
         .iter()

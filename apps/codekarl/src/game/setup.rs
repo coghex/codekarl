@@ -277,6 +277,8 @@ fn the_picture_shades_free_forest_and_bog_and_colours_the_cells_cut_there() {
             cells: vec![u32::try_from(cut).unwrap()],
         }),
         ore_factor_pm: 900,
+        weight_pm: 900,
+        boat: None,
         paused: false,
         number: 0,
         method: 0,
@@ -920,7 +922,7 @@ pub(crate) fn seed_disease_opening(
     seed: u64,
     start: GameTime,
 ) -> Result<(), String> {
-    let land = economy::land_counts(scenario, &rules.terrain_order)?;
+    let land = economy::land_counts(scenario, rules)?;
     let ports: BTreeMap<&str, bool> = scenario
         .locations
         .iter()
@@ -1428,7 +1430,7 @@ impl Prepared {
             .map(|location| location.id.clone())
             .collect();
         let land_by_place = if let Some(rules) = self.economy_rules.as_deref() {
-            economy::land_counts(&self.scenario, &rules.terrain_order)
+            economy::land_counts(&self.scenario, rules)
                 .expect("the already-loaded scenario has valid catchments")
                 .into_iter()
                 .enumerate()
@@ -2486,7 +2488,7 @@ impl DayTables {
         let (mut quality_by_place, mut land_by_place, mut shelter_by_place) =
             (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
         if let Some(rules) = rules {
-            for (index, land) in economy::land_counts(scenario, &rules.terrain_order)?
+            for (index, land) in economy::land_counts(scenario, rules)?
                 .into_iter()
                 .enumerate()
             {
@@ -7838,7 +7840,7 @@ pub(super) mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "c9151a6fb130c70b"
+            "c54746982b5604ba"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();
@@ -8606,6 +8608,8 @@ pub(super) mod stretch_save_tests {
                     record.ground = None;
                     record.ore_claim = None;
                     record.ore_factor_pm = 1000;
+                    record.weight_pm = 1000;
+                    record.boat = None;
                     record.paused = false;
                     record.paydays = ck_economy::MATURE_PAYDAYS;
                     record.paydays_at_pause = None;

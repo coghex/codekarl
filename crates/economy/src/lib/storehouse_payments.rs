@@ -385,7 +385,7 @@ pub(super) fn storage_keeper_claims_with_days(
         .iter()
         .find(|item| item.id == building.kind)
         .ok_or_else(|| missing_data("wages.storage".into(), "missing storage definition"))?;
-    let pools = building_job_pools(definition, &[building.levels])?;
+    let pools = building_job_pools(definition, building)?;
     for (keeper, employment) in building.employment.iter().enumerate() {
         let staffed = staffed_job_days(
             &pools,

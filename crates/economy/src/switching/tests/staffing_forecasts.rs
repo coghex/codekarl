@@ -110,7 +110,7 @@ fn ck459_a_standing_strong_crew_raises_the_standing_forecast_and_the_wage_offer(
     let (strong, farm) = build(12);
     let (plain, _) = build(10);
     let levels = crate::working_method_levels(&strong.buildings[farm]).unwrap();
-    let pools = building_job_pools(def, &levels).unwrap();
+    let pools = level_job_pools(def, &levels).unwrap();
     let scales_of = |place: &PlaceState| {
         crate::body::production_factors_for(
             &rules,
@@ -138,7 +138,6 @@ fn ck459_a_standing_strong_crew_raises_the_standing_forecast_and_the_wage_offer(
             &place.buildings[farm],
             &def.methods[turf],
             &good,
-            &levels,
             &scales_of(place),
         )
         .unwrap()
@@ -149,7 +148,11 @@ fn ck459_a_standing_strong_crew_raises_the_standing_forecast_and_the_wage_offer(
     // Over a full pool of ten places the two held men are at 1.10 and the eight open places at one.
     let crew = CrewFactors::of(&rules, &strong.pops, &strong.buildings[farm], def).unwrap();
     assert_eq!(
-        crew.good_factor(&def.methods[turf], &good),
+        crew.good_factor(
+            &def.methods[turf],
+            &good,
+            &crate::tests::level(0, 0, None, 1)
+        ),
         Fraction::ratio(102, 100),
         "(2 x 11/10 + 8) / 10 over the pool"
     );
@@ -298,7 +301,7 @@ fn look_month_output_follows_exact_projected_staffing() {
         .find(|building| building.id == "farm")
         .unwrap();
     let building = &place.buildings[0];
-    let pools = building_job_pools(def, &crate::working_method_levels(building).unwrap()).unwrap();
+    let pools = level_job_pools(def, &crate::working_method_levels(building).unwrap()).unwrap();
     let full = pools
         .iter()
         .map(|pool| ExactRatio::from(pool.places))
@@ -385,7 +388,7 @@ fn ck459_the_look_primes_raw_inputs_from_its_own_crew_and_active_levels() {
         labour: BTreeMap::new(),
     };
     let building = place.buildings[shop].clone();
-    let pools = building_job_pools(def, &crate::working_method_levels(&building).unwrap()).unwrap();
+    let pools = level_job_pools(def, &crate::working_method_levels(&building).unwrap()).unwrap();
     let standing = crew_production_staffing(&rules, &place.pops, &building, &pools, false).unwrap();
     let primed = |building: &BuildingState,
                   month: u8,
@@ -538,11 +541,19 @@ fn ck459_each_good_takes_its_producing_jobs_crew_factor() {
     let crew = CrewFactors::of(&rules, &place.pops, &place.buildings[shop], def).unwrap();
     // The full strong crew of field hands makes oats at 1.10; the nuns, a light job nobody holds, make linen at one.
     assert_eq!(
-        crew.good_factor(&def.methods[method], "oats"),
+        crew.good_factor(
+            &def.methods[method],
+            "oats",
+            &crate::tests::level(0, 0, None, 1)
+        ),
         Fraction::ratio(11, 10)
     );
     assert_eq!(
-        crew.good_factor(&def.methods[method], "linen"),
+        crew.good_factor(
+            &def.methods[method],
+            "linen",
+            &crate::tests::level(0, 0, None, 1)
+        ),
         Fraction::integer(1)
     );
 }
@@ -643,7 +654,7 @@ fn ck459_a_standing_strong_smith_raises_the_standing_recipe_forecasts() {
         "the offer's recipe value follows the smiths' strength"
     );
     // The same crew in the look's projection: it produces at its factor, but tool and crew upkeep stay on the nominal days.
-    let pools = building_job_pools(
+    let pools = level_job_pools(
         def,
         &crate::working_method_levels(&strong.buildings[shop]).unwrap(),
     )
@@ -697,7 +708,11 @@ fn ck459_a_standing_strong_smith_raises_the_standing_recipe_forecasts() {
     let (half, shop) = build(12, 1);
     let crew = CrewFactors::of(&rules, &half.pops, &half.buildings[shop], def).unwrap();
     assert_eq!(
-        crew.good_factor(&def.methods[0], "iron_tools"),
+        crew.good_factor(
+            &def.methods[0],
+            "iron_tools",
+            &crate::tests::level(0, 0, None, 1)
+        ),
         Fraction::ratio(21, 20)
     );
 }

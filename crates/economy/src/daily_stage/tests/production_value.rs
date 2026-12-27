@@ -35,7 +35,7 @@ fn ck499_daily_value_ring_records_full_condition_at_each_opening_price() {
     crate::tests::sync_levels(&rules, &mut place.buildings[index]);
     let mut building = place.buildings[index].clone();
     building.condition.value = 30_000;
-    let pools = crate::building_job_pools(definition, &building.method_levels).unwrap();
+    let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
     let today = pools
         .iter()
         .map(|pool| {

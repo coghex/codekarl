@@ -84,7 +84,7 @@ pub fn staffed_made_goods(rules: &Rules, place: &PlaceState) -> Result<BTreeSet<
             .find(|def| def.id == building.kind)
             .ok_or_else(|| error("unknown building definition"))?;
         let working = crate::working_method_levels(building)?;
-        let pools = crate::building_job_pools(definition, &working)?;
+        let pools = crate::building_job_pools(definition, building)?;
         let away = vec![0; building.employment.len()];
         let staffed = crate::pool_staffing(&pools, &building.employment, &away, 1)?;
         let work = work_budgets(definition, building, &pools, &staffed, 1000)?;

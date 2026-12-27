@@ -6,6 +6,12 @@ use std::collections::BTreeMap;
 
 use num_bigint::BigUint;
 
+mod schedule;
+pub(crate) mod surplus;
+
+pub(crate) use schedule::Schedule;
+pub(crate) use surplus::{Homes, Origin, SurplusDay, is_home_fuel};
+
 /// Rank class members by price per effective class unit, preserving good order on ties.
 pub(super) fn class_ranking(
     rules: &Rules,
@@ -88,7 +94,11 @@ pub(super) fn comfort_heat(good: &crate::Good, units: u128) -> u128 {
 
 /// The heat that a stock can give an extra fire: that of its fuels but manure, with the hearth's, and none without a whole unit of such
 /// a fuel.
-fn comfort_holding(rules: &Rules, stock: &[u64], hearth: u64) -> Result<u128, DataError> {
+pub(super) fn comfort_holding(
+    rules: &Rules,
+    stock: &[u64],
+    hearth: u64,
+) -> Result<u128, DataError> {
     let overflow = || missing_data("fuel.comfort".to_owned(), "holding overflow");
     let heat = rules
         .goods
@@ -370,6 +380,25 @@ pub(super) fn comfort_target(
         .ok_or_else(overflow)
 }
 
+/// What a home sets aside for comfort of the fuel in `stock` and its hearth, when it had `set_aside` before: what it had, and the
+/// heat it holds above its year's need, up to a year's comfort and to the fuel that gives comfort.
+pub(super) fn comfort_set_aside(
+    rules: &Rules,
+    place: &PlaceState,
+    pop: &PopState,
+    stock: &[u64],
+    hearth: u64,
+    set_aside: u128,
+) -> Result<u128, DataError> {
+    let holding = fuel_holding(rules, stock, hearth)?;
+    let survival = fuel_year_target(rules, place, pop)?;
+    let comfort = comfort_target(rules, place, pop)?;
+    let assigned = set_aside.min(holding).min(comfort);
+    let surplus = holding.saturating_sub(assigned).saturating_sub(survival);
+    let fire = comfort_holding(rules, stock, hearth)?;
+    Ok((assigned + surplus.min(comfort - assigned)).min(fire))
+}
+
 #[cfg(test)]
 pub(super) fn assign_comfort(rules: &Rules, place: &mut PlaceState) -> Result<(), DataError> {
     assign_comfort_with_locks(rules, place, &crate::contracts::PlaceEstateLocks::default())
@@ -399,23 +428,14 @@ pub(super) fn assign_comfort_with_locks(
                     .collect::<Result<Vec<_>, _>>()?,
             )
         };
-        let holding = fuel_holding(
+        let new = comfort_set_aside(
             rules,
+            place,
+            pop,
             available.as_deref().unwrap_or(&pop.stock),
             pop.consumption.hearth_milli,
+            u128::from(pop.consumption.comfort_milli),
         )?;
-        let survival = fuel_year_target(rules, place, pop)?;
-        let comfort = comfort_target(rules, place, pop)?;
-        let assigned = u128::from(pop.consumption.comfort_milli)
-            .min(holding)
-            .min(comfort);
-        let surplus = holding.saturating_sub(assigned).saturating_sub(survival);
-        let fire = comfort_holding(
-            rules,
-            available.as_deref().unwrap_or(&pop.stock),
-            pop.consumption.hearth_milli,
-        )?;
-        let new = (assigned + surplus.min(comfort - assigned)).min(fire);
         place.pops[index].consumption.comfort_milli = u64::try_from(new).map_err(|_| {
             missing_data(
                 format!("places.{}.fuel.comfort", place.id),

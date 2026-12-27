@@ -126,8 +126,7 @@ pub fn quitters(
         if definition.methods.is_empty() {
             continue;
         }
-        let levels = crate::working_method_levels(building).map_err(|_| fail())?;
-        for (order, pool) in crate::building_job_pools(definition, &levels)?
+        for (order, pool) in crate::building_job_pools(definition, building)?
             .into_iter()
             .enumerate()
         {
@@ -256,12 +255,7 @@ pub fn move_quitter(
         .iter()
         .find(|item| item.id == building.kind)
         .ok_or_else(fail)?;
-    let levels = if definition.methods.is_empty() {
-        vec![building.levels]
-    } else {
-        crate::working_method_levels(building)?
-    };
-    let pool = crate::building_job_pools(definition, &levels)?
+    let pool = crate::building_job_pools(definition, building)?
         .into_iter()
         .find(|pool| pool.job.id == job)
         .ok_or_else(fail)?;

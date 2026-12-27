@@ -34,6 +34,7 @@ pub(super) fn finish_recipe_output(
     nominal: &BTreeMap<u32, BTreeMap<String, crate::switching::Fraction>>,
     milk_nominal: &[BTreeMap<u32, BTreeMap<String, crate::switching::Fraction>>],
     inputs: &[u64],
+    date: ck_sim::Date,
     mut ledger: crate::PlaceProductionLedger,
 ) -> Result<crate::PlaceProductionLedger, DataError> {
     let fail = || crate::missing_data("production.processing".into(), "invalid recipe output");
@@ -235,8 +236,8 @@ pub(super) fn finish_recipe_output(
             )?;
         }
     }
-    crate::route_daily_recipe(rules, place, index, &output, rates, &mut ledger)?;
-    crate::route_daily_raw(rules, place, index, &milk_output, &mut ledger)?;
+    crate::route_daily_recipe(rules, place, index, &output, rates, date, &mut ledger)?;
+    crate::route_daily_raw(rules, place, index, &milk_output, date, &mut ledger)?;
     ledger.stock_after = crate::total_stored_goods(rules, place)?;
     ledger.herds_after = crate::total_herds(place, rules.herd_species.len())?;
     ledger

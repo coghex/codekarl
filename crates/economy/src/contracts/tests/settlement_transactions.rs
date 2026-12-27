@@ -186,7 +186,7 @@ fn ck618_noon_claims_share_one_opening_allowance() {
     // CK-724 adds a good, tallow, to every list kept by good.
     assert_eq!(
         f.digest(&segments, stages.as_deref()),
-        0x19c7_8901_b09a_4618
+        0x71c3_4331_8452_716b
     );
     let mut stages = stages.unwrap();
     let mut payer = f.state.places[0].clone();
@@ -214,7 +214,7 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     // CK-724 adds a good, tallow, to every list kept by good.
     assert_eq!(
         empty.digest(&segments, stages.as_deref()),
-        0xa97f_70b2_0879_128f
+        0xbbdd_52d6_ba30_39aa
     );
     let mut estate = Fixture::new();
     estate.state.contracts.records.clear();
@@ -225,7 +225,7 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     assert_eq!(estate.stock(), (12, 0, 0));
     assert_eq!(
         estate.digest(&segments, stages.as_deref()),
-        0x7a1a_49a0_bd7d_0563
+        0xc409_7eef_0b3e_39fc
     );
     let mut held = Fixture::new();
     held.state.contracts.records.clear();
@@ -245,7 +245,7 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     assert_eq!(held.stock(), (6, 6, 0));
     assert_eq!(
         held.digest(&segments, stages.as_deref()),
-        0x1373_eb68_2aec_368f
+        0x7fe6_e7f2_8f67_2132
     );
 }
 
@@ -298,7 +298,7 @@ fn ck618_forced_close_after_saved_rebinding_precedes_due_payment() {
     // CK-724 adds a good, tallow, to every list kept by good.
     assert_eq!(
         f.digest(&segments, stages.as_deref()),
-        0x3c97_4d8c_aa5d_2c7f
+        0xb5ad_67c4_e246_e41c
     );
 }
 

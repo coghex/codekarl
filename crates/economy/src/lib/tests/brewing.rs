@@ -228,6 +228,7 @@ fn opening_drink_companions_debit_inputs_and_rebuild_after_shearing_trade() {
         used_units: 9,
         output: full,
         cut_for_room: None,
+        fuel_hands: BTreeMap::new(),
     };
     trade_food_for_opening_shearing(
         &rules,
@@ -300,7 +301,7 @@ fn opening_drink_companions_make_ale_and_mead_from_their_inputs() {
     let mead = good_at(&rules, "mead");
     building.stock[barley] = 30;
     building.stock[honey] = 90;
-    let pools = building_job_pools(monastery, &building.method_levels).unwrap();
+    let pools = level_job_pools(monastery, &building.method_levels).unwrap();
     let staffed = pool_staffing(&pools, &building.employment, &[0, 0, 0], 30)
         .unwrap()
         .into_iter()

@@ -52,6 +52,8 @@ struct MonthOutputKey {
     ground: Option<String>,
     paused: bool,
     ore_factor_pm: u16,
+    /// Such a level's output stops at a full crew, so another with its factor makes another row (CK-740).
+    held_by_boat: bool,
     count: u8,
 }
 
@@ -79,6 +81,7 @@ impl MonthOutputRows {
             ground: record.ground.clone(),
             paused: record.paused,
             ore_factor_pm: record.ore_factor_pm,
+            held_by_boat: record.held_by_boat(),
             count,
         };
         match self.indices.entry(key) {
@@ -169,6 +172,9 @@ pub(crate) fn look_month_output(
         }
         if places == 0 {
             continue;
+        }
+        if record.held_by_boat() {
+            workers = workers.min(ExactRatio::from(places));
         }
         let key = crate::production_season(method, good);
         let share = *rules
@@ -699,7 +705,7 @@ pub(super) fn current_joint_projection(
     prices: &[u64],
     context: &LookUpkeep<'_>,
 ) -> Result<JointProjection, DataError> {
-    let pools = building_job_pools(def, &crate::working_method_levels(building)?)?;
+    let pools = building_job_pools(def, building)?;
     let nominal = pool_staffing(
         &pools,
         &building.employment,

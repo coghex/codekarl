@@ -8,6 +8,8 @@ use crate::switching::Fraction;
 
 /// Frozen recipe plan and physical splits for one building's day.
 pub struct BuildingMorning {
+    /// The day it was planned for.
+    pub date: ck_sim::Date,
     /// Stock-backed recipes reserved before upkeep.
     pub recipes: crate::daily_recipe::MorningPlan,
     /// Effective producer work by method and level.
@@ -188,8 +190,7 @@ pub(crate) fn plan_place_morning_with_exact(
             .iter()
             .find(|kind| kind.id == building.kind)
             .ok_or_else(fail)?;
-        let working = crate::working_method_levels(building)?;
-        let pools = crate::building_job_pools(definition, &working)?;
+        let pools = crate::building_job_pools(definition, building)?;
         let staffed = daily_production::pooled_effective_days(
             u32::try_from(index).map_err(|_| fail())?,
             &pools,
@@ -330,6 +331,7 @@ pub(crate) fn plan_place_morning_with_exact(
         let reservation_splits =
             split_reservation(building, &locks, &recipes.reservation.stock).ok_or_else(fail)?;
         result.push(BuildingMorning {
+            date,
             recipes,
             level_work: shared.remaining,
             reservation_splits,
@@ -575,6 +577,7 @@ impl BuildingMorning {
             &self.herd_nominal,
             &self.milk_nominal,
             &inputs,
+            self.date,
             ledger,
         )?;
         Ok(Some(ledger))
@@ -741,6 +744,7 @@ impl BuildingMorning {
             &nominal,
             &[],
             &inputs,
+            self.date,
             ledger,
         )?;
         self.level_work = level_work;

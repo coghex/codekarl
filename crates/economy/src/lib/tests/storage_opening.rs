@@ -76,7 +76,7 @@ fn shipped_storage_methods_and_keeper_places_are_data() {
             .find(|building| building.id == id)
             .unwrap();
         assert_eq!(building.build_methods.len(), 3);
-        let pools = building_job_pools(building, &[levels]).unwrap();
+        let pools = level_job_pools(building, &[levels]).unwrap();
         assert_eq!(pools.len(), 1);
         assert_eq!(pools[0].job.id, "keepers");
         assert_eq!(pools[0].places, expected);

@@ -304,7 +304,7 @@ fn ck517_cheese_and_mead_credit_is_independent_of_recipe_order() {
             sync_levels(&rules, &mut place.buildings[building]);
             let definition = &rules.buildings[kind];
             let pools =
-                building_job_pools(definition, &place.buildings[building].method_levels).unwrap();
+                level_job_pools(definition, &place.buildings[building].method_levels).unwrap();
             let staffed = vec![1; pools.len()];
             let mut output = vec![0; rules.goods.len()];
             recipe::settle_goods(
@@ -416,7 +416,7 @@ fn ck517_half_cheese_runs_keep_milk_credit_across_month_and_reload() {
     );
     let process = |place: &mut PlaceState| {
         let definition = &rules.buildings[farm_kind];
-        let pools = building_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
+        let pools = level_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
         let staffed = vec![1; pools.len()];
         let mut output = vec![0; rules.goods.len()];
         recipe::settle_goods(

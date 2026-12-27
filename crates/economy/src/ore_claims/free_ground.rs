@@ -23,13 +23,25 @@ pub struct OutsideReach {
 }
 
 /// The kinds of ground that may be cut beyond a place's land; a kind without an entry is not.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct OutsideGround {
     /// Forest, for woodcutting.
     pub forest: Option<OutsideReach>,
     /// Bog, for turf cutting.
     pub bog: Option<OutsideReach>,
+    /// The farthest islanders cross the water to cut, one way, in metres (CK-740).
+    pub water_limit_m: u32,
+}
+
+impl Default for OutsideGround {
+    fn default() -> Self {
+        Self {
+            forest: None,
+            bog: None,
+            water_limit_m: 30_000,
+        }
+    }
 }
 
 impl OutsideGround {
@@ -52,6 +64,7 @@ impl OutsideGround {
             .into_iter()
             .find(|(_, reach)| reach.is_some_and(|reach| reach.limit_m == 0 || reach.half_m == 0))
             .map(|(name, _)| name)
+            .or_else(|| (self.water_limit_m == 0).then_some("water_limit_m"))
     }
 }
 
@@ -86,7 +99,7 @@ pub struct CutMap {
 }
 
 impl OreReach {
-    /// Whether this place may cut beyond its own land at all.
+    /// Whether this place may cut beyond its own land without a boat.
     /// A place whose way to its piece of land crosses the water has no piece here.
     #[must_use]
     pub fn cuts_beyond(&self) -> bool {
@@ -186,7 +199,8 @@ pub fn plan_cuts(
     claims
 }
 
-/// Rebuild one written claim of a level of `need` cells, or name the rule it breaks.
+/// Rebuild one written claim of a move's level of `need` cells, or name the rule it breaks. A move takes no ground across
+/// the water.
 ///
 /// # Errors
 /// Returns the failed rule.
@@ -197,16 +211,8 @@ pub fn check_cut(
     ground: CutGround,
     reach: OutsideReach,
 ) -> Result<OreClaim, &'static str> {
-    let whole = u64::from(WHOLE_CELL_PM);
-    if !claim.cells.windows(2).all(|pair| pair[0] < pair[1]) {
-        return Err("outside cells are not sorted and unique");
-    }
-    if !claim.local_pm.is_multiple_of(whole) {
-        return Err("own amount is not in whole cells");
-    }
-    let outside = u64::try_from(claim.cells.len()).map_err(|_| "claim overflows")?;
-    if (claim.local_pm / whole).checked_add(outside) != Some(need) {
-        return Err("claim does not make exactly the level's cells");
+    if check_amounts(claim, need)? > 0 && place.own_across(ground) {
+        return Err("a move onto own ground across the water");
     }
     let cells = claim
         .cells
@@ -218,6 +224,23 @@ pub fn check_cut(
         local_pm: claim.local_pm,
         cells,
     })
+}
+
+/// The own cells of a written claim that makes exactly a level of `need` cells, or the rule it breaks.
+pub(super) fn check_amounts(claim: &SavedOreClaim, need: u64) -> Result<u64, &'static str> {
+    let whole = u64::from(WHOLE_CELL_PM);
+    if !claim.cells.windows(2).all(|pair| pair[0] < pair[1]) {
+        return Err("outside cells are not sorted and unique");
+    }
+    if !claim.local_pm.is_multiple_of(whole) {
+        return Err("own amount is not in whole cells");
+    }
+    let own = claim.local_pm / whole;
+    let outside = u64::try_from(claim.cells.len()).map_err(|_| "claim overflows")?;
+    if own.checked_add(outside) != Some(need) {
+        return Err("claim does not make exactly the level's cells");
+    }
+    Ok(own)
 }
 
 /// Rebuild the entries of a pending move into `count` levels, or name the rule they break.

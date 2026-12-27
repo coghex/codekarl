@@ -16,7 +16,7 @@ fn straw_and_unpaid_work_follow_the_ground_of_each_field() {
     }];
     let definition = &rules.buildings[kind];
     let [oats, straw] = ["oats", "straw"].map(|id| crate::fixtures::good(&rules, id));
-    let pools = crate::building_job_pools(
+    let pools = crate::level_job_pools(
         definition,
         &crate::working_method_levels(&state.places[0].buildings[0]).unwrap(),
     )

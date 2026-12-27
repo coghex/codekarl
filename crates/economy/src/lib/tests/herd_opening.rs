@@ -61,7 +61,7 @@ fn herd_room_and_soft_limit_use_species_levels_and_shared_herders() {
     assert_eq!(soft[cattle_index], Some(10));
     assert_eq!(soft[sheep_index], Some(10));
     let definition = &rules.buildings[farm_index];
-    let pools = building_job_pools(definition, &working_method_levels(building).unwrap()).unwrap();
+    let pools = level_job_pools(definition, &working_method_levels(building).unwrap()).unwrap();
     let staffed = pool_staffing(&pools, &building.employment, &[20, 0, 0], 30).unwrap();
     let care = herding_care(definition, building, &pools, &staffed, "cattle", 30, 1000).unwrap();
     assert_eq!(care, ck_sim::exact_ratio::ExactRatio::from_signed(1, 3));

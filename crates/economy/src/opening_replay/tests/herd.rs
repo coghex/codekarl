@@ -101,7 +101,7 @@ fn pooled_method_work_is_debited_only_by_its_recipe() {
     let building = &place.buildings[0];
     let def = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
     let pools =
-        crate::building_job_pools(def, &crate::working_method_levels(building).unwrap()).unwrap();
+        crate::level_job_pools(def, &crate::working_method_levels(building).unwrap()).unwrap();
     let budgets = work_budgets(def, building, &pools, &[10], 1000).unwrap();
     assert_eq!(budgets[milk], ratio(5, 1));
     assert_eq!(budgets[shear], ratio(5, 1));

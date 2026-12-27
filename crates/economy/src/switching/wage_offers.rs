@@ -4,8 +4,8 @@ use super::{
     BTreeMap, BuildingState, CrewFactors, DataError, Date, ExactRatio, Fraction, LandCounts,
     LevelForecast, Method, Ordering, PlaceState, PopState, Rules, SignedFraction, Span, Usage,
     amount, at_their_distance, building_job_pools, capacity_grounds, definition, free_capacity,
-    herd_output, method_units, missing_data, monthly_herding_value, monthly_level_forecasts,
-    monthly_level_value,
+    herd_output, level_job_pools, method_units, missing_data, monthly_herding_value,
+    monthly_level_forecasts, monthly_level_value,
 };
 
 pub(crate) fn paid_share(
@@ -108,7 +108,7 @@ pub(crate) fn commit_wage_offers_for_days(
             forecasts.push(Vec::new());
             continue;
         }
-        let all_jobs = building_job_pools(def, &vec![1; def.methods.len()])?;
+        let all_jobs = level_job_pools(def, &vec![1; def.methods.len()])?;
         let herd = herd_output(
             rules,
             place,
@@ -136,7 +136,7 @@ pub(crate) fn commit_wage_offers_for_days(
                 None,
             )
         };
-        let pools = building_job_pools(def, &crate::working_method_levels(building)?)?;
+        let pools = building_job_pools(def, building)?;
         // Each good a standing level makes is valued at its producing job's crew factor (CK-459 §2.4).
         let crew = CrewFactors::of(rules, &place.pops, building, def)?;
         let level_forecasts = monthly_level_forecasts(
@@ -180,7 +180,7 @@ pub(crate) fn commit_wage_offers_for_days(
                     month,
                     quality,
                     &place.waters,
-                    Some(&crew),
+                    Some((&crew, record)),
                 )?);
                 let recipe = SignedFraction::from_rational(&recipe_values[index]);
                 if recipe.negative {
@@ -323,9 +323,7 @@ pub(crate) fn commit_wage_offers_for_days(
                 if other_def.methods.is_empty() {
                     continue;
                 }
-                for candidate in
-                    building_job_pools(other_def, &crate::working_method_levels(other)?)?
-                {
+                for candidate in building_job_pools(other_def, other)? {
                     if !candidate
                         .job
                         .pop_types

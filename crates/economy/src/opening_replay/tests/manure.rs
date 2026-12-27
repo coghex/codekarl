@@ -131,9 +131,10 @@ fn the_year_before_burns_wood_then_manure_then_tallow_from_every_source() {
 fn the_year_before_opens_no_manure_for_an_extra_fire() {
     let mut rules = shipped();
     rules.comfort_heat_pm = 1000;
-    for (id, opened, hearth) in [(MANURE, 1, 80 - 25), ("hardwood", 1, 980 - 25)] {
+    for (id, opened, hearth) in [(MANURE, 1, 80), ("hardwood", 1, 980 - 25)] {
         let mut place = place(&rules, 1);
-        place.pops[0].stock[good(&rules, id)] = 5;
+        // More than the 16,700 of a year's need, so that a home could set comfort aside (CK-757).
+        place.pops[0].stock[good(&rules, id)] = 500;
         // Extra fires take 9,400 over the year, 25 on a day.
         place.dh_months = vec![20_000; 12];
         place.pops[0].workers = 1;

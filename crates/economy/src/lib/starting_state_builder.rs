@@ -4,9 +4,9 @@ use super::{
     BTreeMap, BuildingAssignment, BuildingForm, BuildingState, CampsByNeed, CounterBuckets,
     DataError, EconomyState, Employment, EstateHousehold, FreeGround, Ground, KeptLevels, Opening,
     PlaceNeed, PlaceState, PlaceTrade, PlaceWaters, PopState, RecipeState, Rules, ScenarioEconomy,
-    StartDemand, StartFuelClimate, StartLocation, WAGE_HISTORY_MONTHS, across_the_water,
-    allocate_pop_id, assign_opening_owners, building_condition, building_footprint, camp_building,
-    camp_owner, contracts, craft_workshop, culture_goods, derive_level_sums, divide_place,
+    StartDemand, StartFuelClimate, StartLocation, WAGE_HISTORY_MONTHS, allocate_pop_id,
+    assign_opening_owners, building_condition, building_footprint, camp_building, camp_owner,
+    contracts, craft_workshop, culture_goods, derive_level_sums, divide_place,
     empty_storehouse_accounts, fill_starting_employment, food_energy, good_market, herd_draw,
     horse_keep_chance, keeps_sheep, kept_levels, land_claims, largest_remainder, make_pop,
     max_buildable_m2, missing_data, opening_fleece_for_payday, opening_herds,
@@ -303,6 +303,8 @@ pub(super) fn starting_state_with_payday(
         } else {
             StartDemand::with_fuel_climate(rules, &pops, 365, 0, location.latitude_e4)?
         };
+        // What nobody holds yet when the place's turn comes. An island's listed camps may take of it (CK-740).
+        let mut free = FreeGround::of(rules, &location.land, &held);
         // Authored lumber camps are placed first (CK-498): they claim their forest and are credited to the fuel need before any pick.
         let mut camp_buildings = Vec::new();
         for (index, authored) in override_.lumber_camps.iter().enumerate() {
@@ -317,6 +319,7 @@ pub(super) fn starting_state_with_payday(
                 &mut demand,
                 &quality_pm,
                 shares_budget.then_some(&mut land_budget),
+                &mut free,
                 calendar,
             )?;
             camp_buildings.push((assignment, authored.owner_type.clone()));
@@ -327,9 +330,7 @@ pub(super) fn starting_state_with_payday(
             quality_pm: &quality_pm,
             calendar: (start_year, start_month),
         };
-        let camp_owner = camp_owner(&pops, noble.map_or(0, |noble| noble.people))
-            .filter(|_| !across_the_water(&location.land));
-        let mut free = FreeGround::of(rules, &location.land, &held);
+        let camp_owner = camp_owner(&pops, noble.map_or(0, |noble| noble.people));
         if shares_budget && camp_owner.is_some() {
             free.wood_in_reach =
                 by_need.wood_in_reach(&free, &land_budget, demand.fuel_lacking())?;
@@ -629,6 +630,7 @@ pub(super) fn starting_state_with_payday(
                 digging: crate::Digging::default(),
                 storage: None,
                 hire_carries: BTreeMap::new(),
+                fuel_hands: assignment.fuel_hands,
                 records_version: 0,
                 planned_move: None,
                 paused_owners: BTreeMap::new(),
@@ -779,6 +781,7 @@ pub(super) fn starting_state_with_payday(
                 digging: crate::Digging::default(),
                 storage: None,
                 hire_carries: BTreeMap::new(),
+                fuel_hands: BTreeMap::new(),
                 records_version: 0,
                 planned_move: None,
                 paused_owners: BTreeMap::new(),

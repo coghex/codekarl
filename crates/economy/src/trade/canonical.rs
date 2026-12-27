@@ -313,6 +313,7 @@ impl Canonical for PlaceTrade {
             looks,
             job_spoilage,
             market_report: Option::decode(input)?,
+            freed_boats: Vec::new(),
         })
     }
 }

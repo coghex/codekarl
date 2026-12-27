@@ -70,6 +70,8 @@ pub(super) struct OpeningTurn {
     pub(super) building: usize,
     pub(super) job: ProductionJob,
     pub(super) places: u64,
+    /// Where the job's turn in the two passes ends, short of its places: at a camp's fuel hands (CK-740).
+    pub(super) fuel_hands: Option<u64>,
     pub(super) carry: population::HireCarry,
 }
 
@@ -84,12 +86,7 @@ pub(super) fn starting_vacancies(
             .iter()
             .find(|d| d.id == building.kind)
             .ok_or_else(|| missing_data("employment".into(), "building missing"))?;
-        let levels = if def.methods.is_empty() {
-            vec![building.levels]
-        } else {
-            building.method_levels.clone()
-        };
-        for pool in building_job_pools(def, &levels)? {
+        for pool in building_job_pools(def, building)? {
             let filled = building
                 .employment
                 .iter()
@@ -145,6 +142,7 @@ pub(super) fn opening_storage(
             owner_type: authored.owner_type.clone(),
         }),
         hire_carries: BTreeMap::new(),
+        fuel_hands: BTreeMap::new(),
         records_version: 0,
         planned_move: None,
         paused_owners: BTreeMap::new(),

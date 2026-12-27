@@ -211,7 +211,7 @@ fn selected_unemployed_hire_uses_the_home_pool_without_changing_the_carry() {
     let building = add_building(&rules, &mut place, "farm", 1);
     place.buildings[building].method_levels = vec![1, 0, 0, 0];
     let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
-    let pool = building_job_pools(definition, &[1, 0, 0, 0])
+    let pool = level_job_pools(definition, &[1, 0, 0, 0])
         .unwrap()
         .into_iter()
         .find(|p| p.job.id == "peasant_labour")
@@ -288,7 +288,7 @@ fn next_hire_chooses_once_across_quitters_unemployment_and_movement() {
     let copy = entry.clone();
     place.pops[0].employment[source] = copy;
     let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
-    let mut pool = building_job_pools(definition, &[1, 0, 0, 0])
+    let mut pool = level_job_pools(definition, &[1, 0, 0, 0])
         .unwrap()
         .into_iter()
         .find(|p| p.job.id == "peasant_labour")

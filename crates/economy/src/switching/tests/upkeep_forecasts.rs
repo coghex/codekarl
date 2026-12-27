@@ -24,7 +24,7 @@ fn look_projection_charges_one_tool_opening_across_months() {
         .recipe_state
         .pantry_milli
         .insert("hardwood".into(), 1000);
-    let pools = building_job_pools(def, &crate::working_method_levels(&opened).unwrap()).unwrap();
+    let pools = level_job_pools(def, &crate::working_method_levels(&opened).unwrap()).unwrap();
     let staffed = pools
         .iter()
         .map(|pool| ExactRatio::from(pool.places))
@@ -86,7 +86,7 @@ fn december_upkeep_loss_uses_decembers_growing_level_maturity() {
     building.level_records[0].paydays = 1;
     building.stock.fill(0);
     building.recipe_state.pantry_milli.clear();
-    let pools = building_job_pools(def, &crate::working_method_levels(building).unwrap()).unwrap();
+    let pools = level_job_pools(def, &crate::working_method_levels(building).unwrap()).unwrap();
     let staffed = pools
         .iter()
         .map(|pool| ExactRatio::from(pool.places))
@@ -140,7 +140,7 @@ fn the_look_charges_an_upkeep_shortage_to_the_brushwood_and_the_straw() {
         .unwrap();
     let building = &mut place.buildings[0];
     building.recipe_state.pantry_milli.clear();
-    let pools = building_job_pools(def, &crate::working_method_levels(building).unwrap()).unwrap();
+    let pools = level_job_pools(def, &crate::working_method_levels(building).unwrap()).unwrap();
     let staffed = pools
         .iter()
         .map(|pool| ExactRatio::from(pool.places))
@@ -220,7 +220,7 @@ fn the_look_values_a_tool_short_winter_shore_level_below_its_nominal_driftwood()
     building.method_levels[shore] = 1;
     building.stock.fill(0);
     building.recipe_state.pantry_milli.clear();
-    let pools = building_job_pools(def, &crate::working_method_levels(building).unwrap()).unwrap();
+    let pools = level_job_pools(def, &crate::working_method_levels(building).unwrap()).unwrap();
     let staffed = pools
         .iter()
         .map(|pool| ExactRatio::from(pool.places))
@@ -296,7 +296,7 @@ fn january_look_starts_a_new_upkeep_schedule() {
     );
     let mut reset = place.buildings[0].clone();
     reset.level_records[0].upkeep_year.clear();
-    let pools = building_job_pools(def, &crate::working_method_levels(&reset).unwrap()).unwrap();
+    let pools = level_job_pools(def, &crate::working_method_levels(&reset).unwrap()).unwrap();
     let staffed = pools
         .iter()
         .map(|pool| ExactRatio::from(pool.places))

@@ -97,7 +97,7 @@ pub(crate) fn settle_sex_jobs(
     {
         return Err(failure());
     }
-    let pools = building_job_pools(definition, &crate::working_method_levels(building)?)?;
+    let pools = building_job_pools(definition, building)?;
     let ids = building
         .employment
         .iter()
@@ -253,7 +253,7 @@ pub(super) fn offer_released(
     };
     let ranked_by = ranking_owners(pops, buildings, building_index)?;
     let building = &mut buildings[building_index];
-    let pools = building_job_pools(definition, &crate::working_method_levels(building)?)?;
+    let pools = building_job_pools(definition, building)?;
     let order = ranked_jobs(
         rules, pops, prices, building, definition, &ranked_by, month, month_days, quality,
         forecast, waters,
@@ -539,7 +539,7 @@ pub(crate) fn place_internal_for_days(
 ) -> Result<(), DataError> {
     let owners = resolve_alone(pops, buildings, building_index)?;
     let building = &mut buildings[building_index];
-    let pools = building_job_pools(def, &crate::working_method_levels(building)?)?;
+    let pools = building_job_pools(def, building)?;
     let order = ranked_jobs(
         rules, pops, prices, building, def, &owners, month, month_days, quality, None, waters,
     )?;

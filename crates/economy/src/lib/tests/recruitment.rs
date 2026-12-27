@@ -132,6 +132,7 @@ pub(super) fn monastery_movement_fixture() -> (Rules, PlaceState) {
         digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
+        fuel_hands: BTreeMap::new(),
         records_version: 0,
         planned_move: None,
         paused_owners: BTreeMap::new(),

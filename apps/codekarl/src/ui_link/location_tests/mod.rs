@@ -1591,13 +1591,16 @@ note('demo_people ' .. panel_detail.tabs.selected .. ' ' .. table.concat(tip or 
 local chart = panel_detail.stack.items[2]
 local month = chart.tooltip(math.floor(11 * width / 12), 20)
 note('demo_month ' .. table.concat(month or {}, '|'))
+pop.demography.clothing_pm = 331
 panel_detail.tabs:select('health', true)
+pop.demography.clothing_pm = 800
 local eating = panel_detail.stack.items[1].tooltip(5, 14)
 note('demo_eating ' .. tip_text(eating[1]))
 local disease = panel_detail.stack.items[2].tooltip(5, 14)
 note('demo_health ' .. panel_detail.tabs.selected .. ' ' .. table.concat(disease or {}, '|'))
 local clothing = panel_detail.stack.items[1].tooltip(5, 48)
 assert(table.concat(clothing, '|'):find('annual coverage') and not table.concat(clothing, '|'):find('days'))
+assert(clothing[3] == 'cold exposure factor 2.34', clothing[3])
 panel_detail.tabs:select('goods', true)
 local goods = panel_detail.stack.items[1]
 for _, y in ipairs({30, 47}) do
@@ -1885,19 +1888,19 @@ do
     panel_detail.tabs:select('health', true)
     tabs_by_title.Cards:select('location', true)
     tabs_by_title.Cards:select('pops', true)
-    local _, part = card_object.items[1].tooltip(21 + font.layout(pop.kind).width, 5)
-    return tip_text(panel_detail.stack.items[1].tooltip(5, 16)[1]), drawn.rationing == true, part == 'status_bowl_empty'
+    local status, part = card_object.items[1].tooltip(21 + font.layout(pop.kind).width, 5)
+    return tip_text(panel_detail.stack.items[1].tooltip(5, 16)[1]), drawn.rationing == true, part == 'status_bowl_empty' and status[1]
   end
   for _, case in ipairs({
     {'not_recorded', 'Last meal: none recorded at the last supper; daily need 2200 kcal', false},
     {'nobody_home', 'Last meal: nobody at home to feed', false},
     {'opening', 'Last meal: no meal yet; daily need 2200 kcal', false},
-    {false, 'Last meal: 0 / 2200 kcal (0%)', true},
+    {false, 'Last meal: 0 / 2200 kcal (0%)', 'Rationing: food for the year 0.33'},
   }) do
-    local line, rationing, bowl = health({sustainability_pm = 100, meal_recorded = case[1] == false, no_meal_reason = case[1],
+    local line, rationing, bowl = health({sustainability_pm = 333, meal_recorded = case[1] == false, no_meal_reason = case[1],
       burn_kcal = 2200, eaten_kcal = 0})
     assert(line == case[2], 'health eating line: ' .. line)
-    assert(rationing == case[3] and bowl == case[3], tostring(case[1]) .. ' rationing signs')
+    assert(rationing == (case[3] ~= false) and bowl == case[3], tostring(case[1]) .. ' rationing signs: ' .. tostring(bowl))
   end
   draw.text = orig_text
 end
@@ -2227,7 +2230,7 @@ fn demographic_card_and_tabs_show_cells_health_and_monthly_history() {
     let captured = notes(&rig);
     for expected in [
         "demo_card 61 ages men  |  age  |  women;| 2 infant 3 |;|| 5 child 6 |||;|||||| 12 adult 15 ||||||||; 1 disabled 2 |;| 3 elder 4 ||",
-        "demo_status status_bowl_empty Rationing: food for the year 0.5",
+        "demo_status status_bowl_empty Rationing: food for the year 0.50",
         "demo_needs necessities Overall: 100% (last noon at home 90%)",
         "demo_eating Last meal: 800 / 1000 kcal (80%)",
         "food_kcal_view_checks_ok",

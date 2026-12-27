@@ -3,8 +3,8 @@
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, LandCounts, LevelRecord, Method, PlaceState,
     Rules, WantedBase, choose_terrain, cutting_reach, definition, joint_budget, missing_data,
-    own_cells, own_ground_fits, planned_cuts, planned_ore_claims, release_saved_sources,
-    wanted_base,
+    own_cells, own_ground_across, own_ground_fits, planned_cuts, planned_ore_claims,
+    release_saved_sources, wanted_base,
 };
 use crate::ore_claims::free_ground::{CutGround, OutsideReach};
 use crate::ore_claims::{OreReach, OutsideCell};
@@ -162,6 +162,9 @@ pub(super) fn capacity_grounds(
             .map_or_else(Vec::new, |claims| {
                 vec![Some(target.resource.clone()); claims.len()]
             });
+    }
+    if own_ground_across(rules, land, target) {
+        return Vec::new();
     }
     if target.id == "bog_ore_digging" && land.ore_reach.is_some() {
         for desired in 1..=count {
@@ -369,6 +372,9 @@ pub(super) fn target_ground(
                     .into_iter()
                     .next(),
             );
+        }
+        if own_ground_across(rules, land, method) {
+            return Ok(None);
         }
         // The terrain's cells are shared by every method that takes them, whatever the method is called: the other levels' cells
         // are taken off, and the tried level gives back its own.

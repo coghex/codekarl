@@ -396,3 +396,50 @@ fn daily_price_and_owner_draw_paths_match_with_cache_disabled() {
         assert_eq!(cached, cold);
     }
 }
+
+/// The building's cached plan is the one made afresh. Returns how often its year of work has been worked out.
+fn like_cold(rules: &Rules, place: &crate::PlaceState, building: usize) -> usize {
+    let prices = &place.prices_milli;
+    let cached = cached_plan(rules, place, building, prices, "fixture").unwrap();
+    assert_eq!(cached, cold_plan(rules, place, building, prices));
+    place.supply_cache.0.lock().unwrap().target_computations
+}
+
+#[test]
+fn a_levels_boat_and_the_homes_wood_are_seen_by_the_next_plan() {
+    use crate::fuel::surplus::tests::{flat_rules, four_homes};
+    let rules = flat_rules();
+    let wood = crate::fixtures::good(&rules, "hardwood");
+    let (mut place, camp) = four_homes(&rules, "lumber_camp", "woodcutting");
+    place.prices_milli = rules
+        .goods
+        .iter()
+        .map(|good| good.base_price * 1000)
+        .collect();
+
+    // A boat that brings less than the cells would give, then a slower one, then one whose cells alone weigh less (CK-740).
+    let mut made = like_cold(&rules, &place, camp);
+    for (weight_pm, factor_pm) in [(475, 402), (475, 370), (474, 370)] {
+        let level = &mut place.buildings[camp].level_records[0];
+        (level.boat, level.weight_pm, level.ore_factor_pm) = (Some(0), weight_pm, factor_pm);
+        let now = like_cold(&rules, &place, camp);
+        assert!(now > made, "{weight_pm} {factor_pm}");
+        made = now;
+    }
+
+    // The camp's own store is filled first, and the rest of the lot goes to the homes (CK-757).
+    let date = crate::fixtures::noon(769, 12, 1);
+    place.buildings[camp].stock[wood] -= 10;
+    like_cold(&rules, &place, camp);
+    let homes =
+        |place: &crate::PlaceState| place.pops.iter().map(|pop| pop.stock[wood]).sum::<u64>();
+    let before = (homes(&place), place.buildings[camp].stock[wood]);
+    let mut ledger =
+        crate::PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
+    let mut output = vec![0; rules.goods.len()];
+    output[wood] = 100;
+    crate::route_daily_raw(&rules, &mut place, camp, &output, date, &mut ledger).unwrap();
+    let after = (homes(&place), place.buildings[camp].stock[wood]);
+    assert_eq!(after, (before.0 + 90, before.1 + 10));
+    like_cold(&rules, &place, camp);
+}

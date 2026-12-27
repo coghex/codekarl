@@ -278,6 +278,7 @@ fn load_fixture() -> (
         material_pm: BTreeMap::from([("iron_ore".to_owned(), 3000)]),
         ore_reach: Some(OreReach {
             piece: None,
+            across: None,
             grid,
             site: OreSite {
                 x: 0,
@@ -333,6 +334,20 @@ fn standing_and_contested_plans_roundtrip_and_bad_loads_name_the_rule() {
             .unwrap_err()
             .contains("missing ore claim")
     );
+    // CK-740 A8: a save edited to give the dig a boat is refused, though its claim and both factors stand; the boat would be freed with the level.
+    let currach = rules.vehicles.iter().position(|kind| kind.id == "currach");
+    let currach = u32::try_from(currach.unwrap()).unwrap();
+    for (kind, paused) in [(currach, false), (currach, true), (u32::MAX, false)] {
+        let mut boat = loaded.clone();
+        let record = &mut boat.places[0].buildings[0].level_records[0];
+        record.paused = paused;
+        record.boat = Some(kind);
+        assert!(
+            validate_saved_claims(&rules, &lands, &boat)
+                .unwrap_err()
+                .contains("a boat on a level that digs ore")
+        );
+    }
     let mut short = loaded.clone();
     short.places[0].buildings[0].level_records[0].ore_claim = Some(SavedOreClaim {
         local_pm: 0,
@@ -354,6 +369,51 @@ fn standing_and_contested_plans_roundtrip_and_bad_loads_name_the_rule() {
         validate_saved_claims(&rules, &lands, &duplicate)
             .unwrap_err()
             .contains("repeated cell")
+    );
+}
+
+/// CK-740 A8: a level that fetches nothing across the water has no boat, whatever it does and whether it works or is paused.
+#[test]
+fn a_boat_on_a_farm_or_herd_level_is_refused() {
+    let (rules, state, lands, dig) = load_fixture();
+    let farm = &state.places[0].buildings[0];
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == farm.kind)
+        .unwrap();
+    let (mut checked, mut herds) = (0, 0);
+    for (index, method) in definition.methods.iter().enumerate() {
+        if index == dig || rules.outside_ground.reach_of(method).is_some() {
+            continue;
+        }
+        for paused in [false, true] {
+            let mut edited = state.clone();
+            let record = &mut edited.places[0].buildings[0].level_records[0];
+            record.method = u32::try_from(index).unwrap();
+            record.ore_claim = None;
+            record.ore_factor_pm = 1000;
+            record.weight_pm = 1000;
+            record.paused = paused;
+            assert!(
+                validate_saved_claims(&rules, &lands, &edited).is_ok(),
+                "{}",
+                method.id
+            );
+            edited.places[0].buildings[0].level_records[0].boat = Some(0);
+            let error = validate_saved_claims(&rules, &lands, &edited).unwrap_err();
+            assert!(
+                error.contains("a boat on a level that cuts nothing"),
+                "{}: {error}",
+                method.id
+            );
+        }
+        checked += 1;
+        herds += usize::from(method.herding.is_some());
+    }
+    assert!(
+        checked > herds && herds > 0,
+        "{checked} methods, {herds} herds"
     );
 }
 

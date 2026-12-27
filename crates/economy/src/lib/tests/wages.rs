@@ -787,6 +787,7 @@ fn wage_comparison_excludes_equal_sources_and_orders_below_posted_by_wage_per_he
         digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
+        fuel_hands: BTreeMap::new(),
         records_version: 0,
         planned_move: None,
         paused_owners: BTreeMap::new(),
@@ -802,6 +803,8 @@ fn wage_comparison_excludes_equal_sources_and_orders_below_posted_by_wage_per_he
         level_records: vec![LevelRecord {
             ore_claim: None,
             ore_factor_pm: 1000,
+            weight_pm: 1000,
+            boat: None,
             paused: false,
             number: 0,
             method: 0,
