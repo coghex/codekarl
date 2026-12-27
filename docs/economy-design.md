@@ -87,6 +87,15 @@ with sources, and **Open** what is still to decide.
   2. overflow goes into the building's store;
   3. when the building is full, the overflow goes to the pops: owner pops first, then the other workers;
   4. what still does not fit is lost, except wood and turf, which stay stacked at the building that made them (CK-686, §3.15). Production keeps going; it is capped at what can be held.
+- **Surplus wood, turf and manure first cover what the homes need** (owner CB, CK-757). When a building cannot keep what it made
+  that day, the homes take it, month by month: first every home up to its need of today, then up to the end of this month, then of
+  the next, until that good is made again: wood to the end of October, turf to the end of July, manure and what a recipe makes for
+  365 days. In each round the owners come first, by their shares, and then the home that holds the smallest part of its need. The
+  rest is alms as before. Food is not touched, nor are wages, rent and salvage.
+- **In the year before the start the homes' year of fuel comes before the workshops' wood** (owner CD and CF, CK-760). Of each
+  day's wood the homes take what keeps them on schedule for their year. Then the camp fills its own store, the craft workshops
+  take, and what is left goes to the homes by the point above. In play the workshops are not served from this surplus. Some places
+  start with fewer tools for it, which the owner accepted (CF).
 
 **Buildings, land and fishing (owner, 2026-11-08, answering review r7)**
 - **Fish** is added (with seabirds).
@@ -376,8 +385,8 @@ monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are autho
   A level takes the place's own cells first. Where they do not suffice it takes the nearest unowned forest or bog, up to 10 km beyond the
   edge of the place's land and on the same piece of land (CK-734). The farther a cell, the less the level makes: a cell 2 km out counts
   for 833 thousandths, one 5 km out for 666, one 10 km out for half. Workers, places and wages stay those of a whole level. No two levels
-  hold the same cell. A place offshore at all tides has no such free ground while a mainland place stands on its piece of land, because
-  the map does not show where the water between them lies. A place offshore at high tide only is reached on foot and counts as mainland.
+  hold the same cell. A place offshore at all tides cuts across the water by boat (CK-740, §3.27). A place offshore at high tide
+  only is reached on foot and counts as mainland.
   The limits and distances are in `[outside_ground]` of `assets/game/economy.toml`.
 - **Livestock** have separate methods for cattle herding, sheep herding and pig keeping. Milking, shearing and butchering supply animal products.
 - **Ownership:** owned by its workers, who keep all of its output (`docs/game/crown-military-church.md`). Its owners and workers are the
@@ -693,6 +702,13 @@ monks die").
   order, overhead before worker extras, and worker pop order. Each worker's account is tried when that worker's extra is handled.
   A building's own overhead or rent uses its separate, unchanged route: its stockpile, alms, communal account, then loss (wood and turf: its own stack, CK-686); it does
   not pass through church buildings. At fee payday, one good's stores are filled and its extras handled before the next good.
+  A building's own output of a good of the fuel category that heats a home (hardwood, brushwood, turf, manure; not tallow or charcoal)
+  has one step more, after its own store and before alms (CK-757). Each home's measure is its need of fuel from that day to the eve of
+  the month in which the good's season opens again, read from the place's record of its last twelve completed months. A home lacks its
+  measure less the heat of all the fuel in its own store; accounts and the hearth do not count. The lot is shared in rounds: the need
+  of today, then to the end of each month in turn, to the end of the span. In each round the owners share by the day's shares, each up
+  to what it lacks and has room for; then the other homes take theirs, the one with the smallest part of its measure first, and that
+  order is made anew in every round. This is a gift like alms and no one's pay, and it is not an owner's turn (CK-744).
 - **Daily surplus look:** after all drawing and eating, before monthly births, deaths, hiring, movement and fees, each pop in order
   sheds each good above its per-good limit in goods order. If its store remains over volume, it sheds the least valuable good per unit
   of volume first, with ties in goods order, until within volume. Goods stacked outside are shed only for their own limit. Each pop's

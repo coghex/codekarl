@@ -535,7 +535,17 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     - **Food pay to expect (CK-685, CK-717).** A household that works for pay starts the game with all the food its work earned in the replayed
       year in its record of food coming in, wherever that food went, a twelfth in each month. The owners of the buildings that paid have the
       same in their record of food paid out. Pay that came back (CK-709) is nobody's income.
-    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (23 with batch 19).
+    - **Comfort by set-aside (CK-757).** In the replayed year a home burns for comfort only from a set-aside, by play's own rule: what it
+      holds beyond a year's need, up to a year's comfort. The set-aside ends with that year and is not handed to the start.
+    - **Homes before workshops (CK-760).** A lot of raw wood that a craft workshop of the place can use passes the homes once, whole,
+      before its maker stores any of it and before the workshops: a recipe of that year may draw on any maker's store, so what lies
+      there must be wood the homes did not need that day. After it a home may still lack no more than its part of the fuel still to
+      come: *its year × (O + (N − O) × r) ÷ N*. N is the year of all the homes of the place, from the day the wood's season opened to
+      the eve of the next. r is the part of the season's wood still due after that day, by the months' shares. O is the place's fuel
+      of other seasons, today turf, at the output the start credits its levels, and never more than N. What a home lacks above that it
+      takes of the lot, by CK-757's rounds. The wood itself is read as it comes, never forecast. Nothing of this is saved, and play
+      has no such step.
+    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (26 with batch 23).
     1. **Historical imports.** With looks on, the opening imports goods demanded by households and buildings from reachable places.
        The replay handoff records each place's gross production and unreserved export surplus, which bound the estimated imports.
        Import quantities also depend on distance, the seeded share, survival in transit and receipt room. Cold coverage and fuel
