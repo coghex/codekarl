@@ -485,6 +485,7 @@ pub(crate) use stock::in_harness;
 pub(crate) use stock::lack_of;
 pub(crate) use stock::lacks;
 pub(crate) use stock::place_head;
+pub(crate) use stock::preview_take_for_vehicle;
 pub(crate) use stock::take;
 #[cfg(test)]
 pub(crate) use stock::take_waiting;

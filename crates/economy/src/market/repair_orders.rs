@@ -181,11 +181,18 @@ pub(crate) fn repair_orders(
 ) -> Result<Vec<RepairOrder>, DataError> {
     let prices = &place.prices_milli;
     // Copying the place and working out wants is slow, so both wait for a building with an owner who can pay.
-    let mut view = None;
+    let mut locked_supply = None;
+    let mut limits_view = None;
     let mut worths = vec![None; place.pops.len()];
     let mut orders = Vec::new();
+    let mut owners_memo =
+        crate::ownership_shares::ReadonlyMemo::new(place.buildings.len(), place.pops.len());
     for building in 0..place.buildings.len() {
-        let (shares, _) = crate::owner_shares_readonly(place, building)?;
+        let shares = crate::ownership_shares::owner_shares_readonly_cached(
+            place,
+            building,
+            &mut owners_memo,
+        )?;
         let mut best: Option<(u128, usize, Floors)> = None;
         for pop in (0..shares.len()).filter(|&pop| shares[pop] > 0) {
             let known = if let Some(known) = worths[pop] {
@@ -205,22 +212,41 @@ pub(crate) fn repair_orders(
         let Some((worth, payer, floors)) = best else {
             continue;
         };
-        let view = match &mut view {
-            Some(view) => view,
-            empty => empty.insert(if locks.is_empty() {
-                place.clone()
-            } else {
+        let supply = if locks.is_empty() {
+            place
+        } else if let Some(view) = &locked_supply {
+            view
+        } else {
+            locked_supply.insert(
                 locks
                     .supply_view(place, rules)
-                    .ok_or_else(|| missing_data("market.repairs".into(), "invalid estate locks"))?
-            }),
+                    .ok_or_else(|| missing_data("market.repairs".into(), "invalid estate locks"))?,
+            )
         };
-        let Some(plan) = crate::budget::building_plan(rules, place, view, building, prices)? else {
+        let Some(plan) =
+            crate::budget::building_plan_readonly(rules, place, supply, building, prices)?
+        else {
             continue;
         };
         if !(0..plan.wants.len()).any(|good| plan.wants[good] > 0 && wanted(good)) {
             continue;
         }
+        let view = match &mut limits_view {
+            Some(view) => view,
+            empty => empty.insert(supply.clone()),
+        };
+        if let Some(communal) = view.buildings[building]
+            .storehouse_accounts
+            .as_ref()
+            .map(|accounts| accounts.communal.clone())
+        {
+            view.buildings[building].stock = communal;
+        }
+        crate::supply::credit_repair_reserve(
+            rules,
+            &mut view.buildings[building],
+            &place.buildings[building],
+        )?;
         let mut limits = Limits::new(rules, place, view, building, prices, &plan.wants)?;
         limits.leave_out_fuel_for_repairs(rules);
         let capacity = crate::receipt_capacity_ml(rules, &place.buildings[building])?;

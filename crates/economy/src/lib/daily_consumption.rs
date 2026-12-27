@@ -1059,8 +1059,12 @@ impl PlaceConsumptionInputs<'_> {
         let no_supper = (0..place.pops.len())
             .map(|pop| self.hospitality_lords.contains_key(&(place_index, pop)))
             .collect::<Vec<_>>();
+        let mut meal_cache = crate::food_energy::MealPlaceCache::default();
         let mut index = 0;
         while index < place.pops.len() {
+            let supply_before = (self.phase == ConsumptionPhase::ExplicitMeal
+                && meal_cache.is_populated())
+            .then(|| building_supply_totals(place, index));
             let (fuel_need, fuel_burned) = if self.phase == ConsumptionPhase::Supper {
                 (0, 0)
             } else {
@@ -1110,6 +1114,11 @@ impl PlaceConsumptionInputs<'_> {
                 )?;
                 let fuel_need = place.pops[index].consumption.fuel_need_month - old_need;
                 let fuel_burned = place.pops[index].consumption.fuel_burned_month - old_burned;
+                if supply_before
+                    .is_some_and(|before| before != building_supply_totals(place, index))
+                {
+                    meal_cache.invalidate();
+                }
                 (fuel_need, fuel_burned)
             };
             place_fuel.push((fuel_need, fuel_burned));
@@ -1151,7 +1160,7 @@ impl PlaceConsumptionInputs<'_> {
                         .ok_or_else(|| {
                             missing_data("food.inbound".into(), "invalid inbound cargo")
                         })?;
-                    let meal = crate::food_energy::feed_supper_at_prices(
+                    let meal = crate::food_energy::feed_supper_at_prices_in_place(
                         rules,
                         place,
                         index,
@@ -1165,6 +1174,7 @@ impl PlaceConsumptionInputs<'_> {
                         culture,
                         &locks,
                         &mut turn,
+                        &mut meal_cache,
                     )
                     .ok_or_else(|| {
                         missing_data("food.supper".into(), "invalid food cohort or arithmetic")
@@ -1188,11 +1198,14 @@ impl PlaceConsumptionInputs<'_> {
                         culture,
                         &locks,
                         &mut turn,
+                        &mut meal_cache,
                     )?;
                 }
             }
             index += 1;
         }
+        #[cfg(test)]
+        record_last_meal_cache_builds(&meal_cache);
         let differences = |before: &[u64], after: &[u64]| {
             (0..good_count)
                 .map(|index| after[index] - before[index])
@@ -1212,4 +1225,65 @@ impl PlaceConsumptionInputs<'_> {
             intake: place_intake,
         })
     }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static LAST_MEAL_CACHE_BUILDS: std::cell::Cell<(usize, usize, usize)> =
+        const { std::cell::Cell::new((0, 0, 0)) };
+}
+
+#[cfg(test)]
+fn record_last_meal_cache_builds(cache: &crate::food_energy::MealPlaceCache) {
+    LAST_MEAL_CACHE_BUILDS.with(|cell| {
+        cell.set((
+            cache.locked_supply_builds,
+            cache.protected_day_builds,
+            cache.food_shares_builds,
+        ));
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn last_meal_cache_builds() -> (usize, usize, usize) {
+    LAST_MEAL_CACHE_BUILDS.with(std::cell::Cell::get)
+}
+
+/// Monotone building/storehouse/reserve totals used to detect whether intervening
+/// fuel, comfort, or clothing draws in the explicit phase mutated any building input.
+fn building_supply_totals(place: &PlaceState, pop: usize) -> (u128, u128, u128, u128, u128, u128) {
+    let mut stock = 0_u128;
+    let mut communal = 0_u128;
+    let mut account = 0_u128;
+    let mut make = 0_u128;
+    let mut reserve_units = 0_u128;
+    let mut reserve_pantry = 0_u128;
+    for b in &place.buildings {
+        stock += b.stock.iter().map(|&u| u128::from(u)).sum::<u128>();
+        if let Some(acc) = &b.storehouse_accounts {
+            communal += acc.communal.iter().map(|&u| u128::from(u)).sum::<u128>();
+            if let Some(row) = acc.pops.get(pop) {
+                account += row.iter().map(|&u| u128::from(u)).sum::<u128>();
+            }
+        }
+        make += b
+            .monthly_make
+            .values()
+            .map(|&u| u128::from(u))
+            .sum::<u128>();
+        for goods in b.condition.repair_reserve.values() {
+            for lot in goods.values() {
+                reserve_units += u128::from(lot.earmarked_units);
+                reserve_pantry += u128::from(lot.pantry_milli);
+            }
+        }
+    }
+    (
+        stock,
+        communal,
+        account,
+        make,
+        reserve_units,
+        reserve_pantry,
+    )
 }

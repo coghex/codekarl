@@ -178,10 +178,29 @@ impl ColdState {
         exposure: &ExactRatio,
         clothing_pm: u16,
     ) -> Option<ExactRatio> {
-        if clothing_pm > 1000 {
+        if clothing_pm > 1000 || self.cover_pm > 1000 {
             return None;
         }
+        if exposure.is_zero() {
+            if !self.icon_running[0].is_zero() {
+                self.icon_running[0] = crate::food_energy::saved_millionths(&self.icon_running[0])?;
+            }
+            if !self.icon_running[1].is_zero() {
+                self.icon_running[1] = crate::food_energy::saved_millionths(&self.icon_running[1])?;
+            }
+            self.icon_hours = self.icon_hours.saturating_add(1).min(24);
+            return Some(ExactRatio::ZERO);
+        }
         let pressure = protected_pressure(exposure, self.cover_pm)?;
+        if pressure.is_zero() {
+            if !self.icon_running[0].is_zero() {
+                self.icon_running[0] = crate::food_energy::saved_millionths(&self.icon_running[0])?;
+            }
+            self.icon_running[1] =
+                crate::food_energy::saved_millionths(&(&self.icon_running[1] + exposure))?;
+            self.icon_hours = self.icon_hours.saturating_add(1).min(24);
+            return Some(pressure);
+        }
         let clothing =
             ExactRatio::from_signed(i128::from(1000 + 2 * u64::from(1000 - clothing_pm)), 1000);
         self.icon_running[0] =
@@ -189,9 +208,6 @@ impl ColdState {
         self.icon_running[1] =
             crate::food_energy::saved_millionths(&(&self.icon_running[1] + exposure))?;
         self.icon_hours = self.icon_hours.saturating_add(1).min(24);
-        if pressure.is_zero() && self.cold_day.is_zero() {
-            return Some(pressure);
-        }
         self.cold_day += &pressure / ExactRatio::from(24);
         Some(pressure)
     }
@@ -218,6 +234,7 @@ pub fn expected_deaths(
 }
 
 // The population ledger uses millionths; applying the scale before reduction avoids a second gcd.
+#[cfg(test)]
 pub(crate) fn expected_deaths_millionths(
     rules: &ColdRules,
     people: u64,
@@ -228,6 +245,17 @@ pub(crate) fn expected_deaths_millionths(
     expected_deaths_scaled(rules, people, stage, pressure, clothing_pm, 1_000_000)
 }
 
+// Caller has already verified `rules.valid()` (for example via `exposure_at`).
+pub(crate) fn expected_deaths_millionths_validated(
+    rules: &ColdRules,
+    people: u64,
+    stage: Stage,
+    pressure: &ExactRatio,
+    clothing_pm: u16,
+) -> Option<ExactRatio> {
+    expected_deaths_scaled_inner(rules, people, stage, pressure, clothing_pm, 1_000_000)
+}
+
 fn expected_deaths_scaled(
     rules: &ColdRules,
     people: u64,
@@ -236,7 +264,21 @@ fn expected_deaths_scaled(
     clothing_pm: u16,
     scale: u64,
 ) -> Option<ExactRatio> {
-    if clothing_pm > 1000 || pressure < &ExactRatio::ZERO || !rules.valid() {
+    if !rules.valid() {
+        return None;
+    }
+    expected_deaths_scaled_inner(rules, people, stage, pressure, clothing_pm, scale)
+}
+
+fn expected_deaths_scaled_inner(
+    rules: &ColdRules,
+    people: u64,
+    stage: Stage,
+    pressure: &ExactRatio,
+    clothing_pm: u16,
+    scale: u64,
+) -> Option<ExactRatio> {
+    if clothing_pm > 1000 || pressure < &ExactRatio::ZERO {
         return None;
     }
     let index = match stage {
@@ -763,5 +805,38 @@ mod tests {
         assert_eq!(rules.cold.rate_pm_year, [250, 50, 20, 200, 200]);
         rules.cold.exposure[1][0] = rules.cold.exposure[0][0];
         assert!(rules.validate("test").is_err());
+    }
+
+    #[test]
+    fn validated_millionths_matches_checked_millionths_across_stages_and_pressures() {
+        let rules = ColdRules::default();
+        assert!(rules.valid());
+        let pressures = [
+            ExactRatio::ZERO,
+            ExactRatio::from_signed(1, 24),
+            ExactRatio::from_signed(17, 31),
+            ExactRatio::from(3000),
+            ExactRatio::from(-1),
+        ];
+        for people in [0, 1, 50, 1000] {
+            for stage in [
+                Stage::Infant,
+                Stage::Child,
+                Stage::Adult,
+                Stage::Disabled,
+                Stage::Elder,
+            ] {
+                for pressure in &pressures {
+                    for clothing in [0, 500, 1000, 1001] {
+                        assert_canonical_ratio_eq(
+                            expected_deaths_millionths_validated(
+                                &rules, people, stage, pressure, clothing,
+                            ),
+                            expected_deaths_millionths(&rules, people, stage, pressure, clothing),
+                        );
+                    }
+                }
+            }
+        }
     }
 }

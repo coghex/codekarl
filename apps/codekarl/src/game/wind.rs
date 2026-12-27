@@ -449,8 +449,25 @@ impl WindField<'_> {
     ) -> Option<(i64, i64, i64)> {
         let months = std::array::from_fn(|m| self.monthly(i, j, m).unwrap_or_default());
         self.monthly(i, j, 0)?;
+        self.at_with_monthly(lows, i, j, &months, year, month, date)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "reuses precomputed monthly wind alongside coordinates and calendar date"
+    )]
+    pub(super) fn at_with_monthly(
+        &self,
+        lows: &Lows,
+        i: u32,
+        j: u32,
+        months: &[(i64, i64, i64); 12],
+        year: i64,
+        month: usize,
+        date: i64,
+    ) -> Option<(i64, i64, i64)> {
         self.with_systems(
-            day(&months, year, month, date),
+            day(months, year, month, date),
             lows,
             i,
             j,
@@ -2609,5 +2626,58 @@ mod tests {
         assert_eq!(field.monthly(22833, 15538, 6), Some((92, 40, 101_546)));
         assert_eq!(display(257, 257), (7, "SW"));
         assert_eq!(display(25, 0), (0, ""));
+    }
+
+    #[test]
+    fn at_with_monthly_matches_at_with_empty_low_and_high_systems() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let backdrop = ck_map::load_backdrop(&root.join("map/backdrop")).unwrap();
+        let rules =
+            WeatherRules::parse(&std::fs::read_to_string(root.join("game/weather.toml")).unwrap())
+                .unwrap();
+        let field = WindField::new(&backdrop, &rules).unwrap();
+        let (i, j) = (22833_u32, 15538_u32);
+        let months: [(i64, i64, i64); 12] =
+            std::array::from_fn(|m| field.monthly(i, j, m).unwrap());
+        let empty = Lows::default();
+        assert_eq!(
+            field.at_with_monthly(&empty, i, j, &months, 768, 10, 15),
+            field.at(&empty, i, j, 768, 10, 15)
+        );
+        let with_low = Lows {
+            next: 2,
+            entries: vec![Low {
+                number: 1,
+                x: i64::from(i) * 1000 + 400_000,
+                y: i64::from(j) * 1000 + 300_000,
+                radius: 1_500_000,
+                depth: 2500,
+                strongest: 2500,
+            }],
+            highs: Vec::new(),
+        };
+        assert_eq!(
+            field.at_with_monthly(&with_low, i, j, &months, 768, 10, 15),
+            field.at(&with_low, i, j, 768, 10, 15)
+        );
+        let with_high = Lows {
+            next: 2,
+            entries: Vec::new(),
+            highs: vec![High {
+                number: 1,
+                x: i64::from(i) * 1000 + 400_000,
+                y: i64::from(j) * 1000 + 300_000,
+                radius: 800_000,
+                height: 2000,
+                air: 5000,
+                greatest: 2000,
+                worn: 0,
+                fed: 0,
+            }],
+        };
+        assert_eq!(
+            field.at_with_monthly(&with_high, i, j, &months, 768, 10, 15),
+            field.at(&with_high, i, j, 768, 10, 15)
+        );
     }
 }

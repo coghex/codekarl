@@ -58,10 +58,154 @@ pub(crate) fn draw_kcal_in_place(
     )
 }
 
+/// Per-place cache shared across pops during a staged meal pass.
+/// Invalidated whenever any building stock, herd, or lock state mutates.
+#[derive(Default)]
+pub(crate) struct MealPlaceCache {
+    pub(super) protected_day: Option<Vec<Vec<u64>>>,
+    pub(super) food_shares: Option<crate::PlaceFoodShares>,
+    pub(super) locked_supply: Option<crate::PlaceState>,
+    #[cfg(test)]
+    pub(crate) locked_supply_builds: usize,
+    #[cfg(test)]
+    pub(crate) protected_day_builds: usize,
+    #[cfg(test)]
+    pub(crate) food_shares_builds: usize,
+}
+
+impl MealPlaceCache {
+    pub(crate) fn is_populated(&self) -> bool {
+        self.protected_day.is_some() || self.food_shares.is_some() || self.locked_supply.is_some()
+    }
+
+    pub(crate) fn invalidate(&mut self) {
+        self.protected_day = None;
+        self.food_shares = None;
+        self.locked_supply = None;
+    }
+
+    pub(super) fn protected_day<'a>(
+        &'a mut self,
+        rules: &crate::Rules,
+        place: &crate::PlaceState,
+        prices: &[u64],
+    ) -> Option<&'a [Vec<u64>]> {
+        if self.protected_day.is_none() {
+            let (_, protected) = crate::building_supply_protection(rules, place, prices).ok()?;
+            self.protected_day = Some(protected);
+            #[cfg(test)]
+            {
+                self.protected_day_builds += 1;
+            }
+        }
+        self.protected_day.as_deref()
+    }
+
+    pub(super) fn ensure_locked_supply<'a>(
+        &'a mut self,
+        rules: &crate::Rules,
+        next: &crate::PlaceState,
+        locks: &crate::contracts::PlaceEstateLocks,
+        pop: usize,
+    ) -> Option<&'a crate::PlaceState> {
+        if let Some(view) = self.locked_supply.as_mut() {
+            // Re-validate every pop's personal holds so an earlier household's stock debit
+            // (e.g. `use_household_salt` opening estate-held salt) fails at the same boundary
+            // as an uncached `locks.supply_view(next, rules)`.
+            for (p, src_pop) in next.pops.iter().enumerate() {
+                for (good, &amount) in src_pop.stock.iter().enumerate() {
+                    locks.personal_available(p, good, amount)?;
+                }
+            }
+            let src = next.pops.get(pop)?;
+            let dst = view.pops.get_mut(pop)?;
+            *dst = src.clone();
+            for (good, stock) in dst.stock.iter_mut().enumerate() {
+                *stock = locks.personal_available(pop, good, *stock)?;
+            }
+        } else {
+            self.locked_supply = Some(locks.supply_view(next, rules)?);
+            #[cfg(test)]
+            {
+                self.locked_supply_builds += 1;
+            }
+        }
+        self.locked_supply.as_ref()
+    }
+
+    pub(super) fn locked_protected_day<'a>(
+        &'a mut self,
+        rules: &crate::Rules,
+        next: &crate::PlaceState,
+        prices: &[u64],
+        locks: &crate::contracts::PlaceEstateLocks,
+        pop: usize,
+    ) -> Option<(&'a crate::PlaceState, &'a [Vec<u64>])> {
+        self.ensure_locked_supply(rules, next, locks, pop)?;
+        if self.protected_day.is_none() {
+            let supply = self.locked_supply.as_ref()?;
+            let (_, protected) = crate::building_supply_protection(rules, supply, prices).ok()?;
+            self.protected_day = Some(protected);
+            #[cfg(test)]
+            {
+                self.protected_day_builds += 1;
+            }
+        }
+        Some((self.locked_supply.as_ref()?, self.protected_day.as_deref()?))
+    }
+
+    pub(super) fn meal_diet_for(
+        &mut self,
+        rules: &crate::Rules,
+        place: &crate::PlaceState,
+        pop: usize,
+        prices: &[u64],
+        culture: Option<&[crate::culture_goods::CultureGood]>,
+    ) -> Option<MealDiet> {
+        #[cfg(test)]
+        let had_shares = self.food_shares.is_some();
+        let diet =
+            meal_diet_with_shares(rules, place, pop, prices, culture, &mut self.food_shares)?;
+        #[cfg(test)]
+        if !had_shares && self.food_shares.is_some() {
+            self.food_shares_builds += 1;
+        }
+        Some(diet)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Computes a household diet on the cached locked supply view."
+    )]
+    pub(super) fn locked_meal_diet(
+        &mut self,
+        rules: &crate::Rules,
+        next: &crate::PlaceState,
+        pop: usize,
+        prices: &[u64],
+        culture: Option<&[crate::culture_goods::CultureGood]>,
+        locks: &crate::contracts::PlaceEstateLocks,
+        sync_pop: bool,
+    ) -> Option<MealDiet> {
+        if self.locked_supply.is_none() || sync_pop {
+            self.ensure_locked_supply(rules, next, locks, pop)?;
+        }
+        let supply = self.locked_supply.as_ref()?;
+        #[cfg(test)]
+        let had_shares = self.food_shares.is_some();
+        let diet =
+            meal_diet_with_shares(rules, supply, pop, prices, culture, &mut self.food_shares)?;
+        #[cfg(test)]
+        if !had_shares && self.food_shares.is_some() {
+            self.food_shares_builds += 1;
+        }
+        Some(diet)
+    }
+}
+
 // Caller owns a private snapshot and discards it on failure.
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "The atomic food draw shares owner, allowance, price and estate snapshots."
 )]
 pub(super) fn draw_kcal_in_turn(
@@ -75,6 +219,42 @@ pub(super) fn draw_kcal_in_turn(
     locks: &crate::contracts::PlaceEstateLocks,
     turn: &mut crate::OwnerTurn<'_>,
 ) -> Option<()> {
+    draw_kcal_in_turn_cached(
+        rules,
+        next,
+        pop,
+        owners,
+        remaining_allowances,
+        target,
+        prices,
+        locks,
+        turn,
+        None,
+        None,
+    )
+    .map(|_| ())
+}
+
+// Caller owns a private snapshot and discards it on failure.
+// Returns `Some(true)` if any storehouse or building stock was drawn from.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "The atomic food draw shares owner, allowance, price and estate snapshots."
+)]
+pub(super) fn draw_kcal_in_turn_cached(
+    rules: &crate::Rules,
+    next: &mut crate::PlaceState,
+    pop: usize,
+    owners: &[Vec<u64>],
+    remaining_allowances: &mut [Vec<u64>],
+    target: u128,
+    prices: &[u64],
+    locks: &crate::contracts::PlaceEstateLocks,
+    turn: &mut crate::OwnerTurn<'_>,
+    precomputed_supply: Option<&crate::PlaceState>,
+    mut cache: Option<&mut MealPlaceCache>,
+) -> Option<bool> {
     if owners.len() != next.buildings.len()
         || remaining_allowances.len() != next.pops.len()
         || pop >= next.pops.len()
@@ -102,15 +282,32 @@ pub(super) fn draw_kcal_in_turn(
             ))
         })?;
     if held >= target {
-        return Some(());
+        return Some(false);
     }
-    let supply = if locks.is_empty() {
-        None
+    let owned_protected;
+    let protected: &[Vec<u64>] = if locks.is_empty() {
+        if let Some(cache) = cache.as_deref_mut() {
+            cache.protected_day(rules, next, prices)?
+        } else {
+            let (_, p) = crate::building_supply_protection(rules, next, prices).ok()?;
+            owned_protected = p;
+            &owned_protected
+        }
+    } else if let Some(cache) = cache.as_deref_mut() {
+        cache
+            .locked_protected_day(rules, next, prices, locks, pop)?
+            .1
+    } else if let Some(supply) = precomputed_supply {
+        let (_, p) = crate::building_supply_protection(rules, supply, prices).ok()?;
+        owned_protected = p;
+        &owned_protected
     } else {
-        Some(locks.supply_view(next, rules)?)
+        let supply = locks.supply_view(next, rules)?;
+        let (_, p) = crate::building_supply_protection(rules, &supply, prices).ok()?;
+        owned_protected = p;
+        &owned_protected
     };
-    let (_, protected) =
-        crate::building_supply_protection(rules, supply.as_ref().unwrap_or(next), prices).ok()?;
+    let mut building_mutated = false;
     let storehouse = next
         .buildings
         .iter()
@@ -139,6 +336,7 @@ pub(super) fn draw_kcal_in_turn(
             let available = locks.account_available(index, pop, good, physical)?;
             let moved = draw(next, good, available)?;
             if moved != 0 {
+                building_mutated = true;
                 let key = u32::try_from(good).ok()?;
                 let owner = u32::try_from(pop).ok()?;
                 let before = next.pops[pop].stock[good].checked_sub(moved)?;
@@ -190,6 +388,7 @@ pub(super) fn draw_kcal_in_turn(
             let moved = draw(next, good, available)?;
             turn.took(index, pool, moved);
             if moved != 0 {
+                building_mutated = true;
                 let key = u32::try_from(good).ok()?;
                 let before = next.pops[pop].stock[good].checked_sub(moved)?;
                 let mut age = next.buildings[index].recipe_state.stock_spoilage.clone();
@@ -240,6 +439,7 @@ pub(super) fn draw_kcal_in_turn(
                 .min(*remaining_allowances.get(pop)?.get(good)?);
             let moved = draw(next, good, available)?;
             if moved != 0 {
+                building_mutated = true;
                 let key = u32::try_from(good).ok()?;
                 let before = next.pops[pop].stock[good].checked_sub(moved)?;
                 let mut age = next.buildings[index].recipe_state.communal_spoilage.clone();
@@ -264,7 +464,10 @@ pub(super) fn draw_kcal_in_turn(
             remaining_allowances[pop][good] = remaining_allowances[pop][good].checked_sub(moved)?;
         }
     }
-    Some(())
+    if building_mutated && let Some(cache) = cache {
+        cache.invalidate();
+    }
+    Some(building_mutated)
 }
 
 /// Whole kcal currently drawable from the pop's own store and pantry.
@@ -317,6 +520,18 @@ pub(crate) fn meal_diet(
     prices: &[u64],
     culture: Option<&[crate::culture_goods::CultureGood]>,
 ) -> Option<MealDiet> {
+    let mut shares_slot = None;
+    meal_diet_with_shares(rules, place, pop_index, prices, culture, &mut shares_slot)
+}
+
+pub(super) fn meal_diet_with_shares(
+    rules: &crate::Rules,
+    place: &crate::PlaceState,
+    pop_index: usize,
+    prices: &[u64],
+    culture: Option<&[crate::culture_goods::CultureGood]>,
+    shares_slot: &mut Option<crate::PlaceFoodShares>,
+) -> Option<MealDiet> {
     let pop = place.pops.get(pop_index)?;
     let profile = rules.diet_profiles.get(&pop.kind)?;
     if culture.is_some_and(|items| items.len() != rules.goods.len()) {
@@ -337,7 +552,8 @@ pub(crate) fn meal_diet(
         .collect::<Vec<_>>();
     let wealth_pm = 500_u16.checked_add(pop.consumption.luxuries_pm / 2)?;
     let trial_pm = rules.goods_foundation.trial_pm;
-    let (target, _, _) = crate::food_target_components(rules, place, pop_index).ok()?;
+    let (target, _, _) =
+        crate::food_target_components_with_shares(rules, place, pop_index, shares_slot).ok()?;
     let prepared = crate::diet_classes::prepare_diet(
         rules, profile, &knowledge, prices, target, trial_pm, wealth_pm,
     )?;
@@ -748,7 +964,7 @@ pub(crate) fn held_kcal_at_prices(
     held_kcal_with_protected(rules, place, pop, owners, &protected)
 }
 
-fn held_kcal_with_protected(
+pub(super) fn held_kcal_with_protected(
     rules: &crate::Rules,
     place: &crate::PlaceState,
     pop: usize,

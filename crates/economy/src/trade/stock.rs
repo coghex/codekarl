@@ -410,7 +410,9 @@ fn kept_from_job(
     ownership: &[Vec<u64>],
 ) -> Result<BTreeMap<(usize, usize), u128>, DataError> {
     let part = |building: usize, good: usize| {
-        if ownership[building].get(pop).is_none_or(|share| *share == 0) {
+        if sells[building][good] == 0
+            || ownership[building].get(pop).is_none_or(|share| *share == 0)
+        {
             return Ok(0);
         }
         wide_shares(sells[building][good], &ownership[building])
@@ -431,6 +433,188 @@ fn kept_from_job(
             part(building, good) > 0
         })?;
     Ok(claims.kept_by(pop, part))
+}
+
+/// Read-only preview of what [`take`] with `for_vehicle == true` would draw for `pop`, reusing
+/// precomputed per-place `sells`, `ownership`, `unlocked_herds`, and `harnessed` without cloning
+/// `PlaceState` or invalidating `SupplyCache`.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "Reuses precomputed per-place sells, resolved ownership, unlocked herds and harness counts while preserving baseline take validation."
+)]
+pub(crate) fn preview_take_for_vehicle(
+    rules: &Rules,
+    place: &PlaceState,
+    supply_view: &PlaceState,
+    prices: &[u64],
+    pop: usize,
+    goods: &[u64],
+    animals: &[u64],
+    locks: &crate::contracts::PlaceEstateLocks,
+    sells: &[Vec<u128>],
+    ownership: &[Vec<u64>],
+    unlocked_herds: &[Vec<u64>],
+    harnessed: &[Vec<u64>],
+) -> Result<(Vec<u64>, Vec<u64>), DataError> {
+    let mut got = vec![0_u64; goods.len()];
+    let mut head = vec![0_u64; animals.len()];
+    let mut job_age = vec![0_u128; goods.len()];
+    let mut fleece = BTreeMap::<usize, u64>::new();
+    for (good, &lack) in goods.iter().enumerate() {
+        let available = locks
+            .personal_available(pop, good, place.pops[pop].stock[good])
+            .ok_or_else(|| missing_data("trade.take".into(), "invalid personal estate lock"))?;
+        let moved = lack.min(available);
+        let key = u32::try_from(good)
+            .map_err(|_| missing_data("trade.spoilage".into(), "good index overflow"))?;
+        let source_stock = place.pops[pop].stock[good];
+        let source_age = place.pops[pop].consumption.stock_spoilage.get(key);
+        let (_, dest_after) = crate::spoilage::transfer_remainders(
+            (source_stock, source_age),
+            (got[good], job_age[good]),
+            moved,
+            1,
+        )
+        .ok_or_else(|| missing_data("trade.spoilage".into(), "invalid personal age"))?;
+        job_age[good] = dest_after;
+        got[good] += moved;
+    }
+    if let Some(house) = place
+        .buildings
+        .iter()
+        .position(|building| building.storehouse_accounts.is_some())
+        && let Some(accounts) = &place.buildings[house].storehouse_accounts
+    {
+        let building = &place.buildings[house];
+        let owner = u32::try_from(pop)
+            .map_err(|_| missing_data("trade.spoilage".into(), "pop index overflow"))?;
+        let account_ages = building.recipe_state.account_spoilage.get(&owner);
+        for (good, &lack) in goods.iter().enumerate() {
+            let available = locks
+                .account_available(house, pop, good, accounts.pops[pop][good])
+                .ok_or_else(|| missing_data("trade.take".into(), "invalid account estate lock"))?;
+            let moved = (lack - got[good]).min(available);
+            let key = u32::try_from(good)
+                .map_err(|_| missing_data("trade.spoilage".into(), "good index overflow"))?;
+            let source_age = account_ages.map_or(0, |ages| ages.get(key));
+            let (_, dest_after) = crate::spoilage::transfer_remainders(
+                (accounts.pops[pop][good], source_age),
+                (got[good], job_age[good]),
+                moved,
+                1,
+            )
+            .ok_or_else(|| missing_data("trade.spoilage".into(), "invalid account age"))?;
+            job_age[good] = dest_after;
+            got[good] += moved;
+        }
+    }
+    let any_goods_wanted = goods.iter().zip(&got).any(|(&lack, &g)| lack > g);
+    let kept = if any_goods_wanted {
+        kept_from_job(
+            rules,
+            place,
+            supply_view,
+            prices,
+            pop,
+            |good| goods[good] > got[good],
+            sells,
+            ownership,
+        )?
+    } else {
+        BTreeMap::new()
+    };
+    let any_animals_wanted = animals.iter().any(|&lack| lack > 0);
+    let mut local_harnessed: Option<Vec<Vec<u64>>> = None;
+    for b in 0..place.buildings.len() {
+        let weights = &ownership[b];
+        if weights.get(pop).is_none_or(|owners| *owners == 0) {
+            continue;
+        }
+        let building = &place.buildings[b];
+        if any_goods_wanted {
+            for (good, &lack) in goods.iter().enumerate() {
+                let wanted = lack - got[good];
+                if wanted == 0 || sells[b][good] == 0 {
+                    continue;
+                }
+                let share = wide_shares(sells[b][good], weights)
+                    .map_err(|problem| missing_data("trade.take".to_owned(), problem))?[pop]
+                    - kept.get(&(b, good)).copied().unwrap_or(0);
+                let moved = u64::try_from(share).unwrap_or(u64::MAX).min(wanted);
+                if moved == 0 {
+                    continue;
+                }
+                let id = u32::try_from(good)
+                    .map_err(|_| missing_data("trade.take".into(), "good index overflow"))?;
+                let reserved = locks.building_good_split(b, id).ok_or_else(|| {
+                    missing_data("trade.take".into(), "invalid building lock split")
+                })?;
+                let physical = building
+                    .storehouse_accounts
+                    .as_ref()
+                    .map_or(building.stock[good], |accounts| accounts.communal[good]);
+                let source_age = if building.storehouse_accounts.is_some() {
+                    building.recipe_state.communal_spoilage.get(id)
+                } else {
+                    building.recipe_state.stock_spoilage.get(id)
+                };
+                let (_, dest_after) = crate::spoilage::transfer_remainders(
+                    (physical, source_age),
+                    (got[good], job_age[good]),
+                    moved,
+                    1,
+                )
+                .ok_or_else(|| missing_data("trade.spoilage".into(), "invalid building age"))?;
+                let made = building.monthly_make.get(&id).copied().unwrap_or(0);
+                crate::daily_production::draw_unlocked(
+                    physical,
+                    made,
+                    reserved.old,
+                    reserved.made,
+                    moved,
+                    crate::daily_production::DrawSource::Ordinary,
+                )
+                .and_then(|_| building.stock.get(good)?.checked_sub(moved))
+                .ok_or_else(|| missing_data("trade.take".into(), "invalid building stock draw"))?;
+                job_age[good] = dest_after;
+                got[good] += moved;
+            }
+        }
+        if any_animals_wanted {
+            for (species, &lack) in animals.iter().enumerate() {
+                let wanted = lack - head[species];
+                if wanted == 0 {
+                    continue;
+                }
+                let unlocked = unlocked_herds[b].get(species).copied().unwrap_or(0);
+                if unlocked == 0 {
+                    continue;
+                }
+                let h_slice = local_harnessed
+                    .as_deref()
+                    .map_or(&harnessed[species], |h| &h[species]);
+                let share = own_heads(unlocked, weights, h_slice, pop)
+                    .map_err(|problem| missing_data("trade.take".to_owned(), problem))?;
+                let moved = u64::try_from(share).unwrap_or(u64::MAX).min(wanted);
+                if moved == 0 {
+                    continue;
+                }
+                let name = &rules.herd_species[species].animal;
+                if let Some(&total) = building.recipe_state.fleece.get(name) {
+                    let carried = crate::herd::fleece_share(total, building.herds[species], moved)?;
+                    let entry = fleece.entry(species).or_default();
+                    *entry = entry
+                        .checked_add(carried)
+                        .ok_or_else(|| missing_data("trade.fleece".into(), "fleece overflow"))?;
+                }
+                head[species] += moved;
+                let h = local_harnessed.get_or_insert_with(|| harnessed.to_vec());
+                h[species][pop] = h[species][pop].saturating_add(moved);
+            }
+        }
+    }
+    Ok((got, head))
 }
 
 /// Makes a job take, from its trader, what it lacks and the trader holds.

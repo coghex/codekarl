@@ -2,8 +2,7 @@
 
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, Deserialize, JobPool, PlaceState, Rules,
-    attributed_job_days_exact, building_job_pools, contracts, missing_data, owner_shares_readonly,
-    status, swap,
+    attributed_job_days_exact, building_job_pools, contracts, missing_data, status, swap,
 };
 
 /// One good received for each slaughtered animal.
@@ -381,6 +380,8 @@ pub(crate) fn herd_wants(
 ) -> Result<Vec<Vec<Vec<u64>>>, DataError> {
     let species = rules.herd_species.len();
     let mut wants = vec![vec![vec![0_u64; species]; place.pops.len()]; place.buildings.len()];
+    let mut owners_memo =
+        super::ownership_shares::ReadonlyMemo::new(place.buildings.len(), place.pops.len());
     for (b, building) in place.buildings.iter().enumerate() {
         if building.herds.is_empty() || building.abandoned {
             continue;
@@ -391,12 +392,13 @@ pub(crate) fn herd_wants(
                 "employment dimensions do not match place pops",
             ));
         }
-        let (weights, _) = owner_shares_readonly(place, b)?;
+        let weights =
+            super::ownership_shares::owner_shares_readonly_cached(place, b, &mut owners_memo)?;
         for (s, (_, shortfall)) in herd_levels(rules, building)?.into_iter().enumerate() {
             if shortfall == 0 {
                 continue;
             }
-            let shares = swap::wide_shares(u128::from(shortfall), &weights)
+            let shares = swap::wide_shares(u128::from(shortfall), weights)
                 .map_err(|problem| missing_data("market.herd_want".to_owned(), problem))?;
             for (pop, share) in shares.into_iter().enumerate() {
                 wants[b][pop][s] = u64::try_from(share).map_err(|_| {
