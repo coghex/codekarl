@@ -9,6 +9,8 @@ pub struct ProductionLedger {
     pub produced: Vec<u64>,
     /// Whole stock units opened into recipe input pantries.
     pub recipe_inputs_opened: Vec<u64>,
+    /// Whole units used up by the boats of levels across the water, on the 1st (CK-741).
+    pub boat_wear: Vec<u64>,
     /// Whole units lost after every permitted receipt path was full, in rules good order.
     pub lost: Vec<u64>,
     /// Whole measured stock units lost to spoilage.
@@ -290,6 +292,8 @@ pub struct PlaceProductionLedger {
     pub produced: Vec<u64>,
     /// Whole stock units opened into recipe input pantries.
     pub recipe_inputs_opened: Vec<u64>,
+    /// Whole units used up by the boats of levels across the water, on the 1st (CK-741).
+    pub boat_wear: Vec<u64>,
     /// Whole units lost after every receipt path was full, in rules good order.
     pub lost: Vec<u64>,
     /// Whole measured stock units lost to spoilage.
@@ -325,6 +329,7 @@ impl ProductionLedger {
         Self {
             produced: vec![0; good_count],
             recipe_inputs_opened: vec![0; good_count],
+            boat_wear: vec![0; good_count],
             lost: vec![0; good_count],
             spoiled: vec![0; good_count],
             herd_births: vec![0; species_count],
@@ -371,6 +376,7 @@ impl PlaceProductionLedger {
             payday_keeper_routed: vec![0; good_count],
             produced: vec![0; good_count],
             recipe_inputs_opened: vec![0; good_count],
+            boat_wear: vec![0; good_count],
             lost: vec![0; good_count],
             spoiled: vec![0; good_count],
             herd_births: vec![0; species_count],

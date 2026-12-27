@@ -315,6 +315,7 @@ fn canonical_economy_round_trip_is_byte_stable() {
                         ore_factor_pm: 1000,
                         weight_pm: 1000,
                         boat: None,
+                        boat_wear: boat_wear::BoatWear::default(),
                         paused: false,
                         number: 0,
                         method: 0,

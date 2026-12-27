@@ -218,6 +218,49 @@ pub(super) fn annual_targets_parts(
     Ok((result, upkeep))
 }
 
+/// The year's wear of the boats that the building's levels hold, at full staffing, paused levels included: one purpose for each
+/// wear good. Only the planner in play adds them to the yearly targets: the year before the start wears no boat, so the replay
+/// neither keeps stock for one nor draws any (CK-741).
+///
+/// # Errors
+/// Returns an error for a boat of no kind or an unknown wear good.
+pub(super) fn boat_purposes(
+    rules: &Rules,
+    building: &crate::BuildingState,
+) -> Result<Vec<Purpose>, DataError> {
+    let mut wear = BTreeMap::<usize, ExactRatio>::new();
+    for record in &building.level_records {
+        let Some((kind, way)) = record.boat.zip(record.boat_wear.way) else {
+            continue;
+        };
+        if way.under_way == 0 {
+            continue;
+        }
+        let kind = rules
+            .vehicles
+            .get(kind as usize)
+            .ok_or_else(|| missing_data("supply.boats".into(), "unknown vehicle"))?;
+        let year = ExactRatio::new(
+            BigInt::from(kind.wear.units)
+                * BigInt::from(rules.expedition.year_hours)
+                * BigInt::from(way.under_way),
+            BigInt::from(way.cycle) * BigInt::from(kind.wear_hours(rules)),
+        );
+        *wear
+            .entry(crate::trade::good_index(rules, &kind.wear.good)?)
+            .or_default() += year;
+    }
+    Ok(wear
+        .into_iter()
+        .map(|(good, target)| Purpose {
+            input: Input::Good(good),
+            target,
+            daily_use: None,
+            backed: BTreeMap::new(),
+        })
+        .collect())
+}
+
 /// Full-staffing annual recipe and upkeep targets in allocation order.
 ///
 /// # Errors

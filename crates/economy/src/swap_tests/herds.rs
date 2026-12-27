@@ -487,6 +487,7 @@ fn funded_herds_barter_live_animals_for_live_animals() {
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
+            boat_wear: boat_wear::BoatWear::default(),
             paused: false,
             number: 1,
             method: u32::try_from(sheep_method_index).unwrap(),

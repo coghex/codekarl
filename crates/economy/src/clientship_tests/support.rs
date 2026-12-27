@@ -98,6 +98,7 @@ pub(super) fn make_building(
                 ore_factor_pm: 1000,
                 weight_pm: 1000,
                 boat: None,
+                boat_wear: crate::boat_wear::BoatWear::default(),
                 number: next_number,
                 method: u32::try_from(method).expect("method fits"),
                 ground: Some("pasture".to_owned()),

@@ -465,8 +465,8 @@ proposed_note = "Pulses, dried and eaten in pottage. They ease hunger and meet a
 
 [term.vegetables]
 title = "vegetables"
-text = "Garden produce, eaten fresh or in pottage. The harvest runs from July through October."
-proposed_note = "Garden produce, eaten fresh or in pottage. The harvest runs from July through October. Vegetables provide {vitamin_a|vitamins A} and {vitamin_c|C}."
+text = "Garden produce, eaten fresh or in pottage. The garden gives from July through April, most from July through October."
+proposed_note = "Garden produce, eaten fresh or in pottage. The garden gives from July through April, most from July through October. Vegetables provide {vitamin_a|vitamins A} and {vitamin_c|C}."
 
 [term.apples]
 title = "apples"

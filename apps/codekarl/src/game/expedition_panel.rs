@@ -118,7 +118,12 @@ pub(crate) fn vehicle_base(
         build_hands: kind.hands,
         land_pace_pm: kind.land_pace_pm,
         water: kind.water.clone(),
-        wear: format!("{} {} per 30 days", kind.wear.units, kind.wear.good),
+        wear: format!(
+            "{} {} per {} days",
+            kind.wear.units,
+            kind.wear.good,
+            kind.wear_hours(rules) / 24
+        ),
         free: owned.free,
         expedition: None,
     })

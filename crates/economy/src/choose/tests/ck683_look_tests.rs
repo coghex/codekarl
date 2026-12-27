@@ -439,3 +439,46 @@ fn ck731_a_trip_that_would_lose_by_the_food_it_brings_home_is_made() {
     let dear = gain(&state);
     assert!(dear > 0 && dear < cheap);
 }
+
+#[test]
+fn a_boat_packs_its_wear_by_the_hours_of_its_own_kind() {
+    let (mut rules, state) = walker(1, false, 80);
+    let boats = crate::fixtures::shipped().vehicles.into_iter();
+    rules
+        .vehicles
+        .extend(boats.filter(|kind| kind.water.is_some()));
+    let nothing = vec![0; rules.goods.len()];
+    for (id, wear, hours, packed) in [
+        ("currach", "hides", 2_879, 0),
+        ("currach", "hides", 2_880, 1),
+        ("simple_barge", "hardwood", 719, 0),
+        ("simple_barge", "hardwood", 720, 1),
+    ] {
+        let boat = ExpeditionVehicle {
+            number: 1,
+            kind: u32::try_from(
+                rules
+                    .vehicles
+                    .iter()
+                    .position(|kind| kind.id == id)
+                    .unwrap(),
+            )
+            .unwrap(),
+            worn_hours: whole(0),
+        };
+        let cart = WITH_CART.vehicles();
+        let supplies = look(&rules, &state, &[], &mut || 2, |evaluation| {
+            let mut timing = evaluation
+                .timing(&WITH_CART, &cart, 1, &nothing, (&nothing, 1), &nothing)
+                .unwrap()
+                .unwrap();
+            timing.water = whole(hours);
+            evaluation.supplies_for(&timing, &WITH_CART, &[boat], 1)
+        });
+        assert_eq!(
+            supplies.unwrap().units[good(&rules, wear)],
+            packed,
+            "{id} {hours}"
+        );
+    }
+}

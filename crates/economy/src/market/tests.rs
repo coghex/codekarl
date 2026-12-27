@@ -11,3 +11,6 @@ mod ck678_second_sharing_tests;
 mod ck696_table_salt_tests;
 mod ck720_whole_unit_tests;
 mod ck729_light_tests;
+mod ck762_floor_tests;
+mod ck762_fuel_sale_tests;
+mod ck762_paid_with_fuel_tests;

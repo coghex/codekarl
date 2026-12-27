@@ -175,7 +175,7 @@ pub(crate) fn step(
 }
 
 /// Wears the vehicles by the time they moved this tick: each uses up the units its kind's rules give for its wear, from the supplies as far
-/// as there are any, for every `wear_hours` it has moved (T23). A vehicle moves for the hours spent on legs of a mode it has a pace or a way in, so the
+/// as there are any, for every stretch of hours its kind has (T23). A vehicle moves for the hours spent on legs of a mode it has a pace or a way in, so the
 /// tick that crosses a transfer wears each for its own part of the hour, and the hours short of a unit are kept exactly.
 fn wear(
     rules: &Rules,
@@ -183,7 +183,6 @@ fn wear(
     supplies: &mut [u64],
     moved: &(Hours, Hours),
 ) -> Result<(), DataError> {
-    let unit = whole(rules.expedition.wear_hours);
     for vehicle in vehicles {
         let kind = rules.vehicles.get(vehicle.kind as usize).ok_or_else(|| {
             missing_data(
@@ -197,6 +196,7 @@ fn wear(
         if kind.water.is_some() {
             vehicle.worn_hours += &moved.1;
         }
+        let unit = whole(kind.wear_hours(rules));
         while vehicle.worn_hours >= unit {
             vehicle.worn_hours -= &unit;
             let good = trade::good_index(rules, &kind.wear.good)?;

@@ -401,7 +401,10 @@ pub(crate) fn validate_expeditions(
                 .any(|(held, (number, kind))| {
                     held.number != *number
                         || held.kind != *kind
-                        || held.worn_hours >= whole(rules.expedition.wear_hours)
+                        || rules
+                            .vehicles
+                            .get(held.kind as usize)
+                            .is_none_or(|kind| held.worn_hours >= whole(kind.wear_hours(rules)))
                 })
         {
             return Err(refuse("its vehicles are not its plan's"));

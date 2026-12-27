@@ -114,6 +114,7 @@ fn the_year_before_counts_each_level_at_its_carrying_factor_once() {
                 ore_factor_pm: factor,
                 weight_pm: factor,
                 boat: None,
+                boat_wear: crate::boat_wear::BoatWear::default(),
                 ..record.clone()
             })
             .collect();

@@ -250,6 +250,7 @@ fn economy_with_held_claim(
         ore_factor_pm: claim.carry_factor_pm(),
         weight_pm: claim.carry_factor_pm(),
         boat: None,
+        boat_wear: ck_economy::boat_wear::BoatWear::default(),
         paused: false,
         number: 0,
         method: u32::try_from(method).unwrap(),

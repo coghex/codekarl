@@ -226,7 +226,7 @@ pub fn payday_segment(ledger: &crate::PlaceProductionLedger) -> Option<Segment> 
     {
         return None;
     }
-    let segment = Segment {
+    let mut segment = Segment {
         phase: Phase::Payday,
         opening: ledger.stock_before.clone(),
         entered: BTreeMap::from([
@@ -247,6 +247,11 @@ pub fn payday_segment(ledger: &crate::PlaceProductionLedger) -> Option<Segment> 
         ]),
         closing: ledger.stock_after.clone(),
     };
+    if ledger.boat_wear.iter().any(|&amount| amount != 0) {
+        segment
+            .left
+            .insert("boat wear".into(), ledger.boat_wear.clone());
+    }
     segment.reconciles().then_some(segment)
 }
 

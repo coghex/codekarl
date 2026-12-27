@@ -355,7 +355,7 @@ impl GroupMarket<'_> {
             .collect())
     }
 
-    fn in_reach(&self, buyer: usize, seller: usize) -> bool {
+    pub(super) fn in_reach(&self, buyer: usize, seller: usize) -> bool {
         buyer == seller || self.local_adj[buyer][seller]
     }
 }

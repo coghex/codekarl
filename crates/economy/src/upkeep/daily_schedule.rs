@@ -182,6 +182,7 @@ pub fn schedule_daily(
         if record.paused {
             continue;
         }
+        record.add_boat_day(&ExactRatio::from_unsigned(days.into(), 1_000_000));
         let method = definition
             .methods
             .get(record.method as usize)
@@ -251,6 +252,7 @@ pub fn schedule_daily_exact(
         if record.paused {
             continue;
         }
+        record.add_boat_day(&days);
         let method = definition
             .methods
             .get(record.method as usize)

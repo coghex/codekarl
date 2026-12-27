@@ -122,8 +122,9 @@ fn shipped_economy_and_ireland_start_data_are_strictly_valid() {
     );
     assert_eq!(
         rules.seasons["vegetables"],
-        [0, 0, 0, 0, 0, 0, 250, 250, 250, 250, 0, 0]
+        [45, 45, 40, 35, 0, 0, 170, 190, 190, 180, 55, 50]
     );
+    assert_eq!(rules.seasons["vegetables"].iter().sum::<u16>(), 1000);
     assert_eq!(
         rules.seasons["herd_births"],
         [34, 34, 233, 234, 233, 34, 33, 33, 33, 33, 33, 33]

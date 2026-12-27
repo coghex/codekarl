@@ -92,6 +92,7 @@ pub(super) fn opening_level(
         ore_factor_pm: 1000,
         weight_pm: 1000,
         boat: None,
+        boat_wear: crate::boat_wear::BoatWear::default(),
         paused: false,
         number: u32::try_from(number)
             .map_err(|_| missing_data("projection".into(), "level count overflow"))?,

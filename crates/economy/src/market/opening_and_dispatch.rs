@@ -10,6 +10,31 @@ use super::{
 /// The entry of a market segment for the units dug by the day, which are the place's own make. It is there only if any were dug.
 pub(crate) const DUG: &str = "dug to order";
 
+/// What the noon market reads of its day.
+pub(crate) struct NoonDay<'a> {
+    pub(super) date: crate::Date,
+    pub(super) quality_by_place: &'a BTreeMap<String, crate::FarmlandQuality>,
+    /// None where the rules have no dug goods.
+    pub(super) dig: Option<DigDay>,
+}
+
+impl<'a> NoonDay<'a> {
+    pub(crate) fn new(
+        rules: &Rules,
+        places: &[PlaceState],
+        date: crate::Date,
+        lands: &BTreeMap<String, crate::LandCounts>,
+        quality_by_place: &'a BTreeMap<String, crate::FarmlandQuality>,
+    ) -> Self {
+        let digs = !rules.dug_goods.is_empty();
+        Self {
+            date,
+            quality_by_place,
+            dig: digs.then(|| DigDay::new(rules, places, date, lands)),
+        }
+    }
+}
+
 /// Result of running the noon market across all groups.
 pub(crate) struct NoonMarketOutcome {
     pub(crate) segments: Vec<crate::daily_ledger::Segment>,
@@ -35,7 +60,7 @@ pub(crate) fn run_noon_market(
     neighbours: &BTreeMap<String, Vec<NearbyPlace>>,
     now: u64,
     reservations: Option<&[PlaceEstateLocks]>,
-    dig_day: Option<&DigDay>,
+    day: Option<&NoonDay<'_>>,
 ) -> Result<NoonMarketOutcome, DataError> {
     run_market(
         rules,
@@ -44,12 +69,12 @@ pub(crate) fn run_noon_market(
         neighbours,
         now,
         reservations,
-        dig_day,
+        day,
         false,
     )
 }
 
-/// The noon market of a day on which nobody digs.
+/// The noon market of no given day: nobody digs, and no home keeps fuel for the days ahead.
 #[cfg(test)]
 pub(crate) fn run_noon_market_traced(
     rules: &Rules,
@@ -85,7 +110,7 @@ fn run_market(
     neighbours: &BTreeMap<String, Vec<NearbyPlace>>,
     now: u64,
     reservations: Option<&[PlaceEstateLocks]>,
-    dig_day: Option<&DigDay>,
+    day: Option<&NoonDay<'_>>,
     opening: bool,
 ) -> Result<NoonMarketOutcome, DataError> {
     let place_count = state.places.len();
@@ -133,7 +158,7 @@ fn run_market(
     }
 
     // Partition places into independent connected-component groups (rule 5).
-    let (groups, adjacent) = connected_groups(&state.places, neighbours);
+    let (groups, adjacent, links) = connected_groups(&state.places, neighbours);
 
     // Move each place's state, opening prices, locks and visits into its group bundle.
     let mut place_slots: Vec<Option<PlaceState>> = state.places.drain(..).map(Some).collect();
@@ -169,6 +194,15 @@ fn run_market(
                 local_adj[la][lb] = adjacent[ga][gb];
             }
         }
+        let beside = place_indices
+            .iter()
+            .map(|&global| {
+                let links = links[global].iter();
+                links
+                    .filter_map(|other| place_indices.binary_search(other).ok())
+                    .collect()
+            })
+            .collect();
         group_inputs.push(GroupInput {
             place_indices: place_indices.clone(),
             places: g_places,
@@ -177,6 +211,7 @@ fn run_market(
             visits: g_visits,
             presence: g_presence,
             local_adj,
+            beside,
         });
     }
 
@@ -185,7 +220,7 @@ fn run_market(
     // order always reports the first failing group regardless of thread scheduling.
     let group_results: Vec<Result<GroupOutcome, DataError>> = group_inputs
         .into_par_iter()
-        .map(|input| run_group_market(rules, &cultures, input, dig_day, opening))
+        .map(|input| run_group_market(rules, &cultures, input, day, opening))
         .collect();
 
     let mut outcomes = Vec::with_capacity(group_results.len());
@@ -329,21 +364,28 @@ pub(crate) fn stage_visits(
     Ok(visits)
 }
 
+/// The groups, the links between all places as a table, and the same links as a list for each place.
+type LinkedGroups = (Vec<Vec<usize>>, Vec<Vec<bool>>, Vec<Vec<usize>>);
+
 /// Partitions places into connected components under `< 4000` m neighbours, sorted by each group's
 /// smallest place index, with places inside each group in global index order.
-fn connected_groups(
+pub(super) fn connected_groups(
     places: &[PlaceState],
     neighbours: &BTreeMap<String, Vec<NearbyPlace>>,
-) -> (Vec<Vec<usize>>, Vec<Vec<bool>>) {
+) -> LinkedGroups {
     let count = places.len();
     let mut adjacent = vec![vec![false; count]; count];
+    let mut links = vec![Vec::new(); count];
     for (a, place) in places.iter().enumerate() {
         if let Some(list) = neighbours.get(&place.id) {
             for other in list {
                 if other.distance_m < 4000
                     && let Some(b) = places.iter().position(|p| p.id == other.id)
                     && a != b
+                    && !adjacent[a][b]
                 {
+                    links[a].push(b);
+                    links[b].push(a);
                     adjacent[a][b] = true;
                     adjacent[b][a] = true;
                 }
@@ -372,5 +414,5 @@ fn connected_groups(
         component.sort_unstable();
         groups.push(component);
     }
-    (groups, adjacent)
+    (groups, adjacent, links)
 }

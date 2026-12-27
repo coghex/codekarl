@@ -281,25 +281,9 @@ fn intervening_store_receipt_is_reconciled_before_a_lost_rent() {
         .with_stock(&[("barley", 252)])
         .job(0, 0, 0);
     let mut place = place_of(&rules, &[("demesne", 1)], vec![tenant], &[("ale", 1000)]);
-    place.buildings[0].level_records.push(LevelRecord {
-        ore_claim: None,
-        ore_factor_pm: 1000,
-        weight_pm: 1000,
-        boat: None,
-        paused: false,
-        number: 0,
-        method: 0,
-        ground: Some("pasture".into()),
-        paydays: MATURE_PAYDAYS,
-        unpaid_work: BTreeMap::new(),
-        upkeep_year: BTreeMap::new(),
-        unpaid_month: BTreeMap::new(),
-        shear_month: upkeep::ShearMonth::default(),
-        last_switch: None,
-        byproduct_carries: BTreeMap::new(),
-        paydays_at_pause: None,
-        paused_month: None,
-    });
+    place.buildings[0]
+        .level_records
+        .push(tests::level(0, 0, Some("pasture"), MATURE_PAYDAYS));
     place.buildings[0].stock[hides] =
         u64::try_from(store_capacity_ml(&rules, &place.buildings[0]).unwrap()).unwrap();
     let mut state = EconomyState {

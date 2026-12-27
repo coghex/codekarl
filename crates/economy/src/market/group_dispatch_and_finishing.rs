@@ -1,7 +1,7 @@
 //! Independent market group execution, visitor packing, and unsold cargo handling.
 
 use super::{
-    BTreeMap, DataError, DigDay, Exchange, GroupMarket, MarketFill, MarketStockFlow, PlaceDay,
+    BTreeMap, DataError, Exchange, GroupMarket, MarketFill, MarketStockFlow, NoonDay, PlaceDay,
     PlaceDigging, PlaceEstateLocks, PlaceState, Rules, TasteSnapshot, Visit, capacity_bound,
     max_fitting, missing_data,
 };
@@ -14,6 +14,8 @@ pub(super) struct GroupInput {
     pub(super) visits: Vec<Vec<Visit>>,
     pub(super) presence: Vec<Vec<bool>>,
     pub(super) local_adj: Vec<Vec<bool>>,
+    /// The same links as a list for each place.
+    pub(super) beside: Vec<Vec<usize>>,
 }
 
 pub(super) struct GroupOutcome {
@@ -31,7 +33,7 @@ pub(super) fn run_group_market(
     rules: &Rules,
     cultures: &BTreeMap<String, Vec<crate::culture_goods::CultureGood>>,
     mut input: GroupInput,
-    dig_day: Option<&DigDay>,
+    noon: Option<&NoonDay<'_>>,
     opening: bool,
 ) -> Result<GroupOutcome, DataError> {
     let local_count = input.places.len();
@@ -63,7 +65,7 @@ pub(super) fn run_group_market(
                 &input.locks[lp],
             )?)
         };
-        if let Some(dig_day) = dig_day {
+        if let Some(dig_day) = noon.and_then(|noon| noon.dig.as_ref()) {
             let mut here =
                 PlaceDigging::new(rules, &input.places[lp], dig_day, input.place_indices[lp]);
             here.dig_for_own_buildings(
@@ -95,9 +97,15 @@ pub(super) fn run_group_market(
         days,
         input.local_adj,
     );
+    if !opening {
+        group.set_fuel_bars(noon, input.beside)?;
+    }
     // What is dug to order is on offer, so the money set aside for it stays where it is.
     group.dig_for_paying_orders(&mut digging)?;
     group.share_out_again()?;
+    if !opening {
+        group.note_unpaid();
+    }
     group.run()?;
     if !opening {
         group.run_repair_step()?;

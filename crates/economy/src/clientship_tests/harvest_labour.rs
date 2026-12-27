@@ -280,6 +280,7 @@ fn labour_attendance_output_zero_wages_save_reload_death_switch_and_exclusions()
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
+            boat_wear: crate::boat_wear::BoatWear::default(),
             number: 99,
             method: u32::try_from(bee_method).unwrap(),
             ground: Some("pasture".to_owned()),

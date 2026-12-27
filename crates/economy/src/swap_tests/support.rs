@@ -332,6 +332,7 @@ pub(crate) fn cattle_farm(
         ore_factor_pm: 1000,
         weight_pm: 1000,
         boat: None,
+        boat_wear: boat_wear::BoatWear::default(),
         paused: false,
         number: 0,
         method: u32::try_from(farming).unwrap(),

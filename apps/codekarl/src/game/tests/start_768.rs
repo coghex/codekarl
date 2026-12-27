@@ -3879,13 +3879,17 @@ fn ck467_accepted_seed_768_reference() {
         // economy. The archive and the logs are unchanged.
         // The lovers' kinship fix makes a grandparent and grandchild kin, which takes three lines of two such pairs out of the life logs. The archive
         // and the economy are unchanged.
+        // Sea links for disease are measured on the ground, which moves the economy after the first noon only.
+        // CK-741 has a boat wear by its own kind and a level save its balance, and CK-773 has the garden give through the winter; both change the
+        // opening's economy. CK-762, by which homes sell fuel to homes with less, moves the economy after the first noon only. The archive and the
+        // logs are unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_608,
                 0x8d28_45be_d297_f93a,
-                0x40ec_ede0_a7b5_e5bb,
+                0x16e6_008f_bfdf_35b3,
             )
         } else {
             (
@@ -3893,7 +3897,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_872,
                 0xe8ef_c2a9_a3c6_45ed,
-                0x7ce6_5e11_cd04_30b4,
+                0x1fda_18d2_237d_8bab,
             )
         };
         actuals.push((

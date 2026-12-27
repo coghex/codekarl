@@ -492,7 +492,6 @@ impl Evaluation<'_, '_, '_> {
         let need_kcal = u128::from(burn) * u128::from(suppers);
         let rules = self.rules();
         let mut supplies = vec![0_u64; rules.goods.len()];
-        let unit = whole(rules.expedition.wear_hours);
         for vehicle in vehicles {
             let kind = &rules.vehicles[vehicle.kind as usize];
             let mut worn = whole(0);
@@ -502,7 +501,8 @@ impl Evaluation<'_, '_, '_> {
             if kind.water.is_some() {
                 worn += &timing.water;
             }
-            let units = u64::try_from((worn / &unit).floor().to_integer()).ok()?;
+            let units =
+                u64::try_from((worn / whole(kind.wear_hours(rules))).floor().to_integer()).ok()?;
             let good = trade::good_index(rules, &kind.wear.good).ok()?;
             supplies[good] = supplies[good].checked_add(units.checked_mul(kind.wear.units)?)?;
         }

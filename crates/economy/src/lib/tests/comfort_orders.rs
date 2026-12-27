@@ -425,6 +425,7 @@ fn pop_comfort_orders_subtract_pop_storehouse_accounts_once() {
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
+            boat_wear: boat_wear::BoatWear::default(),
             paused: false,
             number: 0,
             method: 0,

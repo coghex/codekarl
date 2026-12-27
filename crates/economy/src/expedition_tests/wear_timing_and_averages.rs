@@ -69,6 +69,7 @@ fn a_transfer_charges_wear_for_each_vehicles_own_movement() {
     let mut rules = herd_rules();
     rules.expedition.wear_hours = 1;
     let currach = kind(&rules, "currach") as usize;
+    rules.vehicles[currach].wear.hours = Some(1);
     rules.vehicles[currach].carried_g = Some(50_000);
     rules.vehicles[currach].carried_ml = Some(200_000);
     let mut state = two_places(&mut rules);
@@ -183,6 +184,7 @@ fn a_transfer_reckons_the_boat_with_supplies_left_after_the_carts_wear() {
     let mut rules = herd_rules();
     rules.expedition.wear_hours = 1;
     let currach = kind(&rules, "currach") as usize;
+    rules.vehicles[currach].wear.hours = Some(1);
     rules.vehicles[currach].carried_g = Some(50_000);
     rules.vehicles[currach].carried_ml = Some(200_000);
     let mut state = two_places(&mut rules);
@@ -529,8 +531,9 @@ fn ck480_waiting_and_away_daily_reference() {
         // CK-696: the fixture's households, settled at their wishes, hold and order table salt.
         // CK-680 adds two saved fields for digging.
         // CK-724 adds a good, tallow, to every list kept by good.
+        // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
         assert_eq!(hash(&format!("{candidate:?}")), 16_690_640_309_868_510_747);
-        assert_eq!(hash(&format!("{ledger:?}")), 4_804_893_577_249_695_782);
+        assert_eq!(hash(&format!("{ledger:?}")), 14_054_632_253_901_233_198);
     }
 }
 
@@ -632,4 +635,66 @@ fn saved_ratio_accepts_the_canonical_parts_and_refuses_an_unreduced_encoding() {
             tag: 2
         })
     ));
+}
+
+// ---- CK-741: each kind's own interval ----
+
+#[test]
+fn a_kind_of_vehicle_wears_by_its_own_hours() {
+    for (id, good_id, interval) in [
+        ("currach", "hides", 2_880),
+        ("simple_barge", "hardwood", 720),
+    ] {
+        let mut rules = herd_rules();
+        let mut state = two_places(&mut rules);
+        let boat = add_vehicle(&mut state, &rules, id);
+        let worn = good(&rules, good_id);
+        let mut plan = the_plan(&rules, 1, 1);
+        plan.vehicles = vec![boat];
+        plan.people = vec![(u32::try_from(PEASANT).unwrap(), 4)];
+        plan.cargo.fill(0);
+        plan.wanted.fill(0);
+        plan.supplies.fill(0);
+        plan.supplies[worn] = 2;
+        state.places[0].pops[PEASANT].stock[worn] += 2;
+        plan.out = vec![fixed_leg(Mode::Water, 60)];
+        plan.back = vec![fixed_leg(Mode::Water, 60)];
+        state
+            .order_trade(&rules, 0, PEASANT, plan, hours(at(10, 5)))
+            .unwrap();
+        tick(&rules, &mut state, at(10, 5));
+        let hours_worn = |state: &mut EconomyState, worn_hours: u128| {
+            state.places[0].trade.expeditions[0].vehicles[0].worn_hours = ratio(worn_hours, 1);
+        };
+        let load = |state: &EconomyState, hour| {
+            let loaded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+            validate_trade_state_at(&rules, &loaded, hours(at(10, hour))).map(|()| loaded)
+        };
+        if id == "currach" {
+            hours_worn(&mut state, 1_000);
+            state = load(&state, 6).unwrap();
+            tick(&rules, &mut state, at(10, 6));
+            let trip = trip_expedition(&state);
+            assert_eq!(trip.vehicles[0].worn_hours, ratio(1_001, 1));
+            assert_eq!(trip.supplies[worn], 2);
+        } else {
+            tick(&rules, &mut state, at(10, 6));
+        }
+        hours_worn(&mut state, interval);
+        assert!(load(&state, 7).is_err());
+        hours_worn(&mut state, interval - 1);
+        state = load(&state, 7).unwrap();
+        for (hour, left_over) in [(7, 0), (8, 1)] {
+            tick(&rules, &mut state, at(10, hour));
+            let trip = trip_expedition(&state);
+            assert_eq!(trip.vehicles[0].worn_hours, ratio(left_over, 1));
+            assert_eq!(trip.supplies[worn], 1);
+        }
+    }
+
+    let mut rules = herd_rules();
+    let currach = kind(&rules, "currach") as usize;
+    assert_eq!(rules.vehicles[currach].wear.hours, Some(2_880));
+    rules.vehicles[currach].wear.hours = Some(0);
+    assert!(rules.validate("no hours").is_err());
 }

@@ -20,7 +20,8 @@ fn a_funded_herd_receives_cattle_before_the_older_job() {
     // The buyer's two herds are empty, so its order finds no ox of its own (CK-731): shortfalls 7 and 7.
     let first = cattle_farm(&rules, &mut place, 0, &[(THIRD, 1)]);
     let second = cattle_farm(&rules, &mut place, 0, &[(THIRD, 1)]);
-    place.pops[THIRD].stock[wood(&rules)] = 4;
+    // Beside its year's fuel, so that no oats go for firewood first.
+    place.pops[THIRD].stock[wood(&rules)] += 4;
     let mut state = state_of(place);
     state.order_build(&rules, 0, THIRD, "ox_cart", 0).unwrap();
     let cattle = good(&rules, "cattle");

@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use super::free_ground::{CutGround, OutsideReach, WHOLE_CELL_PM};
 use super::{OreReach, OutsideCell, SavedOreClaim, mean_factor_pm};
+use crate::boat_wear::BoatWay;
 use crate::{Method, Rules};
 
 /// One value for each kind of ground that is cut.
@@ -144,14 +145,15 @@ struct Haul {
     metres: u32,
     /// The most that one boat can carry in a year, in thousandths of a level's yield; 1,000 without a boat.
     ceiling_pm: u16,
-    by_boat: bool,
+    /// The boat's way there and back; none on foot.
+    way: Option<BoatWay>,
 }
 
 /// The place's own ground, where no water lies between.
 const AT_HOME: Haul = Haul {
     metres: 0,
     ceiling_pm: 1000,
-    by_boat: false,
+    way: None,
 };
 
 /// The figures of a level's year that its boat is set against.
@@ -208,7 +210,10 @@ impl<'a> LevelYear<'a> {
             metres: u32::try_from(ferrying.saturating_add(u128::from(land_metres)))
                 .unwrap_or(u32::MAX),
             ceiling_pm: u16::try_from(ceiling.min(1000)).unwrap_or(1000),
-            by_boat: true,
+            way: Some(BoatWay {
+                under_way: crossing.under_way,
+                cycle: u64::try_from(cycle).ok()?,
+            }),
         })
     }
 }
@@ -399,7 +404,8 @@ impl CutReach {
         let missing = usize::try_from(self.need - own_cells).ok()?;
         let taken = way.cells.get(..missing)?;
         let own = way.own.unwrap_or(AT_HOME);
-        let by_boat = (own_cells > 0 && own.by_boat) || taken.iter().any(|(_, cell)| cell.by_boat);
+        let by_boat = (own_cells > 0 && own.way.is_some())
+            || taken.iter().any(|(_, cell)| cell.way.is_some());
         let mut cells = taken
             .iter()
             .map(|(index, _)| u32::try_from(*index))
@@ -439,7 +445,8 @@ impl OreReach {
             .is_some_and(|across| *across.own.of(ground))
     }
 
-    /// The weight and factor of a standing level by its own cells, its free cells and its boat, or the rule it breaks.
+    /// The weight and factor of a standing level by its own cells, its free cells and its boat, with the longest way of that
+    /// boat, or the rule the level breaks.
     ///
     /// # Errors
     /// Returns the failed rule.
@@ -451,7 +458,7 @@ impl OreReach {
         own_cells: u64,
         cells: &[u32],
         boat: Option<u32>,
-    ) -> Result<Carriage, &'static str> {
+    ) -> Result<(Carriage, Option<BoatWay>), &'static str> {
         const NOT_FREE: &str = "outside cell is not free ground for the place";
         let year = LevelYear::of(rules, method, reach.half_m);
         let classes = self
@@ -500,10 +507,18 @@ impl OreReach {
                 .and_then(|crossing| year.haul(boat, 0, crossing))
                 .ok_or("own cells that its boat does not reach")?
         };
-        if boat.is_some() && !own.by_boat && !hauls.iter().any(|cell| cell.by_boat) {
+        let way = hauls
+            .iter()
+            .chain([&own])
+            .filter_map(|haul| haul.way)
+            .max_by_key(|way| way.cycle);
+        if boat.is_some() && way.is_none() {
             return Err("a boat and nothing across the water");
         }
-        Ok(carriage(reach.half_m, own_cells, own, hauls.into_iter()))
+        Ok((
+            carriage(reach.half_m, own_cells, own, hauls.into_iter()),
+            way,
+        ))
     }
 }
 

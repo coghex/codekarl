@@ -109,7 +109,8 @@ fn noon_on(
         .iter()
         .map(|place| place.prices_milli.clone())
         .collect::<Vec<_>>();
-    let day = DigDay::new(rules, &state.places, date, &lands);
+    let qualities = BTreeMap::new();
+    let day = crate::market::NoonDay::new(rules, &state.places, date, &lands, &qualities);
     // The market itself refuses a noon whose stocks do not add up with what was dug.
     let outcome = crate::market::run_noon_market(
         rules,

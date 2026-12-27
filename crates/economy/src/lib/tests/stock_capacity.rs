@@ -96,6 +96,7 @@ fn pop_building_and_storehouse_receipts_obey_good_and_volume_limits() {
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
+            boat_wear: boat_wear::BoatWear::default(),
             paused: false,
             number: 0,
             method: 0,
