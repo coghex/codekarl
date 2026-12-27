@@ -5,6 +5,8 @@ numbers like these. This page has no conclusions and proposes no speedups.
 
 ## The short version
 
+The first measurement, of 22 December. The numbers after the speedups follow below it.
+
 One new game of Ireland (123 active places), 30 days from 9 October 768, one thread:
 
 - **Work:** 937.93 billion processor instructions.
@@ -14,6 +16,34 @@ One new game of Ireland (123 active places), 30 days from 9 October 768, one thr
 
 **For a bigger map, multiply roughly:** the number of active places divided by 123, times these figures. This is an
 estimate only. It assumes that every place costs the same, however large the map is.
+
+## After the first speedups (batch 21)
+
+The same thirty days of Ireland, one thread, 26 December 2026, on the same computer. *Before* is batch 20
+(1798319808630600000); *after* is batch 20 with the speedups CK-752 to CK-756, which batch 21 (1798328129418606000)
+brought into the game. One run each. The game played out the same at every one of the 720 hours.
+
+- **Work:** 860.18 → 702.26 billion instructions, 18.4% less.
+- **Processor time:** 63.7 → 53.3 seconds. The computer was busy with other work, so trust the instructions more.
+- **Per place per day:** 190 million instructions, about 14 milliseconds.
+- **Ordinary day** (the middle one of 29): 20.79 billion. **1 November:** 39.79 billion. **Most expensive,** 7 November:
+  40.34 billion.
+
+| Phase | Before (billions) | After (billions) | Change |
+|---|---|---|---|
+| `noon_economy` | 385.92 | 363.49 | −5.8% |
+| `trader_looks` | 118.46 | 108.35 | −8.5% |
+| `supper_economy` | 65.93 | 54.34 | −17.6% |
+| `place_hour` | 55.91 | 35.65 | −36.2% |
+| `noon_view` | 39.06 | 33.16 | −15.1% |
+| `named_hour` | 62.34 | 31.68 | −49.2% |
+| `supper_view` | 35.45 | 29.68 | −16.3% |
+| `hourly_snapshot` | 25.21 | 25.18 | −0.1% |
+| `trade_hour` | 55.03 | 4.04 | −92.7% |
+| all others | 16.87 | 16.69 | −1.1% |
+| **Total** | 860.18 | 702.26 | −18.4% |
+
+Batch 20 itself differs from the version measured below, because rules changed in between.
 
 ## What was run
 
