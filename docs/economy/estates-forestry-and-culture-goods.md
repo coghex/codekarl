@@ -122,7 +122,20 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   hands to spare.
 - **Turf on free bog (CK-735).** Turf on a place's own bog is chosen as before. A turf level that needs a free cell is offered only for
   what the wood in reach cannot give, because a camp costs the farm nothing and a turf level takes land work from food.
-- **Places across the water.** Until the islanders' boats (CK-740) a place offshore at all tides gets no camp by need.
+- **Islanders cut across the water, each level with its boat (CK-740; owner BJ, BM, BO, BW).** A place offshore at all tides takes
+  free forest and bog on other shores, at most 30 km of water away one way (`water_limit_m` in `[outside_ground]`) and 10 km inland
+  of the landing. Its own forest or bog needs the boat too where it lies off the island: always when a mainland place stands on the
+  same piece of land, else when more of its cells lie off the island than on it.
+- **The boat and the distance.** A level takes the class of boat with which it makes most: a currach or a simple barge.
+  The hours of ferrying count as distance on land, so a far shore yields less by the same rule as far wood. A boat
+  also carries only so much in a year of trips. The level makes the lesser of the two. Both figures are fixed when it is placed.
+- **Places by the boat.** A level whose boat carries less than its people could cut has fewer places, as many as keep the boat busy.
+  A strong crew cuts no more there than the boat carries. Pay, tools and wear go by those places; the camp's store does not shrink.
+- **Fuel hands (BW).** A camp by need calls only so many people from other work as its place's year of fuel takes. Beyond that, up to
+  its places, it takes only people of its own place who have no work. This holds at the start and on the 1st, for island and mainland.
+- **What becomes of the boat.** The start gives each such level its boat for nothing. While the level stands, paused or not, no one
+  else can use the boat. When the level is given up or lost it becomes an ordinary free boat of the building's owners. In play no
+  level across the water is founded yet, and a farm's turf level there that switches away does not come back.
 - **One forest budget.** Every camp claims its cells from the place's shared land budget, with or without a herding or recipe method
   in the rules, so two camps of different owner types never occupy the same four cells; a later pick sees what the camps took. Free cells are held
   in one index for all places, so no two places cut the same forest either. Places take theirs in the scenario's order (CK-734).
