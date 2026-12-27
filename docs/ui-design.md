@@ -39,7 +39,7 @@
 >     its pops tab. Long names are cut on whole characters with "..". Since CK-295 that order is the default one, and each tab has
 >     a list bar that filters and sorts it (§3.14);
 >   - list items can have cells (`lib/list.lua`), and the pop-type colours and the dim text colour are `[colour]` keys of
->     `assets/ui/theme.toml` (`pop_peasant`, `pop_clergy`, `pop_labourer`, `dim`). Labelled hover tooltips on the icons come next milestone.
+>     `assets/ui/theme.toml` (`pop_peasant`, `pop_clergy`, `pop_labourer`, `dim`; since CK-763 also `pop_noble`, a violet). Labelled hover tooltips on the icons come next milestone.
 > - **Pops and buildings as list elements** (CK-259; same record): the location panel's pops and buildings tabs show **cards** (the
 >   default) or **rows**, switched by two icon buttons at the bottom of the panel; one choice covers both tabs of every place for the
 >   session. A pop card has its type's colour stripe and icon, headcount, culture and religion, workers, dependents and trend, bars for
