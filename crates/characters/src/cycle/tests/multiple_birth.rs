@@ -1,4 +1,4 @@
-//! The happenings of a multiple birth.
+//! The happenings of several births at one tick.
 
 use super::super::*;
 use crate::{GeneticRecord, LifeRecord, Mendel, PersonalityRecord};
@@ -10,6 +10,7 @@ use std::{io, path::Path};
 
 const MOTHER: u64 = 1;
 const FATHER: u64 = 2;
+const OTHER_MOTHER: u64 = 3;
 const HALF: u32 = PPB / 2;
 
 struct OnePop(PopGenetics);
@@ -143,9 +144,10 @@ fn birth_lifecycle(rules: &Rules, twins: bool) -> LifeCycle {
     lifecycle
 }
 
-/// What a delivery gave: for the mother and the father, whether `joy` fired for each child in turn; and whether the father is `glad`.
+/// What the deliveries gave: for each mother and then the father, whether `joy` fired for each child in turn; and whether the father is
+/// `glad`.
 struct Births {
-    joy: [Vec<bool>; 2],
+    joy: Vec<Vec<bool>>,
     glad: bool,
 }
 
@@ -153,24 +155,27 @@ fn deliver(
     rules: &Rules,
     events: &EventRules,
     lifecycle: &LifeCycle,
+    mothers: &[u64],
     seed: u64,
     when: GameTime,
     hourly: bool,
 ) -> Births {
-    let mut mother = person(rules, MOTHER, Sex::Female, time(743, 6));
-    mother.life.pregnant_by = Some(FATHER);
-    mother.life.due = Some(when);
-    mother.genetics.mendelian.insert(
-        "twin_bearer".into(),
-        Mendel {
-            copies: 2,
-            shows: true,
-        },
-    );
     let mut store = CharacterStore::default();
-    store.put(mother);
+    for id in mothers {
+        let mut mother = person(rules, *id, Sex::Female, time(743, 6));
+        mother.life.pregnant_by = Some(FATHER);
+        mother.life.due = Some(when);
+        mother.genetics.mendelian.insert(
+            "twin_bearer".into(),
+            Mendel {
+                copies: 2,
+                shows: true,
+            },
+        );
+        store.put(mother);
+    }
     store.put(person(rules, FATHER, Sex::Male, time(738, 6)));
-    store.next_id = 3;
+    store.next_id = 4;
     let mut logs = Lines::default();
     let mut world = World {
         rules: events,
@@ -187,17 +192,21 @@ fn deliver(
     } else {
         store.run_deliveries(&mut world, when).unwrap();
     }
-    let joy = [MOTHER, FATHER].map(|parent| {
-        let mut fired = Vec::new();
-        for (_, text) in logs.0.iter().filter(|(id, _)| *id == parent) {
-            match text.as_str() {
-                "born" => fired.push(false),
-                "joy" => *fired.last_mut().unwrap() = true,
-                _ => {}
+    let joy = mothers
+        .iter()
+        .chain(&[FATHER])
+        .map(|parent| {
+            let mut fired = Vec::new();
+            for (_, text) in logs.0.iter().filter(|(id, _)| id == parent) {
+                match text.as_str() {
+                    "born" => fired.push(false),
+                    "joy" => *fired.last_mut().unwrap() = true,
+                    _ => {}
+                }
             }
-        }
-        fired
-    });
+            fired
+        })
+        .collect();
     let glad = store.get(FATHER).unwrap().epithets().next().is_some();
     Births { joy, glad }
 }
@@ -213,8 +222,8 @@ fn each_twin_rolls_its_parents_events_anew_and_the_first_as_a_single_child_does(
     for hourly in [true, false] {
         let (mut pairs, mut joy_differs, mut glad_later) = (0, [false; 2], false);
         for seed in 0..64 {
-            let single = deliver(&rules, &events, &one, seed, when, hourly);
-            let twins = deliver(&rules, &events, &two, seed, when, hourly);
+            let single = deliver(&rules, &events, &one, &[MOTHER], seed, when, hourly);
+            let twins = deliver(&rules, &events, &two, &[MOTHER], seed, when, hourly);
             // A stillbirth emits nothing.
             if single.joy[0].len() != 1 || twins.joy[0].len() != 2 {
                 continue;
@@ -240,5 +249,39 @@ fn each_twin_rolls_its_parents_events_anew_and_the_first_as_a_single_child_does(
             ([true; 2], true),
             "over {pairs} seeds (hourly: {hourly}), the second twin's rolls against the first's"
         );
+    }
+}
+
+#[test]
+fn a_father_rolls_anew_for_the_children_of_a_second_mother_at_one_tick() {
+    let rules =
+        Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"))
+            .unwrap();
+    let events = birth_events(&rules);
+    let twins = birth_lifecycle(&rules, true);
+    let when = time(768, 10);
+    for hourly in [true, false] {
+        for seed in 0..16 {
+            // The keys are spelled out: the first two are those twins have always rolled on.
+            let rolls = |parent, births: usize| -> Vec<bool> {
+                (0..births)
+                    .map(|nth| match nth {
+                        0 => "event.joy".to_owned(),
+                        n => format!("repeat.{n}.event.joy"),
+                    })
+                    .map(|key| roll(&mut character_stream(seed, parent, &key, when), HALF).unwrap())
+                    .collect()
+            };
+            let alone = deliver(&rules, &events, &twins, &[MOTHER], seed, when, hourly).joy;
+            let both = [MOTHER, OTHER_MOTHER];
+            let both = deliver(&rules, &events, &twins, &both, seed, when, hourly).joy;
+            let born = [alone[0].len(), both[0].len(), both[1].len()];
+            let context = format!("seed {seed} hourly {hourly} born {born:?}");
+            assert_eq!(alone[0], rolls(MOTHER, born[0]), "{context}");
+            assert_eq!(alone[1], rolls(FATHER, born[0]), "{context}");
+            assert_eq!(both[0], rolls(MOTHER, born[1]), "{context}");
+            assert_eq!(both[1], rolls(OTHER_MOTHER, born[2]), "{context}");
+            assert_eq!(both[2], rolls(FATHER, born[1] + born[2]), "{context}");
+        }
     }
 }

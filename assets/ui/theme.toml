@@ -23,6 +23,7 @@ band = "#221c13"
 pop_peasant = "#c9932e"
 pop_clergy = "#4fb3c8"
 pop_labourer = "#a8261c"
+pop_noble = "#a57be0"
 # Population sexes, life stages and death causes (placeholder colours).
 pop_men = "#338ced"
 pop_women = "#e24d8b"

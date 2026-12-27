@@ -156,7 +156,8 @@ impl CharacterStore {
         Ok(lines)
     }
 
-    /// Whether `a` and `b` are kin for a lover or a love: they share a parent or a grandparent, or one is the other's parent.
+    /// Whether `a` and `b` are kin for a lover or a love: they share a parent or a grandparent, or one is the other's parent, grandparent,
+    /// or uncle or aunt (a sibling of a parent, of the half blood too).
     fn kin<A: ArchiveSink>(
         &self,
         archive: &A,
@@ -171,7 +172,15 @@ impl CharacterStore {
             self.lines(archive, cache, a)?,
             self.lines(archive, cache, b)?,
         );
-        Ok((0..2).any(|generation| x[generation].intersection(&y[generation]).next().is_some()))
+        // A parent of an uncle or aunt is a grandparent of the niece or nephew.
+        let elder = |id: u64, own: &Lines, other: &Lines| {
+            other[1].contains(&id) || !own[0].is_disjoint(&other[1])
+        };
+        Ok(
+            (0..2).any(|generation| !x[generation].is_disjoint(&y[generation]))
+                || elder(a.id, &x, &y)
+                || elder(b.id, &y, &x),
+        )
     }
 
     /// The chance in ppb that a bond of `kind` (friend, rival or lover) forms or grows between `a` and `b` in a year: `base x contact x

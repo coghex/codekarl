@@ -116,7 +116,9 @@ fn a_bond_logs_on_reaching_five_and_ten_and_no_line_for_the_points_between() {
 
 #[test]
 fn a_lover_needs_attraction_both_ways_no_kinship_and_both_sixteen() {
-    let lifecycle = certain(&["lover"]);
+    let mut lifecycle = certain(&["lover"]);
+    // A lover chance of 1 whatever the age gap.
+    lifecycle.connections.strands.lover_beauty = [10 * u64::from(PPB); 7];
     let pops = Pops::new();
     let run = |characters: Vec<Character>| {
         let mut env = Env::new("lover");
@@ -145,6 +147,26 @@ fn a_lover_needs_attraction_both_ways_no_kinship_and_both_sixteen() {
     let mut daughter = house(woman(2, 25, "h"));
     daughter.father = 1;
     assert_eq!(strength(&run(vec![father, daughter]), 1, 2, "lover"), 0);
+    // An uncle and his half-brother's daughter.
+    let mut uncle = house(man(1, 30, "h"));
+    let mut niece = house(woman(2, 30, "h"));
+    let mut father = house(man(3, 50, "h"));
+    uncle.father = 9;
+    niece.father = 3;
+    father.father = 9;
+    let store = run(vec![uncle, niece, father]);
+    assert_eq!(strength(&store, 1, 2, "lover"), 0, "uncle and niece");
+    let grandfather = house(man(1, 60, "h"));
+    let mut granddaughter = house(woman(2, 20, "h"));
+    let mut father = house(man(3, 40, "h"));
+    granddaughter.father = 3;
+    father.father = 1;
+    let store = run(vec![grandfather, granddaughter, father]);
+    assert_eq!(
+        strength(&store, 1, 2, "lover"),
+        0,
+        "grandfather and granddaughter"
+    );
     let store = run(vec![house(man(1, 15, "h")), house(woman(2, 30, "h"))]);
     assert_eq!(strength(&store, 1, 2, "lover"), 0);
 }

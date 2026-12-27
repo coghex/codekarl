@@ -12,7 +12,7 @@ use crate::{
 use ck_economy::{PopGenetics, genetics::PPB};
 use ck_sim::{GameTime, exact_ratio::ExactRatio};
 use num_bigint::BigInt;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn add_named_births<P: Populations>(
     populations: &P,
@@ -30,20 +30,34 @@ fn add_named_births<P: Populations>(
 /// The conditions a mother's chance of dying is multiplied by under 16 or over 40, as a fraction.
 const EXTREME_AGE_RISK: (u32, u32) = (3, 2);
 
+/// How many `child_born` happenings each parent has had in one pass of deliveries, whoever the mother.
+type BirthCounts = BTreeMap<u64, usize>;
+
 impl CharacterStore {
     /// Commit a character delivery with individual seeded outcomes and no anonymous carries.
     ///
     /// # Errors
     /// A failed preflight or population update leaves the pregnancy and all children unchanged.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "The whole delivery is staged before one population commit."
-    )]
     pub fn deliver_named<P: Populations, A: ArchiveSink, L: LogSink>(
         &mut self,
         world: &mut World<'_, P, A, L>,
         mother: u64,
         today: GameTime,
+    ) -> Result<Delivery, EventError> {
+        self.deliver_named_in(world, mother, today, &mut BirthCounts::new())
+    }
+
+    /// [`deliver_named`](Self::deliver_named) as one of a pass's deliveries, whose births so far are `counts`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The whole delivery is staged before one population commit."
+    )]
+    fn deliver_named_in<P: Populations, A: ArchiveSink, L: LogSink>(
+        &mut self,
+        world: &mut World<'_, P, A, L>,
+        mother: u64,
+        today: GameTime,
+        counts: &mut BirthCounts,
     ) -> Result<Delivery, EventError> {
         let m = self
             .live
@@ -241,7 +255,8 @@ impl CharacterStore {
             c.life.nursing_until = Some(nursing);
         }
         let mut first: FirstError = None;
-        self.emit_births(world, [mother, father_id], &children, today, &mut first);
+        let parents = [mother, father_id];
+        self.emit_births(world, parents, &children, today, counts, &mut first);
         if mother_dies
             && self.live.contains_key(&mother)
             && let Err(error) = self.die_of_cause(
@@ -261,25 +276,24 @@ impl CharacterStore {
         })
     }
 
-    /// Emit `child_born` to both parents for each child of one delivery, in order. The children share a tick, so each is an occurrence of
-    /// its own: a parent's rolls for a twin would otherwise repeat those for the first.
+    /// Emit `child_born` to both parents for each child of one delivery, in order. A parent's births of one tick, by this mother or
+    /// another, are each an occurrence of their own, numbered in `counts`: its rolls for one would otherwise repeat those for the first.
     fn emit_births<P: Populations, A: ArchiveSink, L: LogSink>(
         &mut self,
         world: &mut World<'_, P, A, L>,
         parents: [u64; 2],
         children: &[u64],
         today: GameTime,
+        counts: &mut BirthCounts,
         first: &mut FirstError,
     ) {
-        for occurrence in 0..children.len() {
-            self.emit_nth(
-                world,
-                &parents,
-                "child_born",
-                today,
-                Occurrence::Nth(occurrence),
-                first,
-            );
+        for _ in children {
+            for parent in parents {
+                let count = counts.entry(parent).or_default();
+                let occurrence = Occurrence::Nth(*count);
+                *count += 1;
+                self.emit_nth(world, &[parent], "child_born", today, occurrence, first);
+            }
         }
     }
 
@@ -302,11 +316,12 @@ impl CharacterStore {
             }
         }
         let mut first: FirstError = None;
+        let mut counts = BirthCounts::new();
         for id in due {
             if !self.live.contains_key(&id) {
                 continue;
             }
-            match self.deliver_named(world, id, today) {
+            match self.deliver_named_in(world, id, today, &mut counts) {
                 Ok(delivery) => {
                     if let Some(error) = delivery.output {
                         keep(&mut first, error);
@@ -338,11 +353,12 @@ impl CharacterStore {
             }
         }
         let mut first: FirstError = None;
+        let mut counts = BirthCounts::new();
         for id in due {
             if !self.live.contains_key(&id) {
                 continue;
             }
-            match self.deliver(world, id, today) {
+            match self.deliver_in(world, id, today, &mut counts) {
                 Ok(delivery) => {
                     if let Some(error) = delivery.output {
                         keep(&mut first, error);
@@ -373,6 +389,17 @@ impl CharacterStore {
         world: &mut World<'_, P, A, L>,
         mother: u64,
         today: GameTime,
+    ) -> Result<Delivery, EventError> {
+        self.deliver_in(world, mother, today, &mut BirthCounts::new())
+    }
+
+    /// [`deliver`](Self::deliver) as one of a pass's deliveries, whose births so far are `counts`.
+    fn deliver_in<P: Populations, A: ArchiveSink, L: LogSink>(
+        &mut self,
+        world: &mut World<'_, P, A, L>,
+        mother: u64,
+        today: GameTime,
+        counts: &mut BirthCounts,
     ) -> Result<Delivery, EventError> {
         let m = self
             .live
@@ -469,7 +496,8 @@ impl CharacterStore {
             c.life.nursing_until = Some(nursing);
         }
         let mut first: FirstError = None;
-        self.emit_births(world, [mother, father_id], &children, today, &mut first);
+        let parents = [mother, father_id];
+        self.emit_births(world, parents, &children, today, counts, &mut first);
         self.childbirth_risk(world, &m, today, &mut first);
         Ok(Delivery {
             children,
