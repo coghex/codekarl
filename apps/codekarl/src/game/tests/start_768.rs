@@ -3874,20 +3874,22 @@ fn ck467_accepted_seed_768_reference() {
         // manure, which homes gather and burn from the year before the start on. The archive and the logs are unchanged.
         // CK-744 has the owner households of one building draw from its store by their shares, and CK-745 shares open places between households of
         // one kind; both change the opening's economy where a place has two such households. The archive and the logs are unchanged.
+        // The lovers' kinship fix makes a grandparent and grandchild kin, which takes three lines of two such pairs out of the life logs. The archive
+        // and the economy are unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
-                2_109_796,
-                0x6603_4af0_e3f3_b339,
+                2_109_608,
+                0x8d28_45be_d297_f93a,
                 0xa348_0c25_b94c_d55b,
             )
         } else {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
-                2_110_060,
-                0xb1c0_c9ce_6b4a_7052,
+                2_109_872,
+                0xe8ef_c2a9_a3c6_45ed,
                 0xdc16_91f4_5bd3_a69a,
             )
         };

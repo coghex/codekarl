@@ -62,7 +62,8 @@ fn card_scroll_uses_thirteen_pixel_lines_and_shrinking_clamps_the_offset() {
 #[test]
 fn pop_rows_have_type_tints_and_route_to_the_place_pops_tab() {
     let mut rig = rig(&[
-        "time(1, 1) announce_bars()",
+        "local pops = VIEWS[1].fada.pops; pops[3] = {}; for key, value in pairs(pops[2]) do pops[3][key] = value end; \
+         pops[3].kind = 'noble'; time(1, 1) announce_bars()",
         "announce_ledger()",
         "announce_tabs()",
         "announce_active_panel()",
@@ -77,6 +78,7 @@ fn pop_rows_have_type_tints_and_route_to_the_place_pops_tab() {
         "unknown pop type falls back to text: {items}"
     );
     assert!(items.contains("clergy mide@16:left:#4fb3c8"), "{items}");
+    assert!(items.contains("noble mide@16:left:#a57be0,5@224:right:-,Cluain Mhic..@228:left:-;stripe=#a57be0;icon=pops"), "{items}");
     // The first pop belongs to Rowan; selecting it opens the location panel on its Pops tab.
     click_ledger_row(&mut rig, 1, 1800, 900);
     rig.opened();
