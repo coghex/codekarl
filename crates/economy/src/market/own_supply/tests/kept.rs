@@ -50,7 +50,7 @@ fn offered(parts: &BuildingParts, good: usize) -> Vec<u128> {
 
 fn funded(rules: &Rules, place: &PlaceState) -> crate::budget::OrdersWithParts {
     let prices = &place.prices_milli;
-    crate::budget::orders_with_views_and_parts(rules, place, place, prices, None, None, None)
+    crate::budget::orders_with_views_and_parts(rules, place, place, prices, None, None, None, None)
         .unwrap()
 }
 

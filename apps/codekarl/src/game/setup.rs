@@ -1275,9 +1275,21 @@ impl WeatherData {
     }
 
     pub(crate) fn temperatures(&self, date: Date) -> BTreeMap<String, i64> {
-        self.hourly(&super::lows::Lows::default(), date)
-            .into_iter()
-            .map(|(id, (temperature, _))| (id, temperature))
+        let day = ck_sim::weather::julian_day(
+            i64::from(date.year),
+            i64::from(date.month),
+            i64::from(date.day),
+        ) - ck_sim::weather::julian_day(1, 1, 1);
+        self.places
+            .iter()
+            .map(|(id, place, _)| {
+                (
+                    id.clone(),
+                    place
+                        .hour(&self.rules, day, i64::from(date.hour))
+                        .expect("validated weather hour"),
+                )
+            })
             .collect()
     }
 
@@ -1331,9 +1343,15 @@ impl WeatherData {
         ) - ck_sim::weather::julian_day(1, 1, 1);
         let (year, month, day_of_month) =
             ck_sim::weather::gregorian(day).expect("validated weather day");
-        let field = self.backdrop.as_ref().map(|backdrop| {
-            super::wind::WindField::new(backdrop, &self.rules).expect("validated backdrop")
-        });
+        let month_index = usize::try_from(month).expect("valid month");
+        let needs_field = !lows.is_empty();
+        let field = needs_field
+            .then(|| {
+                self.backdrop.as_ref().map(|backdrop| {
+                    super::wind::WindField::new(backdrop, &self.rules).expect("validated backdrop")
+                })
+            })
+            .flatten();
         self.places
             .iter()
             .enumerate()
@@ -1341,23 +1359,34 @@ impl WeatherData {
                 let temperature = place
                     .hour(&self.rules, day, i64::from(date.hour))
                     .expect("validated weather hour");
-                let wind = field
-                    .as_ref()
-                    .zip(self.cells.get(index).copied().flatten())
-                    .and_then(|(field, (i, j))| {
-                        field.at(
-                            lows,
-                            i,
-                            j,
-                            year,
-                            usize::try_from(month).expect("valid month"),
-                            day_of_month,
-                        )
-                    })
-                    .map(|(u, v, _)| {
-                        let (knots, direction) = super::wind::display(u, v);
-                        (knots, direction.to_owned())
-                    });
+                let wind = if self.backdrop.is_some() {
+                    self.cells
+                        .get(index)
+                        .copied()
+                        .flatten()
+                        .zip(self.winds.get(index).and_then(Option::as_ref))
+                        .and_then(|((i, j), months)| {
+                            if let Some(field) = field.as_ref() {
+                                field.at_with_monthly(
+                                    lows,
+                                    i,
+                                    j,
+                                    months,
+                                    year,
+                                    month_index,
+                                    day_of_month,
+                                )
+                            } else {
+                                Some(super::wind::day(months, year, month_index, day_of_month))
+                            }
+                        })
+                        .map(|(u, v, _)| {
+                            let (knots, direction) = super::wind::display(u, v);
+                            (knots, direction.to_owned())
+                        })
+                } else {
+                    None
+                };
                 (id.clone(), (temperature, wind))
             })
             .collect()
@@ -1982,11 +2011,7 @@ fn register_joint_demography(
         .register("demography.hour", Cadence::Hourly, move |state, tick| {
             let weather_phase = within(&hour_phases, Phase::Weather);
             let temperature = match &hour_weather {
-                Some(weather) => weather
-                    .hourly(&state.lows, tick.date())
-                    .into_iter()
-                    .map(|(id, (temperature, _))| (id, temperature))
-                    .collect(),
+                Some(weather) => weather.temperatures(tick.date()),
                 None => state
                     .economy
                     .places
@@ -6243,6 +6268,10 @@ pub(super) mod stretch_save_tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Weather view test checks noon cutoff, save/load, and no-backdrop wind omission."
+    )]
     fn weather_view_survives_save_load_at_the_noon_cutoff() {
         for (opening_hour, expected) in [
             (0, (128, 9, 135)),
@@ -6310,10 +6339,26 @@ pub(super) mod stretch_save_tests {
                 core.snapshot().economy.unwrap().places[0].wind.clone()
             };
             assert_eq!(wind(&core), Some((3, "SW".to_owned())));
+            // Without a backdrop and cell coordinates, hourly snapshot wind stays None even if
+            // synthetic monthly winds are populated for the economy view.
+            assert!(
+                core.snapshot()
+                    .weather
+                    .values()
+                    .all(|(_, hourly_wind)| hourly_wind.is_none())
+            );
             core.dispatch(Message::Control(Control::Quicksave), Duration::ZERO);
             core.dispatch(Message::Control(Control::Quickload), Duration::ZERO);
             assert_eq!(temp(&core), expected);
             assert_eq!(wind(&core), Some((3, "SW".to_owned())));
+            // Without a backdrop and cell coordinates, hourly snapshot wind stays None even if
+            // synthetic monthly winds are populated for the economy view.
+            assert!(
+                core.snapshot()
+                    .weather
+                    .values()
+                    .all(|(_, hourly_wind)| hourly_wind.is_none())
+            );
             if opening_hour == 0 {
                 core.dispatch(Message::Control(Control::TogglePause), Duration::ZERO);
                 for hour in 1..=13 {

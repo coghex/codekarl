@@ -138,12 +138,48 @@ pub(super) struct Settled {
     /// The wanted goods as far as they fit the way back with these supplies aboard.
     pub(super) fitted: Vec<u64>,
     pub(super) cargo: Vec<u64>,
+    /// The return load that `timing` was evaluated against.
+    pub(super) load: Vec<u64>,
     pub(super) timing: Timing,
+}
+
+type JourneyCache = BTreeMap<(Party, super::Modes, u8), Option<Journey>>;
+
+struct DestinationScratch {
+    journeys: JourneyCache,
+    sorted_foods: Vec<usize>,
+    good_supplies: Vec<(crate::budget::Supplies, u64)>,
+    exchange_rows: Vec<Vec<crate::budget::Want>>,
+    trial: Vec<u64>,
+}
+
+impl DestinationScratch {
+    fn new(rules: &Rules, home: &PlaceState) -> Self {
+        let mut sorted_foods: Vec<usize> = (0..rules.goods.len())
+            .filter(|&good| rules.goods[good].kcal > 0 && price(home, good) > 0)
+            .collect();
+        sorted_foods.sort_by(|&a, &b| {
+            (price(home, a) * u128::from(rules.goods[b].kcal))
+                .cmp(&(price(home, b) * u128::from(rules.goods[a].kcal)))
+        });
+        let good_supplies = rules
+            .goods
+            .iter()
+            .map(|good| (crate::budget::Supplies::of(good), good.base_price))
+            .collect();
+        Self {
+            journeys: BTreeMap::new(),
+            sorted_foods,
+            good_supplies,
+            exchange_rows: Vec::new(),
+            trial: Vec::with_capacity(rules.goods.len()),
+        }
+    }
 }
 
 /// The most units, up to `most`, for which `fits` holds, found by halving (it assumes `fits(0)`): a plan only has to assign, so a load
 /// that fits but is not the largest is as good a plan.
-fn halve(most: u128, fits: &dyn Fn(u128) -> bool) -> u128 {
+fn halve(most: u128, mut fits: impl FnMut(u128) -> bool) -> u128 {
     if fits(most) {
         return most;
     }
@@ -168,6 +204,7 @@ impl Evaluation<'_, '_, '_> {
         let input = self.input;
         let rules = input.rules;
         let id = &input.state.places[self.destination].id;
+        let mut scratch = DestinationScratch::new(rules, &input.state.places[input.home]);
         let mut cheapest: Option<Worked> = None;
         for shape in shapes {
             if !parties
@@ -176,7 +213,7 @@ impl Evaluation<'_, '_, '_> {
             {
                 continue;
             }
-            let Some(worked) = self.work(shape)? else {
+            let Some(worked) = self.work_with_scratch(shape, &mut scratch)? else {
                 continue;
             };
             // A plan that does not gain is no plan (T4): it would only be the cheapest because it does nothing.
@@ -234,7 +271,11 @@ impl Evaluation<'_, '_, '_> {
     /// The way in one direction for a load: the usual route of the direction's kind (CK-465: the same whatever the load), timed leg by leg
     /// at the pace the load gives on each leg's own mode. A load that cannot go by a mode the route has a leg of gives no way; it is never
     /// moved to the route of another kind. `None` when the network gives no way.
-    fn way(
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "One direction's timing shares the shape, load, supplies and optional route cache."
+    )]
+    fn way_cached(
         &mut self,
         shape: &Shape,
         vehicles: &[ExpeditionVehicle],
@@ -242,6 +283,7 @@ impl Evaluation<'_, '_, '_> {
         cargo: &[u64],
         supplies: &[u64],
         way: Way,
+        journeys: Option<&mut JourneyCache>,
     ) -> Result<Option<(Journey, Hours, Paces)>, DataError> {
         let rules = self.input.rules;
         let party = shape.party(rules);
@@ -260,8 +302,21 @@ impl Evaluation<'_, '_, '_> {
         if paces == Paces::uniform(0) {
             return Ok(None);
         }
-        let journey = (self.journey)(home_id, other_id, &party, shape.kind(way), way)
-            .map_err(|problem| missing_data("trade.look.journey".to_owned(), &problem))?;
+        let modes = shape.kind(way);
+        let journey = if let Some(cache) = journeys {
+            let key = (party.clone(), modes, u8::from(matches!(way, Way::Back)));
+            if let Some(cached) = cache.get(&key) {
+                cached.clone()
+            } else {
+                let found = (self.journey)(home_id, other_id, &party, modes, way)
+                    .map_err(|problem| missing_data("trade.look.journey".to_owned(), &problem))?;
+                cache.insert(key, found.clone());
+                found
+            }
+        } else {
+            (self.journey)(home_id, other_id, &party, modes, way)
+                .map_err(|problem| missing_data("trade.look.journey".to_owned(), &problem))?
+        };
         let Some(journey) = journey else {
             return Ok(None);
         };
@@ -278,6 +333,7 @@ impl Evaluation<'_, '_, '_> {
     }
 
     /// The timing of a trip with a load out and a load back (the supplies aboard both ways).
+    #[cfg(test)]
     pub(super) fn timing(
         &mut self,
         shape: &Shape,
@@ -287,14 +343,45 @@ impl Evaluation<'_, '_, '_> {
         returning: (&[u64], u64),
         supplies: &[u64],
     ) -> Result<Option<Timing>, DataError> {
+        self.timing_cached(shape, vehicles, people, cargo, returning, supplies, None)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Timing shares the load, route modes and optional per-destination journey cache."
+    )]
+    fn timing_cached(
+        &mut self,
+        shape: &Shape,
+        vehicles: &[ExpeditionVehicle],
+        people: u64,
+        cargo: &[u64],
+        returning: (&[u64], u64),
+        supplies: &[u64],
+        mut journeys: Option<&mut JourneyCache>,
+    ) -> Result<Option<Timing>, DataError> {
         let (wanted, market_days) = returning;
-        let Some((out, out_hours, out_pace)) =
-            self.way(shape, vehicles, people, cargo, supplies, Way::Out)?
+        let Some((out, out_hours, out_pace)) = self.way_cached(
+            shape,
+            vehicles,
+            people,
+            cargo,
+            supplies,
+            Way::Out,
+            journeys.as_deref_mut(),
+        )?
         else {
             return Ok(None);
         };
-        let Some((back, back_hours, back_pace)) =
-            self.way(shape, vehicles, people, wanted, supplies, Way::Back)?
+        let Some((back, back_hours, back_pace)) = self.way_cached(
+            shape,
+            vehicles,
+            people,
+            wanted,
+            supplies,
+            Way::Back,
+            journeys,
+        )?
         else {
             return Ok(None);
         };
@@ -320,19 +407,10 @@ impl Evaluation<'_, '_, '_> {
             crate::expedition::HoursTotal::new(),
             crate::expedition::HoursTotal::new(),
         );
-        let mut pace_cache: BTreeMap<(bool, u8), u32> = BTreeMap::new();
-        for (is_out, journey, load) in [(true, &out, cargo), (false, &back, wanted)] {
+        // `way_cached` already verified that every leg's mode has a positive pace in `out_pace`/`back_pace`.
+        for (journey, paces) in [(&out, out_pace), (&back, back_pace)] {
             for leg in &journey.legs {
-                let key = (is_out, u8::from(leg.mode == Mode::Water));
-                let pace = if let Some(pace) = pace_cache.get(&key) {
-                    *pace
-                } else {
-                    let Some(pace) = self.pace(vehicles, people, load, supplies, leg.mode) else {
-                        return Ok(None);
-                    };
-                    pace_cache.insert(key, pace);
-                    pace
-                };
+                let pace = paces.on(leg.mode);
                 match leg.mode {
                     Mode::Land => land.add(leg, pace),
                     Mode::Water => water.add(leg, pace),
@@ -381,6 +459,7 @@ impl Evaluation<'_, '_, '_> {
 
     /// The supplies a timing needs: food for the people for every supper the trip eats at, and what its vehicles wear (T23, T25). The
     /// food is the one that costs least for its hunger at home prices among those that the carriers can take on every leg (CK-683).
+    #[cfg(test)]
     pub(super) fn supplies_for(
         &mut self,
         timing: &Timing,
@@ -388,11 +467,30 @@ impl Evaluation<'_, '_, '_> {
         vehicles: &[ExpeditionVehicle],
         people: u64,
     ) -> Option<Supplies> {
+        let rules = self.rules();
+        let place = &self.input.state.places[self.input.home];
+        let mut foods: Vec<usize> = (0..rules.goods.len())
+            .filter(|&good| rules.goods[good].kcal > 0 && price(place, good) > 0)
+            .collect();
+        foods.sort_by(|&a, &b| {
+            (price(place, a) * u128::from(rules.goods[b].kcal))
+                .cmp(&(price(place, b) * u128::from(rules.goods[a].kcal)))
+        });
+        self.supplies_for_with_foods(timing, shape, vehicles, people, &foods)
+    }
+
+    fn supplies_for_with_foods(
+        &mut self,
+        timing: &Timing,
+        shape: &Shape,
+        vehicles: &[ExpeditionVehicle],
+        people: u64,
+        foods: &[usize],
+    ) -> Option<Supplies> {
         let suppers = self.meal_suppers(timing);
         let burn = self.food_plan(people, timing.days).ok()??.burn;
         let need_kcal = u128::from(burn) * u128::from(suppers);
         let rules = self.rules();
-        let place = &self.input.state.places[self.input.home];
         let mut supplies = vec![0_u64; rules.goods.len()];
         let unit = whole(rules.expedition.wear_hours);
         for vehicle in vehicles {
@@ -414,20 +512,13 @@ impl Evaluation<'_, '_, '_> {
                 food: None,
             });
         }
-        let mut foods: Vec<usize> = (0..rules.goods.len())
-            .filter(|&good| rules.goods[good].kcal > 0 && price(place, good) > 0)
-            .collect();
-        foods.sort_by(|&a, &b| {
-            (price(place, a) * u128::from(rules.goods[b].kcal))
-                .cmp(&(price(place, b) * u128::from(rules.goods[a].kcal)))
-        });
         let modes: Vec<_> = shape
             .modes_for(Way::Out)
             .into_iter()
             .chain(shape.modes_for(Way::Back))
             .collect();
         let empty = vec![0; rules.goods.len()];
-        for good in foods {
+        for &good in foods {
             let food = &rules.goods[good];
             let lower = u64::try_from(need_kcal.div_ceil(u128::from(food.kcal))).ok()?;
             let worn = supplies[good];
@@ -473,6 +564,7 @@ impl Evaluation<'_, '_, '_> {
     /// The supplies by a fixed point (11d.2 rule 4): the supplies for the bare trip, then again with those aboard, until what is needed
     /// is no more than what is aboard, at most eight times. The load dispatched is that last quantity, and the cargo and the return load
     /// are fitted to the legs with it aboard. `None` when it does not settle or a leg cannot be made.
+    #[cfg(test)]
     pub(super) fn settle(
         &mut self,
         shape: &Shape,
@@ -482,26 +574,71 @@ impl Evaluation<'_, '_, '_> {
         back: &[u64],
         market_days: u64,
     ) -> Result<Option<Settled>, DataError> {
+        let mut scratch =
+            DestinationScratch::new(self.input.rules, &self.input.state.places[self.input.home]);
+        self.settle_inner(
+            shape,
+            vehicles,
+            people,
+            wanted,
+            back,
+            market_days,
+            &scratch.sorted_foods,
+            &mut scratch.trial,
+            None,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The fixed point shares the route, trial and food caches across iterations."
+    )]
+    fn settle_inner(
+        &mut self,
+        shape: &Shape,
+        vehicles: &[ExpeditionVehicle],
+        people: u64,
+        wanted: &[u64],
+        back: &[u64],
+        market_days: u64,
+        sorted_foods: &[usize],
+        trial: &mut Vec<u64>,
+        mut journeys: Option<&mut JourneyCache>,
+    ) -> Result<Option<Settled>, DataError> {
         let goods = self.rules().goods.len();
         let mut aboard = vec![0_u64; goods];
         for _ in 0..9 {
-            let fitted = self.fit_load(shape, vehicles, people, wanted, &aboard);
-            let cargo = self.cargo(shape, vehicles, people, wanted, &fitted, &aboard);
-            let load = self.fit_load(shape, vehicles, people, back, &aboard);
-            let Some(timing) = self.timing(
+            let fitted = self.fit_load(shape, vehicles, people, wanted, &aboard, trial);
+            let cargo = self.cargo(shape, vehicles, people, wanted, &fitted, &aboard, trial);
+            let load = self.fit_load(shape, vehicles, people, back, &aboard, trial);
+            let Some(timing) = self.timing_cached(
                 shape,
                 vehicles,
                 people,
                 &cargo,
                 (&load, market_days),
                 &aboard,
+                journeys.as_deref_mut(),
             )?
             else {
                 return Ok(None);
             };
-            let Some(need) = self.supplies_for(&timing, shape, vehicles, people) else {
+            let Some(need) =
+                self.supplies_for_with_foods(&timing, shape, vehicles, people, sorted_foods)
+            else {
                 return Ok(None);
             };
+            if journeys.is_some() && need.units == aboard {
+                // Exact fixed point under pure routes: `fitted`, `cargo`, `load`, `timing`, and
+                // `need` were already evaluated with `aboard == need.units`.
+                return Ok(Some(Settled {
+                    supplies: need,
+                    fitted,
+                    cargo,
+                    load,
+                    timing,
+                }));
+            }
             if need
                 .units
                 .iter()
@@ -509,21 +646,25 @@ impl Evaluation<'_, '_, '_> {
                 .all(|(need, have)| need <= have)
             {
                 // Settled: the quantity dispatched is the one needed, and every check uses it.
-                let fitted = self.fit_load(shape, vehicles, people, wanted, &need.units);
-                let cargo = self.cargo(shape, vehicles, people, wanted, &fitted, &need.units);
-                let load = self.fit_load(shape, vehicles, people, back, &need.units);
-                let Some(timing) = self.timing(
+                let fitted = self.fit_load(shape, vehicles, people, wanted, &need.units, trial);
+                let cargo =
+                    self.cargo(shape, vehicles, people, wanted, &fitted, &need.units, trial);
+                let load = self.fit_load(shape, vehicles, people, back, &need.units, trial);
+                let Some(timing) = self.timing_cached(
                     shape,
                     vehicles,
                     people,
                     &cargo,
                     (&load, market_days),
                     &need.units,
+                    journeys.as_deref_mut(),
                 )?
                 else {
                     return Ok(None);
                 };
-                let Some(again) = self.supplies_for(&timing, shape, vehicles, people) else {
+                let Some(again) =
+                    self.supplies_for_with_foods(&timing, shape, vehicles, people, sorted_foods)
+                else {
                     return Ok(None);
                 };
                 let stable =
@@ -544,6 +685,7 @@ impl Evaluation<'_, '_, '_> {
                         supplies: need,
                         fitted,
                         cargo,
+                        load,
                         timing,
                     }));
                 }
@@ -560,7 +702,11 @@ impl Evaluation<'_, '_, '_> {
         clippy::too_many_lines,
         reason = "One plan: people, cargo, the exchange worked forward, the supplies, the limit, the cost and the gain."
     )]
-    fn work(&mut self, shape: &Shape) -> Result<Option<Worked>, DataError> {
+    fn work_with_scratch(
+        &mut self,
+        shape: &Shape,
+        scratch: &mut DestinationScratch,
+    ) -> Result<Option<Worked>, DataError> {
         let rules = self.input.rules;
         let state = self.input.state;
         let home = &state.places[self.input.home];
@@ -589,9 +735,19 @@ impl Evaluation<'_, '_, '_> {
         let mut back = vec![0_u64; goods];
         let mut market_days = 1_u64;
         let mut worked: Option<ProjectedWork> = None;
+        let mut converged = false;
         for _ in 0..4 {
-            let Some(settled) =
-                self.settle(shape, &vehicles, people, &wanted, &back, market_days)?
+            let Some(settled) = self.settle_inner(
+                shape,
+                &vehicles,
+                people,
+                &wanted,
+                &back,
+                market_days,
+                &scratch.sorted_foods,
+                &mut scratch.trial,
+                Some(&mut scratch.journeys),
+            )?
             else {
                 self.observer.observe(LookEvent::Refused);
                 return Ok(None);
@@ -625,7 +781,13 @@ impl Evaluation<'_, '_, '_> {
                 arrival: Some(settled.timing.out.arrival),
             };
             let (forecast_cargo, forecast_age) = self.forecast_outbound(&plan, &settled.timing)?;
-            let (received, _gross_load, given) = self.exchange(&vehicles, &plan, &forecast_cargo);
+            let (received, _gross_load, given) = self.exchange_with_scratch(
+                &vehicles,
+                &plan,
+                &forecast_cargo,
+                &scratch.good_supplies,
+                &mut scratch.exchange_rows,
+            );
             let pool = crate::market::PlacePool::for_place(
                 self.rules(),
                 &self.input.state.places[self.destination],
@@ -667,6 +829,7 @@ impl Evaluation<'_, '_, '_> {
                 live_bought,
             ));
             if agreed {
+                converged = true;
                 break;
             }
         }
@@ -682,34 +845,48 @@ impl Evaluation<'_, '_, '_> {
         };
         self.observer.observe(LookEvent::Plan);
         // The way back is the one for the load it really carries; it must still be within the limit and its supplies enough.
-        let Some(timing) = self.timing(
-            shape,
-            &vehicles,
-            people,
-            &settled.cargo,
-            (&loaded, market_days),
-            &settled.supplies.units,
-        )?
-        else {
-            return Ok(None);
+        // If convergence reached an exact match on both return load and market days, `settled.timing` and
+        // `settled.supplies` were already verified for those exact inputs inside `settle_with_scratch`.
+        let timing = if converged && settled.load == loaded {
+            settled.timing
+        } else {
+            let Some(timing) = self.timing_cached(
+                shape,
+                &vehicles,
+                people,
+                &settled.cargo,
+                (&loaded, market_days),
+                &settled.supplies.units,
+                Some(&mut scratch.journeys),
+            )?
+            else {
+                return Ok(None);
+            };
+            if timing.travel > whole(self.input.limit) {
+                return Ok(None);
+            }
+            let Some(need) = self.supplies_for_with_foods(
+                &timing,
+                shape,
+                &vehicles,
+                people,
+                &scratch.sorted_foods,
+            ) else {
+                return Ok(None);
+            };
+            if need
+                .units
+                .iter()
+                .zip(&settled.supplies.units)
+                .enumerate()
+                .any(|(good, (need, have))| {
+                    need > have || (rules.goods[good].spoil_ppm > 0 && need != have)
+                })
+            {
+                return Ok(None);
+            }
+            timing
         };
-        if timing.travel > whole(self.input.limit) {
-            return Ok(None);
-        }
-        let Some(need) = self.supplies_for(&timing, shape, &vehicles, people) else {
-            return Ok(None);
-        };
-        if need
-            .units
-            .iter()
-            .zip(&settled.supplies.units)
-            .enumerate()
-            .any(|(good, (need, have))| {
-                need > have || (rules.goods[good].spoil_ppm > 0 && need != have)
-            })
-        {
-            return Ok(None);
-        }
         let suppers = self.meal_suppers(&timing);
         let Some(party) = self.food_plan(people, timing.days)? else {
             return Ok(None);
@@ -894,7 +1071,11 @@ impl Evaluation<'_, '_, '_> {
         people: u64,
         load: &[u64],
         supplies: &[u64],
+        trial: &mut Vec<u64>,
     ) -> Vec<u64> {
+        if load.iter().all(|&units| units == 0) {
+            return vec![0; load.len()];
+        }
         let rules = self.rules();
         let modes = shape.modes_for(Way::Back);
         // No more of a good than the carriers can hold at all, whatever the market has to give (the sweep below tries every size up to this).
@@ -947,20 +1128,23 @@ impl Evaluation<'_, '_, '_> {
         let unit_price = |good| price(other, good);
         let mut fitted = fit_shares(&weights, &only_wanted, unit_price, &room, &fits);
         // What else comes back (unsold cargo) takes what room is left, good by good.
+        trial.clear();
+        trial.extend_from_slice(&fitted);
         for good in 0..fitted.len() {
             if weights.iter().any(|(wanted, _)| *wanted == good) || capped[good] == 0 {
                 continue;
             }
             let most = u128::from(capped[good]);
-            let tries = |units: u128| {
+            let units = halve(most, |units| {
                 let Ok(units) = u64::try_from(units) else {
                     return false;
                 };
-                let mut trial = fitted.clone();
                 trial[good] = units;
-                fits(&trial)
-            };
-            fitted[good] = u64::try_from(halve(most, &tries)).unwrap_or(0);
+                fits(trial)
+            });
+            let chosen = u64::try_from(units).unwrap_or(0);
+            fitted[good] = chosen;
+            trial[good] = chosen;
         }
         fitted
     }
@@ -1016,6 +1200,10 @@ impl Evaluation<'_, '_, '_> {
     /// The cargo out for a load: the trader's spare goods that the sellers of that load want and that are not wanted back, the goods worth most for
     /// their bulk first, as much of each as the legs carry with the supplies aboard, until the worth of the wanted goods that fit the way
     /// back is covered (CK-683). Each is taken to the first whole unit past that worth, and nothing goes on top of it (CK-702). A wanted good that gets no room there still does not go out.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Cargo fitting shares the destination scratch trial buffer across settlement rounds."
+    )]
     fn cargo(
         &self,
         shape: &Shape,
@@ -1024,6 +1212,7 @@ impl Evaluation<'_, '_, '_> {
         wanted: &[u64],
         fitted: &[u64],
         supplies: &[u64],
+        trial: &mut Vec<u64>,
     ) -> Vec<u64> {
         let rules = self.rules();
         let home = &self.input.state.places[self.input.home];
@@ -1068,6 +1257,8 @@ impl Evaluation<'_, '_, '_> {
         });
         let modes = shape.modes_for(Way::Out);
         let mut value = 0_i128;
+        trial.resize(goods, 0);
+        trial.fill(0);
         for good in order {
             let unit_price = i128::try_from(price(other, good)).unwrap_or(i128::MAX);
             if value >= cap {
@@ -1084,19 +1275,19 @@ impl Evaluation<'_, '_, '_> {
                 .min(taken(good))
                 .min(by_value)
                 .min(u128::from(crate::expedition::MOST_UNITS));
-            let fits = |units: u128| {
+            // The most that fits, found by halving: a plan only has to assign, and a smaller load that does is as good a plan.
+            let units = halve(most, |units| {
                 let Ok(units) = u64::try_from(units) else {
                     return false;
                 };
-                let mut trial = cargo.clone();
                 trial[good] = units;
                 modes.iter().all(|mode| {
-                    assign_leg(rules, vehicles, people, &trial, supplies, *mode).is_some()
+                    assign_leg(rules, vehicles, people, trial, supplies, *mode).is_some()
                 })
-            };
-            // The most that fits, found by halving: a plan only has to assign, and a smaller load that does is as good a plan.
-            let units = halve(most, &fits);
-            cargo[good] = u64::try_from(units).unwrap_or(0);
+            });
+            let chosen = u64::try_from(units).unwrap_or(0);
+            cargo[good] = chosen;
+            trial[good] = chosen;
             value = value.saturating_add(
                 i128::try_from(units.saturating_mul(u128::try_from(unit_price).unwrap_or(0)))
                     .unwrap_or(i128::MAX),
@@ -1400,23 +1591,40 @@ impl Evaluation<'_, '_, '_> {
     }
 
     /// Forecasts the destination's funded demand and day prices without playing out the swap.
+    #[cfg(test)]
     pub(super) fn exchange(
         &self,
         vehicles: &[ExpeditionVehicle],
         plan: &Plan,
         forecast_cargo: &[u64],
     ) -> Exchanged {
-        let rules = self.input.rules;
-        let other = &self.input.state.places[self.destination];
-        let prices = &other.prices_milli;
-        let mut rows = self.orders.clone();
-        let supplies: Vec<_> = rules
+        let supplies: Vec<_> = self
+            .input
+            .rules
             .goods
             .iter()
             .map(|good| (crate::budget::Supplies::of(good), good.base_price))
             .collect();
-        let allocated =
-            forecast::allocate_for_classes(&mut rows, forecast_cargo, prices, &supplies);
+        let mut rows = Vec::new();
+        self.exchange_with_scratch(vehicles, plan, forecast_cargo, &supplies, &mut rows)
+    }
+
+    fn exchange_with_scratch(
+        &self,
+        vehicles: &[ExpeditionVehicle],
+        plan: &Plan,
+        forecast_cargo: &[u64],
+        supplies: &[(crate::budget::Supplies, u64)],
+        rows: &mut Vec<Vec<crate::budget::Want>>,
+    ) -> Exchanged {
+        let other = &self.input.state.places[self.destination];
+        let prices = &other.prices_milli;
+        rows.resize_with(self.orders.len(), Vec::new);
+        rows.truncate(self.orders.len());
+        for (dst, src) in rows.iter_mut().zip(self.orders) {
+            dst.clone_from(src);
+        }
+        let allocated = forecast::allocate_for_classes(rows, forecast_cargo, prices, supplies);
         let weights = self.share_weights(
             plan.wanted
                 .iter()

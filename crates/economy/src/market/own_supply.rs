@@ -36,8 +36,8 @@ struct OwnSupply<'a> {
     view: PlaceState,
     parts: BuildingParts,
     workshops: Vec<bool>,
-    /// Each building's plan. Its wants are lowered by what arrives.
-    plans: Vec<Option<StockPlan>>,
+    /// Each building's plan. Its wants are lowered copy-on-write when a transfer arrives.
+    plans: Vec<Option<std::sync::Arc<StockPlan>>>,
     /// Each building's owners by household, or nothing where it has no plan.
     shares: Vec<Vec<u64>>,
     /// Made when a building is first offered something, before anything arrives, and lowered by what arrives.
@@ -51,25 +51,51 @@ impl<'a> OwnSupply<'a> {
         prices: &'a [u64],
         locks: &'a PlaceEstateLocks,
     ) -> Result<Self, DataError> {
-        let mut view = if locks.is_empty() {
-            place.clone()
+        let locked_view = if locks.is_empty() {
+            None
         } else {
-            locks
-                .supply_view(place, rules)
-                .ok_or_else(|| missing_data("supply.own".into(), "invalid estate locks"))?
+            Some(
+                locks
+                    .supply_view(place, rules)
+                    .ok_or_else(|| missing_data("supply.own".into(), "invalid estate locks"))?,
+            )
         };
-        let parts = BuildingParts::whole(rules, place, &view, prices, 0, locks)?;
+        let supply_ref = locked_view.as_ref().unwrap_or(place);
+        let parts = BuildingParts::whole(rules, place, supply_ref, prices, 0, locks)?;
         let plans = (0..place.buildings.len())
-            .map(|index| crate::budget::building_plan(rules, place, &mut view, index, prices))
+            .map(|index| {
+                crate::budget::building_plan_readonly(rules, place, supply_ref, index, prices)
+            })
             .collect::<Result<Vec<_>, _>>()?;
+        let mut owners_memo =
+            crate::ownership_shares::ReadonlyMemo::new(place.buildings.len(), place.pops.len());
         let shares = plans
             .iter()
             .enumerate()
             .map(|(index, plan)| match plan {
-                Some(_) => Ok(crate::owner_shares_readonly(place, index)?.0),
+                Some(_) => Ok(crate::ownership_shares::owner_shares_readonly_cached(
+                    place,
+                    index,
+                    &mut owners_memo,
+                )?
+                .to_vec()),
                 None => Ok(Vec::new()),
             })
             .collect::<Result<Vec<_>, DataError>>()?;
+        let mut view = locked_view.unwrap_or_else(|| place.clone());
+        for (index, building) in place.buildings.iter().enumerate() {
+            if plans[index].is_none() {
+                continue;
+            }
+            if let Some(communal) = view.buildings[index]
+                .storehouse_accounts
+                .as_ref()
+                .map(|accounts| accounts.communal.clone())
+            {
+                view.buildings[index].stock = communal;
+            }
+            crate::supply::credit_repair_reserve(rules, &mut view.buildings[index], building)?;
+        }
         Ok(Self {
             rules,
             prices,
@@ -310,8 +336,10 @@ impl<'a> OwnSupply<'a> {
             self.parts.spare[building][pop][good] -= u128::from(moved);
         }
         self.limits(place, receiver)?.count(good, moved);
-        if let Some(plan) = &mut self.plans[receiver] {
-            plan.wants[good] -= moved;
+        if moved > 0
+            && let Some(plan) = &mut self.plans[receiver]
+        {
+            std::sync::Arc::make_mut(plan).wants[good] -= moved;
         }
         Ok(moved)
     }

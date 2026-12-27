@@ -37,6 +37,8 @@ impl Claims {
             .filter(|&good| may_be_kept(rules, good))
             .filter(|&good| workshops.iter().any(|&source| offered(source, good)))
             .collect::<Vec<_>>();
+        let mut owners_memo =
+            crate::ownership_shares::ReadonlyMemo::new(place.buildings.len(), place.pops.len());
         let mut by_good = BTreeMap::<_, Vec<_>>::new();
         for &receiver in workshops.iter().filter(|_| !goods.is_empty()) {
             let materials = crate::supply::workshop_materials(rules, place, receiver, prices)?;
@@ -55,9 +57,13 @@ impl Claims {
             let Some(wants) = wants(receiver)? else {
                 continue;
             };
-            let (weights, _) = crate::owner_shares_readonly(place, receiver)?;
+            let weights = crate::ownership_shares::owner_shares_readonly_cached(
+                place,
+                receiver,
+                &mut owners_memo,
+            )?;
             for good in useful {
-                let parts = wide_shares(u128::from(wants[good]), &weights)
+                let parts = wide_shares(u128::from(wants[good]), weights)
                     .map_err(|problem| crate::missing_data("supply.kept".into(), problem))?;
                 by_good.entry(good).or_default().push((receiver, parts));
             }
@@ -73,11 +79,10 @@ impl Claims {
         prices: &[u64],
         offered: impl Fn(usize, usize) -> bool,
     ) -> Result<Self, DataError> {
-        let mut view = None;
         Self::new(rules, supply, prices, offered, |receiver| {
-            let view = view.get_or_insert_with(|| supply.clone());
-            let plan = crate::budget::building_plan(rules, place, view, receiver, prices)?;
-            Ok(plan.map(|plan| plan.wants))
+            let plan =
+                crate::budget::building_plan_readonly(rules, place, supply, receiver, prices)?;
+            Ok(plan.map(|plan| plan.wants.clone()))
         })
     }
 

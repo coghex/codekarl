@@ -670,6 +670,35 @@ pub(crate) fn resolved_owner_shares_cached<'a>(
         .0)
 }
 
+/// Memoized read-only equivalent of `owner_shares_readonly` (`OwnershipRead::Existing`)
+/// sharing resolved entries and cumulative storehouse coverage lazily per building index.
+pub(crate) fn owner_shares_readonly_cached<'a>(
+    place: &PlaceState,
+    building_index: usize,
+    memo: &'a mut ReadonlyMemo,
+) -> Result<&'a [u64], DataError> {
+    if building_index >= place.buildings.len()
+        || memo.entries.len() != place.buildings.len()
+        || memo.served.len() != place.pops.len()
+    {
+        return Err(missing_data(
+            "ownership".to_owned(),
+            "building index out of range",
+        ));
+    }
+    ensure_readonly_cached(
+        &place.pops,
+        &place.buildings,
+        building_index,
+        OwnershipRead::Existing,
+        memo,
+    )?;
+    Ok(&memo.entries[building_index]
+        .as_ref()
+        .expect("populated above")
+        .0)
+}
+
 /// Which households own a building, by [`owner_shares_readonly`]: those with a share above 0. A step that takes workers out of a
 /// building reads this before it does, because shares follow who works there (CK-700).
 pub(crate) fn building_owners(

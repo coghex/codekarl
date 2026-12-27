@@ -1,10 +1,10 @@
 //! Household meals, salt iodine, noon diet onset and vulnerability effects.
 
 use super::{
-    ExactRatio, FoodEnergyRules, HouseholdBurn, NutrientStatus, Sex, Stage, apply_weight,
-    draw_kcal_in_turn, drawable_kcal, eat_kcal_with_diet, eat_kcal_with_locks, floor_div,
-    held_kcal_at_prices, household_burn, household_staffing, meal_diet, nearest, requested_intake,
-    sustainability,
+    ExactRatio, FoodEnergyRules, HouseholdBurn, MealPlaceCache, NutrientStatus, Sex, Stage,
+    apply_weight, draw_kcal_in_turn_cached, drawable_kcal, eat_kcal_with_diet, eat_kcal_with_locks,
+    floor_div, held_kcal_at_prices, held_kcal_with_protected, household_burn, household_staffing,
+    meal_diet_with_shares, nearest, requested_intake, sustainability,
 };
 
 /// A person's intake and burn at one noon for a fed group (CK-538 rule 14): the group's burn over its people, and that
@@ -177,11 +177,12 @@ pub(crate) fn feed_noon_at_prices(
     )
 }
 
+/// Caller owns a private place and ledger snapshot and discards them on failure.
 #[expect(
     clippy::too_many_arguments,
-    reason = "The meal uses the frozen prices and live household allocation."
+    reason = "The staged meal shares the opening prices, holdings, cache and ledger in place."
 )]
-pub(crate) fn feed_supper_at_prices(
+pub(crate) fn feed_noon_at_prices_in_place(
     rules: &crate::Rules,
     place: &mut crate::PlaceState,
     pop: usize,
@@ -195,8 +196,9 @@ pub(crate) fn feed_supper_at_prices(
     culture: Option<&[crate::culture_goods::CultureGood]>,
     locks: &crate::contracts::PlaceEstateLocks,
     turn: &mut crate::OwnerTurn<'_>,
+    cache: &mut MealPlaceCache,
 ) -> Option<NoonMeal> {
-    feed_at_prices(
+    feed_at_prices_in_place(
         rules,
         place,
         pop,
@@ -210,14 +212,54 @@ pub(crate) fn feed_supper_at_prices(
         culture,
         locks,
         turn,
+        Some(cache),
+        true,
+    )
+}
+
+/// Caller owns a private place and ledger snapshot and discards them on failure.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The staged supper shares the frozen prices, holdings, cache and ledger in place."
+)]
+pub(crate) fn feed_supper_at_prices_in_place(
+    rules: &crate::Rules,
+    place: &mut crate::PlaceState,
+    pop: usize,
+    owners: &[Vec<u64>],
+    allowances: &mut [Vec<u64>],
+    inbound: u128,
+    latitude_e4: i32,
+    month: u8,
+    ledger: &mut crate::DailyConsumptionLedger,
+    prices: &[u64],
+    culture: Option<&[crate::culture_goods::CultureGood]>,
+    locks: &crate::contracts::PlaceEstateLocks,
+    turn: &mut crate::OwnerTurn<'_>,
+    cache: &mut MealPlaceCache,
+) -> Option<NoonMeal> {
+    feed_at_prices_in_place(
+        rules,
+        place,
+        pop,
+        owners,
+        allowances,
+        inbound,
+        latitude_e4,
+        month,
+        ledger,
+        prices,
+        culture,
+        locks,
+        turn,
+        Some(cache),
         false,
     )
 }
 
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "One atomic meal with explicit timing of health checks."
+    reason = "One atomic meal wrapper over the staged in-place pass."
 )]
 fn feed_at_prices(
     rules: &crate::Rules,
@@ -238,7 +280,52 @@ fn feed_at_prices(
     let mut next = place.clone();
     let mut next_allowances = allowances.to_vec();
     let mut next_ledger = ledger.clone();
-    let household = household_burn(rules, &next, pop)?;
+    let meal = feed_at_prices_in_place(
+        rules,
+        &mut next,
+        pop,
+        owners,
+        &mut next_allowances,
+        inbound,
+        latitude_e4,
+        month,
+        &mut next_ledger,
+        prices,
+        culture,
+        locks,
+        turn,
+        None,
+        immediate_health,
+    )?;
+    *place = next;
+    allowances.clone_from_slice(&next_allowances);
+    *ledger = next_ledger;
+    Some(meal)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "One staged meal with explicit timing of health checks."
+)]
+fn feed_at_prices_in_place(
+    rules: &crate::Rules,
+    next: &mut crate::PlaceState,
+    pop: usize,
+    owners: &[Vec<u64>],
+    next_allowances: &mut [Vec<u64>],
+    inbound: u128,
+    latitude_e4: i32,
+    month: u8,
+    next_ledger: &mut crate::DailyConsumptionLedger,
+    prices: &[u64],
+    culture: Option<&[crate::culture_goods::CultureGood]>,
+    locks: &crate::contracts::PlaceEstateLocks,
+    turn: &mut crate::OwnerTurn<'_>,
+    mut cache: Option<&mut MealPlaceCache>,
+    immediate_health: bool,
+) -> Option<NoonMeal> {
+    let household = household_burn(rules, next, pop)?;
     let burn = household.total;
     if burn == 0 {
         let consumption = &mut next.pops.get_mut(pop)?.consumption;
@@ -248,7 +335,6 @@ fn feed_at_prices(
         consumption.meal_salt_milli_g = 0;
         consumption.sustainability = None;
         consumption.food_part_pm = 1000;
-        *place = next;
         return Some(NoonMeal {
             eaten_by_good: vec![0; rules.goods.len()],
             burn,
@@ -259,12 +345,30 @@ fn feed_at_prices(
             cells: vec![None; 10],
         });
     }
-    let supply = if locks.is_empty() {
+    let mut owned_supply = if locks.is_empty() || cache.is_some() {
         None
     } else {
-        Some(locks.supply_view(&next, rules)?)
+        Some(locks.supply_view(next, rules)?)
     };
-    let held = held_kcal_at_prices(rules, supply.as_ref().unwrap_or(&next), pop, owners, prices)?;
+    let held = if locks.is_empty() {
+        if let Some(cache) = cache.as_deref_mut() {
+            let protected = cache.protected_day(rules, next, prices)?;
+            held_kcal_with_protected(rules, next, pop, owners, protected)?
+        } else {
+            held_kcal_at_prices(rules, next, pop, owners, prices)?
+        }
+    } else if let Some(cache) = cache.as_deref_mut() {
+        let (supply, protected) = cache.locked_protected_day(rules, next, prices, locks, pop)?;
+        held_kcal_with_protected(rules, supply, pop, owners, protected)?
+    } else {
+        held_kcal_at_prices(
+            rules,
+            owned_supply.as_ref().unwrap_or(next),
+            pop,
+            owners,
+            prices,
+        )?
+    };
     let consumption = &next.pops[pop].consumption;
     let expected = consumption
         .food_history
@@ -275,44 +379,68 @@ fn feed_at_prices(
     let sustained = sustainability(&rules.food_energy, u128::from(burn), available)?;
     let requested = requested_intake(&rules.food_energy, burn, available)?;
     let target = u128::from(burn).checked_mul(u128::from(rules.food_energy.target_min_days))?;
-    draw_kcal_in_turn(
+    let building_mutated = draw_kcal_in_turn_cached(
         rules,
-        &mut next,
+        next,
         pop,
         owners,
-        &mut next_allowances,
+        next_allowances,
         target,
         prices,
         locks,
         turn,
+        owned_supply.as_ref(),
+        cache.as_deref_mut(),
     )?;
     let floor = u128::from(burn.div_ceil(2));
-    let supply = if locks.is_empty() {
-        None
+    let drawable = if locks.is_empty() {
+        drawable_kcal(rules, &next.pops[pop])?
+    } else if let Some(cache) = cache.as_deref_mut() {
+        let supply = cache.ensure_locked_supply(rules, next, locks, pop)?;
+        drawable_kcal(rules, &supply.pops[pop])?
     } else {
-        Some(locks.supply_view(&next, rules)?)
+        if building_mutated {
+            owned_supply = Some(locks.supply_view(next, rules)?);
+        }
+        drawable_kcal(rules, &owned_supply.as_ref().unwrap_or(next).pops[pop])?
     };
-    if drawable_kcal(rules, &supply.as_ref().unwrap_or(&next).pops[pop])? < floor {
-        crate::butcher_emergency_with_locks(
-            rules,
-            &mut next,
-            pop,
-            floor,
-            &mut next_ledger,
-            locks,
-            turn,
-        )
-        .ok()?;
+    let mut butchered = false;
+    if drawable < floor {
+        crate::butcher_emergency_with_locks(rules, next, pop, floor, next_ledger, locks, turn)
+            .ok()?;
+        butchered = true;
+        if locks.is_empty()
+            && let Some(cache) = cache.as_deref_mut()
+        {
+            cache.invalidate();
+        }
     }
     let before = next.pops[pop].stock.clone();
     let pantry_before = next.pops[pop].consumption.pantry_kcal.clone();
-    let diet = meal_diet(
-        rules,
-        supply.as_ref().unwrap_or(&next),
-        pop,
-        prices,
-        culture,
-    )?;
+    let diet = if locks.is_empty() {
+        if let Some(cache) = cache {
+            cache.meal_diet_for(rules, next, pop, prices, culture)?
+        } else {
+            let mut shares = None;
+            meal_diet_with_shares(rules, next, pop, prices, culture, &mut shares)?
+        }
+    } else if let Some(cache) = cache {
+        let diet = cache.locked_meal_diet(rules, next, pop, prices, culture, locks, !butchered)?;
+        if butchered {
+            cache.invalidate();
+        }
+        diet
+    } else {
+        let mut shares = None;
+        meal_diet_with_shares(
+            rules,
+            owned_supply.as_ref().unwrap_or(next),
+            pop,
+            prices,
+            culture,
+            &mut shares,
+        )?
+    };
     let eaten = if locks.is_empty() {
         eat_kcal_with_diet(rules, &mut next.pops[pop], requested, Some(&diet))?
     } else {
@@ -345,7 +473,7 @@ fn feed_at_prices(
                 next_ledger.opened_benefits_centi[tier].checked_add(u128::from(added))?;
         }
     }
-    next_ledger.record_pantry_meal(rules, &next, pop, pantry_before, opened_units, &eaten)?;
+    next_ledger.record_pantry_meal(rules, next, pop, pantry_before, opened_units, &eaten)?;
     let realised_wide = eaten
         .iter()
         .try_fold(0_u128, |sum, &amount| sum.checked_add(amount))?;
@@ -359,7 +487,7 @@ fn feed_at_prices(
         .collect::<Vec<_>>();
     let mut nutrients = meal_nutrients(&nutrient_items)?;
     let people = household.people();
-    let salt = use_household_salt(rules, &mut next.pops[pop], people, &mut next_ledger)?;
+    let salt = use_household_salt(rules, &mut next.pops[pop], people, next_ledger)?;
     if salt > 0 {
         let iodine = rules
             .goods
@@ -389,7 +517,7 @@ fn feed_at_prices(
         people,
     )?;
     if immediate_health {
-        apply_noon_meal_health(rules, &mut next, pop)?;
+        apply_noon_meal_health(rules, next, pop)?;
     }
     let cell_energy = cell_energies(&household, realised)?;
     let food_pm = floor_div(i128::from(realised) * 1000, i128::from(burn))?.min(1000);
@@ -402,9 +530,6 @@ fn feed_at_prices(
     consumption.last_food_burn = burn;
     consumption.last_food_eaten = realised;
     consumption.sustainability = Some(sustained);
-    *place = next;
-    allowances.clone_from_slice(&next_allowances);
-    *ledger = next_ledger;
     Some(NoonMeal {
         eaten_by_good: eaten,
         burn,
@@ -842,6 +967,16 @@ pub fn vulnerability(rules: &FoodEnergyRules, cause: &str, status: &NutrientStat
     if !rules.valid() {
         return None;
     }
+    vulnerability_validated(rules, cause, status)
+}
+
+/// Same as [`vulnerability`], for callers that have already verified `rules.valid()`.
+#[must_use]
+pub fn vulnerability_validated(
+    rules: &FoodEnergyRules,
+    cause: &str,
+    status: &NutrientStatus,
+) -> Option<i64> {
     frac_millionths(vulnerability_fraction(rules, cause, status)?)
 }
 

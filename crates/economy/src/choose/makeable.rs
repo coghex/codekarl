@@ -27,6 +27,20 @@ pub(super) struct PlaceSupply {
     lacked: (Vec<u64>, Vec<u64>),
     /// The heads each building's herds have for others, by building and species.
     heads: Vec<Vec<u64>>,
+    /// Frozen locked supply view when estate locks are non-empty; `None` means read `place` directly.
+    locked_view: Option<PlaceState>,
+    /// Precomputed building market sells for `makeable_at`.
+    sells: Vec<Vec<u128>>,
+    /// Precomputed contract ownership shares per building (`OwnershipRead::Contract`), matching `trade::take` (`resolve_owner_shares`).
+    resolved_ownership: Vec<Vec<u64>>,
+    /// Precomputed existing ownership shares per building (`OwnershipRead::Existing`), matching `owner_shares_readonly` head exclusion.
+    existing_ownership: Vec<Vec<u64>>,
+    /// Unlocked herds per building (from `locked_view` or `place`).
+    unlocked_herds: Vec<Vec<u64>>,
+    /// Heads already in harness per `(species, pop)`.
+    harnessed: Vec<Vec<u64>>,
+    /// Maximum goods and animals any vehicle build could request.
+    most_needed: (Vec<u64>, Vec<u64>),
 }
 
 impl PlaceSupply {
@@ -44,12 +58,50 @@ impl PlaceSupply {
                 sum
             })
         };
+        let locked_view = if locks.is_empty() {
+            None
+        } else {
+            Some(
+                locks
+                    .supply_view(place, rules)
+                    .ok_or_else(|| missing_data("trade.look".into(), "invalid estate locks"))?,
+            )
+        };
+        let supply_ref = locked_view.as_ref().unwrap_or(place);
+        let sells = crate::building_market_sells(rules, supply_ref, &place.prices_milli)?;
+        let mut contract_memo =
+            crate::ownership_shares::ReadonlyMemo::new(place.buildings.len(), place.pops.len());
+        crate::ownership_shares::owner_shares_readonly_all_into(
+            place,
+            crate::ownership_shares::OwnershipRead::Contract,
+            &mut contract_memo,
+        )?;
+        let resolved_ownership = contract_memo.into_shares();
+        let existing_ownership = crate::ownership_shares::owner_shares_readonly_all(place)?
+            .into_iter()
+            .map(|(shares, _)| shares)
+            .collect();
+        let unlocked_herds = supply_ref
+            .buildings
+            .iter()
+            .map(|building| building.herds.clone())
+            .collect();
+        let harnessed = (0..rules.herd_species.len())
+            .map(|species| trade::in_harness(place, species))
+            .collect();
         Ok(Self {
             lacked: (
                 total(goods, rules.goods.len()),
                 total(animals, rules.herd_species.len()),
             ),
-            heads: heads_for_others(rules, place, locks)?,
+            heads: heads_for_others_with_supply(rules, place, supply_ref, locks)?,
+            locked_view,
+            sells,
+            resolved_ownership,
+            existing_ownership,
+            unlocked_herds,
+            harnessed,
+            most_needed: most_needed(rules)?,
         })
     }
 }
@@ -61,26 +113,33 @@ pub(super) fn heads_for_others(
     place: &PlaceState,
     locks: &crate::contracts::PlaceEstateLocks,
 ) -> Result<Vec<Vec<u64>>, DataError> {
-    let fail = |problem: &'static str| missing_data("trade.look".into(), problem);
-    let status = crate::status::herd_plan_with_locks(rules, place, locks, true)
-        .ok_or_else(|| fail("invalid status herd plan"))?;
     let supply = if locks.is_empty() {
         None
     } else {
         Some(
             locks
                 .supply_view(place, rules)
-                .ok_or_else(|| fail("invalid estate locks"))?,
+                .ok_or_else(|| missing_data("trade.look".into(), "invalid estate locks"))?,
         )
     };
+    heads_for_others_with_supply(rules, place, supply.as_ref().unwrap_or(place), locks)
+}
+
+fn heads_for_others_with_supply(
+    rules: &Rules,
+    place: &PlaceState,
+    supply: &PlaceState,
+    locks: &crate::contracts::PlaceEstateLocks,
+) -> Result<Vec<Vec<u64>>, DataError> {
+    let fail = |problem: &'static str| missing_data("trade.look".into(), problem);
+    let status = crate::status::herd_plan_with_locks(rules, place, locks, true)
+        .ok_or_else(|| fail("invalid status herd plan"))?;
     place
         .buildings
         .iter()
         .enumerate()
         .map(|(index, building)| {
-            let view = supply
-                .as_ref()
-                .map_or(building, |view| &view.buildings[index]);
+            let view = &supply.buildings[index];
             crate::herd_levels(rules, view)?
                 .into_iter()
                 .enumerate()
@@ -243,22 +302,24 @@ impl Looker<'_> {
         let place = &state.places[home];
         let entry: &CachedPlace = self.cache.place_entry(rules, state, home)?;
         let supply = entry.supply(rules, place)?;
-        let (goods, animals) = most_needed(rules)?;
-        let own = trade::take(
+        let supply_view = supply.locked_view.as_ref().unwrap_or(place);
+        let (own_goods, own_animals) = trade::preview_take_for_vehicle(
             rules,
-            &mut place.clone(),
+            place,
+            supply_view,
             &place.prices_milli,
             pop,
-            &goods,
-            &animals,
+            &supply.most_needed.0,
+            &supply.most_needed.1,
             &entry.locks,
-            &vec![0; rules.goods.len()],
-            &mut crate::spoilage::Ages::default(),
-            true,
+            &supply.sells,
+            &supply.resolved_ownership,
+            &supply.unlocked_herds,
+            &supply.harnessed,
         )?;
         let mut heads = vec![0_u128; rules.herd_species.len()];
         for (building, row) in supply.heads.iter().enumerate() {
-            let (shares, _) = crate::owner_shares_readonly(place, building)?;
+            let shares = &supply.existing_ownership[building];
             if shares.get(pop).is_some_and(|share| *share > 0) {
                 continue;
             }
@@ -274,7 +335,7 @@ impl Looker<'_> {
                 .1
                 .iter()
                 .zip(&view.spare)
-                .zip(own.goods.iter().zip(&supply.lacked.0))
+                .zip(own_goods.iter().zip(&supply.lacked.0))
                 .map(|((offered, spare), (own, lacked))| Supply {
                     own: u128::from(*own),
                     others: without(offered.saturating_sub(*spare), lacked),
@@ -282,7 +343,7 @@ impl Looker<'_> {
                 .collect(),
             animals: heads
                 .into_iter()
-                .zip(own.animals.iter().zip(&supply.lacked.1))
+                .zip(own_animals.iter().zip(&supply.lacked.1))
                 .map(|(heads, (own, lacked))| Supply {
                     own: u128::from(*own),
                     others: without(heads, lacked),
@@ -322,4 +383,345 @@ fn most_needed(rules: &Rules) -> Result<(Vec<u64>, Vec<u64>), DataError> {
         .map(|species| animals.get(&species).copied().unwrap_or(0))
         .collect();
     Ok((goods, animals))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Parity test verifies building good draw, herd lock subtraction, and harness accounting."
+    )]
+    fn preview_take_for_vehicle_matches_full_take_with_locks_and_herds() {
+        let rules = crate::fixtures::shipped();
+        let mut place = crate::fixtures::place(&rules, 2);
+        let (needed_goods, needed_animals) = most_needed(&rules).unwrap();
+        let first_needed = needed_goods
+            .iter()
+            .position(|&n| n > 0)
+            .expect("shipped vehicles require at least one good");
+        let second_needed = needed_goods
+            .iter()
+            .enumerate()
+            .skip(first_needed + 1)
+            .find_map(|(i, &n)| (n > 0).then_some(i))
+            .unwrap_or(first_needed);
+        let needed_species = needed_animals
+            .iter()
+            .position(|&n| n > 0)
+            .expect("shipped vehicles require at least one animal species");
+
+        let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 2);
+        crate::swap_tests::own(&mut place, farm, 0, 1);
+        crate::swap_tests::own(&mut place, farm, 1, 1);
+        place.pops[0].stock[first_needed] = 5;
+        place.buildings[farm].stock[first_needed] = 200;
+        place.buildings[farm].stock[second_needed] = 200;
+        // Three physical heads with two locked leaves one unlocked head; combined with pop 0's
+        // one harnessed head under equal ownership, pop 0's net share is 0 and pop 1's share is 1,
+        // making both herd-lock subtraction and harness accounting independently observable.
+        place.buildings[farm].herds = vec![0; rules.herd_species.len()];
+        place.buildings[farm].herds[needed_species] = 3;
+
+        // Add an existing harness vehicle owned by pop 0 to exercise harness share accounting.
+        let mut harness_animals = vec![0_u64; rules.herd_species.len()];
+        harness_animals[needed_species] = 1;
+        place.trade.vehicles.push(crate::Vehicle {
+            number: 1,
+            kind: 0,
+            pop: 0,
+            free: true,
+            materials: Some(crate::VehicleMaterials {
+                goods: vec![0; rules.goods.len()],
+                animals: harness_animals,
+            }),
+        });
+
+        // Add estate locks on pop 0's personal stock AND on the farm's herd so locked_view is exercised.
+        let mut book = crate::contracts::ContractBook::default();
+        let mut hold = crate::contracts::EstateHold {
+            pop: place.pops[0].id,
+            place: place.id.clone(),
+            ..Default::default()
+        };
+        hold.personal
+            .insert(u32::try_from(first_needed).unwrap(), 2);
+        hold.buildings.insert(
+            u32::try_from(farm).unwrap(),
+            BTreeMap::from([(
+                crate::contracts::Resource::Herd(u32::try_from(needed_species).unwrap()),
+                2,
+            )]),
+        );
+        book.estates.insert(7, hold);
+        let locks = crate::contracts::PlaceEstateLocks::snapshot(&place, &book).unwrap();
+
+        let supply = PlaceSupply::new(&rules, &place, &locks).unwrap();
+        let supply_view = supply.locked_view.as_ref().unwrap_or(&place);
+        let mut saw_building_good_draw = false;
+        let mut saw_animal_draw = false;
+        for pop in 0..place.pops.len() {
+            let preview = trade::preview_take_for_vehicle(
+                &rules,
+                &place,
+                supply_view,
+                &place.prices_milli,
+                pop,
+                &supply.most_needed.0,
+                &supply.most_needed.1,
+                &locks,
+                &supply.sells,
+                &supply.resolved_ownership,
+                &supply.unlocked_herds,
+                &supply.harnessed,
+            )
+            .unwrap();
+            let full = trade::take(
+                &rules,
+                &mut place.clone(),
+                &place.prices_milli,
+                pop,
+                &supply.most_needed.0,
+                &supply.most_needed.1,
+                &locks,
+                &vec![0; rules.goods.len()],
+                &mut crate::spoilage::Ages::default(),
+                true,
+            )
+            .unwrap();
+            assert_eq!(preview, (full.goods, full.animals));
+            if pop == 0 {
+                assert_eq!(
+                    preview.1[needed_species], 0,
+                    "herd lock + harness must leave pop 0 with 0 drawable heads"
+                );
+            } else {
+                assert_eq!(
+                    preview.1[needed_species], 1,
+                    "herd lock + harness must leave pop 1 with 1 drawable head"
+                );
+                saw_animal_draw = true;
+            }
+            if preview.0[first_needed] > 3 || preview.0[second_needed] > 0 {
+                saw_building_good_draw = true;
+            }
+        }
+        assert!(
+            saw_building_good_draw,
+            "fixture must exercise nonzero building good draw"
+        );
+        assert!(saw_animal_draw, "fixture must exercise nonzero animal draw");
+    }
+
+    #[test]
+    fn makeable_ownership_modes_preserve_ruin_contract_and_existing_head_exclusion() {
+        let rules = crate::fixtures::shipped();
+        let (needed_goods, needed_animals) = most_needed(&rules).unwrap();
+        let good = needed_goods
+            .iter()
+            .position(|&n| n > 0)
+            .expect("shipped vehicles require at least one good");
+        let species = needed_animals
+            .iter()
+            .position(|&n| n > 0)
+            .expect("shipped vehicles require at least one animal species");
+
+        let mut place = crate::fixtures::place(&rules, 3);
+        place.pops[0].id = 10;
+        place.pops[1].id = 20;
+        place.pops[2].id = 30;
+        place.pops[0].workers = 5;
+        place.pops[1].workers = 3;
+        place.pops[2].workers = 0;
+        place.pops[2].dependents = 0;
+        place.pops[2].cells = crate::population::Population::default();
+
+        // Collapsed unstaffed ruin with saved ruin_owners (pop 0 and pop 1), while live
+        // opening/paused/heir claims point to pop 1 only. Under Contract mode (trade::take),
+        // pop 0 owns 333 of the ruin and 625 of the dependent storehouse; under Existing mode
+        // (owner_shares_readonly / head exclusion), pop 0 owns 0 of both and pop 1 owns 1000.
+        let ruin = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+        place.buildings[ruin].condition.ruins_only = true;
+        place.buildings[ruin].condition.ruin_owners = BTreeMap::from([(0, 1), (1, 2), (2, 999)]);
+        place.buildings[ruin].opening_owner = Some(1);
+        place.buildings[ruin].paused_owners = BTreeMap::from([(1, 1000)]);
+        place.buildings[ruin].heir = Some(1);
+        place.buildings[ruin].herds = vec![0; rules.herd_species.len()];
+        place.buildings[ruin].herds[species] = 20;
+
+        let house = crate::swap_tests::storehouse(&rules, &mut place);
+        place.buildings[house]
+            .storehouse_accounts
+            .as_mut()
+            .unwrap()
+            .communal[good] = 200;
+        place.buildings[house].stock[good] = 200;
+
+        let locks = crate::contracts::PlaceEstateLocks::default();
+        let supply = PlaceSupply::new(&rules, &place, &locks).unwrap();
+
+        // Contract mode gives pop 0 ownership of the dependent storehouse, matching trade::take.
+        assert!(supply.resolved_ownership[house][0] > 0);
+        assert_eq!(supply.existing_ownership[house][0], 0);
+        assert_eq!(supply.existing_ownership[ruin][0], 0);
+        assert_eq!(supply.existing_ownership[ruin][1], 1000);
+
+        let supply_view = supply.locked_view.as_ref().unwrap_or(&place);
+        for pop in 0..3 {
+            let preview = trade::preview_take_for_vehicle(
+                &rules,
+                &place,
+                supply_view,
+                &place.prices_milli,
+                pop,
+                &supply.most_needed.0,
+                &supply.most_needed.1,
+                &locks,
+                &supply.sells,
+                &supply.resolved_ownership,
+                &supply.unlocked_herds,
+                &supply.harnessed,
+            )
+            .unwrap();
+            let full = trade::take(
+                &rules,
+                &mut place.clone(),
+                &place.prices_milli,
+                pop,
+                &supply.most_needed.0,
+                &supply.most_needed.1,
+                &locks,
+                &vec![0; rules.goods.len()],
+                &mut crate::spoilage::Ages::default(),
+                true,
+            )
+            .unwrap();
+            assert_eq!(preview, (full.goods, full.animals), "pop {pop}");
+            if pop == 0 {
+                assert!(
+                    preview.0[good] > 0,
+                    "pop 0 must draw from the dependent storehouse under Contract ownership"
+                );
+            }
+            // Existing-mode head exclusion must match owner_shares_readonly for every building.
+            for b in 0..place.buildings.len() {
+                let (expected_shares, _) = crate::owner_shares_readonly(&place, b).unwrap();
+                assert_eq!(supply.existing_ownership[b], expected_shares);
+            }
+        }
+    }
+
+    #[test]
+    fn preview_take_for_vehicle_preserves_spoilage_debit_and_fleece_errors() {
+        let rules = crate::fixtures::shipped();
+        let (needed_goods, needed_animals) = most_needed(&rules).unwrap();
+        let good = needed_goods
+            .iter()
+            .position(|&n| n > 0)
+            .expect("shipped vehicles require at least one good");
+        let species = needed_animals
+            .iter()
+            .position(|&n| n > 0)
+            .expect("shipped vehicles require at least one animal species");
+        let key = u32::try_from(good).unwrap();
+        let locks = crate::contracts::PlaceEstateLocks::default();
+
+        let compare_err = |place: &PlaceState| {
+            let supply = PlaceSupply::new(&rules, place, &locks).unwrap();
+            let supply_view = supply.locked_view.as_ref().unwrap_or(place);
+            let preview_err = trade::preview_take_for_vehicle(
+                &rules,
+                place,
+                supply_view,
+                &place.prices_milli,
+                0,
+                &supply.most_needed.0,
+                &supply.most_needed.1,
+                &locks,
+                &supply.sells,
+                &supply.resolved_ownership,
+                &supply.unlocked_herds,
+                &supply.harnessed,
+            )
+            .unwrap_err();
+            let full_err = trade::take(
+                &rules,
+                &mut place.clone(),
+                &place.prices_milli,
+                0,
+                &supply.most_needed.0,
+                &supply.most_needed.1,
+                &locks,
+                &vec![0; rules.goods.len()],
+                &mut crate::spoilage::Ages::default(),
+                true,
+            )
+            .err()
+            .expect("trade::take must fail");
+            assert_eq!(preview_err.entry, full_err.entry);
+            assert_eq!(preview_err.problem, full_err.problem);
+            preview_err
+        };
+
+        // 1. Invalid personal spoilage remainder on zero stock (even when moved == 0).
+        let mut personal_bad = crate::fixtures::place(&rules, 1);
+        personal_bad.pops[0].stock[good] = 0;
+        personal_bad.pops[0].consumption.stock_spoilage.set(key, 1);
+        let err = compare_err(&personal_bad);
+        assert_eq!(err.entry, "trade.spoilage");
+        assert_eq!(err.problem, "invalid personal age");
+
+        // 2. Invalid storehouse account spoilage remainder on zero account stock.
+        let mut account_bad = crate::fixtures::place(&rules, 1);
+        let house = crate::swap_tests::storehouse(&rules, &mut account_bad);
+        account_bad.buildings[house]
+            .recipe_state
+            .account_spoilage
+            .entry(0)
+            .or_default()
+            .set(key, 1);
+        let err = compare_err(&account_bad);
+        assert_eq!(err.entry, "trade.spoilage");
+        assert_eq!(err.problem, "invalid account age");
+
+        // 3. Invalid building stock spoilage remainder when drawing from building.
+        let mut building_age_bad = crate::fixtures::place(&rules, 1);
+        let farm = crate::swap_tests::add_building(&rules, &mut building_age_bad, "farm", 1);
+        crate::swap_tests::own(&mut building_age_bad, farm, 0, 1);
+        building_age_bad.buildings[farm].stock[good] = 200;
+        building_age_bad.buildings[farm]
+            .recipe_state
+            .stock_spoilage
+            .set(key, u128::MAX);
+        let err = compare_err(&building_age_bad);
+        assert_eq!(err.entry, "trade.spoilage");
+        assert_eq!(err.problem, "invalid building age");
+
+        // 4. Invalid building monthly_make > stock when drawing from building.
+        let mut debit_bad = crate::fixtures::place(&rules, 1);
+        let farm = crate::swap_tests::add_building(&rules, &mut debit_bad, "farm", 1);
+        crate::swap_tests::own(&mut debit_bad, farm, 0, 1);
+        debit_bad.buildings[farm].stock[good] = 200;
+        debit_bad.buildings[farm].monthly_make.insert(key, 201);
+        let err = compare_err(&debit_bad);
+        assert_eq!(err.entry, "trade.take");
+        assert_eq!(err.problem, "invalid building stock draw");
+
+        // 5. Invalid fleece share exceeding per-head bound.
+        let mut fleece_bad = crate::fixtures::place(&rules, 1);
+        let f1 = crate::swap_tests::add_building(&rules, &mut fleece_bad, "farm", 1);
+        crate::swap_tests::own(&mut fleece_bad, f1, 0, 1);
+        let name = rules.herd_species[species].animal.clone();
+        fleece_bad.buildings[f1].herds = vec![0; rules.herd_species.len()];
+        fleece_bad.buildings[f1].herds[species] = 1;
+        fleece_bad.buildings[f1]
+            .recipe_state
+            .fleece
+            .insert(name, 12_001);
+        let err = compare_err(&fleece_bad);
+        assert_eq!(err.entry, "herds.fleece");
+        assert_eq!(err.problem, "invalid fleece or head count");
+    }
 }

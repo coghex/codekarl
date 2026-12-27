@@ -33,10 +33,11 @@ pub use burn_and_staffing::pooled_activity;
 pub use burn_and_staffing::requested_intake;
 pub use burn_and_staffing::sustainability;
 
+pub(crate) use draws_intake_and_targets::MealPlaceCache;
 pub use draws_intake_and_targets::PlaceFoodContext;
 pub use draws_intake_and_targets::draw_kcal;
 pub(crate) use draws_intake_and_targets::draw_kcal_in_place;
-use draws_intake_and_targets::draw_kcal_in_turn;
+use draws_intake_and_targets::draw_kcal_in_turn_cached;
 pub use draws_intake_and_targets::drawable_kcal;
 pub use draws_intake_and_targets::eat_kcal;
 pub(crate) use draws_intake_and_targets::eat_kcal_with_diet;
@@ -44,9 +45,11 @@ pub(crate) use draws_intake_and_targets::eat_kcal_with_locks;
 pub use draws_intake_and_targets::food_target;
 pub use draws_intake_and_targets::held_kcal;
 pub(crate) use draws_intake_and_targets::held_kcal_at_prices;
+use draws_intake_and_targets::held_kcal_with_protected;
 pub use draws_intake_and_targets::household_target;
 pub use draws_intake_and_targets::inbound_kcal;
 pub(crate) use draws_intake_and_targets::meal_diet;
+use draws_intake_and_targets::meal_diet_with_shares;
 pub use draws_intake_and_targets::minimum_food_month;
 pub use draws_intake_and_targets::target_units;
 pub use draws_intake_and_targets::year_projection;
@@ -58,8 +61,10 @@ pub use meals_and_nutrients::apply_meal_nutrients;
 pub(crate) use meals_and_nutrients::cell_energies;
 pub use meals_and_nutrients::delivery_effects;
 pub use meals_and_nutrients::feed_noon;
+#[cfg(test)]
 pub(crate) use meals_and_nutrients::feed_noon_at_prices;
-pub(crate) use meals_and_nutrients::feed_supper_at_prices;
+pub(crate) use meals_and_nutrients::feed_noon_at_prices_in_place;
+pub(crate) use meals_and_nutrients::feed_supper_at_prices_in_place;
 pub use meals_and_nutrients::household_needs;
 pub use meals_and_nutrients::meal_nutrients;
 pub use meals_and_nutrients::necessities;
@@ -70,10 +75,10 @@ pub use meals_and_nutrients::sun_millionths;
 pub use meals_and_nutrients::surplus_niceties_pm;
 pub(crate) use meals_and_nutrients::table_salt_for_a_year;
 pub(crate) use meals_and_nutrients::use_household_salt;
-pub use meals_and_nutrients::vulnerability;
 pub(crate) use meals_and_nutrients::{
     apply_noon_meal_health, record_childhood_meal, record_meal_exposure,
 };
+pub use meals_and_nutrients::{vulnerability, vulnerability_validated};
 
 pub use rules_and_ledgers::FULL_STORE;
 pub use rules_and_ledgers::FoodEnergyRules;

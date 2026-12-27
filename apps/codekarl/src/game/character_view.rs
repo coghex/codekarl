@@ -14,8 +14,8 @@
 use std::collections::BTreeMap;
 
 use ck_characters::{
-    Character, CharacterStore, LogView, Office, Populations, Sex, cycle, events::age_on,
-    figures::Houses, personality::threshold,
+    Character, CharacterStore, LogView, Office, Sex, cycle, events::age_on, figures::Houses,
+    personality::threshold,
 };
 use ck_economy::{
     EconomyState, Rules,
@@ -199,12 +199,20 @@ pub(crate) fn build(
     inputs: &Inputs<'_>,
     date: Date,
 ) -> CharacterView {
+    let mut places_by_id = BTreeMap::new();
+    for place in &economy.places {
+        places_by_id.entry(place.id.as_str()).or_insert(place);
+    }
     let mut cards = Vec::new();
     let mut tab_characters = Vec::new();
     let mut bands: Vec<(u8, ck_sim::GameTime, u64)> = Vec::new();
     for c in store.iter() {
         let age = c.birth.date().map_or(0, |birth| age_on(birth, date));
-        let kind = Populations::kind(economy, &c.pop).unwrap_or_default();
+        let kind = places_by_id
+            .get(c.pop.place.as_str())
+            .and_then(|place| place.pops.get(c.pop.slot as usize))
+            .map(|pop| pop.kind.clone())
+            .unwrap_or_default();
         let card = CharacterCard {
             id: c.id,
             name: cycle::derived_name(c, store.get(c.father), &inputs.rules.lifecycle),

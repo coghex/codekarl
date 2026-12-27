@@ -119,76 +119,132 @@ pub(crate) fn eligible_counts_for_home(
         .collect()
 }
 
-/// Validates the same disease and condition pool invariants as [`eligible_counts_for_home`]
-/// without allocating a per-cause count vector.
-pub(crate) fn validate_eligible_home(
-    rules: &Rules,
-    pop: &crate::PopState,
-    home: &Population,
-    sex: Sex,
-    stage: Stage,
-) -> Result<(), DataError> {
-    let people = home.cell_count(sex, stage);
-    let cell = DeathPlans::index(sex, stage);
-    for cause in &rules.causes.cause {
-        match cause.category.as_str() {
-            "infectious" => {
-                if cause.id == "plague_bubonic" || cause.id == "plague_pneumonic" {
-                    let p = &pop.disease_state.plague[cell];
-                    if [p.susceptible, p.bubonic, p.pneumonic, p.immune]
-                        .into_iter()
-                        .try_fold(0_u64, u64::checked_add)
-                        != Some(people)
+#[derive(Clone, Copy)]
+enum ConditionCheck {
+    Standard(usize),
+    Haemochromatosis(usize),
+    PkuMark(usize),
+}
+
+/// Pre-resolved per-pop disease and condition pool handles for validating all 10 cells of a
+/// quiet pop without repeating `BTreeMap` lookups and binary searches on every cell.
+pub(crate) struct PopEligibilityPlan<'a> {
+    has_plague: bool,
+    diseases: Vec<&'a crate::disease::DiseaseTrack>,
+    conditions: Vec<ConditionCheck>,
+}
+
+impl<'a> PopEligibilityPlan<'a> {
+    pub(crate) fn new(rules: &Rules, pop: &'a crate::PopState) -> Self {
+        let mut has_plague = false;
+        let mut diseases = Vec::new();
+        let mut conditions = Vec::new();
+        let has_diseases = !pop.disease_state.diseases.is_empty();
+        for cause in &rules.causes.cause {
+            match cause.category.as_str() {
+                "infectious" => {
+                    if cause.id == "plague_bubonic" || cause.id == "plague_pneumonic" {
+                        has_plague = true;
+                    } else if has_diseases
+                        && let Some(track) = pop.disease_state.diseases.get(&cause.id)
                     {
-                        return Err(fail());
-                    }
-                } else if let Some(track) = pop.disease_state.diseases.get(&cause.id) {
-                    let d = &track.cells[cell];
-                    if [d.susceptible, d.infected, d.immune]
-                        .into_iter()
-                        .try_fold(0_u64, u64::checked_add)
-                        != Some(people)
-                    {
-                        return Err(fail());
+                        diseases.push(track);
                     }
                 }
+                "genetic" | "environmental" => {
+                    let Some(roster) = &pop.condition_states else {
+                        continue;
+                    };
+                    let id = match cause.id.as_str() {
+                        "haemophilia" => "bleeder",
+                        "phenylketonuria" => "pku_mark",
+                        id => id,
+                    };
+                    let Ok(pos) = roster.ids().binary_search_by(|s| s.as_str().cmp(id)) else {
+                        continue;
+                    };
+                    let check = if id == "pku_mark" {
+                        ConditionCheck::PkuMark(pos)
+                    } else if id == "haemochromatosis" {
+                        ConditionCheck::Haemochromatosis(pos)
+                    } else {
+                        ConditionCheck::Standard(pos)
+                    };
+                    conditions.push(check);
+                }
+                _ => {}
             }
-            "genetic" | "environmental" => {
-                let id = match cause.id.as_str() {
-                    "haemophilia" => "bleeder",
-                    "phenylketonuria" => "pku_mark",
-                    id => id,
+        }
+        Self {
+            has_plague,
+            diseases,
+            conditions,
+        }
+    }
+
+    /// Validates the same disease and condition pool invariants as [`eligible_counts_for_home`]
+    /// for one cell, preserving exact per-cell error precedence.
+    pub(crate) fn validate_cell(
+        &self,
+        pop: &crate::PopState,
+        home: &Population,
+        sex: Sex,
+        stage: Stage,
+    ) -> Result<(), DataError> {
+        let people = home.cell_count(sex, stage);
+        let cell = DeathPlans::index(sex, stage);
+        if self.has_plague {
+            let p = &pop.disease_state.plague[cell];
+            if p.susceptible
+                .checked_add(p.bubonic)
+                .and_then(|s| s.checked_add(p.pneumonic))
+                .and_then(|s| s.checked_add(p.immune))
+                != Some(people)
+            {
+                return Err(fail());
+            }
+        }
+        for track in &self.diseases {
+            let d = &track.cells[cell];
+            if d.susceptible
+                .checked_add(d.infected)
+                .and_then(|s| s.checked_add(d.immune))
+                != Some(people)
+            {
+                return Err(fail());
+            }
+        }
+        if !self.conditions.is_empty() {
+            let roster = pop.condition_states.as_ref().ok_or_else(fail)?;
+            let cell_states = roster.cell(cell).ok_or_else(fail)?;
+            for &check in &self.conditions {
+                let (pos, min_need) = match check {
+                    ConditionCheck::Standard(pos) => (pos, 0_u8),
+                    ConditionCheck::Haemochromatosis(pos) => (pos, 1_u8),
+                    ConditionCheck::PkuMark(pos) => (pos, 2_u8),
                 };
-                let Some(conditions) = &pop.condition_states else {
-                    continue;
-                };
-                let Ok(pos) = conditions.ids().binary_search_by(|s| s.as_str().cmp(id)) else {
-                    continue;
-                };
-                let states = conditions
-                    .cell(cell)
-                    .ok_or_else(fail)?
-                    .states()
-                    .nth(pos)
-                    .ok_or_else(fail)?;
+                let states = cell_states.states().nth(pos).ok_or_else(fail)?;
                 if states.iter().try_fold(0_u64, |sum, &n| sum.checked_add(n)) != Some(people) {
                     return Err(fail());
                 }
-                if id == "pku_mark" {
-                    states
-                        .get(2)
-                        .and_then(|a| states.get(3).and_then(|b| a.checked_add(*b)))
-                        .ok_or_else(fail)?;
-                } else {
-                    states
-                        .get(if id == "haemochromatosis" { 2 } else { 1 })
-                        .ok_or_else(fail)?;
+                match min_need {
+                    0 => {
+                        states.get(1).ok_or_else(fail)?;
+                    }
+                    1 => {
+                        states.get(2).ok_or_else(fail)?;
+                    }
+                    _ => {
+                        states
+                            .get(2)
+                            .and_then(|a| states.get(3).and_then(|b| a.checked_add(*b)))
+                            .ok_or_else(fail)?;
+                    }
                 }
             }
-            _ => {}
         }
+        Ok(())
     }
-    Ok(())
 }
 
 /// Replace all noon plans atomically, retaining and capping signed prior credits.

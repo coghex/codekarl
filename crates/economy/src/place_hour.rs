@@ -212,7 +212,7 @@ fn prepare_hour<'a>(
 
 type CellDeathUpdate = Option<(
     ck_sim::exact_ratio::ExactRatio,
-    ck_sim::exact_ratio::ExactRatio,
+    Option<ck_sim::exact_ratio::ExactRatio>,
     u8,
 )>;
 
@@ -283,17 +283,19 @@ fn quiet_populations(
             .ok_or_else(crate::place_death_plan::fail)?;
         let mut values: [ck_sim::exact_ratio::ExactRatio; 10] =
             std::array::from_fn(|_| ck_sim::exact_ratio::ExactRatio::ZERO);
-        for stage in STAGES {
-            for sex in [Sex::Man, Sex::Woman] {
-                let cell = crate::deaths::DeathPlans::index(sex, stage);
-                values[cell] = crate::cold::expected_deaths_millionths(
-                    &rules.cold,
-                    home.cell_count(sex, stage),
-                    stage,
-                    &pressure,
-                    pop.clothing_state.condition_pm,
-                )
-                .ok_or_else(crate::place_death_plan::fail)?;
+        if !pressure.is_zero() {
+            for stage in STAGES {
+                for sex in [Sex::Man, Sex::Woman] {
+                    let cell = crate::deaths::DeathPlans::index(sex, stage);
+                    values[cell] = crate::cold::expected_deaths_millionths_validated(
+                        &rules.cold,
+                        home.cell_count(sex, stage),
+                        stage,
+                        &pressure,
+                        pop.clothing_state.condition_pm,
+                    )
+                    .ok_or_else(crate::place_death_plan::fail)?;
+                }
             }
         }
         amounts.push(values);
@@ -306,10 +308,12 @@ fn quiet_populations(
         .ok_or_else(crate::place_death_plan::fail)?;
     let threshold = ck_sim::exact_ratio::ExactRatio::from(1_000_000);
     for (index, home) in homes.iter().enumerate() {
+        let pop = &place.pops[index];
+        let eligibility = crate::place_death_plan::PopEligibilityPlan::new(rules, pop);
         for stage in STAGES {
             for sex in [Sex::Man, Sex::Woman] {
                 let cell = crate::deaths::DeathPlans::index(sex, stage);
-                let plan = place.pops[index].death_plans.cells[cell]
+                let plan = pop.death_plans.cells[cell]
                     .as_ref()
                     .ok_or_else(crate::place_death_plan::fail)?;
                 let (carry, cold_credit, next_hour) = plan
@@ -318,13 +322,7 @@ fn quiet_populations(
                 if carry >= threshold {
                     return Ok(None);
                 }
-                crate::place_death_plan::validate_eligible_home(
-                    rules,
-                    &place.pops[index],
-                    home,
-                    sex,
-                    stage,
-                )?;
+                eligibility.validate_cell(pop, home, sex, stage)?;
                 changes[index].death_updates[cell] = Some((carry, cold_credit, next_hour));
             }
         }

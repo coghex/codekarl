@@ -2,9 +2,11 @@
 //!
 //! The noon market core itself lives in [`crate::market`] (CK-473).
 
+#[cfg(test)]
+use crate::pop_target_from_food;
 use crate::{
     DataError, EconomyState, PlaceState, Rules, comfort_groups, fuel, live_species, missing_data,
-    pop_market_holding, pop_target_from_food, trade,
+    pop_market_holding, trade,
 };
 use std::collections::BTreeMap;
 
@@ -322,10 +324,11 @@ impl Book {
         let rows = place.pops.len() + visits.len();
         let crate::budget::OrdersWithParts {
             funded,
-            food_by_pop,
+            pop_preps,
             herds: wants,
             building_parts,
             budgets,
+            ..
         } = crate::budget::orders_with_views_and_parts(
             rules,
             place,
@@ -334,6 +337,7 @@ impl Book {
             taste,
             locks,
             building_parts,
+            None,
         )?;
         let mut book = Self {
             fuel_round: 0,
@@ -372,33 +376,9 @@ impl Book {
         };
         let live = live_species(rules);
         let (job_goods, job_animals) = trade::lacks(rules, place);
-        for (pop_index, pop) in place.pops.iter().enumerate() {
-            let food_targets = &food_by_pop[pop_index];
-            let hungry = short_of_food(rules, place, supply, pop_index)?;
-            let comfort_targets = if let Some(snapshot) = taste {
-                let culture = snapshot
-                    .cultures
-                    .get(&pop.culture)
-                    .ok_or_else(|| missing_data("market.culture".into(), "culture is missing"))?;
-                Some(crate::live_comfort_targets_cultured(
-                    rules,
-                    pop,
-                    culture,
-                    snapshot.present,
-                    hungry,
-                )?)
-            } else {
-                None
-            };
-            let groups = comfort_groups::comfort_groups(rules, pop, taste, opening)?;
-            let mut member_targets = vec![0; rules.goods.len()];
-            comfort_groups::set_member_targets(
-                &groups,
-                place,
-                supply,
-                pop_index,
-                &mut member_targets,
-            )?;
+        for (pop_index, (pop, prep)) in place.pops.iter().zip(pop_preps).enumerate() {
+            let hungry = prep.short_of_food;
+            let groups = prep.groups;
             let mut store = vec![0; rules.goods.len()];
             for group in &groups {
                 for &(good, _) in &group.members {
@@ -410,10 +390,15 @@ impl Book {
             let mut holding = Vec::with_capacity(rules.goods.len());
             for (good_index, good) in rules.goods.iter().enumerate() {
                 let held = pop_market_holding(supply, pop_index, good_index)?;
-                if good.category_supplied("fuel", 1) > 0
-                    || comfort_groups::group_of(&groups, good_index).is_some()
-                {
-                    target.push(member_targets[good_index]);
+                if good.category_supplied("fuel", 1) > 0 {
+                    target.push(if comfort_groups::group_of(&groups, good_index).is_some() {
+                        prep.targets[good_index]
+                    } else {
+                        0
+                    });
+                    holding.push(held);
+                } else if comfort_groups::group_of(&groups, good_index).is_some() {
+                    target.push(prep.targets[good_index]);
                     holding.push(held);
                 } else if let Some(species) = live[good_index] {
                     // The want is what the pop's herds lack of their standard levels and its jobs lack of the animal; the pop holds
@@ -427,17 +412,7 @@ impl Book {
                     );
                     holding.push(u128::from(place.trade.offered(pop_index, species)));
                 } else {
-                    target.push(if let Some(comfort) = &comfort_targets {
-                        food_targets[good_index].max(comfort[good_index])
-                    } else {
-                        pop_target_from_food(
-                            rules,
-                            pop,
-                            good_index,
-                            food_targets[good_index],
-                            hungry,
-                        )?
-                    });
+                    target.push(prep.targets[good_index]);
                     holding.push(held);
                 }
             }
@@ -450,12 +425,7 @@ impl Book {
             book.holding.push(holding);
             book.fuel_target_heat
                 .push(crate::market::pop_fuel_target_heat(rules, place, pop)?);
-            book.clothing_target_tenths.push(
-                u128::from(
-                    crate::clothing::daily_need(&pop.cells)
-                        .ok_or_else(|| missing_data("clothing.target".into(), "need overflow"))?,
-                ) * 365,
-            );
+            book.clothing_target_tenths.push(prep.clothing_target);
         }
         for visit in visits {
             book.target.push(
@@ -816,11 +786,17 @@ impl BuildingParts {
             vec![vec![0; rules.goods.len()]; place.pops.len() + visitors];
             place.buildings.len()
         ];
-        for (b, _building) in place.buildings.iter().enumerate() {
-            let (weights, _) = crate::owner_shares_readonly(place, b)?;
+        let mut owners_memo =
+            crate::ownership_shares::ReadonlyMemo::new(place.buildings.len(), place.pops.len());
+        for b in 0..place.buildings.len() {
+            let weights =
+                crate::ownership_shares::owner_shares_readonly_cached(place, b, &mut owners_memo)?;
             for good in 0..rules.goods.len() {
                 let offer = sells[b][good];
-                let shares = wide_shares(offer, &weights)
+                if offer == 0 {
+                    continue;
+                }
+                let shares = wide_shares(offer, weights)
                     .map_err(|e| missing_data("swap.parts".to_owned(), e))?;
                 for pop in 0..place.pops.len() {
                     spare[b][pop][good] = shares[pop];

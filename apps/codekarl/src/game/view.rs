@@ -847,6 +847,15 @@ pub(crate) fn build_with_census(
 ) -> EconomyView {
     let context = ContractContext::new(state);
     let moment = Moment::of(state, date);
+    let category_paths: Vec<Vec<String>> = rules
+        .map(|rules| {
+            rules
+                .goods
+                .iter()
+                .map(|good| category_path(rules, good))
+                .collect()
+        })
+        .unwrap_or_default();
     let places = {
         // Keep the first state row for a duplicate ID, just as the old search did.
         let mut by_id = BTreeMap::new();
@@ -858,7 +867,7 @@ pub(crate) fn build_with_census(
             .map(|id| {
                 let row = by_id.get(id.as_str()).copied();
                 match (rules, row) {
-                    (Some(rules), Some(row)) => place_view(
+                    (Some(rules), Some(row)) => place_view_with_paths(
                         rules,
                         row,
                         ck_economy::contracts::PlaceEstateLocks::snapshot(row, &state.contracts)
@@ -870,6 +879,7 @@ pub(crate) fn build_with_census(
                         land_by_place.get(id),
                         moment,
                         census.and_then(|all| all.get(id)).map(Vec::as_slice),
+                        Some(&category_paths),
                     ),
                     _ => PlaceView {
                         id: id.clone(),
@@ -1517,6 +1527,10 @@ fn pop_status_view(
     })
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Hoisted per-place building job pools are passed alongside the existing snapshot inputs."
+)]
 fn pop_view(
     rules: &Rules,
     place: &PlaceState,
@@ -1528,6 +1542,7 @@ fn pop_view(
     snapshot: (&ContractContext<'_>, Moment),
     housing: Option<&ck_economy::PopHousing>,
     named: Option<&ck_economy::population::Population>,
+    building_jobs: &[(&BuildingState, Vec<String>)],
 ) -> (PopView, Option<LiveFood>) {
     let (food_supply, food_ctx) = food;
     let (context, moment) = snapshot;
@@ -1540,21 +1555,17 @@ fn pop_view(
             sum.saturating_add(employment.workers)
         });
     let mut jobs = Vec::new();
-    for building in &place.buildings {
-        let Some(definition) = rules.buildings.iter().find(|kind| kind.id == building.kind) else {
+    for (building, pool_job_ids) in building_jobs {
+        let Some(entry) = building.employment.get(index) else {
             continue;
         };
-        if let Ok(pools) = ck_economy::building_job_pools(definition, building) {
-            for pool in pools {
-                let count = building
-                    .employment
-                    .get(index)
-                    .and_then(|entry| entry.jobs.get(&pool.job.id))
-                    .copied()
-                    .unwrap_or(0);
-                if count > 0 {
-                    jobs.push((building.kind.clone(), pool.job.id, count));
-                }
+        if entry.jobs.is_empty() {
+            continue;
+        }
+        for job_id in pool_job_ids {
+            let count = entry.jobs.get(job_id).copied().unwrap_or(0);
+            if count > 0 {
+                jobs.push((building.kind.clone(), job_id.clone(), count));
             }
         }
     }
@@ -2447,10 +2458,7 @@ fn wage_views(building: &BuildingState, date: Date) -> Vec<WageView> {
         .collect()
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "A place view keeps its immutable economy totals, derived land values and per-building projections together."
-)]
+#[cfg(test)]
 fn place_view(
     rules: &Rules,
     place: &PlaceState,
@@ -2459,6 +2467,33 @@ fn place_view(
     land: Option<&LandCounts>,
     moment: Moment,
     named: Option<&[ck_economy::population::Population]>,
+) -> PlaceView {
+    place_view_with_paths(
+        rules,
+        place,
+        food_supply,
+        context,
+        land,
+        moment,
+        named,
+        None,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "A place view keeps its immutable economy totals, derived land values and per-building projections together."
+)]
+fn place_view_with_paths(
+    rules: &Rules,
+    place: &PlaceState,
+    food_supply: &PlaceState,
+    context: &ContractContext<'_>,
+    land: Option<&LandCounts>,
+    moment: Moment,
+    named: Option<&[ck_economy::population::Population]>,
+    category_paths: Option<&[Vec<String>]>,
 ) -> PlaceView {
     let date = moment.date;
     let quality = land
@@ -2471,6 +2506,25 @@ fn place_view(
     let food_ctx = (!food_supply.pops.is_empty())
         .then(|| ck_economy::food_energy::PlaceFoodContext::new(rules, food_supply))
         .flatten();
+    let building_jobs: Vec<(&BuildingState, Vec<String>)> = if place.pops.is_empty() {
+        Vec::new()
+    } else {
+        place
+            .buildings
+            .iter()
+            .filter_map(|building| {
+                let definition = rules
+                    .buildings
+                    .iter()
+                    .find(|kind| kind.id == building.kind)?;
+                let pools = ck_economy::building_job_pools(definition, building).ok()?;
+                Some((
+                    building,
+                    pools.into_iter().map(|pool| pool.job.id).collect(),
+                ))
+            })
+            .collect()
+    };
     let (pops, live_foods): (Vec<PopView>, Vec<Option<LiveFood>>) = (0..place.pops.len())
         .map(|index| {
             pop_view(
@@ -2481,6 +2535,7 @@ fn place_view(
                 (context, moment),
                 housing.as_ref().and_then(|fill| fill.pops.get(index)),
                 named.and_then(|rows| rows.get(index)),
+                &building_jobs,
             )
         })
         .unzip();
@@ -2570,7 +2625,10 @@ fn place_view(
             };
             Some(PriceView {
                 good: good.id.clone(),
-                category_path: category_path(rules, good),
+                category_path: category_paths
+                    .and_then(|paths| paths.get(index))
+                    .cloned()
+                    .unwrap_or_else(|| category_path(rules, good)),
                 tags: good.tags.clone(),
                 price_milli: entry.price_milli,
                 base: good.base_price,

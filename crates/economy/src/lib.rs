@@ -408,6 +408,7 @@ use food_draw::held_hunger;
 use food_targets::default_class_food_orders;
 #[cfg(test)]
 use food_targets::direct_food_targets;
+#[cfg(test)]
 use food_targets::food_target_components;
 use food_targets::food_target_units;
 use food_targets::live_food_targets;
@@ -424,6 +425,7 @@ use food_targets::projected_pop_orders;
 use food_targets::tier_target_units;
 #[cfg(test)]
 use food_targets::tier_target_units_for_days;
+use food_targets::{PlaceFoodShares, food_target_components_with_shares};
 
 pub use herd_capacity::HerdCapacity;
 pub use herd_capacity::HerdProduct;

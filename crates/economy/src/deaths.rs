@@ -644,7 +644,7 @@ impl DayPlan {
         causes: &Causes,
         cold_index: usize,
         cold: &ExactRatio,
-    ) -> Option<(ExactRatio, ExactRatio, u8)> {
+    ) -> Option<(ExactRatio, Option<ExactRatio>, u8)> {
         if self.next_hour >= 24
             || causes.cause.len() != self.expected.len()
             || cold_index >= self.expected.len()
@@ -654,11 +654,18 @@ impl DayPlan {
         {
             return None;
         }
-        let mut carry = self.ledger.carry.clone();
-        carry += &self.hourly_totals[usize::from(self.next_hour)];
-        carry += cold;
-        let mut cold_credit = self.ledger.credits[cold_index].clone();
-        cold_credit += cold;
+        let hourly = &self.hourly_totals[usize::from(self.next_hour)];
+        let mut carry = if hourly.is_zero() {
+            self.ledger.carry.clone()
+        } else {
+            &self.ledger.carry + hourly
+        };
+        let cold_credit = if cold.is_zero() {
+            None
+        } else {
+            carry += cold;
+            Some(&self.ledger.credits[cold_index] + cold)
+        };
         Some((carry, cold_credit, self.next_hour + 1))
     }
 
@@ -667,11 +674,13 @@ impl DayPlan {
         &mut self,
         cold_index: usize,
         carry: ExactRatio,
-        cold_credit: ExactRatio,
+        cold_credit: Option<ExactRatio>,
         next_hour: u8,
     ) {
         self.ledger.carry = carry;
-        self.ledger.credits[cold_index] = cold_credit;
+        if let Some(cold_credit) = cold_credit {
+            self.ledger.credits[cold_index] = cold_credit;
+        }
         self.next_hour = next_hour;
     }
 

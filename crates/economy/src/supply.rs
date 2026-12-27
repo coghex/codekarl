@@ -44,7 +44,9 @@ impl Eq for Cache {}
 #[derive(Debug, Default)]
 struct CacheState {
     rules: Option<std::sync::Arc<()>>,
-    buildings: Vec<Option<CachedBuilding>>,
+    /// Two-slot MRU per building so alternating `day_prices` and live `prices_milli`
+    /// across noon, supper, views, and trader looks never thrash each other.
+    buildings: Vec<[Option<CachedBuilding>; 2]>,
     #[cfg(test)]
     disabled: bool,
     #[cfg(test)]
@@ -64,6 +66,8 @@ struct TargetsKey {
     ore_factors: Vec<(u16, u16)>,
     year: u16,
     prices: Vec<u64>,
+    condition_value: u32,
+    recovery_carry: ExactRatio,
     repair_intent: Option<crate::building_condition::RepairIntent>,
 }
 
@@ -107,6 +111,8 @@ impl TargetsKey {
                 .iter()
                 .zip(&building.level_records)
                 .all(|(&o, rec)| o == (rec.ore_factor_pm, rec.weight_pm))
+            && self.condition_value == building.condition.value
+            && self.recovery_carry == building.condition.recovery_carry
             && self.repair_intent == building.condition.repair_intent
     }
 
@@ -128,6 +134,8 @@ impl TargetsKey {
                 .collect(),
             year,
             prices: prices.to_vec(),
+            condition_value: building.condition.value,
+            recovery_carry: building.condition.recovery_carry.clone(),
             repair_intent: building.condition.repair_intent.clone(),
         }
     }
@@ -251,26 +259,35 @@ impl CacheState {
             self.rules = Some(std::sync::Arc::clone(&rules.supply_rules_identity.0));
         }
         if self.buildings.len() <= index {
-            self.buildings.resize_with(index + 1, || None);
+            self.buildings.resize_with(index + 1, || [None, None]);
         }
-        if self.buildings[index]
+        let slots = &mut self.buildings[index];
+        if slots[0]
             .as_ref()
-            .is_none_or(|entry| !entry.key.matches(building, place.supply_year, prices))
+            .is_some_and(|entry| entry.key.matches(building, place.supply_year, prices))
         {
-            self.buildings[index] = Some(CachedBuilding {
-                key: TargetsKey::from_building(building, place.supply_year, prices),
-                targets: building_targets(rules, place, index, prices, missing_entry)?,
-                plan: None,
-                materials: None,
-            });
-            #[cfg(test)]
-            {
-                self.target_computations += 1;
-            }
+            return Ok(slots[0].as_mut().expect("slot 0 matched"));
         }
-        Ok(self.buildings[index]
-            .as_mut()
-            .expect("entry installed above"))
+        if slots[1]
+            .as_ref()
+            .is_some_and(|entry| entry.key.matches(building, place.supply_year, prices))
+        {
+            slots.swap(0, 1);
+            return Ok(slots[0].as_mut().expect("slot 1 matched"));
+        }
+        let fresh = CachedBuilding {
+            key: TargetsKey::from_building(building, place.supply_year, prices),
+            targets: building_targets(rules, place, index, prices, missing_entry)?,
+            plan: None,
+            materials: None,
+        };
+        slots[1] = slots[0].take();
+        slots[0] = Some(fresh);
+        #[cfg(test)]
+        {
+            self.target_computations += 1;
+        }
+        Ok(slots[0].as_mut().expect("entry installed above"))
     }
 }
 

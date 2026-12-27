@@ -100,6 +100,10 @@ impl RelationsFacts {
         inputs: &FactsInputs<'_>,
         date: Date,
     ) -> Self {
+        let mut places_by_id = BTreeMap::new();
+        for place in &economy.places {
+            places_by_id.entry(place.id.as_str()).or_insert(place);
+        }
         let mut children: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
         let mut courts: BTreeMap<String, Court> = BTreeMap::new();
         let mut pops = BTreeMap::new();
@@ -123,7 +127,16 @@ impl RelationsFacts {
                     children.entry(parent).or_default().push(c.id);
                 }
             }
-            pops.insert(c.id, PopTargets::of(economy, c));
+            let pop = places_by_id
+                .get(c.pop.place.as_str())
+                .and_then(|place| place.pops.get(c.pop.slot as usize));
+            pops.insert(
+                c.id,
+                PopTargets {
+                    religion: pop.map(|p| p.religion.clone()),
+                    culture: pop.map(|p| p.culture.clone()),
+                },
+            );
             if c.office == Some(Office::Ruler) {
                 let court = courts.entry(c.pop.place.clone()).or_default();
                 let better = court.anchor.is_none_or(|held| {

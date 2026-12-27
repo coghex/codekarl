@@ -368,6 +368,7 @@ impl PlaceFoodShares {
     }
 }
 
+#[cfg(test)]
 pub(super) fn food_target_components(
     rules: &Rules,
     place: &PlaceState,
@@ -377,7 +378,7 @@ pub(super) fn food_target_components(
     food_target_components_with_shares(rules, place, pop_index, &mut shares_slot)
 }
 
-pub(super) fn food_target_components_with_shares(
+pub(crate) fn food_target_components_with_shares(
     rules: &Rules,
     place: &PlaceState,
     pop_index: usize,

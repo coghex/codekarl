@@ -2,9 +2,9 @@
 
 use crate::budget::{self, Destination, Supplies, Want};
 
-/// Cargo order is fixed before rows are spent, and is shared by funding and payment.
-fn order(cargo: &[u64], prices: &[u64]) -> Vec<usize> {
-    let mut goods: Vec<_> = (0..cargo.len()).collect();
+/// Nonzero cargo order is fixed before rows are spent, and is shared by funding and payment.
+fn order_filtered(cargo: &[u64], prices: &[u64], active: &[u64]) -> Vec<usize> {
+    let mut goods: Vec<_> = (0..cargo.len()).filter(|&g| active[g] > 0).collect();
     goods.sort_by(|a, b| {
         (u128::from(cargo[*b]) * u128::from(prices[*b]))
             .cmp(&(u128::from(cargo[*a]) * u128::from(prices[*a])))
@@ -83,20 +83,37 @@ pub(super) fn allocate_for_classes(
     supplies: &[(Supplies, u64)],
 ) -> Vec<u64> {
     let mut allocated = vec![0_u64; cargo.len()];
-    for good in order(cargo, prices) {
+    for good in order_filtered(cargo, prices, cargo) {
         let mut left = u128::from(cargo[good]);
         let (supply, base) = supplies[good];
         for pop in rows.iter_mut() {
-            left -= spend_fuel(pop, Destination::Fuel, supply.fuel, base, left);
+            if left == 0 {
+                break;
+            }
+            if supply.fuel > 0 && base > 0 {
+                left -= spend_fuel(pop, Destination::Fuel, supply.fuel, base, left);
+                if left == 0 {
+                    break;
+                }
+            }
             let mut clothing_spent = false;
             for tier in 0..6 {
+                if left == 0 {
+                    break;
+                }
                 for index in 0..pop.len() {
                     if pop[index].tier != tier {
                         continue;
                     }
                     if pop[index].destination == Destination::Clothing && !clothing_spent {
-                        left -= spend_fuel(pop, Destination::Clothing, supply.clothing, base, left);
                         clothing_spent = true;
+                        if supply.clothing > 0 && base > 0 {
+                            left -=
+                                spend_fuel(pop, Destination::Clothing, supply.clothing, base, left);
+                            if left == 0 {
+                                break;
+                            }
+                        }
                     }
                     let matching = match pop[index].destination {
                         Destination::Household(g)
@@ -111,10 +128,15 @@ pub(super) fn allocate_for_classes(
                         let take = pop[index].funded.min(left);
                         pop[index].funded -= take;
                         left -= take;
+                        if left == 0 {
+                            break;
+                        }
                     }
                 }
             }
-            left -= spend_fuel(pop, Destination::ComfortFuel, supply.comfort, base, left);
+            if left > 0 && supply.comfort > 0 && base > 0 {
+                left -= spend_fuel(pop, Destination::ComfortFuel, supply.comfort, base, left);
+            }
         }
         allocated[good] = cargo[good] - u64::try_from(left).expect("remaining cargo fits u64");
     }
@@ -124,9 +146,15 @@ pub(super) fn allocate_for_classes(
 pub(super) fn payment(allocated: &[u64], cargo: &[u64], prices: &[u64], worth: u128) -> Vec<u64> {
     let mut left = worth;
     let mut given = vec![0_u64; cargo.len()];
-    for good in order(cargo, prices) {
+    if left == 0 {
+        return given;
+    }
+    for good in order_filtered(cargo, prices, allocated) {
+        if left == 0 {
+            break;
+        }
         let price = u128::from(prices[good]);
-        if left == 0 || price == 0 {
+        if price == 0 {
             continue;
         }
         let take = left.div_ceil(price).min(u128::from(allocated[good]));
@@ -195,7 +223,10 @@ pub(super) fn pack(
     fits: impl Fn(&[u64]) -> bool,
 ) -> Vec<u64> {
     let mut loaded = received.to_vec();
-    let mut goods: Vec<_> = (0..cargo.len()).collect();
+    let mut goods: Vec<_> = (0..cargo.len()).filter(|&g| cargo[g] > given[g]).collect();
+    if goods.is_empty() {
+        return loaded;
+    }
     goods.sort_by(|a, b| {
         (u128::from(prices[*b]) * u128::from(bulk[*a].max(1)))
             .cmp(&(u128::from(prices[*a]) * u128::from(bulk[*b].max(1))))
@@ -236,7 +267,10 @@ pub(super) fn pack_reference(
     fits: impl Fn(&[u64]) -> bool,
 ) -> Vec<u64> {
     let mut loaded = received.to_vec();
-    let mut goods: Vec<_> = (0..cargo.len()).collect();
+    let mut goods: Vec<_> = (0..cargo.len()).filter(|&g| cargo[g] > given[g]).collect();
+    if goods.is_empty() {
+        return loaded;
+    }
     goods.sort_by(|a, b| {
         (u128::from(prices[*b]) * u128::from(bulk[*a].max(1)))
             .cmp(&(u128::from(prices[*a]) * u128::from(bulk[*b].max(1))))
