@@ -120,6 +120,21 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   peasants' camp or make one. A place without peasants gets a camp of its clergy, or else of its nobles. A place without a peasant or
   labourer of working age gets none. The need is always that of one year, never the higher target the start works to when it has land and
   hands to spare.
+- **Camps before the buildings pick (CK-777, CK-794).** What the camps by need must cut is known only when the buildings have picked, and a
+  building boils salt only from wood that is already provided (CK-697). So where a place may have camps by need and a building of it could
+  boil salt, the place is divided twice, each time from the state after its herds are fixed.
+  - **First without salt:** the buildings pick, and the camps by need are placed. If there are none, this division is dropped and the place is
+    divided once, as any other.
+  - **One camp level more, for a pan.** If the year's fuel is met and less is left over than the cheapest salt level takes (its fuel and the
+    wood of its containers), one more camp level is sought on the ground the first division left. Never more than one, and none if no whole
+    level can be claimed.
+  - **Then with salt:** those camp levels are booked first, with their own cells, their free cells and their boats. Then the buildings pick.
+    The camps' wood is held beside the needs: only a salt level reads it, every other pick sees the needs as if it were not there. When all
+    have picked it is credited.
+  - **The second division is the place's result** if its fuel covers the year with what its salt levels burn and, where a level more was
+    added, a salt level was really placed. Otherwise the first is, whole, and the ground of the level more is free again.
+  - **What can change for others.** Where a level more stands, later places may find other cells or fewer. After a salt level, a later pick at
+    the same place may cut free bog, because the held wood is not yet counted.
 - **Turf on free bog (CK-735).** Turf on a place's own bog is chosen as before. A turf level that needs a free cell is offered only for
   what the wood in reach cannot give, because a camp costs the farm nothing and a turf level takes land work from food.
 - **Islanders cut across the water, each level with its boat (CK-740; owner BJ, BM, BO, BW).** A place offshore at all tides takes
@@ -133,6 +148,8 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   A strong crew cuts no more there than the boat carries. Pay, tools and wear go by those places; the camp's store does not shrink.
 - **Fuel hands (BW).** A camp by need calls only so many people from other work as its place's year of fuel takes. Beyond that, up to
   its places, it takes only people of its own place who have no work. This holds at the start and on the 1st, for island and mainland.
+  Where the camps stand before the buildings pick, they call people for the larger of two shares of their wood: the fuel the place
+  lacks without them, with what its salt burns, and the wood of the containers (CK-777).
 - **What becomes of the boat.** The start gives each such level its boat for nothing. While the level stands, paused or not, no one
   else can use the boat. When the level is given up or lost it becomes an ordinary free boat of the building's owners. In play no
   level across the water is founded yet, and a farm's turf level there that switches away does not come back.
