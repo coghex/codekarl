@@ -469,6 +469,17 @@ monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are autho
     never past the month's need. Fuel keeps its turn: if it is the less covered need, it goes first. The extra food is counted for this choice only.
   - **The order:** places in file order; within a place, the kept levels, then the demesne, the monastery and the subsistence farm; levels one
     at a time.
+- **Places by the sea boil salt for their tables (CK-697).** The start's yearly orders hold a year of table salt for each household:
+  1/40 lb a person a day (CK-696), rounded up for the household. A food building at a place with sea may be given a level whose
+  recipes burn fuel and take no other input: today salt boiling. What a level makes, burns and fills is worked out from its recipe at
+  full supply over its season: 6,120 lb of salt, about 389 units of fuel and 3.06 containers.
+  It is only ever chosen in step 2 below, the empty orders, by its value like any other, and only when all of this holds:
+  the building works for the whole place, or the place's food, counted with one year's stores, covers its year; the levels already
+  placed provide the fuel need with this level's fuel and the wood of its containers added; and they provide enough container goods
+  for this salt level and those before it. Wood that a camp by need could still cut does not count, and turf is no container. Once
+  placed, its fuel and container wood are added to the place's fuel need. Its salt fills the order and is no food. The trial that
+  fixes the herds and shearers knows no salt level, and the year more of step 3 does not raise the salt order.
+  In play the order for salt is what it was.
 - **The result (CK-406)** keeps each producing level in placement order, with its method, ground and completed paydays on that method.
   The method counts, the suitability sums (each level's own suitability for each good on its own ground, added up) and the grazing
   sums (each level's ground, added up) are kept equal to those records: they are saved with the building, and a load refuses a save
