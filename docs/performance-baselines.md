@@ -17,6 +17,25 @@ One new game of Ireland (123 active places), 30 days from 9 October 768, one thr
 **For a bigger map, multiply roughly:** the number of active places divided by 123, times these figures. This is an
 estimate only. It assumes that every place costs the same, however large the map is.
 
+## After the third speedups (batch 28)
+
+The same thirty days, one thread, 27 December 2026. *Before* is batch 27 (1798432136117741000); *after* is batch 27 with
+the speedups CK-803 to CK-806, as batch 28 brings them into the game. One run each. After the thirty days
+people, animals, trips, goods used and prices are the same, with one thread and with four.
+
+- **Work:** 579.97 → 480.30 billion instructions, 17.2% less.
+- **Processor time:** 47.6 → 40.8 seconds.
+- **Per place per day:** 130 million instructions.
+
+| Phase | Before (billions) | After (billions) | Change |
+|---|---|---|---|
+| `noon_economy` | 338.26 | 284.11 | −16.0% |
+| `trader_looks` | 76.66 | 68.44 | −10.7% |
+| `noon_view` | 31.90 | 18.12 | −43.2% |
+| `supper_view` | 29.68 | 8.49 | −71.4% |
+| all others | 103.47 | 101.14 | −2.3% |
+| **Total** | 579.97 | 480.30 | −17.2% |
+
 ## After the second speedups (batch 24)
 
 The same thirty days, one thread, 26 December 2026. *Before* is batch 23 (1798341791338312000), which brought the fuel
