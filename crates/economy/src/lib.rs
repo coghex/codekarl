@@ -197,6 +197,8 @@ mod counter_records;
 mod culture_targets;
 #[path = "lib/daily_consumption.rs"]
 mod daily_consumption;
+#[path = "lib/evening_keeping.rs"]
+mod evening_keeping;
 #[path = "lib/supper_state.rs"]
 mod supper_state;
 pub use supper_state::{MealRecord, SupperState, initialize_supper, validate_supper_state_at};
@@ -586,7 +588,6 @@ use opening_employment::select_provisional_release;
 
 use opening_free_ground::{CampsByNeed, FreeGround, camp_owner, carried, own_level};
 
-#[cfg(test)]
 use opening_level_selection::Placing;
 #[cfg(test)]
 use opening_level_selection::Site;
@@ -594,7 +595,9 @@ use opening_level_selection::Site;
 use opening_level_selection::assign_building_levels;
 use opening_level_selection::level_candidates;
 use opening_level_selection::{BuildingAssignment, Ground, KeptLevels, Opening};
-use opening_level_selection::{PlaceNeed, divide_place, with_dairy_herds};
+use opening_level_selection::{
+    PlaceNeed, cheapest_pan, divide_place, has_salt_pans, with_dairy_herds,
+};
 use opening_level_selection::{keeps_sheep, kept_levels};
 
 use opening_population::EstateHousehold;

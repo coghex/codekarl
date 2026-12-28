@@ -41,7 +41,7 @@ pub struct ProductionLedger {
     pub daily_consumption: Option<DailyConsumptionLedger>,
     /// Evening household and pack accounts, returned by whole-day convenience calls.
     pub supper_consumption: Option<DailyConsumptionLedger>,
-    /// Per-place noon-to-supper and supper movements.
+    /// Each place's movements from noon to supper, at supper and in the evening's keeping work, in that order.
     pub supper_segments: Vec<daily_ledger::Segment>,
     /// People recruited into each place and pop during this month's demography phase.
     pub movement_by_pop: Vec<Vec<u64>>,

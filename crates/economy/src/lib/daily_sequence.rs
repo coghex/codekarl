@@ -6,12 +6,12 @@ use super::{
     OrderedProduction, ParallelIterator, PlaceProductionLedger, PlaceState, ProductionLedger,
     Rules, body, building_condition, building_job_pools, clientship, condition_start, contracts,
     culture_goods, culture_populations, daily_ledger, daily_production, daily_recipe, daily_stage,
-    days_in_month, diet_rows, fuel, good_market, missing_data, monthly_production, ore_claims,
-    place_demography, place_hiring, place_hour, population, reconcile_intervening_stock,
-    record_degree_hours, record_trial_contacts, record_workshop_owners, rehydrate_market_prices,
-    replay_ordered_production, security, spoilage, status, swap, switching, total_herds,
-    total_stored_goods, trade, update_daily_prices_at, upkeep, working_method_levels,
-    workshop_earnings,
+    days_in_month, diet_rows, evening_keeping, fuel, good_market, missing_data, monthly_production,
+    ore_claims, place_demography, place_hiring, place_hour, population,
+    reconcile_intervening_stock, record_degree_hours, record_trial_contacts,
+    record_workshop_owners, rehydrate_market_prices, replay_ordered_production, security, spoilage,
+    status, swap, switching, total_herds, total_stored_goods, trade, update_daily_prices_at,
+    upkeep, working_method_levels, workshop_earnings,
 };
 
 use super::daily_consumption::{ConsumptionError, run_noon_consumption_in_transaction};
@@ -894,14 +894,15 @@ fn run_daily_economy_attempt(
     // The market sits between raw production and processing; retain its net
     // stock movement in the existing monthly reconciliation fields.
     reconcile_intervening_stock(rules, &next, &mut ledger)?;
-    let processing: Vec<OrderedProduction<daily_ledger::Segment>> = next
+    let processing: Vec<OrderedProduction<_>> = next
         .places
         .par_iter_mut()
         .zip(mornings.par_iter_mut())
         .enumerate()
         .map(|(index, (place, plans))| {
             let mut parts = Vec::new();
-            let outcome = (|| -> Result<daily_ledger::Segment, DataError> {
+            let outcome = (|| -> Result<_, DataError> {
+                let mut evening = Vec::new();
                 let opening = total_stored_goods(rules, place)?;
                 let mut processing = daily_ledger::unchanged(
                     daily_ledger::Phase::Processing,
@@ -920,7 +921,7 @@ fn run_daily_economy_attempt(
                         .ok_or_else(|| {
                             missing_data("production.building".into(), "unknown building kind")
                         })?;
-                    if !daily_stage::has_process_input(
+                    let idle = !daily_stage::has_process_input(
                         rules,
                         definition,
                         &place.buildings[building_index],
@@ -929,44 +930,56 @@ fn run_daily_economy_attempt(
                         && place.buildings[building_index]
                             .recipe_state
                             .work_in_hand
-                            .is_empty()
-                    {
-                        continue;
+                            .is_empty();
+                    if !idle {
+                        let rates = rates_by_kind[kind].as_ref().map_err(Clone::clone)?;
+                        let result = plan.process_reserved_with_exact_tools(
+                            rules,
+                            place,
+                            building_index,
+                            &day_prices[index],
+                            date.month,
+                            &daily_factors[index][building_index],
+                            &daily_tool_factors[index][building_index],
+                            rates,
+                        )?;
+                        let segment = daily_ledger::production_segment(
+                            daily_ledger::Phase::Processing,
+                            &result,
+                        )
+                        .ok_or_else(|| {
+                            missing_data(
+                                "ledger.processing".into(),
+                                "processing stock movements do not reconcile",
+                            )
+                        })?;
+                        processing = processing.joined(&segment).ok_or_else(|| {
+                            missing_data(
+                                "ledger.processing".into(),
+                                "building processing boundaries do not join",
+                            )
+                        })?;
+                        parts.push(result);
                     }
-                    let rates = rates_by_kind[kind].as_ref().map_err(Clone::clone)?;
-                    let result = plan.process_reserved_with_exact_tools(
+                    evening.extend(evening_keeping::work_left(
                         rules,
-                        place,
+                        &place.buildings[building_index],
                         building_index,
-                        &day_prices[index],
-                        date.month,
+                        &plan.level_work,
                         &daily_factors[index][building_index],
                         &daily_tool_factors[index][building_index],
-                        rates,
-                    )?;
-                    let segment =
-                        daily_ledger::production_segment(daily_ledger::Phase::Processing, &result)
-                            .ok_or_else(|| {
-                                missing_data(
-                                    "ledger.processing".into(),
-                                    "processing stock movements do not reconcile",
-                                )
-                            })?;
-                    processing = processing.joined(&segment).ok_or_else(|| {
-                        missing_data(
-                            "ledger.processing".into(),
-                            "building processing boundaries do not join",
-                        )
-                    })?;
-                    parts.push(result);
+                    )?);
                 }
-                Ok(processing)
+                Ok((processing, evening))
             })();
             OrderedProduction { parts, outcome }
         })
         .collect();
+    let mut evening = Vec::with_capacity(next.places.len());
     for (index, staged) in processing.into_iter().enumerate() {
-        partial_segments[index].push(replay_ordered_production(&mut ledger, index, staged)?);
+        let (segment, rows) = replay_ordered_production(&mut ledger, index, staged)?;
+        partial_segments[index].push(segment);
+        evening.push(rows);
     }
     daily_stage::production_snapshots(&mut ledger)?;
     let (updated, contract_segments, contract_stages) =
@@ -1006,6 +1019,7 @@ fn run_daily_economy_attempt(
         contract_stages,
         parallel_consumption,
     )?;
+    next.supper.hand_evening(&next.places, evening)?;
     for (index, (start, consumption)) in
         start_segments.iter().zip(&consumption_segments).enumerate()
     {

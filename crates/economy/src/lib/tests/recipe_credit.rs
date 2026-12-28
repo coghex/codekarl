@@ -515,6 +515,8 @@ fn ck517_cheese_from_made_bought_or_granted_milk_credits_only_the_milk() {
         .containers_per_output
         .clear();
     let milk = good_at(&rules, "cow_milk");
+    // Milk that keeps is made into cheese at noon, before the homes eat (CK-792).
+    rules.goods[milk].spoil_ppm = 0;
     let cheese = good_at(&rules, "cow_cheese");
     let salt = good_at(&rules, "sea_salt");
     let place = &mut state.places[0];
@@ -564,11 +566,8 @@ fn ck517_cheese_from_made_bought_or_granted_milk_credits_only_the_milk() {
                 place.pops[0].consumption.food_history.expected_kcal(),
                 9_000
             );
-            // Three uncredited gallons offset the first day's 50% loss,
-            // leaving the three credited gallons for the accounting case.
-            place.buildings[0].stock[milk] += 3;
         } else {
-            place.buildings[0].stock[milk] = 6;
+            place.buildings[0].stock[milk] = 3;
         }
         let ledger = run_daily_economy(
             &rules,

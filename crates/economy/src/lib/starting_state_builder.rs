@@ -6,14 +6,14 @@ use super::{
     PlaceNeed, PlaceState, PlaceTrade, PlaceWaters, PopState, RecipeState, Rules, ScenarioEconomy,
     StartDemand, StartFuelClimate, StartLocation, WAGE_HISTORY_MONTHS, allocate_pop_id,
     assign_opening_owners, building_condition, building_footprint, camp_building, camp_owner,
-    contracts, craft_workshop, culture_goods, derive_level_sums, divide_place,
-    empty_storehouse_accounts, fill_starting_employment, food_energy, good_market, herd_draw,
-    horse_keep_chance, keeps_sheep, kept_levels, land_claims, largest_remainder, make_pop,
-    max_buildable_m2, missing_data, opening_fleece_for_payday, opening_herds,
-    opening_output_for_records, opening_recipe_culture, opening_storage, owned_horse_grazing,
-    place_camp, place_opening_shearing, place_staffing_report, resolve_owner_shares_for, security,
-    seed_unpaid_work, storehouse_kinds, storehouse_physical_stock, supply,
-    trade_food_for_opening_shearing, with_dairy_herds, wright_workshop,
+    contracts, craft_workshop, culture_goods, derive_level_sums, empty_storehouse_accounts,
+    fill_starting_employment, food_energy, good_market, herd_draw, horse_keep_chance, keeps_sheep,
+    kept_levels, land_claims, largest_remainder, make_pop, max_buildable_m2, missing_data,
+    opening_fleece_for_payday, opening_herds, opening_output_for_records, opening_recipe_culture,
+    opening_storage, owned_horse_grazing, place_camp, place_opening_shearing,
+    place_staffing_report, resolve_owner_shares_for, security, seed_unpaid_work, storehouse_kinds,
+    storehouse_physical_stock, supply, trade_food_for_opening_shearing, with_dairy_herds,
+    wright_workshop,
 };
 
 #[expect(
@@ -469,15 +469,12 @@ pub(super) fn starting_state_with_payday(
         } else {
             vec![KeptLevels::default(); openings.len()]
         };
-        demand.allow_salt_pans();
-        let placings = divide_place(
-            rules,
-            &openings,
-            kept,
-            &mut ground,
-            &mut demand,
-            &quality_pm,
-        )?;
+        demand.count_herds_by_month();
+        let camp_owner = camp_owner.filter(|_| shares_budget);
+        let camps = (camp_buildings, camp_owner);
+        let land_of = &location.land;
+        let (placings, mut camp_buildings, camps_stand) =
+            by_need.divide(&openings, kept, camps, land_of, &mut ground, &mut demand)?;
         let mut free = ground.free.take().unwrap_or_default();
         let mut pending_openings = Vec::with_capacity(openings.len());
         for ((slot, opening), placing) in slots.into_iter().zip(openings).zip(placings) {
@@ -681,17 +678,14 @@ pub(super) fn starting_state_with_payday(
             let _ = (assignment.used_land, assignment.used_sea);
         }
         // The place's buildings have their levels: the year's fuel still unmet is cut in camps by need (CK-735).
-        if shares_budget && let Some(owner) = camp_owner {
-            let standing = camp_buildings
-                .iter()
-                .position(|(_, listed)| listed == owner)
-                .unwrap_or(camp_buildings.len());
-            let mut later = camp_buildings.split_off(standing).into_iter();
-            let camp = later.next().map(|(camp, _)| camp);
-            if let Some(camp) = by_need.place(camp, &mut free, &mut land_budget, &mut demand)? {
-                camp_buildings.push((camp, owner.to_owned()));
-            }
-            camp_buildings.extend(later);
+        if let Some(owner) = camp_owner.filter(|_| !camps_stand) {
+            camp_buildings = by_need.place_for(
+                owner,
+                camp_buildings,
+                &mut free,
+                &mut land_budget,
+                &mut demand,
+            )?;
         }
         if demand.fuel_lacking() > 0 && !free.left().is_empty() {
             report.push(format!(

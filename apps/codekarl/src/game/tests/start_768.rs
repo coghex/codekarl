@@ -3886,13 +3886,17 @@ fn ck467_accepted_seed_768_reference() {
         // CK-697 has places by the sea boil salt for their tables in the year before the start, which changes the opening's economy. The archive
         // and the logs are unchanged.
         // CK-782 has owners bring materials to all their own buildings before the market, which moves the economy after the first noon only.
+        // CK-779 counts the milk and meat of the herds at the start by the month, which changes other levels at places with herds and with them
+        // the opening's economy. The archive and the logs are unchanged.
+        // CK-777 gives a place without forest of its own its camps before its buildings pick, and CK-794 lets such a place cut a level more for
+        // its salt pan. Both change levels at the start, and with them the opening's economy only.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_608,
                 0x8d28_45be_d297_f93a,
-                0xf9e9_2380_7895_eabd,
+                0xec5c_2528_6a9d_0ec2,
             )
         } else {
             (
@@ -3900,7 +3904,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_872,
                 0xe8ef_c2a9_a3c6_45ed,
-                0x1153_c1dd_71c9_f4fb,
+                0xfff8_f27e_ace9_7066,
             )
         };
         actuals.push((

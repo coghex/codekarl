@@ -641,6 +641,7 @@ fn consume_in_transaction(
                     pantry_left: vec![0; good_count],
                     entered: BTreeMap::new(),
                     left: BTreeMap::new(),
+                    keeping: Vec::new(),
                 },
             );
         }
@@ -847,6 +848,9 @@ fn consume_in_transaction(
     ledger.stock_after = total_state_stored_goods(rules, next)?;
     ledger.herds_after = total_state_herds(next, rules.herd_species.len())?;
     if phase == ConsumptionPhase::Supper {
+        if let Some(rows) = segments {
+            *rows = keep_after_meal(rules, next, date, prices, std::mem::take(rows))?;
+        }
         next.supper.last_completed = Some(
             ck_sim::GameTime::from_date(date)
                 .map_err(|_| missing_data("supper.boundary".into(), "invalid date"))?
@@ -855,6 +859,40 @@ fn consume_in_transaction(
         next.supper.pending = None;
     }
     Ok((intake_by_place, ledger))
+}
+
+/// The evening's keeping work in every place, once its homes have eaten, and the evening's rows of the ledger (CK-792).
+///
+/// Each place gives three: the hours since noon, its meal, which `meals` holds, and the keeping work. Each opens with what the one before
+/// it closed with.
+fn keep_after_meal(
+    rules: &Rules,
+    next: &mut EconomyState,
+    date: Date,
+    prices: &[Vec<u64>],
+    meals: Vec<daily_ledger::Segment>,
+) -> Result<Vec<daily_ledger::Segment>, DataError> {
+    let invalid = || missing_data("ledger.supper".into(), "the evening's rows do not join");
+    let pending = next.supper.pending.as_ref().ok_or_else(invalid)?;
+    if meals.len() != next.places.len() || prices.len() != next.places.len() {
+        return Err(invalid());
+    }
+    let mut rows = Vec::with_capacity(meals.len() * 3);
+    for ((place, prices), meal) in next.places.iter_mut().zip(prices).zip(meals) {
+        let saved = pending.places.get(&place.id).ok_or_else(invalid)?;
+        let interval = saved.interval(meal.opening.clone()).ok_or_else(invalid)?;
+        let kept = super::evening_keeping::work_place(
+            rules,
+            place,
+            &next.contracts,
+            prices,
+            date,
+            &saved.keeping,
+            meal.closing.clone(),
+        )?;
+        rows.extend([interval, meal, kept]);
+    }
+    Ok(rows)
 }
 
 struct PlaceConsumptionInputs<'a> {

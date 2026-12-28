@@ -409,7 +409,9 @@ fn recipe_order_uses_remaining_method_work_and_skips_closed_season() {
     let mut case = Case::new(&rules, place);
     // One work-day remains after the already-completed step 3 herd work.
     case.production.work[0][mi] = Q::ONE;
-    case.day(&rules).run(date(769, 1, 2, 12)).unwrap();
+    case.day(&rules)
+        .run(date(769, 1, 2, 12), Hour::Noon)
+        .unwrap();
     assert_eq!(case.ledger.gross_recipe[high], 1);
     assert_eq!(case.ledger.gross_recipe[low], 0);
     assert_eq!(case.ledger.recipe_opened[good(&rules, "barley")], 1);
@@ -544,7 +546,7 @@ fn grouped_recipe_uses_real_daily_protection_and_conserves_both_ledgers() {
             2 * free
         );
         case.production.work[0][mi] = Q::from(6);
-        case.day(&rules).run(day).unwrap();
+        case.day(&rules).run(day, Hour::Evening).unwrap();
         assert_eq!(case.ledger.gross_recipe[cured], 199 * free);
         assert_eq!(
             (

@@ -21,6 +21,7 @@ pub(crate) use morning_planning::has_process_input;
 pub(crate) use morning_planning::plan_place_morning;
 pub(crate) use morning_planning::plan_place_morning_at;
 pub(crate) use morning_planning::plan_place_morning_with_exact;
+pub(crate) use morning_planning::work_evening;
 
 pub use production_ledger::StructuralMonth;
 pub(crate) use production_ledger::add_production;

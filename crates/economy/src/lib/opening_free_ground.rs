@@ -16,6 +16,10 @@ use crate::ore_claims::SavedOreClaim;
 use crate::ore_claims::across_water::{Carriage, CutLevel, CutReach};
 use crate::ore_claims::free_ground::CutGround;
 
+#[path = "opening_free_ground/camps_first.rs"]
+mod camps_first;
+use camps_first::Camps;
+
 /// The forest and bog that nobody holds when a place's turn comes. A look ahead works on a copy.
 #[derive(Clone, Debug, Default)]
 pub(super) struct FreeGround {
@@ -158,11 +162,11 @@ pub(super) fn camp_owner(pops: &[PopState], nobles: u64) -> Option<&'static str>
     }
 }
 
-/// How many of the `places` that camps by need add must be filled for the fuel that was `lacking`, when all of them are
+/// How many of the `places` that camps by need add must be filled for what was `lacking`, when all of them are
 /// credited with `credit`: at most all.
-fn fuel_hands(places: u64, lacking: u128, credit: u128) -> Option<u64> {
+fn fuel_hands(places: u64, (lacking, credit): (u128, u128)) -> Option<u64> {
     let hands = u128::from(places).checked_mul(lacking)?;
-    u64::try_from(hands.div_ceil(credit).min(u128::from(places))).ok()
+    u64::try_from(hands.div_ceil(credit.max(1)).min(u128::from(places))).ok()
 }
 
 /// A place's levels of woodcutting by need.
@@ -226,6 +230,58 @@ impl CampsByNeed<'_> {
         Ok(wood)
     }
 
+    /// Where among `camps` the camp of `owner` stands that camps by need are added to, or is to stand.
+    fn standing(camps: &Camps, owner: &str) -> usize {
+        camps
+            .iter()
+            .position(|(_, listed)| listed == owner)
+            .unwrap_or(camps.len())
+    }
+
+    /// Place the camps by need of `owner` among the place's `camps`.
+    pub(super) fn place_for(
+        &self,
+        owner: &str,
+        mut camps: Camps,
+        free: &mut FreeGround,
+        budget: &mut land_claims::LandBudget,
+        demand: &mut StartDemand,
+    ) -> Result<Camps, DataError> {
+        let mut later = camps.split_off(Self::standing(&camps, owner)).into_iter();
+        let camp = later.next().map(|(camp, _)| camp);
+        if let Some(camp) = self.place(camp, free, budget, demand)? {
+            camps.push((camp, owner.to_owned()));
+        }
+        camps.extend(later);
+        Ok(camps)
+    }
+
+    /// Keep for each job of `camp` the people of the first `had` levels and so many of the later ones' as `hands` gives
+    /// for their places (CK-740).
+    fn call_hands(
+        &self,
+        camp: &mut BuildingAssignment,
+        had: usize,
+        hands: impl Fn(u64) -> Option<u64>,
+    ) -> Result<(), DataError> {
+        let (_, method) = self.camp()?;
+        let (before, added) = camp.level_records.split_at(had);
+        for job in &method.jobs {
+            let places = |records: &[crate::LevelRecord]| {
+                records
+                    .iter()
+                    .map(|record| record.places_of(job.places))
+                    .sum::<u64>()
+            };
+            let called = hands(places(added)).ok_or_else(|| {
+                missing_data("buildings.lumber_camp".into(), "level count overflow")
+            })?;
+            camp.fuel_hands
+                .insert(job.id.clone(), places(before).saturating_add(called));
+        }
+        Ok(())
+    }
+
     /// Add levels to the place's `camp`, or to a new one, one at a time until the year's fuel is met or no full claim
     /// can be made. None when no level was placed and there was no camp.
     ///
@@ -242,7 +298,6 @@ impl CampsByNeed<'_> {
             return Ok(camp);
         }
         let (definition, method) = self.camp()?;
-        let overflow = || missing_data("buildings.lumber_camp".into(), "level count overflow");
         let mut assignment = camp;
         let lacking = demand.fuel_lacking();
         let had = assignment
@@ -273,50 +328,53 @@ impl CampsByNeed<'_> {
                 cut_for_room: None,
                 fuel_hands: BTreeMap::new(),
             });
-            let mut record = opening_level(
-                camp.level_records.len(),
-                0,
-                Some(method.resource.clone()),
-                seasonal_accounts(self.rules, definition, method),
-            )?;
-            record.ore_claim = level.claim;
-            record.ore_factor_pm = level.carriage.factor_pm;
-            record.weight_pm = level.carriage.weight_pm;
-            record.boat = level.boat;
-            camp.level_records.push(record);
-            camp.method_levels[0] += 1;
-            camp.used_units = camp
-                .used_units
-                .checked_add(method.size_units)
-                .ok_or_else(overflow)?;
+            self.add_level(camp, level)?;
         }
         if let Some(camp) = &mut assignment {
             if camp.level_records.len() > had {
-                for job in &method.jobs {
-                    let places = |records: &[crate::LevelRecord]| {
-                        records
-                            .iter()
-                            .map(|record| record.places_of(job.places))
-                            .sum::<u64>()
-                    };
-                    let (before, added) = camp.level_records.split_at(had);
-                    let hands = fuel_hands(places(added), lacking, credit).ok_or_else(overflow)?;
-                    camp.fuel_hands
-                        .insert(job.id.clone(), places(before).saturating_add(hands));
-                }
+                self.call_hands(camp, had, |places| fuel_hands(places, (lacking, credit)))?;
             }
-            (camp.method_suitability, camp.herd_grazing_sums) =
-                derive_level_sums(self.rules, definition, &camp.level_records)?;
-            camp.output = opening_output_for_records(
-                self.rules,
-                definition,
-                &camp.level_records,
-                None,
-                self.calendar,
-                self.quality_pm,
-            )?;
+            self.sum_up(camp)?;
         }
         Ok(assignment)
+    }
+
+    /// Add a `level` whose ground is taken to `camp`.
+    fn add_level(&self, camp: &mut BuildingAssignment, level: CutLevel) -> Result<(), DataError> {
+        let (definition, method) = self.camp()?;
+        let mut record = opening_level(
+            camp.level_records.len(),
+            0,
+            Some(method.resource.clone()),
+            seasonal_accounts(self.rules, definition, method),
+        )?;
+        record.ore_claim = level.claim;
+        record.ore_factor_pm = level.carriage.factor_pm;
+        record.weight_pm = level.carriage.weight_pm;
+        record.boat = level.boat;
+        camp.level_records.push(record);
+        camp.method_levels[0] += 1;
+        camp.used_units = camp
+            .used_units
+            .checked_add(method.size_units)
+            .ok_or_else(|| missing_data("buildings.lumber_camp".into(), "level count overflow"))?;
+        Ok(())
+    }
+
+    /// Work out what the levels of `camp` give together.
+    fn sum_up(&self, camp: &mut BuildingAssignment) -> Result<(), DataError> {
+        let (definition, _) = self.camp()?;
+        (camp.method_suitability, camp.herd_grazing_sums) =
+            derive_level_sums(self.rules, definition, &camp.level_records)?;
+        camp.output = opening_output_for_records(
+            self.rules,
+            definition,
+            &camp.level_records,
+            None,
+            self.calendar,
+            self.quality_pm,
+        )?;
+        Ok(())
     }
 }
 

@@ -9,7 +9,15 @@ use super::{
     production::Production,
     stock_rows,
 };
-use crate::{Method, Recipe, RecipeInput, daily_recipe, fuel::Origin, switching::Fraction};
+use crate::{
+    Method, Recipe, RecipeInput,
+    daily_recipe::{
+        self,
+        keeping::{Hour, has_keeping},
+    },
+    fuel::Origin,
+    switching::Fraction,
+};
 use ck_sim::exact_ratio::ExactRatio as Q;
 
 pub(super) fn protection(
@@ -71,6 +79,29 @@ pub(super) fn household_need(
     Ok(household)
 }
 
+/// Whether a building of the place has work left today for a keeping recipe.
+pub(super) fn evening_due(
+    rules: &Rules,
+    place: &PlaceState,
+    production: &Production,
+) -> Result<bool, DataError> {
+    for (building, work) in place.buildings.iter().zip(&production.work) {
+        if building.abandoned || work.iter().all(Q::is_zero) {
+            continue;
+        }
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|definition| definition.id == building.kind)
+            .ok_or_else(|| error("unknown recipe building"))?;
+        let mut methods = definition.methods.iter().zip(work);
+        if methods.any(|(method, work)| !work.is_zero() && has_keeping(rules, method)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// All recipes share the day's receipt buffers and reservation ledger.
 pub(super) struct RecipeDay<'a> {
     pub(super) rules: &'a Rules,
@@ -81,7 +112,8 @@ pub(super) struct RecipeDay<'a> {
 }
 
 impl RecipeDay<'_> {
-    pub(super) fn run(&mut self, day: Date) -> Result<(), DataError> {
+    /// Work the recipes of `hour` in every building.
+    pub(super) fn run(&mut self, day: Date, hour: Hour) -> Result<(), DataError> {
         let rules = self.rules;
         let prices = rules
             .goods
@@ -104,7 +136,9 @@ impl RecipeDay<'_> {
                 }
                 for index in daily_recipe::recipe_order(self.rules, &prices, method)? {
                     let recipe = &method.recipes[index];
-                    if !matches!(recipe.input, RecipeInput::Good(_) | RecipeInput::Class(_)) {
+                    if !matches!(recipe.input, RecipeInput::Good(_) | RecipeInput::Class(_))
+                        || !hour.works(rules, recipe)
+                    {
                         continue;
                     }
                     if let Some(season) = &recipe.season {

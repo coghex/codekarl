@@ -21,7 +21,10 @@ mod recipes;
 mod stage_a;
 mod surplus;
 
-use crate::{DataError, Date, LandCounts, PlaceState, Rules, fuel::Origin, missing_data};
+use crate::{
+    DataError, Date, LandCounts, PlaceState, Rules, daily_recipe::keeping::Hour, fuel::Origin,
+    missing_data,
+};
 use ck_sim::{Canonical, exact_ratio::ExactRatio as Ratio};
 use consumption::Households;
 use digging::DiggingYear;
@@ -42,7 +45,7 @@ use recipes::RecipeDay;
 pub use stage_a::{StageAInput, replay_world};
 
 /// Version of the historical opening rules.
-pub const OPENING_STOCKS_RULE_VERSION: u32 = 27;
+pub const OPENING_STOCKS_RULE_VERSION: u32 = 31;
 
 /// Historical provenance in scenario place order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -412,16 +415,9 @@ fn replay_place_inner(
                 add(&mut ledger.overflow_loss[g], dropped)?;
             }
         }
-        // 4. Recipes may draw only from physical holdings, never today's receipts.
-        let mut protection = recipes::protection(rules, place, day, degree_hours, &households)?;
-        protection.floors = pans::floors(
-            rules,
-            place,
-            &protection,
-            &monthly_make,
-            degree_hours,
-            &households,
-        )?;
+        // 4. Recipes may draw only from physical holdings, never today's receipts. The keeping recipes wait for the evening.
+        let mut protection =
+            protection_now(rules, place, day, degree_hours, &households, &monthly_make)?;
         RecipeDay {
             rules,
             production: &mut production,
@@ -434,7 +430,7 @@ fn replay_place_inner(
                 ledger: &mut ledger,
             },
         }
-        .run(day)?;
+        .run(day, Hour::Noon)?;
         // 5. Age-zero receipts are committed as physical holdings.
         receipts.commit(rules, place, &mut monthly_make)?;
         // 6. Household consumption and building upkeep use the committed holdings.
@@ -446,6 +442,22 @@ fn replay_place_inner(
             day,
             degree_hours,
         )?;
+        // 7. The keeping recipes work what the homes left, with the day's remaining work (CK-792).
+        if recipes::evening_due(rules, place, &production)? {
+            let receipts = Receipts::with_food_and_caps(rules, place, &households, caps.clone())
+                .covering_homes(homes.on(day));
+            keep_in_the_evening(
+                rules,
+                place,
+                (day, degree_hours),
+                &households,
+                &mut production,
+                &mut pantries,
+                receipts,
+                &mut monthly_make,
+                &mut ledger,
+            )?;
+        }
     }
     ledger.pantry_remaining_milli = pantries.remaining(rules.goods.len());
     ledger.food_pantry_remaining_kcal = households.remaining_food(rules.goods.len())?;
@@ -459,6 +471,54 @@ fn replay_place_inner(
         date,
         degree_hours,
     })
+}
+
+/// Work the keeping recipes on what the homes left, and put what they made in the stores, where the next day finds it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The evening works on the day's own place, work, pantries and accounts."
+)]
+fn keep_in_the_evening(
+    rules: &Rules,
+    place: &mut PlaceState,
+    (day, degree_hours): (Date, u64),
+    households: &Households,
+    production: &mut Production,
+    pantries: &mut Pantries,
+    mut receipts: Receipts,
+    monthly_make: &mut MonthMake,
+    ledger: &mut PlaceLedger,
+) -> Result<(), DataError> {
+    let mut protection = protection_now(rules, place, day, degree_hours, households, monthly_make)?;
+    protection.open_fresh_food(rules)?;
+    RecipeDay {
+        rules,
+        production,
+        pantries,
+        receipts: &mut receipts,
+        withdrawal: Withdrawal {
+            place: &mut *place,
+            monthly_make: &mut *monthly_make,
+            protection: &mut protection,
+            ledger,
+        },
+    }
+    .run(day, Hour::Evening)?;
+    receipts.commit(rules, place, monthly_make)
+}
+
+/// What is spoken for in the place as it stands, and what its pans leave of the homes' fuel.
+fn protection_now(
+    rules: &Rules,
+    place: &PlaceState,
+    day: Date,
+    degree_hours: u64,
+    households: &Households,
+    make: &MonthMake,
+) -> Result<Protection, DataError> {
+    let mut protection = recipes::protection(rules, place, day, degree_hours, households)?;
+    protection.floors = pans::floors(rules, place, &protection, make, degree_hours, households)?;
+    Ok(protection)
 }
 
 #[cfg(test)]
