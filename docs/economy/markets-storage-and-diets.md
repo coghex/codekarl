@@ -89,12 +89,16 @@ At the start of a game, places by the sea that have wood to spare have boiled sa
 **A hired hand's pay (CK-699):** one good pays the wage. A household short of food takes food; otherwise the food it lacks comes first, then its other lacks, then any food,
 each by the worth of what is lacking. If a trip cannot pay all its hired households so, they are paid by the greatest count of units lacked, as before.
 
-**Owners supply their own buildings (CK-658, CK-687):** each noon before the market opens, owners move goods without payment from one of their buildings, or from
-home, to another of their buildings at the place that wants them. A craft workshop takes only what it needs for repairs and for a month (30 days of full work) of its
-materials, also from its owner's other workshops. Dug goods are the exception: they are kept by the year.
-- **A short supply is shared.** What an owner's workshop has of a material is first divided among that owner's other workshops that use it, in proportion to
-  what each can still take. A charcoal pile with 7 sacks, beside a bloomery that lacks 6 and a smithy that lacks 3, gives them 5 and 2.
-- Goods that are not a workshop's materials, such as tools, are supplied up to the whole want.
+**Owners supply their own buildings (CK-658, CK-687, CK-782):** each noon before the market opens, owners move goods without payment from one of their
+buildings, or from home, to another of their buildings at the place. Every building that works with goods gets what it needs for repairs and for a month (30 days of
+full work) of its materials, with the containers its goods are packed in: a salt pan its firewood, a curer its salt, a dairy its milk. Its store must have room, and
+goods that spoil come only for as many days as they keep. Dug goods are the exception: they are kept by the year.
+- **Any good that serves will do.** A pan lacks heat, not brushwood: spare firewood fills it although brushwood is cheaper. Tallow is never sent as fuel.
+- **Homes first.** Wood, turf and dried manure leave an owner's buildings only as far as the home has its year of heat. A home with less than 20 days of
+  food sends no food. From its own store a home gives its buildings only what it would sell that noon, never its year of table salt, and nothing that burns.
+- **A short supply is shared.** What an owner can send of a material is divided among that owner's buildings that use it, in proportion to what each can still
+  take: first from its workshops, then from its other buildings, then from home. Two pans that lack 6 and 3 loads get 3 and 1 of the four a home can spare.
+- Goods that no recipe takes, such as tools, are supplied up to the whole want from a workshop, and for repairs from elsewhere.
 - **What a household keeps for its own workshops (CK-712).** What its craft workshops hold of a material that another of its craft workshops at
   the place still wants for a year of full work is not on offer: not in the exchange, not to visiting traders, not in the price, and not
   for the household's own trade jobs. Today that is charcoal for a bloomery or smithy and iron bars for a smithy. A paused workshop still counts.

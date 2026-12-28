@@ -123,7 +123,9 @@ A group's class covers every command it starts, nested checks included.
 Each routine step has a 15-minute watchdog (CK-514). The owner-only
 groups (`methods.year`, `travel.scale`) have their own 3-hour limit per step, so a run the owner asks for can finish; the run header still carries the
 routine value. When a watchdog fires the check kills the
-step's process group and exits 75, which the gate treats as an infrastructure failure rather than a patch failure. The exact catalog
+step's process group and exits 75, which the gate treats as an infrastructure failure rather than a patch failure. A failed `doctor`
+or `doctor.graphics` step exits 75 too (CK-800): it examines the machine, not the patches. Where a patch changed a pinned tool version or the
+doctor itself, that patch is the cause. The exact catalog
 (groups, paths, commands, classes) is in `tools/check.py` and its worker report,
 `.pipeline/coordination/runtime-m3/ck77-worker-result.md`.
 
@@ -155,7 +157,8 @@ only against disposable fixture hubs, never the shared project hub.
 ## Failed batches
 
 Read `ck batch status BID`, the candidate log and the structural conflict
-report. A failed subset is quarantined. A dependent corrective submission must
+report. A failed subset is quarantined.
+A check that exits 75 quarantines nobody: mend the machine and prepare again. A dependent corrective submission must
 explicitly supersede the affected live submission and include its prerequisite
 patches. It receives new review and full validation. Independent submissions
 and their approvals remain eligible when their exact manifests are unchanged.
