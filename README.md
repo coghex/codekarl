@@ -420,8 +420,8 @@ fast-forward requirement. `tools/ck accept` has been removed.
 
 The approved Pijul record hook runs only formatting and Python lint checks. A
 manual `tools/ck check` holds no project lock; only batch validation holds the
-project CI lock. Each step has a 45-minute watchdog (exit 75 means a step
-outlived it: an infrastructure failure, not a patch failure). This does not
+project CI lock. Each step has a 15-minute watchdog. Exit 75 means that a
+step outlived it or that the doctor failed: a fault of the machine, not of a patch. This does not
 coordinate the CI services of other projects on the same Mac.
 
 If a batch fails, the command splits independent submission groups and tests the
