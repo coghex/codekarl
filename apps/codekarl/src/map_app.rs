@@ -925,8 +925,8 @@ fn change_step(camera: &mut Camera, direction: i16) -> bool {
 
 fn drag_delta(anchor: PointerPosition, position: PointerPosition) -> (i32, i32) {
     let divisor = 4 * 256;
-    let dx = (i64::from(position.x) - i64::from(anchor.x)).div_euclid(divisor);
-    let dy = (i64::from(position.y) - i64::from(anchor.y)).div_euclid(divisor);
+    let dx = (i64::from(position.x) - i64::from(anchor.x)) / divisor;
+    let dy = (i64::from(position.y) - i64::from(anchor.y)) / divisor;
     (
         i32::try_from(-dx).unwrap_or(i32::MIN),
         i32::try_from(-dy).unwrap_or(i32::MIN),
@@ -2326,7 +2326,7 @@ assert(scroll_reset == 1, "reset scroll used " .. tostring(scroll_reset))
         );
         assert_eq!(
             i64::from(after.center.y) - i64::from(before.center.y),
-            3 * pixel
+            2 * pixel
         );
         assert!(
             !controller
@@ -2384,6 +2384,40 @@ assert(scroll_reset == 1, "reset scroll used " .. tostring(scroll_reset))
             ))
             .expect("out and back gesture is valid");
         assert_eq!(controller.selection(), None);
+    }
+
+    #[test]
+    fn a_leftward_or_upward_gesture_pans_only_after_four_whole_points() {
+        for (dx, dy, pixels) in [(4 * 256 - 1, 4 * 256 - 1, 0), (4 * 256, 0, 1)] {
+            let mut controller = hover_controller();
+            let before = controller.camera().expect("opened camera");
+            let marker = hover_pointer(&mut controller);
+            // One map pixel inside the marker's corner, so both releases are still on the marker.
+            let start = PointerPosition {
+                x: marker.x + 4 * 256,
+                y: marker.y + 4 * 256,
+            };
+            let end = PointerPosition {
+                x: start.x - dx,
+                y: start.y - dy,
+            };
+            controller
+                .update(&pointer_update(
+                    vec![
+                        PointerEvent::Down(start),
+                        PointerEvent::Move(end),
+                        PointerEvent::Up(end),
+                    ],
+                    Some(end),
+                    false,
+                    false,
+                ))
+                .expect("gesture is valid");
+            let mut expected = before;
+            expected.center.x += pixels * STEP_SIZE[usize::from(before.step)];
+            assert_eq!(controller.camera(), Some(expected));
+            assert_eq!(controller.selection().is_some(), pixels == 0);
+        }
     }
 
     #[test]
@@ -2502,7 +2536,7 @@ assert(scroll_reset == 1, "reset scroll used " .. tostring(scroll_reset))
             "the drag endpoint is on the marker after the clamped pan"
         );
         let anchor = PointerPosition {
-            x: moved.x + 256,
+            x: moved.x + 4 * 256,
             y: moved.y,
         };
         clamped

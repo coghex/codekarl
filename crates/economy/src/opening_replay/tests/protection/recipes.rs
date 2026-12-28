@@ -172,14 +172,15 @@ fn the_grouped_planner_reserves_a_three_requirement_alternative() {
     }
     let curing = method_index(&rules, "farm", "fish_curing");
     let protection = compute(&rules, &place, YEAR, None);
-    for (id, reserved) in [("white_fish", 3), ("sea_salt", 1), ("hardwood", 1)] {
+    // A recipe outside the craft workshops has no claim on the homes' fuel, nor have the repairs of its units (CK-697).
+    for (id, reserved, free) in [("white_fish", 3, 0), ("sea_salt", 1, 0), ("hardwood", 0, 1)] {
         assert_eq!(
             recipe_units(&protection, &rules, farm, curing, id),
             reserved
         );
         assert_eq!(
             units(&protection.free, Holding::Building(farm), &rules, id),
-            0
+            free
         );
     }
 }

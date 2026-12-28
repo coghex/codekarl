@@ -520,7 +520,7 @@ fn grouped_recipe_uses_real_daily_protection_and_conserves_both_ledgers() {
             &rules,
             &mut place,
             0,
-            &[("white_fish", 540), ("sea_salt", 50), ("hardwood", 1)],
+            &[("white_fish", 540), ("sea_salt", 50), ("hardwood", free)],
         );
         place.pops[0].stock[wood] = 100_000;
         place.buildings.push(farm(&rules, &[], "pasture"));
@@ -534,12 +534,14 @@ fn grouped_recipe_uses_real_daily_protection_and_conserves_both_ledgers() {
             &Households::new(&rules, &case.place),
         )
         .unwrap();
-        let row = &case.protection.reserved_recipe[&(0, mi)];
-        assert_eq!((row[fish], row[salt], row[wood]), (540, 50, 1));
+        let row = case.protection.reserved_recipe.get(&(0, mi));
+        let row = row.map(|row| (row[fish], row[salt], row[wood]));
+        // A farm's recipe has no claim on the fuel of the homes (CK-697): it burns what is free.
+        assert_eq!(row, (free > 0).then_some((540, 50, 0)));
         assert_eq!(
             case.protection.free[&Holding::Building(0)][wood]
                 + case.protection.free[&Holding::Building(1)][wood],
-            free
+            2 * free
         );
         case.production.work[0][mi] = Q::from(6);
         case.day(&rules).run(day).unwrap();
@@ -555,8 +557,8 @@ fn grouped_recipe_uses_real_daily_protection_and_conserves_both_ledgers() {
         if free == 1 {
             assert_eq!(case.pantries.reserved[&(0, mi, fish)].total(), Q::ZERO);
             assert_eq!(case.pantries.reserved[&(0, mi, salt)].total(), Q::from(50));
-            assert_eq!(case.pantries.free[&(0, wood)].total(), Q::ZERO);
-            assert_eq!(case.pantries.reserved[&(0, mi, wood)].total(), q(4006, 5));
+            assert_eq!(case.pantries.free[&(0, wood)].total(), q(4006, 5));
+            assert_eq!(case.pantries.reserved[&(0, mi, wood)].total(), Q::ZERO);
             assert_eq!(case.production.carry[0][mi][cured], q(4, 5));
         }
         case.commit(&rules);

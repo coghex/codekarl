@@ -1,10 +1,9 @@
 //! Common household withdrawal order, age movement and old-stock-first make.
-use super::super::{Holding, PlaceLedger, add, make::MonthMake};
+use super::super::{Holding, PlaceLedger, add, make::MonthMake, pans};
 use super::{error, people};
 use crate::{
-    DataError, OwnerTurn, PlaceState, Rules, TurnPool, building_supply_protection,
-    debit_storehouse, largest_remainder, needs_draw_order, owner_shares_readonly,
-    pop_store_accepts,
+    BuildingState, DataError, OwnerTurn, PlaceState, Rules, TurnPool, debit_storehouse,
+    largest_remainder, needs_draw_order, owner_shares_readonly, pop_store_accepts,
     spoilage::{self, Ages},
 };
 
@@ -28,6 +27,8 @@ pub(in crate::opening_replay) struct DayDraw<'a> {
     allowances: Vec<Vec<u64>>,
     buildings: Vec<usize>,
     storehouse: Option<usize>,
+    /// The buildings with salt pans, without them.
+    bare: Vec<(usize, BuildingState)>,
     protected: Vec<Vec<u64>>,
     dirty: bool,
     turn: OwnerTurn<'static>,
@@ -77,6 +78,7 @@ impl<'a> DayDraw<'a> {
             }
         }
         let consumed = vec![vec![0; goods]; place.pops.len()];
+        let bare = pans::bare_buildings(rules, place)?;
         Ok(Self {
             rules,
             place,
@@ -88,6 +90,7 @@ impl<'a> DayDraw<'a> {
             allowances,
             buildings,
             storehouse,
+            bare,
             protected: Vec::new(),
             dirty: true,
             turn: OwnerTurn::outside(),
@@ -100,10 +103,12 @@ impl<'a> DayDraw<'a> {
     }
 
     /// The live annual plan is distinct from the thirty-day replay ledger.
-    /// Reuse the last plan until an ordinary building's stock changes.
+    /// Reuse the last plan until an ordinary building's stock changes. Of a home fuel a building protects what it would without
+    /// its pans (CK-697).
     fn refresh_protection(&mut self) -> Result<(), DataError> {
         if self.dirty {
-            self.protected = building_supply_protection(self.rules, self.place, &self.prices)?.1;
+            self.protected =
+                pans::kept_from_hearth(self.rules, self.place, &self.prices, &self.bare)?;
             self.dirty = false;
         }
         Ok(())

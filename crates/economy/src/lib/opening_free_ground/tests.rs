@@ -564,3 +564,6 @@ fn a_camp_by_need_calls_its_fuel_hands_and_then_only_people_without_work() {
     assert_eq!(held, [9, 6]);
     assert!(left > 0);
 }
+
+#[path = "tests/salt.rs"]
+mod salt;

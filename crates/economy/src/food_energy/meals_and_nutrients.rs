@@ -68,7 +68,7 @@ pub struct NoonMeal {
 const SALT_MILLI_A_DAY: u64 = 25;
 
 /// The good a household salts its meals with, if the rules have it.
-fn is_table_salt(good: &crate::Good) -> bool {
+pub(crate) fn is_table_salt(good: &crate::Good) -> bool {
     good.id == "sea_salt"
 }
 

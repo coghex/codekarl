@@ -338,6 +338,7 @@ impl Herds {
                 removed: Vec::new(),
                 accompanies: level.companions.clone(),
                 cut: None,
+                burnt: None,
             },
             &mut ground,
         )?;

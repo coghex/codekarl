@@ -619,3 +619,92 @@ fn trade_finalizes_cold_after_imports_and_looks_off_finalizes_without_imports() 
         before.places[0].pops[0].cold_state.cover_pm
     );
 }
+
+/// CK-697: a salt pan asks for no fuel of the homes, neither to burn nor for its containers, and a later home finds what it would.
+#[test]
+fn a_salt_pan_is_brought_no_wood() {
+    let rules = rules();
+    let wood = good(&rules, "hardwood");
+    let brought = |pan: bool| {
+        let mut shore = place(&rules, "shore", 6, 4);
+        shore.supply_year = 769;
+        shore.pops[0].stock[wood] = 100_000;
+        let farm = crate::swap_tests::add_building(&rules, &mut shore, "farm", 1);
+        let methods = &rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap()
+            .methods;
+        let of = |id: &str| methods.iter().position(|method| method.id == id).unwrap();
+        let method = of(if pan {
+            "salt_boiling"
+        } else {
+            "shore_gathering"
+        });
+        shore.buildings[farm].method_levels[method] = 1;
+        shore.buildings[farm]
+            .level_records
+            .push(crate::tests::level(
+                0,
+                u32::try_from(method).unwrap(),
+                None,
+                13,
+            ));
+        let mut state = state(vec![
+            shore,
+            place(&rules, "camp", 6, 4),
+            place(&rules, "later", 6, 4),
+        ]);
+        let handoff = handoff(&rules, &state, &[("camp", "hardwood", 30, 30)]);
+        let mut table = Table::new(&[("shore", "camp", 0), ("later", "camp", 0)]);
+        ok(&rules, &mut state, &handoff, &mut table);
+        [
+            state.places[0].buildings[farm].stock[wood],
+            state.places[2].pops[0].stock[wood],
+        ]
+    };
+    let [farm, later] = brought(false);
+    assert!(farm <= 1 && later > 0);
+    assert_eq!(brought(true), [farm, later]);
+}
+
+/// CK-697: in a farm that is full without its salt pan, the pan makes no room for tallow, but it does for barley.
+#[test]
+fn a_salt_pan_makes_no_room_for_tallow_brought_in() {
+    use crate::opening::imports::ship::{Ask, Who, room};
+    let rules = rules();
+    let kind = rules.buildings.iter().find(|kind| kind.id == "farm");
+    let methods = &kind.unwrap().methods;
+    let of = |id: &str| methods.iter().position(|method| method.id == id).unwrap();
+    let found = |pan: bool, id: &str| {
+        let mut shore = place(&rules, "shore", 6, 4);
+        let index = crate::swap_tests::add_building(&rules, &mut shore, "farm", 1);
+        let farm = &mut shore.buildings[index];
+        let add = |farm: &mut crate::BuildingState, method: usize| {
+            farm.method_levels[method] = 1;
+            let method = u32::try_from(method).unwrap();
+            farm.level_records
+                .push(crate::tests::level(0, method, None, 13));
+        };
+        add(farm, of("turf_cutting"));
+        let bare = crate::store_capacity_ml(&rules, farm).unwrap();
+        if pan {
+            add(farm, of("salt_boiling"));
+        }
+        let beef = good(&rules, "beef");
+        let volume = u128::from(rules.goods[beef].volume_ml);
+        assert_eq!(bare % volume, 0);
+        shore.buildings[index].stock[beef] = u64::try_from(bare / volume).unwrap();
+        let ask = Ask {
+            who: Who::Building(index),
+            limit: 0,
+            good: good(&rules, id),
+            target: 12,
+            deficit: 12,
+        };
+        room(&rules, &shore, &ask).unwrap().personal
+    };
+    assert_eq!([true, false].map(|pan| found(pan, "tallow")), [0, 0]);
+    assert_eq!([true, false].map(|pan| found(pan, "barley")), [5, 0]);
+}

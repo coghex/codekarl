@@ -283,3 +283,59 @@ fn every_building_starts_the_month_from_nothing() {
     case.make(g, 100, 100);
     assert_eq!(case.pay(g), (40, 60));
 }
+
+/// The demesne with a salt pan, where every home has wood of its own, and room to pay any amount of a good.
+fn with_pan(id: &str) -> (Demesne, usize) {
+    let mut case = Demesne::new();
+    let g = good(&case.rules, id);
+    case.rules.goods[g].volume_ml = 1;
+    case.rules.goods[g].pop_limit_milli = 1_000_000_000;
+    let def = def_mut(&mut case.rules, "demesne");
+    let salt = def.methods.iter().position(|m| m.id == "salt_boiling");
+    case.place.buildings[0].method_levels[salt.unwrap()] = 1;
+    case.place.buildings[0].levels += 1;
+    case.place.buildings[0].units += 2;
+    sync_levels(&case.rules, &mut case.place.buildings[0]);
+    let wood = good(&case.rules, "hardwood");
+    for pop in &mut case.place.pops {
+        pop.stock[wood] = 100_000;
+    }
+    (case, g)
+}
+
+/// What the pan may open of a good on the last morning of August.
+fn open_to_pan(case: &Demesne, g: usize) -> u64 {
+    let (rules, place) = (&case.rules, &case.place);
+    let homes = Households::new(rules, place);
+    let day = date(769, 8, 31, 0);
+    let mut protection =
+        super::super::super::recipes::protection(rules, place, day, 0, &homes).unwrap();
+    protection.floors = pans::floors(rules, place, &protection, &case.make, 0, &homes).unwrap();
+    pans::open_to_pan(rules, place, &protection)[&Holding::Building(0)][g]
+}
+
+/// CK-697: a pan takes none of the month's make, and nothing is withheld for it, be it turf or the butcher's tallow.
+#[test]
+fn a_salt_pan_takes_nothing_from_the_pay() {
+    for id in ["peat", "tallow"] {
+        let (mut case, g) = with_pan(id);
+        case.make(g, 5, 5);
+        assert_eq!(open_to_pan(&case, g), 0, "{id}");
+        assert_eq!(case.pay(g), (2, 3), "{id}");
+    }
+}
+
+/// CK-697: a pan leaves the old fuel that stands behind a reserve, so that the reserve does not fall on the month's make.
+#[test]
+fn old_fuel_behind_a_reserve_is_left_for_the_pay() {
+    let (mut case, g) = with_pan("brushwood");
+    case.place.buildings[0].stock[g] = 1000;
+    let reserved = 1000 - open_to_pan(&case, g);
+    assert!(reserved > 0);
+    // One old faggot more than the repairs hold, and five of this month.
+    case.place.buildings[0].stock[g] = reserved + 1;
+    case.make(g, 5, 5);
+    assert_eq!(open_to_pan(&case, g), 1);
+    case.place.buildings[0].stock[g] -= 1;
+    assert_eq!(case.pay(g), (2, 3));
+}

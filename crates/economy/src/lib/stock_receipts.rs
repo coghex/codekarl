@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use super::{
     BuildingState, DataError, LiveCaps, PopState, ReceiptCaps, Rules, StorehouseAccounts,
-    building_good_cap_with_caps, missing_data, receipt_capacity_ml, room_by_cap_and_volume,
+    building_good_cap_with_caps, missing_data, room_by_cap_and_volume,
     storehouse_good_cap_with_caps, storehouse_group, storehouse_group_levels,
 };
 
@@ -117,7 +117,7 @@ fn ordinary_building_accepts(
             "stock dimensions do not match goods",
         ));
     }
-    let capacity = receipt_capacity_ml(rules, building)?;
+    let capacity = caps.capacity(rules, building, good_index)?;
     let cap = building_good_cap_with_caps(rules, building, good_index, caps)?;
     let stock = stock_with_held_room(building, stock, None)?;
     room_by_cap_and_volume(rules, &stock, good_index, cap, capacity, None, offered)
@@ -294,7 +294,7 @@ fn ordinary_make_accepts(
     offered: u64,
     caps: &impl ReceiptCaps,
 ) -> Result<u64, DataError> {
-    let capacity = receipt_capacity_ml(rules, building)?;
+    let capacity = caps.capacity(rules, building, good)?;
     let cap = caps.own_make(rules, building, good)?;
     let stock = stock_with_held_room(building, stock, Some(good))?;
     room_by_cap_and_volume(rules, &stock, good, cap, capacity, None, offered)

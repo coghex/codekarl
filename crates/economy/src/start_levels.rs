@@ -50,6 +50,17 @@ pub(super) struct Candidate {
     pub(super) accompanies: Vec<usize>,
     /// The cells of a level that takes ground beyond the place's land.
     pub(super) cut: Option<crate::ore_claims::across_water::CutLevel>,
+    /// What a level burns that makes its goods from fuel alone.
+    pub(super) burnt: Option<Burnt>,
+}
+
+/// What a level that works with fuel alone takes in a year (CK-697).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Burnt {
+    /// Its fuel and the wood of its containers, in thousandths of a fuel unit.
+    pub(super) fuel: u128,
+    /// Its containers, in thousandths.
+    pub(super) containers: u128,
 }
 
 /// Food provided so far, before the rooms and the stores cut it.
@@ -136,7 +147,7 @@ struct Nourishment {
     fresh: Vec<(usize, usize)>,
     /// What the place's people eat of each room's diet entry in each month, in kcal.
     rooms: Vec<[u128; 12]>,
-    /// The goods whose order a raise leaves alone: every fresh one but the meat and milk of the herds.
+    /// The goods whose order a raise leaves alone: table salt, and every fresh one but the meat and milk of the herds.
     unraised: Vec<usize>,
     /// One year's need of each nutrient, and the need being worked to.
     need: [u128; NUTRIENTS],
@@ -241,6 +252,7 @@ impl Nourishment {
             .iter()
             .map(|(good, _)| *good)
             .filter(|good| !from_herds(rules, &rules.goods[*good].id))
+            .chain(rules.goods.iter().position(food_energy::is_table_salt))
             .collect();
         let mut nutrients = [0; NUTRIENTS];
         nutrients[VITAMIN_D] = sun;
@@ -467,6 +479,9 @@ pub(super) struct StartDemand {
     nourishment: Option<Nourishment>,
     /// The part of the building being divided, until it goes on to the whole place.
     own: Option<OwnPart>,
+    /// The containers, in thousandths, of the levels placed that burn only fuel. Without it none is placed, as in the
+    /// trials that fix the herds and shearers (CK-697).
+    filled_containers: Option<u128>,
 }
 
 /// The targets of a place before a raise, kept so a raise that ends in a cut can be undone.
@@ -522,8 +537,12 @@ impl StartDemand {
                 if rules.goods[good_index].tags.iter().any(|tag| tag == "fuel") {
                     continue;
                 }
+                let salt = food_energy::table_salt_for_a_year(
+                    &rules.goods[good_index],
+                    u64::try_from(people).unwrap_or(u64::MAX),
+                );
                 *total = total
-                    .checked_add(pop_orders[good_index])
+                    .checked_add(pop_orders[good_index].max(salt))
                     .ok_or_else(|| missing_data("projection".to_owned(), "order sum overflow"))?;
             }
         }
@@ -536,7 +555,61 @@ impl StartDemand {
             provided_goods: vec![0; rules.goods.len()],
             nourishment: Some(Nourishment::new(rules, pops, latitude_e4)?),
             own: None,
+            filled_containers: None,
         })
+    }
+
+    /// Let levels that burn only fuel be placed from here on: the placing is the real one (CK-697).
+    pub(super) fn allow_salt_pans(&mut self) {
+        self.filled_containers = Some(0);
+    }
+
+    /// Whether levels that burn only fuel may be placed.
+    pub(super) fn has_salt_pans(&self) -> bool {
+        self.filled_containers.is_some()
+    }
+
+    /// The calories counted of the food provided, with one year's stores.
+    fn year_kcal(&self, rules: &Rules) -> u128 {
+        self.nourishment
+            .as_ref()
+            .map_or(self.provided_need[FOOD], |nourishment| {
+                nourishment
+                    .count_for_years(rules, &nourishment.food, 1)
+                    .kcal
+            })
+    }
+
+    /// Whether a level that burns `burnt` may be placed: the place's calories cover its year or the building works to the
+    /// whole place, and the levels placed so far give its fuel and containers beside all that they are already wanted for. Wood that could still be fetched does
+    /// not count (CK-697).
+    fn may_burn(&self, rules: &Rules, burnt: &Burnt) -> bool {
+        let containers = self
+            .provided_goods
+            .iter()
+            .zip(&rules.goods)
+            .map(|(units, good)| good.category_supplied("container", *units))
+            .fold(0_u128, u128::saturating_add);
+        (self.own.is_none() || self.year_kcal(rules) >= self.need[FOOD])
+            && self.provided_need[FUEL] >= self.target_need[FUEL].saturating_add(burnt.fuel)
+            && self
+                .filled_containers
+                .is_some_and(|filled| containers >= filled.saturating_add(burnt.containers))
+    }
+
+    /// Count a placed level that burns only fuel: its goods towards the orders and not as food, and what it burns towards
+    /// the place's fuel need.
+    pub(super) fn provide_by_burning(&mut self, output: &LevelOutput, burnt: &Burnt) {
+        for (good_index, units) in output {
+            let total = &mut self.provided_goods[*good_index];
+            *total = total.saturating_add(*units);
+        }
+        for need in [&mut self.need, &mut self.target_need] {
+            need[FUEL] = need[FUEL].saturating_add(burnt.fuel);
+        }
+        if let Some(filled) = &mut self.filled_containers {
+            *filled = filled.saturating_add(burnt.containers);
+        }
     }
 
     /// The same demand under the rule the herds and shearers are fixed by: food counted whole, and every need's
@@ -562,14 +635,7 @@ impl StartDemand {
             free: free.into(),
             left: left.into(),
         };
-        let year = self
-            .nourishment
-            .as_ref()
-            .map_or(self.provided_need[FOOD], |nourishment| {
-                nourishment
-                    .count_for_years(rules, &nourishment.food, 1)
-                    .kcal
-            });
+        let year = self.year_kcal(rules);
         self.own = Some(OwnPart {
             kcal: share.part(self.provided_need[FOOD], self.target_need[FOOD]),
             year_kcal: share.part(year, self.need[FOOD]),
@@ -619,6 +685,7 @@ impl StartDemand {
             provided_goods: vec![0; rules.goods.len()],
             nourishment: Some(nourishment),
             own: None,
+            filled_containers: None,
         }
     }
 
@@ -808,6 +875,7 @@ impl StartDemand {
         let mut best: Option<(u128, u128, u32, usize)> = None;
         for (position, candidate) in candidates.iter().enumerate() {
             if need_index(&building.methods[candidate.index].serves) != Some(FOOD)
+                || candidate.burnt.is_some()
                 || !allowed(candidate)
             {
                 continue;
@@ -874,7 +942,11 @@ impl StartDemand {
         }
         let mut best: Option<(u128, usize)> = None;
         for (position, candidate) in candidates.iter().enumerate() {
-            if need_index(&building.methods[candidate.index].serves) != Some(FOOD) {
+            if need_index(&building.methods[candidate.index].serves) != Some(FOOD)
+                || candidate
+                    .burnt
+                    .is_some_and(|burnt| !self.may_burn(rules, &burnt))
+            {
                 continue;
             }
             let value = self.empty_order_value(rules, &candidate.output);
@@ -954,6 +1026,7 @@ impl StartDemand {
     ) -> Option<usize> {
         candidates.iter().position(|candidate| {
             need_index(&building.methods[candidate.index].serves) == Some(FOOD)
+                && candidate.burnt.is_none()
                 && (building.methods[candidate.index].herding.is_none()
                     || Self::contribution(rules, FOOD, &candidate.output)
                         > Self::contribution(rules, FOOD, &candidate.removed))
@@ -1009,7 +1082,7 @@ impl StartDemand {
 
     /// Raise the needs and orders being worked to by one more year; the targets before are returned.
     ///
-    /// The rooms are not raised, nor the orders of fresh food other than a herd's: nobody eats a second
+    /// The rooms are not raised, nor the orders of table salt and of fresh food other than a herd's: nobody eats a second
     /// year's fish, and it does not keep. The sun gives its vitamin D once for each year, and the people
     /// store the food that keeps once for each.
     pub(super) fn raise(&mut self, rules: &Rules) -> Targets {
@@ -1061,6 +1134,8 @@ impl StartDemand {
 
 #[cfg(test)]
 mod need_tests;
+#[cfg(test)]
+mod salt_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1076,6 +1151,7 @@ mod tests {
             provided_goods: Vec::new(),
             nourishment: None,
             own: None,
+            filled_containers: None,
         }
     }
 

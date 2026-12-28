@@ -73,11 +73,11 @@ pub use meals_and_nutrients::shortage;
 pub(crate) use meals_and_nutrients::shortage_fraction;
 pub use meals_and_nutrients::sun_millionths;
 pub use meals_and_nutrients::surplus_niceties_pm;
-pub(crate) use meals_and_nutrients::table_salt_for_a_year;
 pub(crate) use meals_and_nutrients::use_household_salt;
 pub(crate) use meals_and_nutrients::{
     apply_noon_meal_health, record_childhood_meal, record_meal_exposure,
 };
+pub(crate) use meals_and_nutrients::{is_table_salt, table_salt_for_a_year};
 pub use meals_and_nutrients::{vulnerability, vulnerability_validated};
 
 pub use rules_and_ledgers::FULL_STORE;

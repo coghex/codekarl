@@ -9,6 +9,8 @@ mod food_pay;
 mod herd;
 mod losses;
 mod make;
+mod pans;
+pub(crate) use pans::{seen_by, unclaimed, without_pans};
 mod pantry;
 mod payday;
 mod production;
@@ -40,7 +42,7 @@ use recipes::RecipeDay;
 pub use stage_a::{StageAInput, replay_world};
 
 /// Version of the historical opening rules.
-pub const OPENING_STOCKS_RULE_VERSION: u32 = 26;
+pub const OPENING_STOCKS_RULE_VERSION: u32 = 27;
 
 /// Historical provenance in scenario place order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -412,6 +414,14 @@ fn replay_place_inner(
         }
         // 4. Recipes may draw only from physical holdings, never today's receipts.
         let mut protection = recipes::protection(rules, place, day, degree_hours, &households)?;
+        protection.floors = pans::floors(
+            rules,
+            place,
+            &protection,
+            &monthly_make,
+            degree_hours,
+            &households,
+        )?;
         RecipeDay {
             rules,
             production: &mut production,

@@ -21,6 +21,7 @@ mod payday;
 mod protection;
 mod recipes;
 mod room_proof;
+mod salt;
 mod sea_catch;
 mod sharing;
 mod spoilage;

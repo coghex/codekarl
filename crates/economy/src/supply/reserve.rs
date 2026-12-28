@@ -5,7 +5,7 @@
 //! own (recipe groups in method order, then the upkeep, structural and repair purposes), so a month of an alternative that
 //! would run for a year is reserved as the month it is, not as a share of the year.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     Assignment, DataError, ExactRatio, Input, Purpose, Rules, annual_targets_parts, assign, group,
@@ -21,6 +21,31 @@ pub(crate) struct Reserve {
     /// Units by good for each upkeep purpose, keyed by its position in the building's upkeep list (so that two purposes of
     /// one class stay apart). Containers are never reserved for.
     pub upkeep: Vec<(usize, Vec<u64>)>,
+}
+
+impl Reserve {
+    /// This reserve with the units of every good that gives heat taken from `other`, a reserve of the same building.
+    pub(crate) fn with_fuels_of(self, rules: &Rules, other: Self) -> Self {
+        let merge = |mine: Vec<(usize, Vec<u64>)>, others: Vec<(usize, Vec<u64>)>| {
+            let mut rows: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
+            for (from, fuel) in [(mine, false), (others, true)] {
+                for (key, units) in from {
+                    let row = rows.entry(key).or_insert_with(|| vec![0; units.len()]);
+                    for ((kept, units), good) in row.iter_mut().zip(units).zip(&rules.goods) {
+                        if crate::opening_replay::unclaimed(good) == fuel {
+                            *kept += units;
+                        }
+                    }
+                }
+            }
+            rows.retain(|_, units| units.iter().any(|&units| units > 0));
+            rows.into_iter().collect()
+        };
+        Self {
+            recipes: merge(self.recipes, other.recipes),
+            upkeep: merge(self.upkeep, other.upkeep),
+        }
+    }
 }
 
 /// The standing building's annual upkeep and repair purposes, excluding containers.

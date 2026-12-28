@@ -14,6 +14,8 @@ use super::{
 mod dairy_herds;
 #[path = "opening_level_selection/months_food.rs"]
 mod months_food;
+#[path = "opening_level_selection/salt_pans.rs"]
+mod salt_pans;
 pub(super) use dairy_herds::{PlaceNeed, with_dairy_herds};
 
 pub(super) struct BuildingAssignment {
@@ -354,6 +356,7 @@ pub(super) fn level_candidates(
                         removed,
                         accompanies: Vec::new(),
                         cut: None,
+                        burnt: None,
                     });
                 }
             }
@@ -525,6 +528,7 @@ pub(super) fn level_candidates(
             removed,
             accompanies,
             cut,
+            burnt: None,
         });
     }
     Ok(candidates)
@@ -567,6 +571,7 @@ fn candidates_beyond(
             removed: Vec::new(),
             accompanies: Vec::new(),
             cut: Some(cut),
+            burnt: None,
         });
     }
     Ok(())
@@ -938,6 +943,7 @@ impl Placing {
                     removed,
                     accompanies: level.companions,
                     cut: None,
+                    burnt: None,
                 },
                 ground,
             )?;
@@ -952,6 +958,7 @@ impl Placing {
                     removed: Vec::new(),
                     accompanies: Vec::new(),
                     cut: None,
+                    burnt: None,
                 },
                 ground,
             )?;
@@ -985,6 +992,15 @@ impl Placing {
                 let budget = ground.budget.as_deref();
                 candidates_beyond(site, &mut candidates, budget, free, units_left)?;
             }
+            if demand.has_salt_pans() && ground.budget.is_some() {
+                let units_left = unit_capacity - self.used_units;
+                candidates.extend(salt_pans::candidates(
+                    rules,
+                    building,
+                    ground.land,
+                    units_left,
+                )?);
+            }
             let mut chosen = demand.choose(rules, building, &candidates, &shares);
             // Its own part gives no level: the building goes on to the whole place (CK-669).
             if chosen.is_none() && demand.go_to_whole() {
@@ -1002,7 +1018,8 @@ impl Placing {
                 if let Some(before) = raised {
                     demand.undo(rules, before);
                 }
-                self.cut_for_room = Some(candidates.is_empty());
+                let had_room = |candidate: &Candidate| candidate.burnt.is_none();
+                self.cut_for_room = Some(!candidates.iter().any(had_room));
                 break;
             };
             let position = self.or_a_larger(
@@ -1018,12 +1035,16 @@ impl Placing {
                 .into_iter()
                 .nth(position)
                 .expect("the chosen candidate exists");
-            demand.provide_by_month(
-                rules,
-                &building.methods[candidate.index],
-                &candidate.output,
-                &candidate.removed,
-            );
+            if let Some(burnt) = &candidate.burnt {
+                demand.provide_by_burning(&candidate.output, burnt);
+            } else {
+                demand.provide_by_month(
+                    rules,
+                    &building.methods[candidate.index],
+                    &candidate.output,
+                    &candidate.removed,
+                );
+            }
             self.place(site, candidate, ground)?;
         }
         Ok(())
@@ -1082,8 +1103,10 @@ impl Placing {
         chosen: usize,
     ) -> Result<usize, DataError> {
         let (rules, building) = (site.rules, site.building);
-        // A pick for fuel stands. A food pick beside a candidate that adds food was made for the food it adds.
-        if building.methods[candidates[chosen].index].serves != FOOD_NEED {
+        // A pick for fuel stands, and so do salt pans. A food pick beside a candidate that adds food was made for the food it adds.
+        if building.methods[candidates[chosen].index].serves != FOOD_NEED
+            || candidates[chosen].burnt.is_some()
+        {
             return Ok(chosen);
         }
         let units = |candidate: &Candidate| {
@@ -1155,6 +1178,7 @@ impl Placing {
             removed,
             accompanies,
             cut,
+            burnt: _,
         } = candidate;
         let method = &building.methods[index];
         self.used_units = self

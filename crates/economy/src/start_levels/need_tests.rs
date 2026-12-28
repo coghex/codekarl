@@ -83,6 +83,7 @@ fn candidate(index: usize, output: &[(usize, u128)]) -> Candidate {
         removed: Vec::new(),
         accompanies: Vec::new(),
         cut: None,
+        burnt: None,
     }
 }
 
@@ -373,7 +374,7 @@ fn a_raise_adds_a_year_to_all_but_fresh_food_and_is_undone_whole() {
     assert_eq!(demand.score(&rules, farm, &level), 20_000);
     demand.undo(&rules, targets);
     assert_eq!(demand, before);
-    // The shipped fresh foods whose order stays: all of them but beef, pork, mutton and the two milks.
+    // The shipped goods whose order stays: table salt, and every fresh food but beef, pork, mutton and the two milks.
     let rules = shipped();
     let mut held = food(&ten(&rules))
         .unraised
@@ -390,6 +391,7 @@ fn a_raise_adds_a_year_to_all_but_fresh_food_and_is_undone_whole() {
             "freshwater_fish",
             "oily_fish",
             "salmon",
+            "sea_salt",
             "shellfish",
             "white_fish",
         ]
