@@ -8,10 +8,12 @@ use std::{
 
 use crate::{
     BuildingForm, BuildingState, DataError, LevelRecord, ReceiptCaps, Rules,
-    building_condition::RepairIntent, building_target_cap, daily_capacity,
-    supply::reserve::YearlyNeeds,
+    building_condition::RepairIntent, building_target_cap, daily_capacity, receipt_capacity_ml,
+    standing_places, supply::reserve::YearlyNeeds,
 };
 use ck_sim::exact_ratio::ExactRatio;
+
+use super::pans::{seen_by, unclaimed};
 
 #[derive(Debug)]
 pub(super) struct BuildingCaps {
@@ -26,6 +28,8 @@ pub(super) struct BuildingCaps {
     repair_intent: Option<RepairIntent>,
     pub(super) target: BTreeMap<usize, u64>,
     pub(super) own_make: BTreeMap<usize, u64>,
+    /// The standing places and the capacity for a good that gives heat: without those of a pan (CK-697).
+    bare_room: Option<(u128, u128)>,
     /// A craft workshop's needs for the year, which do not depend on what it holds (CK-684).
     needs: Option<Rc<YearlyNeeds>>,
 }
@@ -44,6 +48,7 @@ impl BuildingCaps {
             repair_intent: building.condition.repair_intent.clone(),
             target: BTreeMap::new(),
             own_make: BTreeMap::new(),
+            bare_room: None,
             needs: None,
         }
     }
@@ -108,6 +113,27 @@ impl BuildingCapSource<'_> {
         entry.needs = Some(needs.clone());
         Ok(needs)
     }
+
+    /// The standing places and the capacity that a good which gives heat finds here: the people and the room of a pan are not for it
+    /// (CK-697).
+    fn bare_room(
+        &self,
+        rules: &Rules,
+        building: &BuildingState,
+        good: usize,
+    ) -> Result<(u128, u128), DataError> {
+        let mut entry = self.table.entry(self.index, building);
+        if let Some(room) = entry.bare_room {
+            return Ok(room);
+        }
+        let bare = seen_by(rules, building, good)?;
+        let room = (
+            standing_places(rules, &bare)?,
+            receipt_capacity_ml(rules, &bare)?,
+        );
+        entry.bare_room = Some(room);
+        Ok(room)
+    }
 }
 
 fn cached(
@@ -134,7 +160,7 @@ impl ReceiptCaps for BuildingCapSource<'_> {
     ) -> Result<u64, DataError> {
         let mut entry = self.table.entry(self.index, building);
         cached(&mut entry.target, good, || {
-            building_target_cap(rules, building, good)
+            building_target_cap(rules, &*seen_by(rules, building, good)?, good)
         })
     }
 
@@ -146,7 +172,32 @@ impl ReceiptCaps for BuildingCapSource<'_> {
     ) -> Result<u64, DataError> {
         let mut entry = self.table.entry(self.index, building);
         cached(&mut entry.own_make, good, || {
-            daily_capacity::good_cap(rules, building, good)
+            daily_capacity::good_cap(rules, &*seen_by(rules, building, good)?, good)
         })
+    }
+
+    fn places(
+        &self,
+        rules: &Rules,
+        building: &BuildingState,
+        good: usize,
+    ) -> Result<u128, DataError> {
+        if !unclaimed(&rules.goods[good]) {
+            return standing_places(rules, building);
+        }
+        Ok(self.bare_room(rules, building, good)?.0)
+    }
+
+    fn capacity(
+        &self,
+        rules: &Rules,
+        building: &BuildingState,
+        good: usize,
+    ) -> Result<u128, DataError> {
+        // The keepers of a barn or a granary change from day to day, and neither has a pan.
+        if !unclaimed(&rules.goods[good]) || building.storage.is_some() {
+            return receipt_capacity_ml(rules, building);
+        }
+        Ok(self.bare_room(rules, building, good)?.1)
     }
 }

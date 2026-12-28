@@ -469,6 +469,7 @@ pub(super) fn starting_state_with_payday(
         } else {
             vec![KeptLevels::default(); openings.len()]
         };
+        demand.allow_salt_pans();
         let placings = divide_place(
             rules,
             &openings,

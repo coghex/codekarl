@@ -224,6 +224,24 @@ pub(super) trait ReceiptCaps {
         building: &BuildingState,
         good: usize,
     ) -> Result<u64, DataError>;
+    /// The standing places whose people the building keeps a good for.
+    fn places(
+        &self,
+        rules: &Rules,
+        building: &BuildingState,
+        _good: usize,
+    ) -> Result<u128, DataError> {
+        standing_places(rules, building)
+    }
+    /// The volume open to new receipts of a good.
+    fn capacity(
+        &self,
+        rules: &Rules,
+        building: &BuildingState,
+        _good: usize,
+    ) -> Result<u128, DataError> {
+        receipt_capacity_ml(rules, building)
+    }
 }
 
 pub(super) struct LiveCaps;
@@ -306,7 +324,7 @@ pub(super) fn building_good_cap_with_caps(
         return Ok(target_cap);
     }
     let cap = u128::from(good.pop_limit_milli)
-        .checked_mul(standing_places(rules, building)?)
+        .checked_mul(caps.places(rules, building, good_index)?)
         .and_then(|value| value.checked_mul(days))
         .ok_or_else(|| missing_data("storage.cap".to_owned(), "building good cap overflow"))?
         / (450 * 1000);

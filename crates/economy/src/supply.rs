@@ -414,7 +414,7 @@ pub use planning::plan_stock;
 use planning::repair_daily_use;
 pub(crate) use planning::repairs_first;
 
-pub(crate) use walk::walk_purposes;
+pub(crate) use walk::{Walked, walk_purposes};
 
 pub use targets::annual_targets;
 use targets::annual_targets_parts;

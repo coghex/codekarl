@@ -3883,13 +3883,15 @@ fn ck467_accepted_seed_768_reference() {
         // CK-741 has a boat wear by its own kind and a level save its balance, and CK-773 has the garden give through the winter; both change the
         // opening's economy. CK-762, by which homes sell fuel to homes with less, moves the economy after the first noon only. The archive and the
         // logs are unchanged.
+        // CK-697 has places by the sea boil salt for their tables in the year before the start, which changes the opening's economy. The archive
+        // and the logs are unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_608,
                 0x8d28_45be_d297_f93a,
-                0x16e6_008f_bfdf_35b3,
+                0xf9e9_2380_7895_eabd,
             )
         } else {
             (
@@ -3897,7 +3899,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_872,
                 0xe8ef_c2a9_a3c6_45ed,
-                0x1fda_18d2_237d_8bab,
+                0x58fc_803d_5d1f_43ef,
             )
         };
         actuals.push((

@@ -149,10 +149,8 @@ impl Pantries {
             }
         }
         for donor in donors(place, building) {
-            if let Some(row) = protection.free.get(&Holding::Building(donor)) {
-                for (available, &held) in free.iter_mut().zip(row) {
-                    *available += Q::from(held);
-                }
+            for (good, available) in free.iter_mut().enumerate() {
+                *available += Q::from(protection.open(donor, good));
             }
         }
         (free, reserved)
@@ -197,8 +195,9 @@ impl Withdrawal<'_> {
             if units == 0 {
                 break;
             }
+            let open = self.protection.open(source, good);
             if let Some(row) = self.protection.free.get_mut(&Holding::Building(source)) {
-                let taken = units.min(row[good]);
+                let taken = units.min(open);
                 let kept = self.monthly_make.kept[source][good];
                 bucket.open(
                     &mut self.place.buildings[source],
@@ -212,6 +211,11 @@ impl Withdrawal<'_> {
                 }
                 row[good] -= taken;
                 units -= taken;
+                let for_pan = self.protection.for_pan.as_mut();
+                if let Some(row) = for_pan.and_then(|rows| rows.get_mut(&Holding::Building(source)))
+                {
+                    row[good] -= taken;
+                }
                 add(&mut self.ledger.recipe_opened[good], taken)?;
             }
         }

@@ -4,7 +4,11 @@
 use super::ship::{Ask, Who, ship};
 use super::{Home, Run, error};
 use crate::choose::Ways;
-use crate::{BuildingState, DataError, EconomyState, Rules, spoilage, supply};
+use crate::{
+    BuildingState, DataError, EconomyState, Rules,
+    opening_replay::{seen_by, unclaimed, without_pans},
+    spoilage, supply,
+};
 use ck_sim::exact_ratio::ExactRatio;
 
 /// The buildings of one place, in index order.
@@ -49,6 +53,8 @@ fn keeping(rules: &Rules, building: &BuildingState, good: usize) -> Result<(u32,
 
 /// The room a building's own stock leaves a good before its ceiling.
 fn ceiling_room(rules: &Rules, building: &BuildingState, good: usize) -> Result<u64, DataError> {
+    // A salt pan makes no room for anything that gives heat (CK-697).
+    let building = &*seen_by(rules, building, good)?;
     let cap = if building.storehouse_accounts.is_some() {
         if crate::storehouse_group(&rules.goods[good].id).is_none()
             && crate::building_target_cap(rules, building, good)? == 0
@@ -76,13 +82,25 @@ fn building(
 ) -> Result<(), DataError> {
     let rules = run.rules;
     let place = &state.places[home.place];
-    let walked = supply::walk_purposes(
-        rules,
-        &place.buildings[index],
-        place.supply_year,
-        &run.prices,
-        walked_stock(&place.buildings[index]),
-    )?;
+    let walk = |building| {
+        supply::walk_purposes(
+            rules,
+            building,
+            place.supply_year,
+            &run.prices,
+            walked_stock(&place.buildings[index]),
+        )
+    };
+    let mut walked = walk(&place.buildings[index])?;
+    // What gives heat is asked for as if the building had no salt pan (CK-697).
+    if let Some(bare) = without_pans(rules, &place.buildings[index])? {
+        let burns = |item: &supply::Walked| {
+            let mut members = item.members.iter();
+            members.any(|&(good, _)| unclaimed(&rules.goods[good]))
+        };
+        walked.retain(|item| !burns(item));
+        walked.extend(walk(&bare)?.into_iter().filter(burns));
+    }
     let days = u128::from(rules.expedition.opening.target_days);
     for item in walked {
         let mut remaining = item.assignment.shortfall.clone();

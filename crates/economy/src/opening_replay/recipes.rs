@@ -140,13 +140,27 @@ impl RecipeDay<'_> {
             return Err(error("zero historical recipe work"));
         }
         let inputs = Inputs::new(self.rules, method, recipe)?;
-        let (free, reserved) = self.pantries.availability(
+        let kind = &self.withdrawal.place.buildings[b].kind;
+        let pan = !self.withdrawal.protection.floors.is_empty()
+            && super::pans::is_pan(self.rules, kind, method)?;
+        self.withdrawal.protection.for_pan = pan.then(|| {
+            super::pans::open_to_pan(
+                self.rules,
+                self.withdrawal.place,
+                self.withdrawal.protection,
+            )
+        });
+        let (mut free, mut reserved) = self.pantries.availability(
             self.withdrawal.place,
             self.withdrawal.protection,
             b,
             mi,
             self.rules.goods.len(),
         );
+        if pan {
+            super::pans::only_home_fuels(self.rules, &mut free);
+            super::pans::only_home_fuels(self.rules, &mut reserved);
+        }
         let work_per_batch = Q::from_unsigned(recipe.work_milli.into(), 1000);
         let mut batches = &self.production.work[b][mi] / &work_per_batch;
         // A workshop stops when its own store is full of its main good, as it does in the game (CK-657), and the workshops beside it

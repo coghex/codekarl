@@ -80,7 +80,11 @@ fn storehouse_room(
 }
 
 /// The exact room of the recipient for up to `ask.deficit` units.
-fn room(rules: &crate::Rules, place: &crate::PlaceState, ask: &Ask) -> Result<Room, DataError> {
+pub(super) fn room(
+    rules: &crate::Rules,
+    place: &crate::PlaceState,
+    ask: &Ask,
+) -> Result<Room, DataError> {
     let good = ask.good;
     match ask.who {
         Who::Pop(index) => {
@@ -103,7 +107,8 @@ fn room(rules: &crate::Rules, place: &crate::PlaceState, ask: &Ask) -> Result<Ro
             Ok(Room { personal, account })
         }
         Who::Building(index) => {
-            let building = &place.buildings[index];
+            // The room of a salt pan is not for what gives heat (CK-697).
+            let building = &*crate::opening_replay::seen_by(rules, &place.buildings[index], good)?;
             let total = if building.storehouse_accounts.is_some() {
                 storehouse_room(rules, building, good, ask.deficit, true)?
             } else {

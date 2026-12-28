@@ -2,7 +2,7 @@
 //!
 //! Step R1 sets aside thirty days of every working building's inputs and upkeep. Step R2 then sets aside thirty days of the
 //! households' food, fuel and clothing from what R1 left. The ledger changes nothing in the place; it says how every unit
-//! it is given is held.
+//! it is given is held. Of the fuel that homes burn nothing is reserved for a salt pan (CK-697).
 
 mod climate;
 mod household;
@@ -50,6 +50,21 @@ pub struct Protection {
     pub reserved_upkeep: BTreeMap<(usize, usize), Vec<u64>>,
     /// What step R2 took from `free`, for every holding. It is zero when R2 did not run, and no recipe or upkeep may use it.
     pub reserved_household: Rows,
+    /// What the salt pans leave in each building's store (CK-697). Empty in a place without a pan.
+    pub floors: Vec<super::pans::Floor>,
+    /// What the pan at work may open of each building's free stock. None while any other recipe works.
+    pub for_pan: Option<Rows>,
+}
+
+impl Protection {
+    /// The units of a good in a building that are free to the recipe at work.
+    pub(super) fn open(&self, building: usize, good: usize) -> u64 {
+        self.for_pan
+            .as_ref()
+            .unwrap_or(&self.free)
+            .get(&Holding::Building(building))
+            .map_or(0, |row| row[good])
+    }
 }
 
 /// Every holding of the place, in ledger order.
@@ -147,14 +162,20 @@ pub fn compute_protection(
         } else {
             Holding::Building(index)
         };
-        let reserve = crate::supply::reserve::thirty_day_reserve(
-            rules,
-            building,
-            year.max(1),
-            &prices,
-            &scale,
-            &stock[&holding],
-        )?;
+        let thirty_days = |building| {
+            crate::supply::reserve::thirty_day_reserve(
+                rules,
+                building,
+                year.max(1),
+                &prices,
+                &scale,
+                &stock[&holding],
+            )
+        };
+        let mut reserve = thirty_days(building)?;
+        if let Some(bare) = super::pans::without_pans(rules, building)? {
+            reserve = reserve.with_fuels_of(rules, thirty_days(&bare)?);
+        }
         let row = free.get_mut(&holding).ok_or_else(|| error("missing row"))?;
         let accounts = [
             (&reserve.recipes, &mut protection.reserved_recipe),
