@@ -76,7 +76,7 @@ struct MethodRange {
 }
 
 /// Containers have no step R1 reservation, as a recipe's input or as an upkeep purpose.
-fn is_container(input: &Input) -> bool {
+pub(super) fn is_container(input: &Input) -> bool {
     matches!(input, Input::Class { id, .. } if id == "container")
 }
 
@@ -160,7 +160,7 @@ pub(crate) fn thirty_day_reserve(
     let mut free = stock.to_vec();
     let mut pantry = vec![ExactRatio::ZERO; stock.len()];
     let mut reserve = Reserve::default();
-    for (method, before, after, _) in scaled_recipes(
+    for walked in scaled_recipes(
         rules,
         definition,
         building,
@@ -171,8 +171,8 @@ pub(crate) fn thirty_day_reserve(
         &mut free,
         &mut pantry,
     )? {
-        if let Some(units) = taken(&before, &after) {
-            reserve.recipes.push((method, units));
+        if let Some(units) = taken(&walked.before, &walked.after) {
+            reserve.recipes.push((walked.method, units));
         }
     }
     for (position, purpose) in upkeep.iter().enumerate() {
@@ -193,8 +193,6 @@ pub(crate) fn thirty_day_reserve(
 pub(crate) struct WorkshopMonth {
     /// Units of its stock that belong to the month, by good, the cheapest of a class first.
     pub kept: Vec<u64>,
-    /// Every good that a recipe of its standing levels takes, whether or not the month lacks it.
-    pub materials: BTreeSet<usize>,
     /// What the month still lacks of each material.
     lacks: Vec<Lack>,
 }
@@ -356,6 +354,53 @@ pub(crate) fn workshop_lacks(
     Ok(WorkshopLacks { month, other })
 }
 
+/// Thirty days of full work and of its packaging, set against `stock` in one walk: what each ingredient of the recipes is given,
+/// then the containers. The containers a recipe names itself are counted with those its goods are packed in.
+///
+/// # Errors
+/// Returns an error for invalid rules, records, prices or dimensions.
+pub(super) fn month_and_containers(
+    rules: &Rules,
+    building: &crate::BuildingState,
+    year: u16,
+    prices: &[u64],
+    stock: &[u64],
+) -> Result<(super::walk::Given, (Purpose, Assignment)), DataError> {
+    let needs = YearlyNeeds::new(rules, building, year, prices)?;
+    let mut free = stock.to_vec();
+    let mut pantry = vec![ExactRatio::ZERO; stock.len()];
+    let mut packaging = Purpose {
+        input: Input::Class {
+            id: "container".into(),
+            quality: BTreeMap::new(),
+        },
+        target: ExactRatio::ZERO,
+        daily_use: None,
+        backed: BTreeMap::new(),
+    };
+    for purpose in needs.upkeep.iter().filter(|item| is_container(&item.input)) {
+        packaging.target += &purpose.target * &needs.scale;
+    }
+    let mut ingredients = Vec::new();
+    for walked in scaled_recipes(
+        rules,
+        definition(rules, building)?,
+        building,
+        &needs.groups,
+        prices,
+        &needs.scale,
+        &needs.recipes,
+        &mut free,
+        &mut pantry,
+    )? {
+        packaging.target += walked.containers;
+        ingredients.extend(walked.purposes);
+    }
+    let purposes = std::slice::from_ref(&packaging);
+    let given = assign(rules, prices, &mut free, &mut pantry, purposes)?.remove(0);
+    Ok((ingredients, (packaging, given)))
+}
+
 fn push_lack(
     rules: &Rules,
     prices: &[u64],
@@ -403,8 +448,7 @@ fn walk_month(
     let mut free = stock.to_vec();
     let mut pantry = vec![ExactRatio::ZERO; stock.len()];
     let mut lacks = Vec::new();
-    let materials = materials(rules, prices, &needs.recipes)?;
-    for (_, _, _, purposes) in scaled_recipes(
+    for walked in scaled_recipes(
         rules,
         definition(rules, building)?,
         building,
@@ -415,7 +459,7 @@ fn walk_month(
         &mut free,
         &mut pantry,
     )? {
-        for (purpose, assignment) in purposes {
+        for (purpose, assignment) in walked.purposes {
             push_lack(rules, prices, &purpose, assignment, &mut lacks)?;
         }
     }
@@ -424,16 +468,22 @@ fn walk_month(
         .zip(&free)
         .map(|(held, left)| held - left)
         .collect();
-    let month = WorkshopMonth {
-        kept,
-        materials,
-        lacks,
-    };
+    let month = WorkshopMonth { kept, lacks };
     Ok((month, free, pantry))
 }
 
-/// One method's scaled recipes: the method, the stock before and after it, and what each purpose was given.
-type ScaledMethod = (usize, Vec<u64>, Vec<u64>, Vec<(Purpose, Assignment)>);
+/// One method's scaled recipes.
+struct ScaledMethod {
+    method: usize,
+    /// The stock before and after it.
+    before: Vec<u64>,
+    after: Vec<u64>,
+    /// What each purpose was given.
+    purposes: Vec<(Purpose, Assignment)>,
+    /// The containers these recipes take beyond the scaled part of the building's yearly containers: those a recipe names
+    /// itself, and what the chosen alternatives take more or less than all of them together.
+    containers: ExactRatio,
+}
 
 /// Walk the recipe purposes of `building` over `free`, each scaled before it is allocated.
 #[expect(
@@ -455,6 +505,7 @@ fn scaled_recipes(
     for range in method_ranges(rules, definition, building, recipes.len())? {
         let before = free.to_vec();
         let mut purposes = Vec::new();
+        let mut containers = ExactRatio::ZERO;
         if let Some(found) = groups.iter().find(|item| item.start == range.start) {
             if found.end != range.end {
                 return Err(error("a recipe group does not match its method"));
@@ -462,23 +513,38 @@ fn scaled_recipes(
             // The year's batches are scaled first, so that the grouped allocation sees the month, and the containers
             // a recipe asks for are left out, so that they neither limit an alternative nor are reserved.
             let mut month = found.clone();
+            month.full_containers = &month.full_containers * scale;
             for alternative in &mut month.recipes {
                 alternative.batches = &alternative.batches * scale;
+                for requirement in &alternative.requirements {
+                    if is_container(&requirement.input) {
+                        alternative.container_per_batch += &requirement.per_batch;
+                    }
+                }
                 alternative
                     .requirements
                     .retain(|requirement| !is_container(&requirement.input));
             }
             let month = skip_container_only(month);
-            purposes = group::plan(rules, building, prices, free, pantry, &month)?.purposes;
+            let plan = group::plan(rules, building, prices, free, pantry, &month)?;
+            purposes = plan.purposes;
+            containers = plan.container_delta;
         } else {
-            for purpose in recipes[range.start..range.end]
-                .iter()
-                .filter(|purpose| !is_container(&purpose.input))
-            {
-                purposes.push(scaled_assign(rules, prices, free, pantry, purpose, scale)?);
+            for purpose in &recipes[range.start..range.end] {
+                if is_container(&purpose.input) {
+                    containers += &purpose.target * scale;
+                } else {
+                    purposes.push(scaled_assign(rules, prices, free, pantry, purpose, scale)?);
+                }
             }
         }
-        walked.push((range.method, before, free.to_vec(), purposes));
+        walked.push(ScaledMethod {
+            method: range.method,
+            before,
+            after: free.to_vec(),
+            purposes,
+            containers,
+        });
     }
     Ok(walked)
 }

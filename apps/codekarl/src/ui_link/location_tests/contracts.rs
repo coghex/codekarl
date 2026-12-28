@@ -808,8 +808,8 @@ for i = 1, 3 do
     number = i, kind = is_loan and "loan" or "base_clientship", icon = is_loan and "sack" or "cow_head",
     culture = is_loan and false or "gaelic", pop_side = is_loan and 1 or 0,
     parties = {
-      {pop_id = 1, side = is_loan and "lender" or "lord", pop_kind = "noble", place = "ailech", credit_pm = 700, protection_pm = false, forced_end = false},
-      {pop_id = 2, side = is_loan and "borrower" or "client", pop_kind = "peasant", place = "ailech", credit_pm = 500, protection_pm = false, forced_end = false},
+      {pop_id = "0000000000000001", side = is_loan and "lender" or "lord", pop_kind = "noble", place = "ailech", credit_pm = 700, protection_pm = false, forced_end = false},
+      {pop_id = "0000000000000002", side = is_loan and "borrower" or "client", pop_kind = "peasant", place = "ailech", credit_pm = 500, protection_pm = false, forced_end = false},
     },
     made = {year = 765, month = 3, day = 1}, end_date = {year = 772, month = 3, day = 1},
     period_kind = "monthly", period_days = false, duration_periods = 84, elapsed_periods = i, periods_paid = i,
@@ -846,8 +846,8 @@ local function mk(n, is_loan, arrears)
     culture = is_loan and false or "gaelic",
     pop_side = (is_loan or n == 3) and 1 or 0,
     parties = {
-      {pop_id = 1, side = is_loan and "lender" or "lord", pop_kind = "noble", place = "ailech", credit_pm = 700, protection_pm = false, forced_end = false},
-      {pop_id = 2, side = is_loan and "borrower" or "client", pop_kind = "peasant", place = "long_place", credit_pm = 500, protection_pm = false, forced_end = false},
+      {pop_id = "0000000000000001", side = is_loan and "lender" or "lord", pop_kind = "noble", place = "ailech", credit_pm = 700, protection_pm = false, forced_end = false},
+      {pop_id = "0000000000000002", side = is_loan and "borrower" or "client", pop_kind = "peasant", place = "long_place", credit_pm = 500, protection_pm = false, forced_end = false},
     },
     made = {year = 765, month = 3, day = 1},
     end_date = {year = 772, month = 3, day = 1},
@@ -1053,4 +1053,57 @@ fn icon_row_contracts_window_sorts_filters_and_document_stack_clicks_work_end_to
     click(&mut rig, tx, ty);
     rig.opened();
     assert!(notes(&rig).iter().any(|l| l == "stack_and_window_ok"));
+}
+
+/// The place comes from the production `game.place`, so the ids are the host's own; both are beyond `i64::MAX`.
+#[test]
+fn an_open_contracts_window_keeps_its_own_pop_across_an_economy_revision() {
+    let (state, rules) = shipped_economy_and_rules();
+    let beyond = |pop: &ck_economy::PopState| i64::try_from(pop.id).is_err();
+    let (place, first, second) = state
+        .places
+        .iter()
+        .find_map(|place| {
+            let first = place.pops.iter().position(beyond)?;
+            let second = place
+                .pops
+                .iter()
+                .position(|pop| beyond(pop) && pop.kind != place.pops[first].kind)?;
+            Some((place, first, second))
+        })
+        .expect("a shipped place with two such pops");
+    let place_ids: Vec<String> = state.places.iter().map(|p| p.id.clone()).collect();
+    let date = d(768, 1, 1);
+    let actual_place = actual_place_fn(&rules, &[(1, &state, date), (2, &state, date)], &place_ids);
+    let open = format!(
+        r#"ctime(1, 1, 0)
+local windows, pops = require("lib.contracts_window"), window.actual_place("{0}", 1).pops
+windows.open{{pop = pops[{second} + 1], place = "{0}", slot = {second}, revision = 1, world = 0}}
+note("contracts_of " .. windows.current().pop_kind .. " @" .. windows.current().revision)"#,
+        place.id
+    );
+    let next = r#"ctime(2, 2, 0)
+local shown = require("lib.contracts_window").current()
+note("contracts_of " .. shown.pop_kind .. " @" .. shown.revision)"#;
+    let script = script_with_prelude(&custom_prelude(""), &[&open, next]);
+    let mut rig =
+        Rig::new_fixture_body_with_functions(&script, vec![("actual_place", actual_place)]);
+    rig.opened();
+    rig.opened();
+    let shown: Vec<String> = notes(&rig)
+        .into_iter()
+        .filter(|line| line.starts_with("contracts_of "))
+        .collect();
+    let kind = &place.pops[second].kind;
+    assert_eq!(
+        shown,
+        [
+            format!("contracts_of {kind} @1"),
+            format!("contracts_of {kind} @2"),
+        ],
+        "{} (first {}, second {})",
+        place.id,
+        place.pops[first].kind,
+        kind
+    );
 }

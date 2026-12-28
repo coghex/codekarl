@@ -34,6 +34,34 @@ pub(crate) fn walk_purposes(
     prices: &[u64],
     stock: &[u64],
 ) -> Result<Vec<Walked>, DataError> {
+    let pantry = vec![ExactRatio::ZERO; stock.len()];
+    let (recipes, upkeep) = walk(rules, building, year, prices, stock, pantry)?;
+    recipes
+        .into_iter()
+        .chain(upkeep)
+        .map(|(purpose, assignment)| {
+            let members = group::members(rules, prices, &purpose.input)?;
+            Ok(Walked {
+                purpose,
+                assignment,
+                members,
+            })
+        })
+        .collect()
+}
+
+/// Purposes, each with what a walk gave it.
+pub(super) type Given = Vec<(Purpose, Assignment)>;
+
+/// The walk itself: what the recipes were given, and what the upkeep was given after them.
+pub(super) fn walk(
+    rules: &Rules,
+    building: &crate::BuildingState,
+    year: u16,
+    prices: &[u64],
+    stock: &[u64],
+    mut pantry: Vec<ExactRatio>,
+) -> Result<(Given, Given), DataError> {
     if stock.len() != rules.goods.len() {
         return Err(missing_data(
             "supply.walk".into(),
@@ -50,49 +78,39 @@ pub(crate) fn walk_purposes(
     purposes.extend(upkeep);
     let groups = group::groups(rules, definition, building, year, prices)?;
     let mut stock = stock.to_vec();
-    let mut pantry = vec![ExactRatio::ZERO; stock.len()];
-    let mut walked: Vec<(Purpose, Assignment)> = Vec::new();
-    if groups.is_empty() {
-        let assigned = assign(rules, prices, &mut stock, &mut pantry, &purposes)?;
-        walked.extend(purposes.into_iter().zip(assigned));
-    } else {
-        let mut adjustment = ExactRatio::ZERO;
-        let mut index = 0;
-        while index < purposes.len() {
-            if let Some(found) = groups.iter().find(|item| item.start == index) {
-                let result = group::plan(rules, building, prices, &mut stock, &mut pantry, found)?;
-                adjustment += result.container_delta;
-                walked.extend(result.purposes);
-                index = found.end;
-                continue;
-            }
-            let mut purpose = purposes[index].clone();
-            if index >= recipe_count
-                && matches!(&purpose.input, Input::Class { id, .. } if id == "container")
-            {
-                purpose.target += &adjustment;
-            }
-            let assignment = assign(
-                rules,
-                prices,
-                &mut stock,
-                &mut pantry,
-                std::slice::from_ref(&purpose),
-            )?
-            .remove(0);
-            walked.push((purpose, assignment));
-            index += 1;
+    let mut recipes = Given::new();
+    let mut upkeep = Given::new();
+    let mut adjustment = ExactRatio::ZERO;
+    let mut index = 0;
+    while index < purposes.len() {
+        if let Some(found) = groups.iter().find(|item| item.start == index) {
+            let result = group::plan(rules, building, prices, &mut stock, &mut pantry, found)?;
+            adjustment += result.container_delta;
+            recipes.extend(result.purposes);
+            index = found.end;
+            continue;
         }
+        let mut purpose = purposes[index].clone();
+        if index >= recipe_count
+            && matches!(&purpose.input, Input::Class { id, .. } if id == "container")
+        {
+            purpose.target += &adjustment;
+        }
+        let assignment = assign(
+            rules,
+            prices,
+            &mut stock,
+            &mut pantry,
+            std::slice::from_ref(&purpose),
+        )?
+        .remove(0);
+        let walked = if index < recipe_count {
+            &mut recipes
+        } else {
+            &mut upkeep
+        };
+        walked.push((purpose, assignment));
+        index += 1;
     }
-    walked
-        .into_iter()
-        .map(|(purpose, assignment)| {
-            let members = group::members(rules, prices, &purpose.input)?;
-            Ok(Walked {
-                purpose,
-                assignment,
-                members,
-            })
-        })
-        .collect()
+    Ok((recipes, upkeep))
 }

@@ -1090,6 +1090,11 @@ fn integer(value: u64) -> ConfigValue {
     ConfigValue::Integer(i64::try_from(value).unwrap_or(i64::MAX))
 }
 
+/// A pop's id as the history view gives it: `integer` would clip about half of all pop ids to one number.
+fn pop_id_text(id: u64) -> ConfigValue {
+    text(&format!("{id:016x}"))
+}
+
 fn integer_u128(value: u128) -> ConfigValue {
     ConfigValue::Integer(i64::try_from(value).unwrap_or(i64::MAX))
 }
@@ -1521,7 +1526,7 @@ fn contract_table(contract: &crate::game::view::PopContractView) -> ConfigValue 
                     .iter()
                     .map(|party| {
                         table([
-                            ("pop_id", integer(party.pop_id)),
+                            ("pop_id", pop_id_text(party.pop_id)),
                             ("side", text(&party.side)),
                             ("pop_kind", text(&party.pop_kind)),
                             ("place", text(&party.place)),
@@ -1748,7 +1753,7 @@ fn with_live_food<const N: usize>(
 )]
 fn pop_table(pop: &PopView) -> ConfigValue {
     table([
-        ("id", integer(pop.id)),
+        ("id", pop_id_text(pop.id)),
         ("security", security_table(pop.security.as_ref())),
         ("credit", credit_table(&pop.credit)),
         (
@@ -4578,6 +4583,101 @@ mod tests {
             panic!("a table");
         };
         assert_eq!(cattle["maximum"], ConfigValue::Integer(36));
+    }
+
+    #[test]
+    fn pops_whose_ids_are_beyond_luas_integers_keep_an_id_each_as_text() {
+        let party = |serial| crate::game::view::ContractPartyView {
+            pop_id: ck_sim::pop_id(serial),
+            side: String::new(),
+            pop_kind: String::new(),
+            place: String::new(),
+            credit_pm: 0,
+            protection_pm: None,
+            forced_end: None,
+        };
+        let date = ck_sim::Date {
+            year: 768,
+            month: 1,
+            day: 1,
+            hour: 0,
+        };
+        let contract = crate::game::view::PopContractView {
+            fief_end: crate::game::view::FiefEndView::NoFief,
+            number: 1,
+            kind: String::new(),
+            icon: String::new(),
+            culture: None,
+            pop_side: 0,
+            parties: [party(1), party(2)],
+            made: date,
+            end: None,
+            period_kind: "monthly",
+            period_days: None,
+            duration_periods: None,
+            elapsed_periods: 0,
+            periods_paid: 0,
+            open_ended: true,
+            in_arrears: false,
+            winter_hospitality_days: None,
+            harvest_labour_days: None,
+            debt: None,
+            directions: Vec::new(),
+        };
+        let row = |serial| {
+            let pop = PopView {
+                id: ck_sim::pop_id(serial),
+                status: None,
+                security: None,
+                credit: crate::game::view::CreditView::default(),
+                contracts: Vec::new(),
+                demography: crate::game::view::DemographyView::default(),
+                jobs: Vec::new(),
+                stock: Vec::new(),
+                room_ml: 0,
+                kind: "peasant".to_owned(),
+                culture: "ulaid".to_owned(),
+                religion: "christianity".to_owned(),
+                workers: 0,
+                dependents: 0,
+                employed: 0,
+                unemployed: 0,
+                characters: 0,
+                away: 0,
+                food_energy: crate::game::view::FoodEnergyView::default(),
+                food: Vec::new(),
+                necessities: 0,
+                niceties: 0,
+                luxuries: 0,
+                satisfaction: 0,
+                equilibrium: 0,
+                births: 0,
+                deaths: 0,
+                basic_housing: 0,
+                makeshift_housing: 0,
+                crowding_pm: None,
+            };
+            let ConfigValue::Table(fields) = pop_table(&pop) else {
+                panic!("a table");
+            };
+            assert!(!fields.contains_key("uid"));
+            fields["id"].clone()
+        };
+        let ids = [text("910a2dec89025cc1"), text("975835de1c9756ce")];
+        assert_eq!([row(1), row(2)], ids);
+
+        let ConfigValue::Table(fields) = contract_table(&contract) else {
+            panic!("a table");
+        };
+        let ConfigValue::Array(parties) = &fields["parties"] else {
+            panic!("an array");
+        };
+        for (party, id) in parties.iter().zip(&ids) {
+            let ConfigValue::Table(party) = party else {
+                panic!("a table");
+            };
+            assert_eq!(&party["pop_id"], id);
+        }
     }
 
     /// `game.places()` over the shipped Ireland 768 scenario: its 123 locations in file order, the first and last literal, each with the

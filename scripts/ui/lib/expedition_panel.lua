@@ -198,6 +198,7 @@ local function vehicles(data, width, open)
       line(v, g, y + 37, width - 4, vehicle.carrier and ('in ' .. (carrier or vehicle.carrier)) or ('crew ' .. vehicle.crew .. ' / ' .. vehicle.full_crew),
         vehicle.pace_pm and string.format('pace %.3g', vehicle.pace_pm / 1000) or '')
     end, function() open(vehicle.number) end)
+    items[#items].identity = 'vehicle:' .. vehicle.number
   end
   return items
 end

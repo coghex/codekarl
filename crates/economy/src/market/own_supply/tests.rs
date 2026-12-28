@@ -5,6 +5,7 @@ use crate::fixtures::{PEASANT, THIRD, good, settle_the_rest, world};
 use crate::swap_tests::add_building;
 
 mod kept;
+mod recipes;
 
 const DATE: ck_sim::Date = ck_sim::Date {
     year: 768,
@@ -56,7 +57,7 @@ fn total(place: &PlaceState, good: usize) -> u64 {
 
 fn step(rules: &Rules, place: &mut PlaceState) -> BuildingParts {
     let prices = place.prices_milli.clone();
-    supply_own_buildings(rules, place, &prices, &PlaceEstateLocks::default()).unwrap()
+    supply_own_buildings(rules, place, &prices, &PlaceEstateLocks::default(), None).unwrap()
 }
 
 fn day(rules: &Rules, place: PlaceState) -> PlaceState {
@@ -111,7 +112,7 @@ fn ck658_an_owner_never_sends_another_owners_part() {
     for pop in [PEASANT, THIRD] {
         let job = crate::Employment {
             workers: 1,
-            jobs: std::collections::BTreeMap::from([("wrights".to_owned(), 1)]),
+            jobs: BTreeMap::from([("wrights".to_owned(), 1)]),
             ..crate::Employment::default()
         };
         place.buildings[shop].employment[pop] = job.clone();
@@ -285,7 +286,7 @@ fn shared(place: &mut PlaceState, building: usize, job: &str, pops: [usize; 2]) 
     for pop in pops {
         let job = crate::Employment {
             workers: 1,
-            jobs: std::collections::BTreeMap::from([(job.to_owned(), 1)]),
+            jobs: BTreeMap::from([(job.to_owned(), 1)]),
             ..crate::Employment::default()
         };
         place.buildings[building].employment[pop] = job.clone();
@@ -446,11 +447,12 @@ fn ck687_the_rest_of_own_supply_fills_only_what_is_still_open() {
     let wants = plan.unwrap().unwrap().wants;
     let mut limits = Limits::new(&rules, &place, &view, pile, prices, &wants).unwrap();
     assert_eq!(limits.room(beam).unwrap(), 40);
-    limits.count(wood, 30);
+    limits.count(wood, 30).unwrap();
     assert_eq!(limits.room(beam).unwrap(), 10);
-    limits.count(beam, 10);
+    limits.count(beam, 10).unwrap();
     assert_eq!(limits.room(wood).unwrap(), 0);
-    assert!(limits.is_material(wood) && limits.is_material(beam));
+    let materials = crate::supply::recipe_supplies(&rules, &place, pile, prices).unwrap();
+    assert!(materials.contains(&wood) && materials.contains(&beam));
     // A farm at work, in an empty store, lacks a year's tools.
     place.buildings[farm].method_levels[0] = 20;
     crate::tests::sync_levels(&rules, &mut place.buildings[farm]);

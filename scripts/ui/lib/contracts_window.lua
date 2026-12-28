@@ -239,20 +239,21 @@ local function render_tiles(self)
   end
 end
 
+-- `pop_id` is the text the host gives, or nil for no pop: then the slot is all there is to go by.
 local function find_pop_in_game(pop_id, hint_place, hint_slot, revision)
   if game == nil or game.place == nil then return nil end
   if hint_place ~= nil then
     local ok, place = pcall(game.place, hint_place, revision)
     if ok and place ~= nil then
       for _, pop in ipairs(place.pops or {}) do
-        if pop.id == pop_id then return pop, hint_place end
+        if pop_id ~= nil and pop.id == pop_id then return pop, hint_place end
       end
-      if hint_slot ~= nil and place.pops[hint_slot + 1] ~= nil and (pop_id == nil or pop_id == 0) then
+      if hint_slot ~= nil and place.pops[hint_slot + 1] ~= nil and pop_id == nil then
         return place.pops[hint_slot + 1], hint_place
       end
     end
   end
-  if game.places ~= nil and pop_id ~= nil and pop_id ~= 0 then
+  if game.places ~= nil and pop_id ~= nil then
     local ok, places = pcall(game.places)
     if ok and places ~= nil then
       for _, row in ipairs(places) do
@@ -326,7 +327,7 @@ end
 
 function contracts_window.open(spec)
   if current ~= nil and current.window ~= nil and not current.window.closed then
-    if current.pop_id == (spec.pop and spec.pop.id or spec.pop_id)
+    if current.pop_id ~= nil and current.pop_id == (spec.pop and spec.pop.id or spec.pop_id)
       and current.place == spec.place and current.world == spec.world then
       current.window:raise()
       return current
@@ -336,7 +337,7 @@ function contracts_window.open(spec)
   local pop = spec.pop or {}
   local w, h = window_geometry()
   local self = {
-    pop_id = pop.id or spec.pop_id or 0,
+    pop_id = pop.id or spec.pop_id,
     pop_kind = pop.kind or spec.pop_kind or "pop",
     place = spec.place,
     slot = spec.slot,

@@ -407,8 +407,8 @@ class Manager:
         log.write_text(result.stdout)
         if result.returncode == EX_TEMPFAIL:
             raise InfrastructureFailure(
-                f"the batch check exited {EX_TEMPFAIL} (a step watchdog or another temporary "
-                f"infrastructure failure); see {log}"
+                f"the batch check exited {EX_TEMPFAIL} (a step watchdog, a failed doctor or another "
+                f"temporary infrastructure failure); see {log}"
             )
         return result.returncode == 0
 
@@ -596,7 +596,8 @@ class Manager:
                     docsqueue.Queue(self.hub).flush_locked()
                 raise RuntimeError(
                     f"Batch {bid} hit an infrastructure failure: {error}. No member was "
-                    "quarantined or split; run `ck batch prepare` again"
+                    "quarantined or split; where the log shows a doctor failure mend the machine first, "
+                    "then run `ck batch prepare` again"
                 ) from error
             accepted_candidate = (
                 self.hub / ".pipeline/checkpoints" / f"{bid}-combined"

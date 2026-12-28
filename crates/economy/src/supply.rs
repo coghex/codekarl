@@ -91,6 +91,8 @@ struct CachedBuilding {
     plan: Option<(PlanKey, std::sync::Arc<StockPlan>)>,
     /// Made when a workshop is first asked for them.
     materials: Option<std::sync::Arc<BTreeSet<usize>>>,
+    /// Those and the containers of the recipes, made when an owner first supplies the building.
+    supplies: Option<std::sync::Arc<BTreeSet<usize>>>,
 }
 
 fn boat_key(level: &crate::LevelRecord) -> Option<(u32, Option<crate::boat_wear::BoatWay>)> {
@@ -253,6 +255,32 @@ pub(crate) fn workshop_materials(
     Ok(materials)
 }
 
+/// Every good that a recipe of the building's standing levels takes or is packed in (CK-782).
+pub(crate) fn recipe_supplies(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    index: usize,
+    prices: &[u64],
+) -> Result<std::sync::Arc<BTreeSet<usize>>, DataError> {
+    let mut cache = place
+        .supply_cache
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    #[cfg(test)]
+    if cache.disabled {
+        let cold = building_targets(rules, place, index, prices, "supply.supplies")?;
+        return cold.supplies(rules, prices).map(std::sync::Arc::new);
+    }
+    let entry = cache.building(rules, place, index, prices, "supply.supplies")?;
+    if let Some(supplies) = &entry.supplies {
+        return Ok(std::sync::Arc::clone(supplies));
+    }
+    let supplies = std::sync::Arc::new(entry.targets.supplies(rules, prices)?);
+    entry.supplies = Some(std::sync::Arc::clone(&supplies));
+    Ok(supplies)
+}
+
 impl CacheState {
     /// The building's entry, made anew if anything its year of work depends on has changed.
     fn building(
@@ -292,6 +320,7 @@ impl CacheState {
             targets: building_targets(rules, place, index, prices, missing_entry)?,
             plan: None,
             materials: None,
+            supplies: None,
         };
         slots[1] = slots[0].take();
         slots[0] = Some(fresh);
@@ -348,6 +377,18 @@ impl BuildingTargets {
     fn materials(&self, rules: &Rules, prices: &[u64]) -> Result<BTreeSet<usize>, DataError> {
         reserve::materials(rules, prices, &self.purposes[..self.recipe_count])
     }
+
+    fn supplies(&self, rules: &Rules, prices: &[u64]) -> Result<BTreeSet<usize>, DataError> {
+        let mut supplies = self.materials(rules, prices)?;
+        // The only containers a building's purposes ask for are its recipes'.
+        for purpose in &self.purposes {
+            if reserve::is_container(&purpose.input) {
+                let members = group::members(rules, prices, &purpose.input)?;
+                supplies.extend(members.into_iter().map(|(good, _)| good));
+            }
+        }
+        Ok(supplies)
+    }
 }
 
 /// A purpose targets a direct good or an input class.
@@ -401,6 +442,7 @@ pub struct StockPlan {
 
 mod allocation;
 mod planning;
+pub(crate) mod recipe_month;
 pub(crate) mod reserve;
 mod targets;
 mod walk;

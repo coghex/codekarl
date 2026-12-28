@@ -3594,6 +3594,34 @@ class Watchdog(CheckFixture):
         self.assertEqual(result.returncode, 1)
         self.assertNotIn("watchdog", result.stderr)
 
+    def failing_action(self, name: str, error: str, level: str) -> subprocess.CompletedProcess[str]:
+        """Run a step of this name whose action raises `error`, at `level`."""
+        return self.driver(
+            f"[Step({name!r}, ({level!r},), action=broken)]",
+            level=level,
+            prelude=f"def broken():\n    raise {error}('the tool is missing')",
+        )
+
+    def test_10b_a_failed_doctor_exits_75_as_a_fault_of_the_machine(self) -> None:
+        for name, error, level in (
+            ("doctor", "RuntimeError", "planned"),
+            ("doctor.graphics", "RuntimeError", "full"),
+            ("doctor.graphics", "OSError", "fast"),  # a loader that is there but does not load
+        ):
+            with self.subTest(name=name, error=error, level=level):
+                result = self.failing_action(name, error, level)
+                self.assertEqual(result.returncode, 75, result.stdout + result.stderr)
+                message, line = result.stderr.splitlines()[-2:]
+                self.assertIn("the tool is missing", message)
+                self.assertIn(f"step {name} failed", line)
+                self.assertIn("a fault of the machine and not of a patch", line)
+                self.assertIn(f"check {level}: {name} FAILED => FAIL", result.stdout)
+
+    def test_10c_the_same_error_in_any_other_step_still_exits_1(self) -> None:
+        result = self.failing_action("probe", "RuntimeError", "planned")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.stderr, "check: the tool is missing\n")
+
     def test_11_the_production_watchdog_is_fifteen_minutes_and_the_owner_only_groups_have_three_hours(
         self,
     ) -> None:

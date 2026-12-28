@@ -219,10 +219,6 @@ pub(super) fn daily_market_orders_with_views(
         .map(|(orders, _)| orders)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The market sell loop shares food shares and collects PopOrderPrep per pop in baseline order."
-)]
 pub(crate) fn build_market_sell_preps(
     rules: &Rules,
     place: &PlaceState,
@@ -231,138 +227,149 @@ pub(crate) fn build_market_sell_preps(
     pop_orders: &mut [PopMarketOrders],
     sell_units: &mut [u128],
 ) -> Result<Vec<budget::PopOrderPrep>, DataError> {
-    let goods = rules.goods.len();
     let mut pop_preps = Vec::with_capacity(place.pops.len());
     let mut food_shares = None;
-    for (pop_index, (pop, pop_order)) in place.pops.iter().zip(pop_orders.iter_mut()).enumerate() {
-        let supply_pop = supply
-            .pops
-            .get(pop_index)
-            .ok_or_else(|| missing_data("market.supply".into(), "population missing"))?;
-        let short_of_food = swap::short_of_food(rules, place, supply, pop_index)?;
-        let (food_targets, comfort_targets) = if let Some(snapshot) = taste {
-            let culture = snapshot
-                .cultures
-                .get(&pop.culture)
-                .ok_or_else(|| missing_data("market.culture".into(), "culture is missing"))?;
-            (
-                super::food_targets::live_food_targets_cultured_with_shares(
-                    rules,
-                    supply,
-                    pop_index,
-                    culture,
-                    snapshot.present,
-                    &mut food_shares,
-                )?,
-                Some(live_comfort_targets_cultured(
-                    rules,
-                    pop,
-                    culture,
-                    snapshot.present,
-                    short_of_food,
-                )?),
-            )
-        } else {
-            (
-                super::food_targets::live_food_targets_with_shares(
-                    rules,
-                    supply,
-                    pop_index,
-                    &mut food_shares,
-                )?,
-                None,
-            )
-        };
-        let heat_target = fuel::fuel_year_target(rules, place, pop)?;
-        let fuel_spare = fuel::fuel_spare(
-            rules,
-            &supply_pop.stock,
-            pop.consumption.hearth_milli,
-            heat_target
-                .checked_add(u128::from(pop.consumption.comfort_milli))
-                .ok_or_else(|| missing_data("fuel.target".to_owned(), "target overflow"))?,
-            &place.prices_milli,
-        )?;
-        let groups = comfort_groups::comfort_groups(rules, pop, taste, &place.prices_milli)?;
-        let mut member_targets = vec![0; goods];
-        comfort_groups::set_member_targets(&groups, place, supply, pop_index, &mut member_targets)?;
-        let mut spare = fuel_spare.clone();
-        comfort_groups::cap_spare(&groups, place, pop_index, &mut spare)?;
-        for (index, units) in spare.into_iter().enumerate() {
-            let units = u128::from(units);
-            pop_order.sell_orders[index] = pop_order.sell_orders[index]
-                .checked_add(units)
-                .ok_or_else(|| missing_data("fuel.sell".to_owned(), "sell overflow"))?;
-            sell_units[index] = sell_units[index]
-                .checked_add(units)
-                .ok_or_else(|| missing_data("fuel.sell".to_owned(), "sell overflow"))?;
-        }
-        let clothing_target = u128::from(
-            clothing::daily_need(&pop.cells)
-                .ok_or_else(|| missing_data("clothing.target".into(), "need overflow"))?,
-        ) * 365;
-        let clothing_spare = clothing::spare(
-            rules,
-            &supply_pop.stock,
-            pop.clothing_state.balance_tenths,
-            clothing_target,
-            &place.prices_milli,
-        )?;
-        let mut targets = vec![0_u128; goods];
-        for (good_index, good) in rules.goods.iter().enumerate() {
-            if good.clothing_person_days > 0 {
-                let units = u128::from(clothing_spare[good_index]);
-                pop_order.sell_orders[good_index] = pop_order.sell_orders[good_index]
+    for (pop, pop_order) in pop_orders.iter_mut().enumerate().take(place.pops.len()) {
+        let (offers, prep) = household_offers(rules, place, supply, pop, taste, &mut food_shares)?;
+        let totals = pop_order.sell_orders.iter_mut().zip(sell_units.iter_mut());
+        for ((order, total), units) in totals.zip(offers) {
+            for sum in [order, total] {
+                *sum = sum
                     .checked_add(units)
-                    .ok_or_else(|| missing_data("clothing.sell".into(), "sell overflow"))?;
-                sell_units[good_index] = sell_units[good_index]
-                    .checked_add(units)
-                    .ok_or_else(|| missing_data("clothing.sell".into(), "sell overflow"))?;
-                continue;
+                    .ok_or_else(|| missing_data("market.sell".to_owned(), "sell order overflow"))?;
             }
-            if good.category_supplied("fuel", 1) > 0 {
-                continue;
-            }
-            let holding = pop_market_holding(supply, pop_index, good_index)?;
-            let target = if comfort_groups::group_of(&groups, good_index).is_some() {
-                member_targets[good_index]
-            } else if let Some(comfort) = &comfort_targets {
-                food_targets[good_index].max(comfort[good_index])
-            } else {
-                pop_target_from_food(
-                    rules,
-                    pop,
-                    good_index,
-                    food_targets[good_index],
-                    short_of_food,
-                )?
-            };
-            targets[good_index] = target;
-            // A pop offers whatever it holds above its target, with or without a hunger value (CK-391): the
-            // exchange swaps the same spare, so the price step and the exchange see the same offers.
-            let sell = holding.saturating_sub(target);
-            pop_order.sell_orders[good_index] = pop_order.sell_orders[good_index]
-                .checked_add(sell)
-                .ok_or_else(|| missing_data("market.sell".to_owned(), "sell order overflow"))?;
-            sell_units[good_index] = sell_units[good_index]
-                .checked_add(sell)
-                .ok_or_else(|| missing_data("market.sell".to_owned(), "sell order overflow"))?;
         }
-        pop_preps.push(budget::PopOrderPrep {
-            short_of_food,
-            food_targets,
-            comfort_targets,
-            member_targets,
-            targets,
-            targets_complete: false,
-            groups,
-            heat_target,
-            fuel_spare,
-            clothing_target,
-            clothing_spare,
-        });
+        pop_preps.push(prep);
     }
     Ok(pop_preps)
+}
+
+/// What a household offers at market of its own store and account, by good, with what its orders are made from.
+#[expect(
+    clippy::too_many_lines,
+    reason = "A household's fuel, clothing, food and comforts are set against their targets in one pass."
+)]
+pub(crate) fn household_offers(
+    rules: &Rules,
+    place: &PlaceState,
+    supply: &PlaceState,
+    pop_index: usize,
+    taste: Option<&TasteSnapshot<'_>>,
+    food_shares: &mut Option<super::food_targets::PlaceFoodShares>,
+) -> Result<(Vec<u128>, budget::PopOrderPrep), DataError> {
+    let goods = rules.goods.len();
+    let pop = &place.pops[pop_index];
+    let supply_pop = supply
+        .pops
+        .get(pop_index)
+        .ok_or_else(|| missing_data("market.supply".into(), "population missing"))?;
+    let short_of_food = swap::short_of_food(rules, place, supply, pop_index)?;
+    let (food_targets, comfort_targets) = if let Some(snapshot) = taste {
+        let culture = snapshot
+            .cultures
+            .get(&pop.culture)
+            .ok_or_else(|| missing_data("market.culture".into(), "culture is missing"))?;
+        (
+            super::food_targets::live_food_targets_cultured_with_shares(
+                rules,
+                supply,
+                pop_index,
+                culture,
+                snapshot.present,
+                food_shares,
+            )?,
+            Some(live_comfort_targets_cultured(
+                rules,
+                pop,
+                culture,
+                snapshot.present,
+                short_of_food,
+            )?),
+        )
+    } else {
+        (
+            super::food_targets::live_food_targets_with_shares(
+                rules,
+                supply,
+                pop_index,
+                food_shares,
+            )?,
+            None,
+        )
+    };
+    let heat_target = fuel::fuel_year_target(rules, place, pop)?;
+    let fuel_spare = fuel::fuel_spare(
+        rules,
+        &supply_pop.stock,
+        pop.consumption.hearth_milli,
+        heat_target
+            .checked_add(u128::from(pop.consumption.comfort_milli))
+            .ok_or_else(|| missing_data("fuel.target".to_owned(), "target overflow"))?,
+        &place.prices_milli,
+    )?;
+    let groups = comfort_groups::comfort_groups(rules, pop, taste, &place.prices_milli)?;
+    let mut member_targets = vec![0; goods];
+    comfort_groups::set_member_targets(&groups, place, supply, pop_index, &mut member_targets)?;
+    let mut spare = fuel_spare.clone();
+    comfort_groups::cap_spare(&groups, place, pop_index, &mut spare)?;
+    let mut offers = spare.into_iter().map(u128::from).collect::<Vec<_>>();
+    let clothing_target = u128::from(
+        clothing::daily_need(&pop.cells)
+            .ok_or_else(|| missing_data("clothing.target".into(), "need overflow"))?,
+    ) * 365;
+    let clothing_spare = clothing::spare(
+        rules,
+        &supply_pop.stock,
+        pop.clothing_state.balance_tenths,
+        clothing_target,
+        &place.prices_milli,
+    )?;
+    let mut targets = vec![0_u128; goods];
+    for (good_index, good) in rules.goods.iter().enumerate() {
+        if good.clothing_person_days > 0 {
+            offers[good_index] = offers[good_index]
+                .checked_add(u128::from(clothing_spare[good_index]))
+                .ok_or_else(|| missing_data("clothing.sell".into(), "sell overflow"))?;
+            continue;
+        }
+        if good.category_supplied("fuel", 1) > 0 {
+            continue;
+        }
+        let holding = pop_market_holding(supply, pop_index, good_index)?;
+        let target = if comfort_groups::group_of(&groups, good_index).is_some() {
+            member_targets[good_index]
+        } else if let Some(comfort) = &comfort_targets {
+            food_targets[good_index].max(comfort[good_index])
+        } else {
+            pop_target_from_food(
+                rules,
+                pop,
+                good_index,
+                food_targets[good_index],
+                short_of_food,
+            )?
+        };
+        targets[good_index] = target;
+        // A pop offers whatever it holds above its target, with or without a hunger value (CK-391): the
+        // exchange swaps the same spare, so the price step and the exchange see the same offers.
+        offers[good_index] = offers[good_index]
+            .checked_add(holding.saturating_sub(target))
+            .ok_or_else(|| missing_data("market.sell".to_owned(), "sell order overflow"))?;
+    }
+    let prep = budget::PopOrderPrep {
+        short_of_food,
+        food_targets,
+        comfort_targets,
+        member_targets,
+        targets,
+        targets_complete: false,
+        groups,
+        heat_target,
+        fuel_spare,
+        clothing_target,
+        clothing_spare,
+    };
+    Ok((offers, prep))
 }
 
 #[expect(

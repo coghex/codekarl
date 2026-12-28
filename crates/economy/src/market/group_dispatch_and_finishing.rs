@@ -63,6 +63,7 @@ pub(super) fn run_group_market(
                 &mut input.places[lp],
                 &input.opening_prices[lp],
                 &input.locks[lp],
+                taste.as_ref(),
             )?)
         };
         if let Some(dig_day) = noon.and_then(|noon| noon.dig.as_ref()) {

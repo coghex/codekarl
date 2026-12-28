@@ -7,6 +7,14 @@
 --
 -- **Widgets over an item (CK-305).** An item's hit region is made after its `draw`, so it is above any widget the draw made. A view
 -- that has `raise_hits()` is called after the item's region is set (at each sync, scrolled or not) and puts its widgets' regions above it.
+--
+-- **What an item stands for.** An item may carry `identity`, a string or a finite number. At a sync (new items, a scroll, a theme) a visible item
+-- keeps the hit key of its position when the item there at the sync before had the same identity and lay in the same place (its top and the
+-- stack's scroll), and with the key a press held on it and its tooltip. Any other item gets a new key at every sync. The identity is never
+-- written into a key.
+--
+-- **The stack's own copy.** The items given to `cards.new` and `set_items` are plain tables (no metatable). They are copied, one level deep,
+-- and the stack reads (and measures) only its copies: a change a caller makes to its own table afterwards has no effect until it gives items again.
 local ui = require("lib.ui")
 local pointer = require("lib.pointer")
 local theme = require("lib.theme")
@@ -22,23 +30,32 @@ local function finite(value)
   return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
 end
 
+-- The stack's own copies of the items, checked.
 local function checked_items(items)
   if type(items) ~= "table" then error("cards: items must be an array", 3) end
   local count, entries = #items, 0
   if count > MAX_ITEMS then error("cards: too many items", 3) end
   for _ in pairs(items) do entries = entries + 1 end
   if entries ~= count then error("cards: items must be a dense array", 3) end
-  local copy = {}
+  local copies = {}
   for index = 1, count do
-    local item = items[index]
-    if type(item) ~= "table" or not finite(item.height) or item.height < 1 or item.height ~= math.floor(item.height)
+    local given = items[index]
+    local item = {}
+    if type(given) == "table" then
+      if getmetatable(given) ~= nil then error("cards: item " .. index .. " must be a plain table", 3) end
+      for field, value in pairs(given) do item[field] = value end
+    end
+    if not finite(item.height) or item.height < 1 or item.height ~= math.floor(item.height)
       or type(item.draw) ~= "function" or (item.measure ~= nil and type(item.measure) ~= "function")
       or (item.on_click ~= nil and type(item.on_click) ~= "function") then
       error("cards: item " .. index .. " needs a positive integer height, draw, and optional on_click", 3)
     end
-    copy[index] = item
+    if item.identity ~= nil and type(item.identity) ~= "string" and not finite(item.identity) then
+      error("cards: item " .. index .. " needs a string or a finite number for its identity", 3)
+    end
+    copies[index] = item
   end
-  return copy
+  return copies
 end
 
 local function gap_points(self)
@@ -83,9 +100,12 @@ local function destroy_views(self)
   end
 end
 
-local function clear_hits(self)
+-- Retires the items' keys but those in `kept`.
+local function clear_hits(self, kept)
   local keys = {}
-  for key in pairs(self.item_keys) do keys[#keys + 1] = key end
+  for key in pairs(self.item_keys) do
+    if not kept[key] then keys[#keys + 1] = key end
+  end
   table.sort(keys)
   for _, key in ipairs(keys) do
     render.set_hit(key, nil, self.group)
@@ -120,14 +140,14 @@ local function item_point(self, index, x, y)
   return (x - left) / P, (y - top) / P
 end
 
--- The widget of the item at `index`. It keeps the item it was made for: a refresh (`set_items`) can replace the array between the press and a
+-- The widget of the item at `index`. It keeps the item it stands for: a refresh (`set_items`) can replace the array between the press and a
 -- release that was routed against the old frame, and the release must act for the item that was pressed, never for whatever moved into its row.
+-- Only a sync that keeps the key gives it another item, one of the same identity in the same place.
 local function item_widget(self, index, key)
-  local represented = self.items[index]
-  -- Where the item lay when this hit region was published: a release routed against that frame is read in it, never in the stack's later
-  -- geometry (a refresh may have removed the item or moved it, and the release's point means the old place).
-  local published_top, published_scroll = top_of(self, index), self.scroll_offset
-  local widget = {pressed = false}
+  -- `top` and `scroll` are where the item lay when its hit region was published: a release routed against that frame is read in it, never in
+  -- the stack's later geometry (a refresh may have removed the item or moved it, and the release's point means the old place).
+  local item = self.items[index]
+  local widget = {key = key, pressed = false, represented = item, top = top_of(self, index), scroll = self.scroll_offset}
   function widget:on_event(event, eligible)
     if self.cards.closed then return end
     if event.kind == "scroll" then
@@ -139,13 +159,13 @@ local function item_widget(self, index, key)
       local was_pressed = self.pressed
       self.pressed = false
       pointer.pressed(key, false)
-      local item = represented
+      local item = self.represented
       if was_pressed and eligible ~= false and event.inside == true and item ~= nil and item.on_click ~= nil then
         -- The item is told where in itself the release was (UI pixels), for an item with several places to press; most ignore it.
         local at_x, at_y = nil, nil
         local cards_now = self.cards
-        local unmoved = cards_now.items[index] == represented and top_of(cards_now, index) == published_top
-          and cards_now.scroll_offset == published_scroll
+        local unmoved = cards_now.items[index] == item and top_of(cards_now, index) == self.top
+          and cards_now.scroll_offset == self.scroll
         if unmoved and type(event.x) == "number" and type(event.y) == "number" then
           at_x, at_y = item_point(cards_now, index, event.x, event.y)
         end
@@ -157,7 +177,7 @@ local function item_widget(self, index, key)
     end
   end
   function widget:functional()
-    local item = represented
+    local item = self.represented
     return item ~= nil and item.on_click ~= nil
   end
   function widget:on_overflow()
@@ -188,8 +208,20 @@ local function sync(self, redraw)
   if self.closed then return end
   if redraw then destroy_views(self) end
   self.generation = self.generation + 1
-  clear_hits(self)
   local first, last = visible(self)
+  local before, kept = self.widgets, {}
+  self.widgets = {}
+  if first ~= nil then
+    for index = first, last do
+      local widget, identity = before[index], self.items[index].identity
+      if widget ~= nil and identity ~= nil and widget.represented.identity == identity
+        and widget.top == top_of(self, index) and widget.scroll == self.scroll_offset then
+        self.widgets[index] = widget
+        kept[widget.key] = true
+      end
+    end
+  end
+  clear_hits(self, kept)
   local wanted = {}
   if first ~= nil then
     for index = first, last do
@@ -201,14 +233,20 @@ local function sync(self, redraw)
         if view ~= nil and type(view) ~= "table" then error("cards: draw must return a view or nil", 2) end
         self.views[index] = view or {}
       end
-      local key = self.base .. "_item_" .. self.generation .. "_" .. index
+      local widget = self.widgets[index]
+      local key = widget ~= nil and widget.key or self.base .. "_item_" .. self.generation .. "_" .. index
       self.item_keys[key] = true
       render.set_hit(key, {{x = 0, y = top_of(self, index), width = self.row_w, height = self.items[index].height * P}}, self.group)
       -- What the item stood for when it was drawn (CK-381): hung on its region, so a button event routed against it keeps it.
-      if self.items[index].tag ~= nil and not pcall(render.set_hit_tag, key, self.items[index].tag) then
+      if (widget ~= nil or self.items[index].tag ~= nil) and not pcall(render.set_hit_tag, key, self.items[index].tag) then
         pcall(render.set_hit_tag, key, nil)
       end
-      pointer.register(key, item_widget(self, index, key), self.window)
+      if widget ~= nil then
+        widget.represented = self.items[index]
+      else
+        self.widgets[index] = item_widget(self, index, key)
+        pointer.register(key, self.widgets[index], self.window)
+      end
       -- An item's view may hold widgets drawn over the item (`raise_hits`, CK-305): their regions go above the item's own.
       local view = self.views[index]
       if view.raise_hits ~= nil then view:raise_hits() end
@@ -260,7 +298,7 @@ function cards.new(spec)
   if spec.gap ~= 1 and spec.gap ~= 3 then error("cards.new: gap must be 1 or 3 UI pixels", 2) end
   local self = setmetatable({
     window = window, x = ui.snap(spec.x), y = ui.snap(spec.y), width = ui.snap_size(spec.width), height = ui.snap_size(spec.height),
-    gap = spec.gap, items = checked_items(spec.items), scroll_offset = 0, views = {}, item_keys = {}, generation = 0, closed = false,
+    gap = spec.gap, items = checked_items(spec.items), scroll_offset = 0, views = {}, item_keys = {}, widgets = {}, generation = 0, closed = false,
     base = ui.key("cards"),
   }, cards)
   self.group = ui.create_group()
@@ -349,7 +387,7 @@ function cards:destroy()
   if self.closed then return end
   self.closed = true
   theme.unwatch(self)
-  clear_hits(self)
+  clear_hits(self, {})
   destroy_views(self)
   render.set_hit(self.area_key, nil, self.window.content)
   pointer.unregister(self.area_key)
