@@ -252,7 +252,7 @@ pub(crate) fn repair_orders(
         let capacity = crate::receipt_capacity_ml(rules, &place.buildings[building])?;
         for (good, &want) in plan.wants.iter().enumerate() {
             let missing = want.min(limits.room(good)?);
-            limits.count(good, missing);
+            limits.count(good, missing)?;
             if missing == 0 || !wanted(good) {
                 continue;
             }

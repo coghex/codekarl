@@ -1134,3 +1134,114 @@ assert(goods_art.method_icon_name('nunnery_farming') == 'icon_method_monastic_fa
 "]);
     rig.opened();
 }
+
+/// The pops tab of `place` at hour 1 in the look `look`, with `later` as the steps to come. The first pop of `cards` is the same at every hour
+/// but hour 8, when another pop of the same kind stands in its place. Notes `pop_card`, a point on the first pop, and `detail` for each click.
+fn hourly_pops(place: &str, look: &str, later: &[&str]) -> Rig {
+    let first = format!("local place, look = '{place}', '{look}'\n{HOURLY_POPS}");
+    let steps: Vec<&str> = std::iter::once(first.as_str())
+        .chain(later.iter().copied())
+        .collect();
+    let mut rig = rig(&steps);
+    rig.opened();
+    rig
+}
+
+const HOURLY_POPS: &str = r#"
+VIEWS[1].cards.pops[1].id = "910a2dec89025cc1"
+for hour = 2, 7 do VIEWS[hour] = VIEWS[1] end
+local other, others = {}, {}
+for key, value in pairs(VIEWS[1].cards.pops[1]) do other[key] = value end
+other.id = "975835de1c9756ce"
+for key, value in pairs(VIEWS[1].cards) do others[key] = value end
+others.pops = {other}
+VIEWS[8] = {cards = others}
+require("lib.location_detail").open = function(_, kind, place, _, index) note("detail " .. kind .. " " .. place .. " " .. index) end
+require("lib.list_look").set(look)
+time(1, 1); select_place(place, "Pops"); tabs_by_title.Pops:select("pops", true)
+local text = require("lib.text"); local real_set = text.set
+text.set = function(line, value) real_set(line, value); note("text " .. value) end
+local P = require("lib.ui").P
+-- The rows have a header above the first pop.
+local index, down = look == "rows" and 2 or 1, look == "rows" and 6 or 36
+note(string.format("pop_card %g %g", card_object.origin_x + card_object.x + 40 * P,
+  card_object.origin_y + card_object.y + card_object.tops[index] + down * P))"#;
+
+/// Presses the first pop, runs the next step and releases at the same point; the clicks so far.
+fn press_over_a_step(rig: &mut Rig) -> Vec<String> {
+    let (x, y) = ppoint(rig, "pop_card");
+    rig.feed(&[PointerEvent::Down(points(x, y))]);
+    rig.deliver_fixture_frame_at(1800, 900, 2);
+    rig.opened();
+    rig.feed(&[PointerEvent::Up(points(x, y))]);
+    rig.deliver_fixture_frame_at(1800, 900, 2);
+    pop_clicks(rig)
+}
+
+#[test]
+fn a_card_tooltip_opens_and_stays_open_while_hours_pass_faster_than_its_wait() {
+    let mut rig = hourly_pops(
+        "cards",
+        "cards",
+        &[
+            "time(2, 2)",
+            "time(3, 3)",
+            "time(4, 4)",
+            "time(5, 5)",
+            r#"note("tooltip_open " .. tostring(require("lib.tooltip").close_top()))"#,
+        ],
+    );
+    let (x, y) = ppoint(&rig, "pop_card");
+    rig.feed(&[PointerEvent::Move(points(x, y))]);
+    // An hour is 10 frames of 16 ms, about half the wait of 0.3 s.
+    for hour in 1..=5 {
+        if hour > 1 {
+            rig.opened();
+        }
+        for _ in 0..10 {
+            rig.deliver_fixture_frame_at(1800, 900, 2);
+        }
+        let shown = notes(&rig).iter().any(|line| line == "text necessities");
+        assert_eq!(shown, hour >= 2, "tooltip shown by the end of hour {hour}");
+    }
+    rig.opened();
+    assert_eq!(pnote(&rig, "tooltip_open"), "tooltip_open true");
+}
+
+#[test]
+fn a_press_on_a_pop_held_over_a_new_hour_clicks_it_once_in_both_looks() {
+    for look in ["cards", "rows"] {
+        let mut rig = hourly_pops("cards", look, &["time(2, 2)"]);
+        assert_eq!(
+            press_over_a_step(&mut rig),
+            ["detail pop cards 1"],
+            "{look}"
+        );
+    }
+}
+
+#[test]
+fn a_press_on_a_pop_card_held_over_a_scroll_step_clicks_nothing() {
+    let scroll = "card_object:scroll({unit = 'lines', amount = -1}) note('scroll ' .. card_object:scroll_position())";
+    let mut rig = hourly_pops("scrolling", "cards", &[scroll]);
+    // The step is 26 points: the same card is still under the pointer.
+    assert!(press_over_a_step(&mut rig).is_empty());
+    assert_eq!(pnote(&rig, "scroll "), "scroll 26");
+}
+
+#[test]
+fn a_press_on_a_pop_card_that_another_pop_replaces_clicks_nothing() {
+    let mut rig = hourly_pops("cards", "cards", &["time(8, 8)"]);
+    let clicks = press_over_a_step(&mut rig);
+    assert!(clicks.is_empty(), "{clicks:?}");
+    // The card that stands there now takes a press of its own.
+    pclick(&mut rig, "pop_card");
+    assert_eq!(pop_clicks(&rig), ["detail pop cards 1"]);
+}
+
+fn pop_clicks(rig: &Rig) -> Vec<String> {
+    notes(rig)
+        .into_iter()
+        .filter(|line| line.starts_with("detail "))
+        .collect()
+}

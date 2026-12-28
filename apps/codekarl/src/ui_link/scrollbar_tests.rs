@@ -647,3 +647,98 @@ L:set_pos(0)
     let scroll: f64 = last(&rig, "s=").parse().unwrap();
     assert!((scroll - 97.02).abs() < 0.01, "{scroll}");
 }
+
+/// A stack of two items with identities whose clicks are noted; `at` is a point in the second, 28 points below its top.
+const IDENTIFIED: &str = r#"
+new_stack(0)
+items = stack_items(2)
+items[1].identity = "above"
+items[2].identity, items[2].on_click = "old", function() note("click old") end
+L:set_items(items)
+local ox, oy = content_origin()
+mark("at", ox + 40, oy + L.tops[2] + 28)
+"#;
+
+/// The second item's own table is changed to stand for something else, and given again.
+const CHANGED: &str = r#"
+items[2].identity, items[2].on_click = "new", function() note("click new") end
+L:set_items(items)
+"#;
+
+/// Presses at `at`, runs the next step and releases there; the clicks so far.
+fn press_over_a_step(rig: &mut Rig) -> Vec<String> {
+    let (x, y) = point(rig, "at");
+    rig.feed(&[PointerEvent::Down(points(x, y))]);
+    frame(rig);
+    rig.opened();
+    rig.feed(&[PointerEvent::Up(points(x, y))]);
+    frame(rig);
+    clicks(rig)
+}
+
+fn clicks(rig: &Rig) -> Vec<String> {
+    notes(rig)
+        .into_iter()
+        .filter(|line| line.starts_with("click "))
+        .collect()
+}
+
+#[test]
+fn a_press_on_a_card_whose_own_item_table_is_changed_to_another_identity_clicks_neither() {
+    let mut rig = rig(&format!("{LIST}{STACK}"), &[IDENTIFIED, CHANGED]);
+    rig.opened();
+    let clicked = press_over_a_step(&mut rig);
+    assert!(clicked.is_empty(), "{clicked:?}");
+    // The item that stands there now takes a press of its own.
+    let (x, y) = point(&rig, "at");
+    press_move_release(&mut rig, (x, y), (x, y));
+    assert_eq!(clicks(&rig), ["click new"]);
+}
+
+#[test]
+fn a_release_routed_before_a_cards_own_item_table_is_changed_clicks_the_pressed_item() {
+    let mut rig = rig(&format!("{LIST}{STACK}"), &[IDENTIFIED, CHANGED]);
+    rig.opened();
+    let (x, y) = point(&rig, "at");
+    rig.feed(&[PointerEvent::Down(points(x, y))]);
+    frame(&mut rig);
+    // Routed against the old frame; the UI is given it with the next frame, after the change.
+    rig.feed(&[PointerEvent::Up(points(x, y))]);
+    rig.opened();
+    frame(&mut rig);
+    assert_eq!(clicks(&rig), ["click old"]);
+}
+
+#[test]
+fn a_change_to_a_cards_own_item_table_waits_until_the_items_are_given_again() {
+    // The card's own draw makes its table stand for something else; then the table gets an identity the stack refuses, and a
+    // theme change draws the stack again with no new items.
+    let refresh = r##"
+local draw = items[2].draw
+items[2].draw = function(...)
+  items[2].identity, items[2].on_click = "new", function() note("click new") end
+  return draw(...)
+end
+L:set_items(items)
+eq(items[2].identity, "new", "the redraw changed the caller's table")
+items[2].identity = 0 / 0
+local drawn = #drawn_widths
+settings.colours = function() return {location = "#123456"} end
+theme_lib.refresh()
+eq(#drawn_widths, drawn + 2, "the theme change drew both cards again")
+"##;
+    let mut rig = rig(&format!("{LIST}{STACK}"), &[IDENTIFIED, refresh]);
+    rig.opened();
+    assert_eq!(press_over_a_step(&mut rig), ["click old"]);
+}
+
+#[test]
+fn a_press_on_a_card_that_a_refresh_moves_clicks_nothing() {
+    // The item above keeps its 20 pixels, or grows by 4: the pressed one moves 8 points and is still under the pointer.
+    for (height, expected) in [(20, &["click old"][..]), (24, &[][..])] {
+        let refresh = format!("items[1].height = {height}\nL:set_items(items)");
+        let mut rig = rig(&format!("{LIST}{STACK}"), &[IDENTIFIED, &refresh]);
+        rig.opened();
+        assert_eq!(press_over_a_step(&mut rig), expected, "height {height}");
+    }
+}

@@ -104,6 +104,7 @@ function character_cards.items(rows, on_open, world, tag_of)
   for _, row in ipairs(rows) do
     local character = row.character
     latest[character.id] = character
+    local subject = tostring(world) .. ":" .. tostring(character.id)
     items[#items + 1] = {
       height = character_cards.HEIGHT,
       on_click = function() on_open(character.id, world) end,
@@ -115,7 +116,8 @@ function character_cards.items(rows, on_open, world, tag_of)
       end,
       -- What a tooltip opened over this card shows again on every refresh (CK-423): the character's own newest card, read afresh, so a locked
       -- tooltip names the place as the player's choice now shows it even when the card list is rebuilt in another order or is gone.
-      subject = tostring(world) .. ":" .. tostring(character.id),
+      subject = subject,
+      identity = subject,
       tooltip_pinned = function()
         local found = provider ~= nil and provider(character.id, world)
         -- A world that a load has replaced has other characters under these numbers: the tooltip has nothing to say.

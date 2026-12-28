@@ -36,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -59,6 +60,8 @@ WATCHDOG = 15 * 60
 # owner asks for gets its own per-step limit of 3 hours. The routine limit above does not change with it.
 OWNER_WATCHDOG = 3 * 60 * 60
 OWNER_ONLY_STEPS = ("travel.scale", "methods.year")
+# The steps that examine the machine and not the patches: a failure of one exits EX_TEMPFAIL.
+DOCTOR_STEPS = ("doctor", "doctor.graphics")
 # The largest file a copy may track (CK-644). GitHub refuses one over 100 MB, which stops the owner's mirror.
 FILE_SIZE_LIMIT = 95_000_000
 
@@ -2469,6 +2472,12 @@ def summary(
     return f"check {level}: {', '.join(parts)} => {'PASS' if ok else 'FAIL'}"
 
 
+def failed_doctor(results: Sequence[tuple[str, str]]) -> str | None:
+    """The doctor step whose failure ended the run, if one did (a run stops at its first failure)."""
+    name, outcome = results[-1] if results else ("", "")
+    return name if outcome == "FAILED" and name in DOCTOR_STEPS else None
+
+
 def execute(root: Path, hub: Path, level: str, steps: Sequence[Step] | None = None) -> int:  # noqa: PLR0912,PLR0915  # linear workflow, kept whole
     """Run one level on `root`; returns the exit code. Batch iff a valid CK_CI_LOCK_FD is inherited."""
     global _state  # noqa: PLW0603  # the run's State, read by run() and reset when the run ends
@@ -2531,9 +2540,11 @@ def execute(root: Path, hub: Path, level: str, steps: Sequence[Step] | None = No
     except RuntimeError as error:
         print(f"check: {error}", file=sys.stderr)
         ok = False
-    except BaseException:
+    except BaseException as error:
         if not _own.causes:
-            raise
+            if not (isinstance(error, Exception) and failed_doctor(results)):
+                raise
+            traceback.print_exc()  # a doctor's unforeseen error, such as a library that does not load
         ok = False  # a recorded cause decides below and replaces what was in flight
     finally:
         if slot is not None:
@@ -2551,6 +2562,15 @@ def execute(root: Path, hub: Path, level: str, steps: Sequence[Step] | None = No
         else:
             for number, handler in previous.items():
                 signal.signal(number, handler)  # last, and only without a cause
+    doctor_step = failed_doctor(results)
+    if doctor_step and not _own.causes:
+        print(
+            f"check: step {doctor_step} failed: this is a fault of the machine and not of a patch; mend it and "
+            "run again (where a patch changed a pinned tool version or the doctor itself, that patch is the "
+            f"cause). Exiting {EX_TEMPFAIL}",
+            file=sys.stderr,
+        )
+        code = EX_TEMPFAIL
     print(summary(level, results, planned, ok), flush=True)
     return 0 if ok else code
 

@@ -1856,6 +1856,11 @@ local function culture_click(item, culture_id, at_x, at_y)
   return true
 end
 
+-- What a pop's or building's card or row stands for: a pop is known by its `id`, a building (it has none) by its slot and its kind.
+local function identity_of(key, place, item, index)
+  return table.concat({key, place.id, item.id or index, item.kind}, ":")
+end
+
 local function row_items(self, key, place, shown)
   local items = {}
   local function header(columns)
@@ -1876,6 +1881,7 @@ local function row_items(self, key, place, shown)
     for _, entry in ipairs(shown) do
       local pop, index = entry.item, entry.index
       local item = pop_row(pop, false, place.id, index)
+      item.identity = identity_of(key, place, pop, index)
       local world = self.world
       item.on_click = function(at_x, at_y)
         if culture_click(item, pop.culture, at_x, at_y) then return end
@@ -1890,6 +1896,7 @@ local function row_items(self, key, place, shown)
     for _, entry in ipairs(shown) do
       local building, index = entry.item, entry.index
       local item = building_row(building, false, place.id, index)
+      item.identity = identity_of(key, place, building, index)
       local world = self.world
       item.on_click = function() pointer.defer(function()
         if self.world == world and self.on_detail ~= nil then self.on_detail("building", place.id, index, world) end
@@ -1913,6 +1920,7 @@ local function card_items(self, key, place, reason, shown)
   for _, entry in ipairs(shown) do
     local item, index = entry.item, entry.index
     local card = key == "pops" and pop_card(item, place.id, index) or building_card(item, place.id, index)
+    card.identity = identity_of(key, place, item, index)
     local world = self.world
     card.on_click = function(at_x, at_y)
       if key == "pops" and culture_click(card, item.culture, at_x, at_y) then return end

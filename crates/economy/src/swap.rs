@@ -181,6 +181,17 @@ pub(crate) fn short_of_food(
     supply: &PlaceState,
     pop: usize,
 ) -> Result<bool, DataError> {
+    let (food, line) = food_and_line(rules, place, supply, pop)?;
+    Ok(food < line)
+}
+
+/// The kcal a pop holds, opened food included, and the [`FOOD_DAYS_KEPT`] days it has to hold.
+pub(crate) fn food_and_line(
+    rules: &Rules,
+    place: &PlaceState,
+    supply: &PlaceState,
+    pop: usize,
+) -> Result<(u128, u128), DataError> {
     let overflow = || missing_data("swap.food".into(), "food total overflow");
     let opened = &place.pops[pop].consumption.pantry_kcal;
     let mut food = opened.iter().map(|&kcal| u128::from(kcal)).sum::<u128>();
@@ -195,7 +206,7 @@ pub(crate) fn short_of_food(
     let burn = crate::food_energy::household_burn(rules, place, pop)
         .ok_or_else(|| missing_data("swap.food".into(), "invalid cohort"))?
         .total;
-    Ok(burn > 0 && food < u128::from(burn) * FOOD_DAYS_KEPT)
+    Ok((food, u128::from(burn) * FOOD_DAYS_KEPT))
 }
 
 /// What every pop of the place holds and aims at for the day's exchange. Targets do not change in it; monastery follow the swaps, a

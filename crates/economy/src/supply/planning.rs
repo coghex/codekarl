@@ -167,6 +167,20 @@ fn order_purposes(
     Ok((targets, recipe_count))
 }
 
+/// What a building has opened of each good, in units.
+pub(super) fn opened_goods(
+    rules: &Rules,
+    building: &crate::BuildingState,
+) -> Result<Vec<ExactRatio>, DataError> {
+    let state = &building.recipe_state;
+    let opened = rules.goods.iter().map(|good| {
+        let whole = state.pantry_milli.get(&good.id).copied().unwrap_or(0);
+        let fraction = recipe::fraction_value(state.pantry_fractions.get(&good.id))?;
+        Ok((ExactRatio::from(whole) + fraction) / BigInt::from(1000))
+    });
+    opened.collect()
+}
+
 /// Assign annual purposes once, then form whole wants.
 ///
 /// # Errors
@@ -184,21 +198,7 @@ pub fn plan_stock(
         ));
     }
     let mut stock = building.stock.clone();
-    let mut pantry = rules
-        .goods
-        .iter()
-        .map(|good| {
-            let whole = building
-                .recipe_state
-                .pantry_milli
-                .get(&good.id)
-                .copied()
-                .unwrap_or(0);
-            let fraction =
-                recipe::fraction_value(building.recipe_state.pantry_fractions.get(&good.id))?;
-            Ok((ExactRatio::from(whole) + fraction) / BigInt::from(1000))
-        })
-        .collect::<Result<Vec<_>, DataError>>()?;
+    let mut pantry = opened_goods(rules, building)?;
     let assigned = assign(rules, prices, &mut stock, &mut pantry, purposes)?;
     let mut wants = vec![0_u64; rules.goods.len()];
     for (purpose, assignment) in purposes.iter().zip(assigned) {
@@ -235,21 +235,7 @@ pub(super) fn grouped_plan(
         ));
     }
     let mut stock = building.stock.clone();
-    let mut pantry = rules
-        .goods
-        .iter()
-        .map(|good| {
-            let whole = building
-                .recipe_state
-                .pantry_milli
-                .get(&good.id)
-                .copied()
-                .unwrap_or(0);
-            let fraction =
-                recipe::fraction_value(building.recipe_state.pantry_fractions.get(&good.id))?;
-            Ok((ExactRatio::from(whole) + fraction) / BigInt::from(1000))
-        })
-        .collect::<Result<Vec<_>, DataError>>()?;
+    let mut pantry = opened_goods(rules, building)?;
     let mut wants = vec![0_u64; rules.goods.len()];
     let mut adjustment = ExactRatio::ZERO;
     let mut index = 0;
@@ -293,6 +279,22 @@ pub(super) fn grouped_plan(
         .map(|(&held, free)| held - free)
         .collect();
     Ok(StockPlan { protected, wants })
+}
+
+/// The rate at which a good spoils in a building, and whether it keeps for less than a year there.
+pub(super) fn keeping(
+    rules: &Rules,
+    definition: &crate::BuildingType,
+    building: &crate::BuildingState,
+    good: usize,
+) -> Result<(u32, bool), DataError> {
+    let item = &rules.goods[good];
+    let modifier = crate::spoilage::multiplier(&definition.spoil_pm, item)
+        .map_err(|problem| missing_data("supply.spoilage".into(), &problem))?;
+    let rate = crate::spoilage::effective_rate(item.spoil_ppm, modifier, building.condition.value)
+        .ok_or_else(|| missing_data("supply.spoilage".into(), "invalid effective rate"))?;
+    let perishable = matches!(crate::spoilage::keep_days(rate), Some(Some(days)) if days < 366);
+    Ok((rate, perishable))
 }
 
 pub(super) fn order_lots(
@@ -341,13 +343,7 @@ pub(super) fn order_lots(
     let mut specs = Vec::with_capacity(members.len());
     let mut perishable_held = zero.clone();
     for (good, supply) in members {
-        let item = &rules.goods[good];
-        let modifier = crate::spoilage::multiplier(&definition.spoil_pm, item)
-            .map_err(|problem| missing_data("supply.spoilage".into(), &problem))?;
-        let rate =
-            crate::spoilage::effective_rate(item.spoil_ppm, modifier, building.condition.value)
-                .ok_or_else(|| missing_data("supply.spoilage".into(), "invalid effective rate"))?;
-        let perishable = matches!(crate::spoilage::keep_days(rate), Some(Some(days)) if days < 366);
+        let (rate, perishable) = keeping(rules, definition, building, good)?;
         if perishable {
             perishable_held += (ExactRatio::from(assignment.stock[good])
                 + &assignment.pantry[good]

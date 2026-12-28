@@ -1,11 +1,15 @@
-//! Owners supply their own buildings each noon, before the market opens (CK-658).
+//! Owners supply their own buildings each noon, before the market opens (CK-658, CK-782).
 
 use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use super::{
-    BuildingParts, DataError, Exchange, PlaceEstateLocks, PlaceState, Rules, missing_data,
+    BuildingParts, DataError, Exchange, PlaceEstateLocks, PlaceState, Rules, TasteSnapshot,
+    missing_data,
 };
 use crate::supply::StockPlan;
+use crate::supply::recipe_month::RecipeMonth;
 use crate::supply::reserve::WorkshopMonth;
 
 #[cfg(test)]
@@ -20,8 +24,9 @@ pub(super) fn supply_own_buildings(
     place: &mut PlaceState,
     prices: &[u64],
     locks: &PlaceEstateLocks,
+    taste: Option<&TasteSnapshot<'_>>,
 ) -> Result<BuildingParts, DataError> {
-    let mut supply = OwnSupply::new(rules, place, prices, locks)?;
+    let mut supply = OwnSupply::new(rules, place, prices, locks, taste)?;
     supply.share_materials(place)?;
     supply.walk(place)?;
     supply.keep_for_workshops()
@@ -37,11 +42,28 @@ struct OwnSupply<'a> {
     parts: BuildingParts,
     workshops: Vec<bool>,
     /// Each building's plan. Its wants are lowered copy-on-write when a transfer arrives.
-    plans: Vec<Option<std::sync::Arc<StockPlan>>>,
+    plans: Vec<Option<Arc<StockPlan>>>,
+    /// What each building's recipes take or are packed in. Dug goods are left to the walk, which brings them by the year.
+    materials: Vec<Arc<BTreeSet<usize>>>,
+    /// By household, what its home can do without.
+    homes: Vec<Home>,
     /// Each building's owners by household, or nothing where it has no plan.
     shares: Vec<Vec<u64>>,
     /// Made when a building is first offered something, before anything arrives, and lowered by what arrives.
     limits: Vec<Option<Limits>>,
+}
+
+/// What a home can do without at noon, lowered by what it sends.
+#[derive(Default)]
+struct Home {
+    /// Short of food, so that it sends none.
+    hungry: bool,
+    /// The kcal in its own store and account above the twenty days it keeps.
+    food: u128,
+    /// The heat its parts of its buildings hold beyond what the home lacks for its year.
+    heat: u128,
+    /// Units by good that it would offer at market, and so may give for work. Empty where it has nothing its buildings work with.
+    offers: Vec<u64>,
 }
 
 impl<'a> OwnSupply<'a> {
@@ -50,6 +72,7 @@ impl<'a> OwnSupply<'a> {
         place: &PlaceState,
         prices: &'a [u64],
         locks: &'a PlaceEstateLocks,
+        taste: Option<&TasteSnapshot<'_>>,
     ) -> Result<Self, DataError> {
         let locked_view = if locks.is_empty() {
             None
@@ -82,6 +105,16 @@ impl<'a> OwnSupply<'a> {
                 None => Ok(Vec::new()),
             })
             .collect::<Result<Vec<_>, DataError>>()?;
+        let materials = (0..place.buildings.len())
+            .map(|index| {
+                if plans[index].is_none() || supply_ref.buildings[index].level_records.is_empty() {
+                    return Ok(Arc::default());
+                }
+                crate::supply::recipe_supplies(rules, supply_ref, index, prices)
+            })
+            .collect::<Result<Vec<_>, DataError>>()?;
+        // A home's offers follow what its buildings hold, so they are worked out before anything moves.
+        let offers = home_offers(rules, place, supply_ref, locks, taste, &shares, &materials)?;
         let mut view = locked_view.unwrap_or_else(|| place.clone());
         for (index, building) in place.buildings.iter().enumerate() {
             if plans[index].is_none() {
@@ -96,12 +129,14 @@ impl<'a> OwnSupply<'a> {
             }
             crate::supply::credit_repair_reserve(rules, &mut view.buildings[index], building)?;
         }
-        Ok(Self {
+        let mut supply = Self {
             rules,
             prices,
             locks,
             view,
             parts,
+            materials,
+            homes: Vec::new(),
             workshops: place
                 .buildings
                 .iter()
@@ -110,25 +145,105 @@ impl<'a> OwnSupply<'a> {
             limits: plans.iter().map(|_| None).collect(),
             plans,
             shares,
+        };
+        supply.homes = offers
+            .into_iter()
+            .enumerate()
+            .map(|(pop, offers)| supply.home(place, pop, offers))
+            .collect::<Result<_, _>>()?;
+        Ok(supply)
+    }
+
+    fn home(&self, place: &PlaceState, pop: usize, offers: Vec<u64>) -> Result<Home, DataError> {
+        if !self
+            .shares
+            .iter()
+            .any(|shares| shares.get(pop).is_some_and(|&share| share > 0))
+        {
+            return Ok(Home::default());
+        }
+        let overflow = || missing_data("supply.own".into(), "home total overflow");
+        let (food, line) = crate::swap::food_and_line(self.rules, place, &self.view, pop)?;
+        let household = &place.pops[pop];
+        let state = &household.consumption;
+        let stock = &self.view.pops[pop].stock;
+        let lacks = crate::fuel::fuel_year_target(self.rules, place, household)?
+            .checked_add(u128::from(state.comfort_milli))
+            .ok_or_else(overflow)?
+            .saturating_sub(crate::fuel::fuel_holding(
+                self.rules,
+                stock,
+                state.hearth_milli,
+            )?);
+        let mut heat = 0_u128;
+        for (good, item) in self.rules.goods.iter().enumerate() {
+            if crate::fuel::is_home_fuel(item) {
+                for building in 0..self.workshops.len() {
+                    heat = self
+                        .part(place, building, pop, good)
+                        .checked_mul(item.category_supplied("fuel", 1))
+                        .and_then(|more| heat.checked_add(more))
+                        .ok_or_else(overflow)?;
+                }
+            }
+        }
+        Ok(Home {
+            hungry: food < line,
+            food: food.saturating_sub(line),
+            heat: heat.saturating_sub(lacks),
+            offers,
         })
     }
 
-    /// Divides what an owner's workshop has of a material among the owner's other workshops, by what each can take (CK-687).
+    /// Divides what an owner has of a material among its buildings that work with it, by what each can take (CK-687, CK-782).
+    ///
+    /// The materials come from its workshops first, then from its other buildings, then from its own store.
     fn share_materials(&mut self, place: &mut PlaceState) -> Result<(), DataError> {
-        for source in 0..self.workshops.len() {
-            if !self.workshops[source] {
-                continue;
-            }
-            for good in 0..self.rules.goods.len() {
-                if self.dug(good) {
-                    continue;
+        let mut receivers = BTreeMap::<usize, Vec<usize>>::new();
+        for (building, materials) in self.materials.iter().enumerate() {
+            for &good in materials.iter() {
+                if !self.dug(good) {
+                    receivers.entry(good).or_default().push(building);
                 }
-                for pop in 0..self.parts.spare[source].len() {
-                    if self.parts.spare[source][pop][good] > 0 {
-                        self.share_part(place, source, pop, good)?;
+            }
+        }
+        if receivers.is_empty() {
+            return Ok(());
+        }
+        let mut supplied = BTreeSet::new();
+        for source in building_sources(&self.workshops).collect::<Vec<_>>() {
+            let (Source::Workshop(building) | Source::Building(building)) = source else {
+                continue;
+            };
+            for (&good, receivers) in &receivers {
+                for pop in 0..self.parts.spare[building].len() {
+                    if self.parts.spare[building][pop][good] > 0 {
+                        self.share_part(place, source, pop, good, receivers, &mut supplied)?;
                     }
                 }
             }
+        }
+        for pop in 0..self.homes.len() {
+            for (&good, receivers) in &receivers {
+                if self.homes[pop]
+                    .offers
+                    .get(good)
+                    .is_some_and(|&units| units > 0)
+                {
+                    self.share_part(place, Source::Store, pop, good, receivers, &mut supplied)?;
+                }
+            }
+        }
+        // One good may have come for another that a plan asked for, so the plans are made again from what the buildings hold.
+        for building in supplied {
+            let plan = crate::supply::plan_order_view_with_reserve(
+                self.rules,
+                &self.view.buildings[building],
+                &place.buildings[building],
+                self.view.supply_year,
+                self.prices,
+            )?;
+            self.plans[building] = Some(Arc::new(plan));
         }
         Ok(())
     }
@@ -136,37 +251,42 @@ impl<'a> OwnSupply<'a> {
     fn share_part(
         &mut self,
         place: &mut PlaceState,
-        source: usize,
+        source: Source,
         pop: usize,
         good: usize,
+        receivers: &[usize],
+        supplied: &mut BTreeSet<usize>,
     ) -> Result<(), DataError> {
-        let mut receivers = Vec::new();
-        for receiver in 0..self.workshops.len() {
-            if receiver != source
-                && self.workshops[receiver]
-                && self.shares[receiver]
-                    .get(pop)
-                    .is_some_and(|&share| share > 0)
-                && self.left(receiver, good) > 0
-                && self.limits(place, receiver)?.is_material(good)
-            {
-                receivers.push(receiver);
-            }
-        }
+        let receivers = receivers
+            .iter()
+            .copied()
+            .filter(|&receiver| {
+                !source.is(receiver)
+                    && self.shares[receiver]
+                        .get(pop)
+                        .is_some_and(|&share| share > 0)
+            })
+            .collect::<Vec<_>>();
         while !receivers.is_empty() {
-            let free = self.free(place, Source::Workshop(source), pop, good)?;
+            let mut free = self.free(place, source, pop, good)?;
+            if matches!(source, Source::Store) {
+                free = free.min(u128::from(self.homes[pop].offers[good]));
+            }
+            if free == 0 {
+                break;
+            }
             let mut rooms = Vec::with_capacity(receivers.len());
             for &receiver in &receivers {
-                let store = crate::stock_receipts::receipt_room(
+                let room = self.limits(place, receiver)?.room(good)?;
+                rooms.push(store_room(
                     self.rules,
                     &place.buildings[receiver],
                     good,
-                )?;
-                let room = self.limits(place, receiver)?.room(good)?;
-                rooms.push(room.min(store).min(self.left(receiver, good)));
+                    room,
+                )?);
             }
             let all = rooms.iter().map(|&room| u128::from(room)).sum::<u128>();
-            if free == 0 || all == 0 {
+            if all == 0 {
                 break;
             }
             let dealt = match u64::try_from(free) {
@@ -177,8 +297,15 @@ impl<'a> OwnSupply<'a> {
             let mut moved = 0;
             for (&receiver, units) in receivers.iter().zip(dealt) {
                 if units > 0 {
-                    moved +=
-                        self.send(place, Source::Workshop(source), pop, receiver, good, units)?;
+                    let took = self.send(place, source, pop, receiver, good, units)?;
+                    if took > 0 {
+                        supplied.insert(receiver);
+                        self.view.buildings[receiver].stock[good] += took;
+                    }
+                    if matches!(source, Source::Store) {
+                        self.homes[pop].offers[good] -= took;
+                    }
+                    moved += took;
                 }
             }
             if moved == 0 {
@@ -199,8 +326,15 @@ impl<'a> OwnSupply<'a> {
                 continue;
             }
             owners.sort_by_key(|&pop| (Reverse(shares[pop]), pop));
-            let sources = sources(&self.workshops, receiver).collect::<Vec<_>>();
+            let sources = building_sources(&self.workshops)
+                .filter(|source| !source.is(receiver))
+                .chain(std::iter::once(Source::Store))
+                .collect::<Vec<_>>();
             for good in 0..self.rules.goods.len() {
+                // What a recipe takes has been shared out already, unless it is dug.
+                if self.materials[receiver].contains(&good) && !self.dug(good) {
+                    continue;
+                }
                 for &pop in &owners {
                     if self.left(receiver, good) == 0 {
                         break;
@@ -216,7 +350,12 @@ impl<'a> OwnSupply<'a> {
                         }
                         let most = self.most(place, source, receiver, good)?;
                         let offered = u64::try_from(free).unwrap_or(u64::MAX).min(most);
-                        self.send(place, source, pop, receiver, good, offered)?;
+                        let moved = self.send(place, source, pop, receiver, good, offered)?;
+                        if moved > 0
+                            && let Some(plan) = &mut self.plans[receiver]
+                        {
+                            Arc::make_mut(plan).wants[good] -= moved;
+                        }
                     }
                 }
             }
@@ -238,10 +377,9 @@ impl<'a> OwnSupply<'a> {
         Ok(parts)
     }
 
-    /// The most a building may take of a good from one source.
+    /// The most a building may take of a good that no recipe of it takes, or that is dug, from one source.
     ///
-    /// Dug goods are kept by the year, so an owner's part does not pile up where it was dug (CK-680). A workshop has its materials
-    /// from its owner's other workshops already.
+    /// Dug goods are kept by the year, so an owner's part does not pile up where it was dug (CK-680).
     fn most(
         &mut self,
         place: &PlaceState,
@@ -250,15 +388,10 @@ impl<'a> OwnSupply<'a> {
         good: usize,
     ) -> Result<u64, DataError> {
         let left = self.left(receiver, good);
-        if self.dug(good) {
+        if self.dug(good) || matches!(source, Source::Workshop(_)) {
             return Ok(left);
         }
-        let limits = self.limits(place, receiver)?;
-        match source {
-            Source::Workshop(_) if limits.is_material(good) => Ok(0),
-            Source::Workshop(_) => Ok(left),
-            Source::Building(_) | Source::Store => Ok(left.min(limits.room(good)?)),
-        }
+        Ok(left.min(self.limits(place, receiver)?.room(good)?))
     }
 
     fn dug(&self, good: usize) -> bool {
@@ -277,18 +410,19 @@ impl<'a> OwnSupply<'a> {
             .map_or(&[][..], |plan| &plan.wants);
         match &mut self.limits[receiver] {
             Some(limits) => Ok(limits),
-            empty => Ok(empty.insert(Limits::new(
+            empty => Ok(empty.insert(Limits::for_own_supply(
                 self.rules,
                 place,
                 &self.view,
                 receiver,
                 self.prices,
                 wants,
+                !self.materials[receiver].is_empty(),
             )?)),
         }
     }
 
-    /// What a household can send of a good from one source.
+    /// What a household can send of a good from one source, once its home has what it needs.
     fn free(
         &self,
         place: &PlaceState,
@@ -296,18 +430,39 @@ impl<'a> OwnSupply<'a> {
         pop: usize,
         good: usize,
     ) -> Result<u128, DataError> {
-        let (Source::Workshop(building) | Source::Building(building)) = source else {
-            return store_free(self.rules, place, self.locks, pop, good);
-        };
+        let item = &self.rules.goods[good];
+        let home = &self.homes[pop];
+        if item.kcal > 0 && home.hungry {
+            return Ok(0);
+        }
+        Ok(match source {
+            Source::Store => {
+                let free = store_free(self.rules, place, self.locks, pop, good)?;
+                let food = home.food.checked_div(u128::from(item.kcal));
+                free.min(food.unwrap_or(u128::MAX))
+            }
+            Source::Workshop(building) | Source::Building(building) => {
+                let part = self.part(place, building, pop, good);
+                if part > 0 && crate::fuel::is_home_fuel(item) {
+                    part.min(home.heat / item.category_supplied("fuel", 1))
+                } else {
+                    part
+                }
+            }
+        })
+    }
+
+    /// A household's part of what a building can spare of a good.
+    fn part(&self, place: &PlaceState, building: usize, pop: usize, good: usize) -> u128 {
         let part = self.parts.spare[building][pop][good];
-        Ok(match &self.plans[building] {
+        match &self.plans[building] {
             Some(own) if part > 0 && sells_its_upkeep(place, building) => {
                 let all = self.parts.spare[building].iter().map(|row| row[good]);
                 let kept = u128::from(own.protected[good]);
                 part.min(all.sum::<u128>().saturating_sub(kept))
             }
             _ => part,
-        })
+        }
     }
 
     /// Delivers up to `offered` units, books them, and lowers the part and the counts by what the receiver took.
@@ -324,7 +479,12 @@ impl<'a> OwnSupply<'a> {
         let moved = deliver(
             self.rules, place, self.locks, source, pop, receiver, good, offered,
         )?;
+        let item = &self.rules.goods[good];
+        let home = &mut self.homes[pop];
         if let Source::Workshop(building) | Source::Building(building) = source {
+            if crate::fuel::is_home_fuel(item) {
+                home.heat -= item.category_supplied("fuel", u128::from(moved));
+            }
             // Only a workshop's own products count, as if its owner had bought them at the day's price.
             crate::workshop_earnings::income(
                 self.rules,
@@ -334,13 +494,10 @@ impl<'a> OwnSupply<'a> {
                 self.prices[good],
             )?;
             self.parts.spare[building][pop][good] -= u128::from(moved);
+        } else {
+            home.food -= u128::from(moved) * u128::from(item.kcal);
         }
-        self.limits(place, receiver)?.count(good, moved);
-        if moved > 0
-            && let Some(plan) = &mut self.plans[receiver]
-        {
-            std::sync::Arc::make_mut(plan).wants[good] -= moved;
-        }
+        self.limits(place, receiver)?.count(good, moved)?;
         Ok(moved)
     }
 }
@@ -359,16 +516,94 @@ enum Source {
     Store,
 }
 
-/// Workshops first, then the other buildings, then the owner's own store. A building never supplies itself.
-fn sources(workshops: &[bool], receiver: usize) -> impl Iterator<Item = Source> + '_ {
+impl Source {
+    fn is(self, building: usize) -> bool {
+        matches!(self, Self::Workshop(source) | Self::Building(source) if source == building)
+    }
+}
+
+/// Workshops first, then the other buildings. The owner's own store comes after them, and a building never supplies itself.
+fn building_sources(workshops: &[bool]) -> impl Iterator<Item = Source> + '_ {
     let of = move |workshop: bool| {
-        (0..workshops.len())
-            .filter(move |&building| building != receiver && workshops[building] == workshop)
+        (0..workshops.len()).filter(move |&building| workshops[building] == workshop)
     };
     of(true)
         .map(Source::Workshop)
         .chain(of(false).map(Source::Building))
-        .chain(std::iter::once(Source::Store))
+}
+
+/// How many of `units` a building's store takes now.
+fn store_room(
+    rules: &Rules,
+    building: &crate::BuildingState,
+    good: usize,
+    units: u64,
+) -> Result<u64, DataError> {
+    if units == 0 {
+        return Ok(0);
+    }
+    if building.storehouse_accounts.is_some() {
+        let mut preview = building.clone();
+        return Ok(units - crate::receive_building(rules, &mut preview, good, units)?);
+    }
+    Ok(units.min(crate::stock_receipts::receipt_room(rules, building, good)?))
+}
+
+/// By household, what its own store may give for the work of its buildings: no more than it would offer at market this noon, and
+/// never its year of table salt, though a hungry home may still sell that (CK-782).
+fn home_offers(
+    rules: &Rules,
+    place: &PlaceState,
+    supply: &PlaceState,
+    locks: &PlaceEstateLocks,
+    taste: Option<&TasteSnapshot<'_>>,
+    shares: &[Vec<u64>],
+    materials: &[Arc<BTreeSet<usize>>],
+) -> Result<Vec<Vec<u64>>, DataError> {
+    let mut food_shares = None;
+    let mut homes = Vec::with_capacity(place.pops.len());
+    for (pop, household) in place.pops.iter().enumerate() {
+        let owned = shares
+            .iter()
+            .zip(materials)
+            .filter(|(shares, _)| shares.get(pop).is_some_and(|&share| share > 0));
+        let mut useful = BTreeSet::new();
+        for (_, materials) in owned {
+            for &good in materials.iter() {
+                if store_free(rules, place, locks, pop, good)? > 0 {
+                    useful.insert(good);
+                }
+            }
+        }
+        if useful.is_empty() {
+            homes.push(Vec::new());
+            continue;
+        }
+        let (offers, _) = crate::market_orders::household_offers(
+            rules,
+            place,
+            supply,
+            pop,
+            taste,
+            &mut food_shares,
+        )?;
+        let people = household
+            .workers
+            .checked_add(household.dependents)
+            .ok_or_else(|| missing_data("supply.own".into(), "population overflow"))?;
+        let mut home = vec![0; rules.goods.len()];
+        for good in useful {
+            let year = crate::food_energy::table_salt_for_a_year(&rules.goods[good], people);
+            let held = crate::pop_market_holding(supply, pop, good)?;
+            let units = offers[good]
+                .min(held.saturating_sub(year))
+                .min(store_free(rules, place, locks, pop, good)?);
+            home[good] = u64::try_from(units)
+                .map_err(|_| missing_data("supply.own".into(), "offer overflow"))?;
+        }
+        homes.push(home);
+    }
+    Ok(homes)
 }
 
 /// What an owner's own store can give: nothing a hearth could burn, or firewood would leave home and be fetched back.
@@ -388,13 +623,22 @@ fn store_free(
         .ok_or_else(|| missing_data("supply.own".into(), "invalid personal lock"))
 }
 
-/// How far goods that are not a workshop's own may fill one building: its repairs, and a workshop's month of materials.
+/// How far goods from elsewhere may fill one building: its repairs, and its month of materials.
 pub(super) struct Limits {
     repair: Vec<u64>,
-    month: Option<WorkshopMonth>,
+    month: Month,
+}
+
+enum Month {
+    None,
+    /// A workshop's, as its paid orders count it.
+    Workshop(WorkshopMonth),
+    /// Any building's, as its owners fill it.
+    Recipes(RecipeMonth),
 }
 
 impl Limits {
+    /// The limits of a building's paid orders: only a workshop has a month of materials.
     pub(super) fn new(
         rules: &Rules,
         place: &PlaceState,
@@ -404,37 +648,43 @@ impl Limits {
         wants: &[u64],
     ) -> Result<Self, DataError> {
         let building = &view.buildings[receiver];
-        let repairs = crate::supply::repairs_first(
-            rules,
-            building,
-            &place.buildings[receiver],
-            view.supply_year,
-            prices,
-        )?;
-        let repair = repairs
-            .wants
-            .iter()
-            .zip(wants)
-            .map(|(&lacks, &want)| lacks.min(want))
-            .collect();
-        // Stock that serves repairs cannot serve the month as well. The month counts no opened material, so only whole units are shared.
-        let for_work = building
-            .stock
-            .iter()
-            .zip(&repairs.protected)
-            .map(|(held, repairs)| held - repairs)
-            .collect::<Vec<_>>();
-        let month = crate::is_craft_workshop(&building.kind)
-            .then(|| {
-                crate::supply::reserve::workshop_month(
-                    rules,
-                    building,
-                    view.supply_year,
-                    prices,
-                    &for_work,
-                )
-            })
-            .transpose()?;
+        let (repair, for_work) = repairs(rules, place, view, receiver, prices, wants)?;
+        let month = if crate::is_craft_workshop(&building.kind) {
+            Month::Workshop(crate::supply::reserve::workshop_month(
+                rules,
+                building,
+                view.supply_year,
+                prices,
+                &for_work,
+            )?)
+        } else {
+            Month::None
+        };
+        Ok(Self { repair, month })
+    }
+
+    /// The limits of what its owners bring a building, which has a month of materials wherever its recipes take any.
+    fn for_own_supply(
+        rules: &Rules,
+        place: &PlaceState,
+        view: &PlaceState,
+        receiver: usize,
+        prices: &[u64],
+        wants: &[u64],
+        works: bool,
+    ) -> Result<Self, DataError> {
+        let (repair, for_work) = repairs(rules, place, view, receiver, prices, wants)?;
+        let month = if works {
+            Month::Recipes(RecipeMonth::new(
+                rules,
+                &view.buildings[receiver],
+                view.supply_year,
+                prices,
+                &for_work,
+            )?)
+        } else {
+            Month::None
+        };
         Ok(Self { repair, month })
     }
 
@@ -447,29 +697,53 @@ impl Limits {
         }
     }
 
-    /// Whether a recipe of the workshop takes the good, however full its month is.
-    fn is_material(&self, good: usize) -> bool {
-        self.month
-            .as_ref()
-            .is_some_and(|month| month.materials.contains(&good))
-    }
-
     pub(super) fn room(&self, good: usize) -> Result<u64, DataError> {
         let month = match &self.month {
-            Some(month) => month.room(good)?,
-            None => 0,
+            Month::None => 0,
+            Month::Workshop(month) => month.room(good)?,
+            Month::Recipes(month) => month.room(good)?,
         };
         Ok(self.repair[good].saturating_add(month))
     }
 
     /// Repairs are filled before work.
-    pub(super) fn count(&mut self, good: usize, units: u64) {
+    pub(super) fn count(&mut self, good: usize, units: u64) -> Result<(), DataError> {
         let repaired = units.min(self.repair[good]);
         self.repair[good] -= repaired;
-        if let Some(month) = &mut self.month {
-            month.fill(good, units - repaired);
+        match &mut self.month {
+            Month::None => {}
+            Month::Workshop(month) => month.fill(good, units - repaired),
+            Month::Recipes(month) => month.fill(good, units - repaired)?,
         }
+        Ok(())
     }
+}
+
+/// What a building's repairs still lack of its wants, and the stock they leave for its work.
+///
+/// Stock that serves repairs cannot serve the month as well. The month counts no opened material, so only whole units are shared.
+fn repairs(
+    rules: &Rules,
+    place: &PlaceState,
+    view: &PlaceState,
+    receiver: usize,
+    prices: &[u64],
+    wants: &[u64],
+) -> Result<(Vec<u64>, Vec<u64>), DataError> {
+    let building = &view.buildings[receiver];
+    let repairs = crate::supply::repairs_first(
+        rules,
+        building,
+        &place.buildings[receiver],
+        view.supply_year,
+        prices,
+    )?;
+    let lacks = repairs.wants.iter().zip(wants);
+    let kept = building.stock.iter().zip(&repairs.protected);
+    Ok((
+        lacks.map(|(&lacks, &want)| lacks.min(want)).collect(),
+        kept.map(|(held, repairs)| held - repairs).collect(),
+    ))
 }
 
 /// Moves up to `offered` units with their age, as far as the receiver has room, and returns how many moved.
