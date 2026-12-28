@@ -277,21 +277,22 @@ pub fn plan(
         let pop = place.pops.get(pop_index).ok_or_else(fail)?;
         for causes in cells.iter_mut() {
             for (amount, cause) in causes.iter_mut().zip(&rules.causes.cause) {
-                *amount *= ck_sim::exact_ratio::ExactRatio::new(
-                    crate::food_energy::vulnerability(
-                        &rules.food_energy,
-                        &cause.id,
-                        &pop.consumption.nutrients,
-                    )
-                    .ok_or_else(fail)?
-                    .into(),
-                    1_000_000.into(),
-                );
+                let vuln = crate::food_energy::vulnerability(
+                    &rules.food_energy,
+                    &cause.id,
+                    &pop.consumption.nutrients,
+                )
+                .ok_or_else(fail)?;
+                if !amount.is_zero() {
+                    *amount *=
+                        ck_sim::exact_ratio::ExactRatio::from_signed(i128::from(vuln), 1_000_000);
+                }
             }
         }
     }
-    let mut next = place.clone();
+    let mut next_plans = Vec::with_capacity(named.len());
     for (pop_index, census) in named.iter().enumerate() {
+        let mut pop_cells: [Option<DayPlan>; 10] = std::array::from_fn(|_| None);
         for stage in [
             Stage::Infant,
             Stage::Child,
@@ -301,21 +302,27 @@ pub fn plan(
         ] {
             for sex in [Sex::Man, Sex::Woman] {
                 let cell = DeathPlans::index(sex, stage);
-                let eligible = eligible_counts(rules, &next, pop_index, census, sex, stage)?;
-                let previous = next.pops[pop_index].death_plans.cells[cell].take();
-                let ledger = if let Some(previous) = previous {
-                    previous.finish(&rules.causes, &eligible).ok_or_else(fail)?
+                let eligible = eligible_counts(rules, place, pop_index, census, sex, stage)?;
+                let ledger = if let Some(previous) = &place.pops[pop_index].death_plans.cells[cell]
+                {
+                    previous
+                        .clone()
+                        .finish(&rules.causes, &eligible)
+                        .ok_or_else(fail)?
                 } else {
                     Ledger::new(rules.causes.cause.len())
                 };
-                next.pops[pop_index].death_plans.cells[cell] = Some(
+                pop_cells[cell] = Some(
                     DayPlan::new(ledger, expected[pop_index][cell].clone(), &rules.causes)
                         .ok_or_else(fail)?,
                 );
             }
         }
+        next_plans.push(pop_cells);
     }
-    *place = next;
+    for (pop, cells) in place.pops.iter_mut().zip(next_plans) {
+        pop.death_plans.cells = cells;
+    }
     Ok(())
 }
 /// Accrue one hour and remove due people from their live cause pools atomically.

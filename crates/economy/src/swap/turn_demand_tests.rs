@@ -208,3 +208,124 @@ fn turn_demand_matches_accepted_positions() {
         assert_matches(&book, 0);
     }
 }
+
+fn expected_tier_reference(book: &Book, pop: usize, good: usize) -> Option<usize> {
+    let pop_rows = book.funded.as_ref()?.get(pop)?;
+    let mut best: Option<usize> = None;
+    let (fuel_sup, fuel_base) = book.fuel_data[good];
+    let (comfort_sup, comfort_base) = book.comfort_data[good];
+    let (cloth_sup, cloth_base) = book.clothing_data.get(good).copied().unwrap_or((0, 0));
+    let (mut fuel_units, mut fuel_val, mut fuel_tier) = (0_u128, 0_u128, None::<usize>);
+    let (mut comfort_units, mut comfort_val, mut comfort_tier) = (0_u128, 0_u128, None::<usize>);
+    let (mut cloth_units, mut cloth_val, mut cloth_tier) = (0_u128, 0_u128, None::<usize>);
+    for row in pop_rows {
+        if row.funded == 0 {
+            continue;
+        }
+        match row.destination {
+            Destination::Fuel if fuel_sup > 0 => {
+                fuel_units = fuel_units.saturating_add(row.funded);
+                fuel_val = fuel_val.saturating_add(row.funded_value);
+                fuel_tier = Some(fuel_tier.map_or(row.tier, |t| t.min(row.tier)));
+            }
+            Destination::ComfortFuel if comfort_sup > 0 => {
+                comfort_units = comfort_units.saturating_add(row.funded);
+                comfort_val = comfort_val.saturating_add(row.funded_value);
+                comfort_tier = Some(comfort_tier.map_or(row.tier, |t| t.min(row.tier)));
+            }
+            Destination::Clothing if cloth_sup > 0 => {
+                cloth_units = cloth_units.saturating_add(row.funded);
+                cloth_val = cloth_val.saturating_add(row.funded_value);
+                cloth_tier = Some(cloth_tier.map_or(row.tier, |t| t.min(row.tier)));
+            }
+            Destination::Household(g)
+            | Destination::Herd { good: g, .. }
+            | Destination::BuildingInput { good: g, .. }
+            | Destination::Job { good: g, .. }
+                if g == good =>
+            {
+                best = Some(best.map_or(row.tier, |t| t.min(row.tier)));
+            }
+            _ => {}
+        }
+    }
+    if fuel_sup > 0
+        && crate::budget::fuel_loads(fuel_units, fuel_val, fuel_sup, fuel_base) > 0
+        && let Some(tier) = fuel_tier
+    {
+        best = Some(best.map_or(tier, |cur| cur.min(tier)));
+    }
+    if comfort_sup > 0
+        && crate::budget::fuel_loads(comfort_units, comfort_val, comfort_sup, comfort_base) > 0
+        && let Some(tier) = comfort_tier
+    {
+        best = Some(best.map_or(tier, |cur| cur.min(tier)));
+    }
+    if cloth_sup > 0
+        && crate::budget::fuel_loads(cloth_units, cloth_val, cloth_sup, cloth_base) > 0
+        && let Some(tier) = cloth_tier
+    {
+        best = Some(best.map_or(tier, |cur| cur.min(tier)));
+    }
+    best
+}
+
+#[test]
+fn fill_turn_wants_and_tiers_matches_per_good_reference() {
+    let goods = 8;
+    let mut book = fixture(goods);
+    let rows = vec![
+        Want {
+            tier: 3,
+            ..row(Destination::Household(0), 5, 2000)
+        },
+        Want {
+            tier: 1,
+            ..row(Destination::Household(0), 0, 1000)
+        },
+        Want {
+            tier: 2,
+            ..row(
+                Destination::BuildingInput {
+                    building: 0,
+                    good: 0,
+                },
+                4,
+                1500,
+            )
+        },
+        Want {
+            tier: 4,
+            ..row(Destination::Fuel, 12, 6000)
+        },
+        Want {
+            tier: 5,
+            ..row(Destination::ComfortFuel, 12, 6000)
+        },
+        Want {
+            tier: 1,
+            ..row(Destination::Clothing, 10, 6000)
+        },
+    ];
+    book.funded = Some(vec![rows, vec![]]);
+    let mut wants = vec![0; goods];
+    let mut tiers = vec![Some(99); goods];
+    for round in 0..=2 {
+        book.fuel_round = round;
+        for pop in 0..3 {
+            book.fill_turn_wants_and_tiers(pop, &mut wants, &mut tiers);
+            for good in 0..goods {
+                let expected_want = accepted_position(&book, pop, good).want;
+                assert_eq!(
+                    wants[good], expected_want,
+                    "round {round} pop {pop} good {good}"
+                );
+                assert_eq!(
+                    tiers[good],
+                    expected_tier_reference(&book, pop, good),
+                    "tier round {round} pop {pop} good {good}"
+                );
+            }
+        }
+    }
+}

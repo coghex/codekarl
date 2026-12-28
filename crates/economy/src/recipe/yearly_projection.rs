@@ -19,6 +19,16 @@ pub fn projected_milk_food(
     year: u16,
     month: u8,
 ) -> Result<u64, DataError> {
+    projected_milk_food_with_added(rules, building, year, month).map(|(kcal, _)| kcal)
+}
+
+/// Annual milk food value together with cumulative forecast output added to `stock` per good.
+pub(crate) fn projected_milk_food_with_added(
+    rules: &Rules,
+    building: &BuildingState,
+    year: u16,
+    month: u8,
+) -> Result<(u64, Vec<u64>), DataError> {
     let definition = rules
         .buildings
         .iter()
@@ -35,22 +45,39 @@ pub fn projected_milk_food(
                     .any(|recipe| matches!(recipe.input, RecipeInput::Milk(_)))
             })
     }) {
-        return Ok(0);
+        return Ok((0, vec![0; rules.goods.len()]));
+    }
+    if building.stock.len() != rules.goods.len() {
+        return Err(missing_data(
+            "recipe.projection".into(),
+            "stock dimensions do not match rules",
+        ));
     }
     let prices = rules
         .goods
         .iter()
         .map(|good| good.base_price)
         .collect::<Vec<_>>();
-    let (_, milk) = yearly_recipe_projection(rules, definition, building, year, month, &prices)?;
+    let mut added_stock = vec![0_u64; rules.goods.len()];
+    let (_, milk) = yearly_recipe_projection_inner(
+        rules,
+        definition,
+        building,
+        year,
+        month,
+        &prices,
+        None,
+        Some(&mut added_stock),
+    )?;
     let value = milk
         .iter()
         .zip(&rules.goods)
         .fold(zero(), |sum, (amount, good)| {
             sum + amount * BigInt::from(good.kcal)
         });
-    u64::try_from(value.to_integer())
-        .map_err(|_| missing_data("recipe.projection".into(), "food overflow"))
+    let kcal = u64::try_from(value.to_integer())
+        .map_err(|_| missing_data("recipe.projection".into(), "food overflow"))?;
+    Ok((kcal, added_stock))
 }
 
 /// Project good-input recipes for a year, drawing each stored input only once.
@@ -310,10 +337,12 @@ pub(crate) fn yearly_business_value(
         month,
         prices,
         Some(context),
+        None,
     )?
     .0)
 }
 
+#[cfg(test)]
 fn yearly_recipe_projection(
     rules: &Rules,
     definition: &BuildingType,
@@ -322,9 +351,13 @@ fn yearly_recipe_projection(
     month: u8,
     prices: &[u64],
 ) -> Result<(ExactRatio, Vec<ExactRatio>), DataError> {
-    yearly_recipe_projection_inner(rules, definition, building, year, month, prices, None)
+    yearly_recipe_projection_inner(rules, definition, building, year, month, prices, None, None)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The yearly forecast tracks optional upkeep and cumulative stock bounds."
+)]
 #[expect(
     clippy::too_many_lines,
     reason = "The yearly forecast follows the twelve monthly settlements in order."
@@ -337,6 +370,7 @@ fn yearly_recipe_projection_inner(
     mut month: u8,
     prices: &[u64],
     upkeep: Option<&BusinessUpkeep<'_>>,
+    mut added_stock: Option<&mut [u64]>,
 ) -> Result<(ExactRatio, Vec<ExactRatio>), DataError> {
     if upkeep.is_none()
         && !building.level_records.iter().any(|record| {
@@ -583,6 +617,9 @@ fn yearly_recipe_projection_inner(
             projected.stock[index] = projected.stock[index]
                 .checked_add(made)
                 .ok_or_else(|| missing_data("recipe.forecast".into(), "stock overflow"))?;
+            if let Some(added) = added_stock.as_deref_mut() {
+                added[index] = added[index].saturating_add(made);
+            }
         }
         for (index, count) in slaughter.into_iter().enumerate() {
             let animal = rules

@@ -19,12 +19,89 @@ enum Parts {
 #[derive(Clone, PartialEq, Eq)]
 pub struct ExactRatio(Parts);
 
+/// Fast binary Stein GCD for 64-bit integers.
+#[inline]
+fn gcd_u64(mut u: u64, mut v: u64) -> u64 {
+    if u == 0 {
+        return v;
+    }
+    if v == 0 {
+        return u;
+    }
+    let shift = (u | v).trailing_zeros();
+    u >>= u.trailing_zeros();
+    loop {
+        v >>= v.trailing_zeros();
+        if u > v {
+            std::mem::swap(&mut u, &mut v);
+        }
+        v -= u;
+        if v == 0 {
+            return u << shift;
+        }
+    }
+}
+
+/// Fast binary Stein GCD for 128-bit integers, dropping into 64-bit arithmetic once values fit.
+#[inline]
+fn gcd_u128(mut u: u128, mut v: u128) -> u128 {
+    if u == 0 {
+        return v;
+    }
+    if v == 0 {
+        return u;
+    }
+    let shift = (u | v).trailing_zeros();
+    u >>= u.trailing_zeros();
+    loop {
+        v >>= v.trailing_zeros();
+        if let (Ok(u64_val), Ok(v64_val)) = (u64::try_from(u), u64::try_from(v)) {
+            return u128::from(gcd_u64(u64_val, v64_val)) << shift;
+        }
+        if u > v {
+            std::mem::swap(&mut u, &mut v);
+        }
+        v -= u;
+        if v == 0 {
+            return u << shift;
+        }
+    }
+}
+
 impl ExactRatio {
     /// The additive identity.
     pub const ZERO: Self = Self(Parts::Small(0, 1));
 
     /// The multiplicative identity.
     pub const ONE: Self = Self(Parts::Small(1, 1));
+
+    /// Constructs a whole number from a borrowed `BigInt` without cloning when it fits in `i64`.
+    #[inline]
+    fn from_integer_ref(value: &BigInt) -> Self {
+        if let Ok(value) = i64::try_from(value) {
+            Self(Parts::Small(value, 1))
+        } else {
+            Self(Parts::Large(Box::new((value.clone(), BigInt::from(1)))))
+        }
+    }
+
+    /// Packs already-coprime `(negative, n, d)` with `d > 0` and `n > 0`.
+    #[inline]
+    fn from_reduced(negative: bool, n: u128, d: u128) -> Self {
+        if let Ok(d_i64) = i64::try_from(d) {
+            if let Ok(n_i64) = i64::try_from(n) {
+                return Self(Parts::Small(if negative { -n_i64 } else { n_i64 }, d_i64));
+            }
+            if negative && n == u128::from(i64::MIN.unsigned_abs()) {
+                return Self(Parts::Small(i64::MIN, d_i64));
+            }
+        }
+        let n_big = BigInt::from(n);
+        Self(Parts::Large(Box::new((
+            if negative { -n_big } else { n_big },
+            BigInt::from(d),
+        ))))
+    }
 
     /// Reduces a fraction of arbitrary integers.
     ///
@@ -75,28 +152,29 @@ impl ExactRatio {
         if numerator == 0 {
             return Self::ZERO;
         }
-        let (n, d) = if denominator == 1 {
-            (numerator, denominator)
-        } else if let (Ok(n), Ok(d)) = (u64::try_from(numerator), u64::try_from(denominator)) {
-            let divisor = n.gcd(&d);
-            (u128::from(n / divisor), u128::from(d / divisor))
-        } else {
-            let divisor = numerator.gcd(&denominator);
-            (numerator / divisor, denominator / divisor)
-        };
-        if let Ok(d) = i64::try_from(d) {
-            if let Ok(n) = i64::try_from(n) {
-                return Self(Parts::Small(if negative { -n } else { n }, d));
-            }
-            if negative && n == u128::from(i64::MIN.unsigned_abs()) {
-                return Self(Parts::Small(i64::MIN, d));
-            }
+        if denominator == 1 {
+            return Self::from_reduced(negative, numerator, 1);
         }
-        let n = BigInt::from(n);
-        Self(Parts::Large(Box::new((
-            if negative { -n } else { n },
-            BigInt::from(d),
-        ))))
+        if numerator == denominator {
+            return Self(Parts::Small(if negative { -1 } else { 1 }, 1));
+        }
+        let (n, d) =
+            if let (Ok(n64), Ok(d64)) = (u64::try_from(numerator), u64::try_from(denominator)) {
+                let divisor = gcd_u64(n64, d64);
+                if divisor == 1 {
+                    (numerator, denominator)
+                } else {
+                    (u128::from(n64 / divisor), u128::from(d64 / divisor))
+                }
+            } else {
+                let divisor = gcd_u128(numerator, denominator);
+                if divisor == 1 {
+                    (numerator, denominator)
+                } else {
+                    (numerator / divisor, denominator / divisor)
+                }
+            };
+        Self::from_reduced(negative, n, d)
     }
 
     fn reduce_large(mut n: BigInt, mut d: BigInt) -> Self {
@@ -253,27 +331,148 @@ impl ExactRatio {
         }
     }
 
+    #[inline]
+    fn mul_small(an: i64, ad: i64, bn: i64, bd: i64) -> Self {
+        if an == 0 || bn == 0 {
+            return Self::ZERO;
+        }
+        let neg = (an < 0) ^ (bn < 0);
+        let (ua, ub, uc, ud) = (
+            an.unsigned_abs(),
+            ad.unsigned_abs(),
+            bn.unsigned_abs(),
+            bd.unsigned_abs(),
+        );
+        let g1 = gcd_u64(ua, ud);
+        let g2 = gcd_u64(uc, ub);
+        let num = u128::from(ua / g1) * u128::from(uc / g2);
+        let den = u128::from(ub / g2) * u128::from(ud / g1);
+        Self::from_reduced(neg, num, den)
+    }
+
+    #[inline]
+    fn div_small(an: i64, ad: i64, bn: i64, bd: i64) -> Self {
+        assert_ne!(bn, 0, "zero denominator");
+        if an == 0 {
+            return Self::ZERO;
+        }
+        let neg = (an < 0) ^ (bn < 0);
+        let (ua, ub, uc, ud) = (
+            an.unsigned_abs(),
+            ad.unsigned_abs(),
+            bn.unsigned_abs(),
+            bd.unsigned_abs(),
+        );
+        let g1 = gcd_u64(ua, uc);
+        let g2 = gcd_u64(ub, ud);
+        let num = u128::from(ua / g1) * u128::from(ud / g2);
+        let den = u128::from(ub / g2) * u128::from(uc / g1);
+        Self::from_reduced(neg, num, den)
+    }
+
+    #[inline]
+    fn add_sub_small(
+        &self,
+        other: &Self,
+        an: i64,
+        ad: i64,
+        bn: i64,
+        bd: i64,
+        is_add: bool,
+    ) -> Option<Self> {
+        if bn == 0 {
+            return Some(self.clone());
+        }
+        if an == 0 {
+            return Some(if is_add { other.clone() } else { -other });
+        }
+        if ad == bd {
+            let num = if is_add {
+                i128::from(an) + i128::from(bn)
+            } else {
+                i128::from(an) - i128::from(bn)
+            };
+            if num == 0 {
+                return Some(Self::ZERO);
+            }
+            let neg = num < 0;
+            let un = num.unsigned_abs();
+            if ad == 1 {
+                return Some(Self::from_reduced(neg, un, 1));
+            }
+            let ub = ad.unsigned_abs();
+            let rem = if let Ok(un64) = u64::try_from(un) {
+                un64 % ub
+            } else {
+                u64::try_from(un % u128::from(ub)).expect("remainder fits in u64")
+            };
+            let gcd = gcd_u64(rem, ub);
+            if gcd == 1 {
+                return Some(Self::from_reduced(neg, un, u128::from(ub)));
+            }
+            let n_red = if let Ok(un64) = u64::try_from(un) {
+                u128::from(un64 / gcd)
+            } else {
+                un / u128::from(gcd)
+            };
+            return Some(Self::from_reduced(neg, n_red, u128::from(ub / gcd)));
+        }
+        let (ub, ud) = (ad.unsigned_abs(), bd.unsigned_abs());
+        let gcd = gcd_u64(ub, ud);
+        let (b_red, d_red) = (ub / gcd, ud / gcd);
+        let lhs = i128::from(an) * i128::from(d_red);
+        let rhs = i128::from(bn) * i128::from(b_red);
+        let num = if is_add {
+            lhs.checked_add(rhs)?
+        } else {
+            lhs.checked_sub(rhs)?
+        };
+        if num == 0 {
+            return Some(Self::ZERO);
+        }
+        let neg = num < 0;
+        let un = num.unsigned_abs();
+        let den_no_g = u128::from(b_red) * u128::from(d_red);
+        if gcd == 1 {
+            return Some(Self::from_reduced(neg, un, den_no_g));
+        }
+        let rem = if let Ok(un64) = u64::try_from(un) {
+            un64 % gcd
+        } else {
+            u64::try_from(un % u128::from(gcd)).expect("remainder fits in u64")
+        };
+        let g2 = gcd_u64(rem, gcd);
+        let n_red = if g2 == 1 {
+            un
+        } else if let Ok(un64) = u64::try_from(un) {
+            u128::from(un64 / g2)
+        } else {
+            un / u128::from(g2)
+        };
+        let den = den_no_g * u128::from(gcd / g2);
+        Some(Self::from_reduced(neg, n_red, den))
+    }
+
     fn binary(&self, other: &Self, operation: Operation) -> Self {
         if let (Parts::Small(a, b), Parts::Small(c, d)) = (&self.0, &other.0) {
-            let (a, b, c, d) = (
-                i128::from(*a),
-                i128::from(*b),
-                i128::from(*c),
-                i128::from(*d),
-            );
-            // Each product of two widened i64 values fits. Check the sums and differences
-            // of products before reducing their numerator and denominator.
-            let parts = match operation {
-                Operation::Add if b == d => a.checked_add(c).map(|n| (n, b)),
-                Operation::Sub if b == d => a.checked_sub(c).map(|n| (n, b)),
-                Operation::Add => (a * d).checked_add(c * b).map(|n| (n, b * d)),
-                Operation::Sub => (a * d).checked_sub(c * b).map(|n| (n, b * d)),
-                Operation::Mul => Some((a * c, b * d)),
-                Operation::Div => Some((a * d, b * c)),
-                Operation::Rem => Some((a * d % (c * b), b * d)),
-            };
-            if let Some((n, d)) = parts {
-                return Self::from_signed(n, d);
+            let (a, b, c, d) = (*a, *b, *c, *d);
+            match operation {
+                Operation::Mul => return Self::mul_small(a, b, c, d),
+                Operation::Div => return Self::div_small(a, b, c, d),
+                Operation::Add => {
+                    if let Some(result) = self.add_sub_small(other, a, b, c, d, true) {
+                        return result;
+                    }
+                }
+                Operation::Sub => {
+                    if let Some(result) = self.add_sub_small(other, a, b, c, d, false) {
+                        return result;
+                    }
+                }
+                Operation::Rem => {
+                    let (a, b, c, d) = (i128::from(a), i128::from(b), i128::from(c), i128::from(d));
+                    return Self::from_signed(a * d % (c * b), b * d);
+                }
             }
         }
         self.binary_large(other, operation)
@@ -357,7 +556,17 @@ impl Neg for &ExactRatio {
 
     fn neg(self) -> Self::Output {
         match &self.0 {
-            Parts::Small(n, d) => ExactRatio::from_signed(-i128::from(*n), i128::from(*d)),
+            Parts::Small(n, d) => {
+                if let Some(neg) = n.checked_neg() {
+                    ExactRatio(Parts::Small(neg, *d))
+                } else {
+                    ExactRatio::from_reduced(
+                        false,
+                        u128::from(n.unsigned_abs()),
+                        u128::from(d.unsigned_abs()),
+                    )
+                }
+            }
             Parts::Large(value) => ExactRatio::new(-&value.0, value.1.clone()),
         }
     }
@@ -462,14 +671,14 @@ macro_rules! arithmetic {
         impl $trait<&BigInt> for &ExactRatio {
             type Output = ExactRatio;
             fn $method(self, rhs: &BigInt) -> Self::Output {
-                self.$method(rhs.clone())
+                self.$method(ExactRatio::from_integer_ref(rhs))
             }
         }
 
         impl $trait<&BigInt> for ExactRatio {
             type Output = ExactRatio;
             fn $method(self, rhs: &BigInt) -> Self::Output {
-                (&self).$method(rhs)
+                (&self).$method(ExactRatio::from_integer_ref(rhs))
             }
         }
 
@@ -639,5 +848,99 @@ mod tests {
             }
             check(&value, &expected);
         }
+    }
+
+    #[test]
+    fn small_fast_paths_handle_extremes_and_common_factors() {
+        let min64 = i128::from(i64::MIN);
+        let max64 = i128::from(i64::MAX);
+        // i64::MIN negation promotes cleanly to Parts::Large without overflow.
+        let neg_min64 = -&ExactRatio::from(i64::MIN);
+        check(&neg_min64, &reference(-min64, 1));
+        // Actual i128::MIN / i128::MAX boundaries, zero numerators, and negative denominators.
+        let min128 = ExactRatio::from_signed(i128::MIN, 1);
+        let max128 = ExactRatio::from_signed(i128::MAX, 1);
+        check(&min128, &reference(i128::MIN, 1));
+        check(&max128, &reference(i128::MAX, 1));
+        check(&(-&min128), &(-reference(i128::MIN, 1)));
+        check(&(-&max128), &(-reference(i128::MAX, 1)));
+        check(
+            &(&min128 + &max128),
+            &(reference(i128::MIN, 1) + reference(i128::MAX, 1)),
+        );
+        check(
+            &(&max128 - &min128),
+            &(reference(i128::MAX, 1) - reference(i128::MIN, 1)),
+        );
+        check(
+            &ExactRatio::from_signed(i128::MIN, -2),
+            &reference(i128::MIN, -2),
+        );
+        check(
+            &ExactRatio::from_signed(i128::MAX, -1),
+            &reference(i128::MAX, -1),
+        );
+        check(&ExactRatio::from_signed(0, -7), &reference(0, -7));
+        check(
+            &ExactRatio::from_signed(0, i128::MIN),
+            &reference(0, i128::MIN),
+        );
+        check(&(-&ExactRatio::ZERO), &reference(0, 1));
+        check(&ExactRatio::from_signed(12, -18), &reference(12, -18));
+        check(&ExactRatio::from_signed(-12, -18), &reference(-12, -18));
+        check(
+            &(&ExactRatio::ZERO * &ExactRatio::from_signed(12, -18)),
+            &reference(0, 1),
+        );
+        check(
+            &(&ExactRatio::ZERO / &ExactRatio::from_signed(12, -18)),
+            &reference(0, 1),
+        );
+        // Cross-canceling Mul/Div keep reduced results inline when factors cancel.
+        let left = ExactRatio::from_signed(3 * 7 * 1_000_003, 5 * 11 * 1_000_033);
+        let right = ExactRatio::from_signed(5 * 1_000_033, 7 * 1_000_003);
+        check(
+            &(&left * &right),
+            &(reference(3 * 7 * 1_000_003, 5 * 11 * 1_000_033)
+                * reference(5 * 1_000_033, 7 * 1_000_003)),
+        );
+        check(
+            &(&left / &right),
+            &(reference(3 * 7 * 1_000_003, 5 * 11 * 1_000_033)
+                / reference(5 * 1_000_033, 7 * 1_000_003)),
+        );
+        // Add/Sub with shared denominator factor g > 1 and with coprime denominators g == 1.
+        let first = ExactRatio::from_signed(min64, 12);
+        let second = ExactRatio::from_signed(max64, 18);
+        check(
+            &(&first + &second),
+            &(reference(min64, 12) + reference(max64, 18)),
+        );
+        check(
+            &(&first - &second),
+            &(reference(min64, 12) - reference(max64, 18)),
+        );
+        let near_max = ExactRatio::from_signed(max64 - 1, max64);
+        let next_max = ExactRatio::from_signed(max64 - 2, max64 - 1);
+        check(
+            &(&near_max + &next_max),
+            &(reference(max64 - 1, max64) + reference(max64 - 2, max64 - 1)),
+        );
+        check(
+            &(&near_max - &next_max),
+            &(reference(max64 - 1, max64) - reference(max64 - 2, max64 - 1)),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "zero denominator")]
+    fn div_small_zero_by_zero_panics() {
+        let _ = ExactRatio::ZERO / ExactRatio::ZERO;
+    }
+
+    #[test]
+    #[should_panic(expected = "zero denominator")]
+    fn div_small_one_by_zero_panics() {
+        let _ = ExactRatio::ONE / ExactRatio::ZERO;
     }
 }

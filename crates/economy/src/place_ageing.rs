@@ -121,16 +121,27 @@ pub fn advance(
     place: &mut PlaceState,
     named: &[Population],
 ) -> Result<(), DataError> {
-    if named.len() != place.pops.len() {
+    let mut next = place.clone();
+    advance_in_place(rules, &mut next, named)?;
+    *place = next;
+    Ok(())
+}
+
+/// Mutates `place` directly inside a caller-owned transaction. On error `place` may be partially modified.
+pub(crate) fn advance_in_place(
+    rules: &Rules,
+    next: &mut PlaceState,
+    named: &[Population],
+) -> Result<(), DataError> {
+    if named.len() != next.pops.len() {
         return Err(fail());
     }
-    let mut next = place.clone();
     for (pop_index, census) in named.iter().enumerate() {
         let mut home = next
             .trade
             .anonymous_at_home(pop_index, &next.pops[pop_index].cells, census)
             .ok_or_else(fail)?;
-        let mut jobs = rosters(rules, &next, pop_index).ok_or_else(fail)?;
+        let mut jobs = rosters(rules, next, pop_index).ok_or_else(fail)?;
         let mut unemployed = [0_u64; 2];
         for (sex_index, sex) in [Sex::Man, Sex::Woman].into_iter().enumerate() {
             let employed = jobs[sex_index]
@@ -211,6 +222,5 @@ pub fn advance(
             })
             .ok_or_else(fail)?;
     }
-    *place = next;
     Ok(())
 }

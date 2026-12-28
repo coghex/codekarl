@@ -891,7 +891,9 @@ pub(crate) fn build_with_census(
     };
     EconomyView {
         places,
-        cultures: rules.map_or_else(Vec::new, |rules| culture_views(rules, state)),
+        cultures: rules.map_or_else(Vec::new, |rules| {
+            culture_views_with_paths(rules, state, &category_paths)
+        }),
         characters: super::character_view::CharacterView::default(),
     }
 }
@@ -912,17 +914,46 @@ fn category_path(rules: &Rules, good: &ck_economy::Good) -> Vec<String> {
     path
 }
 
+#[cfg(test)]
+fn culture_views(rules: &Rules, state: &EconomyState) -> Vec<CultureView> {
+    let category_paths: Vec<Vec<String>> = rules
+        .goods
+        .iter()
+        .map(|good| category_path(rules, good))
+        .collect();
+    culture_views_with_paths(rules, state, &category_paths)
+}
+
 /// Every culture's window data (CK-463): from the saved goods table, the saved sample and the day's trial targets.
 #[expect(
     clippy::too_many_lines,
     reason = "Each culture's goods and inherited status are assembled in one view."
 )]
-fn culture_views(rules: &Rules, state: &EconomyState) -> Vec<CultureView> {
+fn culture_views_with_paths(
+    rules: &Rules,
+    state: &EconomyState,
+    category_paths: &[Vec<String>],
+) -> Vec<CultureView> {
     use ck_economy::culture_goods::{ArrivalSource, ArrivalTime, Outcome};
     if state.culture_goods.is_empty() {
         return Vec::new();
     }
     let trials = ck_economy::culture_trial_places(rules, state).unwrap_or_default();
+    let category_ranks: Vec<Vec<u32>> = category_paths
+        .iter()
+        .map(|path| {
+            path.iter()
+                .map(|id| {
+                    rules
+                        .categories
+                        .iter()
+                        .position(|category| category.id == *id)
+                        .and_then(|rank| u32::try_from(rank).ok())
+                        .unwrap_or(u32::MAX)
+                })
+                .collect()
+        })
+        .collect();
     let mut people = BTreeMap::<&str, u64>::new();
     let mut places = BTreeMap::<&str, u64>::new();
     for place in &state.places {
@@ -953,18 +984,11 @@ fn culture_views(rules: &Rules, state: &EconomyState) -> Vec<CultureView> {
                 .enumerate()
                 .map(|(index, (good, entry))| CultureGoodView {
                     good: good.id.clone(),
-                    category_path: category_path(rules, good),
-                    path_ranks: category_path(rules, good)
-                        .iter()
-                        .map(|id| {
-                            rules
-                                .categories
-                                .iter()
-                                .position(|category| category.id == *id)
-                                .and_then(|rank| u32::try_from(rank).ok())
-                                .unwrap_or(u32::MAX)
-                        })
-                        .collect(),
+                    category_path: category_paths
+                        .get(index)
+                        .cloned()
+                        .unwrap_or_else(|| category_path(rules, good)),
+                    path_ranks: category_ranks.get(index).cloned().unwrap_or_default(),
                     tags: good.tags.clone(),
                     base: good.base_price,
                     known: entry.known,
@@ -2189,11 +2213,45 @@ fn building_capacity_ml(rules: &Rules, building: &BuildingState) -> u64 {
 
 /// A building's projected annual crop, fish and milk food at full staffing,
 /// in kcal.
+#[cfg(test)]
 fn projected_yield(
     rules: &Rules,
     building: &BuildingState,
     quality: &ck_economy::FarmlandQuality,
     date: Date,
+) -> u64 {
+    projected_yield_with_milk(
+        rules,
+        building,
+        quality,
+        ck_economy::recipe::projected_milk_food(rules, building, date.year, date.month)
+            .unwrap_or(0),
+    )
+}
+
+fn projected_yield_in_place(
+    rules: &Rules,
+    place: &PlaceState,
+    building_index: usize,
+    quality: &ck_economy::FarmlandQuality,
+    date: Date,
+) -> u64 {
+    let milk = ck_economy::recipe::projected_milk_food_cached(
+        rules,
+        place,
+        building_index,
+        date.year,
+        date.month,
+    )
+    .unwrap_or(0);
+    projected_yield_with_milk(rules, &place.buildings[building_index], quality, milk)
+}
+
+fn projected_yield_with_milk(
+    rules: &Rules,
+    building: &BuildingState,
+    quality: &ck_economy::FarmlandQuality,
+    milk_food: u64,
 ) -> u64 {
     let Some(definition) = rules
         .buildings
@@ -2244,10 +2302,7 @@ fn projected_yield(
             total = total.saturating_add(units * u128::from(good.kcal));
         }
     }
-    total = total.saturating_add(u128::from(
-        ck_economy::recipe::projected_milk_food(rules, building, date.year, date.month)
-            .unwrap_or(0),
-    ));
+    total = total.saturating_add(u128::from(milk_food));
     u64::try_from(total).unwrap_or(u64::MAX)
 }
 
@@ -2693,8 +2748,10 @@ fn place_view_with_paths(
         land: land_view,
         last_month,
         overflow_lost: place.counters.last.losses,
-        projected_yield: place.buildings.iter().fold(0_u64, |sum, building| {
-            sum.saturating_add(projected_yield(rules, building, &quality, date))
+        projected_yield: (0..place.buildings.len()).fold(0_u64, |sum, index| {
+            sum.saturating_add(projected_yield_in_place(
+                rules, place, index, &quality, date,
+            ))
         }),
         has_economy: !place.pops.is_empty() || !place.buildings.is_empty(),
         footprint_m2: ck_economy::building_footprint(rules, &place.buildings).unwrap_or_default(),

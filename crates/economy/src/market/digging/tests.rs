@@ -377,6 +377,16 @@ fn fresh_ore_pays_for_tools_and_changes_no_budget() {
     group.dig_for_paying_orders(&mut digging).unwrap();
     assert!(digging[0].made(&rules)[ore] > 0);
     assert_eq!(format!("{:?}", group.days[0].book.funded), paid);
+    // The initially empty digger must now be indexed for its owner so participant_spare sees fresh ore.
+    let peasant_part = group
+        .participants
+        .iter()
+        .position(|p| p.local_place == 0 && p.kind == ParticipantKind::Pop(PEASANT))
+        .unwrap();
+    assert!(
+        group.participant_spare(peasant_part, ore).unwrap()
+            >= u128::from(digging[0].made(&rules)[ore])
+    );
 
     assert!(noon(&rules, &mut places, 5)[0][ore] > 0);
     let after = &places[0];

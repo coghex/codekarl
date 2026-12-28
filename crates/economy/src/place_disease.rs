@@ -495,9 +495,32 @@ fn apply_inner(
     imports: &BTreeMap<String, ExactRatio>,
     options: Option<&Reintroduction>,
 ) -> Result<Vec<CellPlan>, DataError> {
-    let plans = snapshot(rules, place, named, month, crowding_pm, imports)?;
-    let home = home_people(place, named)?;
     let mut next = place.clone();
+    let plans = apply_inner_in_place(
+        rules,
+        &mut next,
+        named,
+        month,
+        crowding_pm,
+        imports,
+        options,
+    )?;
+    *place = next;
+    Ok(plans)
+}
+
+/// Mutates `next` directly inside a caller-owned transaction; on error the caller must discard `next`.
+pub(crate) fn apply_inner_in_place(
+    rules: &Rules,
+    next: &mut PlaceState,
+    named: &[Population],
+    month: u8,
+    crowding_pm: &[u64],
+    imports: &BTreeMap<String, ExactRatio>,
+    options: Option<&Reintroduction>,
+) -> Result<Vec<CellPlan>, DataError> {
+    let plans = snapshot(rules, next, named, month, crowding_pm, imports)?;
+    let home = home_people(next, named)?;
     let mut infected = BTreeMap::<(usize, String), u64>::new();
     let mut index = 0;
     while index < plans.len() {
@@ -515,20 +538,20 @@ fn apply_inner(
         };
         if plan.disease == "plague_bubonic" {
             let second = plans.get(index + 1).ok_or_else(fail)?;
-            let (bubo, pneumo) = plague(&mut next, plan, second, row)?;
+            let (bubo, pneumo) = plague(next, plan, second, row)?;
             add(plan.pop, &plan.disease, bubo)?;
             add(second.pop, &second.disease, pneumo)?;
             index += 2;
         } else if plan.disease == "plague_pneumonic" {
             return Err(fail());
         } else {
-            let count = regular(&mut next, rules, named, plan, row)?;
+            let count = regular(next, rules, named, plan, row)?;
             add(plan.pop, &plan.disease, count)?;
             index += 1;
         }
     }
     if let Some(options) = options {
-        reintroduce(rules, &mut next, options, &mut infected)?;
+        reintroduce(rules, next, options, &mut infected)?;
     }
     for ((pop, id), infections) in infected {
         let states = &mut next.pops[pop].disease_state;
@@ -550,7 +573,6 @@ fn apply_inner(
     for pop in &mut next.pops {
         pop.cold_state.take_day();
     }
-    *place = next;
     Ok(plans)
 }
 
@@ -726,14 +748,14 @@ fn apply_imported(
                 when: inputs.when,
                 sea_access: inputs.land.get(&place.id).is_some_and(|land| land.sea > 0),
             };
-            let plans = apply_with_reintroduction(
+            let plans = apply_inner_in_place(
                 rules,
                 place,
                 named,
                 inputs.month,
                 crowding,
                 &imports,
-                &options,
+                Some(&options),
             )?;
             Ok((place.id.clone(), plans))
         })

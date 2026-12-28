@@ -115,27 +115,50 @@ pub fn profile_weights(
     rules: &crate::Rules,
     profile: &BTreeMap<String, u16>,
 ) -> Option<Vec<WeightEntry>> {
-    let mut weights = Vec::new();
-    for entry in profile_order(rules, profile)? {
-        let members = rules
-            .goods
-            .iter()
-            .enumerate()
-            .filter_map(|(index, good)| {
-                let belongs = if entry.class {
-                    good.category_supplied(&entry.id, 1) > 0
-                } else {
-                    good.id == entry.id
-                };
-                (belongs && good.kcal > 0).then_some(index)
-            })
-            .collect::<Vec<_>>();
-        weights.push(WeightEntry {
-            share_pm: entry.share_pm,
-            class: entry.class,
-            members,
-        });
+    let mut direct: Vec<(usize, WeightEntry)> = Vec::new();
+    let mut classes: Vec<WeightEntry> = Vec::new();
+    for (id, &share_pm) in profile {
+        if let Some(index) = rules.goods.iter().position(|good| good.id == *id) {
+            let members = rules.goods[index..]
+                .iter()
+                .enumerate()
+                .filter_map(|(offset, good)| {
+                    (good.id == *id && good.kcal > 0).then_some(index + offset)
+                })
+                .collect();
+            direct.push((
+                index,
+                WeightEntry {
+                    share_pm,
+                    class: false,
+                    members,
+                },
+            ));
+        } else {
+            let mut matched = false;
+            let mut members = Vec::new();
+            for (index, good) in rules.goods.iter().enumerate() {
+                if good.category_supplied(id, 1) > 0 {
+                    matched = true;
+                    if good.kcal > 0 {
+                        members.push(index);
+                    }
+                }
+            }
+            if !matched {
+                return None;
+            }
+            classes.push(WeightEntry {
+                share_pm,
+                class: true,
+                members,
+            });
+        }
     }
+    direct.sort_by_key(|(index, _)| *index);
+    let mut weights = Vec::with_capacity(direct.len() + classes.len());
+    weights.extend(direct.into_iter().map(|(_, entry)| entry));
+    weights.extend(classes);
     Some(weights)
 }
 

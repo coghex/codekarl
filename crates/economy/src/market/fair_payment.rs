@@ -40,17 +40,17 @@ fn is_fair(paid: u128, cost: u128) -> bool {
 }
 
 /// Biggest surplus first, with the last unit rounded up.
-fn rounded_up(goods: &[PayGood], cost: u128) -> Option<(Vec<u128>, u128)> {
+fn rounded_up(goods: &[PayGood], cost: u128, units: &mut [u128]) -> Option<u128> {
     let mut left = cost;
     let mut paid = 0_u128;
-    let mut units = vec![0; goods.len()];
+    units.fill(0);
     for (unit, item) in units.iter_mut().zip(goods) {
         *unit = left.div_ceil(item.worth).min(item.most);
         let worth = unit.checked_mul(item.worth)?;
         paid = paid.checked_add(worth)?;
         left = left.saturating_sub(worth);
     }
-    (left == 0).then_some((units, paid))
+    (left == 0).then_some(paid)
 }
 
 /// Whole units that fit under the price, then one unit of the least valuable good left.
@@ -59,9 +59,10 @@ fn topped_up(
     goods: &[PayGood],
     cost: u128,
     left_out: Option<usize>,
-) -> (u128, Option<(Vec<u128>, u128)>) {
+    units: &mut [u128],
+) -> (u128, Option<u128>) {
     let mut left = cost;
-    let mut units = vec![0; goods.len()];
+    units.fill(0);
     for (index, item) in goods.iter().enumerate() {
         if left_out != Some(index) {
             units[index] = (left / item.worth).min(item.most);
@@ -70,7 +71,7 @@ fn topped_up(
     }
     let under = cost - left;
     if left == 0 {
-        return (under, Some((units, under)));
+        return (under, Some(under));
     }
     let least = goods
         .iter()
@@ -79,7 +80,7 @@ fn topped_up(
         .min_by_key(|(_, item)| item.worth);
     let paid = least.and_then(|(index, item)| {
         units[index] += 1;
-        Some((units, under.checked_add(item.worth)?))
+        under.checked_add(item.worth)
     });
     (under, paid)
 }
@@ -95,7 +96,13 @@ fn basket_of(goods: &[PayGood], units: &[u128]) -> Option<Basket> {
 
 /// The first payment within a tenth of `cost`, or else the least that is worth no more than `most`, what the buyer bids for the
 /// amount (CK-720).
-fn payment(goods: &[PayGood], cost: u128, most: u128, tries: &mut u32) -> Payment {
+fn payment(
+    goods: &[PayGood],
+    cost: u128,
+    most: u128,
+    tries: &mut u32,
+    units: &mut [u128],
+) -> Payment {
     let kinds = if goods.len() < 2 {
         2
     } else {
@@ -109,20 +116,20 @@ fn payment(goods: &[PayGood], cost: u128, most: u128, tries: &mut u32) -> Paymen
         }
         *tries += 1;
         let found = if kind == 0 {
-            rounded_up(goods, cost)
+            rounded_up(goods, cost, units)
         } else {
-            let (under, found) = topped_up(goods, cost, kind.checked_sub(2));
+            let (under, found) = topped_up(goods, cost, kind.checked_sub(2), units);
             most_under = most_under.max(under);
             found
         };
-        let Some((units, paid)) = found else { continue };
+        let Some(paid) = found else { continue };
         let fair = is_fair(paid, cost);
         let by_bid_only =
             (cost..=most).contains(&paid) && by_bid.as_ref().is_none_or(|&(_, least)| paid < least);
         if !(fair || by_bid_only) {
             continue;
         }
-        let Some(basket) = basket_of(goods, &units) else {
+        let Some(basket) = basket_of(goods, units) else {
             continue;
         };
         if fair {
@@ -158,12 +165,19 @@ pub(super) fn search_above<T>(
     let (mut passed, mut failed, mut amount) = (above, start, start);
     let mut tries = 0;
     let mut best = None;
+    let mut units_scratch = vec![0_u128; goods.len()];
     while amount > above {
         let units = u128::from(amount);
         let cost = units.checked_mul(price);
         let (offer, under) = match cost {
             None => (None, None),
-            Some(cost) => match payment(goods, cost, units.saturating_mul(bid), &mut tries) {
+            Some(cost) => match payment(
+                goods,
+                cost,
+                units.saturating_mul(bid),
+                &mut tries,
+                &mut units_scratch,
+            ) {
                 Payment::OutOfTries => break,
                 Payment::WithinTenth(basket) => (Some((basket, cost)), None),
                 Payment::Beyond(offer, under) => (offer, Some(under)),

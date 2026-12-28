@@ -440,6 +440,41 @@ fn noon_death_plans_use_live_home_pools_and_snapshot_disease_deaths() {
 }
 
 #[test]
+fn plan_rolls_back_first_pop_when_second_pop_has_unfinished_plan() {
+    use ck_sim::exact_ratio::ExactRatio;
+    use population::{Population, Sex, Stage};
+    let mut rules = herd_rules();
+    rules.causes =
+        deaths::Causes::parse(include_str!("../../../../assets/game/causes.toml")).unwrap();
+    let index = |id: &str| rules.causes.cause.iter().position(|c| c.id == id).unwrap();
+    let mut place = place(&rules, 2);
+    let cell = deaths::DeathPlans::index(Sex::Man, Stage::Elder);
+    for pop in &mut place.pops {
+        pop.cells = Population::default();
+        pop.cells.men.elders = 5;
+        pop.workers = 0;
+        pop.dependents = 5;
+        pop.condition_states = None;
+        pop.disease_state = disease::DiseaseStates::default();
+        pop.disease_state.plague[cell] = disease::PlagueCell::new(5, 0, 0, 0);
+    }
+    let named = vec![Population::default(), Population::default()];
+    let zero = ExactRatio::ZERO;
+    place_death_plan::plan(&rules, &mut place, &named, &[]).unwrap();
+    // Finish pop 0's prior plan completely, leaving pop 1's prior plan unfinished.
+    assert!(place.pops[0].death_plans.cells[cell].is_some());
+    assert!(place.pops[1].death_plans.cells[cell].is_some());
+    for plan in place.pops[0].death_plans.cells.iter_mut().flatten() {
+        for _ in 0..24 {
+            assert!(plan.hour(&rules.causes, index("cold"), &zero));
+        }
+    }
+    let before = place.clone();
+    assert!(place_death_plan::plan(&rules, &mut place, &named, &[]).is_err());
+    assert_eq!(place, before);
+}
+
+#[test]
 fn hourly_deaths_take_the_live_infected_pool_and_count_once() {
     use ck_sim::exact_ratio::ExactRatio;
     use population::{Population, Sex, Stage};

@@ -1,13 +1,12 @@
 //! Butchering and shearing settlement and exact carcass work in hand.
 
 use super::{
-    BTreeMap, BigInt, DataError, ExactRatio, WorkInHand, fraction_value, missing_data,
-    split_fraction, zero,
+    BTreeMap, DataError, ExactRatio, WorkInHand, fraction_value, missing_data, split_fraction, zero,
 };
 
 #[cfg(test)]
 use super::{
-    BuildingState, BuildingType, JobPool, RecipeInput, Rules, credit_output, herd_maximums,
+    BigInt, BuildingState, BuildingType, JobPool, RecipeInput, Rules, credit_output, herd_maximums,
     herd_standard_level, mixed_inputs,
 };
 
@@ -56,7 +55,23 @@ pub(super) fn spend_carcass_exact(
     if remaining <= zero() {
         return Err(missing_data("recipe.work".into(), "empty work in hand"));
     }
-    let spent = (capacity.clone() * BigInt::from(1000)).min(remaining.clone());
+    let thousand = ExactRatio::from(1000_u64);
+    let capacity_milli = capacity.clone() * &thousand;
+    if capacity_milli >= remaining {
+        for (id, whole) in std::mem::take(&mut work.outputs_milli) {
+            *made.entry(id).or_insert_with(zero) += ExactRatio::from(whole);
+        }
+        for (id, fraction) in std::mem::take(&mut work.output_fractions) {
+            let value = fraction_value(Some(&fraction))?;
+            *made.entry(id).or_insert_with(zero) += value;
+        }
+        work.work_milli = 0;
+        work.work_fraction = None;
+        let days = remaining / thousand;
+        *capacity -= &days;
+        return Ok(days);
+    }
+    let spent = capacity_milli;
     let ids = work
         .outputs_milli
         .keys()
@@ -82,7 +97,7 @@ pub(super) fn spend_carcass_exact(
     let (whole, fraction) = split_fraction(&(remaining - &spent))?;
     work.work_milli = whole;
     work.work_fraction = fraction;
-    let days = spent / BigInt::from(1000);
+    let days = spent / thousand;
     *capacity -= &days;
     Ok(days)
 }

@@ -569,7 +569,7 @@ impl Book {
     /// clothing good, and its target of any other. A fuel wanted for a comfort alone, no heat lacking, has the comfort's (CK-729).
     pub(crate) fn price_target(&self, rules: &Rules, pop: usize, good: usize) -> u128 {
         let item = &rules.goods[good];
-        let fuel_supply = item.category_supplied("fuel", 1);
+        let fuel_supply = self.fuel_data[good].0;
         let store = self.comfort_store[pop][good];
         if fuel_supply > 0 {
             let wanted = self.fuel[pop][good].is_some_and(|position| position.want > 0);
@@ -630,23 +630,96 @@ impl Book {
     /// Derives the resident's wants for one posting/bidding turn.
     /// The caller provides scratch for all goods and refreshes it every turn.
     pub(crate) fn fill_turn_wants(&self, pop: usize, wants: &mut [u128]) {
+        let mut tiers = vec![None; wants.len()];
+        self.fill_turn_wants_and_tiers(pop, wants, &mut tiers);
+    }
+
+    /// Derives both the resident's wants and lowest active funded tier for every good in one pass.
+    pub(crate) fn fill_turn_wants_and_tiers(
+        &self,
+        pop: usize,
+        wants: &mut [u128],
+        tiers: &mut [Option<usize>],
+    ) {
+        use crate::budget::Destination;
         let Some(rows) = self.funded.as_ref().and_then(|rows| rows.get(pop)) else {
             for (good, want) in wants.iter_mut().enumerate() {
                 *want = self.raw_position(pop, good).want;
+                tiers[good] = None;
             }
             return;
         };
         wants.fill(0);
+        tiers.fill(None);
         let mut classes = FundedClasses::default();
+        // Lowest active funded tier ignores `fuel_round`, matching `GroupMarket::lowest_funded_tier`.
+        let mut surv_h = 0_u128;
+        let mut surv_v = 0_u128;
+        let mut surv_tier: Option<usize> = None;
+        let mut comf_h = 0_u128;
+        let mut comf_v = 0_u128;
+        let mut comf_tier: Option<usize> = None;
+        let mut cloth_u = 0_u128;
+        let mut cloth_v = 0_u128;
+        let mut cloth_tier: Option<usize> = None;
         for row in rows {
             if let Some(good) = classes.add(row, self.fuel_round)
                 && let Some(want) = wants.get_mut(good)
             {
                 *want = want.saturating_add(row.funded);
             }
+            if row.funded == 0 {
+                continue;
+            }
+            match row.destination {
+                Destination::Fuel => {
+                    surv_h = surv_h.saturating_add(row.funded);
+                    surv_v = surv_v.saturating_add(row.funded_value);
+                    surv_tier = Some(surv_tier.map_or(row.tier, |t| t.min(row.tier)));
+                }
+                Destination::ComfortFuel => {
+                    comf_h = comf_h.saturating_add(row.funded);
+                    comf_v = comf_v.saturating_add(row.funded_value);
+                    comf_tier = Some(comf_tier.map_or(row.tier, |t| t.min(row.tier)));
+                }
+                Destination::Clothing => {
+                    cloth_u = cloth_u.saturating_add(row.funded);
+                    cloth_v = cloth_v.saturating_add(row.funded_value);
+                    cloth_tier = Some(cloth_tier.map_or(row.tier, |t| t.min(row.tier)));
+                }
+                Destination::Household(g)
+                | Destination::Herd { good: g, .. }
+                | Destination::BuildingInput { good: g, .. }
+                | Destination::Job { good: g, .. } => {
+                    if let Some(slot) = tiers.get_mut(g) {
+                        *slot = Some(slot.map_or(row.tier, |t| t.min(row.tier)));
+                    }
+                }
+            }
         }
-        for (good, want) in wants.iter_mut().enumerate() {
+        for (good, (want, tier)) in wants.iter_mut().zip(tiers.iter_mut()).enumerate() {
             *want = self.with_class_wants(good, *want, &classes);
+            let fuel = self.fuel_data[good];
+            if fuel.0 > 0
+                && let Some(t) = surv_tier
+                && crate::budget::fuel_loads(surv_h, surv_v, fuel.0, fuel.1) > 0
+            {
+                *tier = Some(tier.map_or(t, |cur| cur.min(t)));
+            }
+            let comfort = self.comfort_data[good];
+            if comfort.0 > 0
+                && let Some(t) = comf_tier
+                && crate::budget::fuel_loads(comf_h, comf_v, comfort.0, comfort.1) > 0
+            {
+                *tier = Some(tier.map_or(t, |cur| cur.min(t)));
+            }
+            let clothing = self.clothing_data.get(good).copied().unwrap_or((0, 0));
+            if clothing.0 > 0
+                && let Some(t) = cloth_tier
+                && crate::budget::fuel_loads(cloth_u, cloth_v, clothing.0, clothing.1) > 0
+            {
+                *tier = Some(tier.map_or(t, |cur| cur.min(t)));
+            }
         }
     }
 

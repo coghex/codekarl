@@ -235,9 +235,9 @@ pub(crate) fn settle_all_exact_combined(
             .zip(&attribution[producer])
             .filter(|(record, _)| !record.paused && record.method as usize == method_index)
             .fold(zero(), |sum, (_, days)| sum + days)
-            * ExactRatio::new(
-                BigInt::from(month_days) * BigInt::from(manager_pm),
-                BigInt::from(day_scale) * 1000,
+            * ExactRatio::from_unsigned(
+                u128::from(month_days) * u128::from(manager_pm),
+                u128::from(day_scale) * 1000,
             );
         if let Some(mut work) = building.recipe_state.work_in_hand.remove(&method.id) {
             let total_work = exact_carcass_work(&work)? / BigInt::from(1000);
@@ -299,9 +299,9 @@ pub(crate) fn settle_all_exact_combined(
         let culture = building.recipe_state.culture.clone();
         let mut candidates = Vec::new();
         for recipe in &method.recipes {
-            let work = ExactRatio::new(
-                recipe.work_milli.into(),
-                BigInt::from(1000) * BigInt::from(recipe.input_units),
+            let work = ExactRatio::from_unsigned(
+                u128::from(recipe.work_milli),
+                1000_u128 * u128::from(recipe.input_units),
             );
             let mut share = 1000_u64;
             let mut species_index = None;
@@ -549,6 +549,36 @@ pub(crate) fn settle_all_exact_combined(
                     RecipeInput::Butcher(name) if !pantry_only => {
                         let index = species.expect("butcher species was resolved");
                         let line = herd_standard_level(rules, soft_limits[index].unwrap_or(0));
+                        // Batch complete carcasses in O(1) when running untraced business-surplus forecasts.
+                        if trace.is_none()
+                            && output_attribution.is_none()
+                            && recipe.work_milli > 0
+                            && building.herds[index] > 0
+                            && capacity > zero()
+                            && let Some(surplus) = business_surplus.as_deref_mut()
+                            && surplus[index] > 0
+                        {
+                            let work_per_head =
+                                ExactRatio::from_unsigned(u128::from(recipe.work_milli), 1000);
+                            let whole_fit =
+                                u64::try_from((&capacity / &work_per_head).to_integer())
+                                    .unwrap_or(u64::MAX);
+                            let whole_heads = whole_fit.min(surplus[index]);
+                            if whole_heads > 0 {
+                                surplus[index] -= whole_heads;
+                                slaughter[index] =
+                                    slaughter[index].checked_add(whole_heads).ok_or_else(|| {
+                                        missing_data("recipe.mixed".into(), "slaughter overflow")
+                                    })?;
+                                capacity -= ExactRatio::from(whole_heads) * work_per_head;
+                                for (id, &amount) in &recipe.outputs_milli {
+                                    *made.entry(id.clone()).or_insert_with(zero) +=
+                                        ExactRatio::from(
+                                            u128::from(amount) * u128::from(whole_heads),
+                                        );
+                                }
+                            }
+                        }
                         while capacity > zero()
                             && building.herds[index] > 0
                             && business_surplus.as_ref().map_or_else(

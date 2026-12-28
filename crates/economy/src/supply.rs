@@ -47,12 +47,193 @@ struct CacheState {
     /// Two-slot MRU per building so alternating `day_prices` and live `prices_milli`
     /// across noon, supper, views, and trader looks never thrash each other.
     buildings: Vec<[Option<CachedBuilding>; 2]>,
+    /// Per-building memoization for year-768 base-price annual targets (`building_target_cap`).
+    base_targets: Vec<Option<(TargetsKey, std::sync::Arc<Vec<Purpose>>)>>,
+    /// Per-building memoization for `projected_milk_food` used by noon/supper views.
+    milk_food: Vec<Option<(MilkFoodKey, u64)>>,
     #[cfg(test)]
     disabled: bool,
     #[cfg(test)]
     target_computations: usize,
     #[cfg(test)]
     plan_computations: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum MilkFoodStockKey {
+    Exact {
+        stock: Vec<u64>,
+        communal: Option<Vec<u64>>,
+    },
+    /// For milk-only buildings whose recipes never read stock:
+    /// `yearly_recipe_projection_inner` only mutates `stock[i]` via `checked_add(made)`.
+    /// Reusing the cached value is exact iff `building.stock.len() == added.len()` and
+    /// `building.stock[i].checked_add(added[i]).is_some()` for every good.
+    OutputBounds(Vec<u64>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MilkFoodLevelKey {
+    method: u32,
+    ground: Option<String>,
+    boat: Option<u32>,
+    paused: bool,
+    ore_factor_pm: u16,
+    weight_pm: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MilkFoodSpoiledInputs {
+    spoiled_milli: BTreeMap<String, u64>,
+    spoiled_fractions: BTreeMap<String, crate::RecipeFraction>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MilkFoodKey {
+    year: u16,
+    month: u8,
+    kind: String,
+    form: crate::BuildingForm,
+    units: u32,
+    levels: u32,
+    method_levels: Vec<u32>,
+    level_records: Vec<MilkFoodLevelKey>,
+    employment_jobs: Vec<BTreeMap<String, u64>>,
+    herds: Vec<u64>,
+    herd_grazing_sums: Vec<u64>,
+    culture: Option<String>,
+    fleece: BTreeMap<String, u64>,
+    work_in_hand: BTreeMap<String, crate::WorkInHand>,
+    pantry_milli: BTreeMap<String, u64>,
+    pantry_fractions: BTreeMap<String, crate::RecipeFraction>,
+    /// Populated only when `pantry_milli`, `pantry_fractions`, or `work_in_hand` is non-empty,
+    /// because `projected_milk_food` only touches `spoiled_*` during pantry expiry or discarded work.
+    spoiled_inputs: Option<MilkFoodSpoiledInputs>,
+    stock_key: MilkFoodStockKey,
+}
+
+impl MilkFoodKey {
+    fn from_building(
+        building: &crate::BuildingState,
+        year: u16,
+        month: u8,
+        uses_stock: bool,
+        added_stock: Vec<u64>,
+    ) -> Self {
+        let stock_key = if uses_stock {
+            MilkFoodStockKey::Exact {
+                stock: building.stock.clone(),
+                communal: building
+                    .storehouse_accounts
+                    .as_ref()
+                    .map(|a| a.communal.clone()),
+            }
+        } else {
+            MilkFoodStockKey::OutputBounds(added_stock)
+        };
+        let has_spoilable_state = !building.recipe_state.pantry_milli.is_empty()
+            || !building.recipe_state.pantry_fractions.is_empty()
+            || !building.recipe_state.work_in_hand.is_empty();
+        Self {
+            year,
+            month,
+            kind: building.kind.clone(),
+            form: building.form,
+            units: building.units,
+            levels: building.levels,
+            method_levels: building.method_levels.clone(),
+            level_records: building
+                .level_records
+                .iter()
+                .map(|r| MilkFoodLevelKey {
+                    method: r.method,
+                    ground: r.ground.clone(),
+                    boat: r.boat,
+                    paused: r.paused,
+                    ore_factor_pm: r.ore_factor_pm,
+                    weight_pm: r.weight_pm,
+                })
+                .collect(),
+            employment_jobs: building
+                .employment
+                .iter()
+                .map(|entry| entry.jobs.clone())
+                .collect(),
+            herds: building.herds.clone(),
+            herd_grazing_sums: building.herd_grazing_sums.clone(),
+            culture: building.recipe_state.culture.clone(),
+            fleece: building.recipe_state.fleece.clone(),
+            work_in_hand: building.recipe_state.work_in_hand.clone(),
+            pantry_milli: building.recipe_state.pantry_milli.clone(),
+            pantry_fractions: building.recipe_state.pantry_fractions.clone(),
+            spoiled_inputs: has_spoilable_state.then(|| MilkFoodSpoiledInputs {
+                spoiled_milli: building.recipe_state.spoiled_milli.clone(),
+                spoiled_fractions: building.recipe_state.spoiled_fractions.clone(),
+            }),
+            stock_key,
+        }
+    }
+
+    fn matches(&self, building: &crate::BuildingState, year: u16, month: u8) -> bool {
+        self.year == year
+            && self.month == month
+            && self.form == building.form
+            && self.units == building.units
+            && self.levels == building.levels
+            && self.kind == building.kind
+            && self.method_levels == building.method_levels
+            && self.herds == building.herds
+            && self.herd_grazing_sums == building.herd_grazing_sums
+            && self.level_records.len() == building.level_records.len()
+            && self
+                .level_records
+                .iter()
+                .zip(&building.level_records)
+                .all(|(k, r)| {
+                    k.method == r.method
+                        && k.ground == r.ground
+                        && k.boat == r.boat
+                        && k.paused == r.paused
+                        && k.ore_factor_pm == r.ore_factor_pm
+                        && k.weight_pm == r.weight_pm
+                })
+            && self.employment_jobs.len() == building.employment.len()
+            && self
+                .employment_jobs
+                .iter()
+                .zip(&building.employment)
+                .all(|(jobs, entry)| *jobs == entry.jobs)
+            && self.culture == building.recipe_state.culture
+            && self.fleece == building.recipe_state.fleece
+            && self.work_in_hand == building.recipe_state.work_in_hand
+            && self.pantry_milli == building.recipe_state.pantry_milli
+            && self.pantry_fractions == building.recipe_state.pantry_fractions
+            && match &self.spoiled_inputs {
+                None => true,
+                Some(inputs) => {
+                    inputs.spoiled_milli == building.recipe_state.spoiled_milli
+                        && inputs.spoiled_fractions == building.recipe_state.spoiled_fractions
+                }
+            }
+            && match &self.stock_key {
+                MilkFoodStockKey::Exact { stock, communal } => {
+                    *stock == building.stock
+                        && communal.as_deref()
+                            == building
+                                .storehouse_accounts
+                                .as_ref()
+                                .map(|a| a.communal.as_slice())
+                }
+                MilkFoodStockKey::OutputBounds(added) => {
+                    building.stock.len() == added.len()
+                        && building
+                            .stock
+                            .iter()
+                            .zip(added)
+                            .all(|(&held, &made)| held.checked_add(made).is_some())
+                }
+            }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -281,6 +462,134 @@ pub(crate) fn recipe_supplies(
     Ok(supplies)
 }
 
+/// Memoized `recipe::projected_milk_food` stored in `place.supply_cache`.
+///
+/// # Errors
+/// Returns an error when saved building or rule dimensions are inconsistent.
+pub(crate) fn cached_projected_milk_food(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    index: usize,
+    year: u16,
+    month: u8,
+) -> Result<u64, DataError> {
+    let building = place
+        .buildings
+        .get(index)
+        .ok_or_else(|| missing_data("recipe.projection".into(), "unknown building index"))?;
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == building.kind)
+        .ok_or_else(|| missing_data("recipe.projection".into(), "unknown building"))?;
+    let mut has_milk = false;
+    let mut uses_stock = false;
+    for record in &building.level_records {
+        if let Some(method) = definition.methods.get(record.method as usize) {
+            for r in &method.recipes {
+                if matches!(r.input, crate::RecipeInput::Milk(_)) {
+                    has_milk = true;
+                }
+                if matches!(
+                    r.input,
+                    crate::RecipeInput::Good(_) | crate::RecipeInput::Class(_)
+                ) || !r.extra_inputs.is_empty()
+                {
+                    uses_stock = true;
+                }
+            }
+        }
+    }
+    if !has_milk {
+        return Ok(0);
+    }
+    let mut cache = place
+        .supply_cache
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    #[cfg(test)]
+    if cache.disabled {
+        return recipe::projected_milk_food(rules, building, year, month);
+    }
+    if cache
+        .rules
+        .as_ref()
+        .is_none_or(|previous| !std::sync::Arc::ptr_eq(previous, &rules.supply_rules_identity.0))
+    {
+        cache.buildings.clear();
+        cache.base_targets.clear();
+        cache.milk_food.clear();
+        cache.rules = Some(std::sync::Arc::clone(&rules.supply_rules_identity.0));
+    }
+    if cache.milk_food.len() <= index {
+        cache.milk_food.resize_with(index + 1, || None);
+    }
+    if let Some((key, value)) = &cache.milk_food[index]
+        && key.matches(building, year, month)
+    {
+        return Ok(*value);
+    }
+    let (value, added_stock) =
+        recipe::projected_milk_food_with_added(rules, building, year, month)?;
+    cache.milk_food[index] = Some((
+        MilkFoodKey::from_building(building, year, month, uses_stock, added_stock),
+        value,
+    ));
+    Ok(value)
+}
+
+/// Memoized year-768 base-price annual targets for `building_target_cap` in `place.supply_cache`.
+pub(crate) fn cached_base_annual_targets(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    index: usize,
+    definition: &crate::BuildingType,
+    base_prices: &[u64],
+) -> Result<std::sync::Arc<Vec<Purpose>>, DataError> {
+    let building = &place.buildings[index];
+    let mut cache = place
+        .supply_cache
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    #[cfg(test)]
+    if cache.disabled {
+        return annual_targets(rules, definition, building, 768, base_prices)
+            .map(std::sync::Arc::new);
+    }
+    if cache
+        .rules
+        .as_ref()
+        .is_none_or(|previous| !std::sync::Arc::ptr_eq(previous, &rules.supply_rules_identity.0))
+    {
+        cache.buildings.clear();
+        cache.base_targets.clear();
+        cache.milk_food.clear();
+        cache.rules = Some(std::sync::Arc::clone(&rules.supply_rules_identity.0));
+    }
+    if cache.base_targets.len() <= index {
+        cache.base_targets.resize_with(index + 1, || None);
+    }
+    if let Some((key, targets)) = &cache.base_targets[index]
+        && key.matches(building, 768, base_prices)
+    {
+        return Ok(std::sync::Arc::clone(targets));
+    }
+    let targets = std::sync::Arc::new(annual_targets(
+        rules,
+        definition,
+        building,
+        768,
+        base_prices,
+    )?);
+    cache.base_targets[index] = Some((
+        TargetsKey::from_building(building, 768, base_prices),
+        std::sync::Arc::clone(&targets),
+    ));
+    Ok(targets)
+}
+
 impl CacheState {
     /// The building's entry, made anew if anything its year of work depends on has changed.
     fn building(
@@ -296,6 +605,8 @@ impl CacheState {
             !std::sync::Arc::ptr_eq(previous, &rules.supply_rules_identity.0)
         }) {
             self.buildings.clear();
+            self.base_targets.clear();
+            self.milk_food.clear();
             self.rules = Some(std::sync::Arc::clone(&rules.supply_rules_identity.0));
         }
         if self.buildings.len() <= index {

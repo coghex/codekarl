@@ -5,7 +5,6 @@
 //! and work penalties follow the same row as every environmental condition.
 
 use ck_sim::exact_ratio::ExactRatio;
-use num_bigint::BigInt;
 
 use crate::{
     PopState, Rules,
@@ -133,6 +132,18 @@ pub fn disability_day(
     place: &mut crate::PlaceState,
     named: &[crate::population::Population],
 ) -> Result<(), crate::DataError> {
+    let mut next = place.clone();
+    disability_day_in_place(rules, &mut next, named)?;
+    *place = next;
+    Ok(())
+}
+
+/// Mutates `place` directly inside a caller-owned transaction. On error `place` may be partially modified.
+pub(crate) fn disability_day_in_place(
+    rules: &Rules,
+    next: &mut crate::PlaceState,
+    named: &[crate::population::Population],
+) -> Result<(), crate::DataError> {
     use crate::place_deaths::CausePool;
     let fail = || {
         crate::missing_data(
@@ -140,7 +151,6 @@ pub fn disability_day(
             "inconsistent census or condition membership",
         )
     };
-    let mut next = place.clone();
     for pop_index in 0..next.pops.len() {
         let Some(census) = named.get(pop_index) else {
             return Err(fail());
@@ -155,28 +165,24 @@ pub fn disability_day(
                     let Some(conditions) = next.pops[pop_index].condition_states.as_mut() else {
                         continue;
                     };
-                    if conditions
+                    let Ok(index) = conditions
                         .ids()
                         .binary_search_by(|id| id.as_str().cmp(&row.id))
-                        .is_err()
-                    {
+                    else {
                         continue;
-                    }
-                    let Some(sick) = conditions.cell(cell).and_then(|members| {
-                        let index = conditions
-                            .ids()
-                            .binary_search_by(|id| id.as_str().cmp(&row.id))
-                            .ok()?;
-                        members.states().nth(index)?.get(1).copied()
-                    }) else {
+                    };
+                    let Some(sick) = conditions
+                        .cell(cell)
+                        .and_then(|members| members.states().nth(index)?.get(1).copied())
+                    else {
                         return Err(fail());
                     };
                     if sick == 0 {
                         continue;
                     }
-                    let expected = ExactRatio::new(
-                        BigInt::from(sick) * BigInt::from(row.disability_pm_year),
-                        365_000.into(),
+                    let expected = ExactRatio::from_unsigned(
+                        u128::from(sick) * u128::from(row.disability_pm_year),
+                        365_000,
                     );
                     let Some(whole) = conditions.disability_flow(cell, &row.id, 1, &expected)
                     else {
@@ -186,11 +192,11 @@ pub fn disability_day(
                         let fixed = Some(CausePool::Condition(&row.id, 1));
                         if stage == Stage::Adult {
                             crate::place_disability::move_adult(
-                                rules, &mut next, pop_index, census, sex, fixed,
+                                rules, next, pop_index, census, sex, fixed,
                             )?;
                         } else {
                             crate::place_disability::mark_child(
-                                &mut next, pop_index, census, sex, stage, fixed,
+                                next, pop_index, census, sex, stage, fixed,
                             )?;
                         }
                     }
@@ -198,7 +204,6 @@ pub fn disability_day(
             }
         }
     }
-    *place = next;
     Ok(())
 }
 
@@ -617,5 +622,16 @@ mod tests {
         }
         assert_eq!(place.pops[0].cells.men.marked_children, 1000);
         assert_eq!(place.pops[0].cells.men.children, 1000);
+    }
+
+    #[test]
+    fn disability_day_rolls_back_first_pop_when_second_pop_lacks_census() {
+        let (rules, mut place, named) = sick_place("heart_disease", 1000, 500, 0, 0, 0);
+        // Add a second pop with no matching entry in `named` so pop 0 mutates first and pop 1 fails.
+        let second = place.pops[0].clone();
+        place.pops.push(second);
+        let before = place.clone();
+        assert!(disability_day(&rules, &mut place, &named).is_err());
+        assert_eq!(place, before);
     }
 }

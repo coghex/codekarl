@@ -29,7 +29,7 @@ pub(super) fn supply_own_buildings(
     let mut supply = OwnSupply::new(rules, place, prices, locks, taste)?;
     supply.share_materials(place)?;
     supply.walk(place)?;
-    supply.keep_for_workshops()
+    supply.keep_for_workshops(place)
 }
 
 /// One noon's own supply, with one running count for each receiving building.
@@ -37,8 +37,9 @@ struct OwnSupply<'a> {
     rules: &'a Rules,
     prices: &'a [u64],
     locks: &'a PlaceEstateLocks,
-    /// The place as the noon began, less what estates hold.
-    view: PlaceState,
+    /// Per-building supply view (with locks excluded and repair reserves credited) for buildings that have a plan.
+    view_buildings: Vec<Option<crate::BuildingState>>,
+    supply_year: u16,
     parts: BuildingParts,
     workshops: Vec<bool>,
     /// Each building's plan. Its wants are lowered copy-on-write when a transfer arrives.
@@ -115,25 +116,32 @@ impl<'a> OwnSupply<'a> {
             .collect::<Result<Vec<_>, DataError>>()?;
         // A home's offers follow what its buildings hold, so they are worked out before anything moves.
         let offers = home_offers(rules, place, supply_ref, locks, taste, &shares, &materials)?;
-        let mut view = locked_view.unwrap_or_else(|| place.clone());
+        let supply_year = supply_ref.supply_year;
+        let mut view_buildings: Vec<Option<crate::BuildingState>> = supply_ref
+            .buildings
+            .iter()
+            .enumerate()
+            .map(|(index, building)| plans[index].is_some().then(|| building.clone()))
+            .collect();
         for (index, building) in place.buildings.iter().enumerate() {
-            if plans[index].is_none() {
+            let Some(view_building) = view_buildings[index].as_mut() else {
                 continue;
-            }
-            if let Some(communal) = view.buildings[index]
+            };
+            if let Some(communal) = view_building
                 .storehouse_accounts
                 .as_ref()
                 .map(|accounts| accounts.communal.clone())
             {
-                view.buildings[index].stock = communal;
+                view_building.stock = communal;
             }
-            crate::supply::credit_repair_reserve(rules, &mut view.buildings[index], building)?;
+            crate::supply::credit_repair_reserve(rules, view_building, building)?;
         }
         let mut supply = Self {
             rules,
             prices,
             locks,
-            view,
+            view_buildings,
+            supply_year,
             parts,
             materials,
             homes: Vec::new(),
@@ -149,12 +157,18 @@ impl<'a> OwnSupply<'a> {
         supply.homes = offers
             .into_iter()
             .enumerate()
-            .map(|(pop, offers)| supply.home(place, pop, offers))
+            .map(|(pop, offers)| supply.home(place, supply_ref, pop, offers))
             .collect::<Result<_, _>>()?;
         Ok(supply)
     }
 
-    fn home(&self, place: &PlaceState, pop: usize, offers: Vec<u64>) -> Result<Home, DataError> {
+    fn home(
+        &self,
+        place: &PlaceState,
+        supply_ref: &PlaceState,
+        pop: usize,
+        offers: Vec<u64>,
+    ) -> Result<Home, DataError> {
         if !self
             .shares
             .iter()
@@ -163,10 +177,10 @@ impl<'a> OwnSupply<'a> {
             return Ok(Home::default());
         }
         let overflow = || missing_data("supply.own".into(), "home total overflow");
-        let (food, line) = crate::swap::food_and_line(self.rules, place, &self.view, pop)?;
+        let (food, line) = crate::swap::food_and_line(self.rules, place, supply_ref, pop)?;
         let household = &place.pops[pop];
         let state = &household.consumption;
-        let stock = &self.view.pops[pop].stock;
+        let stock = &supply_ref.pops[pop].stock;
         let lacks = crate::fuel::fuel_year_target(self.rules, place, household)?
             .checked_add(u128::from(state.comfort_milli))
             .ok_or_else(overflow)?
@@ -236,11 +250,14 @@ impl<'a> OwnSupply<'a> {
         }
         // One good may have come for another that a plan asked for, so the plans are made again from what the buildings hold.
         for building in supplied {
+            let view_building = self.view_buildings[building]
+                .as_ref()
+                .unwrap_or(&place.buildings[building]);
             let plan = crate::supply::plan_order_view_with_reserve(
                 self.rules,
-                &self.view.buildings[building],
+                view_building,
                 &place.buildings[building],
-                self.view.supply_year,
+                self.supply_year,
                 self.prices,
             )?;
             self.plans[building] = Some(Arc::new(plan));
@@ -300,7 +317,9 @@ impl<'a> OwnSupply<'a> {
                     let took = self.send(place, source, pop, receiver, good, units)?;
                     if took > 0 {
                         supplied.insert(receiver);
-                        self.view.buildings[receiver].stock[good] += took;
+                        if let Some(view_building) = self.view_buildings[receiver].as_mut() {
+                            view_building.stock[good] += took;
+                        }
                     }
                     if matches!(source, Source::Store) {
                         self.homes[pop].offers[good] -= took;
@@ -364,11 +383,11 @@ impl<'a> OwnSupply<'a> {
     }
 
     /// Holds back what the workshops still want of one another, from the parts and the counts as the deliveries left them (CK-712).
-    fn keep_for_workshops(self) -> Result<BuildingParts, DataError> {
+    fn keep_for_workshops(self, place: &PlaceState) -> Result<BuildingParts, DataError> {
         let mut parts = self.parts;
         let claims = crate::own_workshops::Claims::new(
             self.rules,
-            &self.view,
+            place,
             self.prices,
             |building, good| parts.has(building, good),
             |receiver| Ok(self.plans[receiver].as_ref().map(|plan| plan.wants.clone())),
@@ -410,15 +429,20 @@ impl<'a> OwnSupply<'a> {
             .map_or(&[][..], |plan| &plan.wants);
         match &mut self.limits[receiver] {
             Some(limits) => Ok(limits),
-            empty => Ok(empty.insert(Limits::for_own_supply(
-                self.rules,
-                place,
-                &self.view,
-                receiver,
-                self.prices,
-                wants,
-                !self.materials[receiver].is_empty(),
-            )?)),
+            empty => {
+                let view_building = self.view_buildings[receiver]
+                    .as_ref()
+                    .unwrap_or(&place.buildings[receiver]);
+                Ok(empty.insert(Limits::for_own_supply_building(
+                    self.rules,
+                    &place.buildings[receiver],
+                    view_building,
+                    self.supply_year,
+                    self.prices,
+                    wants,
+                    !self.materials[receiver].is_empty(),
+                )?))
+            }
         }
     }
 
@@ -639,6 +663,7 @@ enum Month {
 
 impl Limits {
     /// The limits of a building's paid orders: only a workshop has a month of materials.
+    #[cfg(test)]
     pub(super) fn new(
         rules: &Rules,
         place: &PlaceState,
@@ -647,13 +672,31 @@ impl Limits {
         prices: &[u64],
         wants: &[u64],
     ) -> Result<Self, DataError> {
-        let building = &view.buildings[receiver];
-        let (repair, for_work) = repairs(rules, place, view, receiver, prices, wants)?;
+        Self::new_for_building(
+            rules,
+            &place.buildings[receiver],
+            &view.buildings[receiver],
+            view.supply_year,
+            prices,
+            wants,
+        )
+    }
+
+    pub(super) fn new_for_building(
+        rules: &Rules,
+        place_building: &crate::BuildingState,
+        building: &crate::BuildingState,
+        supply_year: u16,
+        prices: &[u64],
+        wants: &[u64],
+    ) -> Result<Self, DataError> {
+        let (repair, for_work) =
+            repairs_for_building(rules, place_building, building, supply_year, prices, wants)?;
         let month = if crate::is_craft_workshop(&building.kind) {
             Month::Workshop(crate::supply::reserve::workshop_month(
                 rules,
                 building,
-                view.supply_year,
+                supply_year,
                 prices,
                 &for_work,
             )?)
@@ -664,6 +707,7 @@ impl Limits {
     }
 
     /// The limits of what its owners bring a building, which has a month of materials wherever its recipes take any.
+    #[cfg(test)]
     fn for_own_supply(
         rules: &Rules,
         place: &PlaceState,
@@ -673,12 +717,33 @@ impl Limits {
         wants: &[u64],
         works: bool,
     ) -> Result<Self, DataError> {
-        let (repair, for_work) = repairs(rules, place, view, receiver, prices, wants)?;
+        Self::for_own_supply_building(
+            rules,
+            &place.buildings[receiver],
+            &view.buildings[receiver],
+            view.supply_year,
+            prices,
+            wants,
+            works,
+        )
+    }
+
+    fn for_own_supply_building(
+        rules: &Rules,
+        place_building: &crate::BuildingState,
+        building: &crate::BuildingState,
+        supply_year: u16,
+        prices: &[u64],
+        wants: &[u64],
+        works: bool,
+    ) -> Result<Self, DataError> {
+        let (repair, for_work) =
+            repairs_for_building(rules, place_building, building, supply_year, prices, wants)?;
         let month = if works {
             Month::Recipes(RecipeMonth::new(
                 rules,
-                &view.buildings[receiver],
-                view.supply_year,
+                building,
+                supply_year,
                 prices,
                 &for_work,
             )?)
@@ -722,22 +787,16 @@ impl Limits {
 /// What a building's repairs still lack of its wants, and the stock they leave for its work.
 ///
 /// Stock that serves repairs cannot serve the month as well. The month counts no opened material, so only whole units are shared.
-fn repairs(
+fn repairs_for_building(
     rules: &Rules,
-    place: &PlaceState,
-    view: &PlaceState,
-    receiver: usize,
+    place_building: &crate::BuildingState,
+    building: &crate::BuildingState,
+    supply_year: u16,
     prices: &[u64],
     wants: &[u64],
 ) -> Result<(Vec<u64>, Vec<u64>), DataError> {
-    let building = &view.buildings[receiver];
-    let repairs = crate::supply::repairs_first(
-        rules,
-        building,
-        &place.buildings[receiver],
-        view.supply_year,
-        prices,
-    )?;
+    let repairs =
+        crate::supply::repairs_first(rules, building, place_building, supply_year, prices)?;
     let lacks = repairs.wants.iter().zip(wants);
     let kept = building.stock.iter().zip(&repairs.protected);
     Ok((

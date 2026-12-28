@@ -33,7 +33,11 @@ pub(super) fn class_ranking(
         if supplied == 0 {
             continue;
         }
-        let quality_pm = quality.get(&good.id).copied().unwrap_or(1000);
+        let quality_pm = if quality.is_empty() {
+            1000
+        } else {
+            quality.get(&good.id).copied().unwrap_or(1000)
+        };
         if quality_pm == 0 {
             return Err(missing_data(
                 "class.quality".to_owned(),
@@ -106,6 +110,9 @@ pub(super) fn comfort_holding(
         .iter()
         .zip(stock)
         .try_fold(0_u128, |total, (good, &units)| {
+            if units == 0 {
+                return Some(total);
+            }
             total.checked_add(comfort_heat(good, u128::from(units)))
         })
         .ok_or_else(overflow)?;
@@ -126,9 +133,12 @@ pub(super) fn fuel_holding(rules: &Rules, stock: &[u64], hearth: u64) -> Result<
         .goods
         .iter()
         .zip(stock)
-        .try_fold(u128::from(hearth), |total, (good, amount)| {
+        .try_fold(u128::from(hearth), |total, (good, &amount)| {
+            if amount == 0 {
+                return Ok(total);
+            }
             total
-                .checked_add(good.category_supplied("fuel", u128::from(*amount)))
+                .checked_add(good.category_supplied("fuel", u128::from(amount)))
                 .ok_or_else(|| missing_data("fuel.holding".to_owned(), "holding overflow"))
         })
 }
