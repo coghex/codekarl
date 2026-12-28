@@ -140,6 +140,16 @@ impl Good {
     }
 }
 
+/// What the data say of a class of goods as a whole.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct GoodsClass {
+    /// A building that works with the class has room for each member alone, and at the market it orders a dearer member for what the
+    /// cheaper ones on offer do not cover (CK-802). Other classes are ordered as their cheapest member.
+    #[serde(default)]
+    pub alternatives: bool,
+}
+
 /// A population type's startup and employment rules.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

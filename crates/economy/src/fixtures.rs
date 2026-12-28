@@ -1034,3 +1034,76 @@ fn order_whole_household_trip(rules: &Rules, state: &mut EconomyState, now: u64)
     };
     state.order_trade(rules, 0, PEASANT, plan, now).unwrap();
 }
+
+/// A smithy of one level with a full year of everything it wants, owned by this household (CK-802).
+#[cfg(test)]
+pub(crate) fn full_smithy(rules: &Rules, place: &mut PlaceState, pop: usize) -> usize {
+    let mut smithy =
+        crate::craft_workshop(rules, place.pops.len(), "smithy", 1, Some("isles".into())).unwrap();
+    smithy.opening_owner = Some(u32::try_from(pop).unwrap());
+    place.buildings.push(smithy);
+    for pop in &mut place.pops {
+        pop.employment.push(Employment::default());
+    }
+    let shop = place.buildings.len() - 1;
+    for _ in 0..8 {
+        let wants = building_wants(rules, place, shop).wants;
+        for (held, want) in place.buildings[shop].stock.iter_mut().zip(wants) {
+            *held += want;
+        }
+    }
+    shop
+}
+
+/// What a building's plan keeps and wants at the place's prices.
+#[cfg(test)]
+pub(crate) fn building_wants(
+    rules: &Rules,
+    place: &PlaceState,
+    building: usize,
+) -> crate::supply::StockPlan {
+    let mut view = place.clone();
+    crate::budget::building_plan(rules, place, &mut view, building, &place.prices_milli)
+        .unwrap()
+        .unwrap()
+}
+
+/// How many handles a smithy still needs for its year, in thousandths rounded up.
+#[cfg(test)]
+pub(crate) fn handles_needed(rules: &Rules, place: &PlaceState, shop: usize) -> u64 {
+    let plan = building_wants(rules, place, shop);
+    let need = plan
+        .choices
+        .first()
+        .map(|choice| &choice.need * num_bigint::BigInt::from(1000));
+    need.map_or(0, |need| u64::try_from(need.ceil().to_integer()).unwrap())
+}
+
+/// Leaves a smithy with so little wood and bone that it needs this many handles, or less than one fewer.
+#[cfg(test)]
+pub(crate) fn handles_short(rules: &Rules, place: &mut PlaceState, shop: usize, handles: u64) {
+    let [wood, bone] = ["hardwood", "bone"].map(|id| good(rules, id));
+    place.buildings[shop].stock[wood] = 0;
+    place.buildings[shop].stock[bone] = 0;
+    while handles_needed(rules, place, shop) > (handles + 20) * 1000 {
+        place.buildings[shop].stock[wood] += 1;
+    }
+    while handles_needed(rules, place, shop) > handles * 1000 {
+        place.buildings[shop].stock[bone] += 2;
+    }
+    let needed = handles_needed(rules, place, shop);
+    assert!(needed > (handles - 1) * 1000, "{needed}");
+}
+
+/// Every household has its year of heat in turf and no wood.
+#[cfg(test)]
+pub(crate) fn warm_by_turf(rules: &Rules, place: &mut PlaceState) {
+    let [wood, turf] = ["hardwood", "peat"].map(|id| good(rules, id));
+    let heat = rules.goods[turf].category_supplied("fuel", 1);
+    for pop in 0..place.pops.len() {
+        let year = fuel::fuel_year_target(rules, place, &place.pops[pop]).unwrap();
+        place.pops[pop].stock[wood] = 0;
+        place.pops[pop].stock[turf] = u64::try_from(year.div_ceil(heat)).unwrap();
+        place.pops[pop].consumption.hearth_milli = 0;
+    }
+}

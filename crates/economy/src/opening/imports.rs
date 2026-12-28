@@ -18,6 +18,7 @@ use crate::choose::{Party, Ways};
 use crate::expedition::{Hours, ratio};
 use crate::opening::shipped_parties;
 use crate::opening_replay::StageAHandoff;
+use crate::salt_asks::salt_reach;
 use crate::{DataError, EconomyState, PlaceState, Rules, missing_data};
 
 fn error(problem: &str) -> DataError {
@@ -215,7 +216,7 @@ pub fn import_goods(
 }
 
 /// The greatest clipped one-way time at which any pop or building of a place is given a positive share: `floor(1000 - reach * t /
-/// limit)` is positive for `t` at most `999 * limit / reach`, for the greatest limit among the pops and the buildings asked for.
+/// limit)` is positive for `t` at most `999 * limit / reach`, for the greatest of the pops' salt reach and the limits of the buildings asked for.
 fn farthest(rules: &Rules, place: &PlaceState, limits: &[Option<u64>]) -> Option<Hours> {
     let reach = rules.expedition.opening.reach_pm;
     if reach == 0 {
@@ -224,7 +225,8 @@ fn farthest(rules: &Rules, place: &PlaceState, limits: &[Option<u64>]) -> Option
     place
         .pops
         .iter()
-        .filter_map(|pop| rules.expedition.limit_hours.get(&pop.kind).copied())
+        // Every home asks for its table salt as far as the salt reach (CK-787).
+        .filter_map(|_| salt_reach(rules))
         .chain(limits.iter().flatten().copied())
         .max()
         .map(|limit| ratio(999 * u128::from(limit), u128::from(reach)))

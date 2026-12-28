@@ -84,12 +84,17 @@ fn the_shipped_singletons_reserve_their_inputs_and_nothing_for_containers() {
     );
 
     let (mut place, smithy) = place_with(&rules, "smithy", &[("smithing", 1)]);
-    for (id, held) in [("wrought_iron", 1_000), ("charcoal", 1_000)] {
+    for (id, held) in [
+        ("wrought_iron", 1_000),
+        ("charcoal", 1_000),
+        ("bone", 1_000),
+    ] {
         place.buildings[smithy].stock[good(&rules, id)] = held;
     }
     let smithing = method_index(&rules, "smithy", "smithing");
     let protection = compute(&rules, &place, YEAR, None);
-    // Two places at 0.6 work-days a batch make 3,650/3 batches a year, 100 in thirty days; a batch takes 6/5 iron and one charcoal.
+    // Two places at 0.6 work-days a batch make 3,650/3 batches a year, 100 in thirty days; a batch takes 6/5 iron, one charcoal and a
+    // handle, here two pounds of bone (CK-802).
     assert_eq!(
         recipe_units(&protection, &rules, smithy, smithing, "wrought_iron"),
         120
@@ -97,6 +102,10 @@ fn the_shipped_singletons_reserve_their_inputs_and_nothing_for_containers() {
     assert_eq!(
         recipe_units(&protection, &rules, smithy, smithing, "charcoal"),
         100
+    );
+    assert_eq!(
+        recipe_units(&protection, &rules, smithy, smithing, "bone"),
+        200
     );
 }
 

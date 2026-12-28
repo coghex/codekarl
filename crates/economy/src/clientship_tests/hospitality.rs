@@ -556,7 +556,8 @@ fn ck612_hospitality_without_personal_ticking_goods_matches_accepted_state() {
     let digest = ck_sim::fnv1a(&state.to_bytes().unwrap());
     // CK-680 saves what a building has dug and may dig.
     // CK-724 adds a good, tallow, to every list kept by good.
-    assert_eq!(digest, 0xb1a2_b1d9_723e_9d6b);
+    // CK-802 adds two more, bone and sheepskins.
+    assert_eq!(digest, 0xf539_6af0_9a6b_30fb);
 }
 
 #[test]

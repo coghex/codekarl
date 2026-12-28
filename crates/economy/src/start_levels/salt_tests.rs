@@ -268,3 +268,38 @@ fn a_raise_asks_for_no_second_year_of_salt() {
     assert_eq!((demand.order[salt], demand.target_order[salt]), (365, 365));
     assert!(demand.target_order[oats] > demand.order[oats]);
 }
+
+#[test]
+fn what_others_ask_for_is_boiled_by_the_same_rules() {
+    let mut rules = rules(1);
+    // A hungry place with a food level to place boils nothing, whatever is asked.
+    let mut hungry = demand(&rules, 40, 1000, &[("hardwood", 10_000)], false);
+    hungry.ask_for_salt(&rules, 6_000).unwrap();
+    assert_eq!(farm(&rules, 2, coast(), &mut hungry), [FIELD; 2]);
+    for building in &mut rules.buildings {
+        building.methods.retain(|method| method.id == SALT);
+    }
+    let salt = good(&rules, "sea_salt");
+    let homes = 392_000 - BURNT;
+    let wood = |levels: u128| [("hardwood", (homes + levels * BURNT).div_ceil(1000))];
+    // 40 people's 365 pounds and 6,000 more: one level leaves 245 open, which lets the second in.
+    let boiled = |asked, levels, fed, trial| {
+        let mut demand = demand(&rules, 40, homes, &wood(levels), fed);
+        demand.ask_for_salt(&rules, asked).unwrap();
+        assert_eq!(demand.order[salt], 365 + asked);
+        if trial {
+            demand.filled_containers = None;
+        }
+        let placed = farm(&rules, 40, coast(), &mut demand).len();
+        assert_eq!(demand.target_order[salt], 365 + asked);
+        let fuel = demand.target_need[FUEL] - homes;
+        assert_eq!(fuel, u128::try_from(placed).unwrap() * BURNT);
+        placed
+    };
+    assert_eq!(boiled(0, 2, true, false), 1);
+    assert_eq!(boiled(6_000, 2, true, false), 2);
+    assert_eq!(boiled(6_000, 1, true, false), 1);
+    // No level is left that adds food, so a hungry place boils as one that is fed. A trial of the herds boils none.
+    assert_eq!(boiled(6_000, 2, false, false), 2);
+    assert_eq!(boiled(6_000, 2, true, true), 0);
+}

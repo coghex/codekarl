@@ -582,7 +582,12 @@ mod tests {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml");
         let mut rules = crate::Rules::load(path).unwrap();
-        for (id, expected) in [("wool", 150), ("linen", 120), ("hides", 800)] {
+        for (id, expected) in [
+            ("wool", 150),
+            ("linen", 120),
+            ("hides", 800),
+            ("sheepskins", 70),
+        ] {
             assert_eq!(
                 rules
                     .goods

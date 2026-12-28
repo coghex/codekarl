@@ -175,6 +175,7 @@ pub(super) fn run(arguments: impl IntoIterator<Item = String>) -> Result<String,
         date,
         seed,
         weather.as_ref(),
+        None,
     )?;
     finalize_soak_date(&rules, &mut state, date, weather.as_ref())?;
     let csv = simulate(
@@ -481,6 +482,10 @@ fn finish_no_trade(
         .map_err(|error| error.to_string())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The start receives each map-derived input explicitly, as the harness does."
+)]
 fn scenario_stage_a(
     assets: &Path,
     directory: &Path,
@@ -489,6 +494,7 @@ fn scenario_stage_a(
     first_date: Date,
     seed: u64,
     weather: Option<&crate::game::setup::WeatherData>,
+    ways: Option<&mut dyn ck_economy::Ways>,
 ) -> Result<(EconomyState, ck_economy::opening_replay::StageAHandoff), String> {
     let (_, data, starts) = crate::game::economy::starting_economy_inputs(assets, directory, map)?
         .ok_or("soak has no economy")?;
@@ -502,9 +508,16 @@ fn scenario_stage_a(
         .map(|weather| weather.normal_fuel_climate(start, rules.fuel_heat_base_tenths))
         .transpose()?
         .unwrap_or_default();
-    let (mut state, _) =
-        ck_economy::build_structural_state(rules, &data, &starts, start, map.start_seed, &climate)
-            .map_err(|error| error.to_string())?;
+    let start_seed = map.start_seed;
+    let (mut state, _) = match ways {
+        Some(ways) => ck_economy::build_structural_state_with_ways(
+            rules, &data, &starts, start, start_seed, &climate, ways,
+        ),
+        None => {
+            ck_economy::build_structural_state(rules, &data, &starts, start, start_seed, &climate)
+        }
+    }
+    .map_err(|error| error.to_string())?;
     let named = initialize_people(rules, &mut state, first_date, seed, Some(map))?;
     let people = ck_economy::OpeningPeople {
         seed: map.start_seed,
@@ -790,16 +803,25 @@ fn looks_report(
         .map_err(|error| error.to_string())?
         .hours();
     let first_date = date;
-    let (mut state, handoff) =
-        scenario_stage_a(assets, directory, &rules, map, date, seed, weather)?;
+    // The start asks the routes too, so they are worked before it (CK-787). `begin` works those of every place on every core (CK-478).
+    let routed = Instant::now();
+    ways.begin(states.clone())?;
+    let routes_time = routed.elapsed();
+    let start_with = |ways: Option<&mut dyn ck_economy::Ways>| {
+        let (mut state, handoff) =
+            scenario_stage_a(assets, directory, &rules, map, date, seed, weather, ways)?;
+        ck_economy::place_hour::opening(&rules, &mut state, date.hour)
+            .map_err(|error| error.to_string())?;
+        Ok::<_, String>((state, handoff))
+    };
+    let (mut state, handoff) = start_with(Some(&mut ways))?;
     let degree_hours = crate::game::setup::degree_hours_for(weather, &rules, date)?;
-    ck_economy::place_hour::opening(&rules, &mut state, date.hour)
-        .map_err(|error| error.to_string())?;
     let maps = crate::game::setup::JointMaps::new(map);
     // The same game without trade, for the hunger and deaths to be read against (section 13), when a whole year is run.
     let baseline = if hours_limit.is_none() || compare {
         // The same hours from the same first hour, the daily economy alone: the same calendar and reporting boundaries as the run with trade.
-        let (mut alone, mut at, mut csv) = (state.clone(), date, String::new());
+        // Its start has no routes either.
+        let ((mut alone, _), mut at, mut csv) = (start_with(None)?, date, String::new());
         finish_no_trade(&rules, &mut alone, &degree_hours)?;
         ck_economy::initialize_supper(&rules, &mut alone, start)
             .map_err(|error| error.to_string())?;
@@ -841,9 +863,8 @@ fn looks_report(
         keep,
         ..Watcher::default()
     };
-    // The opening includes working the routes of every place on every core (CK-478), which `begin` does for an eager network.
+    // The opening's time includes working the routes, above.
     let opened = Instant::now();
-    ways.begin(states.clone())?;
     let opened_with = ck_economy::run_opening(
         &rules,
         &mut state,
@@ -856,7 +877,7 @@ fn looks_report(
     )
     .map_err(|error| error.to_string())?;
     ck_economy::initialize_supper(&rules, &mut state, start).map_err(|error| error.to_string())?;
-    let opening_time = opened.elapsed();
+    let opening_time = routes_time + opened.elapsed();
     let mut trace_text = std::mem::take(&mut opening.text);
     if keep {
         writeln!(trace_text, "opening digest {:016x}", full_digest(&state))
@@ -1986,8 +2007,17 @@ mod tests {
             day: map.start.day,
             hour: map.start.hour,
         };
-        let (mut state, _) =
-            scenario_stage_a(assets, &scenario, &rules, &map, date, 42, Some(&weather)).unwrap();
+        let (mut state, _) = scenario_stage_a(
+            assets,
+            &scenario,
+            &rules,
+            &map,
+            date,
+            42,
+            Some(&weather),
+            None,
+        )
+        .unwrap();
         ck_economy::place_hour::opening(&rules, &mut state, date.hour).unwrap();
         let degree_hours =
             crate::game::setup::degree_hours_for(Some(&weather), &rules, date).unwrap();

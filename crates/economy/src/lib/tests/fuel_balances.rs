@@ -305,7 +305,7 @@ fn shipped_fuel_goods_have_the_authored_properties() {
     for (id, tags, supply, (unit, weight), volume, price, cap) in [
         (
             "hardwood",
-            vec!["wood", "fuel", "roundwood", "container"],
+            vec!["wood", "fuel", "roundwood", "container", "handle"],
             1000,
             ("load", 50_000),
             100_000,

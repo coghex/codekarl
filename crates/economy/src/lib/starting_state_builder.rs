@@ -37,6 +37,7 @@ pub(super) fn starting_state_with_payday(
     start_year: u16,
     seed: u64,
     climate: &BTreeMap<String, StartFuelClimate>,
+    asked: &BTreeMap<String, u128>,
 ) -> Result<(EconomyState, Vec<String>), DataError> {
     if !(1..=12).contains(&start_month) {
         return Err(DataError {
@@ -303,6 +304,9 @@ pub(super) fn starting_state_with_payday(
         } else {
             StartDemand::with_fuel_climate(rules, &pops, 365, 0, location.latitude_e4)?
         };
+        if let Some(asked) = asked.get(&location.id) {
+            demand.ask_for_salt(rules, *asked)?;
+        }
         // What nobody holds yet when the place's turn comes. An island's listed camps may take of it (CK-740).
         let mut free = FreeGround::of(rules, &location.land, &held);
         // Authored lumber camps are placed first (CK-498): they claim their forest and are credited to the fuel need before any pick.

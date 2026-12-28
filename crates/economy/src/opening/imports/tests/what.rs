@@ -20,13 +20,13 @@ fn tools_only(rules: &mut Rules, input: RecipeInput, batches: u64) {
     recipe_of(rules, input, 1000, 1, batches);
 }
 
-/// A pop of 10 people holding 55 of its 60 sea salt, and a maker `hours` away that may send plenty: what the pop holds after, and the
+/// A pop of 10 people holding 87 of its 92 sea salt, and a maker `hours` away that may send plenty: what the pop holds after, and the
 /// report.
 fn salt_run(hours: u64) -> (u64, crate::opening::imports::ImportReport) {
     let rules = rules();
     let salt = good(&rules, "sea_salt");
     let mut home = place(&rules, "home", 6, 4);
-    home.pops[0].stock[salt] = 55;
+    home.pops[0].stock[salt] = 87;
     let maker = place(&rules, "maker", 6, 4);
     let mut world = state(vec![home, maker]);
     let made = handoff(&rules, &world, &[("maker", "sea_salt", 9, 1000)]);
@@ -40,12 +40,12 @@ fn salt_run(hours: u64) -> (u64, crate::opening::imports::ImportReport) {
 }
 
 #[test]
-fn salt_asks_for_the_five_a_pop_lacks_against_a_target_of_sixty() {
+fn salt_asks_for_the_five_a_pop_lacks_of_its_year() {
     let (held, report) = salt_run(0);
-    assert_eq!(held, 60);
+    assert_eq!(held, 92);
     assert_eq!(report.goods[good(&rules(), "sea_salt")], (5, 1));
-    // At 23 hours the nearness is 42 per-mille, so the 60 of the target give 2 and not the 5 that lack.
-    assert_eq!(salt_run(23).0, 57);
+    // At 71 hours the nearness is 13 per-mille, so the 92 of the year give 1 and not the 5 that lack.
+    assert_eq!(salt_run(71).0, 88);
 }
 
 #[test]
@@ -707,4 +707,29 @@ fn a_salt_pan_makes_no_room_for_tallow_brought_in() {
     };
     assert_eq!([true, false].map(|pan| found(pan, "tallow")), [0, 0]);
     assert_eq!([true, false].map(|pan| found(pan, "barley")), [5, 0]);
+}
+
+#[test]
+fn ck802_bone_from_elsewhere_makes_up_the_handle_that_a_smithy_lacks() {
+    let rules = rules();
+    let bone = good(&rules, "bone");
+    let mut home = place(&rules, "home", 6, 4);
+    home.supply_year = 769;
+    let smithy = crate::fixtures::full_smithy(&rules, &mut home, 0);
+    crate::fixtures::handles_short(&rules, &mut home, smithy, 1);
+    let held = home.buildings[smithy].stock[bone];
+    let mut state = state(vec![home, place(&rules, "maker", 6, 4)]);
+    let handoff = handoff(&rules, &state, &[("maker", "bone", 1000, 2)]);
+    ok(
+        &rules,
+        &mut state,
+        &handoff,
+        &mut Table::new(&[("home", "maker", 0)]),
+    );
+    let home = &state.places[0];
+    assert_eq!(home.buildings[smithy].stock[bone], held + 2);
+    // A market after it asks for no handle more.
+    assert_eq!(crate::fixtures::handles_needed(&rules, home, smithy), 0);
+    let wants = crate::fixtures::building_wants(&rules, home, smithy).wants;
+    assert_eq!((wants[bone], wants[good(&rules, "hardwood")]), (0, 0));
 }

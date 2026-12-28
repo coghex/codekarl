@@ -470,6 +470,18 @@ pub(crate) fn starting_structural_economy(
     scenario: &Scenario,
     seed: u64,
 ) -> Result<(EconomyState, Vec<String>), String> {
+    structural_economy_with_ways(asset_root, scenario_directory, scenario, seed, None)
+}
+
+/// The same start with the routes between its places, where there are any (CK-787).
+#[cfg(test)]
+pub(crate) fn structural_economy_with_ways(
+    asset_root: &Path,
+    scenario_directory: &Path,
+    scenario: &Scenario,
+    seed: u64,
+    ways: Option<&mut dyn ck_economy::Ways>,
+) -> Result<(EconomyState, Vec<String>), String> {
     let Some((rules, data, starts)) =
         starting_economy_inputs(asset_root, scenario_directory, scenario)?
     else {
@@ -487,8 +499,13 @@ pub(crate) fn starting_structural_economy(
     } else {
         std::collections::BTreeMap::new()
     };
-    ck_economy::build_structural_state(&rules, &data, &starts, start, seed, &climate)
-        .map_err(|error| error.to_string())
+    match ways {
+        Some(ways) => ck_economy::build_structural_state_with_ways(
+            &rules, &data, &starts, start, seed, &climate, ways,
+        ),
+        None => ck_economy::build_structural_state(&rules, &data, &starts, start, seed, &climate),
+    }
+    .map_err(|error| error.to_string())
 }
 
 /// Load the same authored rules, templates and land for either opening path.

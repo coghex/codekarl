@@ -117,9 +117,10 @@ fn ck624_joint_daily_active_contract_late_error_retry_and_thread_parity() {
     assert_eq!(one, eight);
     // B18 adds `pantry_left` to each place of the pending supper; the ledger is unchanged.
     // CK-724 adds a good, tallow, to every list kept by good.
+    // CK-802 adds two more, bone and sheepskins.
     // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
     // CK-792 adds `keeping` to each place of the pending supper; the ledger is unchanged.
-    assert_eq!(one, (1_739_003_035_671_091_342, 8_334_460_739_180_816_395));
+    assert_eq!(one, (5_668_203_437_285_150_426, 3_726_155_540_617_039_149));
 }
 
 #[test]
@@ -149,8 +150,9 @@ fn ck624_non_joint_daily_active_contract_matches_accepted() {
         ),
         // B18 adds `pantry_left` to each place of the pending supper; the ledger is unchanged.
         // CK-724 adds a good, tallow, to every list kept by good.
+        // CK-802 adds two more, bone and sheepskins.
         // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
         // CK-792 adds `keeping` to each place of the pending supper; the ledger is unchanged.
-        (5_622_158_932_641_086_700, 8_334_460_739_180_816_395)
+        (293_262_733_993_242_852, 3_726_155_540_617_039_149)
     );
 }

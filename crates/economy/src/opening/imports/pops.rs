@@ -7,7 +7,9 @@ use super::ship::{Ask, Who, ship};
 use super::{Home, Run, error};
 use crate::choose::Ways;
 use crate::expedition::species_of;
+use crate::food_energy::{is_table_salt, table_salt_for_a_year};
 use crate::meal_energy::class_burning_order;
+use crate::salt_asks::salt_reach;
 use crate::{DataError, EconomyState, Rules, clothing, fuel, swap};
 
 /// The pops of one place, in index order, through the three systems each.
@@ -19,10 +21,11 @@ pub(super) fn ask(
 ) -> Result<(), DataError> {
     for pop in 0..state.places[home.place].pops.len() {
         let kind = &state.places[home.place].pops[pop].kind;
-        let Some(limit) = run.rules.expedition.limit_hours.get(kind).copied() else {
+        let limit = run.rules.expedition.limit_hours.get(kind).copied();
+        food_and_comforts(run, home, state, ways, pop, limit)?;
+        let Some(limit) = limit else {
             continue;
         };
-        food_and_comforts(run, home, state, ways, pop, limit)?;
         heat(run, home, state, ways, pop, limit)?;
         clothing_days(run, home, state, ways, pop, limit)?;
     }
@@ -65,7 +68,7 @@ fn pure_fuel_or_clothing(good: &crate::Good) -> bool {
     good.kcal == 0 && (good.category_supplied("fuel", 1) > 0 || good.clothing_person_days > 0)
 }
 
-/// System 1: the target and deficit of a good a pop is asked to be given, or none.
+/// System 1: the target and deficit of a good a pop is asked to be given, or none. Of table salt it is a year (CK-787).
 fn food_need(
     rules: &Rules,
     state: &EconomyState,
@@ -77,6 +80,10 @@ fn food_need(
     let days = u128::from(rules.expedition.opening.target_days);
     let current = &state.places[place].pops[pop];
     let people = u128::from(current.workers) + u128::from(current.dependents);
+    if is_table_salt(item) {
+        let year = table_salt_for_a_year(item, clamp(people));
+        return (year, year.saturating_sub(held(state, place, pop, good)));
+    }
     let (target, deficit) = (view.target[good], view.deficit[good]);
     let burned = |rates: &BTreeMap<String, u64>| {
         people * u128::from(rates.get(&current.kind).copied().unwrap_or(0)) * days
@@ -106,14 +113,10 @@ fn food_need(
             deficit.max(amount.saturating_sub(have).div_ceil(unit)),
         );
     }
-    let wanted = if item.id == "sea_salt" {
-        Some((25 * people * days).div_ceil(1000))
-    } else {
-        rules
-            .ticking_rates_million
-            .get(&item.id)
-            .map(|rates| burned(rates).div_ceil(1_000_000))
-    };
+    let wanted = rules
+        .ticking_rates_million
+        .get(&item.id)
+        .map(|rates| burned(rates).div_ceil(1_000_000));
     match wanted {
         Some(tick) => (
             target.max(tick),
@@ -129,7 +132,7 @@ fn food_and_comforts(
     state: &mut EconomyState,
     ways: &mut dyn Ways,
     pop: usize,
-    limit: u64,
+    limit: Option<u64>,
 ) -> Result<(), DataError> {
     let rules = run.rules;
     let mut view = view_of(rules, state, home.place, pop)?;
@@ -137,6 +140,10 @@ fn food_and_comforts(
         if species_of(rules, good).is_some() || pure_fuel_or_clothing(&rules.goods[good]) {
             continue;
         }
+        let salt = is_table_salt(&rules.goods[good]);
+        let Some(limit) = (if salt { salt_reach(rules) } else { limit }) else {
+            continue;
+        };
         let (target, deficit) = food_need(rules, state, (home.place, pop), &view, good);
         if deficit == 0 {
             continue;

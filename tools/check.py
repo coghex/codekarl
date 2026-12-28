@@ -978,7 +978,19 @@ UNITTEST_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # CK-348: the Ireland water import tooling (`assets/map/ireland/import_waters.py`) in plain Python, selected by the map
     # data and scripts it reads and by its own test module (UNITTEST_PATHS).
     ("waters", ("test_map_waters",)),
-    ("network", ("test_map_network",)),
+    (
+        "network",
+        (
+            "test_map_network",
+            "test_map_network_storage",
+            "test_map_network_commands",
+            "test_map_network_ireland",
+            "test_map_network_crossings",
+            "test_map_network_water",
+            "test_map_network_ireland_water",
+            "test_map_network_rust_water",
+        ),
+    ),
     (
         "bootstrap",
         (
@@ -1112,7 +1124,15 @@ UNITTEST_PATHS = {
         "assets/map/",
         "assets/scenarios/ireland-768/",
         "crates/map/tests/network/",
+        "tests/map_network_fix.py",
         "tests/test_map_network.py",
+        "tests/test_map_network_storage.py",
+        "tests/test_map_network_commands.py",
+        "tests/test_map_network_ireland.py",
+        "tests/test_map_network_crossings.py",
+        "tests/test_map_network_water.py",
+        "tests/test_map_network_ireland_water.py",
+        "tests/test_map_network_rust_water.py",
     ),
 }
 

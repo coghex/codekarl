@@ -5,7 +5,8 @@ local goods_art = {}
 -- an unlisted future good keeps its readable name and falls back to goods/fallback/unknown.png.
 local GOODS_WITH_ICONS = {
   "oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "beef", "pork", "mutton",
-  "fish", "seabirds", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "hides", "linen", "hemp",
+  "fish", "seabirds", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "hides", "bone", "sheepskins",
+  "linen", "hemp",
   "hardwood", "peat", "cattle", "pigs", "sheep", "horses", "straw", "brushwood", "hewn_timber_hard",
   "white_fish", "oily_fish", "salmon", "freshwater_fish", "cured_fish", "eels",
   "shellfish", "seaweed", "seabird_eggs", "feathers", "sea_salt",

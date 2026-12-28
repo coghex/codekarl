@@ -31,6 +31,12 @@ impl Table {
             farthest: Vec::new(),
         }
     }
+
+    /// The same table where the way from the first place to the second has these hours, and the way back what it had.
+    pub(crate) fn one_way(mut self, from: &str, to: &str, hours: u64) -> Self {
+        self.hours.insert((from.to_owned(), to.to_owned()), hours);
+        self
+    }
 }
 
 impl Ways for Table {

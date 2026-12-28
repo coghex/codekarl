@@ -742,6 +742,26 @@ pub struct Assignment {
     pub shortfall: ExactRatio,
 }
 
+/// What a purpose still needs of a class that the data mark with `alternatives` (CK-802).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    /// What the building lacks, in the class's own units.
+    pub need: ExactRatio,
+    /// The goods that serve, the cheapest first.
+    pub members: Vec<Alternative>,
+}
+
+/// A good that may fill a [`Choice`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Alternative {
+    /// The good's index.
+    pub good: usize,
+    /// What a unit of it supplies, in the class's own units.
+    pub supply: ExactRatio,
+    /// How many of the good's units in the plan's wants are for this need.
+    pub wanted: u64,
+}
+
 /// Building stock reserved for annual purposes and the remaining whole-unit wants.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StockPlan {
@@ -749,6 +769,8 @@ pub struct StockPlan {
     pub protected: Vec<u64>,
     /// Whole units wanted by good, summed across purposes.
     pub wants: Vec<u64>,
+    /// What is still needed of each class whose members may each fill it. The wants have it as the cheapest member.
+    pub choices: Vec<Choice>,
 }
 
 mod allocation;
@@ -766,6 +788,7 @@ pub(crate) use planning::plan_order_view_with_reserve;
 pub use planning::plan_stock;
 use planning::repair_daily_use;
 pub(crate) use planning::repairs_first;
+use planning::units_alone;
 
 pub(crate) use walk::{Walked, walk_purposes};
 

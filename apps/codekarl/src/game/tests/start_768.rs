@@ -372,7 +372,55 @@ fn prepared_people_and_opening_preserve_initialized_demography() {
             == loaded.simulation.state().to_bytes().unwrap(),
         "a generated opening and a loaded prepared opening have identical bytes"
     );
+    assert_routes_bring_salt_to_the_start(&built, &config.scenario);
     report_ck477_opening_stages(&built);
+}
+
+/// The places by the sea boil salt for those that the routes bring to them (CK-787).
+fn assert_routes_bring_salt_to_the_start(built: &Prepared, scenario: &std::path::Path) {
+    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    let pans = |economy: &EconomyState| {
+        let buildings = economy.places.iter().flat_map(|place| &place.buildings);
+        let levels = buildings.flat_map(|building| {
+            let kind = rules.buildings.iter().find(|kind| kind.id == building.kind);
+            let records = building.level_records.iter();
+            records.map(move |record| &kind.unwrap().methods[record.method as usize].id)
+        });
+        levels.filter(|method| *method == "salt_boiling").count()
+    };
+    let structural = |ways: Option<&mut dyn ck_economy::Ways>| {
+        crate::game::economy::structural_economy_with_ways(
+            &assets(),
+            scenario,
+            &built.scenario,
+            built.scenario.start_seed,
+            ways,
+        )
+        .unwrap()
+        .0
+    };
+    let alone = structural(None);
+    let ways = built.trade_routes.as_ref().unwrap();
+    let routed = structural(Some(&mut *ways.lock()));
+    assert!(pans(&routed) > pans(&alone));
+    assert_eq!(pans(&built.simulation.state().economy), pans(&routed));
+    // So routes that move a level of salt give the prepared people another record.
+    let (_, _, starts) =
+        crate::game::economy::starting_economy_inputs(&assets(), scenario, &built.scenario)
+            .unwrap()
+            .unwrap();
+    let record = |economy: &EconomyState| {
+        crate::game::prepared::people_record(
+            &built.identity,
+            &assets(),
+            built.scenario.start_seed,
+            built.simulation.date().unwrap(),
+            economy,
+            Some(&starts),
+        )
+        .unwrap()
+    };
+    assert_only_record_field_changes(&record(&alone), &record(&routed), "starting economy=");
 }
 
 #[test]
@@ -3890,13 +3938,15 @@ fn ck467_accepted_seed_768_reference() {
         // the opening's economy. The archive and the logs are unchanged.
         // CK-777 gives a place without forest of its own its camps before its buildings pick, and CK-794 lets such a place cut a level more for
         // its salt pan. Both change levels at the start, and with them the opening's economy only.
+        // CK-802 has every butchered animal give bone, and a sheep its skin, and a tool take a handle, from the year before the start on. The
+        // archive and the logs are unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_608,
                 0x8d28_45be_d297_f93a,
-                0xec5c_2528_6a9d_0ec2,
+                0x06df_a180_d8e5_9330,
             )
         } else {
             (
@@ -3904,7 +3954,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_872,
                 0xe8ef_c2a9_a3c6_45ed,
-                0xfff8_f27e_ace9_7066,
+                0xaa77_4c20_009e_db1e,
             )
         };
         actuals.push((

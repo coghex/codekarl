@@ -399,6 +399,8 @@ fn shipped_slaughter_prices_and_culture_gate() {
     assert_eq!(output[good(&rules, "beef")], 220);
     assert_eq!(output[good(&rules, "hides")], 1);
     assert_eq!(output[good(&rules, "tallow")], 12);
+    assert_eq!(output[good(&rules, "bone")], 100);
+    assert_eq!(output[good(&rules, "sheepskins")], 0);
     assert_eq!(output[good(&rules, "pork")], 0);
     assert_eq!(output[good(&rules, "mutton")], 0);
     for animal in ["cattle", "pigs", "sheep"] {

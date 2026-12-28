@@ -108,8 +108,9 @@ fn shipped_economy_and_ireland_start_data_are_strictly_valid() {
             && place.religion.as_deref() == Some("christianity")
             && place.clergy_religion.as_deref() == Some("christianity")
     }));
-    // CK-518 r27 §4.2 adds cured fish and salted meat, CK-724 tallow, CK-739 manure.
-    assert_eq!(rules.goods.len(), 59);
+    // CK-518 r27 §4.2 adds cured fish and salted meat, CK-724 tallow, CK-739 manure, CK-802 bone and
+    // sheepskins.
+    assert_eq!(rules.goods.len(), 61);
     assert_eq!(rules.pop_types.len(), 4);
     assert_eq!(
         rules.curves.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -366,9 +367,14 @@ fn shipped_goods_have_the_owner_approved_tags() {
         ("honey", &["food"][..]),
         ("wool", &["clothing"][..]),
         ("hides", &["clothing", "fabric"][..]),
+        ("bone", &["handle"][..]),
+        ("sheepskins", &["clothing"][..]),
         ("linen", &["clothing", "fabric", "cordage"][..]),
         ("hemp", &["fabric", "cordage"][..]),
-        ("hardwood", &["wood", "fuel", "roundwood", "container"][..]),
+        (
+            "hardwood",
+            &["wood", "fuel", "roundwood", "container", "handle"][..],
+        ),
         ("peat", &["fuel"][..]),
         ("brushwood", &["wood", "fuel"][..]),
         ("straw", &["straw"][..]),

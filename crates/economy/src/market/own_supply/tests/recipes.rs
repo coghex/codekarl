@@ -356,3 +356,25 @@ fn each_owner_sends_its_own_part_with_its_age_and_the_plans_follow() {
         }
     }
 }
+
+#[test]
+fn ck802_owners_give_their_smithy_the_two_pounds_of_bone_that_it_is_a_handle_short_of() {
+    let rules = crate::fixtures::rules();
+    let mut place = place_of(&rules, 1);
+    crate::fixtures::warm_by_turf(&rules, &mut place);
+    let bone = good(&rules, "bone");
+    let smithy = crate::fixtures::full_smithy(&rules, &mut place, PEASANT);
+    // The smithy has its month of a hundred handles but for one: eighty in wood and nineteen in bone.
+    place.buildings[smithy].stock[good(&rules, "hardwood")] = 4;
+    short_by(&rules, &mut place, smithy, bone, 2);
+    let before = held(&place, smithy, bone);
+    assert_eq!(before, 38);
+    let needed = crate::fixtures::handles_needed(&rules, &place, smithy);
+    place.pops[PEASANT].stock[bone] += 2;
+    step(&rules, &mut place);
+    assert_eq!(held(&place, smithy, bone), before + 2);
+    assert_eq!(place.pops[PEASANT].stock[bone], 0);
+    // The order that the market sees is smaller by the handle.
+    let after = crate::fixtures::handles_needed(&rules, &place, smithy);
+    assert_eq!(needed - after, 1000);
+}

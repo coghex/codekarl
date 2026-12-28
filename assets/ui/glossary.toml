@@ -615,9 +615,17 @@ title = "hides"
 text = "Dried animal skins used for {clothing} and stretched over the wooden frames of {currach|currachs}."
 proposed_note = "Dried animal skins used for {clothing} and stretched over the wooden frames of {currach|currachs}. They can also be tanned into {leather}."
 
+[term.bone]
+title = "bone and horn"
+text = "The bones and horns of butchered {cattle}, {pigs} and {sheep}, made into handles for {iron_tools|tools}."
+
+[term.sheepskins]
+title = "sheepskins"
+text = "The dried skins of butchered {sheep}, worn as {clothing}."
+
 [term.clothing]
 title = "clothing"
-text = "{wool|Wool}, {linen}, and {hides} supply a {pop|pop's} need for clothing. As clothing wears out, {satisfaction} falls and the cold grows more dangerous."
+text = "{wool|Wool}, {linen}, {hides}, and {sheepskins} supply a {pop|pop's} need for clothing. As clothing wears out, {satisfaction} falls and the cold grows more dangerous."
 
 [term.currach]
 title = "currach"
@@ -672,7 +680,7 @@ text = "Live pigs, kept for {pork|meat}."
 
 [term.sheep]
 title = "sheep"
-text = "Live sheep, kept for {wool}, {sheep_milk|milk}, and {mutton|meat}."
+text = "Live sheep, kept for {wool}, {sheep_milk|milk}, {mutton|meat}, and {sheepskins}."
 
 [term.mixed_farming]
 title = "mixed farming"
@@ -945,7 +953,7 @@ text = "A {labourer} hired to tend a {herd}."
 
 [term.butcher]
 title = "butcher"
-text = "A worker who slaughters {cattle}, {pigs} and {sheep} for meat. Cattle also yield {hides}."
+text = "A worker who slaughters {cattle}, {pigs} and {sheep} for meat. All of them also yield {bone|bone and horn}, cattle {hides}, and sheep {sheepskins}."
 
 [term.curers]
 title = "curers"
@@ -1005,7 +1013,7 @@ text = "A {method|production method} on a {demesne} that gives {horses} room to 
 [term.butchering]
 title = "butchering"
 tooltip_only = true
-text = "A {method} of slaughtering surplus animals from a {herd} for meat. {cattle|Cattle} also yield {hides}. An animal is slaughtered only if the owner's {culture} eats it and its products are worth more than the live animal."
+text = "A {method} of slaughtering surplus animals from a {herd} for meat. All of them also yield {bone|bone and horn}, {cattle} {hides}, and {sheep} {sheepskins}. An animal is slaughtered only if the owner's {culture} eats it and its products are worth more than the live animal."
 
 [term.fish_curing]
 title = "fish curing"
@@ -1202,7 +1210,7 @@ text = "A {method} making wrought iron from bog ore and charcoal."
 [term.smithing]
 title = "smithing"
 tooltip_only = true
-text = "A {method} making iron tools from wrought iron and charcoal."
+text = "A {method} making iron tools from wrought iron and charcoal, with handles of {hardwood} or {bone}."
 
 # --- the culture window (CK-463)
 [term.taste]

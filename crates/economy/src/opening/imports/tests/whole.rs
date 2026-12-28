@@ -18,7 +18,7 @@ fn world() -> (Rules, EconomyState, StageAHandoff, Table) {
     let mut home = place(&rules, "home", 6, 4);
     let works = add_workshop(&rules, &mut home);
     home.buildings[works].stock[good(&rules, "hardwood")] = 90;
-    home.pops[0].stock[good(&rules, "sea_salt")] = 55;
+    home.pops[0].stock[good(&rules, "sea_salt")] = 87;
     let mut north = place(&rules, "north", 60, 40);
     north.pops[0].stock[good(&rules, "white_fish")] = 5;
     let south = place(&rules, "south", 60, 40);

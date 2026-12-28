@@ -4,6 +4,8 @@ use super::*;
 
 #[path = "tests/alms_and_overflow.rs"]
 mod alms_and_overflow;
+#[path = "tests/bone.rs"]
+mod bone;
 #[path = "tests/brewing.rs"]
 mod brewing;
 #[path = "tests/building_levels.rs"]

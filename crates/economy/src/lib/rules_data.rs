@@ -2,11 +2,11 @@
 
 use super::{
     BTreeMap, BuildingCost, BuildingType, Deserialize, Error, EventRules, ExpeditionRules,
-    Genetics, Good, HerdOpening, HerdSpecies, LifeCycle, Path, Peoples, Personality, PopType,
-    VehicleKind, births, body, cold, contracts, culture_goods, deaths, default_clothing_near_pm,
-    default_hire_pm, default_leave_pm, default_near_pm, default_security_points,
-    default_status_points, disease_data, fmt, food_energy, fs, good_categories, status, supply,
-    weight,
+    Genetics, Good, GoodsClass, HerdOpening, HerdSpecies, LifeCycle, Path, Peoples, Personality,
+    PopType, VehicleKind, births, body, cold, contracts, culture_goods, deaths,
+    default_clothing_near_pm, default_hire_pm, default_leave_pm, default_near_pm,
+    default_security_points, default_status_points, disease_data, fmt, food_energy, fs,
+    good_categories, status, supply, weight,
 };
 
 /// A fully qualified data error: its source file, entry and problem.
@@ -41,6 +41,9 @@ pub struct Rules {
     /// Building-only class supply overrides, in per-mille by class and good.
     #[serde(default)]
     pub building_class_values: BTreeMap<String, BTreeMap<String, u64>>,
+    /// Classes of goods with a rule of their own, by class key.
+    #[serde(default)]
+    pub goods_class: BTreeMap<String, GoodsClass>,
     /// Data-defined contracts between pops.
     #[serde(default)]
     pub contract_kinds: Vec<contracts::ContractKind>,

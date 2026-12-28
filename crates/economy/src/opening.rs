@@ -449,7 +449,7 @@ fn first_look_order(state: &EconomyState, seed: u64) -> Vec<(usize, usize)> {
 }
 
 /// The parties whose reach the opening reads the nearness of a producer by: the shipped profiles, the cart's and each boat's.
-fn shipped_parties(rules: &Rules) -> Vec<Party> {
+pub(crate) fn shipped_parties(rules: &Rules) -> Vec<Party> {
     let mut profiles = BTreeSet::from(["cart".to_owned()]);
     for vehicle in &rules.vehicles {
         if let Some(water) = &vehicle.water {
@@ -467,7 +467,7 @@ fn shipped_parties(rules: &Rules) -> Vec<Party> {
 
 /// The hours of the clipped one-way way from `home` to `other` at walking pace by the quickest of the parties (the designer: the
 /// clipped hours, the quickest of the cart, barge and currach), or none if no party has a way.
-fn clipped_hours(
+pub(crate) fn clipped_hours(
     ways: &mut dyn Ways,
     parties: &[Party],
     home: &str,
@@ -509,19 +509,34 @@ pub(crate) fn opening_amount(
     t: &Hours,
     limit: u64,
 ) -> u64 {
+    // The base amount is whole first (rule 22: the floor of the target over its 240 days times 30), then the share and the nearness.
+    let base = target * u128::from(opening.goods_days) / u128::from(opening.target_days);
+    amount_of(opening, base, share, t, limit)
+}
+
+/// `base` units times the seeded `share` per-mille and the nearness, rounded down at the end.
+pub(crate) fn amount_of(
+    opening: &expedition::OpeningRules,
+    base: u128,
+    share: u64,
+    t: &Hours,
+    limit: u64,
+) -> u64 {
+    let nearness = whole(nearness(opening, t, limit));
+    let base = whole(u64::try_from(base).unwrap_or(u64::MAX)) * ratio(u128::from(share), 1000);
+    u64::try_from((base * nearness / whole(1000)).floor().to_integer()).unwrap_or(u64::MAX)
+}
+
+/// The nearness of a place `t` hours away for a round-trip limit of `limit` hours: the whole per-mille
+/// `floor(1000 - reach * t / limit)`, and 0 where that is below it.
+pub(crate) fn nearness(opening: &expedition::OpeningRules, t: &Hours, limit: u64) -> u64 {
     let nearness = (ratio(1000, 1) - t * ratio(u128::from(opening.reach_pm), u128::from(limit)))
         .floor()
         .to_integer();
     if nearness <= 0.into() {
         return 0;
     }
-    let nearness = whole(u64::try_from(nearness).unwrap_or(u64::MAX));
-    // The base amount is whole first (rule 22: the floor of the target over its 240 days times 30), then the share and the nearness.
-    let base = whole(
-        u64::try_from(target * u128::from(opening.goods_days) / u128::from(opening.target_days))
-            .unwrap_or(u64::MAX),
-    ) * ratio(u128::from(share), 1000);
-    u64::try_from((base * nearness / whole(1000)).floor().to_integer()).unwrap_or(u64::MAX)
+    u64::try_from(nearness).unwrap_or(u64::MAX)
 }
 
 /// Whether a pop of `culture` may build the vehicle kind (a kind with no cultures named may be built by anyone).

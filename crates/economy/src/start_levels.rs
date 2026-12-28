@@ -575,6 +575,19 @@ impl StartDemand {
         })
     }
 
+    /// Raise the order for table salt by what other places ask for (CK-787).
+    pub(super) fn ask_for_salt(&mut self, rules: &Rules, asked: u128) -> Result<(), DataError> {
+        let Some(salt) = rules.goods.iter().position(food_energy::is_table_salt) else {
+            return Ok(());
+        };
+        for order in [&mut self.order[salt], &mut self.target_order[salt]] {
+            *order = order
+                .checked_add(asked)
+                .ok_or_else(|| missing_data("projection".to_owned(), "order sum overflow"))?;
+        }
+        Ok(())
+    }
+
     /// Let levels that burn only fuel be placed from here on: the placing is the real one (CK-697).
     pub(super) fn allow_salt_pans(&mut self) {
         self.filled_containers = Some(0);

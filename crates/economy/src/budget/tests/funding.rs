@@ -564,7 +564,7 @@ fn building_plan_readonly_matches_building_plan_and_precomputed_orders_match_unc
             target: 120_000,
             remaining_materials: BTreeMap::from([(
                 "straw".into(),
-                crate::building_condition::RepairAmount(ck_sim::exact_ratio::ExactRatio::from(20)),
+                crate::building_condition::RepairAmount(ExactRatio::from(20)),
             )]),
             plan: None,
         });

@@ -2,8 +2,9 @@
 
 use super::{
     BTreeMap, DataError, Date, EconomyState, LandCounts, Rules, ScenarioEconomy, days_in_month,
-    herd, missing_data, starting_state_with_payday,
+    herd, missing_data, salt_asks, starting_state_with_payday,
 };
+use crate::choose::Ways;
 
 /// One map location plus its already-derived usable and sea cell counts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,7 +113,8 @@ pub fn starting_state_at_seed_with_fuel_climate(
     Ok((state, report))
 }
 
-/// Construct the structural world without authored stock, grants or finalizers.
+/// Construct the structural world without authored stock, grants or finalizers, and without routes: no place is asked for
+/// salt by another.
 ///
 /// # Errors
 /// Rejects invalid inputs or construction failures.
@@ -124,7 +126,24 @@ pub fn build_structural_state(
     seed: u64,
     climate: &BTreeMap<String, StartFuelClimate>,
 ) -> Result<(EconomyState, Vec<String>), DataError> {
-    build_structural(rules, data, locations, start, seed, climate)
+    build_structural(rules, data, locations, start, seed, climate, None)
+}
+
+/// [`build_structural_state`] with the routes between the places. A place that boils salt is also asked for the salt of
+/// the places in its reach, so where one boils the world is built twice, and the second is the start (CK-787).
+///
+/// # Errors
+/// Rejects invalid inputs, construction failures or a network that cannot be searched.
+pub fn build_structural_state_with_ways(
+    rules: &Rules,
+    data: &ScenarioEconomy,
+    locations: &[StartLocation],
+    start: Date,
+    seed: u64,
+    climate: &BTreeMap<String, StartFuelClimate>,
+    ways: &mut dyn Ways,
+) -> Result<(EconomyState, Vec<String>), DataError> {
+    build_structural(rules, data, locations, start, seed, climate, Some(ways))
 }
 
 /// Build the structural world and finish Stage A, leaving cold coverage and
@@ -165,6 +184,7 @@ fn build_structural(
     start: Date,
     seed: u64,
     climate: &BTreeMap<String, StartFuelClimate>,
+    ways: Option<&mut dyn Ways>,
 ) -> Result<(EconomyState, Vec<String>), DataError> {
     ck_sim::GameTime::from_date(start)
         .map_err(|error| missing_data("scenario start".into(), &error.to_string()))?;
@@ -188,16 +208,30 @@ fn build_structural(
                 year_days,
             });
     }
-    starting_state_with_payday(
-        rules,
-        data,
-        locations,
-        start.month,
-        first_payday,
-        start.year,
-        seed,
-        &complete_climate,
-    )
+    let build = |asked: &BTreeMap<String, u128>| {
+        starting_state_with_payday(
+            rules,
+            data,
+            locations,
+            start.month,
+            first_payday,
+            start.year,
+            seed,
+            &complete_climate,
+            asked,
+        )
+    };
+    let first = build(&BTreeMap::new())?;
+    let asked = match ways {
+        Some(ways) => salt_asks::asks(rules, &first.0, ways)?,
+        None => BTreeMap::new(),
+    };
+    if asked.is_empty() {
+        return Ok(first);
+    }
+    // Nothing of the first goes into the second but what is asked.
+    drop(first);
+    build(&asked)
 }
 
 pub(super) fn first_payday_for_start(start: Date) -> u8 {

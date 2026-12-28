@@ -1,10 +1,10 @@
 //! Rules validation.
 
 use super::{
-    BTreeMap, BuildingCost, BuildingForm, DataError, EventRules, FOOD_NEED, FUEL_NEED, Genetics,
-    Good, LifeCycle, Path, Peoples, Personality, RecipeInput, Rules, events, fs, good_categories,
-    land_claims, lifecycle, load_demographic_rules, load_travel, missing_data, spoilage, status,
-    unique_ids,
+    BTreeMap, BuildingCost, BuildingForm, BuildingType, DataError, EventRules, FOOD_NEED,
+    FUEL_NEED, Genetics, Good, LifeCycle, Path, Peoples, Personality, RecipeInput, Rules, events,
+    fs, good_categories, land_claims, lifecycle, load_demographic_rules, load_travel, missing_data,
+    spoilage, status, unique_ids,
 };
 
 impl Rules {
@@ -139,6 +139,35 @@ impl Rules {
         Ok(rules)
     }
 
+    /// A good that two recipe inputs of a building can take, both of them of classes with the `alternatives` mark (CK-802).
+    ///
+    /// A building's order of a good is one row, and each input's split would leave the other's part of it to the other.
+    fn good_of_two_marked_inputs(&self, building: &BuildingType) -> Option<&str> {
+        let classes: Vec<&str> = building
+            .methods
+            .iter()
+            .flat_map(|method| &method.recipes)
+            .flat_map(|recipe| {
+                std::iter::once(&recipe.input)
+                    .chain(recipe.extra_inputs.iter().map(|extra| &extra.input))
+            })
+            .filter_map(|input| match input {
+                RecipeInput::Class(id) => Some(id.as_str()),
+                _ => None,
+            })
+            .filter(|id| {
+                self.goods_class
+                    .get(*id)
+                    .is_some_and(|rule| rule.alternatives)
+            })
+            .collect();
+        let shared = |good: &&Good| {
+            let takes = |class: &&&str| good.category_supplied(class, 1) > 0;
+            classes.iter().filter(takes).count() > 1
+        };
+        self.goods.iter().find(shared).map(|good| good.id.as_str())
+    }
+
     /// Validate uniqueness, ranges, references, curves and normalized profiles.
     ///
     /// # Errors
@@ -168,6 +197,44 @@ impl Rules {
                         "building class override needs a known good and positive supply".into(),
                     ));
                 }
+            }
+        }
+        for (class, rule) in &self.goods_class {
+            if !self
+                .goods
+                .iter()
+                .any(|good| good.category_supplied(class, 1) > 0)
+            {
+                return Err(refuse(
+                    format!("goods_class.{class}"),
+                    "no good supplies the class".into(),
+                ));
+            }
+            // Recipes that share a method's work are planned together, and their orders are not split.
+            let shared = self
+                .buildings
+                .iter()
+                .flat_map(|building| &building.methods)
+                .filter(|method| method.recipes.len() > 1)
+                .flat_map(|method| &method.recipes)
+                .any(|recipe| {
+                    std::iter::once(&recipe.input)
+                        .chain(recipe.extra_inputs.iter().map(|extra| &extra.input))
+                        .any(|input| matches!(input, RecipeInput::Class(id) if id == class))
+                });
+            if rule.alternatives && shared {
+                return Err(refuse(
+                    format!("goods_class.{class}.alternatives"),
+                    "a method that works with the class must have one recipe".into(),
+                ));
+            }
+        }
+        for building in &self.buildings {
+            if let Some(good) = self.good_of_two_marked_inputs(building) {
+                return Err(refuse(
+                    format!("buildings.{}", building.id),
+                    format!("two inputs of classes marked `alternatives` can both take `{good}`"),
+                ));
             }
         }
         let building_classes = [

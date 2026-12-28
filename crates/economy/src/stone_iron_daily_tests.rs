@@ -41,7 +41,8 @@ fn opening_smithy() -> (Rules, PlaceState, usize) {
         .position(|building| building.kind == "smithy")
         .unwrap();
     // The first-day recipe needs the same inputs as the old grant supplied.
-    for (id, units) in [("wrought_iron", 1000), ("charcoal", 1220), ("hardwood", 0)] {
+    // One load of wood gives the handles.
+    for (id, units) in [("wrought_iron", 1000), ("charcoal", 1220), ("hardwood", 1)] {
         let good = rules.goods.iter().position(|good| good.id == id).unwrap();
         place.buildings[index].stock[good] = units;
         place.buildings[index]
@@ -68,7 +69,7 @@ fn opening_smithy_keeps_its_first_days_tools_with_two_smiths() {
             place.buildings[index].stock[charcoal],
             place.buildings[index].stock[wood]
         ),
-        (1000, 1220, 0)
+        (1000, 1220, 1)
     );
     // Keep the existing full-upkeep production witness independent of the
     // opening's limited room for iron tools.
@@ -303,7 +304,7 @@ fn dressing_smelting_and_smithing_run_at_their_exact_daily_rates() {
         (
             "smithy",
             2,
-            vec![("wrought_iron", 120), ("charcoal", 100)],
+            vec![("wrought_iron", 120), ("charcoal", 100), ("hardwood", 5)],
             "iron_tools",
             100,
         ),
@@ -329,6 +330,7 @@ fn exact_three_days_of_smithing_do_not_lose_prepaid_rounding() {
         let good = |id: &str| rules.goods.iter().position(|g| g.id == id).unwrap();
         place.buildings[0].stock[good("wrought_iron")] = 12;
         place.buildings[0].stock[good("charcoal")] = charcoal;
+        place.buildings[0].stock[good("hardwood")] = 1;
         place.buildings[0].stock[good("iron_tools")] = 1;
         let mut made = 0;
         for day in 1..=3 {
@@ -568,6 +570,7 @@ fn noon_smithy_fixture() -> (Rules, PlaceState) {
     fixtures::want(&rules, &mut place, 1, "oats", 16);
     place.pops[1].stock[charcoal] = 4;
     place.buildings[0].stock[iron] = 990;
+    place.buildings[0].stock[fixtures::good(&rules, "hardwood")] = 1;
     place.buildings[0].stock[tools] = 1;
     (rules, place)
 }
@@ -729,4 +732,134 @@ fn craft_forecasts_count_fractional_bloomery_and_wright_output() {
         .cloned()
         .sum();
     assert_eq!(total, ExactRatio::from_signed(6, 5));
+}
+
+/// Three days of a smithy of two smiths with ten tools' iron and charcoal, this wood and bone, and these prices for the two. Gives the
+/// tools made, and what is left of iron, charcoal, wood and bone in thousandths, in the store and opened.
+fn three_days_of_smithing(held: [u64; 2], prices: [u64; 2]) -> (u64, [u64; 4]) {
+    let (rules, mut place) = staffed_workshop("smithy", 2);
+    let materials = ["wrought_iron", "charcoal", "hardwood", "bone"];
+    let materials = materials.map(|id| fixtures::good(&rules, id));
+    for (good, units) in materials.into_iter().zip([12, 10, held[0], held[1]]) {
+        place.buildings[0].stock[good] = units;
+    }
+    for (id, price) in ["hardwood", "bone"].into_iter().zip(prices) {
+        fixtures::set_price(&rules, &mut place, id, price);
+    }
+    let tools = fixtures::good(&rules, "iron_tools");
+    place.buildings[0].stock[tools] = 1;
+    let mut made = 0;
+    for day in 1..=3 {
+        made += craft_day(&rules, &mut place, day, 2).produced[tools];
+    }
+    let smithy = &place.buildings[0];
+    let left = materials.map(|good| {
+        let opened = &smithy.recipe_state.pantry_milli;
+        smithy.stock[good] * 1000 + opened.get(&rules.goods[good].id).copied().unwrap_or(0)
+    });
+    (made, left)
+}
+
+#[test]
+fn ck802_a_tool_takes_the_cheaper_handle_and_without_one_nothing_is_taken() {
+    // At the rules' prices a handle is half a coin of wood and two of bone. Ten tools take half a load, or twenty pounds.
+    let days = three_days_of_smithing;
+    assert_eq!(days([1, 40], [10, 1]), (10, [0, 0, 500, 40_000]));
+    assert_eq!(days([1, 40], [100, 1]), (10, [0, 0, 1000, 20_000]));
+    assert_eq!(days([0, 40], [10, 1]), (10, [0, 0, 0, 20_000]));
+    assert_eq!(days([0, 0], [10, 1]), (0, [12_000, 10_000, 0, 0]));
+}
+
+#[test]
+fn ck802_two_pounds_of_bone_bought_at_noon_make_one_tool_that_day() {
+    let (rules, mut place) = noon_smithy_fixture();
+    let [iron, charcoal, wood, bone, tools] =
+        ["wrought_iron", "charcoal", "hardwood", "bone", "iron_tools"]
+            .map(|id| fixtures::good(&rules, id));
+    fixtures::warm_by_turf(&rules, &mut place);
+    fixtures::set_price(&rules, &mut place, "oats", 1);
+    place.pops[1].stock[charcoal] = 0;
+    place.pops[1].stock[bone] = 2;
+    let stock = &mut place.buildings[0].stock;
+    (stock[charcoal], stock[wood]) = (990, 0);
+    let prices = place.prices_milli.clone();
+    let date = fixtures::noon(768, 4, 2);
+    // Time for two tools.
+    let today = BTreeMap::from([((0, 0, "smiths".into()), 1_200_000)]);
+    let book = contracts::ContractBook::default();
+    let crews = daily_production::PresentCrews::new();
+    let mut morning =
+        daily_stage::plan_place_morning_at(&rules, &place, &book, &prices, date, &today, &crews)
+            .unwrap();
+    let reserved_stock: Vec<_> = morning
+        .iter()
+        .map(|b| b.recipes.reservation.stock.clone())
+        .collect();
+    let reserved_pantry: Vec<_> = morning
+        .iter()
+        .map(|b| b.recipes.reservation.pantry_milli.clone())
+        .collect();
+    let waters = PlaceWaters::default();
+    let raw_day = daily_stage::RawPlaceDay {
+        rules: &rules,
+        contracts: &book,
+        waters: &waters,
+        seed: 42,
+        date,
+        quality_pm: &FarmlandQuality::uniform(rules.fertility_reference_pm),
+        prices: &prices,
+        today: &today,
+        crews: &crews,
+        reserved_stock: &reserved_stock,
+        reserved_pantry_milli: &reserved_pantry,
+    };
+    let noon_locks = raw_day.noon_locks(&place).unwrap();
+    let raw = raw_day.settle(&mut place).unwrap();
+    let mut state = fixtures::world(vec![place]);
+    swap::run_noon_exchange_with_locks(
+        &rules,
+        &mut state,
+        std::slice::from_ref(&prices),
+        &BTreeMap::new(),
+        ck_sim::GameTime::from_date(date).unwrap().hours(),
+        Some(&[noon_locks]),
+    )
+    .unwrap();
+    let mut place = state.places.remove(0);
+    let stock = &place.buildings[0].stock;
+    assert_eq!((stock[bone], stock[wood]), (2, 0));
+    let held = (stock[iron], stock[charcoal], stock[tools]);
+    let definition = rules.buildings.iter().find(|b| b.id == "smithy").unwrap();
+    let rates = daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
+    let factors = &raw.level_factors_pm[0];
+    let ledger = morning[0]
+        .process_reserved(&rules, &mut place, 0, &prices, 4, factors, &rates)
+        .unwrap();
+    assert_eq!(ledger.produced[tools], 1);
+    let smithy = &place.buildings[0];
+    let opened = |id: &str| {
+        smithy
+            .recipe_state
+            .pantry_milli
+            .get(id)
+            .copied()
+            .unwrap_or(0)
+    };
+    let taken =
+        |before: u64, good: usize, id: &str| (before - smithy.stock[good]) * 1000 - opened(id);
+    assert_eq!(taken(held.0, iron, "wrought_iron"), 1200);
+    assert_eq!(taken(held.1, charcoal, "charcoal"), 1000);
+    assert_eq!(
+        (smithy.stock[bone], opened("bone"), opened("hardwood")),
+        (0, 0, 0)
+    );
+    assert_eq!(
+        smithy
+            .recipe_state
+            .output_milli
+            .get("iron_tools")
+            .copied()
+            .unwrap_or(0),
+        0
+    );
 }
