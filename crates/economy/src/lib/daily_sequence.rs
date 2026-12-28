@@ -1178,7 +1178,7 @@ fn run_daily_economy_attempt(
             condition_start::apply_environmental_onsets(rules, place)?;
             condition_start::apply_food_onsets(rules, place)?;
             let named = vec![population::Population::default(); place.pops.len()];
-            diet_rows::disability_day(rules, place, &named)?;
+            diet_rows::disability_day_in_place(rules, place, &named)?;
             trade::accumulate_sick_days(rules, place)
         })
         .collect();

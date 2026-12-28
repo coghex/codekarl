@@ -1741,7 +1741,11 @@ STEPS = [
         "with and without category labels, and two and five years of switching. Owner-only "
         "(CK-513): it runs only when the owner asks for it specifically, with `--group methods.year`; no level, planned "
         "check or batch runs it.",
-        paths=("apps/codekarl/src/game/setup.rs", "crates/economy/"),
+        paths=(
+            "apps/codekarl/src/game/setup.rs",
+            "apps/codekarl/src/game/setup/",
+            "crates/economy/",
+        ),
     ),
     # CK-130: each optional scale group owns one crate. Both stay outside every level and run only when named, as `methods.year` and
     # `travel.scale` do (CK-513: owner-only).

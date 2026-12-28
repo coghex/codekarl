@@ -1213,3 +1213,168 @@ fn repair_carry_change_alone_recomputes_targets_and_matches_cold_plan() {
     assert_eq!(after.protected, expected_after.protected);
     assert_eq!(place.supply_cache.0.lock().unwrap().target_computations, 2);
 }
+
+fn milk_only_farm_fixture() -> (Rules, crate::PlaceState, usize) {
+    let rules = crate::fixtures::shipped();
+    let mut place = crate::fixtures::place(&rules, 1);
+    let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+    let def = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+    let milk_method =
+        def.methods
+            .iter()
+            .position(|m| {
+                m.recipes.iter().any(
+                    |r| matches!(&r.input, crate::RecipeInput::Milk(animal) if animal == "cattle"),
+                ) && m.recipes.iter().all(|r| {
+                    !matches!(
+                        r.input,
+                        crate::RecipeInput::Good(_) | crate::RecipeInput::Class(_)
+                    ) && r.extra_inputs.is_empty()
+                })
+            })
+            .expect("shipped farm has a pure cattle milking method");
+    let herd_method = def
+        .methods
+        .iter()
+        .position(|m| m.herding.as_deref() == Some("cattle"))
+        .expect("shipped farm has a cattle herding method");
+    let cow_species = rules
+        .herd_species
+        .iter()
+        .position(|s| s.animal == "cattle")
+        .unwrap();
+    let make_record = |number: u32, method: usize| crate::LevelRecord {
+        ore_claim: None,
+        ore_factor_pm: 1000,
+        weight_pm: 1000,
+        boat: None,
+        boat_wear: crate::boat_wear::BoatWear::default(),
+        paused: false,
+        number,
+        method: u32::try_from(method).unwrap(),
+        ground: Some("pasture".into()),
+        paydays: crate::MATURE_PAYDAYS,
+        paydays_at_pause: None,
+        paused_month: None,
+        unpaid_work: BTreeMap::new(),
+        unpaid_month: BTreeMap::new(),
+        upkeep_year: BTreeMap::new(),
+        shear_month: crate::upkeep::ShearMonth::default(),
+        last_switch: None,
+        byproduct_carries: BTreeMap::new(),
+    };
+    place.buildings[farm].units = 2;
+    place.buildings[farm].levels = 2;
+    place.buildings[farm].method_levels = vec![0; def.methods.len()];
+    place.buildings[farm].method_levels[herd_method] += 1;
+    place.buildings[farm].method_levels[milk_method] += 1;
+    place.buildings[farm].level_records =
+        vec![make_record(0, herd_method), make_record(1, milk_method)];
+    place.buildings[farm].herds = vec![0; rules.herd_species.len()];
+    place.buildings[farm].herds[cow_species] = 20;
+    place.buildings[farm].herd_grazing_sums = vec![0; rules.herd_species.len()];
+    place.buildings[farm].herd_grazing_sums[cow_species] = 1000;
+    place.buildings[farm].recipe_state.culture = Some("connachta".into());
+    (rules, place, farm)
+}
+
+#[test]
+fn projected_milk_food_cache_validates_bounds_stock_overflow_and_spoilage() {
+    let (rules, place, farm) = milk_only_farm_fixture();
+    // Empty place and out-of-range index return DataError instead of panicking.
+    let empty_place = crate::fixtures::place(&rules, 1);
+    assert!(recipe::projected_milk_food_cached(&rules, &empty_place, 0, 768, 5).is_err());
+    assert!(recipe::projected_milk_food_cached(&rules, &place, farm + 1, 768, 5).is_err());
+
+    let cold = recipe::projected_milk_food(&rules, &place.buildings[farm], 768, 5).unwrap();
+    let warm = recipe::projected_milk_food_cached(&rules, &place, farm, 768, 5).unwrap();
+    assert!(warm > 0);
+    assert_eq!(warm, cold);
+
+    // Raising the milk output good's stock to u64::MAX must invalidate the warm cache and match cold Err.
+    let cow_milk = crate::fixtures::good(&rules, "cow_milk");
+    let mut overflow_place = place.clone();
+    assert_eq!(
+        recipe::projected_milk_food_cached(&rules, &overflow_place, farm, 768, 5).unwrap(),
+        cold
+    );
+    overflow_place.buildings[farm].stock[cow_milk] = u64::MAX;
+    assert!(recipe::projected_milk_food(&rules, &overflow_place.buildings[farm], 768, 5).is_err());
+    assert!(recipe::projected_milk_food_cached(&rules, &overflow_place, farm, 768, 5).is_err());
+
+    // Truncated stock vector must return DataError (never panic) on both cold and warm cache lookups.
+    let mut short_cold = place.clone();
+    short_cold.buildings[farm].stock.truncate(1);
+    assert!(recipe::projected_milk_food(&rules, &short_cold.buildings[farm], 768, 5).is_err());
+    assert!(recipe::projected_milk_food_cached(&rules, &short_cold, farm, 768, 5).is_err());
+    let mut short_warm = place.clone();
+    assert_eq!(
+        recipe::projected_milk_food_cached(&rules, &short_warm, farm, 768, 5).unwrap(),
+        cold
+    );
+    short_warm.buildings[farm].stock.truncate(1);
+    assert!(recipe::projected_milk_food_cached(&rules, &short_warm, farm, 768, 5).is_err());
+}
+
+#[test]
+fn projected_milk_food_cache_isolates_spoiled_milli_and_fraction_invalidation() {
+    let (rules, place, farm) = milk_only_farm_fixture();
+    let cold = recipe::projected_milk_food(&rules, &place.buildings[farm], 768, 5).unwrap();
+    assert!(cold > 0);
+
+    // Warm with unused pantry entry already present and non-overflowing spoiled_milli,
+    // then mutate ONLY spoiled_milli so spoiled_inputs alone must invalidate the cache.
+    let mut spoil_overflow = place.clone();
+    spoil_overflow.buildings[farm]
+        .recipe_state
+        .pantry_milli
+        .insert("oats".into(), 1);
+    spoil_overflow.buildings[farm]
+        .recipe_state
+        .spoiled_milli
+        .insert("oats".into(), 0);
+    assert_eq!(
+        recipe::projected_milk_food_cached(&rules, &spoil_overflow, farm, 768, 5).unwrap(),
+        cold
+    );
+    spoil_overflow.buildings[farm]
+        .recipe_state
+        .spoiled_milli
+        .insert("oats".into(), u64::MAX);
+    assert!(recipe::projected_milk_food(&rules, &spoil_overflow.buildings[farm], 768, 5).is_err());
+    assert!(recipe::projected_milk_food_cached(&rules, &spoil_overflow, farm, 768, 5).is_err());
+
+    // Warm with pantry_fractions = 1/2 and spoiled_milli = u64::MAX (succeeds: no whole carry),
+    // then mutate ONLY spoiled_fractions = 1/2 so spoiled_fractions alone must invalidate the cache.
+    let mut frac_place = place;
+    frac_place.buildings[farm]
+        .recipe_state
+        .pantry_fractions
+        .insert(
+            "oats".into(),
+            crate::RecipeFraction {
+                numerator: vec![1],
+                denominator: vec![2],
+            },
+        );
+    frac_place.buildings[farm]
+        .recipe_state
+        .spoiled_milli
+        .insert("oats".into(), u64::MAX);
+    assert_eq!(
+        recipe::projected_milk_food_cached(&rules, &frac_place, farm, 768, 5).unwrap(),
+        cold
+    );
+    frac_place.buildings[farm]
+        .recipe_state
+        .spoiled_fractions
+        .insert(
+            "oats".into(),
+            crate::RecipeFraction {
+                numerator: vec![1],
+                denominator: vec![2],
+            },
+        );
+    assert!(recipe::projected_milk_food(&rules, &frac_place.buildings[farm], 768, 5).is_err());
+    assert!(recipe::projected_milk_food_cached(&rules, &frac_place, farm, 768, 5).is_err());
+}

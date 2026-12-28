@@ -171,6 +171,35 @@ pub(crate) struct RepairOrder {
     pub(crate) floors: Floors,
 }
 
+fn building_repair_limits(
+    rules: &Rules,
+    place_building: &crate::BuildingState,
+    supply_building: &crate::BuildingState,
+    supply_year: u16,
+    prices: &[u64],
+    wants: &[u64],
+) -> Result<Limits, DataError> {
+    let mut view_building = supply_building.clone();
+    if let Some(communal) = view_building
+        .storehouse_accounts
+        .as_ref()
+        .map(|accounts| accounts.communal.clone())
+    {
+        view_building.stock = communal;
+    }
+    crate::supply::credit_repair_reserve(rules, &mut view_building, place_building)?;
+    let mut limits = Limits::new_for_building(
+        rules,
+        place_building,
+        &view_building,
+        supply_year,
+        prices,
+        wants,
+    )?;
+    limits.leave_out_fuel_for_repairs(rules);
+    Ok(limits)
+}
+
 /// Every building's orders for the `wanted` goods, as far as it has room and an owner can pay, by building and then good.
 pub(crate) fn repair_orders(
     rules: &Rules,
@@ -179,14 +208,25 @@ pub(crate) fn repair_orders(
     parts: &BuildingParts,
     wanted: impl Fn(usize) -> bool,
 ) -> Result<Vec<RepairOrder>, DataError> {
+    repair_orders_with_supply(rules, place, None, locks, parts, wanted)
+}
+
+fn repair_orders_with_supply(
+    rules: &Rules,
+    place: &PlaceState,
+    prebuilt_supply: Option<&PlaceState>,
+    locks: &PlaceEstateLocks,
+    parts: &BuildingParts,
+    wanted: impl Fn(usize) -> bool,
+) -> Result<Vec<RepairOrder>, DataError> {
     let prices = &place.prices_milli;
     // Copying the place and working out wants is slow, so both wait for a building with an owner who can pay.
     let mut locked_supply = None;
-    let mut limits_view = None;
     let mut worths = vec![None; place.pops.len()];
     let mut orders = Vec::new();
     let mut owners_memo =
         crate::ownership_shares::ReadonlyMemo::new(place.buildings.len(), place.pops.len());
+    let base_prices: Vec<u64> = rules.goods.iter().map(|item| item.base_price).collect();
     for building in 0..place.buildings.len() {
         let shares = crate::ownership_shares::owner_shares_readonly_cached(
             place,
@@ -212,7 +252,9 @@ pub(crate) fn repair_orders(
         let Some((worth, payer, floors)) = best else {
             continue;
         };
-        let supply = if locks.is_empty() {
+        let supply = if let Some(supply) = prebuilt_supply {
+            supply
+        } else if locks.is_empty() {
             place
         } else if let Some(view) = &locked_supply {
             view
@@ -231,38 +273,32 @@ pub(crate) fn repair_orders(
         if !(0..plan.wants.len()).any(|good| plan.wants[good] > 0 && wanted(good)) {
             continue;
         }
-        let view = match &mut limits_view {
-            Some(view) => view,
-            empty => empty.insert(supply.clone()),
-        };
-        if let Some(communal) = view.buildings[building]
-            .storehouse_accounts
-            .as_ref()
-            .map(|accounts| accounts.communal.clone())
-        {
-            view.buildings[building].stock = communal;
-        }
-        crate::supply::credit_repair_reserve(
+        let mut limits = building_repair_limits(
             rules,
-            &mut view.buildings[building],
             &place.buildings[building],
+            &supply.buildings[building],
+            supply.supply_year,
+            prices,
+            &plan.wants,
         )?;
-        let mut limits = Limits::new(rules, place, view, building, prices, &plan.wants)?;
-        limits.leave_out_fuel_for_repairs(rules);
         let capacity = crate::receipt_capacity_ml(rules, &place.buildings[building])?;
+        let mut room_ctx = None;
         for (good, &want) in plan.wants.iter().enumerate() {
             let missing = want.min(limits.room(good)?);
             limits.count(good, missing)?;
             if missing == 0 || !wanted(good) {
                 continue;
             }
-            let units = crate::budget::building_room(
-                rules,
-                &place.buildings[building],
-                capacity,
-                good,
-                missing,
-            )?;
+            let ctx = room_ctx.get_or_insert_with(|| {
+                crate::storage_capacity::BuildingRoomContext::new(
+                    rules,
+                    place,
+                    building,
+                    capacity,
+                    &base_prices,
+                )
+            });
+            let units = ctx.room(rules, good, missing)?;
             if units > 0 {
                 orders.push(RepairOrder {
                     building,
@@ -281,9 +317,22 @@ pub(crate) fn repair_orders(
 /// The units by good that the morning's orders gain from repairs the day's `budgets` do not pay for (C4).
 ///
 /// Whatever a budget already pays for of a good for a building counts towards that building's order, whoever pays and whatever for.
+#[cfg(test)]
 pub(crate) fn extra_demand(
     rules: &Rules,
     place: &PlaceState,
+    locks: &PlaceEstateLocks,
+    parts: &BuildingParts,
+    funded: &[Vec<crate::budget::Want>],
+    budgets: &[u128],
+) -> Result<Vec<u128>, DataError> {
+    extra_demand_with_supply(rules, place, None, locks, parts, funded, budgets)
+}
+
+pub(crate) fn extra_demand_with_supply(
+    rules: &Rules,
+    place: &PlaceState,
+    prebuilt_supply: Option<&PlaceState>,
     locks: &PlaceEstateLocks,
     parts: &BuildingParts,
     funded: &[Vec<crate::budget::Want>],
@@ -295,7 +344,8 @@ pub(crate) fn extra_demand(
             *paid.entry((building, good)).or_default() += row.funded;
         }
     }
-    let mut orders = repair_orders(rules, place, locks, parts, |_| true)?;
+    let mut orders =
+        repair_orders_with_supply(rules, place, prebuilt_supply, locks, parts, |_| true)?;
     let mut values = vec![0_u128; place.pops.len()];
     for order in &mut orders {
         let already = paid.get(&(order.building, order.good)).copied();

@@ -57,7 +57,7 @@ pub(crate) fn apply_in_transaction(
         .par_iter_mut()
         .map(|place| {
             let named = inputs.named.get(&place.id).ok_or_else(fail)?;
-            crate::place_ageing::advance(rules, place, named)
+            crate::place_ageing::advance_in_place(rules, place, named)
         })
         .collect();
     for result in ageing {
@@ -105,7 +105,7 @@ pub(crate) fn apply_in_transaction(
             crate::condition_start::apply_environmental_onsets(rules, place)?;
             crate::condition_start::apply_food_onsets(rules, place)?;
             let named = inputs.named.get(&place.id).ok_or_else(fail)?;
-            crate::diet_rows::disability_day(rules, place, named)?;
+            crate::diet_rows::disability_day_in_place(rules, place, named)?;
             let disease = plans.get(&place.id).ok_or_else(fail)?;
             crate::place_death_plan::plan(rules, place, named, disease)?;
             let shelter = *inputs.shelter.get(&place.id).ok_or_else(fail)?;

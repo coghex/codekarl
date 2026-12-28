@@ -535,9 +535,10 @@ pub(super) fn daily_market_orders_with_pop_orders(
             }
         }
     }
-    let extra = market::extra_demand(
+    let extra = market::extra_demand_with_supply(
         rules,
         place,
+        Some(supply),
         locks.unwrap_or(&empty_locks),
         &building_parts,
         &funded,

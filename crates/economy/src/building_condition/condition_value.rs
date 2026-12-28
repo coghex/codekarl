@@ -16,6 +16,20 @@ pub fn building_class_supply(rules: &crate::Rules, good: &crate::Good, class: &s
         )
 }
 
+/// Compare two `(good_index, supply)` candidates by `price / supply` without heap allocation
+/// unless the 128-bit cross-product overflows.
+#[inline]
+fn compare_class_rate(prices: &[u64], a: (usize, u128), b: (usize, u128)) -> std::cmp::Ordering {
+    match (
+        u128::from(prices[a.0]).checked_mul(b.1),
+        u128::from(prices[b.0]).checked_mul(a.1),
+    ) {
+        (Some(left), Some(right)) => left.cmp(&right),
+        _ => (num_bigint::BigUint::from(prices[a.0]) * num_bigint::BigUint::from(b.1))
+            .cmp(&(num_bigint::BigUint::from(prices[b.0]) * num_bigint::BigUint::from(a.1))),
+    }
+}
+
 /// Rank maintenance goods by opening price per effective unit.
 ///
 /// # Errors
@@ -31,20 +45,49 @@ pub fn building_class_ranking(
             "price dimensions",
         ));
     }
+    let overrides = rules.building_class_values.get(class);
     let mut members = rules
         .goods
         .iter()
         .enumerate()
         .filter_map(|(index, good)| {
-            let supply = building_class_supply(rules, good, class);
+            let supply = overrides
+                .and_then(|values| values.get(&good.id))
+                .map_or_else(|| good.category_supplied(class, 1), |&v| u128::from(v));
             (supply != 0).then_some((index, supply))
         })
         .collect::<Vec<_>>();
-    members.sort_by(|(a, a_supply), (b, b_supply)| {
-        (num_bigint::BigUint::from(prices[*a]) * num_bigint::BigUint::from(*b_supply))
-            .cmp(&(num_bigint::BigUint::from(prices[*b]) * num_bigint::BigUint::from(*a_supply)))
-    });
+    members.sort_by(|&a, &b| compare_class_rate(prices, a, b));
     Ok(members.into_iter().map(|(index, _)| index).collect())
+}
+
+/// Cheapest maintenance good in `class`, matching `building_class_ranking(...).first()` without allocating.
+fn cheapest_building_class_member(
+    rules: &crate::Rules,
+    prices: &[u64],
+    class: &str,
+) -> Result<Option<(usize, u128)>, crate::DataError> {
+    if prices.len() != rules.goods.len() {
+        return Err(crate::missing_data(
+            "building.class".into(),
+            "price dimensions",
+        ));
+    }
+    let overrides = rules.building_class_values.get(class);
+    let mut best: Option<(usize, u128)> = None;
+    for (index, good) in rules.goods.iter().enumerate() {
+        let supply = overrides
+            .and_then(|values| values.get(&good.id))
+            .map_or_else(|| good.category_supplied(class, 1), |&v| u128::from(v));
+        if supply == 0 {
+            continue;
+        }
+        let candidate = (index, supply);
+        if best.is_none_or(|cur| compare_class_rate(prices, candidate, cur).is_lt()) {
+            best = Some(candidate);
+        }
+    }
+    Ok(best)
 }
 
 /// Price one structural tool at the cheaper whole-alternative reference.
@@ -67,13 +110,11 @@ pub(super) fn class_reference_price(
     prices: &[u64],
     class: &str,
 ) -> Result<ck_sim::exact_ratio::ExactRatio, crate::DataError> {
-    let index = *building_class_ranking(rules, prices, class)?
-        .first()
+    let (index, supply) = cheapest_building_class_member(rules, prices, class)?
         .ok_or_else(|| crate::missing_data("building.upkeep".into(), "missing tool class"))?;
-    let supply = building_class_supply(rules, &rules.goods[index], class);
-    Ok(ck_sim::exact_ratio::ExactRatio::new(
-        (num_bigint::BigInt::from(prices[index])) * 1000,
-        supply.into(),
+    Ok(ck_sim::exact_ratio::ExactRatio::from_unsigned(
+        u128::from(prices[index]) * 1000,
+        supply,
     ))
 }
 
@@ -91,7 +132,6 @@ pub fn forecast_annual_maintenance_cost(
     prices: &[u64],
 ) -> Result<ck_sim::exact_ratio::ExactRatio, crate::DataError> {
     use ck_sim::exact_ratio::ExactRatio as R;
-    use num_bigint::BigInt;
     let fail = || {
         crate::missing_data(
             "building.forecast_upkeep".into(),
@@ -112,13 +152,11 @@ pub fn forecast_annual_maintenance_cost(
             let price = if class == "tools" {
                 structural_tool_reference_price(rules, prices)?
             } else {
-                let good = *building_class_ranking(rules, prices, class)?
-                    .first()
-                    .ok_or_else(fail)?;
-                let quality = building_class_supply(rules, &rules.goods[good], class);
-                R::new(BigInt::from(prices[good]) * 1000, quality.into())
+                let (good, quality) =
+                    cheapest_building_class_member(rules, prices, class)?.ok_or_else(fail)?;
+                R::from_unsigned(u128::from(prices[good]) * 1000, quality)
             };
-            total += amount * price * BigInt::from(12);
+            total += amount * price * R::from(12_u64);
         }
     }
     if building.condition.repair_intent.is_some() {
@@ -126,10 +164,7 @@ pub fn forecast_annual_maintenance_cost(
             for (&good, lot) in lots {
                 let index = usize::try_from(good).map_err(|_| fail())?;
                 let price = *prices.get(index).ok_or_else(fail)?;
-                total += R::new(
-                    BigInt::from(lot.reserved_milli) * BigInt::from(price),
-                    1000.into(),
-                );
+                total += R::from_unsigned(u128::from(lot.reserved_milli) * u128::from(price), 1000);
             }
         }
     }

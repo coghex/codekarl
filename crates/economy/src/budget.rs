@@ -218,6 +218,12 @@ pub(super) struct Route {
     pub(super) units: u128,
 }
 
+fn active_tier_mask(rows: &[Want]) -> u8 {
+    rows.iter()
+        .filter(|row| row.tier < 6)
+        .fold(0_u8, |mask, row| mask | (1_u8 << row.tier))
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "The route fixes the good, its fuel value, room and payment destination together."
@@ -241,7 +247,11 @@ where
     let mut left = limit;
     let mut house = household_room;
     let mut fuel_done = [false; 3];
+    let tier_mask = active_tier_mask(&rows);
     for tier in 0..6 {
+        if left == 0 || tier_mask & (1_u8 << tier) == 0 {
+            continue;
+        }
         for index in 0..rows.len() {
             if left == 0 {
                 break;
@@ -570,32 +580,6 @@ pub(crate) fn building_plan(
     Ok(Some(plan))
 }
 
-/// How many of `units` a building with this store `capacity` in millilitres can take.
-pub(crate) fn building_room(
-    rules: &Rules,
-    building: &crate::BuildingState,
-    capacity: u128,
-    good: usize,
-    units: u64,
-) -> Result<u64, DataError> {
-    if building.storehouse_accounts.is_some() {
-        let mut preview = building.clone();
-        return units
-            .checked_sub(crate::receive_building(rules, &mut preview, good, units)?)
-            .ok_or_else(overflow);
-    }
-    let cap = crate::building_good_cap(rules, building, good)?;
-    crate::room_by_cap_and_volume(
-        rules,
-        &building.stock,
-        good,
-        cap.saturating_sub(crate::workshop_store::held_units(building, good)),
-        capacity.saturating_sub(crate::workshop_store::held_ml(rules, building)),
-        None,
-        units,
-    )
-}
-
 fn add_building_inputs(
     rules: &Rules,
     place: &PlaceState,
@@ -625,6 +609,7 @@ fn add_building_inputs(
         .collect::<Result<Vec<_>, DataError>>()?;
     let mut owners_memo =
         crate::ownership_shares::ReadonlyMemo::new(place.buildings.len(), place.pops.len());
+    let base_prices: Vec<u64> = rules.goods.iter().map(|item| item.base_price).collect();
     for (index, building) in place.buildings.iter().enumerate() {
         let Some(plan) = building_plan_readonly(rules, place, supply, index, prices)? else {
             continue;
@@ -635,13 +620,23 @@ fn add_building_inputs(
             continue;
         };
         let capacity = crate::store_capacity_ml(rules, building)?;
+        let mut room_ctx = None;
         for (good, &units) in plan
             .wants
             .iter()
             .enumerate()
             .filter(|(_, units)| **units > 0)
         {
-            let room = building_room(rules, building, capacity, good, units)?;
+            let ctx = room_ctx.get_or_insert_with(|| {
+                crate::storage_capacity::BuildingRoomContext::new(
+                    rules,
+                    place,
+                    index,
+                    capacity,
+                    &base_prices,
+                )
+            });
+            let room = ctx.room(rules, good, units)?;
             // What the owners keep for it elsewhere is no order of the market's (CK-712).
             let covered = cover.get(&(index, good)).copied().unwrap_or(0);
             push_good(

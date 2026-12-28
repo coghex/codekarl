@@ -270,8 +270,11 @@ impl GroupMarket<'_> {
             let shares = crate::swap::wide_shares(u128::from(units), &weights)
                 .map_err(|problem| missing_data("digging.shares".into(), problem))?;
             let good = self.rules.dug_goods[dug].good;
-            for (parts, share) in self.days[place].parts.spare[digger].iter_mut().zip(shares) {
-                parts[good] += share;
+            for (pop, share) in shares.into_iter().enumerate() {
+                if share > 0 {
+                    self.days[place].parts.spare[digger][pop][good] += share;
+                    self.record_pop_building(place, pop, digger);
+                }
             }
         }
         Ok(())

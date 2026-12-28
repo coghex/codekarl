@@ -205,7 +205,7 @@ pub(crate) fn build(
     }
     let mut cards = Vec::new();
     let mut tab_characters = Vec::new();
-    let mut bands: Vec<(u8, ck_sim::GameTime, u64)> = Vec::new();
+    let mut bands: Vec<(u8, ck_sim::GameTime, u64, usize)> = Vec::new();
     for c in store.iter() {
         let age = c.birth.date().map_or(0, |birth| age_on(birth, date));
         let kind = places_by_id
@@ -230,48 +230,55 @@ pub(crate) fn build(
             kind,
             importance: 0,
         };
-        bands.push((band(store, c), c.birth, c.id));
+        let card_index = cards.len();
+        bands.push((band(store, c), c.birth, c.id, card_index));
         tab_characters.push(c);
         cards.push(card);
     }
     // The store stays on the caller. Only the immutable records and rules
     // enter the pool, and collecting the indexed results joins all tab work.
     let rules = inputs.rules;
+    let catalog_rank: std::collections::HashMap<&str, usize> = rules
+        .events
+        .catalog_order
+        .iter()
+        .enumerate()
+        .map(|(index, key)| (key.as_str(), index))
+        .collect();
     let tab_rows: Vec<_> = if tab_characters.len() <= 1 {
         tab_characters
             .into_iter()
-            .map(|c| (c.id, first_tab(c, rules)))
+            .map(|c| (c.id, first_tab_with_ranks(c, rules, &catalog_rank)))
             .collect()
     } else {
         tab_characters
             .into_par_iter()
-            .map(|c| (c.id, first_tab(c, rules)))
+            .map(|c| (c.id, first_tab_with_ranks(c, rules, &catalog_rank)))
             .collect()
     };
     let tabs = tab_rows.into_iter().collect();
     // Importance (§2): the bands in their order; within a band, older first, then id.
     bands.sort_unstable();
-    for (rank, (_, _, id)) in bands.iter().enumerate() {
-        if let Ok(at) = cards.binary_search_by_key(id, |card| card.id) {
-            cards[at].importance = u32::try_from(rank).unwrap_or(u32::MAX);
-        }
+    for (rank, &(_, _, _, card_index)) in bands.iter().enumerate() {
+        cards[card_index].importance = u32::try_from(rank).unwrap_or(u32::MAX);
     }
     // The characters of each pop, most important first (the cards are in id order, so the rank decides).
-    let mut pops: BTreeMap<(String, u32), Vec<u64>> = BTreeMap::new();
+    let mut pops_with_rank: BTreeMap<(String, u32), Vec<(u32, u64)>> = BTreeMap::new();
     for card in &cards {
         if let Some(c) = store.get(card.id) {
-            pops.entry((c.pop.place.clone(), c.pop.slot))
+            pops_with_rank
+                .entry((c.pop.place.clone(), c.pop.slot))
                 .or_default()
-                .push(card.id);
+                .push((card.importance, card.id));
         }
     }
-    for members in pops.values_mut() {
-        members.sort_by_key(|id| {
-            cards
-                .binary_search_by_key(id, |card| card.id)
-                .map_or(u32::MAX, |at| cards[at].importance)
-        });
-    }
+    let pops = pops_with_rank
+        .into_iter()
+        .map(|(key, mut members)| {
+            members.sort_by_key(|&(importance, _)| importance);
+            (key, members.into_iter().map(|(_, id)| id).collect())
+        })
+        .collect();
     CharacterView {
         cards,
         tabs,
@@ -328,8 +335,9 @@ fn role_line(
     c: &Character,
     kind: &str,
 ) -> String {
-    let named = |id: &str| places.get(id).map_or(id, String::as_str).to_owned();
-    let place = named(&c.pop.place);
+    fn named<'a>(places: &'a BTreeMap<String, String>, id: &'a str) -> &'a str {
+        places.get(id).map_or(id, String::as_str)
+    }
     let spouse_word = if c.sex == Sex::Female {
         "wife"
     } else {
@@ -355,9 +363,11 @@ fn role_line(
     let plain_role = |role: &str| role.replace('_', " ");
     // 1 and 2: the offices.
     if c.office == Some(Office::Ruler) {
+        let place = named(places, &c.pop.place);
         return format!("ruler of {place}");
     }
     if c.office == Some(Office::HighCleric) {
+        let place = named(places, &c.pop.place);
         return if slot_role.is_empty() {
             format!("head of the church of {place}")
         } else {
@@ -366,28 +376,33 @@ fn role_line(
     }
     // 3: a fosterling, hostage or student, by the slot's kind whatever the role field says.
     if is_guest {
+        let place = named(places, &c.pop.place);
         return format!("{slot_kind} at {place}");
     }
     // 4: a spouse place of a ruler or a lord, at the slot's place: the slot's authored location while it is held, whatever pop the holder has
     // moved to by marrying again (a slot the data does not place is read at the pop).
-    let slot_place = slots
-        .get(&c.life.slot_key)
-        .map_or_else(|| place.clone(), |id| named(id));
     if is_spouse_place("spouse_of_ruler") {
+        let slot_place = slots
+            .get(&c.life.slot_key)
+            .map_or_else(|| named(places, &c.pop.place), |id| named(places, id));
         return format!("{spouse_word} of the ruler of {slot_place}");
     }
     if is_spouse_place("spouse_of_lord") {
+        let slot_place = slots
+            .get(&c.life.slot_key)
+            .map_or_else(|| named(places, &c.pop.place), |id| named(places, id));
         return format!("{spouse_word} of the lord of {slot_place}");
     }
     // 5: any other slot member with a role.
     if !slot_role.is_empty() {
+        let place = named(places, &c.pop.place);
         return format!("{} of {place}", plain_role(slot_role));
     }
     let ruler_place = |id: u64| {
         store
             .get(id)
             .filter(|other| other.office == Some(Office::Ruler))
-            .map(|other| named(&other.pop.place))
+            .map(|other| named(places, &other.pop.place))
     };
     // 6: a living ruler's spouse, the first in the spouse list.
     if let Some(ruler) = c.spouses.iter().find_map(|spouse| ruler_place(*spouse)) {
@@ -408,7 +423,90 @@ fn role_line(
     plain_role(kind)
 }
 
+#[cfg(test)]
 fn first_tab(c: &Character, rules: &Rules) -> FirstTab {
+    let catalog_rank: std::collections::HashMap<&str, usize> = rules
+        .events
+        .catalog_order
+        .iter()
+        .enumerate()
+        .map(|(index, key)| (key.as_str(), index))
+        .collect();
+    first_tab_with_ranks(c, rules, &catalog_rank)
+}
+
+fn character_traits(
+    c: &Character,
+    rules: &Rules,
+    catalog_rank: &std::collections::HashMap<&str, usize>,
+) -> Vec<TraitChip> {
+    // Collect only catalog keys present on this character (all others have grade 0),
+    // then sort/dedup by `catalog_order` rank and evaluate with exact `Character::grade` precedence.
+    let mut candidate_ranks = Vec::new();
+    let mut push_key = |key: &str| {
+        if let Some(&rank) = catalog_rank.get(key) {
+            candidate_ranks.push(rank);
+        }
+    };
+    if c.personality.melancholy > 0 {
+        push_key("melancholy");
+    }
+    if c.personality.rage_fits > 0 {
+        push_key("rage_fits");
+    }
+    if c.personality.drunkard > 0 {
+        push_key("drunkard");
+    }
+    for (key, &level) in &c.genetics.level {
+        if level > 0 {
+            push_key(key);
+        }
+    }
+    for (key, condition) in &c.genetics.mendelian {
+        if condition.shows {
+            push_key(key);
+        }
+    }
+    for (key, &level) in &c.life.grades {
+        if level > 0 {
+            push_key(key);
+        }
+    }
+    candidate_ranks.sort_unstable();
+    candidate_ranks.dedup();
+    candidate_ranks
+        .into_iter()
+        .filter_map(|rank| {
+            let key = &rules.events.catalog_order[rank];
+            let grade = c.grade(key);
+            if grade == 0 {
+                return None;
+            }
+            let entry = rules.events.catalog.get(key)?;
+            Some(TraitChip {
+                key: key.clone(),
+                words: rules
+                    .events
+                    .catalog_names
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_else(|| key.replace('_', " ")),
+                attribute: !matches!(entry.kind, Kind::InheritedTrait | Kind::MindTrait),
+                letter: if entry.graded {
+                    GRADE_NAMES[usize::from(grade).min(GRADE_NAMES.len() - 1)]
+                } else {
+                    ""
+                },
+            })
+        })
+        .collect()
+}
+
+fn first_tab_with_ranks(
+    c: &Character,
+    rules: &Rules,
+    catalog_rank: &std::collections::HashMap<&str, usize>,
+) -> FirstTab {
     let genetics = &rules.genetics;
     let mut body = [0_i64; 9];
     for (index, slot) in body.iter_mut().enumerate() {
@@ -439,33 +537,7 @@ fn first_tab(c: &Character, rules: &Rules) -> FirstTab {
     for (slot, value) in manner.iter_mut().zip(c.personality.manner) {
         *slot = units(value);
     }
-    let traits = rules
-        .events
-        .catalog_order
-        .iter()
-        .filter_map(|key| {
-            let grade = c.grade(key);
-            if grade == 0 {
-                return None;
-            }
-            let entry = rules.events.catalog.get(key)?;
-            Some(TraitChip {
-                key: key.clone(),
-                words: rules
-                    .events
-                    .catalog_names
-                    .get(key)
-                    .cloned()
-                    .unwrap_or_else(|| key.replace('_', " ")),
-                attribute: !matches!(entry.kind, Kind::InheritedTrait | Kind::MindTrait),
-                letter: if entry.graded {
-                    GRADE_NAMES[usize::from(grade).min(GRADE_NAMES.len() - 1)]
-                } else {
-                    ""
-                },
-            })
-        })
-        .collect();
+    let traits = character_traits(c, rules, catalog_rank);
     FirstTab {
         body,
         humours,

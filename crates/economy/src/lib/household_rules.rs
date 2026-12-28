@@ -130,8 +130,11 @@ impl Good {
     /// Thousandths of `category` that `units` of this good supply, if it belongs to it.
     #[must_use]
     pub fn category_supplied(&self, category: &str, units: u128) -> u128 {
-        if !self.tags.iter().any(|tag| tag == category) {
+        if units == 0 || !self.tags.iter().any(|tag| tag == category) {
             return 0;
+        }
+        if self.supplies.is_empty() {
+            return units.saturating_mul(1000);
         }
         units.saturating_mul(u128::from(*self.supplies.get(category).unwrap_or(&1000)))
     }

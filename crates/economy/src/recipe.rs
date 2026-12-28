@@ -85,6 +85,20 @@ pub(crate) use pooled_settlement::settle_all_exact_with_nominal;
 
 pub(crate) use yearly_projection::BusinessUpkeep;
 pub use yearly_projection::projected_milk_food;
+pub(crate) use yearly_projection::projected_milk_food_with_added;
+/// Memoized annual milk food value stored in `place.supply_cache`.
+///
+/// # Errors
+/// Returns an error when saved building or rule dimensions are inconsistent.
+pub fn projected_milk_food_cached(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    building_index: usize,
+    year: u16,
+    month: u8,
+) -> Result<u64, DataError> {
+    crate::supply::cached_projected_milk_food(rules, place, building_index, year, month)
+}
 pub(crate) use yearly_projection::yearly_business_value;
 #[cfg(test)]
 pub(crate) use yearly_projection::yearly_butcher_value;

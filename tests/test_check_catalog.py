@@ -2784,16 +2784,56 @@ GUARDS: tuple[Guard, ...] = (
     Guard("apps/codekarl/src/ui_link.rs", "rust.app", ("assets/", "scripts/ui/main.lua")),
     # CK-231 (the same gap): the map modes' tests load Ireland 768's map and places, and their window witness runs the shipped UI script.
     Guard("apps/codekarl/src/map_modes.rs", "rust.app", ("assets/scenarios/ireland-768/",)),
-    # CK-244: setup's island recruitment test loads the shipped Ireland scenario.
+    # CK-244 / CK-409 / CK-492: setup's split test modules load the shipped Ireland scenario, rules, weather and network fixture.
     Guard(
-        "apps/codekarl/src/game/setup.rs",
+        "apps/codekarl/src/game/setup/island_neighbour_tests.rs",
         "rust.app",
-        (
-            "assets/scenarios/ireland-768/",
-            "assets/game/economy.toml",
-            "assets/game/weather.toml",
-            "crates/map/tests/network/",
-        ),
+        ("assets/scenarios/ireland-768/",),
+    ),
+    Guard(
+        "apps/codekarl/src/game/setup/nearby_place_tests.rs",
+        "rust.app",
+        ("assets/scenarios/ireland-768/",),
+    ),
+    Guard(
+        "apps/codekarl/src/game/setup/neighbour_land_tests.rs",
+        "rust.app",
+        ("assets/scenarios/ireland-768/",),
+    ),
+    Guard(
+        "apps/codekarl/src/game/setup/switch_replay_tests.rs",
+        "rust.app",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "apps/codekarl/src/game/setup/stretch_save_tests/mod.rs",
+        "rust.app",
+        ("assets/", "crates/map/tests/network/"),
+    ),
+    Guard(
+        "apps/codekarl/src/game/setup/stretch_save_tests/history_recovery_tests.rs",
+        "rust.app",
+        ("assets/scenarios/ireland-768/",),
+    ),
+    Guard(
+        "apps/codekarl/src/game/setup/stretch_save_tests/opening_and_payday_tests.rs",
+        "rust.app",
+        ("assets/",),
+    ),
+    Guard(
+        "apps/codekarl/src/game/setup/stretch_save_tests/switching_tests.rs",
+        "rust.app",
+        ("assets/scenarios/ireland-768/", "assets/game/economy.toml"),
+    ),
+    Guard(
+        "apps/codekarl/src/game/setup/stretch_save_tests/validation_tests.rs",
+        "rust.app",
+        ("assets/",),
+    ),
+    Guard(
+        "apps/codekarl/src/game/setup/stretch_save_tests/weather_fuel_tests.rs",
+        "rust.app",
+        ("assets/",),
     ),
     # CK-647: the benchmark's 30-day comparison with the ordinary game runs the shipped Ireland scenario.
     Guard(
