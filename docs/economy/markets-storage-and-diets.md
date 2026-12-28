@@ -84,6 +84,7 @@ The orders shown and the prices stay those of the first list.
 
 **Table salt (CK-696):** a household that is not short of food wishes to hold a year of table salt, 1/40 lb a person a day, after its needs and together with its comforts.
 A household under 20 days of food has no such wish and may give away all the salt it holds.
+At the start of a game, places by the sea that have wood to spare have boiled salt for their tables (CK-697).
 
 **A hired hand's pay (CK-699):** one good pays the wage. A household short of food takes food; otherwise the food it lacks comes first, then its other lacks, then any food,
 each by the worth of what is lacking. If a trip cannot pay all its hired households so, they are paid by the greatest count of units lacked, as before.

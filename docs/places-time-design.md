@@ -464,8 +464,8 @@ runs, and the gameplay VM must change.
   existing test-only path, extended from keys to the pointer.
 - **The map controller:**
   - **The controller replays a snapshot's pointer events in order**, then applies keys.
-  - **Drag:** `Down` records the anchor position and camera. Each `Move` or `Up` sets the drag's total to `floor((pos − anchor) / 4
-    points)` map pixels, and the controller applies the difference from what it has already applied, so there is no drift. `Up` ends the
+  - **Drag:** `Down` records the anchor position and camera. Each `Move` or `Up` sets the drag's total to `(pos − anchor) / 4
+    points` map pixels, rounded towards zero on each axis (CK-785), and the controller applies the difference from what it has already applied, so there is no drift. `Up` ends the
     drag. The map follows the cursor, so the land never shimmers, and a drag continues outside the window while the button is held. A
     whole down, move and up within one update applies fully.
   - **Scroll zooms at the cursor:** scrolling away from the user zooms in, and the operating system's direction setting is respected.

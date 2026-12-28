@@ -545,7 +545,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
       of other seasons, today turf, at the output the start credits its levels, and never more than N. What a home lacks above that it
       takes of the lot, by CK-757's rounds. The wood itself is read as it comes, never forecast. Nothing of this is saved, and play
       has no such step.
-    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (26 with batch 23).
+    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (27 with CK-697).
     1. **Historical imports.** With looks on, the opening imports goods demanded by households and buildings from reachable places.
        The replay handoff records each place's gross production and unreserved export surplus, which bound the estimated imports.
        Import quantities also depend on distance, the seeded share, survival in transit and receipt room. Cold coverage and fuel
@@ -575,6 +575,14 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     the cut-off is left out untrimmed (`runtime-m55/ck478-numbers-r5.md`). A first look that makes a job saves
     its last look at the first tick's hour, and the trips it stages are put back from the hour before it. The opening refuses a scenario
     that starts less than a look timer after the calendar's first hour.
+- **Homes before salt pans (CK-697).** A *pan* is a level outside the craft workshops whose recipe takes a fuel of the homes: today
+  salt boiling, and fish curing. In the replayed year it has no claim on anything that gives heat, neither to burn nor for its
+  containers. What its building stores, reserves, protects or asks for among the historical imports is what it would be without the
+  pan. The pan burns wood, turf or dried manure and never tallow. It takes them in the morning, from what lies free in the buildings
+  of its place, down to the floor of each store. The floor is two figures together. The first is the month's make still kept for the
+  pay, and with it what is reserved or planned for others. The second is the heat at which every home's own share of the store covers
+  what that home lacks for thirty days, after its hearth and its own store. The floor holds on the morning the pan burns; the pay may
+  come up to a month later. Nothing of this is saved, and play has no such rule.
 - **Later:** butchers turn live cattle into more meat than slaughter does, and buildings with room in their herds buy animals (Firm
   direction; out of scope).
 
