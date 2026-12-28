@@ -40,10 +40,11 @@ fn only_wood_that_is_already_provided_boils_salt() {
         let levels = started(&rules, people, &land);
         ["salt_boiling", "woodcutting", "turf_cutting"].map(|method| count(&levels, method))
     };
-    // A listed camp cuts sixteen times the homes' year. The same forest cut by need, or free ground, gives none.
+    // A listed camp cuts sixteen times the homes' year. A camp by need stands before the pick, on the place's own forest or
+    // on free ground (CK-777, CK-794).
     assert_eq!(of(listed(1), coast(4, 0)), [1, 1, 0]);
-    assert_eq!(of(people(100, 0, 0), coast(4, 0)), [0, 1, 0]);
-    assert_eq!(of(people(100, 0, 0), coast(0, 0)), [0, 1, 0]);
+    assert_eq!(of(people(100, 0, 0), coast(4, 0)), [1, 1, 0]);
+    assert_eq!(of(people(100, 0, 0), coast(0, 0)), [1, 1, 0]);
     // Turf to spare for many levels holds no salt, with or without that forest.
     assert_eq!(of(people(100, 0, 0), coast(0, 20)), [0, 0, 1]);
     let mut bare = land(0, 20, &[]);

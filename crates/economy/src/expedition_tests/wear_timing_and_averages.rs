@@ -533,7 +533,8 @@ fn ck480_waiting_and_away_daily_reference() {
         // CK-724 adds a good, tallow, to every list kept by good.
         // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
         assert_eq!(hash(&format!("{candidate:?}")), 16_690_640_309_868_510_747);
-        assert_eq!(hash(&format!("{ledger:?}")), 14_054_632_253_901_233_198);
+        // CK-792 adds the evening's keeping row to the ledger. Nothing else moves.
+        assert_eq!(hash(&format!("{ledger:?}")), 16_690_170_224_791_866_882);
     }
 }
 

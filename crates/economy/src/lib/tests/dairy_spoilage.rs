@@ -71,17 +71,11 @@ fn ck518_live_dairy_keeps_old_milk_through_spoilage_and_processes_today() {
         .iter()
         .find(|s| s.phase == daily_ledger::Phase::Raw)
         .unwrap();
-    let processing = daily
-        .segments
-        .iter()
-        .find(|s| s.phase == daily_ledger::Phase::Processing)
-        .unwrap();
+    // The dairy works in the evening (CK-792).
+    let keeping = &ledger.supper_segments[2];
+    assert_eq!(keeping.phase, daily_ledger::Phase::Keeping);
     assert_eq!(raw.closing[milk] - raw.opening[milk], 3, "milk A");
-    assert_eq!(
-        processing.opening[milk] - processing.closing[milk],
-        4,
-        "milk B"
-    );
+    assert_eq!(keeping.opening[milk] - keeping.closing[milk], 4, "milk B");
 }
 
 #[test]
@@ -389,8 +383,14 @@ fn daily_butter_output_uses_upkeep_after_the_recipe() {
     .unwrap();
     assert_eq!(
         (ledger.produced[butter], ledger.produced[buttermilk]),
-        (10, 20)
+        (0, 0)
     );
-    assert_eq!(ledger.recipe_inputs_opened[cow], 32);
-    assert_eq!(ledger.recipe_inputs_opened[salt], 1);
+    // The dairy works in the evening (CK-792).
+    let keeping = &ledger.supper_segments[2];
+    let (made, opened) = (
+        &keeping.entered["production"],
+        &keeping.left["inputs opened"],
+    );
+    assert_eq!((made[butter], made[buttermilk]), (10, 20));
+    assert_eq!((opened[cow], opened[salt]), (32, 1));
 }

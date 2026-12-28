@@ -30,7 +30,7 @@ const VITAMIN_D: usize = 4;
 pub(super) const MONTH_DAYS: [u16; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 /// A food that keeps fewer days than this is fresh.
-pub(super) const KEEPS_DAYS: u16 = 30;
+pub(crate) const KEEPS_DAYS: u16 = 30;
 
 /// One level's yearly output as the start works it out, by good index, in whole units.
 pub(super) type LevelOutput = Vec<(usize, u128)>;
@@ -147,7 +147,8 @@ struct Nourishment {
     fresh: Vec<(usize, usize)>,
     /// What the place's people eat of each room's diet entry in each month, in kcal.
     rooms: Vec<[u128; 12]>,
-    /// The goods whose order a raise leaves alone: table salt, and every fresh one but the meat and milk of the herds.
+    /// The goods whose order a raise leaves alone: table salt and every fresh one, but the meat and milk of the herds only in the
+    /// real placing.
     unraised: Vec<usize>,
     /// One year's need of each nutrient, and the need being worked to.
     need: [u128; NUTRIENTS],
@@ -323,7 +324,7 @@ impl Nourishment {
     }
 
     /// Add `output` to `food`, or take it away. What `method` makes is kept by good, its fresh goods by the
-    /// month they arrive; without a method everything is counted whole, as a herd's output is.
+    /// month they arrive; without a method everything is counted whole, as a herd's output is in the trials that fix the herds.
     fn change(
         &self,
         rules: &Rules,
@@ -360,7 +361,7 @@ impl Nourishment {
         }
     }
 
-    /// What of `food` counts: the whole of what the herds give, each month's fresh food up to its room,
+    /// What of `food` counts: the whole of what was provided without a method, each month's fresh food up to its room,
     /// with its nutrients in the same proportion, and every other food up to the people's stores of it.
     fn count(&self, rules: &Rules, food: &Food) -> Counted {
         self.count_for_years(rules, food, self.years)
@@ -435,6 +436,15 @@ impl Nourishment {
         trial
     }
 
+    /// Leave the order of every fresh good alone in a raise, a herd's too.
+    fn raise_no_fresh_food(&mut self) {
+        for (good, _) in &self.fresh {
+            if !self.unraised.contains(good) {
+                self.unraised.push(*good);
+            }
+        }
+    }
+
     /// How much of a nutrient the building being divided counts.
     fn part(&self, nutrient: usize) -> u128 {
         self.share.part(self.base[nutrient], self.target[nutrient])
@@ -482,6 +492,10 @@ pub(super) struct StartDemand {
     /// The containers, in thousandths, of the levels placed that burn only fuel. Without it none is placed, as in the
     /// trials that fix the herds and shearers (CK-697).
     filled_containers: Option<u128>,
+    /// Whether a kept herd's food is counted by the month. The trials that fix the herds count it whole (CK-779).
+    herds_by_month: bool,
+    /// What the camps give that stand before the buildings pick, until it is credited (CK-777).
+    held: Vec<LevelOutput>,
 }
 
 /// The targets of a place before a raise, kept so a raise that ends in a cut can be undone.
@@ -556,12 +570,22 @@ impl StartDemand {
             nourishment: Some(Nourishment::new(rules, pops, latitude_e4)?),
             own: None,
             filled_containers: None,
+            herds_by_month: false,
+            held: Vec::new(),
         })
     }
 
     /// Let levels that burn only fuel be placed from here on: the placing is the real one (CK-697).
     pub(super) fn allow_salt_pans(&mut self) {
         self.filled_containers = Some(0);
+    }
+
+    /// Count what the kept herds give by the month from here on, as every other level's food: the herds are fixed (CK-779).
+    pub(super) fn count_herds_by_month(&mut self) {
+        self.herds_by_month = true;
+        if let Some(nourishment) = &mut self.nourishment {
+            nourishment.raise_no_fresh_food();
+        }
     }
 
     /// Whether levels that burn only fuel may be placed.
@@ -584,17 +608,63 @@ impl StartDemand {
     /// whole place, and the levels placed so far give its fuel and containers beside all that they are already wanted for. Wood that could still be fetched does
     /// not count (CK-697).
     fn may_burn(&self, rules: &Rules, burnt: &Burnt) -> bool {
-        let containers = self
-            .provided_goods
-            .iter()
-            .zip(&rules.goods)
-            .map(|(units, good)| good.category_supplied("container", *units))
-            .fold(0_u128, u128::saturating_add);
+        let (held_fuel, held_containers) = self.held_supply(rules);
+        let containers = self.containers(rules).saturating_add(held_containers);
+        let fuel = self.provided_need[FUEL].saturating_add(held_fuel);
         (self.own.is_none() || self.year_kcal(rules) >= self.need[FOOD])
-            && self.provided_need[FUEL] >= self.target_need[FUEL].saturating_add(burnt.fuel)
+            && fuel >= self.target_need[FUEL].saturating_add(burnt.fuel)
             && self
                 .filled_containers
                 .is_some_and(|filled| containers >= filled.saturating_add(burnt.containers))
+    }
+
+    /// The containers that the wood credited so far would make, in thousandths.
+    fn containers(&self, rules: &Rules) -> u128 {
+        self.provided_goods
+            .iter()
+            .zip(&rules.goods)
+            .map(|(units, good)| good.category_supplied("container", *units))
+            .fold(0, u128::saturating_add)
+    }
+
+    /// Hold the output of a camp level that stands before the buildings pick. Only a level that burns fuel reads it: every
+    /// other pick reads the needs as they are without the camp (CK-777).
+    pub(super) fn hold(&mut self, output: LevelOutput) {
+        self.held.push(output);
+    }
+
+    /// The fuel and the containers of what is held, in thousandths.
+    fn held_supply(&self, rules: &Rules) -> (u128, u128) {
+        let containers = self
+            .held
+            .iter()
+            .flatten()
+            .map(|(good, units)| rules.goods[*good].category_supplied("container", *units))
+            .fold(0, u128::saturating_add);
+        let fuel = self
+            .held
+            .iter()
+            .map(|output| Self::fuel_credit(rules, output))
+            .fold(0, u128::saturating_add);
+        (fuel, containers)
+    }
+
+    /// What the place takes of what is held, each beside all that is held of it: the fuel still lacking, and the containers
+    /// filled that no other wood makes.
+    pub(super) fn held_shares(&self, rules: &Rules) -> [(u128, u128); 2] {
+        let (fuel, containers) = self.held_supply(rules);
+        let filled = self.filled_containers.unwrap_or(0);
+        [
+            (self.fuel_lacking(), fuel),
+            (filled.saturating_sub(self.containers(rules)), containers),
+        ]
+    }
+
+    /// Credit what was held, now that every building has picked.
+    pub(super) fn credit_held(&mut self, rules: &Rules) {
+        for output in std::mem::take(&mut self.held) {
+            self.provide(rules, &output);
+        }
     }
 
     /// Count a placed level that burns only fuel: its goods towards the orders and not as food, and what it burns towards
@@ -686,6 +756,8 @@ impl StartDemand {
             nourishment: Some(nourishment),
             own: None,
             filled_containers: None,
+            herds_by_month: false,
+            held: Vec::new(),
         }
     }
 
@@ -720,6 +792,19 @@ impl StartDemand {
     #[cfg(test)]
     pub(super) fn target_need(&self) -> (u128, u128) {
         (self.target_need[FOOD], self.target_need[FUEL])
+    }
+
+    /// Need so much more fuel for the year.
+    #[cfg(test)]
+    pub(super) fn burn(&mut self, fuel: u128) {
+        self.need[FUEL] += fuel;
+        self.target_need[FUEL] += fuel;
+    }
+
+    /// Let no level that burns only fuel be placed, as in a first division.
+    #[cfg(test)]
+    pub(super) fn forget_pans(&mut self) {
+        self.filled_containers = None;
     }
 
     /// One year's order for each good, in rules good order.
@@ -757,6 +842,11 @@ impl StartDemand {
     /// Fuel contributed by the opening's expected annual output.
     pub(super) fn fuel_credit(rules: &Rules, output: &LevelOutput) -> u128 {
         Self::contribution(rules, FUEL, output)
+    }
+
+    /// What the levels placed so far give beyond one year's fuel; none where that is not met (CK-794).
+    pub(super) fn fuel_to_spare(&self) -> Option<u128> {
+        self.provided_need[FUEL].checked_sub(self.need[FUEL])
     }
 
     /// The part of one year's fuel that the levels placed so far do not give, whatever raise is in force (CK-735).
@@ -1038,8 +1128,24 @@ impl StartDemand {
         self.change(rules, None, output, true);
     }
 
+    /// Count a kept herd level of `method`, less what it displaces: whole while the herds are being fixed, then by the month.
+    pub(super) fn provide_herd(
+        &mut self,
+        rules: &Rules,
+        method: &Method,
+        output: &LevelOutput,
+        removed: &LevelOutput,
+    ) {
+        if self.herds_by_month {
+            self.provide_by_month(rules, method, output, removed);
+        } else {
+            self.withdraw(rules, removed);
+            self.provide(rules, output);
+        }
+    }
+
     /// Take away the whole of what a placed level displaces.
-    pub(super) fn withdraw(&mut self, rules: &Rules, output: &LevelOutput) {
+    fn withdraw(&mut self, rules: &Rules, output: &LevelOutput) {
         self.change(rules, None, output, false);
     }
 
@@ -1082,8 +1188,8 @@ impl StartDemand {
 
     /// Raise the needs and orders being worked to by one more year; the targets before are returned.
     ///
-    /// The rooms are not raised, nor the orders of table salt and of fresh food other than a herd's: nobody eats a second
-    /// year's fish, and it does not keep. The sun gives its vitamin D once for each year, and the people
+    /// The rooms are not raised, nor the orders of table salt and of fresh food: nobody eats a second year's fish, and it does not
+    /// keep. In the trials that fix the herds their milk and meat are raised (CK-779). The sun gives its vitamin D once for each year, and the people
     /// store the food that keeps once for each.
     pub(super) fn raise(&mut self, rules: &Rules) -> Targets {
         let before = Targets {
@@ -1133,6 +1239,8 @@ impl StartDemand {
 }
 
 #[cfg(test)]
+mod herd_month_tests;
+#[cfg(test)]
 mod need_tests;
 #[cfg(test)]
 mod salt_tests;
@@ -1152,6 +1260,8 @@ mod tests {
             nourishment: None,
             own: None,
             filled_containers: None,
+            herds_by_month: false,
+            held: Vec::new(),
         }
     }
 

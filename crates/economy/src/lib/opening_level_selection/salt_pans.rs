@@ -22,6 +22,38 @@ fn burns_only_fuel(method: &Method) -> bool {
         })
 }
 
+/// Whether `building` has a method that burns only fuel and can work on `land`.
+pub(crate) fn has_salt_pans(building: &BuildingType, land: &LandCounts) -> bool {
+    building
+        .methods
+        .iter()
+        .any(|method| burns_only_fuel(method) && water_access(land, &method.id))
+}
+
+/// The least that a level of `building` that burns only fuel takes in a year, with the wood of its containers.
+pub(crate) fn cheapest_pan(
+    rules: &Rules,
+    building: &BuildingType,
+    land: &LandCounts,
+) -> Result<Option<u128>, DataError> {
+    let pans = candidates(rules, building, land, u32::MAX)?;
+    Ok(pans
+        .into_iter()
+        .filter_map(|pan| pan.burnt)
+        .map(|burnt| burnt.fuel)
+        .min())
+}
+
+impl super::Placing {
+    /// Whether a level that burns only fuel was placed in this `building`.
+    pub(crate) fn has_a_pan(&self, building: &BuildingType) -> bool {
+        let methods = building.methods.iter().zip(&self.assigned);
+        methods
+            .filter(|(_, levels)| **levels > 0)
+            .any(|(method, _)| burns_only_fuel(method))
+    }
+}
+
 /// The levels of `building` within `units_left` that burn only fuel, each with what its workers make at full supply in
 /// a year and what that burns.
 pub(super) fn candidates(

@@ -355,8 +355,10 @@ fn ck518_curer_buys_fresh_fish_after_spoilage_and_processes_it() {
     let ledger = one_day(&rules, &mut state, on(3, 6));
     let daily = ledger.places[0].daily.as_ref().unwrap();
     assert!(daily.reconciles(false));
+    // The curer works in the evening (CK-792).
+    assert_eq!(ledger.places[0].recipe_inputs_opened[fish], 0);
     assert_eq!(
-        ledger.places[0].recipe_inputs_opened[fish],
+        ledger.supper_segments[2].left["inputs opened"][fish],
         13,
         "fresh inputs opened; orders {:?}, farm fish {}, farm age {:?}; fish {:?} and beeswax {:?}",
         state.places[0].last_market_orders,

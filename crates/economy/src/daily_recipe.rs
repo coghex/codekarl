@@ -7,6 +7,7 @@ use std::cmp::Ordering;
 mod tests;
 
 mod carcass_and_slaughter;
+pub(crate) mod keeping;
 mod morning_allocation;
 mod planning_and_recipes;
 mod rates_milk_and_shear;
@@ -47,5 +48,5 @@ pub use rounding_and_work::record_full_condition_value_exact;
 pub use rounding_and_work::round_container_needs;
 pub use rounding_and_work::round_level_outputs;
 pub use rounding_and_work::round_level_outputs_exact;
-use rounding_and_work::saved_quantity;
-use rounding_and_work::split_saved;
+pub(crate) use rounding_and_work::saved_quantity;
+pub(crate) use rounding_and_work::split_saved;

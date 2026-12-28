@@ -489,7 +489,7 @@ pub fn level_work_exact(
     Ok(result)
 }
 
-pub(super) fn saved_quantity(
+pub(crate) fn saved_quantity(
     whole: u64,
     fraction: Option<&crate::RecipeFraction>,
 ) -> Option<Fraction> {
@@ -512,7 +512,7 @@ pub(super) fn saved_quantity(
     Some(whole.add(&reduced))
 }
 
-pub(super) fn split_saved(value: &Fraction) -> Option<(u64, Option<crate::RecipeFraction>)> {
+pub(crate) fn split_saved(value: &Fraction) -> Option<(u64, Option<crate::RecipeFraction>)> {
     if value.denominator == crate::bigint::Big::default() {
         return None;
     }

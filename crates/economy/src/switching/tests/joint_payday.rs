@@ -214,8 +214,9 @@ fn ck480_eight_place_payday_reference() {
                 // B18 adds `pantry_left` to each place of the pending supper; the ledgers are unchanged.
                 // CK-724 adds a good, tallow, to every list kept by good.
                 // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
-                (7_718_761_602_102_418_262, 12_577_469_180_835_812_899),
-                (6_151_841_881_154_415_487, 13_904_501_368_946_388_606)
+                // CK-792 adds `keeping` to each place of the pending supper; the ledgers are unchanged.
+                (15_753_817_804_426_718_294, 12_577_469_180_835_812_899),
+                (4_020_928_359_152_505_303, 13_904_501_368_946_388_606)
             ]
         );
     }

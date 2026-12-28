@@ -2,10 +2,10 @@
 
 use super::{
     DataError, Fraction, Input, MorningPlan, MorningRecipe, Ordering, Plan, Requirement, Rules,
-    missing_data, recipe_order,
+    keeping::Hour, missing_data, recipe_order,
 };
 
-/// Reserve the morning's stock-backed recipes in method and value order.
+/// Reserve the morning's stock-backed recipes in method and value order. The keeping recipes are left for the evening (CK-792).
 /// The saved rounding bases are previewed on a private copy; no building state
 /// changes until processing. Herd-backed recipes are handled in their own path.
 ///
@@ -22,12 +22,20 @@ pub fn plan_morning(
 ) -> Result<MorningPlan, DataError> {
     let planned = std::collections::BTreeMap::new();
     plan_after(
-        rules, definition, building, prices, month, estate, work_days, &planned,
+        rules,
+        definition,
+        building,
+        prices,
+        month,
+        estate,
+        work_days,
+        &planned,
+        Hour::Noon,
     )
 }
 
 /// Plan as [`plan_morning`] does, for a craft workshop whose store must also take the main goods already `planned` today,
-/// in thousandths by good (CK-657).
+/// in thousandths by good (CK-657). Only the recipes of `hour` are planned.
 ///
 /// # Errors
 /// Returns an error for invalid state or a method mixing herd and stock recipes.
@@ -45,6 +53,7 @@ pub(crate) fn plan_after(
     estate: &[crate::daily_production::HoldSplit],
     work_days: &[Fraction],
     planned: &std::collections::BTreeMap<u32, u64>,
+    hour: Hour,
 ) -> Result<MorningPlan, DataError> {
     let fail = || missing_data("production.recipe".into(), "invalid morning recipe plan");
     if !(1..=12).contains(&month)
@@ -103,7 +112,10 @@ pub(crate) fn plan_after(
         };
         for recipe_index in recipe_order(rules, prices, method)? {
             let item = &method.recipes[recipe_index];
-            if !stock_backed(item) || remaining_work[method_index] == zero {
+            if !stock_backed(item)
+                || remaining_work[method_index] == zero
+                || !hour.works(rules, item)
+            {
                 continue;
             }
             if item.season.as_ref().is_some_and(|season| {

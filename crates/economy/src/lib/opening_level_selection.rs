@@ -17,7 +17,9 @@ mod months_food;
 #[path = "opening_level_selection/salt_pans.rs"]
 mod salt_pans;
 pub(super) use dairy_herds::{PlaceNeed, with_dairy_herds};
+pub(super) use salt_pans::{cheapest_pan, has_salt_pans};
 
+#[derive(Clone)]
 pub(super) struct BuildingAssignment {
     pub(super) method_levels: Vec<u32>,
     pub(super) level_records: Vec<LevelRecord>,
@@ -902,8 +904,8 @@ impl Placing {
         levels
     }
 
-    /// Place the kept levels as they stand, before any other level. They are not judged again, and what
-    /// the herds make is counted whole.
+    /// Place the kept levels as they stand, before any other level. They are not judged again. What
+    /// the herds make is counted as the demand has it: whole in the trials, by the month in the real placing (CK-779).
     pub(super) fn place_kept(
         &mut self,
         site: &Site,
@@ -932,8 +934,8 @@ impl Placing {
                     &mut removed,
                 )?;
             }
-            demand.withdraw(site.rules, &removed);
-            demand.provide(site.rules, &output);
+            let method = &site.building.methods[level.method];
+            demand.provide_herd(site.rules, method, &output, &removed);
             self.place(
                 site,
                 Candidate {

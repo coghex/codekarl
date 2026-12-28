@@ -114,7 +114,9 @@ fn shipped_charcoal_iron_and_smithing_chain_uses_previous_day_stock_only() {
     case.setup_work(0, 0, charcoal_recipe, Q::from(24));
     case.setup_work(1, 0, iron_recipe, Q::from(2));
     case.setup_work(2, 0, tool_recipe, Q::ONE);
-    case.day(&rules).run(date(769, 1, 2, 12)).unwrap();
+    case.day(&rules)
+        .run(date(769, 1, 2, 12), Hour::Noon)
+        .unwrap();
     assert_eq!(case.ledger.gross_recipe[charcoal], 24);
     assert_eq!(case.ledger.gross_recipe[iron], 0);
     assert_eq!(case.ledger.gross_recipe[tools], 0);
@@ -126,7 +128,9 @@ fn shipped_charcoal_iron_and_smithing_chain_uses_previous_day_stock_only() {
     case.setup_work(0, 0, charcoal_recipe, Q::ZERO);
     case.setup_work(1, 0, iron_recipe, Q::from(2));
     case.setup_work(2, 0, tool_recipe, Q::ONE);
-    case.day(&rules).run(date(769, 1, 3, 12)).unwrap();
+    case.day(&rules)
+        .run(date(769, 1, 3, 12), Hour::Noon)
+        .unwrap();
     assert_eq!(case.ledger.gross_recipe[iron], 2);
     assert_eq!(case.ledger.gross_recipe[tools], 0);
     case.commit(&rules);
@@ -135,7 +139,9 @@ fn shipped_charcoal_iron_and_smithing_chain_uses_previous_day_stock_only() {
     case.protection.free = stock_rows(&case.place).unwrap();
     case.setup_work(1, 0, iron_recipe, Q::ZERO);
     case.setup_work(2, 0, tool_recipe, Q::ONE);
-    case.day(&rules).run(date(769, 1, 4, 12)).unwrap();
+    case.day(&rules)
+        .run(date(769, 1, 4, 12), Hour::Noon)
+        .unwrap();
     assert_eq!(case.ledger.gross_recipe[tools], 1);
     case.commit(&rules);
     case.finish(&rules);

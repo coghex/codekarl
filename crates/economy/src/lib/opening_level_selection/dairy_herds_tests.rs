@@ -62,6 +62,15 @@ fn kept(herds: Vec<HerdLevel>) -> KeptLevels {
 
 /// Runs `check` with a place of ample pasture whose households are ten peasants.
 fn at_a_place<T>(rules: &Rules, check: impl FnOnce(&Ground, &StartDemand) -> T) -> T {
+    at_a_place_of(rules, 10, check)
+}
+
+/// As `at_a_place`, with `people` peasants.
+fn at_a_place_of<T>(
+    rules: &Rules,
+    people: u64,
+    check: impl FnOnce(&Ground, &StartDemand) -> T,
+) -> T {
     let mut land = LandCounts {
         land_cells: [("pasture".to_owned(), 1000)].into(),
         fertility_pm: [("pasture".to_owned(), 1_000_000)].into(),
@@ -70,7 +79,7 @@ fn at_a_place<T>(rules: &Rules, check: impl FnOnce(&Ground, &StartDemand) -> T) 
         ..Default::default()
     };
     let mut budget = land_claims::LandBudget::new(&land);
-    let pops = [make_pop(rules, "peasant", "ulaid", "christianity", 10).unwrap()];
+    let pops = [make_pop(rules, "peasant", "ulaid", "christianity", people).unwrap()];
     let demand = StartDemand::with_fuel_climate(rules, &pops, 365, 0, 530_000).unwrap();
     let ground = Ground {
         land: &mut land,
@@ -143,15 +152,31 @@ fn division_of(
     herds: &HerdsOf,
     levels: &[KeptLevels],
 ) -> Division {
+    division_counting(rules, openings, households, herds, levels, (10, false))
+}
+
+/// As `division_of`, the kept herds' food counted by the month if `by_month`, as the trials never count it.
+fn division_counting(
+    rules: &Rules,
+    openings: &[Opening],
+    households: u128,
+    herds: &HerdsOf,
+    levels: &[KeptLevels],
+    (people, by_month): (u64, bool),
+) -> Division {
     // As the herds are chosen: the meat of an animal that is milked or shorn does not count (CK-724).
     let choosing = buildings_for_choosing(rules, openings);
     let openings = &openings_with(openings, &choosing)[..];
-    at_a_place(rules, |ground, demand| {
+    at_a_place_of(rules, people, |ground, demand| {
+        let mut demand = demand.clone();
+        if by_month {
+            demand.count_herds_by_month();
+        }
         Place {
             rules,
             openings,
             ground,
-            demand,
+            demand: &demand,
             quality_pm: &FarmlandQuality::uniform(1000),
             need: &PlaceNeed {
                 dairy: 0,
@@ -727,8 +752,18 @@ fn first_placing(rules: &Rules, units: u32) -> KeptLevels {
 
 /// A farm of `units` after the second placing, its kept levels `kept`.
 fn second_placing(rules: &Rules, units: u32, kept: KeptLevels) -> BuildingAssignment {
+    second_placing_counting(rules, units, kept, (10, false))
+}
+
+/// As `second_placing`, the kept herds' food counted by the month if `by_month`, as in the real placing.
+fn second_placing_counting(
+    rules: &Rules,
+    units: u32,
+    kept: KeptLevels,
+    (people, by_month): (u64, bool),
+) -> BuildingAssignment {
     let openings = [opening(rules, "farm", units)];
-    at_a_place(rules, |ground, demand| {
+    at_a_place_of(rules, people, |ground, demand| {
         let quality = FarmlandQuality::uniform(1000);
         let mut land = ground.land.clone();
         let mut budget = budget_copy(ground);
@@ -739,6 +774,9 @@ fn second_placing(rules: &Rules, units: u32, kept: KeptLevels) -> BuildingAssign
             free: None,
         };
         let mut demand = demand.clone();
+        if by_month {
+            demand.count_herds_by_month();
+        }
         divide_place(
             rules,
             &openings,
@@ -822,4 +860,71 @@ fn ck724_a_butcher_for_cattle_is_judged_in_the_second_placing() {
     // Without a herd there is nothing to butcher.
     let placed = second_placing(&rules, 1, kept(Vec::new()));
     assert_eq!(placed.method_levels[butcher], 0);
+}
+
+/// The levels of a kind of work in a placed farm.
+fn levels_of(rules: &Rules, placed: &BuildingAssignment, id: &str) -> u32 {
+    placed.method_levels[method(rules, "farm", id)]
+}
+
+#[test]
+fn ck779_a_field_takes_the_units_an_order_took() {
+    // Cattle whose milk is three fields' food, and ninety people: counted whole, it is enough beside one field, and the
+    // butcher is taken for the beef that is ordered. By the month it is not, and a second field takes the units.
+    let (rules, _) = rich_milk();
+    let placed = |by_month| {
+        let herd = kept(vec![herd(&rules, "farm", CATTLE, &["milking"])]);
+        let placed = second_placing_counting(&rules, 12, herd, (90, by_month));
+        assert_eq!(levels_of(&rules, &placed, CATTLE), 1);
+        assert_eq!(levels_of(&rules, &placed, "milking"), 1);
+        let beef = placed.output.get("beef").copied().unwrap_or(0) > 0;
+        let field = levels_of(&rules, &placed, "mixed_farming");
+        (field, levels_of(&rules, &placed, "butchering"), beef)
+    };
+    assert_eq!(placed(false), (1, 1, true));
+    assert_eq!(placed(true), (2, 0, false));
+}
+
+#[test]
+fn ck779_the_trials_keep_the_herds_counted_whole() {
+    // Cattle whose milk is one field's food. The trials do not see what a butcher makes of cattle that are milked (CK-724),
+    // so beekeeping brings in the beef that is ordered. The bread test asks for the food of 160 people, 90 of them peasants.
+    let (mut rules, _) = rich_milk();
+    let mut bees = shipped().buildings[0].methods[method(&shipped(), "farm", "beekeeping")].clone();
+    bees.annual_output.insert("beef".to_owned(), 900);
+    let farm = &mut rules.buildings[0].methods;
+    farm.retain(|method| method.id != "butchering");
+    farm.push(bees);
+    let milk = rules.goods.iter_mut().find(|good| good.id == "cow_milk");
+    milk.unwrap().kcal /= 3;
+    let openings = [opening(&rules, "farm", 12)];
+    let food = 160 * YEAR_KCAL;
+    let milked = || kept(vec![herd(&rules, "farm", CATTLE, &["milking"])]);
+
+    // Counted whole, as the trials count, the place is short. By the month another division would leave it short of nothing.
+    let herds = herds_at(&rules, 700);
+    let short = |by_month| {
+        division_counting(&rules, &openings, food, &herds, &[milked()], (90, by_month)).short()
+    };
+    assert_eq!((short(false), short(true)), (8_490_500, 0));
+
+    // The demand as it is built counts whole: the cattle get their milkers and no more herds.
+    let before = vec![kept(vec![herd(&rules, "farm", CATTLE, &[])])];
+    let after = at_a_place_of(&rules, 90, |ground, demand| {
+        let need = PlaceNeed { dairy: 0, food };
+        let quality = FarmlandQuality::uniform(1000);
+        with_dairy_herds(
+            &rules, &openings, ground, demand, &quality, &need, &herds, before,
+        )
+        .unwrap()
+    });
+    assert_eq!(after[0].herds, milked().herds);
+    assert!(!after[0].shearing);
+
+    // The real placing of the same herds differs once it counts by the month.
+    let placed = |by_month| {
+        let placed = second_placing_counting(&rules, 12, milked(), (90, by_month));
+        ["mixed_farming", "beekeeping"].map(|id| levels_of(&rules, &placed, id))
+    };
+    assert_eq!((placed(false), placed(true)), ([1, 5], [2, 0]));
 }

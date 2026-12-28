@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ck_sim::exact_ratio::ExactRatio;
 
 use super::{DataError, PlaceState, Rules, calendar, error};
+use crate::daily_recipe::keeping::is_fresh;
 pub use climate::climate_degree_hours;
 pub use household::Household;
 
@@ -64,6 +65,20 @@ impl Protection {
             .unwrap_or(&self.free)
             .get(&Holding::Building(building))
             .map_or(0, |row| row[good])
+    }
+
+    /// Free the fresh food that is kept for the homes: they have eaten, and food that keeps under thirty days is no reserve (CK-792).
+    pub(super) fn open_fresh_food(&mut self, rules: &Rules) -> Result<(), DataError> {
+        for (holding, kept) in &mut self.reserved_household {
+            let free = self.free.get_mut(holding);
+            let free = free.ok_or_else(|| error("missing row"))?;
+            for ((free, kept), good) in free.iter_mut().zip(kept).zip(&rules.goods) {
+                if is_fresh(good) {
+                    super::add(free, std::mem::take(kept))?;
+                }
+            }
+        }
+        Ok(())
     }
 }
 

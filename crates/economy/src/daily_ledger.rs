@@ -27,6 +27,8 @@ pub enum Phase {
     Intervening,
     /// The independent evening meal transaction.
     Supper,
+    /// The keeping recipes, worked after the meal and committed with it (CK-792).
+    Keeping,
 }
 
 /// Named stock changes bounded by one phase's opening and closing snapshots.
@@ -200,7 +202,7 @@ impl Segment {
 /// Returns `None` if the supplied production entries do not reconcile.
 #[must_use]
 pub fn production_segment(phase: Phase, ledger: &crate::PlaceProductionLedger) -> Option<Segment> {
-    if !matches!(phase, Phase::Raw | Phase::Processing) {
+    if !matches!(phase, Phase::Raw | Phase::Processing | Phase::Keeping) {
         return None;
     }
     let segment = Segment {

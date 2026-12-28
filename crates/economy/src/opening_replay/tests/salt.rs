@@ -38,7 +38,7 @@ fn salt_is_made_from_may_to_september_and_the_homes_start_with_it() {
 }
 
 /// Clay holds the salt here, so that only the fuel can stop the pan. The camp cuts the homes' whole year of wood in winter.
-fn turf_rules() -> Rules {
+pub(super) fn turf_rules() -> Rules {
     let mut rules = flat_rules();
     rules.comfort_heat_pm = 0;
     let [peat, clay] = ["peat", "clay"].map(|id| good(&rules, id));
@@ -64,7 +64,7 @@ fn shore() -> LandCounts {
 
 /// A place of two homes of 100, which need two loads a day each. The first works in every building and owns it, and has no fuel.
 /// The second owns nothing. The buildings are farms with these levels, and a camp.
-fn two_homes(rules: &Rules, farms: &[&[(&str, u32)]]) -> PlaceState {
+pub(super) fn two_homes(rules: &Rules, farms: &[&[(&str, u32)]]) -> PlaceState {
     let mut buildings = farms
         .iter()
         .map(|levels| farm(rules, levels, "bog"))
@@ -154,7 +154,7 @@ fn mornings(rules: &Rules, place: &mut PlaceState, days: [u8; 2]) -> Mornings {
                 ledger: &mut ledger,
             },
         }
-        .run(day)
+        .run(day, Hour::Noon)
         .unwrap();
         receipts.commit(rules, place, &mut make).unwrap();
         households

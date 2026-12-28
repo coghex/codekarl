@@ -4,7 +4,7 @@ use super::{
     BTreeMap, BuildingState, BuildingType, DataError, Rules, daily_production,
     finish_recipe_output, valid_tool_factors,
 };
-use crate::switching::Fraction;
+use crate::{daily_recipe::keeping::Hour, switching::Fraction};
 
 /// Frozen recipe plan and physical splits for one building's day.
 pub struct BuildingMorning {
@@ -63,7 +63,7 @@ fn split_reservation(
         .collect()
 }
 
-/// A pure processing-visit test over active recipes and their held inputs.
+/// A pure processing-visit test over noon's active recipes and their held inputs.
 pub(crate) fn has_process_input(
     rules: &Rules,
     definition: &BuildingType,
@@ -130,6 +130,7 @@ pub(crate) fn has_process_input(
                                 .is_some_and(|heads| *heads > 0),
                             crate::RecipeInput::Milk(_) | crate::RecipeInput::Shear(_) => false,
                         })
+                        && Hour::Noon.works(rules, recipe)
                 })
         })
 }
@@ -688,31 +689,21 @@ impl BuildingMorning {
         let mut inputs =
             self.recipes
                 .consume(rules, building, &self.reservation_splits, &self.estate)?;
-        let remaining_work = level_work
-            .iter()
-            .map(|levels| {
-                levels
-                    .iter()
-                    .fold(Fraction::integer(0), |sum, (_, work)| sum.add(work))
-            })
-            .collect::<Vec<_>>();
-        let additional = crate::daily_recipe::plan_after(
+        let FreeWork {
+            planned_milli,
+            nominal: additional_output,
+            opened,
+        } = work_free_stock(
             rules,
             definition,
             building,
             prices,
             month,
             &self.estate,
-            &remaining_work,
+            &mut level_work,
             &self.recipes.planned_milli,
+            Hour::Noon,
         )?;
-        let additional_splits =
-            split_reservation(building, &self.estate, &additional.reservation.stock)
-                .ok_or_else(fail)?;
-        let additional_output = additional
-            .attribute(definition, &mut level_work)
-            .ok_or_else(fail)?;
-        let opened = additional.consume(rules, building, &additional_splits, &self.estate)?;
         for (total, more) in inputs.iter_mut().zip(opened) {
             *total = total.checked_add(more).ok_or_else(fail)?;
         }
@@ -724,7 +715,7 @@ impl BuildingMorning {
             }
         }
         if self.workshop.is_some() {
-            crate::workshop_store::hold_room(rules, building, &additional.planned_milli, &nominal)?;
+            crate::workshop_store::hold_room(rules, building, &planned_milli, &nominal)?;
         }
         let no_reservations = vec![0; rules.goods.len()];
         // A workshop's tools have already slowed its work, so they do not reduce its goods again.
@@ -751,4 +742,123 @@ impl BuildingMorning {
         place.buildings[index].recipe_state.held_room.clear();
         Ok(ledger)
     }
+}
+
+/// What the recipes took and will make in one pass over a building's free stock.
+struct FreeWork {
+    /// The goods a craft workshop has planned, in thousandths.
+    planned_milli: BTreeMap<u32, u64>,
+    /// What each level would make at full factors.
+    nominal: BTreeMap<u32, BTreeMap<String, Fraction>>,
+    /// The whole units opened, by good.
+    opened: Vec<u64>,
+}
+
+/// Plan the recipes of `hour` on what a building holds free now, open their inputs, and take their work from `level_work`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The plan reads the building, its work, prices, holds and the goods already planned."
+)]
+fn work_free_stock(
+    rules: &Rules,
+    definition: &BuildingType,
+    building: &mut BuildingState,
+    prices: &[u64],
+    month: u8,
+    estate: &[daily_production::HoldSplit],
+    level_work: &mut [Vec<(u32, Fraction)>],
+    planned: &BTreeMap<u32, u64>,
+    hour: Hour,
+) -> Result<FreeWork, DataError> {
+    let fail = || crate::missing_data("production.processing".into(), "invalid daily processing");
+    let work = level_work
+        .iter()
+        .map(|levels| {
+            levels
+                .iter()
+                .fold(Fraction::integer(0), |sum, (_, work)| sum.add(work))
+        })
+        .collect::<Vec<_>>();
+    let plan = crate::daily_recipe::plan_after(
+        rules, definition, building, prices, month, estate, &work, planned, hour,
+    )?;
+    let splits = split_reservation(building, estate, &plan.reservation.stock).ok_or_else(fail)?;
+    let nominal = plan.attribute(definition, level_work).ok_or_else(fail)?;
+    let opened = plan.consume(rules, building, &splits, estate)?;
+    Ok(FreeWork {
+        planned_milli: plan.planned_milli,
+        nominal,
+        opened,
+    })
+}
+
+/// One building's keeping recipes after supper, on what it holds free then (CK-792).
+///
+/// `level_work` is what noon left of the day's work, by method and level; the factors are noon's, in the order of the level records.
+///
+/// # Errors
+/// Returns an error for invalid work, factors, inventory, rates or ledger totals.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The evening takes noon's work and factors with the place's own stock, prices and holds."
+)]
+pub(crate) fn work_evening(
+    rules: &Rules,
+    place: &mut crate::PlaceState,
+    index: usize,
+    prices: &[u64],
+    date: ck_sim::Date,
+    estate: &[daily_production::HoldSplit],
+    level_work: &mut [Vec<(u32, Fraction)>],
+    factors_pm: &[u16],
+    tools: &[Fraction],
+) -> Result<crate::PlaceProductionLedger, DataError> {
+    let fail = || crate::missing_data("production.evening".into(), "invalid evening work");
+    let mut ledger =
+        crate::PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
+    ledger.stock_before = crate::total_stored_goods(rules, place)?;
+    ledger.herds_before = crate::total_herds(place, rules.herd_species.len())?;
+    let building = place.buildings.get_mut(index).ok_or_else(fail)?;
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|kind| kind.id == building.kind)
+        .ok_or_else(fail)?;
+    if factors_pm.len() != building.level_records.len()
+        || !valid_tool_factors(tools, building.level_records.len())
+    {
+        return Err(fail());
+    }
+    let rates = crate::daily_recipe::recipe_credit_rates(rules, definition)?;
+    let FreeWork {
+        nominal, opened, ..
+    } = work_free_stock(
+        rules,
+        definition,
+        building,
+        prices,
+        date.month,
+        estate,
+        level_work,
+        &BTreeMap::new(),
+        Hour::Evening,
+    )?;
+    let none = vec![0; rules.goods.len()];
+    finish_recipe_output(
+        rules,
+        place,
+        index,
+        prices,
+        factors_pm,
+        Some(tools),
+        &rates,
+        estate,
+        &none,
+        &none,
+        &nominal,
+        &[],
+        &opened,
+        date,
+        ledger,
+    )
 }

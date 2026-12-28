@@ -3,7 +3,9 @@
 use super::daily_consumption::{ConsumptionPhase, run_consumption_phase};
 use super::{
     BTreeMap, Canonical, CanonicalError, DailyConsumptionLedger, DataError, Date, EconomyState,
-    Reader, Rules, contracts, daily_ledger, missing_data, total_stored_goods,
+    Reader, Rules, contracts, daily_ledger,
+    evening_keeping::{self, EveningWork},
+    missing_data, total_stored_goods,
 };
 
 /// Saved status of the completed and pending evening meal.
@@ -32,6 +34,22 @@ pub(crate) struct SupperPlace {
     pub(crate) pantry_left: Vec<u128>,
     pub(crate) entered: BTreeMap<String, Vec<u64>>,
     pub(crate) left: BTreeMap<String, Vec<u64>>,
+    /// The work that noon left for the keeping recipes (CK-792).
+    pub(crate) keeping: Vec<EveningWork>,
+}
+
+impl SupperPlace {
+    /// What the hours since noon moved, up to a place's stock now; nothing where that does not reconcile.
+    pub(crate) fn interval(&self, closing: Vec<u64>) -> Option<daily_ledger::Segment> {
+        let segment = daily_ledger::Segment {
+            phase: daily_ledger::Phase::Intervening,
+            opening: self.noon_close.clone(),
+            entered: self.entered.clone(),
+            left: self.left.clone(),
+            closing,
+        };
+        segment.reconciles().then_some(segment)
+    }
 }
 
 /// What the last completed supper recorded for one household, worked out from saved state alone (CK-641).
@@ -124,7 +142,8 @@ impl Canonical for SupperPlace {
         self.pantry_returned.encode(out)?;
         self.pantry_left.encode(out)?;
         self.entered.encode(out)?;
-        self.left.encode(out)
+        self.left.encode(out)?;
+        self.keeping.encode(out)
     }
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
         Ok(Self {
@@ -137,6 +156,7 @@ impl Canonical for SupperPlace {
             pantry_left: Vec::decode(input)?,
             entered: BTreeMap::decode(input)?,
             left: BTreeMap::decode(input)?,
+            keeping: Vec::decode(input)?,
         })
     }
 }
@@ -156,11 +176,29 @@ impl SupperState {
             let row = pending.places.get_mut(&place.id).ok_or_else(fail)?;
             row.noon_close = total_stored_goods(rules, place)?;
             row.noon_pantry = household_pantries(rules, place)?;
+            row.keeping =
+                evening_keeping::at_close(rules, place, std::mem::take(&mut row.keeping))?;
             row.allowances
                 .retain(|id, _| place.pops.iter().any(|pop| pop.id == *id));
             if let Some(stage) = &mut row.stage {
                 stage.retain_live(place);
             }
+        }
+        Ok(())
+    }
+
+    /// Takes what noon's recipes left for the keeping recipes, by place in the economy's order.
+    pub(crate) fn hand_evening(
+        &mut self,
+        places: &[super::PlaceState],
+        rows: Vec<Vec<EveningWork>>,
+    ) -> Result<(), DataError> {
+        let pending = self.pending.as_mut().ok_or_else(fail)?;
+        if rows.len() != places.len() {
+            return Err(fail());
+        }
+        for (place, rows) in places.iter().zip(rows) {
+            pending.places.get_mut(&place.id).ok_or_else(fail)?.keeping = rows;
         }
         Ok(())
     }
@@ -327,6 +365,7 @@ pub fn initialize_supper(
                 pantry_left: vec![0; rules.goods.len()],
                 entered: BTreeMap::new(),
                 left: BTreeMap::new(),
+                keeping: Vec::new(),
             };
             places.insert(place.id.clone(), row);
         }
@@ -398,19 +437,12 @@ pub fn validate_supper_state_at(
                     .stage
                     .as_ref()
                     .is_some_and(|stage| !stage.valid_for(rules, place))
+                || !evening_keeping::valid_rows(rules, place, &row.keeping)
             {
                 return Err(fail());
             }
-            let segment = daily_ledger::Segment {
-                phase: daily_ledger::Phase::Intervening,
-                opening: row.noon_close.clone(),
-                closing: total_stored_goods(rules, place)?,
-                entered: row.entered.clone(),
-                left: row.left.clone(),
-            };
-            if !segment.reconciles() {
-                return Err(fail());
-            }
+            row.interval(total_stored_goods(rules, place)?)
+                .ok_or_else(fail)?;
             pantry_interval(rules, place, row)?;
         }
     }
@@ -434,7 +466,7 @@ pub fn run_supper_staged(
 }
 
 /// Run the home and away supper as one atomic economy transaction.
-/// Returns the household meal ledger and independently reconciled place segments.
+/// Returns the household meal ledger and, for each place, its hours since noon, its meal and its keeping work (CK-792).
 /// # Errors
 /// Rejects a missing, repeated or stale meal boundary and invalid recipient or stock state.
 pub fn run_supper(
@@ -515,24 +547,17 @@ fn run_supper_inner(
             stages.push(live_assets);
         }
     }
-    let mut intervening = Vec::with_capacity(state.places.len());
     let mut pantry_intervals = BTreeMap::new();
     for place in &state.places {
         let saved = pending.places.get(&place.id).ok_or_else(invalid)?;
-        let segment = daily_ledger::Segment {
-            phase: daily_ledger::Phase::Intervening,
-            opening: saved.noon_close.clone(),
-            entered: saved.entered.clone(),
-            left: saved.left.clone(),
-            closing: total_stored_goods(rules, place)?,
-        };
-        if !segment.reconciles() {
-            return Err(missing_data(
-                "supper.interval".into(),
-                "noon and supper holdings do not reconcile",
-            ));
-        }
-        intervening.push(segment);
+        saved
+            .interval(total_stored_goods(rules, place)?)
+            .ok_or_else(|| {
+                missing_data(
+                    "supper.interval".into(),
+                    "noon and supper holdings do not reconcile",
+                )
+            })?;
         pantry_intervals.insert(place.id.clone(), pantry_interval(rules, place, saved)?);
     }
     let mut segments = Vec::new();
@@ -567,12 +592,5 @@ fn run_supper_inner(
         )?
     };
     ledger.pantry_intervals = pantry_intervals;
-    // Both boundaries are ordered by place; join the independently
-    // checked noon-to-supper movement with the meal's stock segment.
-    let rows = intervening
-        .into_iter()
-        .zip(segments)
-        .flat_map(|(a, b)| [a, b])
-        .collect();
-    Ok((ledger, rows))
+    Ok((ledger, segments))
 }

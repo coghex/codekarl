@@ -104,6 +104,8 @@ fn ck499_repair_quota_sizes_dairy_reservation_and_carcass() {
         .unwrap();
     let milk = crate::fixtures::good(&rules, "cow_milk");
     let salt = crate::fixtures::good(&rules, "sea_salt");
+    // Milk that keeps is churned at noon, not in the evening (CK-792).
+    rules.goods[milk].spoil_ppm = 0;
     let method = &mut rules.buildings[farm_kind].methods[dairy];
     method.jobs.truncate(1);
     method.jobs[0].places = 1;

@@ -170,12 +170,12 @@ fn first_shipped_month_reconciles_every_place_and_world_stock() {
             .any(|amount| *amount != 0)
     }));
     let mut world = vec![0_u64; rules.goods.len()];
-    assert_eq!(ledger.supper_segments.len(), state.places.len() * 2);
+    assert_eq!(ledger.supper_segments.len(), state.places.len() * 3);
     for ((place, entry), evening) in state
         .places
         .iter()
         .zip(&ledger.places)
-        .zip(ledger.supper_segments.chunks_exact(2))
+        .zip(ledger.supper_segments.chunks_exact(3))
     {
         let mut measured = vec![0_u64; rules.goods.len()];
         for stock in place
@@ -190,7 +190,8 @@ fn first_shipped_month_reconciles_every_place_and_world_stock() {
         }
         assert_eq!(evening[0].opening, entry.stock_after, "{}", place.id);
         assert_eq!(evening[0].closing, evening[1].opening, "{}", place.id);
-        assert_eq!(evening[1].closing, measured, "{}", place.id);
+        assert_eq!(evening[1].closing, evening[2].opening, "{}", place.id);
+        assert_eq!(evening[2].closing, measured, "{}", place.id);
         assert!(
             evening
                 .iter()

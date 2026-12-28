@@ -5,7 +5,11 @@ use super::*;
 #[test]
 fn ck519_processing_skip_reads_saved_stock_and_pantry() {
     use ck_sim::Canonical;
-    let rules = crate::fixtures::shipped();
+    let mut rules = crate::fixtures::shipped();
+    // Milk that spoils waits for the evening (CK-792). Here it keeps, so that noon churns it.
+    let fresh = rules.clone();
+    let milk = crate::fixtures::good(&rules, "cow_milk");
+    rules.goods[milk].spoil_ppm = 0;
     let definition = rules
         .buildings
         .iter()
@@ -16,7 +20,6 @@ fn ck519_processing_skip_reads_saved_stock_and_pantry() {
         .iter()
         .position(|method| method.id == "butter_making")
         .unwrap();
-    let milk = crate::fixtures::good(&rules, "cow_milk");
     let mut place = crate::fixtures::place(&rules, 1);
     let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
     place.buildings[farm].method_levels[method] = 1;
@@ -33,6 +36,13 @@ fn ck519_processing_skip_reads_saved_stock_and_pantry() {
     assert!(has_process_input(
         &rules,
         definition,
+        &place.buildings[farm],
+        &work
+    ));
+    let farm_kind = fresh.buildings.iter().find(|kind| kind.id == "farm");
+    assert!(!has_process_input(
+        &fresh,
+        farm_kind.unwrap(),
         &place.buildings[farm],
         &work
     ));

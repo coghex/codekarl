@@ -1,8 +1,9 @@
 //! Morning plan structures, shared nominal merging, and opening morning allocation.
 
 use super::{
-    DataError, Fraction, Plan, Requirement, Rules, attribute_outputs, commit_carcass, missing_data,
-    plan_recipe_prepaid, recipe_order, spend_in_hand, spoil_in_hand,
+    DataError, Fraction, Plan, Requirement, Rules, attribute_outputs, commit_carcass,
+    keeping::is_keeping, missing_data, plan_recipe_prepaid, recipe_order, spend_in_hand,
+    spoil_in_hand,
 };
 
 /// A morning stock-backed recipe decision, before upkeep and noon.
@@ -185,6 +186,8 @@ pub(crate) fn allocate_shared_morning(
                 continue;
             }
             match &item.input {
+                // Evening work: it leaves its hands to the evening and binds nothing (CK-792).
+                _ if is_keeping(rules, item) => {}
                 crate::RecipeInput::Good(_) | crate::RecipeInput::Class(_) => {
                     let (inputs, selected) = plan_recipe_prepaid(
                         rules,
