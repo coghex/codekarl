@@ -110,6 +110,7 @@ fn shipped_charcoal_iron_and_smithing_chain_uses_previous_day_stock_only() {
     place.buildings.push(building(&rules, "smithy", 1));
     stock(&rules, &mut place, 0, &[("hardwood", 32)]);
     stock(&rules, &mut place, 1, &[("bog_ore", 1)]);
+    stock(&rules, &mut place, 2, &[("hardwood", 1)]);
     let mut case = Case::new(&rules, place);
     case.setup_work(0, 0, charcoal_recipe, Q::from(24));
     case.setup_work(1, 0, iron_recipe, Q::from(2));

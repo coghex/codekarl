@@ -47,6 +47,7 @@ pub(crate) fn tiny_rules() -> Rules {
         crossings: None,
         goods_foundation: culture_goods::Parameters::default(),
         culture_goods: BTreeMap::new(),
+        goods_class: BTreeMap::new(),
         status_profile: BTreeMap::new(),
         status_wanted: BTreeMap::new(),
         status_pts: default_status_points(),
@@ -297,7 +298,18 @@ pub(super) fn install_fixture_herds(rules: &mut Rules) {
         }
     }
     for id in [
-        "cattle", "pigs", "sheep", "beef", "pork", "mutton", "cow_milk", "wool", "hides", "tallow",
+        "cattle",
+        "pigs",
+        "sheep",
+        "beef",
+        "pork",
+        "mutton",
+        "cow_milk",
+        "wool",
+        "hides",
+        "tallow",
+        "bone",
+        "sheepskins",
     ] {
         if !rules.goods.iter().any(|good| good.id == id) {
             rules.goods.push(

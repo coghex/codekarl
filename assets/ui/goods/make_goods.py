@@ -268,6 +268,29 @@ ART = {
         "T.......T",
         ".........",
     ],
+    # Bone and horn, and the dried sheepskin, from plain pixel shapes; see docs/ui-art-provenance.md.
+    "bone": [
+        ".......W.",
+        "......WWW",
+        ".....WWW.",
+        "....WWw..",
+        "...WWw...",
+        "..WWw....",
+        ".WWW.....",
+        "WWW......",
+        ".W.......",
+    ],
+    "sheepskins": [
+        ".........",
+        ".W.....W.",
+        "..WWWWW..",
+        "..WCWWW..",
+        ".WWWWWWW.",
+        "..WWWCW..",
+        "..WWWWW..",
+        ".W.....W.",
+        ".........",
+    ],
     # Original fuel icons drawn from plain pixel shapes; see docs/ui-art-provenance.md.
     "hardwood": [
         ".........",

@@ -585,7 +585,7 @@ fn ck459_a_standing_strong_smith_raises_the_standing_recipe_forecasts() {
         place.buildings[shop].method_levels = vec![0; def.methods.len()];
         place.buildings[shop].method_levels[0] = 1;
         crate::tests::sync_levels(&rules, &mut place.buildings[shop]);
-        for good in ["wrought_iron", "charcoal"] {
+        for good in ["wrought_iron", "charcoal", "hardwood"] {
             place.buildings[shop].stock[crate::tests::good_at(&rules, good)] = 1_000_000;
         }
         place.buildings[shop].employment[0] = crate::Employment {

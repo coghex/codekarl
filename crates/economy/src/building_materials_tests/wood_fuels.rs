@@ -27,7 +27,10 @@ fn the_new_goods_have_their_classes_and_categories() {
         0,
         "brushwood is raw wood but supplies none of the wood a vehicle's inputs read"
     );
-    assert_eq!(hardwood.tags, ["wood", "fuel", "roundwood", "container"]);
+    assert_eq!(
+        hardwood.tags,
+        ["wood", "fuel", "roundwood", "container", "handle"]
+    );
     assert_eq!(hardwood.category, "fuel");
     assert_eq!(hardwood.category_supplied("wood", 1), 1000);
     assert!(!brushwood.tags.iter().any(|tag| tag == "roundwood"));

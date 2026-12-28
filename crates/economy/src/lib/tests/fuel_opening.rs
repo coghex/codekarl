@@ -74,6 +74,7 @@ fn fuel_and_crop_levels_do_not_add_an_emergency_breeding_floor() {
         place.pops[0].consumption.necessities_pm = 400;
         place.pops[0].consumption.pantry_hunger_centi = vec![0; rules.goods.len()];
         place.buildings[0].method_levels = levels;
+        sync_levels(&rules, &mut place.buildings[0]);
         place.buildings[0].herds = vec![4, 4, 4];
         let mut ledger = DailyConsumptionLedger {
             butchered: vec![0; rules.goods.len()],

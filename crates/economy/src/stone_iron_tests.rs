@@ -188,7 +188,7 @@ fn stock_recipes_have_exact_coefficients_and_the_wright_uses_roundwood() {
             5,
             600,
             "iron_tools",
-            1,
+            2,
         ),
     ] {
         let building = rules.buildings.iter().find(|b| b.id == kind).unwrap();
@@ -295,10 +295,12 @@ fn craft_recipes_have_their_extra_inputs_and_wright_byproduct() {
         .methods[0]
         .recipes[0];
     assert_eq!(recipe.outputs_milli["brushwood"], 2500);
-    for (kind, input, quantity) in [
-        ("lime_kiln", RecipeInput::Class("fuel".into()), 750),
-        ("bloomery", RecipeInput::Good("charcoal".into()), 6),
-        ("smithy", RecipeInput::Good("charcoal".into()), 1),
+    for (kind, at, input, quantity) in [
+        ("lime_kiln", 0, RecipeInput::Class("fuel".into()), 750),
+        ("bloomery", 0, RecipeInput::Good("charcoal".into()), 6),
+        ("smithy", 0, RecipeInput::Good("charcoal".into()), 1),
+        // CK-802: each tool takes a handle.
+        ("smithy", 1, RecipeInput::Class("handle".into()), 1000),
     ] {
         let extra = &rules
             .buildings
@@ -307,7 +309,7 @@ fn craft_recipes_have_their_extra_inputs_and_wright_byproduct() {
             .unwrap()
             .methods[0]
             .recipes[0]
-            .extra_inputs[0];
+            .extra_inputs[at];
         assert_eq!(
             (
                 &extra.input,

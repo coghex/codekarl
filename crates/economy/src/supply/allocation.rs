@@ -2,7 +2,7 @@
 
 use super::{
     Assignment, BTreeMap, BigInt, DataError, ExactRatio, Input, Purpose, Rules, building_members,
-    fuel, missing_data, order_lots, recipe,
+    fuel, missing_data, order_lots, recipe, units_alone,
 };
 
 /// Sum the annual targets that could be assigned to one good, in whole units.
@@ -112,6 +112,9 @@ pub(crate) fn target_cap_bounded(
         } else {
             target_cap(rules, good_index, std::slice::from_ref(purpose))?
         };
+        let units = units.max(units_alone(
+            rules, definition, building, prices, good_index, purpose,
+        )?);
         total = total
             .checked_add(units)
             .ok_or_else(|| missing_data("supply.cap".into(), "target overflow"))?;

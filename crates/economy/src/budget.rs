@@ -4,6 +4,8 @@ use crate::{
     DataError, PlaceState, Rules, comfort_groups, fuel, live_species, missing_data, mul_div_floor,
     pop_market_holding, pop_target_from_food, swap,
 };
+use ck_sim::exact_ratio::ExactRatio;
+use num_bigint::BigInt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Destination {
@@ -39,6 +41,8 @@ pub(super) struct Want {
 
 /// Food, fuel and clothing are the first steps of the day's list. Herds, trips and comforts come after them.
 const NEED_TIERS: usize = 2;
+/// The step of the materials that a household's buildings lack.
+const BUILDING_TIER: usize = 2;
 
 pub(super) fn fund(rows: &mut [Want], mut remaining: u128) -> Result<(), DataError> {
     for tier in 0..6 {
@@ -71,15 +75,150 @@ pub(super) fn fund(rows: &mut [Want], mut remaining: u128) -> Result<(), DataErr
     Ok(())
 }
 
+/// A building's order for a class whose members may each fill it, as the day's first list has it (CK-802).
+#[derive(Clone, Debug)]
+pub(crate) struct ClassOrder {
+    /// The household that pays.
+    pub(crate) payer: usize,
+    pub(crate) building: usize,
+    /// What the building lacks of the class, less what its owners keep for it, in the class's own units.
+    need: ExactRatio,
+    /// The goods that serve, the cheapest first.
+    members: Vec<ClassMember>,
+}
+
+#[derive(Clone, Debug)]
+struct ClassMember {
+    good: usize,
+    /// What a unit supplies, in the class's own units.
+    supply: ExactRatio,
+    /// How many units of the good's order are for the class.
+    ordered: u128,
+    /// The most units the building can take for the class.
+    room: u128,
+}
+
+impl ClassOrder {
+    /// The order of a building whose plan has this need. `units` gives what its order of a good comes to and `room` what it can take
+    /// of a good, both less what the owners keep for it elsewhere, `covered`.
+    fn new(
+        payer: usize,
+        building: usize,
+        choice: &crate::supply::Choice,
+        wants: &[u64],
+        covered: impl Fn(usize) -> u128,
+        units: impl Fn(usize) -> Result<u128, DataError>,
+        room: impl Fn(usize) -> Result<u128, DataError>,
+    ) -> Result<Self, DataError> {
+        let mut need = choice.need.clone();
+        let mut members = Vec::with_capacity(choice.members.len());
+        for member in &choice.members {
+            // What the owners keep goes to the good's other uses first, and is counted once.
+            let others = u128::from(wants[member.good].saturating_sub(member.wanted));
+            let covered = covered(member.good);
+            let others_left = others.saturating_sub(covered);
+            need -= &member.supply * BigInt::from(covered.saturating_sub(others));
+            members.push(ClassMember {
+                good: member.good,
+                supply: member.supply.clone(),
+                ordered: units(member.good)?.saturating_sub(others_left),
+                room: room(member.good)?.saturating_sub(others_left),
+            });
+        }
+        Ok(Self {
+            payer,
+            building,
+            need: need.max(ExactRatio::ZERO),
+            members,
+        })
+    }
+
+    /// Asks for the cheapest good as far as `offered` goes and for the next with the rest of the need, each within its room and in
+    /// whole units rounded up. What is offered of a good serves the building's other uses of it first, and is counted once. Each part
+    /// takes its place in the payer's list as an order of its own. With nothing on offer for the class the order stays as it is.
+    /// Returns whether the list changed.
+    pub(super) fn split(
+        &self,
+        rules: &Rules,
+        rows: &mut Vec<Want>,
+        offered: &[u128],
+    ) -> Result<bool, DataError> {
+        let destination = |good| Destination::BuildingInput {
+            building: self.building,
+            good,
+        };
+        // How many units of each good's order are for the building's other uses.
+        let others = |member: &ClassMember| {
+            let destination = destination(member.good);
+            let row = rows.iter().find(|row| row.destination == destination);
+            row.map_or(0, |row| row.units.saturating_sub(member.ordered))
+        };
+        let others: Vec<u128> = self.members.iter().map(others).collect();
+        let offers = self.members.iter().zip(&others);
+        let offers: Vec<u128> = offers
+            .map(|(member, &others)| offered[member.good].saturating_sub(others))
+            .collect();
+        if offers.iter().all(|&units| units == 0) {
+            return Ok(false);
+        }
+        let mut left = self.need.clone();
+        let mut parts = Vec::with_capacity(self.members.len());
+        for (member, offer) in self.members.iter().zip(offers) {
+            let lacks = u128::try_from((&left / &member.supply).ceil().to_integer())
+                .map_err(|_| overflow())?;
+            let units = lacks.min(member.room).min(offer);
+            left = (left - &member.supply * BigInt::from(units)).max(ExactRatio::ZERO);
+            parts.push(units);
+        }
+        if parts
+            .iter()
+            .zip(&self.members)
+            .all(|(&units, member)| units == member.ordered)
+        {
+            return Ok(false);
+        }
+        let ours = |row: &Want| {
+            let mut members = self.members.iter();
+            members.any(|member| row.destination == destination(member.good))
+        };
+        let at = rows.iter().position(ours).unwrap_or(rows.len());
+        let old: Vec<Want> = rows.extract_if(.., |row| ours(row)).collect();
+        let mut new = Vec::with_capacity(parts.len());
+        for ((member, units), others) in self.members.iter().zip(parts).zip(others) {
+            let destination = destination(member.good);
+            let row = old.iter().find(|row| row.destination == destination);
+            // The good's other uses in the building keep their order and what the first list gave them.
+            let before = new.len();
+            push_good(
+                &mut new,
+                BUILDING_TIER,
+                others.checked_add(units).ok_or_else(overflow)?,
+                member.good,
+                destination,
+                rules,
+            )?;
+            if let (Some(row), Some(part)) = (row, new.get_mut(before)) {
+                let kept = |given: u128| mul_div_floor(given, others, row.units.max(1));
+                part.funded = kept(row.funded).ok_or_else(overflow)?;
+                part.funded_value = kept(row.funded_value).ok_or_else(overflow)?;
+            }
+        }
+        rows.splice(at..at, new);
+        Ok(true)
+    }
+}
+
 /// Shares out the budget again among the wishes that somebody can fill (CK-678). A wish that nobody can fill keeps what `fund` gave
-/// it, and what later steps get is only what all needs, also those nobody can fill, leave over.
+/// it, and what later steps get is only what all needs, also those nobody can fill, leave over. A list as `fund` left it stays if
+/// all of it is on offer. One with a `changed` order is shared out in any case.
 pub(super) fn fund_again(
     rows: &mut [Want],
     budget: u128,
+    changed: bool,
     on_offer: impl Fn(Destination) -> bool,
 ) -> Result<(), DataError> {
     let offered: Vec<bool> = rows.iter().map(|row| on_offer(row.destination)).collect();
-    if !offered.contains(&false) {
+    if !changed && !offered.contains(&false) {
         return Ok(());
     }
     let needs = rows
@@ -588,7 +727,7 @@ fn add_building_inputs(
     budgets: &[u128],
     cover: &crate::own_workshops::Cover,
     rows: &mut [Vec<Want>],
-) -> Result<(), DataError> {
+) -> Result<Vec<ClassOrder>, DataError> {
     if budgets.len() != place.pops.len()
         || rows.len() != place.pops.len()
         || supply.buildings.len() != place.buildings.len()
@@ -609,6 +748,7 @@ fn add_building_inputs(
         .collect::<Result<Vec<_>, DataError>>()?;
     let mut owners_memo =
         crate::ownership_shares::ReadonlyMemo::new(place.buildings.len(), place.pops.len());
+    let mut class_orders = Vec::new();
     let base_prices: Vec<u64> = rules.goods.iter().map(|item| item.base_price).collect();
     for (index, building) in place.buildings.iter().enumerate() {
         let Some(plan) = building_plan_readonly(rules, place, supply, index, prices)? else {
@@ -620,29 +760,40 @@ fn add_building_inputs(
             continue;
         };
         let capacity = crate::store_capacity_ml(rules, building)?;
-        let mut room_ctx = None;
+        let room = std::cell::RefCell::new(crate::storage_capacity::BuildingRoomContext::new(
+            rules,
+            place,
+            index,
+            capacity,
+            &base_prices,
+        ));
+        // What the owners keep for it elsewhere is no order of the market's (CK-712).
+        let covered = |good| cover.get(&(index, good)).copied().unwrap_or(0);
+        let up_to = |good, units| {
+            let room = room.borrow_mut().room(rules, good, units)?;
+            Ok(u128::from(room).saturating_sub(covered(good)))
+        };
+        for choice in &plan.choices {
+            class_orders.push(ClassOrder::new(
+                payer,
+                index,
+                choice,
+                &plan.wants,
+                covered,
+                |good| up_to(good, plan.wants[good]),
+                |good| up_to(good, u64::MAX),
+            )?);
+        }
         for (good, &units) in plan
             .wants
             .iter()
             .enumerate()
             .filter(|(_, units)| **units > 0)
         {
-            let ctx = room_ctx.get_or_insert_with(|| {
-                crate::storage_capacity::BuildingRoomContext::new(
-                    rules,
-                    place,
-                    index,
-                    capacity,
-                    &base_prices,
-                )
-            });
-            let room = ctx.room(rules, good, units)?;
-            // What the owners keep for it elsewhere is no order of the market's (CK-712).
-            let covered = cover.get(&(index, good)).copied().unwrap_or(0);
             push_good(
                 &mut rows[payer],
-                2,
-                u128::from(room).saturating_sub(covered),
+                BUILDING_TIER,
+                up_to(good, units)?,
                 good,
                 Destination::BuildingInput {
                     building: index,
@@ -652,7 +803,7 @@ fn add_building_inputs(
             )?;
         }
     }
-    Ok(())
+    Ok(class_orders)
 }
 
 /// Fixed funded rows at either the opening price snapshot or the start of exchange.
@@ -829,6 +980,7 @@ pub(super) struct OrdersWithParts {
     pub(super) building_parts: swap::BuildingParts,
     /// Each pop's budget for the day, in thousandths of base prices.
     pub(super) budgets: Vec<u128>,
+    pub(super) class_orders: Vec<ClassOrder>,
 }
 
 #[cfg(test)]
@@ -1096,7 +1248,7 @@ pub(super) fn orders_with_views_and_parts(
         food_by_pop.push(prep.food_targets.clone());
         pop_preps.push(prep);
     }
-    add_building_inputs(
+    let class_orders = add_building_inputs(
         rules,
         place,
         supply,
@@ -1116,6 +1268,7 @@ pub(super) fn orders_with_views_and_parts(
         herds,
         building_parts,
         budgets,
+        class_orders,
     })
 }
 

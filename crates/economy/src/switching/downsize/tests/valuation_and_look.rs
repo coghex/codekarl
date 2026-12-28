@@ -585,6 +585,8 @@ fn the_scheduled_look_downsizes_the_cattle_farm_that_only_two_changes_together_w
             ("beef", 4),
             ("hides", 20),
             ("tallow", 1),
+            // Bone is worth nothing here, so that a beast is worth what the others make it.
+            ("bone", 0),
         ] {
             prices[named(id)] = price * k;
         }

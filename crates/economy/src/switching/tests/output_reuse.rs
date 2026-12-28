@@ -163,8 +163,9 @@ fn ck620_mixed_maturity_matches_accepted_projection() {
     assert!(!short.lost_mature_by_level[1][oats].numerator.is_zero());
     assert_ne!(short.lost_mature_by_level[1], short.lost_ramped_by_level[1]);
     // CK-724 adds a good, tallow, to every list kept by good.
+    // CK-802 adds two more, bone and sheepskins.
     // CK-773 spreads the garden's season; the developing level's vegetables move.
-    assert_eq!(projection_digest(&short), 0x54d2_d031_a3c8_730f);
+    assert_eq!(projection_digest(&short), 0x9549_4fb0_8d3a_ec6f);
 
     for id in ["hardwood", "hemp", "iron_tools"] {
         place.buildings[0].stock[crate::tests::good_at(&rules, id)] = 10_000;
@@ -180,7 +181,7 @@ fn ck620_mixed_maturity_matches_accepted_projection() {
             .iter()
             .all(|amount| amount.numerator.is_zero())
     );
-    assert_eq!(projection_digest(&full), 0x792d_0b03_8801_c1f6);
+    assert_eq!(projection_digest(&full), 0x573a_fa5a_4d14_a046);
 
     // A real monthly supply opening leaves all level records, including
     // the fields used to compute the output, in their original order.
@@ -346,9 +347,10 @@ fn ck620_mixed_capacity_look_matches_accepted_order_and_after() {
     assert_eq!(one.after.len(), one.moves.len());
     assert_eq!(one, eight);
     // CK-724 adds a good, tallow, to every list kept by good.
+    // CK-802 adds two more, bone and sheepskins.
     // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
     assert_eq!(
         ck_sim::fnv1a(format!("{one:?}").as_bytes()),
-        0xadf1_6fcb_c89a_0dba
+        0x5a5c_1b1f_110c_46fa
     );
 }

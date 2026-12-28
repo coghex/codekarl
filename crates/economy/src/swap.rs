@@ -224,6 +224,8 @@ pub(crate) struct Book {
     pub(crate) funded: Option<Vec<Vec<crate::budget::Want>>>,
     /// What each pop could set aside for its wishes, at base prices, when the day's list was made.
     pub(crate) budgets: Vec<u128>,
+    /// The orders for a class whose members may each fill it, for the sharing again to split by what is on offer (CK-802).
+    pub(crate) class_orders: Vec<crate::budget::ClassOrder>,
     fuel_data: Vec<(u128, u64)>,
     /// The heat of each good in an extra fire, with its base price.
     comfort_data: Vec<(u128, u64)>,
@@ -351,6 +353,7 @@ impl Book {
             herds: wants,
             building_parts,
             budgets,
+            class_orders,
             ..
         } = crate::budget::orders_with_views_and_parts(
             rules,
@@ -372,6 +375,7 @@ impl Book {
             fuel_prices: opening.to_vec(),
             funded: Some(funded),
             budgets,
+            class_orders,
             fuel_data: rules
                 .goods
                 .iter()

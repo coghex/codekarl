@@ -149,7 +149,7 @@ carcass_units=6
 births_pm_year=500
 deaths_pm_year=80
 emergency_order=2
-yields=[{good="beef", units=220}, {good="hides", units=1}, {good="tallow", units=12}]
+yields=[{good="beef", units=220}, {good="hides", units=1}, {good="tallow", units=12}, {good="bone", units=100}]
 
 [[herd_species]]
 animal="pigs"
@@ -159,7 +159,7 @@ carcass_units=3
 births_pm_year=1500
 deaths_pm_year=100
 emergency_order=0
-yields=[{good="pork", units=117}]
+yields=[{good="pork", units=117}, {good="bone", units=15}]
 
 [[herd_species]]
 animal="sheep"
@@ -170,7 +170,7 @@ shearing_months=[6]
 births_pm_year=800
 deaths_pm_year=80
 emergency_order=1
-yields=[{good="mutton", units=34}, {good="tallow", units=2}]
+yields=[{good="mutton", units=34}, {good="tallow", units=2}, {good="bone", units=12}, {good="sheepskins", units=1}]
 
 [[herd_species]]
 animal="horses"
@@ -383,7 +383,7 @@ full = {noble={cattle=[8,1], horses=[1,1], land=[1,8]}, peasant={cattle=[2,1], h
 sources = ["Welsh laws"]
 
 [culture_goods.isles]
-known = ["oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "butter", "buttermilk", "cow_cheese", "sheep_cheese", "sea_salt", "beef", "pork", "mutton", "white_fish", "oily_fish", "salmon", "eels", "freshwater_fish", "shellfish", "seaweed", "bird_game", "seabird_eggs", "feathers", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "tallow", "hides", "linen", "hemp", "cattle", "pigs", "sheep", "hardwood", "peat", "horses", "straw", "brushwood", "hewn_timber_hard", "cured_fish", "salted_meat", "clay", "stone", "quarry_stone", "limestone", "bog_ore", "shells", "cut_stone", "lime", "charcoal", "wrought_iron", "iron_tools", "manure"]
+known = ["oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "butter", "buttermilk", "cow_cheese", "sheep_cheese", "sea_salt", "beef", "pork", "mutton", "white_fish", "oily_fish", "salmon", "eels", "freshwater_fish", "shellfish", "seaweed", "bird_game", "seabird_eggs", "feathers", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "tallow", "bone", "hides", "sheepskins", "linen", "hemp", "cattle", "pigs", "sheep", "hardwood", "peat", "horses", "straw", "brushwood", "hewn_timber_hard", "cured_fish", "salted_meat", "clay", "stone", "quarry_stone", "limestone", "bog_ore", "shells", "cut_stone", "lime", "charcoal", "wrought_iron", "iron_tools", "manure"]
 # The isles knew wine from the 450s (CK-463): its arrival shows that year, not the prehistoric mark.
 arrival = { wine = 450 }
 
@@ -917,6 +917,20 @@ luxuries_centi=0
 base_price=30
 pop_limit_milli=5000
 [[goods]]
+id="bone"     # bones and horns of butchered animals: two pounds make a tool's handle (CK-802)
+spoil_ppm=7700
+category = "hides_wax"
+tags=["handle"]
+supplies={ handle=500 }
+unit="pound"
+weight_g=450
+volume_ml=600
+necessities_centi=0
+niceties_centi=0
+luxuries_centi=0
+base_price=1
+pop_limit_milli=20000
+[[goods]]
 id="hides"
 spoil_ppm=335
 category = "hides_wax"
@@ -931,6 +945,20 @@ niceties_centi=0
 luxuries_centi=0
 base_price=200
 pop_limit_milli=1000
+[[goods]]
+id="sheepskins"     # the dried skin without its wool, which is paid out as wool (CK-802)
+spoil_ppm=335
+category = "hides_wax"
+clothing_person_days=70
+tags=["clothing"]
+unit="skin dried"
+weight_g=900
+volume_ml=3000
+necessities_centi=0
+niceties_centi=0
+luxuries_centi=0
+base_price=20
+pop_limit_milli=10000
 [[goods]]
 id="linen"
 category = "textiles"
@@ -1001,8 +1029,8 @@ id="hardwood"
 spoil_ppm=28
 stack_spoil_ppm=1100
 category = "fuel"
-tags=["wood", "fuel", "roundwood", "container"]
-supplies={wood=1000, fuel=1000, container=1000}
+tags=["wood", "fuel", "roundwood", "container", "handle"]
+supplies={wood=1000, fuel=1000, container=1000, handle=20000}
 unit="load"
 weight_g=50000
 volume_ml=100000
@@ -1590,7 +1618,7 @@ resource="none"
 suitability="none"
 producer="peasant_labour"
 jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
-recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000,tallow=12000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=117333}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=34320,tallow=2000}}]
+recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000,tallow=12000,bone=100000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=117333,bone=15000}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=34320,tallow=2000,bone=12000,sheepskins=1000}}]
 [[buildings.methods]]
 id="milking"
 size_units=1
@@ -1803,7 +1831,7 @@ resource="none"
 suitability="none"
 producer="butcher"
 jobs=[{ id="butcher", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
-recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000,tallow=12000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=117333}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=34320,tallow=2000}}]
+recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000,tallow=12000,bone=100000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=117333,bone=15000}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=34320,tallow=2000,bone=12000,sheepskins=1000}}]
 [[buildings.methods]]
 id="milking"
 size_units=1
@@ -1995,7 +2023,7 @@ resource="none"
 suitability="none"
 producer="butcher"
 jobs=[{ id="butcher", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
-recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000,tallow=12000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=117333}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=34320,tallow=2000}}]
+recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000,tallow=12000,bone=100000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=117333,bone=15000}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=34320,tallow=2000,bone=12000,sheepskins=1000}}]
 [[buildings.methods]]
 id="milking"
 size_units=1
@@ -2151,7 +2179,7 @@ resource="none"
 suitability="none"
 producer="butcher"
 jobs=[{ id="butcher", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
-recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000,tallow=12000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=117333}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=34320,tallow=2000}}]
+recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000,tallow=12000,bone=100000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=117333,bone=15000}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=34320,tallow=2000,bone=12000,sheepskins=1000}}]
 [[buildings.methods]]
 id="milking"
 size_units=1
@@ -2383,7 +2411,7 @@ resource="none"
 suitability="none"
 producer="smiths"
 jobs=[{ id="smiths", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
-recipes=[{input={kind="good",id="wrought_iron"}, input_units=6, input_denominator=5, work_milli=600, outputs_milli={iron_tools=1000}, extra_inputs=[{input={kind="good",id="charcoal"}, quantity={numerator=1,denominator=1}}]}]
+recipes=[{input={kind="good",id="wrought_iron"}, input_units=6, input_denominator=5, work_milli=600, outputs_milli={iron_tools=1000}, extra_inputs=[{input={kind="good",id="charcoal"}, quantity={numerator=1,denominator=1}}, {input={kind="class",id="handle"}, quantity={numerator=1000,denominator=1}}]}]
 [[buildings]]
 id="storehouse"
 spoil_pm={default_pm=750}
@@ -2753,6 +2781,11 @@ satisfaction = [[-100, 2000], [0, 1000], [100, 700]]
 hunger = [[0, 6000], [500, 3000], [1000, 1000]]
 
 # CK-499: costs per five-unit structural level; all forms are valid for every type.
+
+# Classes of goods with a rule of their own. `alternatives`: a building that works with the class may order a dearer member for what
+# the cheapest on offer at the market does not cover, and has room for each member alone (CK-802).
+[goods_class.handle]
+alternatives = true
 
 [building_class_values]
 wood = { brushwood = 1000 }

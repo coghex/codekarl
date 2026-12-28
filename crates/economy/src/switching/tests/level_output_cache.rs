@@ -145,8 +145,9 @@ fn ck626_repeated_levels_keep_individual_upkeep_and_projection() {
         projected.lost_ramped_by_level[2]
     );
     // CK-724 adds a good, tallow, to every list kept by good.
+    // CK-802 adds two more, bone and sheepskins.
     // CK-773 spreads the garden's season; the developing level's vegetables move.
-    assert_eq!(projection_digest(&projected), 11_198_218_978_653_394_805);
+    assert_eq!(projection_digest(&projected), 9_204_912_015_635_629_045);
 }
 
 #[test]

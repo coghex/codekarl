@@ -509,17 +509,20 @@ fn the_forecast_takes_the_herds_it_is_given() {
             &FarmlandQuality::uniform(1000),
         )
         .unwrap();
+        // A slaughtered pig gives pork and bone (CK-802).
         let pork = output.remove("pork").unwrap_or(0);
-        (pork, output)
+        let bone = output.remove("bone").unwrap_or(0);
+        (pork, bone, output)
     };
     // Two levels at 70% of a room for 60 are 84 pigs.
-    let (pork, others) = output(None);
-    assert!(pork > 0);
-    assert_eq!(output(Some(84)), (pork, others.clone()));
-    let (fewer, same) = output(Some(40));
+    let (pork, bone, others) = output(None);
+    assert!(pork > 0 && bone > 0);
+    assert_eq!(output(Some(84)), (pork, bone, others.clone()));
+    let (fewer, less, same) = output(Some(40));
     assert!((fewer * 84).abs_diff(pork * 40) <= 84, "{fewer} {pork}");
+    assert!((less * 84).abs_diff(bone * 40) <= 84, "{less} {bone}");
     assert_eq!(same, others);
-    assert_eq!(output(Some(0)), (0, others));
+    assert_eq!(output(Some(0)), (0, 0, others));
 }
 
 #[test]

@@ -2,6 +2,7 @@
 
 mod arrives;
 pub(crate) mod common;
+mod table_salt;
 mod what;
 mod who;
 mod whole;

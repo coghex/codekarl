@@ -70,7 +70,7 @@ pub(crate) struct Prepared {
     /// Where the scheduler's daily system finds the character storage (CK-363).
     characters_io: super::character_storage::Handle,
     /// The travel network the traders' looks read, when the rules have looks on (CK-433); none otherwise.
-    trade_routes: Option<Arc<super::trade_ways::TradeRoutes>>,
+    pub(super) trade_routes: Option<Arc<super::trade_ways::TradeRoutes>>,
 }
 
 /// Eight bytes from the operating system, as a seed.
@@ -374,16 +374,31 @@ fn prepare_inner(
             _ => BTreeMap::new(),
         };
         let inputs = economy::starting_economy_inputs(asset_root, directory, &scenario)?;
+        // The routes of a new game are worked from its starting stretches, whether its opening is built or read from the prepared
+        // start: first for what the places ask of those that boil salt (CK-787).
+        if let Some(routes) = &trade_routes {
+            routes
+                .lock()
+                .begin(super::trade_ways::starting_states(&scenario))
+                .map_err(|error| format!("[game] the routes of the new game: {error}"))?;
+        }
         let (economy_state, load_report) =
             if let (Some(rules), Some((_, data, starts))) = (economy_rules.as_deref(), &inputs) {
-                ck_economy::build_structural_state(
-                    rules,
-                    data,
-                    starts,
-                    start,
-                    scenario.start_seed,
-                    &climate,
-                )
+                let seed = scenario.start_seed;
+                match &trade_routes {
+                    Some(routes) => ck_economy::build_structural_state_with_ways(
+                        rules,
+                        data,
+                        starts,
+                        start,
+                        seed,
+                        &climate,
+                        &mut *routes.lock(),
+                    ),
+                    None => ck_economy::build_structural_state(
+                        rules, data, starts, start, seed, &climate,
+                    ),
+                }
                 .map_err(|error| error.to_string())?
             } else {
                 (ck_economy::EconomyState::default(), Vec::new())
@@ -562,13 +577,6 @@ fn prepare_inner(
             (Err(reason), _) => Err(reason.clone()),
             _ => Err("prepared directory unavailable".into()),
         };
-        // The routes of a new game are worked from its starting stretches, whether its opening is built or read from the prepared start.
-        if let Some(routes) = &trade_routes {
-            routes
-                .lock()
-                .begin(super::trade_ways::starting_states(&scenario))
-                .map_err(|error| format!("[game] the routes of the new game: {error}"))?;
-        }
         match loaded_opening {
             Ok((loaded, loaded_storage, _)) => {
                 log(Level::Info, "prepared opening: used".into());

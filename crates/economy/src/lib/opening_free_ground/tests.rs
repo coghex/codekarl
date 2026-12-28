@@ -98,7 +98,16 @@ fn begin(
     farm_levels: u32,
     places: &[(&str, StartOverride, &LandCounts)],
 ) -> (EconomyState, Vec<String>) {
-    let mut data = start_data(None, 0, 0, farm_levels);
+    begin_with(rules, start_data(None, 0, 0, farm_levels), places, None)
+}
+
+/// The start of these places from `data`, with the routes between them where they are given.
+fn begin_with(
+    rules: &Rules,
+    mut data: ScenarioEconomy,
+    places: &[(&str, StartOverride, &LandCounts)],
+    ways: Option<&mut dyn Ways>,
+) -> (EconomyState, Vec<String>) {
     data.places = places
         .iter()
         .map(|(id, people, _)| ((*id).to_owned(), people.clone()))
@@ -119,7 +128,14 @@ fn begin(
         day: 9,
         hour: 0,
     };
-    build_structural_state(rules, &data, &locations, first, 0, &BTreeMap::new()).unwrap()
+    let climate = BTreeMap::new();
+    match ways {
+        Some(ways) => {
+            build_structural_state_with_ways(rules, &data, &locations, first, 0, &climate, ways)
+        }
+        None => build_structural_state(rules, &data, &locations, first, 0, &climate),
+    }
+    .unwrap()
 }
 
 /// The free cells and the factor of each level that cuts, for the camps and for turf.
@@ -569,3 +585,5 @@ fn a_camp_by_need_calls_its_fuel_hands_and_then_only_people_without_work() {
 mod camps_first;
 #[path = "tests/salt.rs"]
 mod salt;
+#[path = "tests/salt_asks.rs"]
+mod salt_asks;

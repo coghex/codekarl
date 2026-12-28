@@ -362,6 +362,10 @@ fn shipped_herd_species_values_are_literal() {
                     HerdYield {
                         good: "tallow".into(),
                         units: 12
+                    },
+                    HerdYield {
+                        good: "bone".into(),
+                        units: 100
                     }
                 ],
                 products: Vec::new()
@@ -375,10 +379,16 @@ fn shipped_herd_species_values_are_literal() {
                 births_pm_year: 1500,
                 deaths_pm_year: 100,
                 emergency_order: 0,
-                yields: vec![HerdYield {
-                    good: "pork".into(),
-                    units: 117
-                }],
+                yields: vec![
+                    HerdYield {
+                        good: "pork".into(),
+                        units: 117
+                    },
+                    HerdYield {
+                        good: "bone".into(),
+                        units: 15
+                    }
+                ],
                 products: Vec::new()
             },
             HerdSpecies {
@@ -398,6 +408,14 @@ fn shipped_herd_species_values_are_literal() {
                     HerdYield {
                         good: "tallow".into(),
                         units: 2
+                    },
+                    HerdYield {
+                        good: "bone".into(),
+                        units: 12
+                    },
+                    HerdYield {
+                        good: "sheepskins".into(),
+                        units: 1
                     }
                 ],
                 products: Vec::new()

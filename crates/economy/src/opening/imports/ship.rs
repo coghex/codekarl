@@ -4,7 +4,8 @@
 use super::{Home, Run, error};
 use crate::choose::Ways;
 use crate::expedition::Hours;
-use crate::opening::{clipped_hours, draw, opening_amount};
+use crate::food_energy::is_table_salt;
+use crate::opening::{amount_of, clipped_hours, draw, opening_amount};
 use crate::{DataError, EconomyState, spoilage};
 
 /// Who is asking.
@@ -203,6 +204,8 @@ pub(super) fn ship(
             &[rules.goods[good].id.as_str()],
             opening.share_pm[1] - opening.share_pm[0] + 1,
         );
+    // A home's table salt is reckoned from its year, and not from the opening's days of it (CK-787).
+    let whole_target = matches!(ask.who, Who::Pop(_)) && is_table_salt(&rules.goods[good]);
     let rate = rules.goods[good].spoil_ppm;
     let mut winner: Option<Candidate> = None;
     for other in 0..state.places.len() {
@@ -223,7 +226,11 @@ pub(super) fn ship(
         let Some(hours) = home.clipped[&other].clone() else {
             continue;
         };
-        let amount = opening_amount(opening, ask.target, share, &hours, ask.limit);
+        let amount = if whole_target {
+            amount_of(opening, ask.target, share, &hours, ask.limit)
+        } else {
+            opening_amount(opening, ask.target, share, &hours, ask.limit)
+        };
         let most = ask.deficit.min(left).min(amount);
         if most == 0 {
             continue;

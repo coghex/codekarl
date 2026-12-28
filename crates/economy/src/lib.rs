@@ -292,6 +292,8 @@ mod rent_collection;
 mod rules_data;
 #[path = "lib/rules_validation.rs"]
 mod rules_validation;
+#[path = "lib/salt_asks.rs"]
+mod salt_asks;
 #[path = "lib/satisfaction.rs"]
 mod satisfaction;
 #[path = "lib/scenario_rules.rs"]
@@ -456,6 +458,7 @@ use herd_opening::owned_horse_grazing;
 pub use household_rules::FOOD_NEED;
 pub use household_rules::FUEL_NEED;
 pub use household_rules::Good;
+pub use household_rules::GoodsClass;
 pub use household_rules::PopType;
 pub use household_rules::SexShares;
 use household_rules::default_activity;
@@ -774,7 +777,9 @@ pub use start_requests::starting_state;
 pub use start_requests::starting_state_at;
 pub use start_requests::starting_state_at_seed;
 pub use start_requests::starting_state_at_seed_with_fuel_climate;
-pub use start_requests::{build_structural_state, starting_state_for_opening};
+pub use start_requests::{
+    build_structural_state, build_structural_state_with_ways, starting_state_for_opening,
+};
 
 use starting_state_builder::starting_state_with_payday;
 

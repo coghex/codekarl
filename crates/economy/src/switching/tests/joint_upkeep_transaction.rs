@@ -73,5 +73,6 @@ fn ck625_joint_forecast_late_upkeep_failure_preserves_source_and_retries() {
     assert_eq!(projection_digest(&actual), projection_digest(&control));
     assert_eq!(source, clean);
     // CK-724 adds a good, tallow, to every list kept by good.
-    assert_eq!(projection_digest(&actual), 13_558_100_722_376_903_688);
+    // CK-802 adds two more, bone and sheepskins.
+    assert_eq!(projection_digest(&actual), 6_296_818_409_410_404_040);
 }

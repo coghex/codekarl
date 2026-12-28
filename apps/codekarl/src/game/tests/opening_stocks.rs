@@ -114,7 +114,8 @@ fn ireland_stage_a_before_imports() {
     println!("{report}");
 }
 
-/// With tallow a butchered cow is worth more than a living one, so the year before butchers the growth of its herds (CK-724).
+/// With tallow a butchered cow is worth more than a living one, so the year before butchers the growth of its herds (CK-724),
+/// which gives bone and skins too; and smiths find handles for their tools (CK-802).
 fn assert_what_the_year_made(rules: &Rules, handoff: &StageAHandoff) {
     let made = |id: &str| {
         let g = rules.goods.iter().position(|good| good.id == id).unwrap();
@@ -124,7 +125,14 @@ fn assert_what_the_year_made(rules: &Rules, handoff: &StageAHandoff) {
             .find(|place| place.gross_produced[g] > 0)
             .map(|place| place.place_id.clone())
     };
-    for id in ["beef", "hides", "tallow"] {
+    for id in [
+        "beef",
+        "hides",
+        "tallow",
+        "bone",
+        "sheepskins",
+        "iron_tools",
+    ] {
         assert!(made(id).is_some(), "no place made {id}");
     }
     for id in ["wine", "cut_stone"] {

@@ -2683,13 +2683,41 @@ GUARDS: tuple[Guard, ...] = (
     Guard("crates/map/src/network.rs", "map.core", ("assets/scenarios/ireland-768/",)),
     # CK-348: the water import tool's tests load `import_waters.py` from the map directory by its path: plain Python, no other tool.
     Guard("tests/test_map_waters.py", "unittest-waters", ("assets/map/ireland/import_waters.py",)),
+    Guard("tests/map_network_fix.py", "unittest-network", ("assets/map/ireland/network.py",)),
     Guard(
         "tests/test_map_network.py",
         "unittest-network",
+        ("assets/map/ireland/", "assets/scenarios/ireland-768/"),
+    ),
+    Guard(
+        "tests/test_map_network_storage.py",
+        "unittest-network",
+        ("assets/map/ireland/", "assets/scenarios/ireland-768/"),
+    ),
+    Guard(
+        "tests/test_map_network_ireland.py",
+        "unittest-network",
+        ("assets/map/ireland/", "assets/scenarios/ireland-768/", "crates/map/tests/network/"),
+    ),
+    Guard(
+        "tests/test_map_network_crossings.py",
+        "unittest-network",
+        ("assets/scenarios/ireland-768/", "crates/map/tests/network/"),
+    ),
+    Guard(
+        "tests/test_map_network_water.py",
+        "unittest-network",
+        ("crates/map/tests/network/",),
+    ),
+    Guard(
+        "tests/test_map_network_ireland_water.py",
+        "unittest-network",
+        ("assets/map/ireland/", "assets/scenarios/ireland-768/"),
+    ),
+    Guard(
+        "tests/test_map_network_rust_water.py",
+        "unittest-network",
         (
-            "assets/map/ireland/",
-            "assets/map/ireland/network.py",
-            "crates/map/tests/network/",
             # CK-401: it makes again the stored world and the layer that the loader's water tests read.
             "crates/map/src/water_tests.rs",
             "crates/map/tests/water/",
@@ -5575,7 +5603,15 @@ class NetworkGroupSelection(unittest.TestCase):
             "assets/scenarios/ireland-768/courses-approved.json",
             "assets/scenarios/ireland-768/roads.toml",
             "crates/map/tests/network/scenarios/fixture/roads.toml",
+            "tests/map_network_fix.py",
             "tests/test_map_network.py",
+            "tests/test_map_network_storage.py",
+            "tests/test_map_network_commands.py",
+            "tests/test_map_network_ireland.py",
+            "tests/test_map_network_crossings.py",
+            "tests/test_map_network_water.py",
+            "tests/test_map_network_ireland_water.py",
+            "tests/test_map_network_rust_water.py",
         )
         for path in paths:
             with self.subTest(path=path):

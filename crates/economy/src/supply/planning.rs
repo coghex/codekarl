@@ -1,8 +1,8 @@
 //! Annual supply plans, repair reservations, and spoilage-aware orders.
 
 use super::{
-    Assignment, BigInt, DataError, ExactRatio, Input, Purpose, Rules, StockPlan,
-    annual_targets_parts, assign, boat_purposes, fuel, group, missing_data, order, recipe,
+    Alternative, Assignment, BigInt, Choice, DataError, ExactRatio, Input, Purpose, Rules,
+    StockPlan, annual_targets_parts, assign, boat_purposes, group, missing_data, order, recipe,
 };
 
 pub(super) fn building_members(
@@ -201,8 +201,11 @@ pub fn plan_stock(
     let mut pantry = opened_goods(rules, building)?;
     let assigned = assign(rules, prices, &mut stock, &mut pantry, purposes)?;
     let mut wants = vec![0_u64; rules.goods.len()];
+    let mut choices = Vec::new();
     for (purpose, assignment) in purposes.iter().zip(assigned) {
-        for (good, units) in order_lots(rules, building, prices, purpose, &assignment)? {
+        let lots = order_lots(rules, building, prices, purpose, &assignment)?;
+        choices.extend(choice(rules, prices, purpose, assignment, &lots)?);
+        for (good, units) in lots {
             wants[good] = wants[good]
                 .checked_add(units)
                 .ok_or_else(|| missing_data("supply.plan".into(), "want overflow"))?;
@@ -214,7 +217,11 @@ pub fn plan_stock(
         .zip(stock)
         .map(|(&held, free)| held - free)
         .collect();
-    Ok(StockPlan { protected, wants })
+    Ok(StockPlan {
+        protected,
+        wants,
+        choices,
+    })
 }
 
 pub(super) fn grouped_plan(
@@ -237,6 +244,7 @@ pub(super) fn grouped_plan(
     let mut stock = building.stock.clone();
     let mut pantry = opened_goods(rules, building)?;
     let mut wants = vec![0_u64; rules.goods.len()];
+    let mut choices = Vec::new();
     let mut adjustment = ExactRatio::ZERO;
     let mut index = 0;
     while index < purposes.len() {
@@ -265,7 +273,9 @@ pub(super) fn grouped_plan(
             std::slice::from_ref(&purpose),
         )?
         .remove(0);
-        for (good, units) in order_lots(rules, building, prices, &purpose, &assignment)? {
+        let lots = order_lots(rules, building, prices, &purpose, &assignment)?;
+        choices.extend(choice(rules, prices, &purpose, assignment, &lots)?);
+        for (good, units) in lots {
             wants[good] = wants[good]
                 .checked_add(units)
                 .ok_or_else(|| missing_data("supply.plan".into(), "want overflow"))?;
@@ -278,7 +288,11 @@ pub(super) fn grouped_plan(
         .zip(stock)
         .map(|(&held, free)| held - free)
         .collect();
-    Ok(StockPlan { protected, wants })
+    Ok(StockPlan {
+        protected,
+        wants,
+        choices,
+    })
 }
 
 /// The rate at which a good spoils in a building, and whether it keeps for less than a year there.
@@ -297,6 +311,66 @@ pub(super) fn keeping(
     Ok((rate, perishable))
 }
 
+/// What a purpose still lacks of a class whose members may each fill it, with the `lots` the plan's wants have for it (CK-802).
+fn choice(
+    rules: &Rules,
+    prices: &[u64],
+    purpose: &Purpose,
+    assignment: Assignment,
+    lots: &[(usize, u64)],
+) -> Result<Option<Choice>, DataError> {
+    if lots.is_empty() || !has_alternatives(rules, &purpose.input) {
+        return Ok(None);
+    }
+    let members = group::members(rules, prices, &purpose.input)?
+        .into_iter()
+        .map(|(good, supply)| Alternative {
+            good,
+            supply,
+            wanted: lots
+                .iter()
+                .filter(|&&(lot, _)| lot == good)
+                .map(|&(_, units)| units)
+                .sum(),
+        })
+        .collect();
+    Ok(Some(Choice {
+        need: assignment.shortfall,
+        members,
+    }))
+}
+
+/// Whether the data mark a purpose's class as one whose members may each fill it.
+fn has_alternatives(rules: &Rules, input: &Input) -> bool {
+    matches!(input, Input::Class { id, .. } if rules.goods_class.get(id).is_some_and(|class| class.alternatives))
+}
+
+/// How much of `good` fills a purpose by itself, where the data mark the class so, and no more than the purpose uses in the days a
+/// good of less than a year keeps (CK-802).
+pub(super) fn units_alone(
+    rules: &Rules,
+    definition: &crate::BuildingType,
+    building: &crate::BuildingState,
+    prices: &[u64],
+    good: usize,
+    purpose: &Purpose,
+) -> Result<u64, DataError> {
+    if !has_alternatives(rules, &purpose.input) {
+        return Ok(0);
+    }
+    let members = group::members(rules, prices, &purpose.input)?;
+    let Some((_, supply)) = members.into_iter().find(|&(index, _)| index == good) else {
+        return Ok(0);
+    };
+    let (rate, _) = keeping(rules, definition, building, good)?;
+    let daily = purpose
+        .daily_use
+        .clone()
+        .unwrap_or_else(|| &purpose.target / BigInt::from(365));
+    crate::spoilage::member_allowance(&purpose.target, &daily, &ExactRatio::ZERO, &supply, rate)
+        .ok_or_else(|| missing_data("supply.spoilage".into(), "invalid class allowance"))
+}
+
 pub(super) fn order_lots(
     rules: &Rules,
     building: &crate::BuildingState,
@@ -305,18 +379,7 @@ pub(super) fn order_lots(
     assignment: &Assignment,
 ) -> Result<Vec<(usize, u64)>, DataError> {
     let members: Vec<(usize, ExactRatio)> = match &purpose.input {
-        Input::Class { id, quality } => fuel::class_ranking(rules, prices, id, quality, false)?
-            .into_iter()
-            .map(|index| {
-                let item = &rules.goods[index];
-                let supply = ExactRatio::new(
-                    BigInt::from(item.category_supplied(id, 1))
-                        * BigInt::from(quality.get(&item.id).copied().unwrap_or(1000)),
-                    1_000_000.into(),
-                );
-                (index, supply)
-            })
-            .collect(),
+        Input::Class { .. } => group::members(rules, prices, &purpose.input)?,
         Input::BuildingClass(id) => building_members(rules, prices, id)?,
         Input::Good(_) => {
             return Ok(

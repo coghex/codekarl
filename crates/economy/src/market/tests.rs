@@ -14,3 +14,4 @@ mod ck729_light_tests;
 mod ck762_floor_tests;
 mod ck762_fuel_sale_tests;
 mod ck762_paid_with_fuel_tests;
+mod ck802_handle_tests;
