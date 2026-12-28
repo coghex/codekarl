@@ -545,7 +545,11 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
       of other seasons, today turf, at the output the start credits its levels, and never more than N. What a home lacks above that it
       takes of the lot, by CK-757's rounds. The wood itself is read as it comes, never forecast. Nothing of this is saved, and play
       has no such step.
-    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (27 with CK-697).
+    - **Keeping work in the evening (CK-792).** Butter, cheese, cured fish and salted meat are made at the end of the replayed day, after the
+      homes have eaten and the day's make is in the stores, as in play (`economy-design.md`, section 3.9). So the catch and the milk of a day are
+      kept on that day. The fresh food the homes left is then no reserve of theirs. All their other reserves hold, and so does the salt that another
+      method of the building waits for.
+    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792).
     1. **Historical imports.** With looks on, the opening imports goods demanded by households and buildings from reachable places.
        The replay handoff records each place's gross production and unreserved export surplus, which bound the estimated imports.
        Import quantities also depend on distance, the seeded share, survival in transit and receipt room. Cold coverage and fuel

@@ -426,7 +426,9 @@ monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are autho
   - **What a level provides (CK-660).** One count of what has been provided is kept for the place and carries from building to building.
     Each fuel good counts towards fuel by what a unit supplies, and each good towards its own order. Towards food a level gives calories
     and the six nutrients of the meal (vitamin C, vitamin A, iron, iodine, vitamin D and calcium), and each year of sun gives its vitamin
-    D by the place's latitude. What herds give is counted whole. **Fresh food** (it keeps under 30 days and a diet entry
+    D by the place's latitude. What the kept herds give, and what they displace,
+    is counted in the same way (CK-779). Only the trials that fix the herds count it whole: the copy that keeps them (next point) and
+    the dairy herds' test (CK-715). **Fresh food** (it keeps under 30 days and a diet entry
     holds it) is counted in the month it arrives and only as far as the place's people eat it: up to what their diets give its entry
     that month, with its nutrients in the same proportion. Each fresh good has one entry, the one that names it or else the first class
     by id. **Every other food** is counted by the good up to the people's store of it: the place's people times the good's
@@ -435,7 +437,7 @@ monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are autho
     method with the fewest units, everything counted whole, the shearers after all the picks). Of that copy only each building's herding
     levels are kept, with their ground and the butchering and milking placed with them, and its shearing level if it has one. They are
     placed first, building by building, and herding is no choice after that. A butchering level is placed beside a herd level only if
-    the building then makes more of a good that butchering makes (CK-704).
+    the building then makes more of a good that butchering makes (CK-704). From here on the herds' milk and meat count by the month (CK-779).
     A building with sheep and no kept shearer still gets one
     after the division if a unit is free or a one-unit food level can be given up.
   - **Each method serves one need** (`serves`, `food` by default or `fuel`) and can be chosen only for that need. A fuel method is
@@ -454,7 +456,8 @@ monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are autho
     still-empty orders, valued at base prices, a method that fills nothing not taken, equal ones in method order; (3) **one more year**:
     the place's needs, nutrients and orders are each raised by a year's amount, with a year of sun, and steps 1 and 2 tried once more (a
     raise that places a level stays for the place, a raise that ends in a cut is undone). What people eat fresh in a month is not
-    raised, nor are the orders of fresh food that is not a herd's; food that keeps has one more store; (4) the **fallback**: the first food method with room; (5) **cut**:
+    raised, nor are the orders of fresh food (the trials that fix the herds do raise the orders of the herds' milk and meat,
+    CK-779); food that keeps has one more store; (4) the **fallback**: the first food method with room; (5) **cut**:
     the level is cut and reported, and so are the rest of the building's levels.
   - **Each building does its own part first (CK-669).** When a food building's turn begins, its share is its units left free after the
     kept levels, out of those of the food buildings not yet done. Its part of the place's calories, of each order and of each nutrient is
@@ -476,7 +479,8 @@ monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are autho
   It is only ever chosen in step 2 below, the empty orders, by its value like any other, and only when all of this holds:
   the building works for the whole place, or the place's food, counted with one year's stores, covers its year; the levels already
   placed provide the fuel need with this level's fuel and the wood of its containers added; and they provide enough container goods
-  for this salt level and those before it. Wood that a camp by need could still cut does not count, and turf is no container. Once
+  for this salt level and those before it. The wood of camps by need that stand before the pick
+  counts (CK-777); wood that a camp could still cut does not, and turf is no container. Once
   placed, its fuel and container wood are added to the place's fuel need. Its salt fills the order and is no food. The trial that
   fixes the herds and shearers knows no salt level, and the year more of step 3 does not raise the salt order.
   In play the order for salt is what it was.
@@ -970,6 +974,14 @@ deaths_d = dependents × dep_death_base[type] × g_hunger(N) × g_comfort(W, L) 
 
   r14's barter step is removed. Step 2a is the Market M1 noon market (CK-473, §3.16), moving goods between resident pops, owned
   building accounts/herds/jobs, and visiting caravans in connected trade-neighbour groups.
+- **Keeping work after supper (CK-792).** Butter, cheese, cured fish and salted meat are made in the evening, from what the homes left.
+  - **Which recipes.** A recipe is keeping work if its main input is fresh food (food that keeps under thirty days) and it makes food that
+    keeps longer. The goods decide it, and no building or method is named. Every other recipe works at noon.
+  - **What noon leaves.** At noon's close each level with such a recipe saves the work it has left, its tools and its month's factor with the
+    pending supper. No goods are set aside for it: what is traded away before supper, or held for a contract, it cannot use.
+  - **After the meal** the levels work what is free then, by the planner of noon. Several recipes of a building share its salt, wood and
+    containers. The meal and the keeping work are one step: if one fails, neither has happened.
+  - **The day's ledger** has three rows a place for the evening: the hours since noon, the meal and the keeping work.
 - **The gameplay callbacks** register as daily systems at 12:00 **after** the economy: `on_month` (it fires only on the 1st), then
   `on_day`. Lua therefore always sees the day's finished state.
 
