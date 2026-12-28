@@ -34,7 +34,9 @@ Extracted verbatim from [docs/economy-design.md](../economy-design.md) (§3.12�
 | wool | pound (fleece) | 0.45 kg | 3 L | – | – | – | – | 40 |
 | beeswax | pound | 0.45 kg | 0.5 L | – | – | 5 | – | 150 |
 | tallow (CK-724) | pound | 0.45 kg | 0.5 L | – | – | 1 | – | 30 |
+| bone and horn (CK-802) | pound | 0.45 kg | 0.6 L | – | – | – | – | 1 |
 | hides | hide (dried) | 10 kg | 30 L | – | – | – | – | 200 |
+| sheepskins (CK-802) | skin (dried) | 0.9 kg | 3 L | – | – | – | – | 20 |
 | linen | pound of cloth | 0.45 kg | 2 L | – | – | – | – | 120 |
 | hemp | pound of fibre | 0.45 kg | 4 L | – | – | – | – | 30 |
 | cattle (live) | head | 250 kg | (herd) | – | – | – | – | 2,400 |
@@ -184,7 +186,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
 | maximum per herding level (CK-608) | 25 | 60 | 150 | 20 |
 | births, ‰ of the herd per year | 500 | 1,500 | 800 | 300 |
 | deaths, ‰ of the herd per year | 80 | 100 | 80 | 60 |
-| slaughter yield per head | 220 lb beef, 1 hide, 12 lb tallow | 88 lb pork | 33 lb mutton, 2 lb tallow | 1 hide |
+| slaughter yield per head | 220 lb beef, 1 hide, 12 lb tallow, 100 lb bone | 117 lb pork, 15 lb bone | 34 lb mutton, 2 lb tallow, 12 lb bone, 1 sheepskin | 1 hide |
 | herd products | dairy 72 lb per head per year, by season | – | wool 1.5 lb per head per year, in June | – |
 
 - **Opening:** cattle are kept wherever there is capacity; pigs and sheep each have a 750‰ chance. Horses are kept only at demesnes:
@@ -250,8 +252,16 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
   A butchered sheep also gives the wool grown since its flock was last shorn: none just after
   shearing, about half a fleece half a year on.
   Tallow is also a fuel, with the heat of 2.4 times its weight in wood: at the rules' prices the
-  hearth burns it last. It does not spoil. Horn and bone wait for the crafts that use them, and soap
-  boilers come later.
+  hearth burns it last. It does not spoil. Soap boilers come later.
+- **Bone and sheepskins (CK-802).** A butchered cow gives 100 pounds of bone and horn, a pig 15 and a sheep 12 (owner, 2026-12-27). Half of it is
+  gone in 90 days. A butchered sheep also gives its dried skin without the wool, which is paid out as wool. A skin is worn like any clothing and lasts
+  one person 70 days; a hide lasts 800. A boat cannot be covered with skins.
+  - **A tool needs a handle:** two pounds of bone or a twentieth of a load of hardwood, whichever is cheaper that day. With neither, the smithy makes
+    no tool and takes no iron or charcoal. Both figures are guesses.
+  - **Either material may be bought.** The class `handle` is marked `alternatives` in `economy.toml`: a building has room for each member as if that
+    one filled the whole need. How the order is split is in `markets-storage-and-diets.md`. Wood the building wants for something else is taken off
+    the offer first.
+  - **At the start** all of Ireland holds about 317,000 pounds of bone, two thirds of it in homes, because little uses it yet.
 - **Manure (CK-739).** Herders gather manure from the animals they tend. At full care a horse gives thirteen bundles in a year,
   cattle nine a head, pigs two and sheep one. It dries for fourteen days at the building. A ten-kilogram bundle gives the warmth of
   five kilograms of hardwood. People burn it after wood and turf and before tallow. It keeps out cold but gives no extra comfort. The
@@ -549,7 +559,21 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
       homes have eaten and the day's make is in the stores, as in play (`economy-design.md`, section 3.9). So the catch and the milk of a day are
       kept on that day. The fresh food the homes left is then no reserve of theirs. All their other reserves hold, and so does the salt that another
       method of the building waits for.
-    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792).
+    - **Salt from up to three days inland (CK-787).** The places by the sea that boil salt also boil for others near them, and at the start those
+      homes have had salt brought.
+      - **The start is built twice.** The first build has nothing asked and shows which places boil table salt. Then every other place asks for a
+        year of salt for all its people, by its nearness and the middle of the seeded share, split evenly among the salt places it reaches. The reach
+        is the longest limit any kind of household has (72 hours out, 144 there and back). The second build has these asks in the salt places'
+        orders and is the start of the game. It takes nothing else from the first. The rules for a salt level are the same: food first, only wood
+        that is provided, and the order never raised.
+      - **Without routes** (the arm of the soak tool without trade) nothing is asked and the start is built once.
+      - **Carrying.** Before the start every home may have had table salt brought up to its year, within the same reach whatever its kind. It comes
+        from any place that made salt in the year and has some to spare, not only from those that were asked. Less comes from farther away. Homes are
+        served in the order of the places, not by distance; when the maker has no more, the next get none.
+      - **Everything else is as before:** other goods keep each household's own limit and thirty days' stock, and so does a building's salt.
+      - The routes of a new game are begun before the places are built, also when the start is read from a prepared one. A change of routes that
+        moves a salt level gives another prepared start.
+    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792, 32 with CK-787, 33 with CK-802).
     1. **Historical imports.** With looks on, the opening imports goods demanded by households and buildings from reachable places.
        The replay handoff records each place's gross production and unreserved export surplus, which bound the estimated imports.
        Import quantities also depend on distance, the seeded share, survival in transit and receipt room. Cold coverage and fuel

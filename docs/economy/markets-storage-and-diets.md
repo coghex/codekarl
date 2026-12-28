@@ -82,6 +82,11 @@ is more, and only to homes that hold less than the bar, each up to the bar.
 market, wishes for goods that no seller in the group of places offers are set aside, and their money goes to the household's other wishes in the usual order of steps.
 The orders shown and the prices stay those of the first list.
 
+**One need that several goods serve (CK-802):** a smithy's handles may be of hardwood or bone (the class `handle`, marked `alternatives` in the rules).
+The first list asks for the whole need in the cheaper good. Before the noon market that order is set against what others in reach offer: the cheaper good as far
+as it is on offer, the rest of the need in the next. The last unit is rounded up. The household's money is then shared once more.
+No other class of goods is ordered in this way.
+
 **Table salt (CK-696):** a household that is not short of food wishes to hold a year of table salt, 1/40 lb a person a day, after its needs and together with its comforts.
 A household under 20 days of food has no such wish and may give away all the salt it holds.
 At the start of a game, places by the sea that have wood to spare have boiled salt for their tables (CK-697).

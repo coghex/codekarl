@@ -169,6 +169,14 @@ author's record, moved here from the design round's notes; the files, hashes and
 - **Who and how:** ck-worker-1 (Codex), 2026-11-23, drew both from plain pixel shapes using the existing goods palette. No other game's or icon set's artwork was viewed, copied or traced.
 - **Review:** the owner judges the appearance in the running game. The generator's `--check` verifies the images.
 
+## Bone and sheepskin goods icons (CK-802)
+
+- **What:** 9 × 9 pixel icons of a slanted bone with a knuckle at each end and of a dried sheepskin with a tab at each corner, in
+  `assets/ui/goods/make_goods.py` and generated PNGs.
+- **Who and how:** ck-designer-4 (Claude) set the two grids from plain pixel shapes with the existing palette in the CK-802 spec, and
+  ck-worker-11 (Claude), 2026-12-27, entered them as they stand there. No other game's or icon set's artwork was viewed, copied or traced.
+- **Review:** the owner judges their appearance in the running game; the generator's `--check` verifies the images.
+
 ## Straw, brushwood and hewn timber goods icons (CK-495)
 
 - **What:** 9 × 9 pixel icons of a tied truss of straw, a tied faggot of brushwood and a squared beam, in `assets/ui/goods/make_goods.py` and generated PNGs.

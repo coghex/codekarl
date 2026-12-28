@@ -323,7 +323,7 @@ Answers to ck-guide's three questions of 12:39Z (at 12:49Z), its three follow-up
 - **Firm. Livestock is abstract.** A cattle farm takes inputs and produces a certain number of cows every month; individual animals are not
   simulated.
   - Cattle can be sold as cattle, or processed at a butcher into leather, meat, tallow and milk (the owner's abstraction, with milk among the
-    butcher's outputs).
+    butcher's outputs). Butchering also gives bone and horn, one good, and a sheep its skin (owner, 2026-12-27, CK-802).
   - Different animals produce different products in different quantities.
   - *ck-guide's 03:54Z note (not an owner decision):* processing consumes the cattle and produces the listed goods together, so the same
     cattle cannot also remain for sale.

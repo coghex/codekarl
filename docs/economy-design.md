@@ -318,10 +318,11 @@ then "you can add a tag for 'herd' too for the cattle, pigs, and sheep herbs and
   | Tag | Goods |
   |---|---|
   | `food` | oats, barley, peas and beans, vegetables, apples, dairy, beef, pork, mutton, fish, seabirds, ale, mead, wine, honey |
-  | `clothing` | wool, hides, linen |
+  | `clothing` | wool, hides, sheepskins (CK-802), linen |
   | `fabric` | hides, linen, hemp |
   | `herd` | cattle, pigs, sheep, horses |
   | `light` | tallow (also `fuel`), beeswax (CK-728) |
+  | `handle` | hardwood (20 handles a load), bone (2 lb a handle) (CK-802) |
   | none | herbs |
 
   A test (`crates/economy/src/lib.rs`, `shipped_goods_have_the_owner_approved_tags`) holds the shipped file to this table.
