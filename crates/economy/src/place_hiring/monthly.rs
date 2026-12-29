@@ -180,7 +180,10 @@ fn fill_places_traced(
                         year,
                         prices,
                     )?;
-                    place.buildings[building_index].recipe_state.spare_fuel = spare;
+                    crate::fuel::after_homes::set_weighed(
+                        &mut place.buildings[building_index],
+                        spare,
+                    );
                     crate::switching::place_internal_for_days(
                         rules,
                         prices,
@@ -201,7 +204,10 @@ fn fill_places_traced(
                         );
                         error
                     })?;
-                    place.buildings[building_index].recipe_state.spare_fuel = None;
+                    crate::fuel::after_homes::set_weighed(
+                        &mut place.buildings[building_index],
+                        None,
+                    );
                 }
             }
             Ok(())

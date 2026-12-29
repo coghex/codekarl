@@ -454,7 +454,7 @@ pub(crate) fn business_value_at(
         crate::fuel::after_homes::weighed(rules, place, building_index, date.year, &base_prices)?;
     let answered = spare.map(|spare| {
         let mut answered = building.clone();
-        answered.recipe_state.spare_fuel = Some(spare);
+        crate::fuel::after_homes::set_weighed(&mut answered, Some(spare));
         answered
     });
     let recipes = SignedFraction::from_rational(&crate::recipe::yearly_business_value(

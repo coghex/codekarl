@@ -216,8 +216,9 @@ fn ck480_eight_place_payday_reference() {
                 // CK-802 adds two more, bone and sheepskins.
                 // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
                 // CK-792 adds `keeping` to each place of the pending supper; the ledgers are unchanged.
-                (920_111_612_378_889_902, 12_630_612_901_374_697_805),
-                (16_067_156_585_733_913_511, 12_892_233_721_055_429_896)
+                // CK-820 adds a good, soap.
+                (9_683_637_530_272_193_726, 13_089_680_762_090_479_370,),
+                (12_439_561_516_419_666_023, 11_260_065_519_015_073_931,)
             ]
         );
     }

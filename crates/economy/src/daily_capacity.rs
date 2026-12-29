@@ -297,10 +297,8 @@ pub fn good_cap(
                 )
             }));
             for (input, num, den) in requirements {
-                // Fuel burned only when the homes can spare it takes no room of its own (CK-809).
-                if method.fuel_after_homes
-                    && matches!(input, RecipeInput::Class(id) if id == "fuel")
-                {
+                // Zero-procurement inputs (fuel and soap's tallow) of a method on spare fuel take no room of their own (CK-809, CK-820).
+                if crate::fuel::is_zero_procurement_recipe_input(rules, method, input) {
                     continue;
                 }
                 if let Some(value) = input_cap(

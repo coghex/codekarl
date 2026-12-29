@@ -645,3 +645,13 @@ fn real_herd_pass_leaves_fractional_work_for_stock_recipe_in_same_method() {
     case.commit(&rules);
     case.finish(&rules);
 }
+
+#[test]
+fn ck820_replay_pan_protection_keeps_stripping_tallow_on_boiling() {
+    let rules = shipped();
+    let mut place = empty_fixture(&rules, farm(&rules, &[("bone_boiling", 1)], "pasture"));
+    stock(&rules, &mut place, 0, &[("tallow", 10), ("hardwood", 10)]);
+    let ledger = replay_place(&rules, &mut place, &land(1000), date(769, 10, 9, 0)).unwrap();
+    assert_eq!(ledger.gross_recipe[good(&rules, "soap")], 0);
+    assert_eq!(ledger.recipe_opened[good(&rules, "tallow")], 0);
+}

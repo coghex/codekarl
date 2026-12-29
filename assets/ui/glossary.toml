@@ -610,6 +610,10 @@ text = "Wax made by bees and used for candles."
 title = "tallow"
 text = "The hard fat of butchered {cattle} and {sheep}, burned for light, and for heat where there is no other fuel."
 
+[term.soap]
+title = "soap"
+text = "{tallow|Tallow} boiled with the lye of wood ashes, used for washing by monks and nobles."
+
 [term.hides]
 title = "hides"
 text = "Dried animal skins used for {clothing} and stretched over the wooden frames of {currach|currachs}."
@@ -1028,7 +1032,7 @@ text = "A {method} that preserves fresh meat with salt as {salted_meat|salted me
 [term.bone_boiling]
 title = "boiling house"
 tooltip_only = true
-text = "A {method} that boils {bone|bones} in water for {tallow}. It burns only fuel the building has to spare, and stands still while the home of any owner has less than a month of heat."
+text = "A {method} that boils {bone|bones} in water for {tallow} and {tallow} for {soap}. It burns only fuel the building has to spare, and stands still while the home of any owner has less than a month of heat."
 
 [term.milking]
 title = "milking"

@@ -11,7 +11,10 @@ pub(crate) mod floor;
 mod schedule;
 pub(crate) mod surplus;
 
-pub(crate) use after_homes::{LookFuel, SpareFuel, only_spare_fuel};
+pub(crate) use after_homes::{
+    LookFuel, SpareFuel, SpareTallow, is_zero_procurement_input, is_zero_procurement_recipe_input,
+    only_spare_fuel,
+};
 pub(crate) use schedule::Schedule;
 pub(crate) use surplus::{Homes, Origin, Rounds, SurplusDay, is_home_fuel};
 

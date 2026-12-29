@@ -747,9 +747,10 @@ fn ck619_shared_source_live_cap_and_remainder_match_accepted() {
     assert_eq!(first[fish], 2);
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
+    // CK-820 adds a good, soap.
     assert_eq!(
         transfer_digest(&economy, &snapshot, &first),
-        0x4c2f_f517_78dd_7c3e
+        11_787_898_432_551_514_526
     );
 
     // The final pair can take only the four remaining opening oats, even
@@ -766,7 +767,7 @@ fn ck619_shared_source_live_cap_and_remainder_match_accepted() {
     assert_eq!(economy.places[0].pops[0].stock[oats], 1);
     assert_eq!(
         transfer_digest(&economy, &snapshot, &second),
-        0x18f6_2ad8_eb52_35c6
+        1_775_559_717_907_937_630
     );
 }
 
@@ -777,9 +778,10 @@ fn ck619_standalone_salt_overflow_preserves_first_pair_and_retries() {
         staged_assets::transfer(&rules, &mut economy, (0, 0), (0, 1), &mut snapshot, 2).unwrap();
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
+    // CK-820 adds a good, soap.
     assert_eq!(
         transfer_digest(&economy, &snapshot, &first),
-        0x10a1_1c4e_8a49_9c0a
+        8_416_745_487_533_029_704
     );
 
     let mut clean = economy.clone();
@@ -790,7 +792,7 @@ fn ck619_standalone_salt_overflow_preserves_first_pair_and_retries() {
     assert_eq!(clean.places[0].pops[2].consumption.salt_pantry_milli, 488);
     assert_eq!(
         transfer_digest(&clean, &clean_snapshot, &expected_goods),
-        0x2619_e944_a8a7_5951
+        10_532_374_431_401_484_991
     );
 
     let saved_salt = economy.places[0].pops[2].consumption.salt_pantry_milli;

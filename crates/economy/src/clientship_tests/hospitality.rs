@@ -557,7 +557,8 @@ fn ck612_hospitality_without_personal_ticking_goods_matches_accepted_state() {
     // CK-680 saves what a building has dug and may dig.
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
-    assert_eq!(digest, 0xf539_6af0_9a6b_30fb);
+    // CK-820 adds a good, soap.
+    assert_eq!(digest, 16_211_535_955_288_482_989);
 }
 
 #[test]

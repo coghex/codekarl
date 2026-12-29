@@ -19,6 +19,7 @@ for _, good in ipairs(GOODS_WITH_ICONS) do HAS_GOODS_ICON[good] = true end
 local GOOD_ART_ALIAS = {
   salted_meat = "pork",
   tallow = "beeswax",
+  soap = "beeswax",
   manure = "peat",
   bird_game = "seabirds",
   butter = "cow_milk",

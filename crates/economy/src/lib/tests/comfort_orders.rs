@@ -50,7 +50,7 @@ fn comfort_order_targets_apply_keep_days_to_owner_signed_vectors() {
         .unwrap()
         .get_mut("niceties")
         .unwrap()
-        .insert("ale".to_owned(), 691);
+        .insert("ale".to_owned(), 676);
     zero_value
         .comfort_profiles
         .get_mut("clergy")

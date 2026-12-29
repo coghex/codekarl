@@ -106,7 +106,40 @@ pub fn plan_recipe(
         return Err(missing_data("recipe.batch".into(), "zero recipe work"));
     }
     let max_batches = work_days * BigInt::from(1000) / BigInt::from(recipe.work_milli);
-    let inputs = plan(rules, prices, available_milli, &requirements, &max_batches)?;
+    let filtered;
+    let available = if method.fuel_after_homes
+        && fuel::is_zero_procurement_recipe_input(rules, method, &recipe.input)
+    {
+        filtered = available_milli
+            .iter()
+            .zip(&rules.goods)
+            .enumerate()
+            .map(|(good, (&amount, item))| {
+                if item.category_supplied("fuel", 1) == 0
+                    || matches!(&recipe.input, crate::RecipeInput::Good(id) if id == &item.id)
+                    || (fuel::is_home_fuel(item)
+                        && fuel::after_homes::fuel_margin_allows(
+                            rules, prices, method, recipe, good,
+                        ))
+                {
+                    amount
+                } else {
+                    0
+                }
+            })
+            .collect::<Vec<_>>();
+        filtered.as_slice()
+    } else {
+        available_milli
+    };
+    let inputs = plan_for(
+        rules,
+        prices,
+        available,
+        &requirements,
+        &max_batches,
+        method.fuel_after_homes,
+    )?;
     let mut outputs = BTreeMap::<String, ExactRatio>::new();
     for (id, amount) in &recipe.outputs_milli {
         outputs.insert(
@@ -139,6 +172,7 @@ fn members(
     rules: &Rules,
     prices: &[u64],
     input: &supply::Input,
+    home_fuels_only: bool,
 ) -> Result<Vec<(usize, ExactRatio)>, DataError> {
     match input {
         supply::Input::Good(index) if *index < rules.goods.len() => {
@@ -150,7 +184,10 @@ fn members(
             "building class is not a recipe input",
         )),
         supply::Input::Class { id, quality } => {
-            let order = fuel::class_ranking(rules, prices, id, quality, false)?;
+            let mut order = fuel::class_ranking(rules, prices, id, quality, false)?;
+            if home_fuels_only && id == "fuel" {
+                order.retain(|&index| fuel::is_home_fuel(&rules.goods[index]));
+            }
             Ok(order
                 .into_iter()
                 .map(|index| {
@@ -178,16 +215,27 @@ fn members(
 /// # Errors
 /// Returns an error for invalid quantities or dimensions, unsupported ingredient
 /// count, arithmetic overflow, or inconsistent pooled input commitments.
-#[expect(
-    clippy::too_many_lines,
-    reason = "The exact pooled limit and its ordered commitments share one input ledger."
-)]
 pub fn plan(
     rules: &Rules,
     prices: &[u64],
     available_milli: &[u64],
     inputs: &[Requirement],
     work_limit: &ExactRatio,
+) -> Result<Plan, DataError> {
+    plan_for(rules, prices, available_milli, inputs, work_limit, false)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "The exact pooled limit and its ordered commitments share one input ledger."
+)]
+fn plan_for(
+    rules: &Rules,
+    prices: &[u64],
+    available_milli: &[u64],
+    inputs: &[Requirement],
+    work_limit: &ExactRatio,
+    home_fuels_only: bool,
 ) -> Result<Plan, DataError> {
     let zero = ExactRatio::ZERO;
     if prices.len() != rules.goods.len()
@@ -207,7 +255,7 @@ pub fn plan(
         .collect();
     let sources = inputs
         .iter()
-        .map(|input| members(rules, prices, &input.input))
+        .map(|input| members(rules, prices, &input.input, home_fuels_only))
         .collect::<Result<Vec<_>, _>>()?;
     if sources.len() > 2
         && sources.iter().enumerate().any(|(index, source)| {

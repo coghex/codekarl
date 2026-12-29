@@ -120,7 +120,10 @@ fn ck624_joint_daily_active_contract_late_error_retry_and_thread_parity() {
     // CK-802 adds two more, bone and sheepskins.
     // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
     // CK-792 adds `keeping` to each place of the pending supper; the ledger is unchanged.
-    assert_eq!(one, (5_668_203_437_285_150_426, 3_726_155_540_617_039_149));
+    assert_eq!(
+        one,
+        (15_392_507_221_593_962_048, 10_240_550_561_212_798_864)
+    );
 }
 
 #[test]
@@ -153,6 +156,7 @@ fn ck624_non_joint_daily_active_contract_matches_accepted() {
         // CK-802 adds two more, bone and sheepskins.
         // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
         // CK-792 adds `keeping` to each place of the pending supper; the ledger is unchanged.
-        (293_262_733_993_242_852, 3_726_155_540_617_039_149)
+        // CK-820 adds a good, soap.
+        (2_436_661_399_217_862_626, 10_240_550_561_212_798_864)
     );
 }

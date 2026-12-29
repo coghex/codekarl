@@ -141,12 +141,13 @@ pub(super) fn annual_targets_parts(
                 BigInt::from(item.work_milli),
             );
             for requirement in crate::recipe_batch::requirements(rules, method, item)? {
-                // Fuel for a method that burns only what the homes leave keeps its place here and asks for none (CK-809).
-                let target = if crate::fuel::only_spare_fuel(method, &requirement.input) {
-                    zero.clone()
-                } else {
-                    requirement.per_batch * &batches
-                };
+                // Fuel and comfort-profile ingredients (soap's tallow) for a method on spare fuel keep their slot and ask for none (CK-809, CK-820).
+                let target =
+                    if crate::fuel::is_zero_procurement_input(rules, method, &requirement.input) {
+                        zero.clone()
+                    } else {
+                        requirement.per_batch * &batches
+                    };
                 result.push(Purpose {
                     input: requirement.input,
                     target,

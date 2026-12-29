@@ -373,7 +373,7 @@ fn ck729_a_class_of_comforts_with_unlike_members_or_a_member_listed_itself_is_re
     let twice = |rules: &mut Rules| {
         let list = rules.comfort_profiles.get_mut("clergy").unwrap();
         let list = list.get_mut("niceties").unwrap();
-        list.insert("ale".into(), 691);
+        list.insert("ale".into(), 676);
         list.insert("beeswax".into(), 1);
     };
     assert_eq!(entry(&twice), light);

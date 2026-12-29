@@ -249,18 +249,19 @@ fn ck617_ordered_hiring_matches_accepted_transaction() {
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
     // CK-809 gives farms and three other kinds one more method, boiled bones.
-    assert_eq!(f.economy_digest(), 0x0064_bca4_e69a_6252);
-    assert_eq!(f.ledger_digest(), 0xb2eb_9d43_7281_3fd7);
+    // CK-820 adds a good, soap.
+    assert_eq!(f.economy_digest(), 2_450_510_408_638_417_964);
+    assert_eq!(f.ledger_digest(), 5_155_312_892_774_271_895);
     let movement = f
         .ledger
         .settle_with_movement(&f.rules, &mut f.economy, &f.named)
         .unwrap();
-    assert_eq!(f.economy_digest(), 0x8a83_2964_5582_ce86);
-    assert_eq!(f.ledger_digest(), 0x014b_7ba9_f9de_c054);
+    assert_eq!(f.economy_digest(), 110_609_878_164_931_422);
+    assert_eq!(f.ledger_digest(), 1_181_800_377_704_139_172);
     let flows = f.ledger.stock_flows();
     assert_eq!(
         ck_sim::fnv1a(format!("{movement:?}\n{flows:?}").as_bytes()),
-        0x374f_b1a4_f654_0dd6
+        7_424_744_526_187_298_922
     );
     assert_eq!(movement, vec![vec![0, 4], vec![3]]);
     let oats = good(&f.rules, "oats");
@@ -522,11 +523,12 @@ fn ck619_second_pair_salt_failure_rolls_back_entire_settlement() {
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
     // CK-809 gives farms and three other kinds one more method, boiled bones.
+    // CK-820 adds a good, soap.
     assert_eq!(
         ck_sim::fnv1a(
             format!("{clean:?}\n{movement:?}\n{:?}", clean_ledger.stock_flows()).as_bytes()
         ),
-        0x4a3e_91d3_5dda_78bc
+        1_522_360_088_512_701_706
     );
 
     let salt = f.economy.places[1].pops[0].consumption.salt_pantry_milli;

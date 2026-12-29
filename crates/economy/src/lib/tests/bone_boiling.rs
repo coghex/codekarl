@@ -166,12 +166,16 @@ fn ck809_heat_that_comes_after_the_morning_does_not_light_the_boiler() {
 fn ck809_tallow_never_boils_bones() {
     let rules = rules_without_farm_upkeep();
     let tallow = good(&rules, "tallow");
+    let soap = good(&rules, "soap");
     let mut alone = farm(&rules, &BOILER, &[("bone", 20), ("tallow", 50)]);
     // Cheaper than any wood, so that the ordinary ranking would take it first.
     alone.prices_milli[tallow] = 1;
     let mut beside = alone.clone();
     beside.buildings[0].stock[good(&rules, "hardwood")] = 1;
+    // Price soap out here so the bone recipe alone is weighed against cheap tallow.
+    beside.prices_milli[soap] = 0;
     assert_eq!(boil(&rules, &mut alone), 0);
+    assert_eq!(alone.buildings[0].stock[soap], 0);
     assert_eq!(boil(&rules, &mut beside), 1);
     assert_eq!(opened(&beside, "hardwood"), 728);
 
@@ -284,8 +288,16 @@ fn ck809_no_fuel_is_ordered_for_the_boiler_and_bone_is() {
         of(&|input| matches!(input, supply::Input::Good(good) if *good == bone)),
         73_200.into()
     );
-    let fuel = of(&|input| matches!(input, supply::Input::Class { id, .. } if id == "fuel"));
-    assert_eq!(fuel, 0.into());
+    let fuels: Vec<_> = targets
+        .iter()
+        .filter(|purpose| matches!(&purpose.input, supply::Input::Class { id, .. } if id == "fuel"))
+        .map(|purpose| purpose.target.clone())
+        .collect();
+    assert_eq!(fuels, vec![0.into(), 0.into()]);
+    let soap_tallow = of(
+        &|input| matches!(input, supply::Input::Good(good) if *good == crate::fixtures::good(&rules, "tallow")),
+    );
+    assert_eq!(soap_tallow, 0.into());
 }
 
 #[test]
@@ -335,6 +347,45 @@ fn ck809_the_rules_take_the_mark_only_beside_a_fuel() {
         let twice = method.recipes[0].extra_inputs[0].clone();
         method.recipes[0].extra_inputs.push(twice);
     });
+}
+
+#[test]
+fn ck820_fuel_after_homes_allows_non_home_fuel_good_and_refuses_home_fuel() {
+    let mut rules = shipped_rules();
+    let farm = rules
+        .buildings
+        .iter_mut()
+        .find(|kind| kind.id == "farm")
+        .unwrap();
+    let boiler = farm
+        .methods
+        .iter()
+        .find(|method| method.id == "bone_boiling")
+        .unwrap();
+    assert!(boiler.fuel_after_homes);
+    assert_eq!(boiler.recipes.len(), 2);
+
+    // Non-home-fuel good (tallow) as primary input passes validation.
+    rules.validate("economy rules").unwrap();
+
+    // Home-fuel good (peat) as primary input is refused.
+    let farm = rules
+        .buildings
+        .iter_mut()
+        .find(|kind| kind.id == "farm")
+        .unwrap();
+    let boiler = farm
+        .methods
+        .iter_mut()
+        .find(|method| method.id == "bone_boiling")
+        .unwrap();
+    boiler.recipes[1].input = RecipeInput::Good("peat".into());
+    let error = rules.validate("economy rules").unwrap_err();
+    assert!(
+        error.problem.contains("fuel_after_homes"),
+        "{}",
+        error.problem
+    );
 }
 
 #[test]
@@ -475,7 +526,10 @@ fn for_the_look(rules: &Rules, place: &mut PlaceState, book: &ContractBook) -> V
     let prices = place.prices_milli.clone();
     after_homes::keep_for_the_looks(rules, place, &locks, 768, &prices).unwrap();
     let spare = after_homes::weighed(rules, place, 0, 768, &prices).unwrap();
-    let left = spare.into_iter().flatten().map(|(_, held)| held.left);
+    let left = spare
+        .into_iter()
+        .flat_map(|s| s.fuels)
+        .map(|(_, held)| held.left);
     left.filter(|&left| left > 0).collect()
 }
 
@@ -650,6 +704,7 @@ fn ck809_nothing_of_the_mornings_answer_is_left_when_the_day_ends() {
                 let recipes = &building.recipe_state;
                 assert_eq!(recipes.look_fuel, fuel::LookFuel::NotAsked, "{whole_game}");
                 assert!(recipes.spare_fuel.is_none());
+                assert!(recipes.spare_tallow.is_none());
             }
             let saved = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
             assert_eq!(saved.places[0].buildings, state.places[0].buildings);

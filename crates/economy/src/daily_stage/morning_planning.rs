@@ -189,14 +189,21 @@ pub(crate) fn plan_place_morning_with_exact(
         // The homes are asked once, before any work of the day, and the answer holds for all of it (CK-809).
         let boiling = if crate::fuel::after_homes::works_on_spare(rules, building) {
             let mut asked = building.clone();
-            asked.recipe_state.spare_fuel = match &building.recipe_state.look_fuel {
-                LookFuel::Spare(spare) => Some(spare.clone()),
-                LookFuel::Refused => None,
+            let (spare_fuel, spare_tallow) = match &building.recipe_state.look_fuel {
+                LookFuel::Spare(spare) => (Some(spare.fuels.clone()), spare.tallow),
+                LookFuel::Refused => (None, None),
                 LookFuel::NotAsked => {
                     let locks = &estate;
-                    crate::fuel::after_homes::answer(rules, place, index, locks, date.year, prices)?
+                    match crate::fuel::after_homes::answer(
+                        rules, place, index, locks, date.year, prices,
+                    )? {
+                        Some(spare) => (Some(spare.fuels), spare.tallow),
+                        None => (None, None),
+                    }
                 }
             };
+            asked.recipe_state.spare_fuel = spare_fuel;
+            asked.recipe_state.spare_tallow = spare_tallow;
             Some(asked)
         } else {
             None
@@ -715,6 +722,7 @@ impl BuildingMorning {
                 .recipe_state
                 .spare_fuel
                 .clone_from(&self.recipes.spare_fuel);
+            building.recipe_state.spare_tallow = self.recipes.spare_tallow;
             work_free_stock(
                 rules,
                 definition,
@@ -765,9 +773,11 @@ impl BuildingMorning {
         place.buildings[index].recipe_state.held_room.clear();
         // The looks of the day may count on what the day's work has left.
         let state = &mut place.buildings[index].recipe_state;
+        let left_tallow = state.spare_tallow.take();
         if let (LookFuel::Spare(look), Some(left)) = (&mut state.look_fuel, state.spare_fuel.take())
         {
-            *look = left;
+            look.fuels = left;
+            look.tallow = left_tallow;
         }
         Ok(ledger)
     }

@@ -383,7 +383,7 @@ full = {noble={cattle=[8,1], horses=[1,1], land=[1,8]}, peasant={cattle=[2,1], h
 sources = ["Welsh laws"]
 
 [culture_goods.isles]
-known = ["oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "butter", "buttermilk", "cow_cheese", "sheep_cheese", "sea_salt", "beef", "pork", "mutton", "white_fish", "oily_fish", "salmon", "eels", "freshwater_fish", "shellfish", "seaweed", "bird_game", "seabird_eggs", "feathers", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "tallow", "bone", "hides", "sheepskins", "linen", "hemp", "cattle", "pigs", "sheep", "hardwood", "peat", "horses", "straw", "brushwood", "hewn_timber_hard", "cured_fish", "salted_meat", "clay", "stone", "quarry_stone", "limestone", "bog_ore", "shells", "cut_stone", "lime", "charcoal", "wrought_iron", "iron_tools", "manure"]
+known = ["oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "butter", "buttermilk", "cow_cheese", "sheep_cheese", "sea_salt", "beef", "pork", "mutton", "white_fish", "oily_fish", "salmon", "eels", "freshwater_fish", "shellfish", "seaweed", "bird_game", "seabird_eggs", "feathers", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "tallow", "soap", "bone", "hides", "sheepskins", "linen", "hemp", "cattle", "pigs", "sheep", "hardwood", "peat", "horses", "straw", "brushwood", "hewn_timber_hard", "cured_fish", "salted_meat", "clay", "stone", "quarry_stone", "limestone", "bog_ore", "shells", "cut_stone", "lime", "charcoal", "wrought_iron", "iron_tools", "manure"]
 # The isles knew wine from the 450s (CK-463): its arrival shows that year, not the prehistoric mark.
 arrival = { wine = 450 }
 
@@ -916,6 +916,19 @@ niceties_centi=100
 luxuries_centi=0
 base_price=30
 pop_limit_milli=5000
+[[goods]]
+id="soap"     # boiled from tallow with the lye of wood ashes (CK-820)
+category = "hides_wax"
+tags=["washing"]
+supplies={ washing=1000 }
+unit="pound"
+weight_g=450
+volume_ml=500
+necessities_centi=0
+niceties_centi=130
+luxuries_centi=0
+base_price=40
+pop_limit_milli=3000
 [[goods]]
 id="bone"     # bones and horns of butchered animals: two pounds make a tool's handle (CK-802)
 spoil_ppm=7700
@@ -1759,7 +1772,7 @@ suitability="none"
 producer="peasant_labour"
 jobs=[{id="peasant_labour", activity=3, places=1, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false}]
 fuel_after_homes=true
-recipes=[{input={kind="good",id="bone"}, input_units=20, work_milli=100, outputs_milli={tallow=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=272,denominator=1}}]}]
+recipes=[{input={kind="good",id="bone"}, input_units=20, work_milli=100, outputs_milli={tallow=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=272,denominator=1}}]}, {input={kind="good",id="tallow"}, input_units=1, work_milli=100, outputs_milli={soap=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=27,denominator=1}}]}]
 [[buildings]]
 id="monastery"
 digs=true
@@ -1982,7 +1995,7 @@ suitability="none"
 producer="butcher"
 jobs=[{id="butcher", activity=4, sex_target={women=0,men=1000}, sex_max={women=100,men=1000}, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false}]
 fuel_after_homes=true
-recipes=[{input={kind="good",id="bone"}, input_units=20, work_milli=100, outputs_milli={tallow=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=272,denominator=1}}]}]
+recipes=[{input={kind="good",id="bone"}, input_units=20, work_milli=100, outputs_milli={tallow=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=272,denominator=1}}]}, {input={kind="good",id="tallow"}, input_units=1, work_milli=100, outputs_milli={soap=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=27,denominator=1}}]}]
 [[buildings]]
 id="nunnery"
 digs=true
@@ -2127,7 +2140,7 @@ suitability="none"
 producer="butcher"
 jobs=[{id="butcher", activity=4, sex_target={women=0,men=1000}, sex_max={women=100,men=1000}, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false}]
 fuel_after_homes=true
-recipes=[{input={kind="good",id="bone"}, input_units=20, work_milli=100, outputs_milli={tallow=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=272,denominator=1}}]}]
+recipes=[{input={kind="good",id="bone"}, input_units=20, work_milli=100, outputs_milli={tallow=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=272,denominator=1}}]}, {input={kind="good",id="tallow"}, input_units=1, work_milli=100, outputs_milli={soap=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=27,denominator=1}}]}]
 [[buildings]]
 id="demesne"
 digs=true
@@ -2350,7 +2363,7 @@ suitability="none"
 producer="butcher"
 jobs=[{id="butcher", activity=4, sex_target={women=0,men=1000}, sex_max={women=100,men=1000}, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false}]
 fuel_after_homes=true
-recipes=[{input={kind="good",id="bone"}, input_units=20, work_milli=100, outputs_milli={tallow=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=272,denominator=1}}]}]
+recipes=[{input={kind="good",id="bone"}, input_units=20, work_milli=100, outputs_milli={tallow=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=272,denominator=1}}]}, {input={kind="good",id="tallow"}, input_units=1, work_milli=100, outputs_milli={soap=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=27,denominator=1}}]}]
 [[buildings]]
 id="wright"
 land_per_level=0
@@ -2530,6 +2543,11 @@ clergy=8000
 labourer=0
 noble=8000
 peasant=0
+[ticking_rates_million.washing]     # a class: soap boiled from tallow, used by monks and nobles (CK-820)
+clergy=5500
+labourer=0
+noble=5500
+peasant=0
 [diet_profiles.peasant]
 oats=400
 barley=150
@@ -2573,7 +2591,8 @@ honey=1000
 [comfort_profiles.peasant.luxuries]
 [comfort_profiles.clergy.niceties]
 light=16     # a class: tallow or beeswax, a store of 240 days of what is burned (CK-729)
-ale=692
+washing=15   # soap, a store of 240 days of what is used (CK-820)
+ale=677
 mead=71
 apples=133
 herbs=88
@@ -2583,7 +2602,8 @@ apples=536
 herbs=178
 [comfort_profiles.noble.niceties]
 light=12     # as for clergy
-ale=588
+washing=11   # as for clergy (CK-820)
+ale=577
 mead=200
 honey=100
 apples=100
