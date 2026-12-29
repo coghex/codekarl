@@ -262,6 +262,18 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     one filled the whole need. How the order is split is in `markets-storage-and-diets.md`. Wood the building wants for something else is taken off
     the offer first.
   - **At the start** all of Ireland holds about 317,000 pounds of bone, two thirds of it in homes, because little uses it yet.
+- **Boiling bones (CK-809).** The method `bone_boiling` takes 20 pounds of bone, a tenth of a day's work and 272 thousandths of a load of hardwood, or as much heat of another fuel, for
+  one pound of tallow. The work and the heat are guesses. It is marked `fuel_after_homes`:
+  - **The homes come first.** Before the day's work the building asks once whether every owner's home has a month of its year's heat, by the line the evening's draw uses. The home's own tallow
+    counts, what it has set aside for comfort does not. If one is short, the boiler does nothing that day, even when fuel comes later. A building without owners passes.
+  - **Only spare fuel.** It burns hardwood, brushwood, turf or dried manure that lie in its building in the morning and that no other purpose there claims; never tallow. Fuel that comes at noon
+    waits for the next day. No fuel is ordered, reserved or given room for it. Bone is ordered as any input is.
+  - **When work is weighed,** the look of a day takes that morning's answer. Of the fuel spare in the morning, what is still there and free must do for the whole year looked at. If a home was
+    short, no boiler is weighed. The look pays for the wood that is burnt, not for whole loads, and the place then wants that much more heat. A boiler where fuel gathers slowly is therefore worth more
+    than the look says.
+  - At the start no building has one. The year before the start treats a boiler as a pan (CK-697).
+  - **Who does it.** The butcher's job, or the peasants' labour on a farm, by the order of kinds of that job (CK-818, CK-821): labourers and then monks or nuns at a monastery or nunnery, for butchering, salting
+    and boiling alike, and peasants and then labourers on a farm.
 - **Manure (CK-739).** Herders gather manure from the animals they tend. At full care a horse gives thirteen bundles in a year,
   cattle nine a head, pigs two and sheep one. It dries for fourteen days at the building. A ten-kilogram bundle gives the warmth of
   five kilograms of hardwood. People burn it after wood and turf and before tallow. It keeps out cold but gives no extra comfort. The
@@ -582,7 +594,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
       - **Everything else is as before:** other goods keep each household's own limit and thirty days' stock, and so does a building's salt.
       - The routes of a new game are begun before the places are built, also when the start is read from a prepared one. A change of routes that
         moves a salt level gives another prepared start.
-    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792, 32 with CK-787, 33 with CK-802, 34 with CK-818, CK-821 and CK-823).
+    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792, 32 with CK-787, 33 with CK-802, 34 with CK-818, CK-821 and CK-823, 35 with CK-809).
     1. **Historical imports.** With looks on, the opening imports goods demanded by households and buildings from reachable places.
        The replay handoff records each place's gross production and unreserved export surplus, which bound the estimated imports.
        Import quantities also depend on distance, the seeded share, survival in transit and receipt room. Cold coverage and fuel

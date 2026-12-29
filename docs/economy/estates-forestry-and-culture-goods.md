@@ -57,6 +57,12 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   Straw and hewn timber are in a new display category `building materials`; brushwood is in `fuel` with hardwood and peat. `hardwood`
   gains the class `roundwood` (hardwood now, softwood later, never brushwood). Every culture knows all three. A good may now be of a class
   it supplies none of (an authored supply of nothing), and a building may house nobody.
+- **Wood for walls and tools goes by weight (CK-825).** Walls and the wood of a stone tool count wood in faggots
+  (`[building_class_values]`): a faggot of brushwood is one unit and a load of hardwood 3.334, as 50 kg to 15, rounded up. Both upkeep and
+  repairs read this value, and so do the plans of what a building keeps. The cheaper good for its worth goes first: brushwood at base
+  prices, hardwood where a load costs less than three and a third faggots. Everywhere else, for vehicles, the wright, fires and containers,
+  a load counts as before. In the year before the start only whole goods are opened, so a farm that has hardwood alone and needs less than
+  a load in that year opens none.
 - **Straw** is made at 1.5 times the weight of the grain, at the grain's payday, from the **exact** grain yield of that harvest before it
   is rounded to whole bushels: the same staffing, land, suitability, fertility and maturity as the grain, with a carry of its own on each level (saved on the level's record as an exact fraction, which no staffing, pause or resume rounds or rescales: two levels that each yield one bushel of oats make 0.87 of a truss each, not a truss and 0.74 together). A mixed
   harvest adds the exact kilograms of its oats and barley, so 10.4 bushels of oats and 2.6 of barley make (10.4 × 14.5 + 2.6 × 21.8) × 1.5 =

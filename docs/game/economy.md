@@ -324,6 +324,8 @@ Answers to ck-guide's three questions of 12:39Z (at 12:49Z), its three follow-up
   simulated.
   - Cattle can be sold as cattle, or processed at a butcher into leather, meat, tallow and milk (the owner's abstraction, with milk among the
     butcher's outputs). Butchering also gives bone and horn, one good, and a sheep its skin (owner, 2026-12-27, CK-802).
+  - **Boiling house (CK-809).** Farms, monasteries, nunneries and demesnes can boil old bones for tallow: 20 pounds of bone and horn give one pound. The fire costs more than twelve
+    times the heat in the fat, so the boiler burns only fuel that is left over, and waits while the home of any owner has less than a month of heat.
   - Different animals produce different products in different quantities.
   - *ck-guide's 03:54Z note (not an owner decision):* processing consumes the cattle and produces the listed goods together, so the same
     cattle cannot also remain for sale.
