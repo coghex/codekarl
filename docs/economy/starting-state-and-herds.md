@@ -38,14 +38,19 @@ Extracted verbatim from [docs/economy-design.md](../economy-design.md) (§3.12�
 | bone and horn (CK-802) | pound | 0.45 kg | 0.6 L | – | – | – | – | 1 |
 | hides | hide (dried) | 10 kg | 30 L | – | – | – | – | 200 |
 | sheepskins (CK-802) | skin (dried) | 0.9 kg | 3 L | – | – | – | – | 20 |
-| linen | pound of cloth | 0.45 kg | 2 L | – | – | – | – | 120 |
-| hemp | pound of fibre | 0.45 kg | 4 L | – | – | – | – | 30 |
+| linen | pound of cloth | 0.45 kg | 2 L | – | – | – | – | 275 |
+| hemp | pound of fibre | 0.45 kg | 4 L | – | – | – | – | 50 |
+| flax (CK-812) | pound of fibre | 0.45 kg | 4 L | – | – | – | – | 30 |
+| woollen cloth (CK-812) | pound of cloth | 0.45 kg | 2 L | – | – | – | – | 210 |
+| leather (CK-812) | pound of leather | 0.45 kg | 1 L | – | – | – | – | 25 |
 | cattle (live) | head | 250 kg | (herd) | – | – | – | – | 2,400 |
 | pigs (live) | head | 80 kg | (herd) | – | – | – | – | 600 |
 | sheep (live) | head | 35 kg | (herd) | – | – | – | – | 300 |
 | horses (live) | head | 400 kg | (herd) | – | – | – | – | 6,000 |
 
-- **Linen and hemp** have a per-person cap of 5 lb each. Mixed subsistence farming produces 10 lb of each per level yearly: hemp in September, linen half in October and half in November. Each has a 5‰ land-choice score share, taken from oats (690‰). These fixed outputs follow staffing, crop suitability and fertility. No pop consumes them yet.
+- **Flax and hemp** have a per-person cap of 5 lb each, as have linen, woollen cloth and leather. A full farm of mixed subsistence farming harvests 57 lb of flax and
+  3 lb of hemp in September, and a full nunnery farm 300 lb of flax by its nuns. In the choice of land flax counts 9‰ of a farm's score and hemp 1‰. No field gives finished
+  cloth (CK-812).
 - **Weights and volumes** are standard approximations for research: a Winchester bushel is 35.2 L, and an ale gallon is about 4.6 L.
   Medieval measures varied.
 - **Prices are r7's ×10**, so that the meats and the cheap goods have integer prices. The relative values are unchanged.
@@ -106,9 +111,9 @@ Extracted verbatim from [docs/economy-design.md](../economy-design.md) (§3.12�
 
 | Method | Output by good in its authored unit |
 |---|---|
-| Mixed farming | oats 900, barley 150, peas and beans 18, vegetables 96, linen 30, hemp 30 |
+| Mixed farming | oats 900, barley 150, peas and beans 18, vegetables 96, flax 57, hemp 3 |
 | Monastic farming | oats 900, barley 150, peas and beans 18, apples 90 |
-| Nunnery farming | oats 777, barley 129, peas and beans 15, apples 78, linen 300 |
+| Nunnery farming | oats 777, barley 129, peas and beans 15, apples 78, flax 300 |
 | Demesne farming | oats 900, barley 240, peas and beans 18, vegetables 60, apples 60 |
 | Monastic garden | vegetables 60, herbs 30 |
 | Beekeeping | honey 120, beeswax 30 |
@@ -257,8 +262,8 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
   Tallow is also a fuel, with the heat of 2.4 times its weight in wood: at the rules' prices the
   hearth burns it last. It does not spoil. Soap boilers boil spare tallow into soap (CK-820, below).
 - **Bone and sheepskins (CK-802).** A butchered cow gives 100 pounds of bone and horn, a pig 15 and a sheep 12 (owner, 2026-12-27). Half of it is
-  gone in 90 days. A butchered sheep also gives its dried skin without the wool, which is paid out as wool. A skin is worn like any clothing and lasts
-  one person 70 days; a hide lasts 800. A boat cannot be covered with skins.
+  gone in 90 days. A butchered sheep also gives its dried skin without the wool, which is paid out as wool. Tanners make
+  leather of skins and hides, and nobody wears them raw (CK-812). A boat cannot be covered with skins.
   - **A tool needs a handle:** two pounds of bone or a twentieth of a load of hardwood, whichever is cheaper that day. With neither, the smithy makes
     no tool and takes no iron or charcoal. Both figures are guesses.
   - **Either material may be bought.** The class `handle` is marked `alternatives` in `economy.toml`: a building has room for each member as if that
@@ -282,6 +287,23 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
   - **Light comes first.** From free whole and opened tallow left un-claimed by the building's other purposes in the morning, soap may use only what exceeds the owning homes' shortfall to one month of personal light (each owner's `near` light minus held light, converted at tallow's light supply) plus the month of light that a religious house keeps for its services (CK-801). Opened light, and goods that burn before tallow, count towards that month first, and tallow that other work claims is not taken off twice.
   - **Morning lock and zero procurement.** Neither tallow nor spare fuel is ordered, given storage room or reserved for soap in supply plans. Both passes of the day and the yearly look respect the morning's spare fuel and soap tallow allowances and leave no heat credit from soap's tallow in the look (`burnt_heat`), while valuing both boiling recipes together after other work in `switching/downsize/valuation.rs`.
   - **Washing at the start.** Monks and nobles burn `5,500` millionths of washing a person a day and keep `240` days of soap (`15`‰ and `11`‰ of niceties, taken from ale); labourers and peasants keep and burn none. At the start no building boils soap and no home holds any.
+- **Weaving and tanning (CK-812, CK-813).** Farms, demesnes, monasteries and nunneries can have weavers and tanners, one unit and one worker each. The amounts, work and
+  prices are guesses set for balance.
+
+  | Method | Material | Days of work | Makes |
+  |---|---|---|---|
+  | weaving | 3 lb of wool | 29 | 2 lb of woollen cloth |
+  | weaving | 4 lb of flax | 81.175 | 3.4 lb of linen |
+  | weaving | 1 lb of hemp | 18.7 | 0.85 lb of linen |
+  | tanning | 1 hide | 2 | 10 lb of leather |
+  | tanning | 1 sheepskin | 0.5 | 1 lb of leather |
+
+  - **Who works.** On a farm peasants and then its labourers, on a demesne labourers only, in a religious house labourers and then its own clergy. Neither job prefers women or
+    men. The weaver spins too, and the tanner's bark is part of the work.
+  - **What is worn.** A pound of woollen cloth lasts one adult 225 days, of linen 150 and of leather 80. Wool, flax, hemp, hides and skins are not clothing.
+  - **What is worked first** is the material in store whose product is worth most for a day's work: wool, hemp, flax, and hides before skins at base prices.
+  - **What is bought (CK-813)** is the material that leaves the most for a day's work, its own price taken off: wool, flax, hemp, and hides before skins at base prices. How an order
+    is shared between them is in `markets-storage-and-diets.md`. The same preference holds for every method with several recipes.
 - **Manure (CK-739).** Herders gather manure from the animals they tend. At full care a horse gives thirteen bundles in a year,
   cattle nine a head, pigs two and sheep one. It dries for fourteen days at the building. A ten-kilogram bundle gives the warmth of
   five kilograms of hardwood. People burn it after wood and turf and before tallow. It keeps out cold but gives no extra comfort. The
@@ -599,12 +621,16 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
       homes have eaten and the day's make is in the stores, as in play (`economy-design.md`, section 3.9). So the catch and the milk of a day are
       kept on that day. The fresh food the homes left is then no reserve of theirs. All their other reserves hold, and so does the salt that another
       method of the building waits for.
+      Both replayed years salt no more than the homes want (CK-835). The start reckons the orders once, after the last hiring, from what the
+      buildings are forecast to bring in, and both years and the first day of play go by that number. The replay counts all tools as iron.
     - **Fresh food for the keepers (CK-775).** In the replayed year no recipe has a target for food that keeps under thirty days: no room is made for it and none is reserved in the
       morning. A keeper takes it from its own building's store alone. It makes no more than finds room (CK-822), as in play.
     - **The meal of the replayed year is the same mix (CK-793).** A home eats by its
       diet's shares, takes helpings for a need it falls short of, leaves the rest to the keeper, and then takes second helpings, as in play
       (`economy-design.md`, section 3.9). One reckoning serves both (`food_energy/plate.rs`). In the year before, the plate takes food that keeps
       from the stores too. What a second helping puts aside stays in the home's pantry and is eaten first the next day.
+      Both years have the last helping too (CK-832). What the hungry ate on a year's last evening is counted at the first spoilage of the
+      year after it, or of play. What they left of an opened unit is in the year's books as thrown away.
     - **Salt from up to three days inland (CK-787).** The places by the sea that boil salt also boil for others near them, and at the start those
       homes have had salt brought.
       - **The start is built twice.** The first build has nothing asked and shows which places boil table salt. Then every other place asks for a
@@ -619,7 +645,22 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
       - **Everything else is as before:** other goods keep each household's own limit and thirty days' stock, and so does a building's salt.
       - The routes of a new game are begun before the places are built, also when the start is read from a prepared one. A change of routes that
         moves a salt level gives another prepared start.
-    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792, 32 with CK-787, 33 with CK-802, 34 with CK-818, CK-821 and CK-823, 35 with CK-809, 36 with CK-820, 42 with batch 35, the hunger rules).
+    - **A month of material (CK-816).** In the replayed year nobody trades, so the crafts would never see the wool, flax and
+      hides that lie in the homes. On the first of each month, after payday, each weaving and each tanning method therefore
+      fetches what its present hands still lack for 30 days, as far as its building has room. What the building holds, what is
+      already opened and what lies free in the other stores of the place counts first. It asks the building's owners first,
+      then its other workers, then the other homes, one unit from each in turn. From each group it takes wool, then flax, then
+      hemp, or hides, then sheepskins. Before a tanner takes any hide, the homes keep as many as the boats and the repairs of
+      the place lack for the month. Each boat's wear is worked out on a copy: in the replayed year no boat wears out.
+
+      The owners give for nothing. Every other home is owed the base price. The building pays with whole pieces of its linen,
+      woollen cloth and leather, each to the home it owes most of those that have room. What lies in its store it offers in the
+      order linen, woollen cloth, leather. A new piece it offers as soon as it is finished, before it goes into any store.
+      What is still due at the second payday after the delivery is settled there, and at the end of the year everything is: in clothing, then in the same material where it still lies free, then in the goods the workers were paid in that
+      day, after their wages and before the owners' share. What cannot be paid then lapses. No debt passes into the second
+      replay of the year or into play.
+    - **Clothing before extra fields (CK-816)** is in `economy-design.md`, section 3.4.
+    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792, 32 with CK-787, 33 with CK-802, 34 with CK-818, CK-821 and CK-823, 35 with CK-809, 36 with CK-820, 42 with batch 35, the hunger rules, 44 with batch 37: CK-812, CK-813, CK-816, CK-832, CK-835 and CK-836).
     1. **Historical imports.** With looks on, the opening imports goods demanded by households and buildings from reachable places.
        The replay handoff records each place's gross production and unreserved export surplus, which bound the estimated imports.
        Import quantities also depend on distance, the seeded share, survival in transit and receipt room. Cold coverage and fuel
@@ -663,6 +704,14 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
   hardwood it holds above its own needs. The homes' later needs come after that. A lot without a schedule serves all the homes' needs
   before the pans. A building gets no more in the whole replay than one season's barrels, even when others have used the wood. It is a
   delivery and not the building's make, so no payday hands it out. Others may use it before the pans boil, and the floor above holds.
+- **A season's firewood for the salt pans (CK-836).** What all the homes' needs and the barrels leave of a camp's cut in the replayed year is
+  offered to the salt pans of the place for their fires, before the camp's owners get the rest. A building gets at most what its hands burn
+  in the year's boiling days, less the spare wood it had when the first such lot came, and no more when some has rotted or been burnt
+  elsewhere. If an owner of the camp has no room at home and still lacks fuel, the camp first keeps on its stack what that owner could draw
+  by its share. The wood lies in the pan's building and takes room there. No reserve, pay, repair, other work or home counts on it, and no debt
+  for material (CK-816) is paid with it. There is one exception: an owner of that building who has nothing else to burn opens what today's
+  fire still lacks, up to its share. After the last boiling day of the year what is left is wood like any other. Nothing of this is saved, and
+  in play the pans buy their wood.
 - **Later:** butchers turn live cattle into more meat than slaughter does, and buildings with room in their herds buy animals (Firm
   direction; out of scope).
 

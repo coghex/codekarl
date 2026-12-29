@@ -15,6 +15,7 @@ harvest rule. r16's `season_months` is withdrawn: crops are paid in their months
 | dairy | §3.14's table: all year, low but not zero in winter |
 | herd births | March 233, April 234, May 233; January 34, February 34, June 34; July–December 33 each (sum 1000; Firm: herds produce in winter too, at a lesser rate) |
 | wool | June 1000 |
+| flax, hemp | September 1000 (CK-812) |
 | fish | May–September 160 each; January–April 29 each; October–December 28 each (sum 1000) |
 | seabirds | May 334, June 333, July 333 |
 | ale, mead | January–April 84 each, May–December 83 each (sum 1000) |

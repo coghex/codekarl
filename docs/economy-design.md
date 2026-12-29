@@ -167,8 +167,8 @@ with sources, and **Open** what is still to decide.
 **Eating, wages, payday and barter (owner, 2026-11-08, answering review r13)**
 - **Eating:** a pop eats an equal share of all the food available in its stockpile. (Until CK-793, §3.7.)
 - **Zero-hunger goods** (herbs, wool, beeswax) have a **ticking consumption** that benefits the pop's needs while depleting the good.
-  **Since (owner, 2026-11-09; light since 2026-12-25, CK-728):** only herbs and light (tallow or beeswax) tick, at a rate per pop type. Wool, hides and linen are consumed by a later
-  clothing need (§3.7 step 6).
+  **Since (owner, 2026-11-09; light since 2026-12-25, CK-728):** only herbs and light (tallow or beeswax) tick, at a rate per pop type. Woollen cloth, linen and
+  leather are worn as clothing (CK-812).
 - **Diet shares:**
   - the original diet shares informed the mixed crop harvest. Current outputs for each method are specified in the building data (§3.4);
   - the diet share sets the peasant class's (each class's) demand values;
@@ -315,8 +315,9 @@ The numbers are placeholders for tuning.
 | seabirds | bird | low | ✓ | a little | | monastery, fishing method (Firm) |
 | beeswax | pound | `light` | | ✓ (small) | | monastery: burned as light (§3.7 step 6) |
 | soap | pound | `washing` | | ✓ (small) | | boiling house: boiled from tallow for clergy and noble washing (CK-820) |
-| wool, hides | pound, hide | none | | | | farm, monastery: held for the later clothing need (§3.7 step 6) |
-| linen, hemp | pound of cloth, pound of fibre | none | | | | subsistence mixed farm: 10 lb each per level per year |
+| wool, hides, sheepskins | pound, hide, skin | none | | | | herds: worked by weavers and tanners (CK-812) |
+| flax, hemp | pound of fibre | none | | | | mixed farm: 57 lb and 3 lb per level per year; nunnery farm: 300 lb of flax (CK-812) |
+| woollen cloth, linen, leather | pound | none | | | | weaving and tanning: worn as clothing (CK-812) |
 
 Wheat waits (vision: too dear for ordinary pops). Hops are left out (§2).
 
@@ -336,13 +337,13 @@ then "you can add a tag for 'herd' too for the cattle, pigs, and sheep herbs and
   | Tag | Goods |
   |---|---|
   | `food` | oats, barley, peas and beans, vegetables, apples, dairy, beef, pork, mutton, fish, seabirds, ale, mead, wine, honey |
-  | `clothing` | wool, hides, sheepskins (CK-802), linen |
+  | `clothing` | linen, woollen cloth, leather (CK-812) |
   | `fabric` | hides, linen, hemp |
   | `herd` | cattle, pigs, sheep, horses |
   | `light` | tallow (also `fuel`), beeswax (CK-728) |
   | `washing` | soap (CK-820) |
   | `handle` | hardwood (20 handles a load), bone (2 lb a handle) (CK-802) |
-  | none | herbs |
+  | none | herbs, wool, sheepskins, flax |
 
   A test (`crates/economy/src/lib.rs`, `shipped_goods_have_the_owner_approved_tags`) holds the shipped file to this table.
 - **Categories:** a good belongs to every category named in its tags. Its optional `supplies` table gives the amount supplied per unit in thousandths; the default is 1,000. A supply must be positive and name one of the good's tags. One hide supplies 8 fabric, and a pound of linen or hemp supplies 1. A whole category need rounds the required good units up; the cheapest full substitute at local prices wins, with ties in goods order. A stock-limited query considers only goods able to fill the whole need. Jobs will define partial and mixed collection separately. No economy system uses the category query yet.
@@ -398,7 +399,7 @@ monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are autho
 
 **The subsistence farm** (simulation ID `farm`). This is the building worked by peasants in the pilot.
 - **At most one per place** in the pilot. Its levels represent the subsistence farms worked by local peasants.
-- **Mixed farming** produces oats, barley, peas and beans, vegetables, linen and hemp. Each level has an output schedule.
+- **Mixed farming** produces oats, barley, peas and beans, vegetables, flax and hemp. Each level has an output schedule.
 - **Coastal subsistence** produces fish and seabirds. It requires nearby sea and uses building footprint (§3.23).
 - **Wood and turf** use forest and bog cells respectively. A level of wood focus requires four forest cells and has an annual output of
   12,000 loads of hardwood. A level of turf cutting requires two bog cells and has an annual output of 16,000 loads of peat (CK-608).
@@ -521,6 +522,27 @@ monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are autho
   their people first, then shearers, then the other work. Standing camps have theirs before the buildings pick: peasants first, who become
   labourers for it, then labourers, then clergy. A place short of people starts with fewer levels, and the report of the start says "no
   eligible hands".
+- **Clothing before extra fields (CK-816).** At the start of a game a place gives its units to work in this order:
+
+  1. The horses, the herds and the people who go with them, as before.
+  2. Ordinary picks, building by building, until the place has one year's food and one year's heat. A building that could
+     only go on by working for a second year, or by taking any food at all, waits.
+  3. Food up to a margin: `opening_food_before_clothing_pm` in `economy.toml`, 1250 thousandths of the year's need. No
+     second year is begun for it.
+  4. Salt pans, for as much of the year's salt order as is still empty, where fuel and containers are to spare.
+  5. Weavers and tanners, one level at a time, in whichever building adds most wear, until the place has a year's wear or
+     nobody can add any.
+  6. The rest as before, each building with the share it had. A new field or herd can give a craft more to work with, and
+     the wardrobe is looked at again after every level. Where the place is clothed, a craft still goes in for sale if its
+     goods are worth more than the orders that the next level would fill.
+
+  No level goes in from step 3 on that would take the place below its margin of food or its year of heat. The wood of the
+  camps counts, whether they stand already or come afterwards. If a place cannot reach the margin, has no material for
+  cloth or leather, or falls short once its shearers and camps are settled, it is divided as it was before this rule.
+
+  A year's wear is what the place's people use in 365 days: an adult 1 person-day a day, a child 0.6, an infant 0.3. What a
+  building could weave or tan is reckoned from its own fields, its own butchers and its own shearers, with the people who
+  are really there for them. The reckoning only chooses work. It puts nothing into any store.
 - **The result (CK-406)** keeps each producing level in placement order, with its method, ground and completed paydays on that method.
   The method counts, the suitability sums (each level's own suitability for each good on its own ground, added up) and the grazing
   sums (each level's ground, added up) are kept equal to those records: they are saved with the building, and a load refuses a save
@@ -906,7 +928,7 @@ the monthly death step, which clears them. The variable temperature-related need
      - The house keeps 30 days of it out of its own store, after what its work keeps: it offers none of it for sale, and at payday it
        belongs to the month above. A home that owns the house may take from it only what it lacks to its near need of heat (`fuel_near_pm`)
        or of its own light (`comfort_near_pm`).
-     - What the 30 days lack is one order in the last step of the noon market, after the repairs. The owner who pays gives only what it has
+     - What the 30 days lack is one order in the last step of the noon market, after the repairs and the families' tools (CK-833). The owner who pays gives only what it has
        over in the ordinary market. The morning's demand does not count the order, and the opening market has none.
 
      **Washing (CK-820).** Clergy (`15`‰ of niceties) and nobles (`11`‰, taken from ale) burn `5,500` millionths of washing (soap) a person a day and keep a `240`-day store in soap. Labourers and peasants keep and burn none.
@@ -916,6 +938,7 @@ the monthly death step, which clears them. The variable temperature-related need
      - A monastery level (about 6 monk-people and 8 labourer-people) uses about 18 of its 20 lb of herbs a year.
      - Sources: Sapoznik (2019), wax bought by great English houses (200–1,400 lb a year) and a parish church's minimum (about 15 lb).
        Record: `m9-design/ticking-goods-proposal-r1.md`, `owner-direction-clothing-r2.md`.
+     - **Since CK-812** weavers and tanners make the clothing; the text below is the earlier plan.
      - **Wool and hides do not tick** and have no tier values: "wool and linen dont tick, they are consumed" (owner). A pop holds them,
        within its storage limits, until **a later clothing slice** (after M9): clothing becomes a separate need beside food and housing,
        filled by wool, linen (a flax crop on the farm) and hides, each giving a different amount of rudimentary clothing. Tailors later
@@ -1088,7 +1111,22 @@ deaths_d = dependents × dep_death_base[type] × g_hunger(N) × g_comfort(W, L) 
     leaves room, then in one count along the way of goods that do not fit (§3.6). For what finds no room it opens nothing: the salt and the fuel stay shut,
     and the fresh food is left for second helpings. After the first plan it plans at most four times more, then once without the room its own fish leaves, so a
     batch may come out a little smaller than would fit.
-- **A meal is a mix, and what will not keep has second helpings (CK-793).** Supper goes in three passes over the homes of a place.
+  - **Salted only as far as it is wanted (CK-835).** A place salts no more than its own homes order of salted meat for one year, less what is
+    there. No sale to neighbours and no future trade counts.
+    - **What is wanted** is one number for each place, saved with it: the pounds that its homes order for the year after the fresh food that
+      the place brings in. The start sets it. After that each live look at a place's work sets it anew, also where nobody salts or the look
+      changes nothing. Between two looks it stands, however old it is.
+    - **What is there** is counted every evening: every home's and building's salted meat that no contract holds, the pound that a home has open
+      less what is on its plate that evening, and the part of a pound that a salter has made and not delivered yet.
+    - **The cut comes before the work.** The salters share the room in the order of the buildings. Beyond it no hour is worked and no meat, salt
+      or barrel is used, and a part of a batch is made if there is room for a part. The job costs what it cost before.
+    - **Judging the work.** A look gives the standing salters the same room, in the same order. Work that stands and work that is tried in its
+      place get the same amount: what all the salters leave, and what the building's own use now. Wage offers do not look at the orders.
+  - **Salting without iron goes slower (CK-835).** With stone and wood a salter does three quarters of the day's work and with bare hands
+    half. They use only as much meat, salt and barrels as that takes. Before, they used all of it and lost the difference.
+    When work is judged, a salter wants salt and meat only for what its tools let it make, half of that at a demesne without a steward, and never
+    for more than the place still wants. A salter that is paused or has no hands asks for a full year, so that it can start again.
+- **A meal is a mix, and what will not keep has second helpings (CK-793).** Supper goes in three passes over the homes of a place, and those still hungry have a last helping.
   - **The plate.** Every home fills its plate by its diet's shares. An entry is filled with its own foods, the one that keeps fewest days
     first. What an entry cannot fill comes from the other food (§3.7, step 4). From the stores the plate takes fresh food
     only (food that keeps under thirty days); a hired worker's plate also takes food that keeps from the workers' part (§3.6).
@@ -1099,11 +1137,21 @@ deaths_d = dependents × dep_death_base[type] × g_hunger(N) × g_comfort(W, L) 
   - **Second helpings.** Of the fresh food that is left, each home takes one part in as many as the food keeps days: all of the milk, half
     of the fish, a fifth of the meat. They take the place of the food on the plate that keeps longest, grain first, and stop where a need
     would fall below what it had. They are the largest that fit to within the rounding to whole calories, not always the very largest.
+  - **The last helping (CK-832).** What would spoil in a place's buildings before the next noon feeds the homes that are still hungry. After
+    everybody's second helpings each home that eats here and has fewer calories on its plate than it burns takes part, whoever owns the food.
+    The home with the least of its need on its plate comes first and eats until it has what it burns, and then the next.
+    - **What there is.** Of each fresh food in each building the units that one ordinary night would take, as far as they are free. At a
+      storehouse only the common store gives. Contracts, repairs, recipes and all of the workers' part stay as they are.
+    - **The plate** is filled by the home's diet as at the first pass. Food is opened by whole units. What is left of the last unit of a food
+      is thrown away. Nothing goes into a pantry, and a home does not eat more than it burns.
+    - **The owners lose nothing by it.** The next pass of spoilage reckons its loss as if the food had stayed, and takes away only what the
+      hungry have not eaten. The workers' part loses the same as it would have. That holds for the one night. The count is saved with the
+      building and cleared at that pass, also where the store has been sold down since.
   - **Rights.** As the meal begins, the fresh food free in a store is divided among the homes that share the store and eat there. No home
-    takes more than its right in any pass, nor more than its allowance where it has one.
-  - **The lords' winter meal** at their clients' comes after all three passes and by its own rule.
+    takes more than its right in any of the three passes, nor more than its allowance where it has one.
+  - **The lords' winter meal** at their clients' comes after all of this, the last helping too, and by its own rule.
   - **The day's ledger** has four rows a place for the evening: the hours since noon, the first pass, the keeping work, and the second
-    helpings with the lords' meal.
+    helpings with the lords' meal. The last row has its own column for the food eaten before it spoiled (CK-832).
 - **The gameplay callbacks** register as daily systems at 12:00 **after** the economy: `on_month` (it fires only on the 1st), then
   `on_day`. Lua therefore always sees the day's finished state.
 

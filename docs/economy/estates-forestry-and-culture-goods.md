@@ -95,8 +95,9 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   good, the day its pop has no people clears it too (the workshop is then abandoned and keeps its stock), and a later pop in the slot never
   revives it. A pause before the first hire keeps the opening owner as the one ownership state (no retained owners beside it), so the save loads. The saved building gains the field, so earlier saves are refused by the load identity check.
 - **The 768 placement** is ordinary scenario data (`[places.<id>] wright_levels`), written once by the rule: a workshop where the radius
-  holds at least four forest cells, of two levels at a settlement of size 3 or more or a size-4 monastery and of one elsewhere (69 places,
-  four of them of two levels).
+  holds at least four forest cells, of two levels at a settlement of size 3 or more or a size-4 monastery and of one elsewhere (70 places,
+  four of them of two levels). The seventieth is Lagore: four cells at its shore, once pasture, are forest since CK-839, a sketch of the alder and
+  willow there. At the start a lumber camp stands on them.
 - **Decisions and staffing:** the look, the wage offers, the pause and the estate value all value a method's by-products with its output (brushwood at the method's own
   staffing and season, straw from the grain's value), at each reader's own horizon, staffing and price snapshot (the look's upkeep loss takes the shortage factor from the faggots and the straw as from the grain: a tool-short winter shore level is valued below its nominal 17.5 faggots a month); they count only what the place
   wants, as any good. A method that names who makes its goods (`made_by`) names who makes its brushwood too, so a fishery nobody works makes
