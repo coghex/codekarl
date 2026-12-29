@@ -118,7 +118,7 @@ pub use choose::{
 pub use events::{Epithet, EpithetScope, EpithetTrigger, EventRules};
 pub use expedition::{
     Assigned, Delays, DrivenAnimal, Expedition, ExpeditionRules, ExpeditionVehicle, Group, Hours,
-    Leg, Limiter, MOST_LEG_PATH, Mode, Phase, Plan, Speed, Term,
+    Leg, Limiter, MOST_LEG_PATH, Mode, PanelMetrics, Phase, Plan, Speed, Term,
 };
 pub use genetics::{Genetics, PopGenetics};
 pub use lifecycle::LifeCycle;
@@ -796,6 +796,9 @@ use staffed_production::pool_staffing;
 pub use staffed_production::staffed_job_days;
 use staffed_production::standing_job_pools;
 pub use staffed_production::working_method_levels;
+pub(crate) use staffed_production::{
+    BorrowedJobPool, borrowed_building_job_pools_into, working_method_levels_cow,
+};
 
 pub use opening_house_places::{NamedPeople, OpeningPeople, opening_staffing_report};
 use opening_house_places::{food_shares, place_staffing_report};

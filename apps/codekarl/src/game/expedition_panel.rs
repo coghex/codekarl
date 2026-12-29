@@ -74,12 +74,43 @@ pub(crate) struct PanelView {
     pub food_kcal: u128,
 }
 
-pub(crate) fn vehicle_base(
+/// Precomputed rules-only labels shared across hourly expedition and trade panel snapshots.
+pub(crate) struct PanelRulesCache {
+    wear: Vec<String>,
+    is_animal: Vec<bool>,
+}
+
+impl PanelRulesCache {
+    pub(crate) fn new(rules: &Rules) -> Self {
+        let wear = rules
+            .vehicles
+            .iter()
+            .map(|kind| {
+                format!(
+                    "{} {} per {} days",
+                    kind.wear.units,
+                    kind.wear.good,
+                    kind.wear_hours(rules) / 24
+                )
+            })
+            .collect();
+        let is_animal = rules
+            .goods
+            .iter()
+            .map(|good| rules.herd_species.iter().any(|s| s.animal == good.id))
+            .collect();
+        Self { wear, is_animal }
+    }
+}
+
+pub(crate) fn vehicle_base_cached(
     place: &ck_economy::PlaceState,
     owned: &ck_economy::Vehicle,
     rules: &Rules,
+    cache: Option<&PanelRulesCache>,
 ) -> Option<VehicleView> {
-    let kind = rules.vehicles.get(owned.kind as usize)?;
+    let kind_index = owned.kind as usize;
+    let kind = rules.vehicles.get(kind_index)?;
     let materials = owned.materials.as_ref().map(|m| {
         let mut items: Vec<_> = rules
             .goods
@@ -98,6 +129,17 @@ pub(crate) fn vehicle_base(
         );
         items
     });
+    let wear = cache
+        .and_then(|c| c.wear.get(kind_index))
+        .cloned()
+        .unwrap_or_else(|| {
+            format!(
+                "{} {} per {} days",
+                kind.wear.units,
+                kind.wear.good,
+                kind.wear_hours(rules) / 24
+            )
+        });
     Some(VehicleView {
         number: owned.number,
         kind: kind.id.clone(),
@@ -118,21 +160,13 @@ pub(crate) fn vehicle_base(
         build_hands: kind.hands,
         land_pace_pm: kind.land_pace_pm,
         water: kind.water.clone(),
-        wear: format!(
-            "{} {} per {} days",
-            kind.wear.units,
-            kind.wear.good,
-            kind.wear_hours(rules) / 24
-        ),
+        wear,
         free: owned.free,
         expedition: None,
     })
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "One snapshot binds the assignment and all its displayed members together."
-)]
+#[cfg(test)]
 pub(crate) fn build(
     state: &EconomyState,
     home: usize,
@@ -140,22 +174,41 @@ pub(crate) fn build(
     rules: &Rules,
     now: u64,
 ) -> Option<PanelView> {
+    build_cached(state, home, trip, rules, now, None).map(|(panel, _)| panel)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "One snapshot binds the assignment and all its displayed members together."
+)]
+pub(crate) fn build_cached(
+    state: &EconomyState,
+    home: usize,
+    trip: &Expedition,
+    rules: &Rules,
+    now: u64,
+    cache: Option<&PanelRulesCache>,
+) -> Option<(PanelView, Option<u32>)> {
     let place = state.places.get(home)?;
     let destination = state.places.get(trip.plan.destination as usize)?;
-    let assignment = trip.assignment(rules)?;
-    let paces = trip.vehicle_paces(rules)?;
+    let metrics = trip.panel_metrics(rules, now)?;
+    let assignment = metrics.assignment;
+    let paces = metrics.vehicle_paces;
     let count: u64 = trip.groups.iter().map(|g| g.count).sum();
     let goods = |amounts: &[u64]| {
         rules
             .goods
             .iter()
+            .enumerate()
             .zip(amounts)
             .filter(|(_, amount)| **amount > 0)
-            .map(|(good, amount)| GoodView {
+            .map(|((index, good), amount)| GoodView {
                 id: good.id.clone(),
                 amount: *amount,
                 weight_g: u128::from(*amount) * u128::from(good.weight_g),
-                animal: rules.herd_species.iter().any(|s| s.animal == good.id),
+                animal: cache
+                    .and_then(|c| c.is_animal.get(index).copied())
+                    .unwrap_or_else(|| rules.herd_species.iter().any(|s| s.animal == good.id)),
             })
             .collect()
     };
@@ -236,7 +289,7 @@ pub(crate) fn build(
             .vehicles
             .iter()
             .find(|v| v.number == vehicle.number)?;
-        let mut view = vehicle_base(place, owned, rules)?;
+        let mut view = vehicle_base_cached(place, owned, rules, cache)?;
         view.crew = crew;
         view.load_g = load_g;
         view.load_ml = load_ml;
@@ -278,48 +331,47 @@ pub(crate) fn build(
             Limiter::Nothing => "—".to_owned(),
         }
     };
-    Some(PanelView {
-        home: place.id.clone(),
-        destination: destination.id.clone(),
-        trader: place.pops.get(trip.trader as usize)?.kind.clone(),
-        trader_slot: trip.trader,
-        phase: match trip.phase {
-            Phase::Outbound => "outbound",
-            Phase::Waiting => "waiting",
-            Phase::Homeward => "homeward",
-        },
-        pace_pm: trip.pace_pm,
-        limiter,
-        water: trip.reckoned_mode == Mode::Water,
-        people,
-        drovers: assignment.drovers,
-        walkers: assignment.walkers,
-        vehicles,
-        cargo: goods(&trip.cargo),
-        supplies: goods(&trip.supplies),
-        wanted: goods(&trip.plan.wanted),
-        load_g: assignment.loads.iter().map(|x| x.0).sum(),
-        load_ml: assignment.loads.iter().map(|x| x.1).sum(),
-        capacity_g,
-        capacity_ml,
-        left: trip.left,
-        daily: trip.daily,
-        arrived: trip.arrived,
-        // The clock's own hour is still to run; a trip that left in it moves from the next.
-        remaining: trip.remaining_steps(rules, now + u64::from(trip.left == now))?,
-        behind: if trip.phase == Phase::Homeward {
-            trip.hours_behind(rules)?
-        } else {
-            0
-        },
-        food_kcal: rules.goods.iter().zip(&trip.supplies).enumerate().fold(
-            0_u128,
-            |sum, (index, (good, units))| {
-                sum.saturating_add(u128::from(*units) * u128::from(good.kcal))
-                    .saturating_add(u128::from(
-                        trip.food.pantry_kcal.get(index).copied().unwrap_or(0),
-                    ))
+    Some((
+        PanelView {
+            home: place.id.clone(),
+            destination: destination.id.clone(),
+            trader: place.pops.get(trip.trader as usize)?.kind.clone(),
+            trader_slot: trip.trader,
+            phase: match trip.phase {
+                Phase::Outbound => "outbound",
+                Phase::Waiting => "waiting",
+                Phase::Homeward => "homeward",
             },
-        ),
-    })
+            pace_pm: trip.pace_pm,
+            limiter,
+            water: trip.reckoned_mode == Mode::Water,
+            people,
+            drovers: assignment.drovers,
+            walkers: assignment.walkers,
+            vehicles,
+            cargo: goods(&trip.cargo),
+            supplies: goods(&trip.supplies),
+            wanted: goods(&trip.plan.wanted),
+            load_g: assignment.loads.iter().map(|x| x.0).sum(),
+            load_ml: assignment.loads.iter().map(|x| x.1).sum(),
+            capacity_g,
+            capacity_ml,
+            left: trip.left,
+            daily: trip.daily,
+            arrived: trip.arrived,
+            // The clock's own hour is still to run; a trip that left in it moves from the next.
+            remaining: metrics.remaining,
+            behind: metrics.behind,
+            food_kcal: rules.goods.iter().zip(&trip.supplies).enumerate().fold(
+                0_u128,
+                |sum, (index, (good, units))| {
+                    sum.saturating_add(u128::from(*units) * u128::from(good.kcal))
+                        .saturating_add(u128::from(
+                            trip.food.pantry_kcal.get(index).copied().unwrap_or(0),
+                        ))
+                },
+            ),
+        },
+        metrics.map_vehicle,
+    ))
 }

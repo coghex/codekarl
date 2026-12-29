@@ -837,9 +837,26 @@ class InheritedLeases(HubFixture):
         self,
     ) -> None:
         process = self.controller(
-            "clone", "sys.argv = ['ck', 'worker', 'w1']\ncli.main(root, hub)\n"
+            "clone",
+            """
+            import pipeline
+            def refuse(source, copy, recorded):
+                raise pipeline._NoFastCopy("the ordinary clone is tested here")
+            pipeline._fast_copy = refuse
+            sys.argv = ['ck', 'worker', 'w1']
+            cli.main(root, hub)
+            """,
         )
         self.kill_while_held(process, [self.accepted])
+
+    def test_01b_the_reset_of_a_fast_copy_keeps_the_source_lease_after_the_controller_is_killed(
+        self,
+    ) -> None:
+        process = self.controller(
+            "reset", "sys.argv = ['ck', 'worker', 'w1']\ncli.main(root, hub)\n"
+        )
+        self.kill_while_held(process, [self.accepted])
+        self.assertFalse((self.hub / ".pipeline/workers/w1").exists())
 
     def test_02_a_sync_pull_child_keeps_the_source_lease_after_the_controller_is_killed(
         self,

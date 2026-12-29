@@ -1,18 +1,27 @@
 """Specification tests using real Pijul repositories, not a mocked merge model."""
 
+import contextlib
+import errno
+import fcntl
+import io
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import pipeline
 from environment import lock
+from gate import lease, owned
 from gate.records import AcceptedPointer, is_accepted_pointer
-from pipeline import Pipeline, fingerprint, hashes, pijul, read
+from pipeline import Pipeline, clean, clone, fingerprint, hashes, pijul, read
 
 
 class BatchSpecification(unittest.TestCase):
@@ -292,6 +301,230 @@ class BatchSpecification(unittest.TestCase):
             pipeline.initialize(source)
         self.assertFalse(pipeline.pointer.exists())
         self.assertEqual(fingerprint(source), before)
+
+
+class LocalCopies(unittest.TestCase):
+    """CK-841: `clone` copies the store file by file, and what it gives is a local Pijul clone."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory(prefix="ck-copies-")
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(os.path.realpath(temporary.name))
+        self.made = self.base / "made"
+        self.made.mkdir()
+        self.source = self.base / 'a "quoted" source'
+        self.source.mkdir()
+        pijul(self.source, "init")
+        for name, text in {
+            ".ignore": "/.ck-hub\n/ignored\n",
+            "engine.txt": "baseline\n",
+            "gone.txt": "removed later\n",
+            "folder/run.sh": "#!/bin/sh\n",
+            "pijul.toml": "[hooks]\nrecord = []\n",
+        }.items():
+            (self.source / name).parent.mkdir(exist_ok=True)
+            (self.source / name).write_text(text)
+        (self.source / "folder/run.sh").chmod(0o755)
+        self.record(self.source, "first")
+        (self.source / "engine.txt").write_text("second\n")
+        self.record(self.source, "second")
+        (self.source / ".pijul/identities").mkdir(exist_ok=True)
+        (self.source / ".pijul/identities/KEY").write_text('{"public": "key"}\n')
+
+    def record(self, repo: Path, message: str) -> None:
+        pijul(repo, "add", "--recursive", ".")
+        pijul(repo, "record", "-am", message, "--author", "Copies")
+
+    def copy(self, name: str) -> tuple[Path, list[str]]:
+        """A copy of the source and what was said about it: nothing if the fast way was taken."""
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            clone(self.source, self.made / name, self.base / "hub")
+        return self.made / name, said.getvalue().splitlines()
+
+    def make_dirty(self) -> None:
+        (self.source / "engine.txt").write_text("not recorded\n")
+        (self.source / "pijul.toml").chmod(0o755)
+        (self.source / "added.txt").write_text("staged\n")
+        pijul(self.source, "add", "added.txt")
+        pijul(self.source, "remove", "gone.txt")
+        (self.source / "untracked.txt").write_text("untracked\n")
+        (self.source / "ignored").write_text("ignored\n")
+        with (self.source / ".pijul/config.toml").open("a") as config:
+            config.write('hooks_approved = "0123"\n')
+
+    def seen(self, repo: Path) -> dict[str, tuple[str, int]]:
+        return {
+            str(path.relative_to(repo)): (path.read_text(), path.stat().st_mode)
+            for path in sorted(repo.rglob("*"))
+            if path.is_file() and ".pijul" not in path.parts
+        }
+
+    def settings(self, repo: Path) -> dict[str, object]:
+        found = tomllib.loads((repo / ".pijul/config.toml").read_text())
+        return {key: value for key, value in found.items() if value}
+
+    def test_a_fast_copy_of_a_dirty_source_is_a_local_clone(self) -> None:
+        direct = self.base / "direct"
+        pijul(self.source, "clone", self.source, direct)
+        self.make_dirty()
+        files, history = self.seen(self.source), pijul(self.source, "log")
+        copy, said = self.copy("copy")
+        self.assertEqual(said, [])
+        self.assertEqual(fingerprint(copy), fingerprint(direct))
+        self.assertEqual((copy / ".ck-hub").read_text(), f"{self.base / 'hub'}\n")
+        (copy / ".ck-hub").unlink()
+        self.assertEqual(self.seen(copy), self.seen(direct))
+        clean(copy)
+        for command in (["log"], ["channel"]):
+            self.assertEqual(pijul(copy, *command), pijul(direct, *command))
+        self.assertEqual(self.settings(copy), {"default_remote": str(self.source)})
+        self.assertEqual(self.settings(copy), self.settings(direct))
+        for repo in (copy, direct):
+            keys = {path.name: path.read_text() for path in (repo / ".pijul/identities").iterdir()}
+            self.assertEqual(keys, {"KEY": '{"public": "key"}\n'})
+        self.assertEqual((self.seen(self.source), pijul(self.source, "log")), (files, history))
+        self.assertEqual(sorted(self.made.iterdir()), [copy])
+
+    @mock.patch.dict(os.environ, {"EDITOR": "false", "VISUAL": "false"})
+    def test_two_copies_pull_as_two_repositories(self) -> None:
+        # Pijul takes copies with one channel identity for one repository, and asks in an editor.
+        (left, _), (right, _), (both, _) = map(self.copy, ("left", "right", "both"))
+        for repo in (left, right):
+            (repo / f"{repo.name}.txt").write_text(repo.name)
+            self.record(repo, repo.name)
+            pijul(both, "pull", "-a", repo)
+        self.assertEqual(hashes(both), hashes(left) | hashes(right))
+        self.assertTrue((both / "left.txt").exists() and (both / "right.txt").exists())
+        known = [line.split(":")[0].strip(" *") for line in pijul(both, "remote").splitlines()]
+        known = [name for name in known if name != "(no ID)"]
+        self.assertEqual((len(known), len(set(known))), (2, 2))
+        (self.source / "later.txt").write_text("later")
+        self.record(self.source, "later")
+        pijul(both, "pull", "-a")
+        self.assertTrue((both / "later.txt").exists())
+
+    @contextlib.contextmanager
+    def locks(self, mode: int) -> Iterator[None]:
+        """Hold both locks of the source's database as another Pijul process does."""
+        pristine = self.source / ".pijul/pristine"
+        with (pristine / "db.lock0").open() as first, (pristine / "db.lock1").open() as second:
+            fcntl.flock(first, mode | fcntl.LOCK_NB)
+            fcntl.flock(second, mode | fcntl.LOCK_NB)
+            yield
+
+    def test_readers_go_on_and_a_writer_waits_only_for_the_database(self) -> None:
+        with self.locks(fcntl.LOCK_SH):
+            self.assertEqual(self.copy("beside-a-reader")[1], [])
+        real, kept_out = pipeline._clonefile, dict[str, bool]()
+
+        def probe(source: Path, destination: Path) -> None:
+            try:
+                with self.locks(fcntl.LOCK_EX):
+                    kept_out[source.suffix or source.name] = False
+            except BlockingIOError:
+                kept_out[source.suffix or source.name] = True
+            real(source, destination)
+
+        with mock.patch.object(pipeline, "_clonefile", probe):
+            self.assertEqual(self.copy("beside-a-writer")[1], [])
+        self.assertEqual(kept_out, {"db": True, ".change": False, "KEY": False})
+
+    def ordinary(self, name: str, reason: str) -> None:
+        """The copy is made by one `pijul clone`, which is said once, and nothing partial stays."""
+        with mock.patch.object(pipeline, "pijul", side_effect=pijul) as commands:
+            copy, said = self.copy(name)
+        clones = [call for call in commands.call_args_list if call.args[1] == "clone"]
+        self.assertEqual((len(clones), len(said)), (1, 1))
+        self.assertRegex(said[0], f"ordinary Pijul clone of .*{reason}")
+        self.assertEqual(hashes(copy), hashes(self.source))
+        self.assertTrue((copy / "engine.txt").exists())
+        self.assertEqual(sorted(self.made.iterdir()), [copy])
+        shutil.rmtree(copy)
+
+    def test_what_cannot_be_copied_is_cloned_once(self) -> None:
+        real = pipeline._clonefile
+
+        def refuse(source: Path, destination: Path) -> None:
+            if source.suffix == ".change":
+                raise OSError(errno.ENOTSUP, "clonefile refused")
+            real(source, destination)
+
+        with mock.patch.object(pipeline, "_clonefile", refuse):
+            self.ordinary("refused-after-the-database", "clonefile refused")
+        with (  # Pijul itself would wait for this writer, so only the reason is looked at
+            self.locks(fcntl.LOCK_EX),
+            mock.patch.object(lease, "WAIT", 0.1),
+            self.assertRaisesRegex(pipeline._NoFastCopy, "stayed locked"),
+        ):
+            pipeline._copy_database(self.source / ".pijul/pristine", self.made)
+        pijul(self.source, "move", "engine.txt", "moved.txt")
+        self.ordinary("unrecorded-move", "reset")
+        pijul(self.source, "reset")
+        (self.source / ".pijul/pristine/db.lock1").rename(self.base / "lock")
+        with self.assertRaisesRegex(FileNotFoundError, "db.lock1"):
+            pipeline._copy_database(self.source / ".pijul/pristine", self.made)
+        os.mkfifo(self.source / ".pijul/pristine/db.lock1")  # opened to read it waits for a writer
+        with self.assertRaisesRegex(pipeline._NoFastCopy, "db.lock1 is not a regular file"):
+            pipeline._copy_database(self.source / ".pijul/pristine", self.made)
+        (self.base / "lock").replace(self.source / ".pijul/pristine/db.lock1")
+        (self.source / ".pijul/identities").rename(self.base / "identities")
+        (self.source / ".pijul/identities").symlink_to(self.base / "identities")
+        self.ordinary("linked-identities", "identities is not a directory")
+        pijul(self.source, "fork", "other")
+        self.ordinary("two-channels", "another channel")
+
+    def test_a_failed_copy_leaves_no_name_and_a_taken_name_is_left_alone(self) -> None:
+        real = pipeline._fast_copy
+
+        def moved(source: Path, copy: Path, recorded: set[str]) -> None:
+            real(source, copy, recorded)
+            (source / "meanwhile.txt").write_text("recorded while the copy is made")
+            self.record(source, "meanwhile")
+
+        def spoiled(source: Path, copy: Path, recorded: set[str]) -> None:
+            real(source, copy, recorded)
+            (copy / "stray.txt").write_text("stray")
+
+        for wrong, message in ((moved, "changed while"), (spoiled, "pending changes")):
+            with (
+                mock.patch.object(pipeline, "_fast_copy", wrong),
+                self.assertRaisesRegex(RuntimeError, message),
+            ):
+                self.copy("failed")
+            self.assertEqual(list(self.made.iterdir()), [])
+        looked = pipeline._recorded
+
+        def late(repo: Path) -> set[str]:
+            found = looked(repo)
+            if repo != self.source:  # the copy has been looked at, and only now the source moves
+                (self.source / "late.txt").write_text("recorded at the last moment")
+                self.record(self.source, "late")
+            return found
+
+        with (
+            mock.patch.object(pipeline, "_recorded", late),
+            self.assertRaisesRegex(RuntimeError, "changed while"),
+        ):
+            self.copy("failed")
+        with (
+            mock.patch.object(owned.Container, "discard", side_effect=OSError("no clearing")),
+            mock.patch.object(owned.Container, "close", autospec=True) as closed,
+            self.assertRaisesRegex(OSError, "no clearing"),
+        ):
+            self.copy("uncleared")
+        closed.assert_called_once()
+        owned.Container.close(closed.call_args.args[0])
+        for path in self.made.iterdir():
+            shutil.rmtree(path)
+        folder, link = self.made / "folder", self.made / "link"
+        folder.mkdir()
+        link.symlink_to("nowhere")
+        for taken in (folder, link):
+            with self.assertRaisesRegex(RuntimeError, "exists already"):
+                self.copy(taken.name)
+        self.assertEqual(sorted(self.made.iterdir()), [folder, link])
+        self.assertEqual((list(folder.iterdir()), link.readlink()), ([], Path("nowhere")))
 
 
 if __name__ == "__main__":

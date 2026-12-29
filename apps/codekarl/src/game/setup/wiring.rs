@@ -275,7 +275,6 @@ impl CoreParts {
         let level_validation = wiring.level_validation();
         let hourly_weather = wiring.weather.clone();
         let expedition_rules = rules.clone();
-        let trade_panel_rules = rules.clone();
         let commit_routes = routes.clone();
         Core::new_with_events(
             simulation,
@@ -304,15 +303,24 @@ impl CoreParts {
             })),
             initial,
         )
-        .with_expeditions(move |state: &GameState, now| {
-            expedition_rules.as_deref().map_or_else(Vec::new, |rules| {
-                crate::game::expedition_map::build(&state.economy, rules, now)
-            })
-        })
-        .with_pop_trade(move |state: &GameState, now| {
-            trade_panel_rules.as_deref().map_or_else(Vec::new, |rules| {
-                crate::game::trade_panel::build(&state.economy, rules, now)
-            })
+        .with_trade_views({
+            let cache = expedition_rules.as_deref().map(|r| {
+                std::sync::Mutex::new(crate::game::trade_panel::TradeSnapshotCache::new(r))
+            });
+            let empty_exp = Arc::new(Vec::new());
+            let empty_trade = Arc::new(Vec::new());
+            move |state: &GameState, now, include_expeditions| match (
+                expedition_rules.as_deref(),
+                cache.as_ref(),
+            ) {
+                (Some(rules), Some(cache)) => {
+                    let mut guard = cache
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    guard.build(&state.economy, rules, now, include_expeditions)
+                }
+                _ => (Arc::clone(&empty_exp), Arc::clone(&empty_trade)),
+            }
         })
         .with_state_validation(move |state: &mut GameState, date| {
             crate::game::stretch::validate(&state.stretches, &stretch_ids)?;
