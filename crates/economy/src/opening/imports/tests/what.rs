@@ -160,9 +160,11 @@ fn a_structural_wood_purpose_short_ten_effective_units_receives_ten_brushwood() 
     let (rules, mut home, works) = structural(&cost);
     let (target, members) = walked_target(&rules, &home, works, "wood");
     assert!(members.contains(&"brushwood".to_owned()));
+    // Three loads of hardwood stand for ten faggots, by their weight (CK-825), and ten more are missing.
     let whole = u64::try_from(target.ceil().to_integer()).unwrap();
-    assert!(whole >= 10);
-    home.buildings[works].stock[good(&rules, "hardwood")] = whole - 10;
+    let faggots = whole.checked_sub(20).unwrap();
+    home.buildings[works].stock[good(&rules, "hardwood")] = 3;
+    home.buildings[works].stock[good(&rules, "brushwood")] = faggots;
     let maker = place(&rules, "maker", 6, 4);
     let mut state = state(vec![home, maker]);
     let handoff = handoff(&rules, &state, &[("maker", "brushwood", 1000, 1000)]);
@@ -174,7 +176,7 @@ fn a_structural_wood_purpose_short_ten_effective_units_receives_ten_brushwood() 
     );
     assert_eq!(
         state.places[0].buildings[works].stock[good(&rules, "brushwood")],
-        10
+        faggots + 10
     );
 }
 

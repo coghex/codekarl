@@ -368,6 +368,7 @@ fn fish_demand_opens_no_sea_level_at_a_place_with_no_sea_cell() {
         input_quality_pm: BTreeMap::new(),
         gear_annual_milli: BTreeMap::new(),
         dug_by_the_day: None,
+        fuel_after_homes: false,
         containers_per_output: BTreeMap::new(),
         id: "coastal".to_owned(),
         size_units: 5,

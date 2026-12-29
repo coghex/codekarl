@@ -31,6 +31,7 @@ pub use planning_and_recipes::plan_morning;
 pub use planning_and_recipes::plan_recipe;
 use planning_and_recipes::plan_recipe_prepaid;
 pub use planning_and_recipes::requirements;
+use planning_and_recipes::{allowed_stock, spend_fuel};
 
 pub use rates_milk_and_shear::accrue_milk;
 pub use rates_milk_and_shear::recipe_credit_rates;

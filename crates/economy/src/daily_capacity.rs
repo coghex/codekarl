@@ -297,6 +297,12 @@ pub fn good_cap(
                 )
             }));
             for (input, num, den) in requirements {
+                // Fuel burned only when the homes can spare it takes no room of its own (CK-809).
+                if method.fuel_after_homes
+                    && matches!(input, RecipeInput::Class(id) if id == "fuel")
+                {
+                    continue;
+                }
                 if let Some(value) = input_cap(
                     input,
                     num,

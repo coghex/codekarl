@@ -532,9 +532,10 @@ fn ck480_waiting_and_away_daily_reference() {
         // CK-680 adds two saved fields for digging.
         // CK-724 adds a good, tallow, to every list kept by good.
         // CK-802 adds two more, bone and sheepskins.
+        // CK-809 gives farms and three other kinds one more method, boiled bones.
         // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
         // CK-792 adds the evening's keeping row to the ledger. Nothing else moves.
-        assert_eq!(hash(&format!("{candidate:?}")), 5_761_348_011_142_130_039);
+        assert_eq!(hash(&format!("{candidate:?}")), 5_679_458_429_750_840_569);
         assert_eq!(hash(&format!("{ledger:?}")), 7_145_323_861_931_678_298);
     }
 }

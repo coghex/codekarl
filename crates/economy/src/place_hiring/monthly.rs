@@ -171,6 +171,16 @@ fn fill_places_traced(
                             );
                         }
                     }
+                    // The jobs are ranked by what each makes, a boiler's on the fuel spare today (CK-809).
+                    let year = place.supply_year.max(1);
+                    let spare = crate::fuel::after_homes::weighed(
+                        rules,
+                        place,
+                        building_index,
+                        year,
+                        prices,
+                    )?;
+                    place.buildings[building_index].recipe_state.spare_fuel = spare;
                     crate::switching::place_internal_for_days(
                         rules,
                         prices,
@@ -191,6 +201,7 @@ fn fill_places_traced(
                         );
                         error
                     })?;
+                    place.buildings[building_index].recipe_state.spare_fuel = None;
                 }
             }
             Ok(())

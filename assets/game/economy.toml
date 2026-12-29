@@ -1750,6 +1750,16 @@ producer="peasant_labour"
 jobs=[{id="peasant_labour", activity=3, places=1, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false}]
 containers_per_output={salted_meat={numerator=1,denominator=1000}}
 recipes=[{input={kind="class",id="fresh_meat"}, input_units=1500, work_milli=20, outputs_milli={salted_meat=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=200,denominator=1}}]}]
+
+[[buildings.methods]]
+id="bone_boiling"     # tallow out of old bones, only on fuel the homes can spare (CK-809)
+size_units=1
+resource="none"
+suitability="none"
+producer="peasant_labour"
+jobs=[{id="peasant_labour", activity=3, places=1, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false}]
+fuel_after_homes=true
+recipes=[{input={kind="good",id="bone"}, input_units=20, work_milli=100, outputs_milli={tallow=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=272,denominator=1}}]}]
 [[buildings]]
 id="monastery"
 digs=true
@@ -1963,6 +1973,16 @@ producer="butcher"
 jobs=[{id="butcher", activity=4, sex_target={women=0,men=1000}, sex_max={women=100,men=1000}, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false}]
 containers_per_output={salted_meat={numerator=1,denominator=1000}}
 recipes=[{input={kind="class",id="fresh_meat"}, input_units=1500, work_milli=20, outputs_milli={salted_meat=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=200,denominator=1}}]}]
+
+[[buildings.methods]]
+id="bone_boiling"     # tallow out of old bones, only on fuel the homes can spare (CK-809)
+size_units=1
+resource="none"
+suitability="none"
+producer="butcher"
+jobs=[{id="butcher", activity=4, sex_target={women=0,men=1000}, sex_max={women=100,men=1000}, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false}]
+fuel_after_homes=true
+recipes=[{input={kind="good",id="bone"}, input_units=20, work_milli=100, outputs_milli={tallow=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=272,denominator=1}}]}]
 [[buildings]]
 id="nunnery"
 digs=true
@@ -2098,6 +2118,16 @@ producer="butcher"
 jobs=[{id="butcher", activity=4, sex_target={women=0,men=1000}, sex_max={women=100,men=1000}, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false}]
 containers_per_output={salted_meat={numerator=1,denominator=1000}}
 recipes=[{input={kind="class",id="fresh_meat"}, input_units=1500, work_milli=20, outputs_milli={salted_meat=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=200,denominator=1}}]}]
+
+[[buildings.methods]]
+id="bone_boiling"     # tallow out of old bones, only on fuel the homes can spare (CK-809)
+size_units=1
+resource="none"
+suitability="none"
+producer="butcher"
+jobs=[{id="butcher", activity=4, sex_target={women=0,men=1000}, sex_max={women=100,men=1000}, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false}]
+fuel_after_homes=true
+recipes=[{input={kind="good",id="bone"}, input_units=20, work_milli=100, outputs_milli={tallow=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=272,denominator=1}}]}]
 [[buildings]]
 id="demesne"
 digs=true
@@ -2311,6 +2341,16 @@ producer="butcher"
 jobs=[{id="butcher", activity=4, sex_target={women=0,men=1000}, sex_max={women=100,men=1000}, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false}]
 containers_per_output={salted_meat={numerator=1,denominator=1000}}
 recipes=[{input={kind="class",id="fresh_meat"}, input_units=1500, work_milli=20, outputs_milli={salted_meat=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=200,denominator=1}}]}]
+
+[[buildings.methods]]
+id="bone_boiling"     # tallow out of old bones, only on fuel the homes can spare (CK-809)
+size_units=1
+resource="none"
+suitability="none"
+producer="butcher"
+jobs=[{id="butcher", activity=4, sex_target={women=0,men=1000}, sex_max={women=100,men=1000}, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false}]
+fuel_after_homes=true
+recipes=[{input={kind="good",id="bone"}, input_units=20, work_milli=100, outputs_milli={tallow=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=272,denominator=1}}]}]
 [[buildings]]
 id="wright"
 land_per_level=0
@@ -2788,7 +2828,7 @@ hunger = [[0, 6000], [500, 3000], [1000, 1000]]
 alternatives = true
 
 [building_class_values]
-wood = { brushwood = 1000 }
+wood = { brushwood = 1000, hardwood = 3334 }
 cut_stone = { cut_stone = 1000 }
 lime = { lime = 1000 }
 

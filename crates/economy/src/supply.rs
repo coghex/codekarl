@@ -790,7 +790,7 @@ use planning::repair_daily_use;
 pub(crate) use planning::repairs_first;
 use planning::units_alone;
 
-pub(crate) use walk::{Walked, walk_purposes};
+pub(crate) use walk::{Walked, claimed_stock, walk_purposes};
 
 pub use targets::annual_targets;
 use targets::annual_targets_parts;

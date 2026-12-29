@@ -124,7 +124,8 @@ pub(super) fn demand_snapshot(
             *total = total.saturating_sub(loss);
         }
     }
-    Ok(crate::switching::wanted_without(rules, base, &own))
+    let others = base.burnt_elsewhere(building_index);
+    Ok(crate::switching::wanted_without(rules, base, &own).burning(&others))
 }
 
 /// A building as it stands on a look day: the demand snapshot, its owners and its yearly figure (CK-541 §3.2).
@@ -153,7 +154,10 @@ impl Standing {
         let mut scratch = place.clone();
         let owners = crate::resolve_owner_shares(&mut scratch, building_index)?;
         let want = demand_snapshot(rules, place, base, building_index, month, quality, prices)?;
-        let building = &place.buildings[building_index];
+        // Its boilers burn what the building can spare on the day of the look (CK-809).
+        let year = place.supply_year.max(1);
+        let asked = crate::fuel::after_homes::asked(rules, place, building_index, year, prices)?;
+        let building = asked.as_ref().unwrap_or(&place.buildings[building_index]);
         let earned = earnings(
             &Frame {
                 rules,

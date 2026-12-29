@@ -5,6 +5,8 @@ use ck_sim::Canonical;
 
 #[path = "annual_projections.rs"]
 mod annual_projections;
+#[path = "boiling.rs"]
+mod boiling;
 #[path = "candidate_cache.rs"]
 mod candidate_cache;
 #[path = "capacity_forecasts.rs"]

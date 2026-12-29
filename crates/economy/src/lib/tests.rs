@@ -6,6 +6,8 @@ use super::*;
 mod alms_and_overflow;
 #[path = "tests/bone.rs"]
 mod bone;
+#[path = "tests/bone_boiling.rs"]
+pub(crate) mod bone_boiling;
 #[path = "tests/brewing.rs"]
 mod brewing;
 #[path = "tests/building_levels.rs"]

@@ -33,6 +33,41 @@ fn one_annual_unit_accumulates_until_day_365() {
     case.finish(&rules);
 }
 
+/// The replay opens whole goods: a load of hardwood mends what three and a third faggots do (CK-825).
+#[test]
+fn ck825_walls_take_a_load_for_what_it_weighs_against_faggots() {
+    let rules = shipped();
+    let brush = good(&rules, "brushwood");
+    let wood = good(&rules, "hardwood");
+    let walls = || Input::BuildingClass("wood".into());
+    for (units, faggots, used, left) in [
+        (7, 0, [0, 2], Q::from_signed(332, 1000)),
+        (7, 20, [7, 0], Q::ZERO),
+        // Less than a load is due in the whole year, so none is opened.
+        (3, 0, [0, 0], Q::from(3_u64)),
+    ] {
+        let mut place = fixture(&rules, 1);
+        let b = owned(&rules, &mut place, "farm", 0);
+        place.buildings[b].stock[brush] = faggots;
+        place.buildings[b].stock[wood] = 20;
+        let mut case = Case::new(&rules, place);
+        let due = Purpose {
+            target: Q::from(units),
+            ..purpose(walls())
+        };
+        let plan = Plan::new(&rules, &due, 365).unwrap();
+        let mut balance = Q::ZERO;
+        let (mut draw, _) = case.draw(&rules);
+        for _ in 1..=365 {
+            plan.day(&mut draw, b, &mut balance).unwrap();
+        }
+        let opened = &draw.ledger.upkeep_opened;
+        assert_eq!([opened[brush], opened[wood]], used, "{units} {faggots}");
+        assert_eq!(balance, left, "{units} {faggots}");
+        case.finish(&rules);
+    }
+}
+
 #[test]
 fn held_member_sets_the_upkeep_threshold_and_absent_members_expire() {
     let mut rules = shipped();

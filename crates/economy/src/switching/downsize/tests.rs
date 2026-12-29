@@ -2,8 +2,8 @@
 
 use super::standing_and_decision::Signs;
 use super::valuation::{
-    ClassNeed, development, largest_remainder, pick_class_needs, ratio, settle_values,
-    value_by_good, zero,
+    ClassNeed, development, largest_remainder, less_other_use, pick_class_needs, ratio,
+    settle_values, spare_units, value_by_good, zero,
 };
 use super::*;
 use ck_sim::{Canonical, Date, Reader};

@@ -6,10 +6,12 @@ use std::collections::BTreeMap;
 
 use num_bigint::BigUint;
 
+pub(crate) mod after_homes;
 pub(crate) mod floor;
 mod schedule;
 pub(crate) mod surplus;
 
+pub(crate) use after_homes::{LookFuel, SpareFuel, only_spare_fuel};
 pub(crate) use schedule::Schedule;
 pub(crate) use surplus::{Homes, Origin, Rounds, SurplusDay, is_home_fuel};
 

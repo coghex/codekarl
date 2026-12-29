@@ -1,9 +1,9 @@
 //! Morning plan structures, shared nominal merging, and opening morning allocation.
 
 use super::{
-    DataError, Fraction, Plan, Requirement, Rules, attribute_outputs, commit_carcass,
-    keeping::is_keeping, missing_data, plan_recipe_prepaid, recipe_order, spend_in_hand,
-    spoil_in_hand,
+    DataError, Fraction, Plan, Requirement, Rules, allowed_stock, attribute_outputs,
+    commit_carcass, keeping::is_keeping, missing_data, plan_recipe_prepaid, recipe_order,
+    spend_fuel, spend_in_hand, spoil_in_hand,
 };
 
 /// A morning stock-backed recipe decision, before upkeep and noon.
@@ -29,6 +29,8 @@ pub struct MorningPlan {
     pub remaining_work: Vec<Fraction>,
     /// A craft workshop's main goods planned today, in thousandths by good; empty for every other building (CK-657).
     pub(crate) planned_milli: std::collections::BTreeMap<u32, u64>,
+    /// The fuel left for a method that burns only what the homes leave, after this plan; none when it stands still (CK-809).
+    pub(crate) spare_fuel: Option<crate::fuel::SpareFuel>,
 }
 
 /// One opening allocation, before upkeep factors are known.
@@ -129,6 +131,7 @@ pub(crate) fn allocate_shared_morning(
         .clone_from(&building.recipe_state.monthly_inputs);
     let mut totals = vec![0_u64; rules.goods.len()];
     let mut recipes = Vec::new();
+    let mut spare_fuel = building.recipe_state.spare_fuel.clone();
     let mut work = level_work.to_vec();
     let mut preview = building.clone();
     let mut stock_nominal = std::collections::BTreeMap::new();
@@ -165,6 +168,9 @@ pub(crate) fn allocate_shared_morning(
                 continue;
             }
         }
+        if method.fuel_after_homes && spare_fuel.is_none() {
+            continue;
+        }
         for recipe_index in recipe_order(rules, prices, method)? {
             let item = &method.recipes[recipe_index];
             let capacity = work[method_index]
@@ -189,12 +195,13 @@ pub(crate) fn allocate_shared_morning(
                 // Evening work: it leaves its hands to the evening and binds nothing (CK-792).
                 _ if is_keeping(rules, item) => {}
                 crate::RecipeInput::Good(_) | crate::RecipeInput::Class(_) => {
+                    let allowed = allowed_stock(rules, method, spare_fuel.as_ref(), &available);
                     let (inputs, selected) = plan_recipe_prepaid(
                         rules,
                         prices,
                         method,
                         item,
-                        &available,
+                        &allowed,
                         &capacity,
                         &rounding,
                         u32::try_from(method_index).map_err(|_| fail())?,
@@ -213,6 +220,7 @@ pub(crate) fn allocate_shared_morning(
                             available[good].checked_sub(debits[good]).ok_or_else(fail)?;
                         totals[good] = totals[good].checked_add(debits[good]).ok_or_else(fail)?;
                     }
+                    spend_fuel(&mut spare_fuel, method, &debits);
                     let spent = selected
                         .batches
                         .mul(&Fraction::ratio(u128::from(item.work_milli), 1000));
@@ -372,6 +380,7 @@ pub(crate) fn allocate_shared_morning(
             recipes,
             remaining_work,
             planned_milli: std::collections::BTreeMap::new(),
+            spare_fuel,
         },
         stock_nominal,
         herd_nominal,

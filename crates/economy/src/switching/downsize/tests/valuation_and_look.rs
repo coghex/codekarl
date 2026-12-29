@@ -739,3 +739,98 @@ fn a_huge_committed_offer_neither_wraps_nor_panics() {
         .fold(BigInt::from(0), |sum, item| sum + item);
     assert_eq!(own - hired, places * BigInt::from(offer) * BigInt::from(12));
 }
+
+/// The year's figure of the boiler at `building`.
+fn boilers_figure(rules: &Rules, building: &BuildingState, earned: &Earnings) -> RecordFigure {
+    let kind = rules.buildings.iter().find(|kind| kind.id == "farm");
+    let boiler = |method: u32| kind.unwrap().methods[method as usize].id == "bone_boiling";
+    let mut records = building.level_records.iter();
+    let number = records.find(|record| boiler(record.method)).unwrap().number;
+    let mut figures = earned.figures.iter();
+    let figure = figures.find(|figure| figure.number == number).unwrap();
+    RecordFigure {
+        number: figure.number,
+        size: figure.size,
+        earnings: figure.earnings.clone(),
+        made: figure.made.clone(),
+        used: figure.used.clone(),
+    }
+}
+
+#[test]
+fn ck809_the_years_figure_of_a_boiler_burns_and_pays_for_todays_spare_fuel() {
+    let (rules, place, farm) = cow_farm(&["bone_boiling"], 1);
+    let good = |id: &str| crate::fixtures::good(&rules, id);
+    let (mut want, prices, owners) = (ample(&rules), prices(&rules), [1000, 1000]);
+    // Tallow is a fuel, so its buyers are those who want heat.
+    want.heat = Fraction::integer(10_u128.pow(15));
+    let quality = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+    let frame = framed(&rules, &place, &prices, &want, &quality, &owners);
+    // The boiler's year with these thousandths spare, or without an answer.
+    let year = |spare: &[(&str, u64)]| {
+        let mut building = place.buildings[farm].clone();
+        building.stock.fill(0);
+        let held = |&(id, left): &(&str, u64)| {
+            let key = u32::try_from(good(id)).unwrap();
+            let spare = crate::fuel::after_homes::Spare {
+                left,
+                ..Default::default()
+            };
+            (key, spare)
+        };
+        let spare = (!spare.is_empty()).then(|| spare.iter().map(held).collect());
+        building.recipe_state.spare_fuel = spare;
+        let earned = earnings(&frame, &building, &building.herds).unwrap();
+        boilers_figure(&rules, &building, &earned)
+    };
+    let of =
+        |flow: &BTreeMap<usize, R>, id: &str| flow.get(&good(id)).cloned().unwrap_or_else(zero);
+    let none = year(&[]);
+    assert_eq!(of(&none.made, "tallow"), zero());
+    for loads in [1_u64, 2] {
+        let some = year(&[("hardwood", loads * 1000)]);
+        let batches = ratio(loads * 1000, 272);
+        assert_eq!(of(&some.made, "tallow"), batches);
+        assert_eq!(of(&some.used, "hardwood"), ratio(loads, 1));
+        assert_eq!(of(&some.used, "bone"), &batches * ratio(20, 1));
+        // Not its own tallow, though that is a fuel too.
+        assert_eq!(of(&some.used, "tallow"), zero());
+        // What it earns beyond standing still: its tallow less its bone and the wood it burns.
+        let price = |id: &str| R::from_integer(prices[good(id)].into());
+        let gain = &batches * price("tallow")
+            - &batches * ratio(20, 1) * price("bone")
+            - ratio(loads, 1) * price("hardwood");
+        let gap = R::from_integer(&some.earnings - &none.earnings) - gain;
+        assert!(gap <= ratio(3, 1) && gap >= zero() - ratio(3, 1), "{gap}");
+    }
+    // The cheapest by heat goes first, and the other gives the rest.
+    let both = year(&[("hardwood", 1000), ("peat", 1000)]);
+    assert_eq!(of(&both.used, "peat"), ratio(1, 1));
+    assert_eq!(of(&both.used, "hardwood"), ratio(1, 1));
+    assert_eq!(of(&both.made, "tallow"), ratio(1700, 272));
+}
+
+#[test]
+fn ck809_the_years_figure_leaves_the_boiler_no_fuel_that_other_work_uses() {
+    let good = 3;
+    let (_, mut place, farm) = cow_farm(&[], 1);
+    let building = &mut place.buildings[farm];
+    let held = crate::fuel::after_homes::Spare {
+        claimed: 500,
+        left: 2000,
+        ..Default::default()
+    };
+    building.recipe_state.spare_fuel = Some(BTreeMap::from([(3, held)]));
+    let left = |used: u64, made: u64| {
+        let flow = |amount| [BTreeMap::from([(good, ratio(amount, 1000))])];
+        let mut spare = spare_units(building);
+        less_other_use(building, &flow(made), &flow(used), &mut spare);
+        spare[&good].clone()
+    };
+    assert_eq!(left(500, 0), ratio(2, 1));
+    assert_eq!(left(900, 0), ratio(1600, 1000));
+    // What the building makes in the year serves its other work first, and never the boiler.
+    assert_eq!(left(900, 700), ratio(2, 1));
+    assert_eq!(left(0, 700), ratio(2, 1));
+    assert_eq!(left(9000, 0), zero());
+}

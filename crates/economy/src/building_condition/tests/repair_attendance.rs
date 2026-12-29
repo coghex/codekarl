@@ -228,6 +228,46 @@ fn ck499_last_fraction_opens_one_milli_per_good_and_reaches_target() {
     assert_eq!(building.recipe_state.pantry_milli["straw"], 999);
 }
 
+/// Three hundred thousandths of a load are one faggot's worth of wood, rounded up once (CK-825).
+#[test]
+fn ck825_three_tenths_of_a_load_cover_one_unit_of_wood_once() {
+    use ck_sim::exact_ratio::ExactRatio as R;
+    let q = |n: i64, d: i64| R::from_signed(i128::from(n), i128::from(d));
+    let rules = crate::fixtures::shipped();
+    let wood = crate::fixtures::good(&rules, "hardwood");
+    let mut place = crate::fixtures::place(&rules, 1);
+    let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+    let supply = building_class_supply(&rules, &rules.goods[wood], "wood");
+    let need = q(1000, i64::try_from(supply).unwrap());
+    let key = u32::try_from(wood).unwrap();
+    let building = &mut place.buildings[farm];
+    building.stock[wood] = 2;
+    building.condition.value = 119_999;
+    building.condition.repair_reserve.insert(
+        RepairSource::Building,
+        std::collections::BTreeMap::from([(key, RepairReserveLot::new(300, 0, 1).unwrap())]),
+    );
+    building.condition.repair_intent = Some(RepairIntent {
+        target: 120_000,
+        remaining_materials: std::collections::BTreeMap::new(),
+        plan: Some(RepairPlan {
+            progress: RepairAmount(q(1, 1)),
+            work_days: RepairAmount(q(1, 2000)),
+            attended: RepairAmount(q(1, 2000)),
+            needs: std::collections::BTreeMap::from([(key, RepairAmount(need))]),
+            source_order: vec![RepairSource::Building],
+        }),
+    });
+    let world = crate::fixtures::world(vec![place]);
+    let mut place = world.places[0].clone();
+    let opened = commit_repair_building(&rules, &mut place, &world.contracts, farm).unwrap();
+    let building = &place.buildings[farm];
+    assert_eq!((opened[wood], building.stock[wood]), (1, 1));
+    assert_eq!(building.recipe_state.pantry_milli["hardwood"], 700);
+    assert_eq!(building.condition.value, 120_000);
+    assert!(building.condition.repair_reserve.is_empty());
+}
+
 #[test]
 fn ck499_repair_takes_the_same_exact_share_from_each_pool() {
     use ck_sim::exact_ratio::ExactRatio as R;

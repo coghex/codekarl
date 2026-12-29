@@ -141,9 +141,15 @@ pub(super) fn annual_targets_parts(
                 BigInt::from(item.work_milli),
             );
             for requirement in crate::recipe_batch::requirements(rules, method, item)? {
+                // Fuel for a method that burns only what the homes leave keeps its place here and asks for none (CK-809).
+                let target = if crate::fuel::only_spare_fuel(method, &requirement.input) {
+                    zero.clone()
+                } else {
+                    requirement.per_batch * &batches
+                };
                 result.push(Purpose {
                     input: requirement.input,
-                    target: requirement.per_batch * &batches,
+                    target,
                     daily_use: None,
                     backed: BTreeMap::new(),
                 });

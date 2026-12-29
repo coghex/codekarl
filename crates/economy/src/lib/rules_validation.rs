@@ -1163,6 +1163,36 @@ impl Rules {
                         "a shearing method cannot contain another recipe".to_owned(),
                     ));
                 }
+                // A method on the homes' spare fuel has recipes from stock alone, each with fuel beside its main input, which is
+                // no fuel itself (CK-809).
+                if method.fuel_after_homes {
+                    let is_fuel = |input: &RecipeInput| match input {
+                        RecipeInput::Good(id) => self
+                            .goods
+                            .iter()
+                            .any(|good| good.id == *id && good.category_supplied("fuel", 1) > 0),
+                        RecipeInput::Class(id) => id == "fuel",
+                        _ => true,
+                    };
+                    let whole = |recipe: &crate::Recipe| {
+                        let burns = |extra: &&crate::RecipeIngredient| matches!(&extra.input, RecipeInput::Class(id) if id == "fuel");
+                        !is_fuel(&recipe.input)
+                            && recipe.extra_inputs.iter().filter(burns).count() == 1
+                            && recipe
+                                .extra_inputs
+                                .iter()
+                                .filter(|e| is_fuel(&e.input))
+                                .count()
+                                == 1
+                    };
+                    if method.recipes.is_empty() || !method.recipes.iter().all(whole) {
+                        return Err(refuse(
+                            format!("buildings[{index}].methods.{}", method.id),
+                            "a method with fuel_after_homes needs recipes that take fuel beside another good"
+                                .to_owned(),
+                        ));
+                    }
+                }
                 // CK-541 §3.0: one head recipe per operation and species in a method, and a head recipe has nothing to buy.
                 let mut worked = std::collections::BTreeSet::new();
                 for (recipe_index, recipe) in method.recipes.iter().enumerate() {

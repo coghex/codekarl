@@ -1025,6 +1025,11 @@ title = "meat salting"
 tooltip_only = true
 text = "A {method} that preserves fresh meat with salt as {salted_meat|salted meat}, which keeps longer."
 
+[term.bone_boiling]
+title = "boiling house"
+tooltip_only = true
+text = "A {method} that boils {bone|bones} in water for {tallow}. It burns only fuel the building has to spare, and stands still while the home of any owner has less than a month of heat."
+
 [term.milking]
 title = "milking"
 tooltip_only = true

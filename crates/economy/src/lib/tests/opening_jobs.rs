@@ -20,8 +20,8 @@ fn nunnery_and_monastery_share_a_religious_pop_with_separate_sex_specific_jobs()
         .find(|kind| kind.id == "monastery")
         .unwrap();
     assert!(nunnery.church);
-    // CK-518 r27 §4.5 adds fish curing and meat salting to both houses.
-    assert_eq!(nunnery.methods.len(), 13);
+    // CK-518 r27 §4.5 adds fish curing and meat salting to both houses, CK-809 the boiling of bones.
+    assert_eq!(nunnery.methods.len(), 14);
     assert_eq!(nunnery.herds, monastery.herds);
     for method in &nunnery.methods[1..7] {
         assert_eq!(

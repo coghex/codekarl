@@ -401,13 +401,13 @@ mod tests {
     }
 
     #[test]
-    fn shipped_glossary_has_353_sorted_entries() {
+    fn shipped_glossary_has_354_sorted_entries() {
         let fonts = fonts();
         let shipped = load(&assets(), &fonts).expect("the shipped glossary");
         let keys = shipped.keys().collect::<Vec<_>>();
-        // The game's 275 terms, tallow (CK-724), manure (CK-739), bone and sheepskins (CK-802) among them, and the 78 of the character
-        // glossary (CK-375).
-        assert_eq!(keys.len(), 275 + 78);
+        // The game's 276 terms, tallow (CK-724), manure (CK-739), bone and sheepskins (CK-802) and the boiling house (CK-809) among them,
+        // and the 78 of the character glossary (CK-375).
+        assert_eq!(keys.len(), 276 + 78);
         assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
         assert!(!assets().join("ui/glossary-r1.toml").exists());
     }

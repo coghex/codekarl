@@ -171,7 +171,7 @@ fn ck499_structural_materials_value_unmet_needs_at_opening_prices() {
     )
     .unwrap();
     assert_eq!(draw.opened[straw], 1);
-    assert_eq!(draw.value.unmet(), R::from_signed(2, 3));
+    assert_eq!(draw.value.unmet(), R::from_signed(1000, 2667));
 }
 
 #[test]
@@ -215,6 +215,52 @@ fn ck499_wattle_wood_upkeep_uses_faggots_without_changing_ordinary_supply() {
     assert_eq!(draw.opened[brush], stock);
     assert_eq!(place.buildings[farm].stock[brush], 0);
     assert!(draw.supplied > R::ZERO);
+}
+
+/// A load weighs 50 kg and a faggot 15, so for walls and tools a load counts as three and a third faggots (CK-825).
+#[test]
+fn ck825_a_load_of_hardwood_counts_by_its_weight_for_walls_alone() {
+    use ck_sim::exact_ratio::ExactRatio as R;
+    let rules = crate::fixtures::shipped();
+    let brush = crate::fixtures::good(&rules, "brushwood");
+    let wood = crate::fixtures::good(&rules, "hardwood");
+    let supply = |good: usize| building_class_supply(&rules, &rules.goods[good], "wood");
+    assert_eq!((supply(brush), supply(wood)), (1000, 3334));
+    let ordinary = |good: usize| rules.goods[good].category_supplied("wood", 1);
+    assert_eq!((ordinary(brush), ordinary(wood)), (0, 1000));
+
+    // The cheaper good for its weight goes first.
+    let mut prices = rules
+        .goods
+        .iter()
+        .map(|good| good.base_price * 1000)
+        .collect::<Vec<_>>();
+    let ranked = |prices: &[u64]| building_class_ranking(&rules, prices, "wood").unwrap();
+    assert_eq!(ranked(&prices), [brush, wood]);
+    prices[wood] = 6000;
+    assert_eq!(ranked(&prices), [wood, brush]);
+
+    // A quarter of a faggot takes 75 thousandths of a load, and a load held for something else none.
+    let mut place = crate::fixtures::place(&rules, 1);
+    let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+    place.buildings[farm].stock[wood] = 1;
+    let need = R::from_signed(1, 4);
+    let holds = vec![0; rules.goods.len()];
+    let mut locks = vec![crate::daily_production::HoldSplit::default(); rules.goods.len()];
+    for (held, supplied, pantry) in [(1, R::ZERO, None), (0, need.clone(), Some(925))] {
+        locks[wood].old = held;
+        let building = &mut place.buildings[farm];
+        let draw = draw_building_structural_class(
+            &rules, &prices, building, "wood", &need, &holds, &locks,
+        )
+        .unwrap();
+        assert_eq!(draw.supplied, supplied);
+        assert_eq!(building.stock[wood], held);
+        assert_eq!(
+            building.recipe_state.pantry_milli.get("hardwood").copied(),
+            pantry
+        );
+    }
 }
 
 #[test]

@@ -101,7 +101,8 @@ fn ck624_public_matching_late_policy_failure_rolls_back_and_retries() {
     let digest = ck_sim::fnv1a(format!("{}\n{book:?}", world_snapshot(&world)).as_bytes());
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
-    assert_eq!(digest, 11_091_328_239_732_295_002);
+    // CK-809 gives farms and three other kinds one more method, boiled bones.
+    assert_eq!(digest, 11_700_996_996_145_405_512);
 }
 
 #[test]
@@ -142,9 +143,10 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     assert_eq!(f.stock(), (6, 5, 1));
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
+    // CK-809 gives farms and three other kinds one more method, boiled bones.
     assert_eq!(
         f.digest(&segments, stages.as_deref()),
-        0x3e29_3847_bde7_3883
+        0xe718_b5e6_ec1b_9327
     );
     assert_eq!(
         f.state.contracts.records[&2].directions[0].term[&f.resource()].arrears,
@@ -165,7 +167,7 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     assert_eq!(format!("{:?}", empty.state), before);
     assert_eq!(
         empty.digest(&segments, stages.as_deref()),
-        0xa718_8b18_80cd_8d3a
+        0x7223_64ab_f6a4_1ae4
     );
 
     let mut estate = Fixture::new();
@@ -177,7 +179,7 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     assert_eq!(estate.stock(), (12, 0, 0));
     assert_eq!(
         estate.digest(&segments, stages.as_deref()),
-        0x8402_1c79_c6af_6f84
+        0xecbd_81e6_1919_1bc4
     );
 
     let mut forced = Fixture::new();
@@ -217,7 +219,7 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     assert!(!forced.state.contracts.records.contains_key(&number));
     assert_eq!(
         forced.digest(&segments, stages.as_deref()),
-        0xd4f5_e463_837f_8e1c
+        0xfe5e_7a3f_bd5a_3e22
     );
 }
 

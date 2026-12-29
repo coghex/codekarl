@@ -123,6 +123,7 @@ pub(super) use look_dispatch::look_with_test_offers;
 #[cfg(test)]
 use look_dispatch::own_look_place_id;
 pub(super) use look_dispatch::plan_place_switches;
+pub(super) use look_dispatch::weighed_today;
 
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use market_wants::FixedPlaceWants;

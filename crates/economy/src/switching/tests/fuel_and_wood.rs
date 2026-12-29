@@ -200,6 +200,7 @@ fn two_paydays_are_added_before_the_demand_cap() {
         goods: vec![Fraction::integer(0); rules.goods.len()],
         jobs: vec![Fraction::integer(0); rules.goods.len()],
         heat: Fraction::integer(0),
+        heat_over: Fraction::integer(0),
     };
     want.goods[oats] = Fraction::integer(10);
     assert_eq!(
@@ -241,6 +242,7 @@ fn zero_quantity_value_matches_the_full_calculation_for_fuel_and_goods() {
         goods: vec![Fraction::ratio(5, 3); 3],
         jobs: vec![Fraction::ratio(2, 3); 3],
         heat: Fraction::ratio(7, 5),
+        heat_over: Fraction::integer(0),
     };
     let choices = [
         Fraction::integer(0),
@@ -270,6 +272,7 @@ fn fuel_fills_its_job_before_the_remaining_heat() {
         goods: vec![Fraction::integer(0)],
         jobs: vec![Fraction::integer(1)],
         heat: Fraction::ratio(7, 10),
+        heat_over: Fraction::integer(0),
     };
     assert_eq!(
         value(&rules, &[Fraction::integer(1)], &want, &[100]),
@@ -288,6 +291,7 @@ fn fuel_fills_its_job_before_the_remaining_heat() {
         goods: vec![Fraction::integer(0)],
         jobs: vec![Fraction::integer(1)],
         heat: Fraction::integer(1),
+        heat_over: Fraction::integer(0),
     };
     assert_eq!(
         value(&rules, &[Fraction::integer(2)], &default_heat, &[100]),

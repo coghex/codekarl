@@ -642,3 +642,15 @@ method = "meat_salting"
 job = "butcher"
 death_ppm_year = [1000, 500]
 injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "bone_boiling"
+job = "peasant_labour"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "bone_boiling"
+job = "butcher"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]

@@ -163,7 +163,15 @@ pub(super) fn look_capacity(
     reuse_candidates: bool,
     shared: Option<&PlaceLookContext>,
 ) -> Result<Look, DataError> {
-    let building = &place.buildings[building_index];
+    // The homes are asked for their spare fuel once, as the look begins, for every alternative (CK-809).
+    let asked = crate::fuel::after_homes::asked(
+        rules,
+        place,
+        building_index,
+        year.unwrap_or(1).max(1),
+        prices,
+    )?;
+    let building = asked.as_ref().unwrap_or(&place.buildings[building_index]);
     let def = definition(rules, building)?;
     let owned;
     let context = if let Some(shared) = shared {
@@ -211,7 +219,16 @@ pub(super) fn look_capacity(
         .collect::<Vec<_>>();
     eligible.sort_by_key(|record| record.number);
     let singles = single_sources(
-        rules, place, building, def, &eligible, month, quality, prices, base,
+        rules,
+        place,
+        building_index,
+        building,
+        def,
+        &eligible,
+        month,
+        quality,
+        prices,
+        base,
     )?;
     // Enumerate candidates and their settlement misses in the original order.
     // Once the misses have settled side by side, finish preparation in that
@@ -222,6 +239,10 @@ pub(super) fn look_capacity(
     let mut enumerate = || -> Result<(), DataError> {
         for (target_index, target) in def.methods.iter().enumerate() {
             if target.dug_by_the_day.is_some() {
+                continue;
+            }
+            // No first boiler either, when a home was short or no fuel is spare (CK-809).
+            if target.fuel_after_homes && building.recipe_state.spare_fuel.is_none() {
                 continue;
             }
             let target_size = u64::from(target.size_units);
@@ -255,7 +276,8 @@ pub(super) fn look_capacity(
                     let mut ranked = Vec::new();
                     for record in members {
                         let own = own_output(rules, place, building, def, record, month, quality)?;
-                        let want = wanted_without(rules, base, &own);
+                        let want = wanted_without(rules, base, &own)
+                            .burning(&base.burnt_elsewhere(building_index));
                         let old = if record.paused {
                             vec![Fraction::integer(0); rules.goods.len()]
                         } else {
@@ -345,6 +367,7 @@ pub(super) fn look_capacity(
                         entry.insert(Rc::new(source_evaluation(
                             rules,
                             place,
+                            building_index,
                             building,
                             def,
                             &sources,
@@ -563,6 +586,8 @@ pub(super) fn look_capacity(
         } = &*parts;
         let (staying, switching, slow_start) = if let Some(before_value) = before_value {
             let after = projection.expect("a candidate with a before value is projected");
+            // What a boiler burns, the place wants in heat besides (CK-809).
+            let want = &want.burning(&after.burnt_heat);
             let debit = after
                 .debit
                 .add(&value(rules, &after.lost_mature, want, prices));

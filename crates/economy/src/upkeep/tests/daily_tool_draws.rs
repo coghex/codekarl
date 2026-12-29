@@ -211,7 +211,7 @@ fn ck499_tool_pair_debit_is_atomic_and_keeps_opened_balances() {
             .is_none()
     );
     let mut used = zeros.clone();
-    used[wood] = 10;
+    used[wood] = 3;
     used[stone] = 10;
     let before = building.clone();
     assert!(commit_production_tool_draws(&rules, building, &zeros, &zeros, &locks, &used).is_err());
@@ -246,7 +246,7 @@ fn ck499_tool_pair_debit_is_atomic_and_keeps_opened_balances() {
     let opened =
         commit_production_tool_draws(&rules, building, &zeros, &zeros, &locks, &used).unwrap();
     assert_eq!((opened[wood], opened[stone]), (1, 1));
-    assert_eq!(building.recipe_state.pantry_milli["hardwood"], 990);
+    assert_eq!(building.recipe_state.pantry_milli["hardwood"], 997);
     assert_eq!(building.recipe_state.pantry_milli["stone"], 990);
 }
 
@@ -282,7 +282,7 @@ fn ck499_pair_attempt_failure_does_not_prove_alternative_is_infeasible() {
             alternative.drawn_milli[stone],
             alternative.drawn_milli[wood]
         ),
-        (1000, 200)
+        (1000, 60)
     );
 }
 

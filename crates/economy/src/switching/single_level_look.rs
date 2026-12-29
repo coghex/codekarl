@@ -91,6 +91,7 @@ pub(super) fn look_in_year_with_context(
     let ordered_levels = single_sources(
         rules,
         place,
+        building_index,
         building,
         def,
         &ordered_levels,
@@ -101,6 +102,10 @@ pub(super) fn look_in_year_with_context(
     )?;
     for (target_index, target) in def.methods.iter().enumerate() {
         if target.dug_by_the_day.is_some() {
+            continue;
+        }
+        // This path has no recipes, so it cannot weigh a method on spare fuel (CK-809).
+        if target.fuel_after_homes {
             continue;
         }
         for level in &ordered_levels {
@@ -123,7 +128,8 @@ pub(super) fn look_in_year_with_context(
             if let std::collections::btree_map::Entry::Vacant(slot) = per_level.entry(level.number)
             {
                 let own = own_output(rules, place, building, def, level, month, quality)?;
-                let want = wanted_without(rules, base, &own);
+                let want = wanted_without(rules, base, &own)
+                    .burning(&base.burnt_elsewhere(building_index));
                 let old = if level.paused {
                     vec![Fraction::integer(0); rules.goods.len()]
                 } else {

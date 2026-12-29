@@ -16,6 +16,8 @@ pub(super) struct JointProjection {
     pub(super) lost_ramped: Vec<Fraction>,
     pub(super) lost_ramped_by_level: Vec<Vec<Fraction>>,
     pub(super) debit: Fraction,
+    /// The heat burnt by work on spare fuel (CK-809).
+    pub(super) burnt_heat: Fraction,
     pub(super) growth: SignedFraction,
     /// The summed tool need the projection scheduled, which follows the nominal staffed days (CK-459 §2.4).
     #[cfg(test)]
@@ -325,6 +327,7 @@ pub(super) fn joint_projection_with_upkeep(
             lost_ramped,
             lost_ramped_by_level,
             debit,
+            burnt_heat: Fraction::integer(0),
             growth: SignedFraction::difference(&births_value, &deaths_value),
             #[cfg(test)]
             tool_need,
@@ -574,6 +577,8 @@ pub(super) fn joint_projection_with_upkeep(
                 gross_by_level.push(gross);
                 raw_by_level.push((count, row));
             }
+            let spare = projected.recipe_state.spare_fuel.as_ref();
+            let fuel = crate::fuel::after_homes::held(rules, &projected, spare);
             let mut forecast = crate::upkeep::forecast_month_upkeep_disposable(
                 rules,
                 prices,
@@ -581,6 +586,10 @@ pub(super) fn joint_projection_with_upkeep(
                 &needs,
                 &gross_by_level,
             )?;
+            let spare = projected.recipe_state.spare_fuel.as_ref();
+            let now = crate::fuel::after_homes::held(rules, &projected, spare);
+            let spare = projected.recipe_state.spare_fuel.as_mut();
+            crate::fuel::after_homes::spend_upkeep(spare, &fuel, &now);
             if slowed.is_some() {
                 forecast.without_tools();
             }
@@ -683,7 +692,18 @@ pub(super) fn joint_projection_with_upkeep(
                 / BigInt::from(1000);
         output[index] = output[index].add(&SignedFraction::from_rational(&exact).magnitude);
     }
+    // Work on spare fuel pays for what it burns, not for the units it opens (CK-809).
+    let spare = projected.recipe_state.spare_fuel.as_ref();
+    for (index, &price) in prices.iter().enumerate() {
+        let (by_use, opened) = crate::fuel::after_homes::paid_by_use(spare, index);
+        let price = u128::from(price);
+        debit = debit
+            .add(&Fraction::ratio(u128::from(by_use) * price, 1000))
+            .saturating_sub(&Fraction::integer(u128::from(opened) * price));
+    }
+    let burnt = crate::fuel::after_homes::burnt_heat(rules, spare);
     Ok(JointProjection {
+        burnt_heat: Fraction::ratio(burnt, 1_000_000),
         output,
         lost_mature,
         lost_mature_by_level,

@@ -449,10 +449,18 @@ pub(crate) fn business_value_at(
         quality,
         waters: &place.waters,
     };
+    // What a boiler makes in the year is worth no more than the fuel the building can spare today (CK-809).
+    let spare =
+        crate::fuel::after_homes::weighed(rules, place, building_index, date.year, &base_prices)?;
+    let answered = spare.map(|spare| {
+        let mut answered = building.clone();
+        answered.recipe_state.spare_fuel = Some(spare);
+        answered
+    });
     let recipes = SignedFraction::from_rational(&crate::recipe::yearly_business_value(
         rules,
         def,
-        building,
+        answered.as_ref().unwrap_or(building),
         date.year,
         date.month,
         &base_prices,
