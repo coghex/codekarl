@@ -54,7 +54,7 @@ Every value of the food system that is saved, returned, passed on or compared is
 | Body weight | grams |
 | Height; strength | millimetres; 365ths of a thousandth of a point |
 | A nutrient in a meal, and the need for it | thousandths of the unit the good's value is authored in |
-| How well a need is met; a nutrient store; a multiplier read from the stores; sustainability | millionths |
+| How well a need is met; a nutrient store; a multiplier read from the stores; the food figure (the leanest point's, CK-786) | millionths |
 | A diet share; a good wanted | millionths; thousandths of a unit |
 
 ## Display

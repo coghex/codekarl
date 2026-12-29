@@ -17,6 +17,20 @@ One new game of Ireland (123 active places), 30 days from 9 October 768, one thr
 **For a bigger map, multiply roughly:** the number of active places divided by 123, times these figures. This is an
 estimate only. It assumes that every place costs the same, however large the map is.
 
+## What the hunger rules cost (batch 35)
+
+Measured apart on their own bases, and not together:
+
+- The hunger rules without the three lines below: a day costs 8 % more.
+- Homes that first buy what their bodies lack (CK-799): 5.5 % more on top.
+- The month of inputs kept at payday and the light for services (CK-795, CK-801): 0.3 % more.
+- Copies of a place share its buildings' levels until one is written to (CK-796): 4.7 % less, with the same results.
+
+The supper reads its stores anew after every draw, for 38 million instructions a day. Where a farm's other work cannot be reckoned at all, because a
+count would overflow, the savings show the farm's milk forecast (CK-805) and no longer nought; every other figure of them is the same. Batch 35 as a whole, with
+the soap, costs 7.0 % more a day than batch 34: 11.60 → 12.41 billion instructions (20 days, one thread, 29 December 2026). Noon grew most
+(+0.52 billion), then the supper (+0.28) and the traders' looks (+0.23); the view at noon fell (-0.26). Saves and prepared starts from before it do not load.
+
 ## After the fourth speedups (batch 33)
 
 The same thirty days, one thread, 28 December 2026. *Before* is batch 32 (1798517651509176000); *after* is batch 32 with

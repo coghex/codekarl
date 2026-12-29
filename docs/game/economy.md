@@ -274,6 +274,8 @@ Answers to ck-guide's three questions of 12:39Z (at 12:49Z), its three follow-up
   - **Firm (owner, 14:22Z, adopting ck-guide's 14:15Z suggestion). Indispensable and efficiency inputs differ.** Inputs physically turned
     into the outputs are distinguished from inputs that improve production. A butcher with no cattle produces 0. A butcher with plenty of
     cattle but no tools would produce "something like 25%" of what it should (an illustrative figure).
+    - **As built (CK-778, CK-783):** without iron, work goes at three quarters where the place's own ground gives a stone and a stick, at half elsewhere. A butcher without iron
+      takes fewer animals and wastes nothing of them.
   - **Firm (owner, 14:35Z). Stored supply protects a building.** Answering ck-guide's 14:23Z question, the owner agreed ("that was short
     sighted of me"): the penalty should not apply unless the building's stockpile of that item is empty. This is a condition added to the
     2x market trigger above, not a replacement for it.
@@ -318,6 +320,8 @@ Answers to ck-guide's three questions of 12:39Z (at 12:49Z), its three follow-up
   agriculture, such as cattle, is regular, slow production.
 - **Firm. Stockpiles carry people between harvests.** They need to be large enough to last a season, and peasants should not sell what they
   need to survive the rest of the time.
+  - **As built (CK-786, CK-810):** a home plans its meals and its store to the leanest month until the next harvest, and the barn keeps its owners' food until then. Only what
+    lies above that is for sale.
   - *ck-guide's 03:54Z reading (not an owner decision):* only what a peasant can spare enters sell orders, so a full granary after harvest
     is not necessarily a large market surplus.
 - **Firm. Livestock is abstract.** A cattle farm takes inputs and produces a certain number of cows every month; individual animals are not
@@ -326,12 +330,14 @@ Answers to ck-guide's three questions of 12:39Z (at 12:49Z), its three follow-up
     butcher's outputs). Butchering also gives bone and horn, one good, and a sheep its skin (owner, 2026-12-27, CK-802).
   - **Boiling house (CK-809).** Farms, monasteries, nunneries and demesnes can boil old bones for tallow: 20 pounds of bone and horn give one pound. The fire costs more than twelve
     times the heat in the fat, so the boiler burns only fuel that is left over, and waits while the home of any owner has less than a month of heat.
-  - **Soap (CK-820).** The same boiling house also boils tallow with wood ash lye into soap (`1` lb tallow, `27` thousandths of a load of hardwood of spare fuel heat and a tenth of a day's work per pound of soap), when soap pays strictly more than the tallow and fuel burnt. It uses only free tallow above what its owners' homes still lack for a month of personal light and any church light reserve, and is a washing comfort (`15`‰ of clergy niceties and `11`‰ of noble niceties, taken from ale; labourers and peasants use none).
+  - **Soap (CK-820).** The same boiling house also boils tallow with wood ash lye into soap (`1` lb tallow, `27` thousandths of a load of hardwood of spare fuel heat and a tenth of a day's work per pound of soap), when soap pays strictly more than the tallow and fuel burnt. It uses only free tallow above what its owners' homes still lack for a month of personal light and the month of light that religious houses keep for their services (CK-801), and is a washing comfort (`15`‰ of clergy niceties and `11`‰ of noble niceties, taken from ale; labourers and peasants use none).
   - Different animals produce different products in different quantities.
   - *ck-guide's 03:54Z note (not an owner decision):* processing consumes the cattle and produces the listed goods together, so the same
     cattle cannot also remain for sale.
 - **Firm. Spoilage is wanted eventually but deferred from the first slice.** For now, all meat is assumed salted and grain sits in a granary
   without rotting. (This does not add a salt input or a preservation industry now.)
+  - **As built:** food spoils by its kind. Butter, cheese, cured fish and salted meat are made in the evening from what the homes left, as much as finds room (CK-792, CK-822), and
+    places by the sea may start with such work (CK-775, CK-780).
 - **Firm (owner, 04:02Z). Wages.** Since farmers are paid in grain, at least early in the game, they are paid all at once. Each farmer pop
   then either exchanges the grain for what it needs or keeps it all in its own personal storage. The owner is "not sure how to represent
   that yet".
@@ -340,6 +346,7 @@ Answers to ck-guide's three questions of 12:39Z (at 12:49Z), its three follow-up
     wages are distributed only when output exists, so crop workers receive a large payment in the harvest month and nothing in between,
     while cattle workers can be paid every month. The owner replied "yes that is what i envisioned" (one typo corrected). No accrued or
     guaranteed wage is assumed.
+  - **As built (CK-796):** two fifths of the food a building makes belong to its hired workers from that day. They eat from it where they work, and it comes off their wage.
 - **Firm (owner, 12:37Z). Workers who leave before harvest are not paid** from that harvest, for now, to keep it simple. Perhaps in the
   future some sort of early severance system can be worked out. No accrual or entitlement for earlier work is added now.
 - **Firm. Seed is not tracked,** at least not yet.
