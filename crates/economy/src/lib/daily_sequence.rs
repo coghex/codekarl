@@ -118,6 +118,8 @@ pub(super) fn forget_resumes(places: &mut [PlaceState]) {
 
 fn commit_daily_state(state: &mut EconomyState, mut next: EconomyState) {
     forget_resumes(&mut next.places);
+    // The homes' answer of the morning ends with the day (CK-809).
+    next.places.iter_mut().for_each(fuel::after_homes::forget);
     let displaced = std::mem::replace(state, next);
     if displaced.places.len() <= 1 {
         drop(displaced);
@@ -574,6 +576,19 @@ fn run_daily_economy_attempt(
                         *slot = Some(left);
                     }
                 }
+                // The homes are asked once, before any work, for the day's work and for its looks (CK-809).
+                let looked = switching::weighed_today(rules, place, date)?;
+                let asked = fuel::after_homes::to_ask(rules, place, &looked);
+                if asked.contains(&true) {
+                    let locks = contracts::PlaceEstateLocks::snapshot(place, contracts)
+                        .ok_or_else(|| {
+                            missing_data("fuel.after_homes".into(), "invalid estate locks")
+                        })?;
+                    let prices = &day_prices[index];
+                    fuel::after_homes::ask_in_the_morning(
+                        rules, place, &asked, &locks, date.year, prices,
+                    )?;
+                }
                 let has_repair = repair_days.iter().any(Option::is_some);
                 let mut plans = if has_repair {
                     daily_stage::plan_place_morning_with_exact(
@@ -658,6 +673,8 @@ fn run_daily_economy_attempt(
                     };
                     let exact = repair_days[building_index].as_deref();
                     let building = &mut place.buildings[building_index];
+                    let spare = plan.recipes.spare_fuel.as_ref();
+                    let fuel = fuel::after_homes::held(rules, building, spare);
                     let prepared = building_day.prepare_daily_inputs(building, exact)?;
                     let competing_alternatives =
                         if prepared.tool_needs_milli.iter().any(|&need| need != 0) {
@@ -702,6 +719,10 @@ fn run_daily_economy_attempt(
                             output_value_milli: &output_value,
                         },
                     )?;
+                    // The day's upkeep and tools come out of the wood they claim, not out of the boiler's (CK-809).
+                    let spare = plan.recipes.spare_fuel.as_ref();
+                    let now = fuel::after_homes::held(rules, building, spare);
+                    fuel::after_homes::spend_upkeep(plan.recipes.spare_fuel.as_mut(), &fuel, &now);
                     for worn in [&prepared.opened, &allocation.opened] {
                         workshop_earnings::materials(rules, building, worn, &day_prices[index])?;
                     }
@@ -1037,10 +1058,17 @@ fn run_daily_economy_attempt(
         })?,
     );
 
+    let contracts = &next.contracts;
     let switch_results: Vec<Result<(), DataError>> = next
         .places
         .par_iter_mut()
         .map(|place| {
+            if fuel::after_homes::any_spare(place) {
+                let locks = contracts::PlaceEstateLocks::snapshot(place, contracts)
+                    .ok_or_else(|| missing_data("switch.estate".into(), "invalid estate locks"))?;
+                let prices = place.month_opening_prices_milli.clone();
+                fuel::after_homes::keep_for_the_looks(rules, place, &locks, date.year, &prices)?;
+            }
             if let Some(land) = land_by_place.get(&place.id) {
                 let mut land = land.clone();
                 if let Some(reach) = &mut land.ore_reach {

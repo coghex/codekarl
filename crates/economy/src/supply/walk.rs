@@ -114,3 +114,24 @@ pub(super) fn walk(
     }
     Ok((recipes, upkeep))
 }
+
+/// How much of each good `building`'s own purposes take of its whole and its opened stock, in units.
+///
+/// # Errors
+/// Returns an error for invalid rules, records, prices or dimensions.
+pub(crate) fn claimed_stock(
+    rules: &Rules,
+    building: &crate::BuildingState,
+    year: u16,
+    prices: &[u64],
+) -> Result<Vec<ExactRatio>, DataError> {
+    let pantry = super::planning::opened_goods(rules, building)?;
+    let (recipes, upkeep) = walk(rules, building, year, prices, &building.stock, pantry)?;
+    let mut claimed = vec![ExactRatio::ZERO; rules.goods.len()];
+    for (_, given) in recipes.iter().chain(&upkeep) {
+        for (good, total) in claimed.iter_mut().enumerate() {
+            *total += ExactRatio::from(given.stock[good]) + &given.pantry[good];
+        }
+    }
+    Ok(claimed)
+}

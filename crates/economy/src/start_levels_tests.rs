@@ -92,6 +92,7 @@ fn method(id: &str, resource: &str, serves: &str, outputs: &[(&str, u64)]) -> Me
         input_quality_pm: BTreeMap::new(),
         gear_annual_milli: BTreeMap::new(),
         dug_by_the_day: None,
+        fuel_after_homes: false,
         containers_per_output: BTreeMap::new(),
         id: id.to_owned(),
         size_units: 5,

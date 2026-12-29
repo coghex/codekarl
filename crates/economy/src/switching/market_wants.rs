@@ -26,6 +26,20 @@ pub(super) struct Wanted {
     pub(super) goods: Vec<Fraction>,
     pub(super) jobs: Vec<Fraction>,
     pub(super) heat: Fraction,
+    /// The heat that others offer beyond what the place wants. None is wanted while there is any (CK-809).
+    pub(super) heat_over: Fraction,
+}
+
+impl Wanted {
+    /// The wants with the heat that work on spare fuel burns (CK-809).
+    pub(super) fn burning(&self, heat: &Fraction) -> Self {
+        let mut with = self.clone();
+        // What others offer too much of comes first.
+        let covered = heat.min(&self.heat_over);
+        with.heat_over = self.heat_over.saturating_sub(&covered);
+        with.heat = self.heat.add(&heat.saturating_sub(&covered));
+        with
+    }
 }
 
 /// What a place wants before anyone's output is counted, and the output of every level and herd it has.
@@ -36,6 +50,19 @@ pub(super) struct WantedBase {
     pub(super) produced: Vec<Fraction>,
     pub(super) joint_by_building: Vec<Option<JointProjection>>,
     pub(super) survival_reserves: Vec<Vec<u64>>,
+}
+
+impl WantedBase {
+    /// The heat that work on spare fuel burns at the other buildings (CK-809).
+    pub(super) fn burnt_elsewhere(&self, building_index: usize) -> Fraction {
+        let others = self.joint_by_building.iter().enumerate();
+        others
+            .filter(|(index, _)| *index != building_index)
+            .filter_map(|(_, joint)| joint.as_ref())
+            .fold(Fraction::integer(0), |sum, joint| {
+                sum.add(&joint.burnt_heat)
+            })
+    }
 }
 
 pub(super) fn wanted_base(
@@ -79,6 +106,9 @@ pub(super) fn wanted_base(
     let mut joint_by_building = Vec::with_capacity(place.buildings.len());
     let reserves = crate::no_building_fuel_reserves(rules, place, prices);
     for (building_index, building) in place.buildings.iter().enumerate() {
+        // The look starts from this same projection, so it is asked for its spare fuel in the same way (CK-809).
+        let asked = crate::fuel::after_homes::asked(rules, place, building_index, year, prices)?;
+        let building = asked.as_ref().unwrap_or(building);
         let def = definition(rules, building)?;
         for record in building
             .level_records
@@ -140,7 +170,7 @@ pub(super) fn wanted_base(
 pub(super) fn wanted_without(rules: &Rules, base: &WantedBase, own: &[Fraction]) -> Wanted {
     let mut goods = base.goods.clone();
     let mut shortages = base.shortages.clone();
-    let mut heat = base.heat.clone();
+    let mut offered = Fraction::integer(0);
     let produced: Vec<Fraction> = base
         .produced
         .iter()
@@ -153,7 +183,7 @@ pub(super) fn wanted_without(rules: &Rules, base: &WantedBase, own: &[Fraction])
             let used = produced[i].min(&shortages[i]);
             shortages[i] = shortages[i].saturating_sub(&used);
             let rest = produced[i].saturating_sub(&used);
-            heat = heat.saturating_sub(&rest.mul(&Fraction::ratio(fuel, 1000)));
+            offered = offered.add(&rest.mul(&Fraction::ratio(fuel, 1000)));
         } else {
             goods[i] = goods[i].saturating_sub(&produced[i]);
         }
@@ -161,7 +191,8 @@ pub(super) fn wanted_without(rules: &Rules, base: &WantedBase, own: &[Fraction])
     Wanted {
         goods,
         jobs: shortages,
-        heat,
+        heat: base.heat.saturating_sub(&offered),
+        heat_over: offered.saturating_sub(&base.heat),
     }
 }
 

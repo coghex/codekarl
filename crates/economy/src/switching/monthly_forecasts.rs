@@ -504,7 +504,10 @@ pub(super) fn monthly_level_forecasts(
     reserved: &[u64],
 ) -> Result<Vec<LevelForecast>, DataError> {
     let prices = &place.prices_milli;
-    let mut source = place.buildings[building_index].clone();
+    // A boiler's month ahead burns what its building can spare today (CK-809).
+    let year = place.supply_year.max(1);
+    let mut source = crate::fuel::after_homes::asked(rules, place, building_index, year, prices)?
+        .unwrap_or_else(|| place.buildings[building_index].clone());
     crate::upkeep::protect_forecast_reserves(rules, &mut source, reserved)?;
     prime_forecast_raw(rules, place, def, &mut source, month, quality, None)?;
     // The incumbent crew produces at its own cells' factor and an open place at one (CK-459 §2.4); upkeep keeps nominal days.

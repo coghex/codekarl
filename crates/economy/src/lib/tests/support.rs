@@ -188,6 +188,7 @@ pub(crate) fn tiny_rules() -> Rules {
                     input_quality_pm: BTreeMap::new(),
                     gear_annual_milli: BTreeMap::new(),
                     dug_by_the_day: None,
+                    fuel_after_homes: false,
                     containers_per_output: BTreeMap::new(),
                     id: "mixed".to_owned(),
                     size_units: 5,

@@ -40,6 +40,7 @@ pub(super) fn unpaid_value(
 pub(super) fn source_evaluation(
     rules: &Rules,
     place: &PlaceState,
+    building_index: usize,
     building: &BuildingState,
     def: &BuildingType,
     sources: &[&LevelRecord],
@@ -108,10 +109,13 @@ pub(super) fn source_evaluation(
         );
         unpaid = unpaid.add(&unpaid_value(rules, source, prices)?);
     }
-    let want = wanted_without(rules, base, &own);
+    let others = base.burnt_elsewhere(building_index);
+    let want = wanted_without(rules, base, &own).burning(&others);
     let old_value = value(rules, &old, &want, prices);
     let old_herd = value(rules, old_herd_made, &want, prices);
     let before_value = joint_before.map(|before| {
+        // What a boiler burns, the place wants in heat besides (CK-809).
+        let want = want.burning(&before.burnt_heat);
         let debit = before
             .debit
             .add(&value(rules, &before.lost_mature, &want, prices));
@@ -275,6 +279,7 @@ pub(super) fn candidate_parts(
 pub(super) fn single_sources<'a>(
     rules: &Rules,
     place: &PlaceState,
+    building_index: usize,
     building: &BuildingState,
     def: &BuildingType,
     eligible: &[&'a LevelRecord],
@@ -284,9 +289,10 @@ pub(super) fn single_sources<'a>(
     base: &WantedBase,
 ) -> Result<Vec<&'a LevelRecord>, DataError> {
     let mut groups = BTreeMap::<(u32, Option<String>, (u16, u16)), (&LevelRecord, Fraction)>::new();
+    let others = base.burnt_elsewhere(building_index);
     for record in eligible {
         let own = own_output(rules, place, building, def, record, month, quality)?;
-        let wanted = wanted_without(rules, base, &own);
+        let wanted = wanted_without(rules, base, &own).burning(&others);
         let old = if record.paused {
             vec![Fraction::integer(0); rules.goods.len()]
         } else {

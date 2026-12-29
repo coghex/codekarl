@@ -56,11 +56,8 @@ fn one_recipe_is_a_group_of_one_and_reserves_thirty_days() {
 
 #[test]
 fn the_shipped_singletons_reserve_their_inputs_and_nothing_for_containers() {
-    let mut rules = shipped();
     // Only a container can serve the container purpose, so nothing else could take the hardwood.
-    let wood = good(&rules, "hardwood");
-    rules.goods[wood].tags = vec!["container".into()];
-    rules.goods[wood].supplies = BTreeMap::from([("container".into(), 1000)]);
+    let rules = container_rules();
     let (mut place, farm) = place_with(&rules, "farm", &[("butter_making", 1)]);
     for (id, held) in [
         ("cow_milk", 5_000),
@@ -298,6 +295,9 @@ fn container_rules() -> Rules {
     let wood = good(&rules, "hardwood");
     rules.goods[wood].tags = vec!["container".into()];
     rules.goods[wood].supplies = BTreeMap::from([("container".into(), 1000)]);
+    // Its worth for walls and tools has a row of its own (CK-825).
+    let walls = rules.building_class_values.get_mut("wood").unwrap();
+    walls.remove("hardwood").unwrap();
     rules
 }
 

@@ -239,7 +239,7 @@ eq(#expected, 239, "the default reader lists only visible entries")
 for _, key in ipairs({"cured_fish", "salted_meat", "curers"}) do
   expect(r.index_of[key] ~= nil, "the new food and worker entries are visible")
 end
-for _, key in ipairs({"fish_curing", "meat_salting"}) do
+for _, key in ipairs({"fish_curing", "meat_salting", "bone_boiling"}) do
   eq(r.index_of[key], nil, "the preservation method stays tooltip-only")
 end
 expect(r.index_of.method ~= nil, "the general Method entry is available")

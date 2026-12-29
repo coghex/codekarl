@@ -568,6 +568,10 @@ pub(super) fn settle_batch_method(
                     "shearing cannot share a method",
                 ));
             }
+            // A method that burns only what the homes leave stands still when nobody has asked them, or one is short (CK-809).
+            if method.fuel_after_homes && building.recipe_state.spare_fuel.is_none() {
+                continue;
+            }
             let mut available = Vec::with_capacity(rules.goods.len());
             for (index, good) in rules.goods.iter().enumerate() {
                 let pantry = building
@@ -583,6 +587,11 @@ pub(super) fn settle_batch_method(
                         missing_data("recipe.batch".into(), "available input overflow")
                     })?;
                 available.push(units);
+            }
+            if let Some(spare) = &building.recipe_state.spare_fuel
+                && method.fuel_after_homes
+            {
+                available = crate::fuel::after_homes::within_spare(rules, spare, &available);
             }
             // A workshop stops when its own store is full of its main good (CK-657).
             let main = crate::workshop_store::main_good(rules, item);
@@ -616,6 +625,12 @@ pub(super) fn settle_batch_method(
                 .enumerate()
                 .filter(|(_, debit)| **debit > 0)
             {
+                let own =
+                    method.fuel_after_homes && rules.goods[index].category_supplied("fuel", 1) > 0;
+                let taken = debit;
+                if let Some(spare) = &mut building.recipe_state.spare_fuel {
+                    crate::fuel::after_homes::spend(spare, index, debit, own);
+                }
                 let id = &rules.goods[index].id;
                 let old = ExactRatio::from_integer(
                     building
@@ -632,6 +647,8 @@ pub(super) fn settle_batch_method(
                 let old_noninternal = &old - &internal_stock[index];
                 let internal_used = (&from_pantry - old_noninternal).max(zero());
                 internal_stock[index] -= &internal_used;
+                let made_here = u64::try_from(internal_used.floor().to_integer())
+                    .map_err(|_| missing_data("recipe.batch".into(), "own fuel overflow"))?;
                 if let Some(consumed) = internal_consumed.as_deref_mut() {
                     consumed[index] += &internal_used;
                 }
@@ -643,18 +660,42 @@ pub(super) fn settle_batch_method(
                 opened[index] = opened[index]
                     .checked_add(units)
                     .ok_or_else(|| missing_data("recipe.batch".into(), "opening overflow"))?;
+                // A look pays for spare fuel by what is burnt of it (CK-809).
+                let by_use = if let Some(spare) = &mut building.recipe_state.spare_fuel {
+                    let taken = crate::fuel::after_homes::Taken {
+                        opened: u64::try_from(old.floor().to_integer()).map_err(|_| {
+                            missing_data("recipe.batch".into(), "opened fuel overflow")
+                        })?,
+                        milli: taken,
+                        units,
+                        internal: made_here,
+                    };
+                    crate::fuel::after_homes::reckon(spare, index, taken, own)?
+                } else {
+                    0
+                };
                 if let Some(trace) = trace.as_deref_mut() {
                     let previous = trace.old_pantry[index].clone().min(from_pantry.clone());
                     trace.old_pantry[index] -= &previous;
                     let newly_used = &from_pantry - previous + &from_stock;
-                    trace.fresh_pantry[index] += BigInt::from(units) * 1000;
-                    trace.fresh_pantry[index] -= &newly_used;
+                    let opened_milli = ExactRatio::from_integer(BigInt::from(units) * 1000);
+                    if own {
+                        // It pays for all it burns; the rest of what it opens stays free for others to pay by use.
+                        trace.fresh_pantry[index] -= &newly_used - &from_stock;
+                        trace.old_pantry[index] += opened_milli - &from_stock;
+                        debit_value += &debit * BigInt::from(prices[index]) / BigInt::from(1000);
+                    } else {
+                        trace.fresh_pantry[index] += opened_milli;
+                        trace.fresh_pantry[index] -= &newly_used;
+                        debit_value += (&newly_used + ExactRatio::from(by_use))
+                            * BigInt::from(prices[index])
+                            / BigInt::from(1000);
+                        if newly_used > zero() || units > 0 {
+                            fresh_goods.push(index);
+                        }
+                    }
                     if trace.fresh_pantry[index] < zero() {
                         return Err(missing_data("recipe.forecast".into(), "pantry underflow"));
-                    }
-                    debit_value += &newly_used * BigInt::from(prices[index]) / BigInt::from(1000);
-                    if newly_used > zero() || units > 0 {
-                        fresh_goods.push(index);
                     }
                 }
                 let remaining = old + BigInt::from(units) * 1000 - debit;

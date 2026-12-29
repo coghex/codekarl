@@ -592,6 +592,8 @@ fn yearly_recipe_projection_inner(
                 raw_by_level.push(raw);
                 gross_by_level.push(gross);
             }
+            let spare = projected.recipe_state.spare_fuel.as_ref();
+            let fuel = crate::fuel::after_homes::held(rules, &projected, spare);
             let mut forecast = crate::upkeep::forecast_month_upkeep(
                 rules,
                 prices,
@@ -599,6 +601,10 @@ fn yearly_recipe_projection_inner(
                 &needs,
                 &gross_by_level,
             )?;
+            let spare = projected.recipe_state.spare_fuel.as_ref();
+            let now = crate::fuel::after_homes::held(rules, &projected, spare);
+            let spare = projected.recipe_state.spare_fuel.as_mut();
+            crate::fuel::after_homes::spend_upkeep(spare, &fuel, &now);
             if slowed.is_some() {
                 forecast.without_tools();
             }
@@ -641,6 +647,13 @@ fn yearly_recipe_projection_inner(
         }
     }
     let mut result = ExactRatio::from_integer(value) + upkeep_adjustment;
+    // Work on spare fuel pays for what it burns, not for the units it opens (CK-809).
+    let spare = projected.recipe_state.spare_fuel.as_ref();
+    for (index, &price) in prices.iter().enumerate() {
+        let (by_use, opened) = crate::fuel::after_homes::paid_by_use(spare, index);
+        result += BigInt::from(opened) * BigInt::from(price);
+        result -= ExactRatio::new(BigInt::from(by_use) * BigInt::from(price), 1000.into());
+    }
     for (index, good) in rules.goods.iter().enumerate() {
         let carry = projected
             .recipe_state

@@ -110,6 +110,10 @@ pub(super) fn settle_lost_units(
     validate_carries_across_levels(rules, building, def, &old_working, &new_working)?;
     let month_days = u64::from(ck_sim::days_in_month(date.year, date.month).map_err(|_| fail())?);
     let when = ck_sim::GameTime::from_date(date).map_err(|_| fail())?;
+    // The jobs left are ranked by what each makes, a boiler's on the fuel spare today (CK-809).
+    let spare =
+        crate::fuel::after_homes::weighed(rules, &staged, building_index, date.year, prices)?;
+    staged.buildings[building_index].recipe_state.spare_fuel = spare;
     if staged
         .pops
         .iter()
@@ -147,6 +151,7 @@ pub(super) fn settle_lost_units(
         )?;
     }
     let building = &mut staged.buildings[building_index];
+    building.recipe_state.spare_fuel = None;
     let (_, gone, founders, dead) =
         switching_heads_for(rules, building, def, &building.method_levels, false, None)?;
     let mut output = vec![0_u64; rules.goods.len()];

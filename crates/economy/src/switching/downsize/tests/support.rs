@@ -55,6 +55,7 @@ pub(super) fn ample(rules: &Rules) -> Wanted {
         goods: vec![Fraction::integer(10_u128.pow(15)); goods],
         jobs: vec![Fraction::integer(0); goods],
         heat: Fraction::integer(0),
+        heat_over: Fraction::integer(0),
     }
 }
 

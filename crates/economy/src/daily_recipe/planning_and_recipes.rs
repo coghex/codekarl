@@ -101,6 +101,7 @@ pub(crate) fn plan_after(
     let mut totals = vec![0_u64; rules.goods.len()];
     let mut remaining_work = work_days.to_vec();
     let mut planned_milli = planned.clone();
+    let mut spare_fuel = building.recipe_state.spare_fuel.clone();
     let mut recipes = Vec::new();
     let zero = Fraction::integer(0);
     for (method_index, method) in definition.methods.iter().enumerate() {
@@ -110,6 +111,9 @@ pub(crate) fn plan_after(
                 crate::RecipeInput::Good(_) | crate::RecipeInput::Class(_)
             )
         };
+        if method.fuel_after_homes && spare_fuel.is_none() {
+            continue;
+        }
         for recipe_index in recipe_order(rules, prices, method)? {
             let item = &method.recipes[recipe_index];
             if !stock_backed(item)
@@ -135,12 +139,13 @@ pub(crate) fn plan_after(
             {
                 work_limit = work_limit.min(&room);
             }
+            let allowed = allowed_stock(rules, method, spare_fuel.as_ref(), &available);
             let (inputs, selected) = plan_recipe_prepaid(
                 rules,
                 prices,
                 method,
                 item,
-                &available,
+                &allowed,
                 &work_limit,
                 &rounding,
                 u32::try_from(method_index).map_err(|_| fail())?,
@@ -156,6 +161,7 @@ pub(crate) fn plan_after(
                 available[good] = available[good].checked_sub(debits[good]).ok_or_else(fail)?;
                 totals[good] = totals[good].checked_add(debits[good]).ok_or_else(fail)?;
             }
+            spend_fuel(&mut spare_fuel, method, &debits);
             let work = selected
                 .batches
                 .mul(&Fraction::ratio(u128::from(item.work_milli), 1000));
@@ -183,7 +189,36 @@ pub(crate) fn plan_after(
         recipes,
         remaining_work,
         planned_milli,
+        spare_fuel,
     })
+}
+
+/// What `method` may take of the building's free stock: all of it, or for one that burns only what the homes leave, no more fuel
+/// than is left for it (CK-809).
+pub(super) fn allowed_stock<'a>(
+    rules: &Rules,
+    method: &crate::Method,
+    spare: Option<&crate::fuel::SpareFuel>,
+    available: &'a [u64],
+) -> std::borrow::Cow<'a, [u64]> {
+    match spare {
+        Some(spare) if method.fuel_after_homes => {
+            crate::fuel::after_homes::within_spare(rules, spare, available).into()
+        }
+        _ => available.into(),
+    }
+}
+
+/// Take a recipe's debits, in thousandths by good, out of the account of spare fuel.
+pub(super) fn spend_fuel(
+    spare: &mut Option<crate::fuel::SpareFuel>,
+    method: &crate::Method,
+    debits: &[u64],
+) {
+    let Some(spare) = spare else { return };
+    for (good, &milli) in debits.iter().enumerate().filter(|(_, milli)| **milli > 0) {
+        crate::fuel::after_homes::spend(spare, good, milli, method.fuel_after_homes);
+    }
 }
 
 /// Read a stock-backed recipe's authored requirements without rational arithmetic.
@@ -304,10 +339,16 @@ pub(super) fn plan_recipe_prepaid(
     let limit = work_days.mul(&Fraction::ratio(1000, u128::from(item.work_milli)));
     let mut stock = Vec::with_capacity(available_milli.len());
     for (good, &available) in available_milli.iter().enumerate() {
+        // A method on spare fuel burns home fuels alone, so what it once opened of another fuel stays where it is (CK-809).
+        let barred = method.fuel_after_homes
+            && rules.goods.get(good).is_some_and(|item| {
+                item.category_supplied("fuel", 1) > 0 && !crate::fuel::is_home_fuel(item)
+            });
         let credit = rounding
             .monthly_inputs
             .get(&method_id)
             .and_then(|goods| u32::try_from(good).ok().and_then(|id| goods.get(&id)))
+            .filter(|_| !barred)
             .map_or_else(
                 || Some(Fraction::integer(0)),
                 crate::daily_rounding::MonthlyRound::prepaid,

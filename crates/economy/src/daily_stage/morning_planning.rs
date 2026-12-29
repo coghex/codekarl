@@ -4,7 +4,7 @@ use super::{
     BTreeMap, BuildingState, BuildingType, DataError, Rules, daily_production,
     finish_recipe_output, valid_tool_factors,
 };
-use crate::{daily_recipe::keeping::Hour, switching::Fraction};
+use crate::{daily_recipe::keeping::Hour, fuel::LookFuel, switching::Fraction};
 
 /// Frozen recipe plan and physical splits for one building's day.
 pub struct BuildingMorning {
@@ -186,6 +186,22 @@ pub(crate) fn plan_place_morning_with_exact(
         .then(|| place.clone());
     let mut result = Vec::with_capacity(place.buildings.len());
     for (index, building) in place.buildings.iter().enumerate() {
+        // The homes are asked once, before any work of the day, and the answer holds for all of it (CK-809).
+        let boiling = if crate::fuel::after_homes::works_on_spare(rules, building) {
+            let mut asked = building.clone();
+            asked.recipe_state.spare_fuel = match &building.recipe_state.look_fuel {
+                LookFuel::Spare(spare) => Some(spare.clone()),
+                LookFuel::Refused => None,
+                LookFuel::NotAsked => {
+                    let locks = &estate;
+                    crate::fuel::after_homes::answer(rules, place, index, locks, date.year, prices)?
+                }
+            };
+            Some(asked)
+        } else {
+            None
+        };
+        let building = boiling.as_ref().unwrap_or(building);
         let definition = rules
             .buildings
             .iter()
@@ -279,6 +295,7 @@ pub(crate) fn plan_place_morning_with_exact(
         let shared = if has_herd {
             let resolved = if building.kind == "storehouse" {
                 let mut buildings = place.buildings.clone();
+                buildings[index].clone_from(building);
                 let _ = crate::resolve_owner_shares_for(&place.pops, &mut buildings, index)?;
                 buildings.swap_remove(index)
             } else {
@@ -693,17 +710,23 @@ impl BuildingMorning {
             planned_milli,
             nominal: additional_output,
             opened,
-        } = work_free_stock(
-            rules,
-            definition,
-            building,
-            prices,
-            month,
-            &self.estate,
-            &mut level_work,
-            &self.recipes.planned_milli,
-            Hour::Noon,
-        )?;
+        } = {
+            building
+                .recipe_state
+                .spare_fuel
+                .clone_from(&self.recipes.spare_fuel);
+            work_free_stock(
+                rules,
+                definition,
+                building,
+                prices,
+                month,
+                &self.estate,
+                &mut level_work,
+                &self.recipes.planned_milli,
+                Hour::Noon,
+            )?
+        };
         for (total, more) in inputs.iter_mut().zip(opened) {
             *total = total.checked_add(more).ok_or_else(fail)?;
         }
@@ -740,6 +763,12 @@ impl BuildingMorning {
         )?;
         self.level_work = level_work;
         place.buildings[index].recipe_state.held_room.clear();
+        // The looks of the day may count on what the day's work has left.
+        let state = &mut place.buildings[index].recipe_state;
+        if let (LookFuel::Spare(look), Some(left)) = (&mut state.look_fuel, state.spare_fuel.take())
+        {
+            *look = left;
+        }
         Ok(ledger)
     }
 }

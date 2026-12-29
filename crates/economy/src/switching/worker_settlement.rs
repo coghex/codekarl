@@ -402,6 +402,7 @@ impl ReturnsTogether {
             let building = &place.buildings[index];
             let definition = definition(rules, building)?;
             let (abandoned, before) = (building.abandoned, building.employment.clone());
+            ask_for_spare_fuel(rules, place, index, now)?;
             offer_released(
                 rules,
                 &place.prices_milli,
@@ -417,11 +418,31 @@ impl ReturnsTogether {
                 None,
                 &place.waters,
             )?;
+            place.buildings[index].recipe_state.spare_fuel = None;
             let taken = place.buildings[index].employment != before;
             settle_returns(place, index, abandoned, taken)?;
         }
         Ok(())
     }
+}
+
+/// The jobs offered to those who come back are ranked by what each makes, a boiler's on the fuel spare now (CK-809).
+fn ask_for_spare_fuel(
+    rules: &Rules,
+    place: &mut PlaceState,
+    index: usize,
+    now: u64,
+) -> Result<(), DataError> {
+    if !crate::fuel::after_homes::works_on_spare(rules, &place.buildings[index]) {
+        return Ok(());
+    }
+    let date = ck_sim::GameTime::from_hours(now)
+        .date()
+        .map_err(|_| missing_data("employment.return".into(), "invalid date of a return"))?;
+    let prices = &place.prices_milli;
+    let spare = crate::fuel::after_homes::weighed(rules, place, index, date.year, prices)?;
+    place.buildings[index].recipe_state.spare_fuel = spare;
+    Ok(())
 }
 
 fn days_of_return(now: u64, month: u8) -> Result<u64, DataError> {
@@ -489,6 +510,7 @@ pub(crate) fn offer_each_return(
         }
         let abandoned = building.abandoned;
         let workers = building.employment[pop_index].workers;
+        ask_for_spare_fuel(rules, place, building_index, now)?;
         for one in freed {
             offer_released(
                 rules,
@@ -506,6 +528,7 @@ pub(crate) fn offer_each_return(
                 &place.waters,
             )?;
         }
+        place.buildings[building_index].recipe_state.spare_fuel = None;
         let taken = place.buildings[building_index].employment[pop_index].workers != workers;
         settle_returns(place, building_index, abandoned, taken)?;
     }

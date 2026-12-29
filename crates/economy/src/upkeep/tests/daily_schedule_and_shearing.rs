@@ -79,6 +79,43 @@ fn ck499_monthly_forecast_shares_tool_choice_and_keeps_repair_holds() {
     );
 }
 
+/// The monthly look finds a whole pair in three tenths of an opened load, and leaves the wood alone where the stone is missing (CK-825).
+#[test]
+fn ck825_the_look_takes_three_tenths_of_a_load_for_a_pair_or_nothing() {
+    let rules = crate::fixtures::shipped();
+    let mut place = crate::fixtures::place(&rules, 1);
+    let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+    place.buildings[farm].method_levels[0] = 1;
+    crate::tests::sync_levels(&rules, &mut place.buildings[farm]);
+    let stone = crate::fixtures::good(&rules, "stone");
+    let mut prices = vec![100_000; rules.goods.len()];
+    prices[stone] = 1500;
+    prices[crate::fixtures::good(&rules, "hardwood")] = 1500;
+    let needs = [Need {
+        level: 0,
+        class: "tools".into(),
+        amount: ExactRatio::ONE,
+    }];
+    let gross = [ExactRatio::from(30_000)];
+    let look = |stones: u64, opened: u64| {
+        let mut farm = place.buildings[farm].clone();
+        farm.stock[stone] = stones;
+        farm.recipe_state
+            .pantry_milli
+            .insert("hardwood".into(), opened);
+        let result = forecast_month_upkeep(&rules, &prices, &mut farm, &needs, &gross).unwrap();
+        let left = farm.recipe_state.pantry_milli.get("hardwood").copied();
+        (result.factors, result.costs, left.unwrap_or(0))
+    };
+    let (none, _, _) = look(0, 0);
+    let (factors, costs, left) = look(1, 300);
+    assert!(factors[0] > none[0]);
+    assert_eq!((costs, left), (vec![ExactRatio::from(1500)], 0));
+    let (factors, costs, left) = look(0, 300);
+    assert_eq!(factors, none);
+    assert_eq!((costs, left), (vec![ExactRatio::ZERO], 300));
+}
+
 #[test]
 fn ck499_daily_tool_choice_and_shares_are_building_wide() {
     let rules = crate::fixtures::shipped();
@@ -92,7 +129,8 @@ fn ck499_daily_tool_choice_and_shares_are_building_wide() {
     let mut prices = vec![20_000; rules.goods.len()];
     prices[iron] = 6000;
     prices[stone] = 1000;
-    prices[wood] = 1000;
+    // The part of a load that a pair takes costs 1,000 (CK-825).
+    prices[wood] = 3334;
     place.buildings[farm].stock[iron] = 1;
     place.buildings[farm].stock[stone] = 1;
     place.buildings[farm].stock[wood] = 1;
@@ -127,7 +165,7 @@ fn ck499_daily_tool_choice_and_shares_are_building_wide() {
     let mut witness_prices = prices.clone();
     witness_prices[iron] = 14_000;
     witness_prices[stone] = 1500;
-    witness_prices[wood] = 1500;
+    witness_prices[wood] = 5001;
     let witness_value = ExactRatio::from(40_000);
     let witness_needs = [500, 500];
     let mut witness = original.clone();

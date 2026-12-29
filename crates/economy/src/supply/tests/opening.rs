@@ -81,17 +81,17 @@ fn later_survival_draw_is_bounded_by_stock_and_personal_room() {
 #[test]
 fn later_survival_draw_uses_unassigned_before_assigned_stock() {
     let (rules, mut place, farm, wood) = survival_draw_fixture();
-    // Keep one load beyond the sixty assigned to the existing purposes.
-    place.buildings[farm].stock[wood] = 61;
+    // Keep one load beyond the eighteen assigned to the existing purposes.
+    place.buildings[farm].stock[wood] = 19;
     let prices = place.prices_milli.clone();
     let (_, protected) = crate::building_supply_protection(&rules, &place, &prices).unwrap();
-    assert_eq!(protected[farm][wood], 60);
+    assert_eq!(protected[farm][wood], 18);
     let mut ledger = crate::DailyConsumptionLedger {
         opened: vec![0; rules.goods.len()],
         ..Default::default()
     };
     fuel::draw_and_burn(&rules, &mut place, 0, &prices, &mut ledger).unwrap();
-    assert_eq!(place.buildings[farm].stock[wood], 60);
+    assert_eq!(place.buildings[farm].stock[wood], 18);
 }
 
 #[test]

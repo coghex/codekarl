@@ -176,6 +176,10 @@ pub struct Method {
     /// Extra annual gear per crew, in thousandths of a class unit.
     #[serde(default)]
     pub gear_annual_milli: BTreeMap<String, u64>,
+    /// The method burns only fuel its building has to spare, and only while every owner's home has a month of heat (CK-809). No fuel
+    /// is ordered or kept for it.
+    #[serde(default)]
+    pub fuel_after_homes: bool,
     /// Container class units per nominal output unit, by output good.
     #[serde(default)]
     pub containers_per_output: BTreeMap<String, ProductionRatio>,

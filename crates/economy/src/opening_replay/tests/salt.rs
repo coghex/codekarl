@@ -279,7 +279,7 @@ fn a_pan_makes_no_room_for_fuel_and_burns_from_the_stack() {
     let receipts = Receipts::new(&rules, &place);
     // The gatherers' own containers and repairs. In the game the pan would order its own year of fuel too.
     let target = receipts.caps.at(0).target(&rules, farm, wood).unwrap();
-    assert_eq!(target, 3);
+    assert_eq!(target, 1);
     assert!(crate::building_target_cap(&rules, farm, wood).unwrap() > 380);
 
     let mut place = place;
@@ -329,10 +329,16 @@ fn a_pan_leaves_the_floor_of_a_store() {
 /// fuel nor its units' repairs nor its workers count.
 #[test]
 fn a_farm_with_a_pan_is_read_as_the_farm_without_it() {
+    for pan in ["salt_boiling", "bone_boiling"] {
+        read_as_without(pan);
+    }
+}
+
+fn read_as_without(method: &str) {
     let rules = shipped();
     let peat = good(&rules, "peat");
     let read = |pan: u32| {
-        let mut place = two_homes(&rules, &[&[("turf_cutting", 1), ("salt_boiling", pan)]]);
+        let mut place = two_homes(&rules, &[&[("turf_cutting", 1), (method, pan)]]);
         let held = [
             ("peat", 5000),
             ("hardwood", 60),
@@ -366,8 +372,8 @@ fn a_farm_with_a_pan_is_read_as_the_farm_without_it() {
         (found, crate::building_good_cap(&rules, farm, peat).unwrap())
     };
     let (with, without) = (read(1), read(0));
-    assert_eq!(with.0, without.0);
-    // In play the pan's two people have room for turf of their own.
+    assert_eq!(with.0, without.0, "{method}");
+    // In play the pan's people have room for turf of their own.
     assert_eq!((without.1, with.1 > without.1), (80, true));
 }
 

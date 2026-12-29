@@ -882,7 +882,7 @@ fn placed_low_follows_clock_and_both_load_paths() {
     let source = shipped_start(&dir.0, None);
     assert_eq!(
         hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")).unwrap(),
-        "3bf7c1183aad776a"
+        "45551dc9393f8cb4"
     );
     let mut save = source.simulation.save(source.identity.meta(42));
     let weather = source.weather.as_ref().unwrap();

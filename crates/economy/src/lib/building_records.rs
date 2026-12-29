@@ -184,6 +184,11 @@ pub struct RecipeState {
     /// Room a workshop holds for the main goods of the morning's plan, in whole units by good, until they are delivered
     /// (CK-657). It lives within one day and is not saved.
     pub(crate) held_room: BTreeMap<u32, u64>,
+    /// The fuel a method with `fuel_after_homes` may still burn, in thousandths by good (CK-809). None until the homes' heat has
+    /// been looked at, and then such a method stands still. It lives within one day, or one look ahead, and is not saved.
+    pub(crate) spare_fuel: Option<crate::fuel::SpareFuel>,
+    /// The morning's answer, kept for the looks of the same day (CK-809). It lives within that day and is not saved.
+    pub(crate) look_fuel: crate::fuel::LookFuel,
 }
 
 // Held room is no part of the saved state, so it shows only while a day holds some.
@@ -209,6 +214,8 @@ impl std::fmt::Debug for RecipeState {
             culture,
             drying,
             held_room,
+            spare_fuel,
+            look_fuel,
         } = self;
         let mut out = f.debug_struct("RecipeState");
         out.field("monthly_inputs", monthly_inputs)
@@ -233,6 +240,12 @@ impl std::fmt::Debug for RecipeState {
         }
         if !held_room.is_empty() {
             out.field("held_room", held_room);
+        }
+        if let Some(fuel) = spare_fuel {
+            out.field("spare_fuel", fuel);
+        }
+        if *look_fuel != crate::fuel::LookFuel::NotAsked {
+            out.field("look_fuel", look_fuel);
         }
         out.finish()
     }
@@ -281,6 +294,8 @@ impl Canonical for RecipeState {
             culture: Option::<String>::decode(input)?,
             drying: crate::manure::Drying::decode(input)?,
             held_room: BTreeMap::new(),
+            spare_fuel: None,
+            look_fuel: crate::fuel::LookFuel::NotAsked,
         })
     }
 }

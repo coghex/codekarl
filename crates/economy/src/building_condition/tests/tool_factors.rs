@@ -27,7 +27,7 @@ fn ck499_structural_tools_choose_iron_then_commit_only_complete_pairs() {
     assert_eq!(draw.pairs, need);
     assert_eq!((draw.opened[stone], draw.opened[wood]), (1, 1));
     assert_eq!(building.recipe_state.pantry_milli["stone"], 990);
-    assert_eq!(building.recipe_state.pantry_milli["hardwood"], 990);
+    assert_eq!(building.recipe_state.pantry_milli["hardwood"], 997);
     building.stock[iron] = 1;
     let draw = draw_structural_tools(&rules, &prices, building, &need, &zero, &locks).unwrap();
     assert_eq!(draw.iron, need);

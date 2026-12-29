@@ -185,9 +185,10 @@ fn ck618_noon_claims_share_one_opening_allowance() {
     );
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
+    // CK-809 gives farms and three other kinds one more method, boiled bones.
     assert_eq!(
         f.digest(&segments, stages.as_deref()),
-        0x3e29_3847_bde7_3883
+        0xe718_b5e6_ec1b_9327
     );
     let mut stages = stages.unwrap();
     let mut payer = f.state.places[0].clone();
@@ -214,9 +215,10 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     assert_eq!(format!("{:?}", empty.state), before);
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
+    // CK-809 gives farms and three other kinds one more method, boiled bones.
     assert_eq!(
         empty.digest(&segments, stages.as_deref()),
-        0xa718_8b18_80cd_8d3a
+        0x7223_64ab_f6a4_1ae4
     );
     let mut estate = Fixture::new();
     estate.state.contracts.records.clear();
@@ -227,7 +229,7 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     assert_eq!(estate.stock(), (12, 0, 0));
     assert_eq!(
         estate.digest(&segments, stages.as_deref()),
-        0x8402_1c79_c6af_6f84
+        0xecbd_81e6_1919_1bc4
     );
     let mut held = Fixture::new();
     held.state.contracts.records.clear();
@@ -247,7 +249,7 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     assert_eq!(held.stock(), (6, 6, 0));
     assert_eq!(
         held.digest(&segments, stages.as_deref()),
-        0x775a_0bff_9570_f0f8
+        0x03d1_3e26_726c_b5a2
     );
 }
 
@@ -299,9 +301,10 @@ fn ck618_forced_close_after_saved_rebinding_precedes_due_payment() {
     assert!(f.state.contracts.merged_pops.is_empty());
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
+    // CK-809 gives farms and three other kinds one more method, boiled bones.
     assert_eq!(
         f.digest(&segments, stages.as_deref()),
-        0xd4f5_e463_837f_8e1c
+        0xfe5e_7a3f_bd5a_3e22
     );
 }
 

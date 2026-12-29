@@ -1011,6 +1011,7 @@ fn location_method_and_demesne_art_matches_the_approved_pixels() {
         "salt_boiling",
         "fish_curing",
         "meat_salting",
+        "bone_boiling",
         "clay_digging",
         "stone_gathering",
         "quarrying",

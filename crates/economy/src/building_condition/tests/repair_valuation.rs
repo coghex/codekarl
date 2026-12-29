@@ -82,7 +82,7 @@ fn ck499_repair_selects_all_class_members_before_scaling() {
         assert_eq!(plan.needs[&brush].0, q(3, 5));
         if second_member {
             assert_eq!(plan.progress.0, q(1200, 1));
-            assert_eq!(plan.needs[&wood].0, q(46, 1000));
+            assert_eq!(plan.needs[&wood].0, q(23, 1667));
         } else {
             assert_eq!(plan.progress.0, q(360_000, 323));
             assert!(!plan.needs.contains_key(&wood));
