@@ -284,16 +284,14 @@ fn ck499_raw_stage_applies_exact_tools_and_preserves_full_condition_value() {
     let full_tools = crate::building_condition::allocate_production_tools(
         &need,
         &need,
-        &zero_amount,
-        &zero_amount,
+        false,
         crate::building_condition::PreferredTool::Iron,
     )
     .unwrap();
     let no_tools = crate::building_condition::allocate_production_tools(
         &need,
         &zero_amount,
-        &zero_amount,
-        &zero_amount,
+        false,
         crate::building_condition::PreferredTool::Iron,
     )
     .unwrap();
@@ -347,8 +345,7 @@ fn ck499_raw_stage_applies_exact_tools_and_preserves_full_condition_value() {
     let paid = crate::building_condition::allocate_production_tools(
         &small_need,
         &small_need,
-        &zero_amount,
-        &zero_amount,
+        false,
         crate::building_condition::PreferredTool::Iron,
     )
     .unwrap();

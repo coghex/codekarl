@@ -86,8 +86,7 @@ fn ck499_mixed_repair_progress_and_debits_match_exact_attendance() {
     use ck_sim::exact_ratio::ExactRatio as R;
     use ck_sim::{Canonical, Reader};
     let q = |n: i64, d: i64| R::from_signed(i128::from(n), i128::from(d));
-    let progress =
-        repair_progress(&q(460, 120_000), &q(115, 1000), &q(23, 1000), &q(90_000, 1)).unwrap();
+    let progress = repair_progress(&q(460, 120_000), &q(115, 1000), true, &q(90_000, 1)).unwrap();
     assert_eq!(
         (progress.iron, progress.pairs, progress.work_days.clone()),
         (q(3000, 1), q(600, 1), q(69, 5))

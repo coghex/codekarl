@@ -920,8 +920,16 @@ fn looks_report(
             keep,
             ..Watcher::default()
         };
-        ck_economy::run_trade_hour_with_looks(&rules, &mut state, date, &mut ways, &mut hour)
-            .map_err(|error| error.to_string())?;
+        ck_economy::run_trade_hour_with_looks_and_quality(
+            &rules,
+            &mut state,
+            date,
+            &mut ways,
+            &mut hour,
+            None,
+            &weather.map_or_else(BTreeMap::new, crate::game::setup::WeatherData::latitudes),
+        )
+        .map_err(|error| error.to_string())?;
         let spent = started.elapsed();
         moved.see(&rules, &state);
         let report = hour.report;

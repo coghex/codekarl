@@ -2,8 +2,8 @@
 
 use super::{
     BTreeMap, BigInt, BuildingState, BuildingType, DataError, ExactRatio, RecipeInput, Rules,
-    WorkInHand, exact_carcass_output, fraction_value, herd_standard_level, missing_data,
-    spend_carcass_exact, split_fraction, zero,
+    WorkInHand, cut_carcass, exact_carcass_output, fraction_value, herd_standard_level,
+    missing_data, split_fraction, zero,
 };
 
 pub(super) fn credit_recipe_amount(
@@ -70,19 +70,101 @@ pub(crate) struct ForecastTrace {
     /// The thousandths of each main good that a workshop's own store has room for this month (CK-657). Only a forecast of the
     /// coming month has a trace; the forecasts of a year do not use the room.
     pub(super) room_milli: BTreeMap<usize, ExactRatio>,
+    /// How fast each level cuts carcasses, if any is slowed (CK-783).
+    pub(super) cutting_speeds: Option<Vec<ExactRatio>>,
 }
 
 pub(super) struct OutputAttribution {
     pub(super) remaining: Vec<Vec<(usize, ExactRatio)>>,
     pub(super) outputs: Vec<BTreeMap<String, ExactRatio>>,
+    /// The part of `outputs` that comes from cutting carcasses.
+    pub(super) cuts: Vec<BTreeMap<String, ExactRatio>>,
+    cutting_speeds: Option<Vec<ExactRatio>>,
+}
+
+/// Take `work` from the time that the levels have left, in their order, each at its own speed if `speeds` are given. `each` gets
+/// a level and the part of the work it does. The answer is the time spent, or `None` if the levels have too little.
+fn spend_level_time(
+    levels: &mut [(usize, ExactRatio)],
+    work: &ExactRatio,
+    speeds: Option<&[ExactRatio]>,
+    mut each: impl FnMut(usize, &ExactRatio) -> Result<(), DataError>,
+) -> Result<Option<ExactRatio>, DataError> {
+    let mut left = work.clone();
+    let mut spent = zero();
+    for (level, available) in levels {
+        let speed = speeds.map(|speeds| &speeds[*level]);
+        let able = speed.map_or_else(|| available.clone(), |speed| &*available * speed);
+        let part = left.clone().min(able);
+        if part <= zero() {
+            continue;
+        }
+        each(*level, &part)?;
+        left -= &part;
+        let time = speed.map_or_else(|| part.clone(), |speed| &part / speed);
+        *available -= &time;
+        spent += time;
+        if left == zero() {
+            break;
+        }
+    }
+    Ok((left == zero()).then_some(spent))
 }
 
 impl OutputAttribution {
-    pub(super) fn new(methods: usize, levels: usize) -> Self {
+    pub(super) fn new(
+        methods: usize,
+        levels: usize,
+        cutting_speeds: Option<&[ExactRatio]>,
+    ) -> Self {
         Self {
             remaining: vec![Vec::new(); methods],
             outputs: vec![BTreeMap::new(); levels],
+            cuts: vec![BTreeMap::new(); levels],
+            cutting_speeds: cutting_speeds.map(<[ExactRatio]>::to_vec),
         }
+    }
+
+    /// The cutting that the levels of a method can still do, if any level is slowed.
+    pub(super) fn cutting_capacity(&self, method: usize) -> Option<ExactRatio> {
+        self.cutting_speeds.as_ref().map(|speeds| {
+            self.remaining[method]
+                .iter()
+                .fold(zero(), |sum, (level, days)| sum + days * &speeds[*level])
+        })
+    }
+
+    /// Give the levels what a cut made, and take their time for it. The answer is that time.
+    pub(super) fn assign_cut(
+        &mut self,
+        method: usize,
+        cut: &ExactRatio,
+        before: &BTreeMap<String, ExactRatio>,
+        after: &BTreeMap<String, ExactRatio>,
+    ) -> Result<ExactRatio, DataError> {
+        if cut <= &zero() {
+            return Ok(zero());
+        }
+        let (outputs, cuts) = (&mut self.outputs, &mut self.cuts);
+        spend_level_time(
+            &mut self.remaining[method],
+            cut,
+            self.cutting_speeds.as_deref(),
+            |level, part| {
+                let share = part / cut;
+                for (id, amount) in after {
+                    let made = amount - before.get(id).cloned().unwrap_or_else(zero);
+                    if made <= zero() {
+                        continue;
+                    }
+                    let units = made * &share / BigInt::from(1000);
+                    *cuts[level].entry(id.clone()).or_insert_with(zero) += &units;
+                    *outputs[level].entry(id.clone()).or_insert_with(zero) += units;
+                }
+                Ok(())
+            },
+        )?
+        .ok_or_else(|| missing_data("recipe.output".into(), "cutting exceeds level capacity"))
     }
 
     pub(super) fn assign(
@@ -95,34 +177,20 @@ impl OutputAttribution {
         if work <= &zero() {
             return Ok(());
         }
-        let mut left = work.clone();
-        for (level, available) in &mut self.remaining[method] {
-            let part = left.clone().min(available.clone());
-            if part <= zero() {
-                continue;
-            }
-            let share = &part / work;
+        let outputs = &mut self.outputs;
+        spend_level_time(&mut self.remaining[method], work, None, |level, part| {
+            let share = part / work;
             for (id, amount) in after {
-                let prior = before.get(id).cloned().unwrap_or_else(zero);
-                let delta = amount - prior;
+                let delta = amount - before.get(id).cloned().unwrap_or_else(zero);
                 if delta < zero() {
                     return Err(missing_data("recipe.output".into(), "output decreased"));
                 }
-                *self.outputs[*level].entry(id.clone()).or_insert_with(zero) +=
+                *outputs[level].entry(id.clone()).or_insert_with(zero) +=
                     delta * &share / BigInt::from(1000);
             }
-            *available -= &part;
-            left -= part;
-            if left == zero() {
-                break;
-            }
-        }
-        if left > zero() {
-            return Err(missing_data(
-                "recipe.output".into(),
-                "work exceeds level capacity",
-            ));
-        }
+            Ok(())
+        })?
+        .ok_or_else(|| missing_data("recipe.output".into(), "work exceeds level capacity"))?;
         Ok(())
     }
 }
@@ -161,6 +229,7 @@ impl ForecastTrace {
         }
         Ok(Self {
             room_milli: crate::workshop_store::forecast_room(rules, definition, building)?,
+            cutting_speeds: None,
             remaining,
             values: vec![zero(); building.level_records.len()],
             old_pantry: rules
@@ -189,31 +258,41 @@ impl ForecastTrace {
         output: &ExactRatio,
         debit: &ExactRatio,
     ) -> Result<Option<usize>, DataError> {
+        self.take(method, work, None, &(output - debit))
+    }
+
+    /// Value a cut of `work` by the levels that do it, each at its own speed (CK-783).
+    pub(super) fn consume_cut(
+        &mut self,
+        method: usize,
+        work: &ExactRatio,
+        output: &ExactRatio,
+        debit: &ExactRatio,
+    ) -> Result<Option<usize>, DataError> {
+        let speeds = self.cutting_speeds.take();
+        let last = self.take(method, work, speeds.as_deref(), &(output - debit));
+        self.cutting_speeds = speeds;
+        last
+    }
+
+    fn take(
+        &mut self,
+        method: usize,
+        work: &ExactRatio,
+        speeds: Option<&[ExactRatio]>,
+        value: &ExactRatio,
+    ) -> Result<Option<usize>, DataError> {
         if work <= &zero() {
             return Ok(None);
         }
-        let mut left = work.clone();
         let mut last = None;
-        for (index, remaining) in &mut self.remaining[method] {
-            if left <= zero() {
-                break;
-            }
-            let part = left.clone().min(remaining.clone());
-            if part <= zero() {
-                continue;
-            }
-            let share = &part / work;
-            self.values[*index] += (output - debit) * share;
-            *remaining -= &part;
-            left -= part;
-            last = Some(*index);
-        }
-        if left > zero() {
-            return Err(missing_data(
-                "recipe.forecast".into(),
-                "work exceeds standing capacity",
-            ));
-        }
+        let values = &mut self.values;
+        spend_level_time(&mut self.remaining[method], work, speeds, |level, part| {
+            values[level] += value * (part / work);
+            last = Some(level);
+            Ok(())
+        })?
+        .ok_or_else(|| missing_data("recipe.forecast".into(), "work exceeds standing capacity"))?;
         Ok(last)
     }
 
@@ -525,7 +604,13 @@ pub(super) fn settle_batch_method(
                         carcass_value(rules, prices, &carcass)?
                     };
                     let before = made.clone();
-                    let spent = spend_carcass_exact(&mut carcass, capacity, made)?;
+                    let spent = cut_carcass(
+                        &mut carcass,
+                        method_index,
+                        capacity,
+                        made,
+                        output_attribution.as_deref_mut(),
+                    )?;
                     stage_forecast_lot(
                         rules,
                         building,
@@ -534,13 +619,10 @@ pub(super) fn settle_batch_method(
                         &mut internal_stock,
                         trace.as_deref_mut(),
                     )?;
-                    if let Some(attribution) = output_attribution.as_deref_mut() {
-                        attribution.assign(method_index, &spent, &before, made)?;
-                    }
                     if let Some(trace) = trace.as_deref_mut() {
                         let fraction = &spent / &work_per_head;
                         let price = ExactRatio::from(prices[animal_good]);
-                        let last = trace.consume(
+                        let last = trace.consume_cut(
                             method_index,
                             &spent,
                             &(&output_value * &fraction),
@@ -673,6 +755,14 @@ pub(super) fn settle_batch_method(
                 opened[index] = opened[index]
                     .checked_add(units)
                     .ok_or_else(|| missing_data("recipe.batch".into(), "opening overflow"))?;
+                if let Some(tallow) = &mut building.recipe_state.spare_tallow
+                    && method.fuel_after_homes
+                    && usize::try_from(tallow.good).ok() == Some(index)
+                {
+                    tallow.opened = tallow.opened.checked_add(units).ok_or_else(|| {
+                        missing_data("recipe.batch".into(), "opened tallow overflow")
+                    })?;
+                }
                 // A look pays for spare fuel by what is burnt of it (CK-809).
                 let by_use = if let Some(spare) = &mut building.recipe_state.spare_fuel {
                     let taken = crate::fuel::after_homes::Taken {

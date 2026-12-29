@@ -26,7 +26,7 @@ fn empty_cohort_keeps_food_and_reports_no_sustainability() {
         0,
         &[],
         &mut allowances,
-        0,
+        &FoodAhead::year(0),
         530_000,
         1,
         &mut ledger,
@@ -52,17 +52,18 @@ fn inbound_cargo_leaves_forecast_when_it_unloads_into_store() {
         crate::expedition_tests::tick(&rules, &mut state, crate::expedition_tests::at(10, hour));
     }
     let before = &state.places[0];
-    let inbound = inbound_kcal(&rules, before, 0).unwrap();
-    assert!(inbound > 0);
+    let inbound = |place: &crate::PlaceState| FoodAhead::of(&rules, place, 0).unwrap().cargo();
+    let on_the_way = inbound(before);
+    assert!(on_the_way > 0);
     let fish_before = before.pops[0].stock[fish];
     for hour in 13..=16 {
         crate::expedition_tests::tick(&rules, &mut state, crate::expedition_tests::at(10, hour));
     }
     let after = &state.places[0];
-    assert_eq!(inbound_kcal(&rules, after, 0), Some(0));
+    assert_eq!(inbound(after), 0);
     assert_eq!(
         u128::from((after.pops[0].stock[fish] - fish_before) * rules.goods[fish].kcal),
-        inbound
+        on_the_way
     );
 }
 
@@ -188,6 +189,7 @@ fn estate_locks_precede_recipe_protection_in_food_held() {
     crate::swap_tests::own(&mut place, farm, 1, 1);
     place.buildings[farm].stock[milk] = 6;
     place.buildings[farm].stock[oats] = 4;
+    place.pops[0].stock[oats] = 5;
     let mut book = crate::contracts::ContractBook::default();
     book.capture_estate(&place, 0).unwrap();
     crate::swap_tests::own(&mut place, farm, 0, 0);
@@ -205,6 +207,27 @@ fn estate_locks_precede_recipe_protection_in_food_held() {
     assert_eq!(resolved, vec![0, 1000]);
     let shares = vec![resolved];
     assert_eq!(held_kcal(&rules, &supply, 1, &shares), Some(81_200));
+    // The context reckons it from the place and its locks, and the picture has no copy of the place.
+    let of_copy = PlaceFoodContext::new(&rules, &supply).unwrap();
+    let of_locks = PlaceFoodContext::with_locks(&rules, &place, &locks).unwrap();
+    let whole = PlaceFoodContext::new(&rules, &place).unwrap();
+    for pop in 0..place.pops.len() {
+        let held = of_locks.held_kcal(&rules, &place, pop);
+        assert_eq!(held, of_copy.held_kcal(&rules, &supply, pop));
+        assert!(held < whole.held_kcal(&rules, &place, pop));
+    }
+    // Locks that no longer fit the stores count for nothing.
+    let mut emptied = place.clone();
+    emptied.buildings[farm].stock.fill(0);
+    assert!(locks.supply_view(&emptied, &rules).is_none());
+    assert_eq!(
+        PlaceFoodContext::with_locks(&rules, &emptied, &locks)
+            .unwrap()
+            .held_kcal(&rules, &emptied, 1),
+        PlaceFoodContext::new(&rules, &emptied)
+            .unwrap()
+            .held_kcal(&rules, &emptied, 1)
+    );
     let mut state = crate::fixtures::world(vec![place]);
     state.contracts = book;
     let mut bytes = Vec::new();
@@ -245,13 +268,14 @@ fn negative_net_food_is_clamped_and_paid_months_change_the_projection() {
         ..Default::default()
     };
     let mut allowances = vec![vec![0; rules.goods.len()]];
+    let ahead = FoodAhead::of(&rules, &place, 0).unwrap();
     let meal = feed_noon(
         &rules,
         &mut place,
         0,
         &[],
         &mut allowances,
-        0,
+        &ahead,
         530_000,
         1,
         &mut ledger,
@@ -287,9 +311,14 @@ fn in_and_out_histories_roll_and_restore_together() {
     assert!(consumption.food_out_history.receive(10));
     let expected_in = consumption.food_history.forecast_months();
     let expected_out = consumption.food_out_history.forecast_months();
+    let before_in = consumption.food_history.clone();
+    let before_out = consumption.food_out_history.clone();
     let loaded = crate::EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
     let c = &loaded.places[0].pops[0].consumption;
-    assert_eq!(c.food_history.net_expected_kcal(&c.food_out_history), -130);
+    assert_eq!(c.food_history, before_in);
+    assert_eq!(c.food_out_history, before_out);
+    assert_eq!(c.food_history.expected_kcal(), 130);
+    assert_eq!(c.food_out_history.expected_kcal(), 260);
     assert_eq!(c.food_history.current_month_kcal(), 30);
     assert_eq!(c.food_history.last_completed_month_kcal(), 100);
     assert_eq!(c.food_out_history.current_month_kcal(), 10);
@@ -317,7 +346,7 @@ fn in_and_out_histories_roll_and_restore_together() {
             year: 768,
             month: 10,
             day: 1,
-            hour: 0,
+            hour: 13,
         },
     )
     .expect("opening day-1 projection uses live household burn");
@@ -443,7 +472,7 @@ fn noon_never_eats_forecast_food() {
         0,
         &[],
         &mut allowances,
-        inbound,
+        &FoodAhead::year(inbound),
         530_000,
         1,
         &mut ledger,
@@ -492,7 +521,7 @@ fn noon_eats_only_unreserved_personal_food() {
         0,
         &[],
         &mut allowances,
-        0,
+        &FoodAhead::year(0),
         530_000,
         1,
         &mut ledger,
@@ -539,7 +568,7 @@ fn childhood_noon(children: u64, oats: u64) -> (crate::PlaceState, crate::Rules)
         0,
         &[],
         &mut allowances,
-        0,
+        &FoodAhead::year(0),
         530_000,
         1,
         &mut ledger,
@@ -723,7 +752,7 @@ fn noon_rolls_back_private_draw_and_meal_on_late_failure() {
             0,
             &[],
             &mut allowances,
-            0,
+            &FoodAhead::year(0),
             530_000,
             13,
             &mut ledger
@@ -740,7 +769,7 @@ fn noon_rolls_back_private_draw_and_meal_on_late_failure() {
             0,
             &[],
             &mut allowances,
-            0,
+            &FoodAhead::year(0),
             530_000,
             1,
             &mut ledger

@@ -44,7 +44,7 @@ fn liquidated_goods(
         overflow,
         Some(debtor),
         former_owners,
-        Some(&mut age),
+        &mut age,
     )?;
     if lost > 0 {
         place.counters.current.losses = place
@@ -222,12 +222,14 @@ pub(super) fn liquidate_insolvent_with_locks(
         let building = &mut place.buildings[debtor];
         building.abandoned = true;
         building.earnings = WorkshopEarnings::default();
+        building.recipe_state.church_light = 0;
         building.condition.repair_intent = None;
         building.condition.repair_reserve.clear();
         building.heir = None;
         building.paused_owners.clear();
         building.wage_arrears.clear();
         building.wage_current.clear();
+        building.workers_part = crate::WorkersPart::default();
         for employment in &mut building.employment {
             *employment = Employment::default();
         }

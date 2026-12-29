@@ -66,6 +66,7 @@ pub(crate) fn sync_levels(rules: &Rules, building: &mut BuildingState) {
             .position(|item| item.id == method.id)
             .unwrap();
         for _ in 0..count {
+            let number = u32::try_from(building.level_records.len()).unwrap();
             building.level_records.push(LevelRecord {
                 ore_claim: None,
                 ore_factor_pm: 1000,
@@ -73,7 +74,7 @@ pub(crate) fn sync_levels(rules: &Rules, building: &mut BuildingState) {
                 boat: None,
                 boat_wear: boat_wear::BoatWear::default(),
                 paused: false,
-                number: u32::try_from(building.level_records.len()).unwrap(),
+                number,
                 method: u32::try_from(method_index).unwrap(),
                 ground: ground.clone(),
                 paydays: MATURE_PAYDAYS,
@@ -164,6 +165,7 @@ fn shipped_production_fixture_unsynced(rules: &Rules) -> EconomyState {
             month_opening_prices_milli: Vec::new(),
             supply_cache: supply::Cache::default(),
             supply_year: 768,
+            now: ck_sim::GameTime::from_hours(24),
             id: "fixture".to_owned(),
             pops: vec![
                 pop(
@@ -217,6 +219,7 @@ fn shipped_production_fixture_unsynced(rules: &Rules) -> EconomyState {
                     form: BuildingForm::WattleClay,
                     condition: building_condition::StructuralCondition::default(),
                     monthly_make: BTreeMap::new(),
+                    workers_part: WorkersPart::default(),
                     digging: Digging::default(),
                     storage: None,
                     hire_carries: BTreeMap::new(),
@@ -225,6 +228,7 @@ fn shipped_production_fixture_unsynced(rules: &Rules) -> EconomyState {
                     planned_move: None,
                     paused_owners: BTreeMap::new(),
                     resumed: false,
+                    local_tools: LocalTools::default(),
                     heir: None,
                     opening_owner: None,
                     owner_type: None,
@@ -252,7 +256,8 @@ fn shipped_production_fixture_unsynced(rules: &Rules) -> EconomyState {
                         byproduct_carries: BTreeMap::new(),
                         paydays_at_pause: None,
                         paused_month: None,
-                    }],
+                    }]
+                    .into(),
                     herds: (0..rules.herd_species.len())
                         .map(|i| [9, 6, 5].get(i).copied().unwrap_or(0))
                         .collect(),
@@ -303,6 +308,7 @@ fn shipped_production_fixture_unsynced(rules: &Rules) -> EconomyState {
                     form: BuildingForm::WattleClay,
                     condition: building_condition::StructuralCondition::default(),
                     monthly_make: BTreeMap::new(),
+                    workers_part: WorkersPart::default(),
                     digging: Digging::default(),
                     storage: None,
                     hire_carries: BTreeMap::new(),
@@ -311,6 +317,7 @@ fn shipped_production_fixture_unsynced(rules: &Rules) -> EconomyState {
                     planned_move: None,
                     paused_owners: BTreeMap::new(),
                     resumed: false,
+                    local_tools: LocalTools::default(),
                     heir: None,
                     opening_owner: None,
                     owner_type: None,
@@ -319,7 +326,7 @@ fn shipped_production_fixture_unsynced(rules: &Rules) -> EconomyState {
                     levels: 1,
                     units: 5,
                     method_levels: vec![0, 1],
-                    level_records: Vec::new(),
+                    level_records: LevelRecords::default(),
                     herds: Vec::new(),
                     employment: vec![
                         Employment::default(),
@@ -365,6 +372,7 @@ fn shipped_production_fixture_unsynced(rules: &Rules) -> EconomyState {
                     form: BuildingForm::WattleClay,
                     condition: building_condition::StructuralCondition::default(),
                     monthly_make: BTreeMap::new(),
+                    workers_part: WorkersPart::default(),
                     digging: Digging::default(),
                     storage: None,
                     hire_carries: BTreeMap::new(),
@@ -373,6 +381,7 @@ fn shipped_production_fixture_unsynced(rules: &Rules) -> EconomyState {
                     planned_move: None,
                     paused_owners: BTreeMap::new(),
                     resumed: false,
+                    local_tools: LocalTools::default(),
                     heir: None,
                     opening_owner: None,
                     owner_type: None,
@@ -381,7 +390,7 @@ fn shipped_production_fixture_unsynced(rules: &Rules) -> EconomyState {
                     levels: 1,
                     units: 0,
                     method_levels: vec![1, 1, 1],
-                    level_records: Vec::new(),
+                    level_records: LevelRecords::default(),
                     herds: Vec::new(),
                     employment: vec![Employment::default(); 3],
                     stock: empty_stock,
@@ -425,6 +434,7 @@ fn shipped_production_fixture_unsynced(rules: &Rules) -> EconomyState {
             trade: PlaceTrade::default(),
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
+            opening_food: Vec::new(),
         }],
         trade: TradeCounters::default(),
     }
@@ -545,6 +555,15 @@ pub(crate) fn level_rules() -> Rules {
     rules
 }
 
+/// Let the people keep none of these goods at home, so that they are nobody's food of the year and a move that gives them up
+/// costs the place none (CK-776 slice 4, rule 5): for the cases that weigh a field against other work by worth alone.
+pub(crate) fn homes_keep_none(rules: &mut Rules, goods: &[&str]) {
+    for id in goods {
+        let good = good_at(rules, id);
+        rules.goods[good].pop_limit_milli = 0;
+    }
+}
+
 /// The shipped farm with a woodcutting method of its own again, before its turf cutting (CK-498 moved woodcutting to the lumber
 /// camp): the cases of the farm's switching, pauses and fuel picks that need a wood method on the farm keep one, a copy of the
 /// camp's with the farm's labour.
@@ -603,7 +622,7 @@ pub(crate) fn farm_with(rules: &Rules, state: &mut EconomyState, records: Vec<Le
     for record in &records {
         farm.method_levels[record.method as usize] += 1;
     }
-    farm.level_records = records;
+    farm.level_records = records.into();
     for record in &mut farm.level_records {
         record.unpaid_work = seasonal_accounts(
             rules,

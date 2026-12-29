@@ -510,7 +510,7 @@ fn a_class_based_diet_profile_gives_an_unknown_present_good_its_trial_and_its_pl
     );
     // A waiting visitor's cargo makes the fish present at the day's snapshot.
     present[fish] = true;
-    let (total, _, _) = food_target_components(&rules, &place, 0).unwrap();
+    let (total, _) = food_total(&rules, &place, 0).unwrap();
     assert!(
         total > 0,
         "a resident household has a food target to carve a trial from"

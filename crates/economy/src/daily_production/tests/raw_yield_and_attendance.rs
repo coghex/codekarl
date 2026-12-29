@@ -79,7 +79,9 @@ fn ck519_unpaid_month_is_saved_with_its_level() {
         if day == 15 {
             let mut bytes = Vec::new();
             crate::encode_level_records(&records, &mut bytes).unwrap();
-            records = crate::decode_level_records(&mut Reader::new(&bytes)).unwrap();
+            records = crate::decode_level_records(&mut Reader::new(&bytes))
+                .unwrap()
+                .into();
         }
     }
     assert_eq!(records[0].unpaid_work["oats"].to_u128(), Some(15));

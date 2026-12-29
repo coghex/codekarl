@@ -636,7 +636,7 @@ fn every_number_has_the_location_panels_tooltip_for_the_exact_slot_and_the_revis
             && words[2].1.contains("1.0 |")
             && words[2]
                 .1
-                .ends_with("Each column is the start of the coming month; - marks one year."),
+                .ends_with("Each column is the start of the coming month; - marks the full need."),
         "unexpected food_for_year tooltip: {}",
         words[2].1
     );

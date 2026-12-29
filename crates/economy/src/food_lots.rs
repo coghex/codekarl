@@ -1,0 +1,423 @@
+//! The owners' lots of food in the buildings, what each home counts on of them, and what is left to offer (CK-810).
+//!
+//! A building's free food is divided once into whole units. A home counts its own lots and no others towards its food, and the
+//! building keeps just what the home counted, so no grain is promised twice.
+
+use std::{borrow::Cow, collections::BTreeMap};
+
+use crate::{
+    BuildingState, DataError, PlaceState, Rules, TasteSnapshot, food_targets, live_species,
+    missing_data, swap::wide_shares,
+};
+
+/// Units by building, household and good.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FoodLots {
+    pops: usize,
+    goods: usize,
+    units: Vec<u64>,
+}
+
+impl FoodLots {
+    fn empty(place: &PlaceState, goods: usize) -> Self {
+        let pops = place.pops.len();
+        Self {
+            pops,
+            goods,
+            units: vec![0; place.buildings.len() * pops * goods],
+        }
+    }
+
+    /// Divides what each building has free of each food among its owners at market, whole units by the largest remainder.
+    ///
+    /// `supply` is the place less what estates hold. What the work of a building keeps is not free, a storehouse has only its common
+    /// stock to divide, and a building nobody owns divides nothing.
+    pub(crate) fn divide(
+        rules: &Rules,
+        supply: &PlaceState,
+        prices: &[u64],
+    ) -> Result<Self, DataError> {
+        let buildings = supply.buildings.iter().map(Cow::Borrowed);
+        Self::divide_buildings(rules, supply, &buildings.collect::<Vec<_>>(), prices)
+    }
+
+    /// The same for the `buildings` of a place less what estates hold in them, with its homes as they stand.
+    fn divide_buildings(
+        rules: &Rules,
+        place: &PlaceState,
+        buildings: &[Cow<'_, BuildingState>],
+        prices: &[u64],
+    ) -> Result<Self, DataError> {
+        let mut lots = Self::empty(place, rules.goods.len());
+        let foods = market_foods(rules);
+        let protected = crate::unlocked_supply_protection(rules, place, buildings, prices)?;
+        let owners = crate::ownership_shares::owner_shares_readonly_all(place)?;
+        for (index, building) in buildings.iter().enumerate() {
+            let held = building
+                .storehouse_accounts
+                .as_ref()
+                .map_or(&building.stock, |accounts| &accounts.communal);
+            if held.len() != rules.goods.len() {
+                return Err(missing_data(
+                    "market.food".into(),
+                    "building stock dimension mismatch",
+                ));
+            }
+            let (shares, abandoned) = &owners[index];
+            if *abandoned {
+                continue;
+            }
+            for &good in &foods {
+                let free = held[good].saturating_sub(protected[index][good]);
+                if free == 0 {
+                    continue;
+                }
+                let parts = wide_shares(u128::from(free), shares)
+                    .map_err(|problem| missing_data("market.food".into(), problem))?;
+                for (pop, part) in parts.into_iter().enumerate() {
+                    let at = lots.at(index, pop, good);
+                    // A part is no more than the free units, which are a u64.
+                    lots.units[at] = u64::try_from(part)
+                        .map_err(|_| missing_data("market.food".into(), "food lot overflow"))?;
+                }
+            }
+        }
+        Ok(lots)
+    }
+
+    fn at(&self, building: usize, pop: usize, good: usize) -> usize {
+        (building * self.pops + pop) * self.goods + good
+    }
+
+    /// A household's units of a food in a building.
+    pub(crate) fn of(&self, building: usize, pop: usize, good: usize) -> u64 {
+        self.units[self.at(building, pop, good)]
+    }
+
+    /// Takes units that leave a building off their owner's lot.
+    pub(crate) fn take(
+        &mut self,
+        building: usize,
+        pop: usize,
+        good: usize,
+        units: u64,
+    ) -> Result<(), DataError> {
+        let at = self.at(building, pop, good);
+        self.units[at] = self.units[at]
+            .checked_sub(units)
+            .ok_or_else(|| missing_data("market.food".into(), "food lot underflow"))?;
+        Ok(())
+    }
+
+    fn buildings(&self) -> usize {
+        self.units
+            .len()
+            .checked_div(self.pops * self.goods)
+            .unwrap_or(0)
+    }
+
+    /// Whether a household has the same lots in `other`.
+    fn same_for(&self, other: &Self, pop: usize) -> bool {
+        self.units.len() == other.units.len()
+            && (0..self.buildings()).all(|building| {
+                let row = self.at(building, pop, 0)..self.at(building, pop + 1, 0);
+                self.units[row.clone()] == other.units[row]
+            })
+    }
+
+    /// The kcal of a household's lots, by good.
+    pub(crate) fn kcal(&self, rules: &Rules, pop: usize) -> Option<Vec<u128>> {
+        let mut kcal = vec![0_u128; self.goods];
+        for building in 0..self.buildings() {
+            for (good, sum) in kcal.iter_mut().enumerate() {
+                let units = self.of(building, pop, good);
+                if units > 0 {
+                    let more = u128::from(units).checked_mul(u128::from(rules.goods[good].kcal))?;
+                    *sum = sum.checked_add(more)?;
+                }
+            }
+        }
+        Some(kcal)
+    }
+
+    /// What a home can spare of its lots: each less its part of the units that hold what the home counts on.
+    ///
+    /// The kcal are rounded up to units once for each good and dealt over the home's lots by their sizes, the largest remainder in the
+    /// order of the buildings.
+    fn spare(
+        &self,
+        rules: &Rules,
+        pop: usize,
+        home: &HomeFood,
+    ) -> Result<Vec<Vec<u64>>, DataError> {
+        let mut spare: Vec<Vec<u64>> = (0..self.buildings())
+            .map(|building| {
+                (0..self.goods)
+                    .map(|good| self.of(building, pop, good))
+                    .collect()
+            })
+            .collect();
+        for (good, &counted) in home.barn.iter().enumerate() {
+            if counted == 0 {
+                continue;
+            }
+            let units = u64::try_from(counted.div_ceil(u128::from(rules.goods[good].kcal)))
+                .map_err(|_| missing_data("market.food".into(), "food hold overflow"))?;
+            let sizes: Vec<u64> = spare.iter().map(|row| row[good]).collect();
+            let holds = crate::largest_remainder(units, &sizes)
+                .map_err(|problem| missing_data("market.food".into(), problem))?;
+            for (row, hold) in spare.iter_mut().zip(holds) {
+                row[good] = row[good]
+                    .checked_sub(hold)
+                    .ok_or_else(|| missing_data("market.food".into(), "food hold above its lot"))?;
+            }
+        }
+        Ok(spare)
+    }
+}
+
+/// The goods whose spare the owners' food decides: every food but a live animal, and none that a hearth burns.
+fn market_foods(rules: &Rules) -> Vec<usize> {
+    let live = live_species(rules);
+    (0..rules.goods.len())
+        .filter(|&good| is_market_food(rules, &live, good))
+        .collect()
+}
+
+/// Whether a good is divided and held as food.
+pub(crate) fn is_market_food(rules: &Rules, live: &[Option<usize>], good: usize) -> bool {
+    let item = &rules.goods[good];
+    item.kcal > 0 && live[good].is_none() && item.category_supplied("fuel", 1) == 0
+}
+
+/// What a home's food target makes of all it has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HomeFood {
+    /// Units by good to have in its own store and accounts: what it keeps there and what it still wants.
+    pub(crate) targets: Vec<u128>,
+    /// Kcal by good that it counts on from its lots in the buildings.
+    pub(crate) barn: Vec<u128>,
+    /// The units among its targets that it buys first, for what its body is short of, in their order.
+    pub(crate) mends: Vec<crate::food_energy::mends::Mend>,
+}
+
+/// Every home's food at one moment, with what each can spare in the buildings.
+#[derive(Clone, Debug)]
+pub(crate) struct PlaceFood {
+    homes: Vec<HomeFood>,
+    spare: FoodLots,
+    /// The lots that the homes were read against.
+    lots: FoodLots,
+}
+
+impl PlaceFood {
+    /// Reads the place as it stands in `supply`, less what estates hold, with the lots divided now.
+    pub(crate) fn now(
+        rules: &Rules,
+        supply: &PlaceState,
+        prices: &[u64],
+        taste: Option<&TasteSnapshot<'_>>,
+    ) -> Result<Self, DataError> {
+        Self::of(
+            rules,
+            supply,
+            taste,
+            &FoodLots::divide(rules, supply, prices)?,
+        )
+    }
+
+    /// Reads the homes against `lots`, and what is left of each lot.
+    pub(crate) fn of(
+        rules: &Rules,
+        supply: &PlaceState,
+        taste: Option<&TasteSnapshot<'_>>,
+        lots: &FoodLots,
+    ) -> Result<Self, DataError> {
+        Self::gather(rules, supply, lots, |pop| {
+            food_targets::home_food(rules, supply, pop, taste, lots)
+        })
+    }
+
+    /// Reads the homes again after goods have moved at the place in the same noon. A home that has the food it had `then`, in the
+    /// same lots, is as it was read.
+    pub(crate) fn again(
+        &self,
+        rules: &Rules,
+        supply: &PlaceState,
+        taste: Option<&TasteSnapshot<'_>>,
+        lots: &FoodLots,
+        then: &FoodThen,
+    ) -> Result<Self, DataError> {
+        let now = FoodThen::of(rules, supply)?;
+        Self::gather(rules, supply, lots, |pop| {
+            let read = || food_targets::home_food(rules, supply, pop, taste, lots);
+            if now.held[pop] != then.held[pop] || !lots.same_for(&self.lots, pop) {
+                return read();
+            }
+            let home = self.home(pop)?;
+            debug_assert_eq!(Some(home), read().ok().as_ref());
+            Ok(home.clone())
+        })
+    }
+
+    fn gather(
+        rules: &Rules,
+        supply: &PlaceState,
+        lots: &FoodLots,
+        read: impl Fn(usize) -> Result<HomeFood, DataError>,
+    ) -> Result<Self, DataError> {
+        let mut spare = FoodLots::empty(supply, rules.goods.len());
+        let mut homes = Vec::with_capacity(supply.pops.len());
+        for pop in 0..supply.pops.len() {
+            let home = read(pop)?;
+            for (building, row) in lots.spare(rules, pop, &home)?.into_iter().enumerate() {
+                for (good, units) in row.into_iter().enumerate() {
+                    let at = spare.at(building, pop, good);
+                    spare.units[at] = units;
+                }
+            }
+            homes.push(home);
+        }
+        Ok(Self {
+            homes,
+            spare,
+            lots: lots.clone(),
+        })
+    }
+
+    pub(crate) fn home(&self, pop: usize) -> Result<&HomeFood, DataError> {
+        self.homes
+            .get(pop)
+            .ok_or_else(|| missing_data("market.pop".into(), "unknown pop"))
+    }
+
+    /// How many homes the place has.
+    pub(crate) fn homes(&self) -> usize {
+        self.homes.len()
+    }
+
+    /// What a household can part with of a food in a building.
+    pub(crate) fn spare(&self, building: usize, pop: usize, good: usize) -> u64 {
+        self.spare.of(building, pop, good)
+    }
+
+    /// What a household can part with, by building and good, once `supply` has less in its store and accounts: the same lots, read
+    /// again as [`FoodStore::spare_of`] reads them for a load.
+    pub(crate) fn spare_after(
+        &self,
+        rules: &Rules,
+        supply: &PlaceState,
+        pop: usize,
+        taste: Option<&TasteSnapshot<'_>>,
+    ) -> Result<Vec<Vec<u64>>, DataError> {
+        let home = food_targets::home_food(rules, supply, pop, taste, &self.lots)?;
+        self.lots.spare(rules, pop, &home)
+    }
+
+    /// What all the owners together can part with of a food in a building.
+    #[cfg(test)]
+    pub(crate) fn offered(&self, building: usize, good: usize) -> u128 {
+        (0..self.homes.len())
+            .map(|pop| u128::from(self.spare(building, pop, good)))
+            .sum()
+    }
+}
+
+/// The food that the homes of a place had when it was read.
+pub(crate) struct FoodThen {
+    /// Units by household and good in its own store and accounts.
+    held: Vec<Vec<u128>>,
+}
+
+impl FoodThen {
+    pub(crate) fn of(rules: &Rules, supply: &PlaceState) -> Result<Self, DataError> {
+        let goods = rules.goods.iter().enumerate();
+        let foods: Vec<usize> = goods
+            .filter(|row| row.1.kcal > 0)
+            .map(|row| row.0)
+            .collect();
+        let held = (0..supply.pops.len())
+            .map(|pop| {
+                foods
+                    .iter()
+                    .map(|&good| crate::pop_market_holding(supply, pop, good))
+                    .collect()
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self { held })
+    }
+}
+
+/// The cultures' tastes by name, empty in a game without cultures.
+type Cultures = BTreeMap<String, Vec<crate::culture_goods::CultureGood>>;
+
+/// The lots that loads are taken from at a place, and what its homes' food is reckoned with.
+pub(crate) struct FoodStore<'a> {
+    pub(crate) lots: FoodLots,
+    cultures: &'a Cultures,
+    present: Vec<bool>,
+    latitude_e4: Option<i32>,
+}
+
+impl<'a> FoodStore<'a> {
+    /// The lots of a place as it stands, less what estates hold.
+    pub(crate) fn now(
+        rules: &Rules,
+        place: &PlaceState,
+        locks: &crate::contracts::PlaceEstateLocks,
+        prices: &[u64],
+        cultures: &'a Cultures,
+        latitude_e4: Option<i32>,
+    ) -> Result<Self, DataError> {
+        let buildings = crate::unlocked_buildings(rules, place, locks)
+            .ok_or_else(|| missing_data("market.food".into(), "invalid estate locks"))?;
+        let lots = FoodLots::divide_buildings(rules, place, &buildings, prices)?;
+        let present = if cultures.is_empty() {
+            Vec::new()
+        } else {
+            place
+                .market
+                .day_presence(rules.goods.len())
+                .ok_or_else(|| missing_data("market.presence".into(), "invalid saved snapshot"))?
+        };
+        Ok(Self {
+            lots,
+            cultures,
+            present,
+            latitude_e4,
+        })
+    }
+
+    /// What one household can part with now, by building and good, with its own stores and accounts as `supply` has them.
+    pub(crate) fn spare_of(
+        &self,
+        rules: &Rules,
+        supply: &PlaceState,
+        pop: usize,
+    ) -> Result<Vec<Vec<u64>>, DataError> {
+        let taste = (!self.cultures.is_empty()).then(|| TasteSnapshot {
+            cultures: self.cultures,
+            present: &self.present,
+            latitude_e4: self.latitude_e4,
+        });
+        let home = food_targets::home_food(rules, supply, pop, taste.as_ref(), &self.lots)?;
+        self.lots.spare(rules, pop, &home)
+    }
+}
+
+#[cfg(test)]
+impl FoodStore<'static> {
+    /// The same in a game without cultures.
+    pub(crate) fn plain(
+        rules: &Rules,
+        place: &PlaceState,
+        locks: &crate::contracts::PlaceEstateLocks,
+        prices: &[u64],
+    ) -> Result<Self, DataError> {
+        static NONE: Cultures = BTreeMap::new();
+        Self::now(rules, place, locks, prices, &NONE, None)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

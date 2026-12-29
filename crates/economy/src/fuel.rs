@@ -596,7 +596,7 @@ enum FuelPass {
     Spare,
     /// Stock set aside for work, up to the year's target, but not a workshop's month of materials.
     SetAside,
-    /// A workshop's month of materials, only until the home has its near need (CK-658).
+    /// A workshop's month of materials, or a church's month of light, only until the home has its near need (CK-658, CK-801).
     WorkshopMonth,
     /// Stock earmarked for repairs, up to the year's target.
     Repairs,
@@ -656,6 +656,23 @@ fn workshop_months(
     Ok(months)
 }
 
+/// Adds to what the buildings protect the month of light that each church keeps for its services, and gives those rows (CK-801).
+fn keep_light_for_services(
+    rules: &Rules,
+    place: &PlaceState,
+    prices: &[u64],
+    locks: &crate::contracts::PlaceEstateLocks,
+    protected: &mut [Vec<u64>],
+) -> Result<BTreeMap<usize, Vec<u64>>, DataError> {
+    let light = crate::church_light::kept_from_homes(rules, place, prices, locks, protected)?;
+    for (&building, row) in &light {
+        for (protected, units) in protected[building].iter_mut().zip(row) {
+            *protected += units;
+        }
+    }
+    Ok(light)
+}
+
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -700,25 +717,21 @@ pub(super) fn draw_and_burn_with_locks(
         available.as_deref().unwrap_or(stock),
         place.pops[pop_index].consumption.hearth_milli,
     )?;
-    let (_, mut protected) = if holding < target
+    let mut protected = if holding < target
         || holding.saturating_sub(u128::from(place.pops[pop_index].consumption.comfort_milli))
             < survival_target
     {
-        let view = if locks.is_empty() {
-            None
-        } else {
-            Some(
-                locks
-                    .supply_view(place, rules)
-                    .ok_or_else(|| missing_data("fuel.estate".into(), "invalid supply view"))?,
-            )
-        };
-        super::building_supply_protection(rules, view.as_ref().unwrap_or(place), prices)?
+        protected_from_homes(rules, place, locks, prices)?
     } else {
-        (Vec::new(), Vec::new())
+        Vec::new()
     };
     let near = super::mul_div_floor(survival_target, u128::from(rules.fuel_near_pm), 1000)
         .ok_or_else(|| missing_data("fuel.draw".to_owned(), "near need overflow"))?;
+    let light = if protected.is_empty() {
+        BTreeMap::new()
+    } else {
+        keep_light_for_services(rules, place, prices, locks, &mut protected)?
+    };
     let mut months = BTreeMap::new();
     let mut assigned_drawn = false;
     for pass in FuelPass::ORDER {
@@ -727,6 +740,7 @@ pub(super) fn draw_and_burn_with_locks(
                 < survival_target
         {
             months = workshop_months(rules, place, pop_index, prices, owners, locks)?;
+            months.extend(light.clone());
         }
         for building_index in super::needs_draw_order(&place.buildings) {
             let Some(owner_shares) = owners.get(building_index) else {
@@ -879,17 +893,8 @@ pub(super) fn draw_and_burn_with_locks(
             }
         }
         if pass == FuelPass::WorkshopMonth && assigned_drawn {
-            let view = if locks.is_empty() {
-                None
-            } else {
-                Some(
-                    locks
-                        .supply_view(place, rules)
-                        .ok_or_else(|| missing_data("fuel.estate".into(), "invalid supply view"))?,
-                )
-            };
-            (_, protected) =
-                super::building_supply_protection(rules, view.as_ref().unwrap_or(place), prices)?;
+            protected = protected_from_homes(rules, place, locks, prices)?;
+            keep_light_for_services(rules, place, prices, locks, &mut protected)?;
         }
     }
     assign_comfort_with_locks(rules, place, locks)?;
@@ -947,6 +952,18 @@ pub(super) fn draw_and_burn_with_locks(
         .checked_add(burned)
         .ok_or_else(|| missing_data("fuel.burned_month".to_owned(), "total overflow"))?;
     burn_comfort(rules, pop, &ranking, ledger, degree_hours)
+}
+
+/// What each building protects of its stock from the homes, with what estates hold in it left out.
+fn protected_from_homes(
+    rules: &Rules,
+    place: &PlaceState,
+    locks: &crate::contracts::PlaceEstateLocks,
+    prices: &[u64],
+) -> Result<Vec<Vec<u64>>, DataError> {
+    let buildings = crate::unlocked_buildings(rules, place, locks)
+        .ok_or_else(|| missing_data("fuel.estate".into(), "invalid supply view"))?;
+    crate::unlocked_supply_protection(rules, place, &buildings, prices)
 }
 
 fn burn_comfort(

@@ -5,8 +5,11 @@ use super::{
     allocation::{Assignment, Inputs},
     error,
     make::MonthMake,
+    workers_part::Worked,
 };
-use crate::{BuildingState, DataError, PlaceState, spoilage};
+use crate::{
+    BuildingState, DataError, PlaceState, Rules, daily_recipe::keeping::is_fresh, spoilage,
+};
 use ck_sim::exact_ratio::ExactRatio as Q;
 use std::collections::BTreeMap;
 
@@ -58,7 +61,6 @@ impl Bucket {
         &mut self,
         source: &mut BuildingState,
         good: usize,
-        make: &mut u64,
         units: u64,
     ) -> Result<(), DataError> {
         if units == 0 {
@@ -84,7 +86,6 @@ impl Bucket {
         self.age = pantry_age;
         source.stock[good] -= units;
         ages.set(key, source_age);
-        *make = (*make).min(source.stock[good]);
         Ok(())
     }
 }
@@ -126,14 +127,18 @@ impl Pantries {
         remaining
     }
 
+    /// What a recipe of the building may use of each good, free and reserved for it. One that `keeps` food finds its fresh food in its own
+    /// building alone, as in play. It opens its own store first, so what it opens never comes from another either.
     pub(super) fn availability(
         &self,
         place: &PlaceState,
         protection: &Protection,
-        building: usize,
-        method: usize,
-        goods: usize,
+        make: &MonthMake,
+        (building, method): (usize, usize),
+        rules: &Rules,
+        keeps: bool,
     ) -> (Vec<Q>, Vec<Q>) {
+        let goods = rules.goods.len();
         let mut free = vec![Q::ZERO; goods];
         let mut reserved = free.clone();
         for g in 0..goods {
@@ -150,7 +155,10 @@ impl Pantries {
         }
         for donor in donors(place, building) {
             for (good, available) in free.iter_mut().enumerate() {
-                *available += Q::from(protection.open(donor, good));
+                if keeps && donor != building && is_fresh(&rules.goods[good]) {
+                    continue;
+                }
+                *available += Q::from(open_to(place, protection, make, building, donor, good));
             }
         }
         (free, reserved)
@@ -167,6 +175,23 @@ fn donors(place: &PlaceState, building: usize) -> impl Iterator<Item = usize> + 
             .then_some(index)
         },
     ))
+}
+
+/// What a building's recipe may open of a good in `source`. In another building it takes only what lies past the workers' part.
+fn open_to(
+    place: &PlaceState,
+    protection: &Protection,
+    make: &MonthMake,
+    building: usize,
+    source: usize,
+    good: usize,
+) -> u64 {
+    let open = protection.open(source, good);
+    if source == building {
+        return open;
+    }
+    let stock = place.buildings[source].stock[good];
+    open.min(stock.saturating_sub(make.part.held(source, good)))
 }
 
 fn whole_to_open(need: &Q) -> Result<u64, DataError> {
@@ -195,16 +220,20 @@ impl Withdrawal<'_> {
             if units == 0 {
                 break;
             }
-            let open = self.protection.open(source, good);
+            let open = open_to(
+                self.place,
+                self.protection,
+                self.monthly_make,
+                building,
+                source,
+                good,
+            );
             if let Some(row) = self.protection.free.get_mut(&Holding::Building(source)) {
                 let taken = units.min(open);
                 let kept = self.monthly_make.kept[source][good];
-                bucket.open(
-                    &mut self.place.buildings[source],
-                    good,
-                    &mut self.monthly_make.kept[source][good],
-                    taken,
-                )?;
+                let store = &mut self.place.buildings[source];
+                bucket.open(store, good, taken)?;
+                self.monthly_make.left(source, good, store.stock[good])?;
                 // What another workplace takes stands in for a sale: the makers are paid for it.
                 if source == building {
                     self.monthly_make.used(source, good, kept)?;
@@ -238,19 +267,74 @@ impl Withdrawal<'_> {
         };
         let taken = want.min(row[good]);
         let kept = self.monthly_make.kept[building][good];
-        bucket.open(
-            &mut self.place.buildings[building],
-            good,
-            &mut self.monthly_make.kept[building][good],
-            taken,
-        )?;
+        let store = &mut self.place.buildings[building];
+        bucket.open(store, good, taken)?;
+        self.monthly_make.left(building, good, store.stock[good])?;
         self.monthly_make.used(building, good, kept)?;
         row[good] -= taken;
         add(&mut self.ledger.recipe_opened[good], taken)?;
         Ok(taken)
     }
 
-    /// Debit in container-first order, including the separate successive age retirements.
+    /// How many of the units that a recipe opens come from its building's own store, which it opens first.
+    fn own_store_part(&self, (building, method): (usize, usize), good: usize, units: u64) -> u64 {
+        let reserved = self.protection.reserved_recipe.get(&(building, method));
+        let reserved = reserved.map_or(0, |row| row[good]).min(units);
+        reserved + self.protection.open(building, good).min(units - reserved)
+    }
+
+    /// The whole units of fresh food that a recipe would open in its building's own store, by good. Fresh food is never a container.
+    pub(super) fn fresh_to_open(
+        &self,
+        rules: &Rules,
+        pantries: &Pantries,
+        (building, method): (usize, usize),
+        inputs: &Inputs,
+        assignment: &Assignment,
+    ) -> Result<Vec<u64>, DataError> {
+        let mut opened = vec![0; rules.goods.len()];
+        for (good, item) in rules.goods.iter().enumerate() {
+            if !is_fresh(item) {
+                continue;
+            }
+            let rows = &assignment.physical[..inputs.non_container];
+            let need = rows.iter().fold(Q::ZERO, |total, row| total + &row[good]);
+            let buckets = [
+                pantries.free.get(&(building, good)),
+                pantries.reserved.get(&(building, method, good)),
+            ];
+            let held = buckets
+                .into_iter()
+                .flatten()
+                .fold(Q::ZERO, |held, bucket| held + bucket.total());
+            let units = whole_to_open(&(need * Q::from(1000_u64) - held).max(Q::ZERO))?;
+            opened[good] = self.own_store_part((building, method), good, units);
+        }
+        Ok(opened)
+    }
+
+    /// Take what the workers' part gives of the units that a recipe is about to open, off its homes' portions. The part and the rest give as
+    /// they stand to each other in what no other work of the building holds. Returns how many come from the building's own store, and what
+    /// each home's portion gave of them: nothing for a good that the building does not make.
+    fn open_part(
+        &mut self,
+        (building, method): (usize, usize),
+        good: usize,
+        units: u64,
+    ) -> Result<(u64, Option<Vec<u64>>), DataError> {
+        let own = self.own_store_part((building, method), good, units);
+        if !self.monthly_make.part.covers(building, good) {
+            return Ok((own, None));
+        }
+        let others = self.protection.for_other_work(building, method, good);
+        let open = self.place.buildings[building].stock[good]
+            .checked_sub(others)
+            .ok_or_else(|| error("reservation exceeds stock"))?;
+        let gave = self.monthly_make.part.work(building, good, own, open)?;
+        Ok((own, gave))
+    }
+
+    /// Debit in container-first order, including the separate successive age retirements. Returns whose the main input was, by good.
     pub(super) fn commit(
         &mut self,
         pantries: &mut Pantries,
@@ -258,7 +342,8 @@ impl Withdrawal<'_> {
         method: usize,
         inputs: &Inputs,
         assignment: &Assignment,
-    ) -> Result<(), DataError> {
+    ) -> Result<Vec<(usize, Worked)>, DataError> {
+        let mut main = Vec::new();
         for g in 0..self.ledger.recipe_opened.len() {
             let need = |rows: &[Vec<Q>]| {
                 rows.iter().fold(Q::ZERO, |total, row| total + &row[g]) * Q::from(1000_u64)
@@ -275,12 +360,29 @@ impl Withdrawal<'_> {
             free.debit(&container)?;
             let from_reserved_pantry = other.clone().min(reserved.total());
             reserved.debit(&from_reserved_pantry)?;
+            let mut worked = Worked {
+                whole: assignment.physical[0][g].clone(),
+                nobodys: assignment.physical[0][g].clone(),
+                homes: Vec::new(),
+            };
             let mut remaining = &other - from_reserved_pantry;
             let from_free_pantry = remaining.clone().min(free.total());
             free.debit(&from_free_pantry)?;
             remaining -= from_free_pantry;
             if !remaining.is_zero() {
                 let remaining_openings = whole_to_open(&remaining)?;
+                let (own, gave) = self.open_part((building, method), g, remaining_openings)?;
+                // The opened pantry has no part, and of what is opened now each home has what its portion gave. What comes out of another
+                // building's store is always the owners': it lay past the part there.
+                let each = &worked.whole * (&remaining / &other) / Q::from(remaining_openings);
+                let followed = if gave.is_some() {
+                    remaining_openings
+                } else {
+                    remaining_openings - own
+                };
+                worked.nobodys -= Q::from(followed) * &each;
+                let gave = gave.unwrap_or_default().into_iter();
+                worked.homes = gave.map(|units| Q::from(units) * &each).collect();
                 let taken =
                     self.open_reserved(reserved, building, method, g, remaining_openings)?;
                 let debit_res = remaining.clone().min(Q::from(taken) * Q::from(1000_u64));
@@ -290,7 +392,10 @@ impl Withdrawal<'_> {
                 free.debit(&(remaining - debit_res))?;
             }
             self.ledger.pantry_consumed_milli[g] += container + other;
+            if !worked.whole.is_zero() {
+                main.push((g, worked));
+            }
         }
-        Ok(())
+        Ok(main)
     }
 }

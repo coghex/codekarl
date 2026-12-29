@@ -237,7 +237,6 @@ fn payday_combines_daily_current_made_with_july_shearing_and_rolls_abandoned_bui
         .iter_mut()
         .find(|record| record.method == shear_method)
         .unwrap();
-    shear_record.shear_month.add_day(10, 8000).unwrap();
     shear_record
         .shear_month
         .add_work(&switching::Fraction::ratio(1, 4))
@@ -894,6 +893,7 @@ fn nunnery_split_keeps_linen_on_nuns_and_offers_no_water_method() {
         sea: 5,
         budget: Some(&mut budget),
         free: None,
+        hands: None,
     };
     let mut placing = Placing::new(&site, 3, &mut ground, None).unwrap();
     placing

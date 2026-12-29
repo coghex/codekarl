@@ -4,7 +4,7 @@ use super::standing_and_decision::Signs;
 use super::{
     BTreeMap, BigInt, BuildingState, CrewFactors, DataError, Earnings, Fraction, Frame,
     LevelRecord, R, RecordFigure, Rules, Span, Wanted, as_rational, method_units, missing_data,
-    paid_share, structural_upkeep,
+    paid_share, paid_units, structural_upkeep,
 };
 
 /// Work-days a place gives in a year at full staffing (CK-541 §3.0, the r4 note §1.3).
@@ -28,37 +28,6 @@ pub(super) fn development(rules: &Rules, season: &str, paydays: u8, month: u8) -
         weight += u128::from(count - 1) * u128::from(table[at]);
     }
     R::new(BigInt::from(weight), BigInt::from(12 * total))
-}
-
-/// What each good of `quantities` is worth against the place's wants: the accepted want-capped value (`super::value`), good by good,
-/// with the heat demand and each job's fuel shortage shared among the fuels in the accepted good order instead of claimed anew by
-/// every good.
-pub(super) fn value_by_good(
-    rules: &Rules,
-    quantities: &[Fraction],
-    want: &Wanted,
-    prices: &[u64],
-) -> Vec<Fraction> {
-    let mut heat = want.heat.clone();
-    let mut worth = vec![Fraction::integer(0); rules.goods.len()];
-    for (index, good) in rules.goods.iter().enumerate() {
-        if quantities[index].numerator == crate::switching::Big::default() {
-            continue;
-        }
-        let fuel = good.category_supplied("fuel", 1);
-        let count = if fuel > 0 {
-            let job = quantities[index].min(&want.jobs[index]);
-            let rest = quantities[index].saturating_sub(&job);
-            let supply = Fraction::ratio(fuel, 1000);
-            let for_heat = rest.min(&heat.div(&supply));
-            heat = heat.saturating_sub(&for_heat.mul(&supply));
-            job.add(&for_heat)
-        } else {
-            quantities[index].min(&want.goods[index])
-        };
-        worth[index] = count.mul(&Fraction::integer(u128::from(prices[index])));
-    }
-    worth
 }
 
 pub(super) fn zero() -> R {
@@ -238,6 +207,8 @@ pub(crate) fn earnings(
         .collect::<Vec<_>>();
     let goods = rules.goods.len();
     let mut made = vec![BTreeMap::<usize, R>::new(); working.len()];
+    // The part of what each level makes that it cuts from carcasses.
+    let mut cut = made.clone();
     let mut own_used = vec![BTreeMap::<usize, R>::new(); working.len()];
     let crew = CrewFactors::of(rules, &frame.place.pops, building, def)?;
 
@@ -468,7 +439,11 @@ pub(crate) fn earnings(
             remainder[at] -= need * &scale;
             for (id, amount) in &recipe.outputs_milli {
                 let good = good_index(rules, id)?;
-                *made[at].entry(good).or_insert_with(zero) += &done * ratio(*amount, 1000);
+                let amount = &done * ratio(*amount, 1000);
+                if kind == 2 {
+                    *cut[at].entry(good).or_insert_with(zero) += &amount;
+                }
+                *made[at].entry(good).or_insert_with(zero) += amount;
             }
             if kind == 2 {
                 let animal = good_index(rules, &rules.herd_species[species].animal)?;
@@ -843,7 +818,8 @@ pub(crate) fn earnings(
         .iter()
         .map(|record| record.number)
         .collect::<Vec<_>>();
-    let (credit, mut debit) = settle_values(rules, prices, frame.want, &made, &own_used, &numbers);
+    let (credit, mut debit) =
+        settle_values(rules, prices, frame.want, &made, &cut, &own_used, &numbers);
     if let Some((tallow_good, _)) = boiler_tallow.left {
         let weights = boiler_tallow
             .opening_used
@@ -937,11 +913,14 @@ pub(super) fn pick_class_needs(
 
 /// The makers' and the users' whole-number shares of each record (CK-541 §3.0): per good, the internal transfer, the sale and the
 /// purchase are each rounded once. The sale is one want-capped call over the whole surplus vector, with one shared heat balance.
+/// What of the surplus is `cut` from carcasses is worth its price whether wanted or not. A cutter is credited for all that he
+/// cuts, and the other makers share what is left of the credited units (CK-783).
 pub(super) fn settle_values(
     rules: &Rules,
     prices: &[u64],
     want: &Wanted,
     made: &[BTreeMap<usize, R>],
+    cut: &[BTreeMap<usize, R>],
     own_used: &[BTreeMap<usize, R>],
     numbers: &[u32],
 ) -> (Vec<BigInt>, Vec<BigInt>) {
@@ -949,36 +928,38 @@ pub(super) fn settle_values(
     let records = made.len();
     let mut credit = vec![BigInt::from(0); records];
     let mut debit = vec![BigInt::from(0); records];
-    let made_total = |good: usize| {
-        made.iter()
-            .filter_map(|flow| flow.get(&good))
-            .fold(zero(), |sum, item| sum + item)
-    };
-    let used_total = |good: usize| {
-        own_used
+    let total = |flows: &[BTreeMap<usize, R>], good: usize| {
+        flows
             .iter()
             .filter_map(|flow| flow.get(&good))
             .fold(zero(), |sum, item| sum + item)
     };
+    let exact = |value: &R| Fraction::from_nonnegative_rational(value).unwrap_or_default();
+    let mut cut_left = vec![Fraction::integer(0); goods];
     let mut left = vec![Fraction::integer(0); goods];
     let mut internal = vec![zero(); goods];
     for good in 0..goods {
-        let (made_g, used_g) = (made_total(good), used_total(good));
+        let (made_g, used_g) = (total(made, good), total(own_used, good));
         internal[good] = made_g.clone().min(used_g);
         let sold = made_g - &internal[good];
         if sold.is_pos() {
-            left[good] =
-                Fraction::from_nonnegative_rational(&sold).unwrap_or_else(|| Fraction::integer(0));
+            left[good] = exact(&sold);
+        }
+        // What the building uses itself comes off the cutting first.
+        let cut_sold = total(cut, good) - &internal[good];
+        if cut_sold.is_pos() {
+            cut_left[good] = exact(&cut_sold);
         }
     }
-    let worth = value_by_good(rules, &left, want, prices);
+    let paid = paid_units(rules, &left, &cut_left, want);
     for good in 0..goods {
-        let (made_g, used_g) = (made_total(good), used_total(good));
+        let (made_g, used_g) = (total(made, good), total(own_used, good));
         if made_g.is_nil() && used_g.is_nil() {
             continue;
         }
         let spent = round_half_away(&(&internal[good] * price_of(prices, good)));
-        let sale = round_half_away(&as_rational(&worth[good]));
+        let sold = as_rational(&paid[good]);
+        let sale = round_half_away(&(&sold * price_of(prices, good)));
         let bought = round_half_away(&((&used_g - &internal[good]) * price_of(prices, good)));
         let weights = |flows: &[BTreeMap<usize, R>]| {
             (0..records)
@@ -990,7 +971,17 @@ pub(super) fn settle_values(
                 })
                 .collect::<Vec<_>>()
         };
-        for (at, part) in largest_remainder(&(&spent + &sale), &weights(made), numbers) {
+        let mut makers = weights(made);
+        let cut_g = total(cut, good);
+        let others = &made_g - &cut_g;
+        if cut_g.is_pos() && others.is_pos() {
+            let share = (&internal[good] + &sold - &cut_g) / others;
+            for (at, weight) in &mut makers {
+                let own = cut[*at].get(&good).cloned().unwrap_or_else(zero);
+                *weight = (&*weight - &own) * &share + own;
+            }
+        }
+        for (at, part) in largest_remainder(&(&spent + &sale), &makers, numbers) {
             credit[at] += part;
         }
         for (at, part) in largest_remainder(&(&spent + &bought), &weights(own_used), numbers) {

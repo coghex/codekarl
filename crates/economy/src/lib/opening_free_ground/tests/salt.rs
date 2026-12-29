@@ -56,7 +56,7 @@ fn only_wood_that_is_already_provided_boils_salt() {
 fn the_herds_and_shearers_are_those_of_a_start_without_salt() {
     let mut place = listed(1);
     place.farm_units = Some(32);
-    let levels = started(&rules(20), place, &coast(4, 0));
+    let levels = started(&all_adults(rules(20)), place, &coast(4, 0));
     assert_eq!(count(&levels, "salt_boiling"), 1);
     let kept = levels
         .into_iter()

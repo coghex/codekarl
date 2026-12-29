@@ -136,7 +136,7 @@ function food.readout(score_pm, prev_pm)
   return main, nil, nil
 end
 
--- Option A two-color bar geometry in whole font pixels on a 0..2.00 yr track:
+-- Option A two-color bar geometry in whole font pixels on a 0..2.00 track:
 --   base segment: current status level (green / amber / red)
 --   gain (+delta): base fills 0..prev, cyan cap fills prev..cur (whenever prev_pm < 2000)
 --   loss (-delta): base fills 0..cur, rust tail fills cur..prev (whenever score_pm < 2000, reserving the final pixel if both round to width)
@@ -227,7 +227,7 @@ function food.place_data(place)
     expected_out_kcal = summary.expected_out_kcal,
     net_expected_kcal = summary.net_expected_kcal,
     shortfall_kcal = summary.shortfall_kcal,
-    forecast_days = summary.forecast_days,
+    need_kcal = summary.need_kcal,
     produced_kcal = summary.produced_kcal,
     used_kcal = summary.used_kcal,
     lost_kcal = summary.lost_kcal,
@@ -291,48 +291,51 @@ local function append_chart(lines, months, thresholds)
     }
   end
   lines[#lines + 1] = labels
-  lines[#lines + 1] = 'Each column is the start of the coming month; - marks one year.'
+  lines[#lines + 1] = 'Each column is the start of the coming month; - marks the full need.'
 end
 
 local function uncounted_line()
   return {{text = 'Current stores could not be counted.', colour = theme.colour('dim')}}
 end
 
--- What the household or place has now. These amounts add up to `In all`, never to the last supper's headline (CK-641).
-local function append_counted_now(lines, data, forecast_days, recorded)
+-- What the household or place can count on by its leanest day (CK-786). These amounts add up to `In all`, never to the last supper's
+-- headline (CK-641). A place's are its households' own, each to its own leanest day.
+local function append_counted_now(lines, data)
   if type(data.burn_kcal) ~= 'number' or data.burn_kcal <= 0 then return end
-  local burn = data.burn_kcal + 0.0
-  local annual_need = burn * forecast_days
-  local function years(kcal) return string.format('%.2f yr', (kcal + 0.0) / annual_need) end
-  lines[#lines + 1] = {'Annual need: ', format_kcal(annual_need), ' kcal (', format_kcal(burn), '/day)'}
+  if type(data.need_kcal) ~= 'number' or data.need_kcal <= 0 then return end
+  local burn, need = data.burn_kcal + 0.0, data.need_kcal + 0.0
+  local function share(kcal) return string.format('%.2f of need', (kcal + 0.0) / need) end
+  local days = data.kind == 'place' and '' or (', ' .. format_whole(need / burn) .. ' days')
+  lines[#lines + 1] = {'Need to the leanest day: ', format_kcal(need), ' kcal (', format_kcal(burn), '/day' .. days .. ')'}
   if type(data.counted_at) == 'table' then
     lines[#lines + 1] = {{text = 'Counted ' .. time.date(data.counted_at), colour = theme.colour('dim')}}
   end
-  if type(data.held_kcal) == 'number' then
-    lines[#lines + 1] = {
-      'In stores: ', format_kcal(data.held_kcal), ' kcal (' .. years(data.held_kcal) .. ' · ',
-      format_whole((data.held_kcal + 0.0) / burn) .. ' days)',
-    }
-  end
+  if type(data.held_kcal) ~= 'number' then return end
+  lines[#lines + 1] = {
+    'In stores: ', format_kcal(data.held_kcal), ' kcal (' .. share(data.held_kcal) .. ' · ',
+    format_whole((data.held_kcal + 0.0) / burn) .. ' days)',
+  }
+  local all = data.held_kcal + 0.0
   if type(data.expected_in_kcal) == 'number' and type(data.expected_out_kcal) == 'number' then
     local net = type(data.net_expected_kcal) == 'number' and data.net_expected_kcal
       or (data.expected_in_kcal + 0.0) - (data.expected_out_kcal + 0.0)
+    all = all + net
     lines[#lines + 1] = {
-      'Expected 12-mo net: ', format_signed_kcal(net),
+      'Expected by then: ', format_signed_kcal(net),
       ' kcal (+', format_kcal(data.expected_in_kcal), ' in / -', format_kcal(data.expected_out_kcal), ' out)',
     }
   end
   if type(data.inbound_kcal) == 'number' then
-    lines[#lines + 1] = {'In transit: ', format_kcal(data.inbound_kcal), ' kcal (' .. years(data.inbound_kcal) .. ')'}
+    all = all + data.inbound_kcal
+    lines[#lines + 1] = {'Cargo home by then: ', format_kcal(data.inbound_kcal), ' kcal (' .. share(data.inbound_kcal) .. ')'}
   end
   if type(data.shortfall_kcal) == 'number' and data.shortfall_kcal > 0 then
+    all = all + data.shortfall_kcal
     lines[#lines + 1] = {
-      'Shortfall counted as zero: +', format_kcal(data.shortfall_kcal), ' kcal (' .. years(data.shortfall_kcal) .. ')',
+      'Shortfall counted as zero: +', format_kcal(data.shortfall_kcal), ' kcal (' .. share(data.shortfall_kcal) .. ')',
     }
   end
-  if recorded and type(data.coverage_now_pm) == 'number' then
-    lines[#lines + 1] = {'In all: ', food.label(data.coverage_now_pm) .. ' yr'}
-  end
+  lines[#lines + 1] = {'In all: ', format_kcal(all), ' kcal (' .. share(all) .. ')'}
 end
 
 local function append_last_meal(lines, data, recorded)
@@ -371,9 +374,7 @@ function food.year_tooltip(data)
     return lines
   end
 
-  local forecast_days = (type(data.forecast_days) == 'number' and data.forecast_days > 0) and data.forecast_days or 365
   local recorded = data.meal_recorded ~= false
-  local days = ((score + 0.0) * forecast_days) / 1000.0
   local st_colour = food.status_colour(score, thresholds)
   local basis = 'Estimate now: '
   if recorded then
@@ -382,8 +383,8 @@ function food.year_tooltip(data)
   end
   lines[#lines + 1] = {
     basis,
-    {text = food.label(score) .. ' yr', colour = theme.colour(st_colour)},
-    ' (' .. format_whole(days) .. ' days) · ',
+    {text = food.label(score) .. ' of need', colour = theme.colour(st_colour)},
+    ' · ',
     {text = food.status_word(score, thresholds), colour = theme.colour(st_colour)},
   }
 
@@ -393,7 +394,7 @@ function food.year_tooltip(data)
     local ref = format_month_pair(data.previous_month) or 'prior month'
     lines[#lines + 1] = {
       'vs. ' .. ref .. ': ',
-      {text = dtext .. ' yr', colour = theme.colour(dcol)},
+      {text = dtext, colour = theme.colour(dcol)},
       ' (from ' .. food.label(prev) .. ')',
     }
   else
@@ -406,7 +407,7 @@ function food.year_tooltip(data)
   if data.live_failed == true then
     lines[#lines + 1] = uncounted_line()
   else
-    append_counted_now(lines, data, forecast_days, recorded)
+    append_counted_now(lines, data)
   end
   append_last_meal(lines, data, recorded)
 

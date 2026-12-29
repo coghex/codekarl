@@ -97,7 +97,15 @@ fn ck518_trial_row_shares_each_entrys_remaining_keep_room() {
             trials: &trials,
         };
         assert_eq!(
-            trial_orders_with_keep_days(&input, &prepared, &rates, &daily),
+            trial_orders_with_keep_days(
+                &input,
+                &prepared,
+                KeepRoom {
+                    rates: &rates,
+                    daily: &daily
+                }
+            )
+            .map(|food| food.orders),
             Some(expected)
         );
     }
@@ -208,7 +216,7 @@ fn pantry_energy_is_not_reused_across_overlapping_entries() {
             members: vec![0],
         },
     ];
-    let result = assign_held_with_other(&[100], &[0], &[150], &[10], &entries).unwrap();
+    let result = assign_held_with_other(&[100], &[0], &[150], &[10], &entries, None).unwrap();
     assert_eq!(result.assigned_other, vec![vec![100], vec![50]]);
     assert_eq!(result.entries[0].shortfall, 0);
     assert_eq!(result.entries[1].shortfall, 50);
@@ -238,13 +246,19 @@ fn conversion_shares_room_between_known_class_and_one_trial() {
         entries: &entries,
         trials: &trials,
     };
-    assert_eq!(convert_food(&input), Some(vec![9, 1]));
+    assert_eq!(
+        convert_food(&input).map(|food| food.orders),
+        Some(vec![9, 1])
+    );
     let held_trial = [0, 1];
     let input_with_trial = FoodConversion {
         held: &held_trial,
         ..input
     };
-    assert_eq!(convert_food(&input_with_trial), Some(vec![9, 0]));
+    assert_eq!(
+        convert_food(&input_with_trial).map(|food| food.orders),
+        Some(vec![9, 0])
+    );
 }
 
 fn price_per_taste_weighted_kcal_is_compared_exactly_at_the_largest_inputs() {
@@ -557,7 +571,8 @@ fn dairy_orders_five_buttermilk_when_milk_is_dearer_per_kcal() {
         entries: &prepared.entries,
         trials: &prepared.targets.trials,
     })
-    .unwrap();
+    .unwrap()
+    .orders;
     let buttermilk = rules
         .goods
         .iter()
@@ -612,6 +627,7 @@ fn prepared_overlapping_diet_orders_one_trial_and_counts_held_once() {
             trials: &prepared.targets.trials,
         })
         .unwrap()
+        .orders
     };
     assert_eq!(make_orders(&held)[cow], 1);
     held[cow] = 1;
@@ -759,4 +775,150 @@ fn the_wanting_of_food_works_in_whole_kcal() {
     no_trials_round_each_entry_up_without_reusing_a_limit();
     known_entries_use_a_fixed_budget_and_the_remainder_fits();
     class_chooses_a_lower_ranked_member_that_fits_and_shares_limits();
+    fresh_food_counts_for_the_days_it_keeps();
+    overlapping_entries_count_fresh_food_once_each_within_its_own_days();
+    the_last_fresh_unit_earns_no_more_than_the_days_it_keeps();
+}
+
+/// A thousand kcal of a class whose first member keeps two days at 100 kcal a day, and whose second is grain.
+fn two_day_class(shortfall: u128) -> Entry {
+    Entry {
+        shortfall,
+        share_ppm: 1_000_000,
+        members: vec![0, 1],
+    }
+}
+
+fn fresh_food_counts_for_the_days_it_keeps() {
+    let kcal = [100, 100, 100];
+    let rates = [300_000, 0, 0];
+    let limits = [1_000; 3];
+    let daily = [100_u128];
+    let keep = KeepRoom {
+        rates: &rates,
+        daily: &daily,
+    };
+    let entries = [two_day_class(1_000)];
+    // Five fresh units in the barn, or two there and three at home: two days of either, and grain for the rest.
+    for (held, other, units) in [([0, 0, 0], [500, 0, 0], 0), ([5, 0, 0], [0, 0, 0], 2)] {
+        let input = FoodConversion {
+            total: 1_000,
+            kcal: &kcal,
+            held: &held,
+            other_kcal: &other,
+            person_limits: &limits,
+            entries: &entries,
+            trials: &[],
+        };
+        let food = food_without_trials(&input, keep).unwrap();
+        assert_eq!(food.orders, [0, 8, 0]);
+        assert_eq!(food.units[0], units);
+        assert_eq!(food.other[0], 200 - 100 * units);
+
+        // With a trial of 100 kcal the excess still earns nothing: one unit of it is tried, and 700 is grain.
+        let trials = [Trial {
+            good: 2,
+            shortfall: 100,
+        }];
+        let entries = [two_day_class(900)];
+        let prepared = PreparedDiet {
+            weights: vec![WeightEntry {
+                share_pm: 1000,
+                class: true,
+                members: vec![0, 1, 2],
+            }],
+            targets: GroupTargets {
+                entries: vec![900],
+                shares_ppm: vec![1_000_000],
+                trials: trials.to_vec(),
+            },
+            entries: entries.to_vec(),
+        };
+        let tried = FoodConversion {
+            entries: &entries,
+            trials: &trials,
+            ..input
+        };
+        let food = trial_orders_with_keep_days(&tried, &prepared, keep).unwrap();
+        assert_eq!(food.orders, [0, 7, 1]);
+        assert_eq!(food.other[0] + 100 * food.units[0], 200);
+    }
+}
+
+/// Two fresh units of 100 kcal are kept for two days of 75; they earn 150, and 850 is grain of 50 kcal a unit.
+fn the_last_fresh_unit_earns_no_more_than_the_days_it_keeps() {
+    let kcal = [100, 50, 50];
+    let rates = [300_000, 0, 0];
+    let daily = [75_u128];
+    let keep = KeepRoom {
+        rates: &rates,
+        daily: &daily,
+    };
+    let entries = [two_day_class(1_000)];
+    let input = FoodConversion {
+        total: 1_000,
+        kcal: &kcal,
+        held: &[5, 0, 0],
+        other_kcal: &[0, 0, 0],
+        person_limits: &[1_000; 3],
+        entries: &entries,
+        trials: &[],
+    };
+    let food = food_without_trials(&input, keep).unwrap();
+    assert_eq!((food.units[0], food.counted), (2, 150));
+    assert_eq!(food.orders, [0, 17, 0]);
+
+    // Beside a trial of 100 kcal the entry has 900: the same 150, 750 of grain and two units of the trial.
+    let trials = [Trial {
+        good: 2,
+        shortfall: 100,
+    }];
+    let entries = [two_day_class(900)];
+    let prepared = PreparedDiet {
+        weights: vec![WeightEntry {
+            share_pm: 1000,
+            class: true,
+            members: vec![0, 1, 2],
+        }],
+        targets: GroupTargets {
+            entries: vec![900],
+            shares_ppm: vec![1_000_000],
+            trials: trials.to_vec(),
+        },
+        entries: entries.to_vec(),
+    };
+    let tried = FoodConversion {
+        entries: &entries,
+        trials: &trials,
+        ..input
+    };
+    let food = trial_orders_with_keep_days(&tried, &prepared, keep).unwrap();
+    assert_eq!((food.units[0], food.counted), (2, 150));
+    assert_eq!(food.orders, [0, 15, 2]);
+}
+
+fn overlapping_entries_count_fresh_food_once_each_within_its_own_days() {
+    let kcal = [100, 100];
+    let rates = [300_000, 0];
+    let daily = [100_u128, 50];
+    let keep = KeepRoom {
+        rates: &rates,
+        daily: &daily,
+    };
+    let entries = [two_day_class(600), two_day_class(400)];
+    for (units, counted) in [(2, 200), (3, 300), (9, 300)] {
+        let input = FoodConversion {
+            total: 1_000,
+            kcal: &kcal,
+            held: &[0, 0],
+            other_kcal: &[100 * units, 0],
+            person_limits: &[1_000; 2],
+            entries: &entries,
+            trials: &[],
+        };
+        let food = food_without_trials(&input, keep).unwrap();
+        assert_eq!(food.other, [counted, 0]);
+        // The second entry orders the fresh unit it still has room for.
+        assert_eq!(food.orders, [u128::from(units == 2), 7]);
+    }
 }

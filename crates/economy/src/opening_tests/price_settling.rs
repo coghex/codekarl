@@ -64,7 +64,7 @@ fn ck477_price_settling_leaves_stocks_and_stops_at_price_and_carry_fixed_points(
             )
         })
         .collect();
-    update_daily_prices_at(&rules, &mut state, 240).unwrap();
+    update_daily_prices_at(&rules, &mut state, 240, &BTreeMap::new()).unwrap();
     for (index, place) in state.places.iter().enumerate() {
         if iterations[index] < 240 {
             assert_eq!(
@@ -126,7 +126,7 @@ fn ck477_iteration_prices_recompute_funding_and_fuel_spare_on_frozen_stock() {
         (funded, spare)
     };
     let before = rows(&state.places[0]);
-    update_daily_prices_at(&rules, &mut state, 240).unwrap();
+    update_daily_prices_at(&rules, &mut state, 240, &BTreeMap::new()).unwrap();
     let after = rows(&state.places[0]);
     assert_eq!(state.places[0].pops[0].stock, frozen);
     assert_ne!(
@@ -134,7 +134,7 @@ fn ck477_iteration_prices_recompute_funding_and_fuel_spare_on_frozen_stock() {
         "the new prices choose different fuel spare"
     );
     assert_ne!(before.0, after.0, "the new prices recompute funded rows");
-    update_daily_prices_at(&rules, &mut state, 240).unwrap();
+    update_daily_prices_at(&rules, &mut state, 240, &BTreeMap::new()).unwrap();
     assert_eq!(state.places[0].pops[0].stock, frozen);
 }
 
@@ -181,7 +181,7 @@ fn ck477_price_cap_keeps_the_240th_real_price_step() {
         [240]
     );
     for _ in 0..240 {
-        update_daily_prices_at(&rules, &mut ordinary, 240).unwrap();
+        update_daily_prices_at(&rules, &mut ordinary, 240, &BTreeMap::new()).unwrap();
     }
     assert_eq!(
         settled.places[0].prices_milli,
@@ -199,7 +199,7 @@ fn ck477_price_cap_keeps_the_240th_real_price_step() {
         ordinary.places[0].prices_milli.clone(),
         ordinary.places[0].price_drift_carries.clone(),
     );
-    update_daily_prices_at(&rules, &mut ordinary, 240).unwrap();
+    update_daily_prices_at(&rules, &mut ordinary, 240, &BTreeMap::new()).unwrap();
     assert_ne!(
         (
             ordinary.places[0].prices_milli.clone(),

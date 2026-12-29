@@ -21,10 +21,10 @@ fn a_kept_unit_waits_for_the_day_to_end_and_never_joins_the_make() {
     let peat = good(&rules, "peat");
     let mut place = fixture(&rules, "farm", turf(&rules), 1);
     let limit = crate::building_good_cap(&rules, &place.buildings[0], peat).unwrap();
-    let mut make = MonthMake::new(&rules, &place);
+    let mut make = MonthMake::new(&rules, &place).unwrap();
     let mut receipts = Receipts::new(&rules, &place);
     let lost = receipts
-        .route_output(&rules, &place, 0, Origin::Raw, (peat, 5000))
+        .route_alone(&rules, &place, 0, Origin::Raw, (peat, 5000))
         .unwrap();
     assert_eq!(lost, 0);
     // Recipes draw from the stock, which holds nothing of today's turf yet. The room of the farm counts it.
@@ -41,7 +41,7 @@ fn a_kept_unit_waits_for_the_day_to_end_and_never_joins_the_make() {
     // Brushwood has no such rate, so what nobody takes is lost.
     let brushwood = good(&rules, "brushwood");
     let mut receipts = Receipts::new(&rules, &place);
-    let lost = receipts.route_output(&rules, &place, 0, Origin::Raw, (brushwood, 5_000_000));
+    let lost = receipts.route_alone(&rules, &place, 0, Origin::Raw, (brushwood, 5_000_000));
     assert!(lost.unwrap() > 0);
 }
 
@@ -76,7 +76,7 @@ fn a_farm_starts_the_game_with_the_turf_no_one_had_room_for() {
         fertile_cells: 100,
         ..LandCounts::default()
     };
-    let ledger = replay_place(&rules, &mut place, &land, date(769, 10, 9, 0)).unwrap();
+    let ledger = replay_place(&rules, &mut place, &land, 530_000, date(769, 10, 9, 0)).unwrap();
     let cut = ledger.gross_produced[peat];
     let (home, stack) = (place.pops[0].stock[peat], place.buildings[0].stock[peat]);
     assert!(cut > 10_000);

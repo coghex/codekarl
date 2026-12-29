@@ -57,7 +57,7 @@ pub(crate) fn spoil_place(
     }
     for slot in 0..place.buildings.len() {
         let locks =
-            crate::contracts::PlaceEstateLocks::snapshot(place, contracts).ok_or_else(fail)?;
+            crate::contracts::PlaceEstateLocks::before_parts(place, contracts).ok_or_else(fail)?;
         let building = &mut place.buildings[slot];
         let definition = rules
             .buildings
@@ -199,6 +199,19 @@ pub(crate) fn spoil_place(
                         .ok_or_else(fail)?;
                     lot.reserved_milli = lot.reserved_milli.min(backing);
                 }
+                let held = after
+                    .locked_survivors
+                    .checked_add(after.earmarked.old)
+                    .and_then(|held| held.checked_add(after.earmarked.made))
+                    .ok_or_else(fail)?;
+                let free = physical
+                    .checked_sub(loss)
+                    .and_then(|left| left.checked_sub(held))
+                    .ok_or_else(fail)?;
+                building
+                    .workers_part
+                    .spoil(key, physical, loss, free)
+                    .ok_or_else(fail)?;
                 building.stock[index] = building.stock[index].checked_sub(loss).ok_or_else(fail)?;
                 if let Some(accounts) = &mut building.storehouse_accounts {
                     accounts.communal[index] = accounts.communal[index]

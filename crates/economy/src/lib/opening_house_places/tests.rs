@@ -3,6 +3,8 @@ use crate::{
     LandCounts, NobleStart, ScenarioEconomy, StartDefaults, build_structural_state,
     complete_stage_a,
     fixtures::shipped,
+    food_energy::FoodHistory,
+    largest_remainder,
     noble_tests::{pasture, start_data},
     opening_replay::OPENING_STOCKS_RULE_VERSION,
     population::{HireCarry, Stages},
@@ -281,6 +283,8 @@ fn peasants_take_the_empty_places_and_become_labourers() {
     .unwrap();
     assert_eq!(fort.at_work("monastery", "field_hands", "labourer"), (0, 6));
     assert_eq!(fort.cells("labourer"), &adults(4, 6));
+    // The builder's forecasts were for that hiring alone.
+    assert!(fort.place().opening_food.is_empty());
 }
 
 #[test]
@@ -513,14 +517,36 @@ fn work_not_yet_harvested_is_seeded_once_from_the_final_hands() {
     .unwrap();
     let fresh: Vec<_> = fresh
         .level_records
-        .into_iter()
-        .map(|record| record.unpaid_work)
+        .iter()
+        .map(|record| record.unpaid_work.clone())
         .collect();
     assert_eq!(accounts(&fort, house), fresh);
 }
 
+/// What each household is forecast to eat of these buildings' years, by the shares that hold now.
+fn shared_out(place: &PlaceState, forecasts: &[(usize, u64)], kcal: u64) -> Vec<FoodHistory> {
+    let mut yearly = vec![0; place.pops.len()];
+    let shares = food_shares(place).unwrap();
+    for (building, units) in forecasts {
+        let (_, owners) = shares.iter().find(|(index, _)| index == building).unwrap();
+        for (total, part) in yearly
+            .iter_mut()
+            .zip(largest_remainder(*units, owners).unwrap())
+        {
+            *total += part * kcal;
+        }
+    }
+    yearly.into_iter().map(FoodHistory::seeded).collect()
+}
+
+fn histories(place: &PlaceState) -> Vec<FoodHistory> {
+    let pops = place.pops.iter();
+    pops.map(|pop| pop.consumption.food_history.clone())
+        .collect()
+}
+
 #[test]
-fn owners_food_follows_the_shares_the_turn_changed() {
+fn each_buildings_own_year_follows_the_shares_the_turn_changed() {
     // A monastery without clergy belongs to those who work there.
     let rules = rules_with_places(&[("monastery", "monastic_farming", "field_hands", 6)]);
     let mut data = start_data(Some(noble()), 4, 1, 1);
@@ -529,19 +555,13 @@ fn owners_food_follows_the_shares_the_turn_changed() {
     let (built, _) =
         build_structural_state(&fort.rules, &data, &fort.starts, START, 4, &BTreeMap::new())
             .unwrap();
-    let quality = crate::FarmlandQuality::of(&fort.starts[0].land).unwrap();
-    let calendar = settled_month(first_payday_for_start(START), START.year, START.month);
-    let mut again = built.places[0].clone();
-    reckon_owners_food(&fort.rules, &mut again, calendar, &quality).unwrap();
-    assert_eq!(
-        again.pops, built.places[0].pops,
-        "as the builder reckons it"
-    );
-
     fort.state = built;
-    // Nobody has worked at the monastery yet, so nobody owns it.
-    let house = fort.building("monastery");
+    let (house, farm) = (fort.building("monastery"), fort.building("farm"));
     let place = &mut fort.state.places[0];
+    let of_builder = place.opening_food.iter().map(|(building, _)| *building);
+    let of_builder = of_builder.collect::<BTreeSet<_>>();
+    assert!(of_builder.contains(&house) && of_builder.contains(&farm));
+    // Nobody has worked at the monastery yet, so nobody owns it.
     for slot in 0..place.pops.len() {
         if matches!(place.pops[slot].kind.as_str(), "labourer" | "peasant") {
             place.buildings[house].employment[slot] = crate::Employment::default();
@@ -549,25 +569,30 @@ fn owners_food_follows_the_shares_the_turn_changed() {
         }
     }
     place.buildings[house].heir = None;
-    reckon_owners_food(&fort.rules, place, calendar, &quality).unwrap();
-    let food_before: Vec<_> = place
-        .pops
-        .iter()
-        .map(|pop| pop.consumption.food_history.clone())
-        .collect();
-    let shares = food_shares(fort.place()).unwrap();
+    // Both had the same catch. The house's curer worked and lost a fifth of its calories, and the farm's found no salt.
+    let forecasts = [(house, 80_000), (farm, 100_000)];
+    let fish = |units: u64| BTreeMap::from([("white_fish".to_owned(), units)]);
+    place.opening_food = forecasts
+        .map(|(building, units)| (building, fish(units)))
+        .into();
+    let shares = food_shares(place).unwrap();
     fort.turn();
-    assert_ne!(food_shares(fort.place()).unwrap(), shares);
-    let mut again = fort.place().clone();
-    reckon_owners_food(&fort.rules, &mut again, calendar, &quality).unwrap();
-    assert_eq!(fort.place().pops, again.pops);
-    assert!(
-        fort.place()
-            .pops
-            .iter()
-            .zip(&food_before)
-            .any(|(pop, food)| pop.consumption.food_history != *food)
-    );
+    let place = fort.place();
+    let now = food_shares(place).unwrap();
+    assert_ne!(now, shares);
+    let owners = |index: usize| {
+        let (_, owners) = now.iter().find(|(building, _)| *building == index).unwrap();
+        let owners = owners.iter().enumerate().filter(|(_, share)| **share > 0);
+        owners.map(|(slot, _)| slot).collect::<BTreeSet<_>>()
+    };
+    assert!(!owners(house).is_empty() && owners(house) != owners(farm));
+    let goods = &fort.rules.goods;
+    let kcal = goods
+        .iter()
+        .find(|good| good.id == "white_fish")
+        .unwrap()
+        .kcal;
+    assert_eq!(histories(place), shared_out(place, &forecasts, kcal));
 }
 
 #[test]
@@ -888,5 +913,5 @@ fn ck745_a_manager_comes_from_the_household_with_most_of_its_people_idle() {
 
 #[test]
 fn the_opening_rules_have_a_new_version() {
-    assert_eq!(OPENING_STOCKS_RULE_VERSION, 36);
+    assert_eq!(OPENING_STOCKS_RULE_VERSION, 42);
 }

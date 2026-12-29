@@ -4,6 +4,7 @@ use super::*;
 use crate::fixtures::{PEASANT, THIRD, good, settle_the_rest, world};
 use crate::swap_tests::add_building;
 
+mod barn;
 mod kept;
 mod recipes;
 
@@ -57,7 +58,15 @@ fn total(place: &PlaceState, good: usize) -> u64 {
 
 fn step(rules: &Rules, place: &mut PlaceState) -> BuildingParts {
     let prices = place.prices_milli.clone();
-    supply_own_buildings(rules, place, &prices, &PlaceEstateLocks::default(), None).unwrap()
+    supply_own_buildings(
+        rules,
+        place,
+        &prices,
+        &PlaceEstateLocks::default(),
+        None,
+        None,
+    )
+    .unwrap()
 }
 
 fn day(rules: &Rules, place: PlaceState) -> PlaceState {

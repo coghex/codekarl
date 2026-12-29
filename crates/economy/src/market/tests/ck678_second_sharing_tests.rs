@@ -122,6 +122,24 @@ fn ck678_the_second_sharing_out_gives_what_the_spec_says() {
             vec![(1000, 1000), (0, 0)],
         ),
     ];
+    // CK-799: food that mends, and that nobody sells, passes its money to the next that does, and then to the rest of the step.
+    let mend = |id: &str, rank| Destination::Mend {
+        good: good(&rules, id),
+        rank,
+    };
+    let wishes = [
+        (1, 500, 500, mend("white_fish", 0)),
+        (1, 300, 300, mend("oats", 1)),
+        (1, 400, 400, herbs),
+    ];
+    let first = vec![(500, 500), (100, 100), (0, 0)];
+    let second = vec![(500, 500), (300, 300), (300, 300)];
+    assert_eq!(
+        run(&["oats", "herbs"], 600, &wishes),
+        (first.clone(), second)
+    );
+    let all = ["white_fish", "oats", "herbs"];
+    assert_eq!(run(&all, 600, &wishes), (first.clone(), first));
     for (budget, wishes, sold, first, second) in cases {
         assert_eq!(run(sold, budget, &wishes), (first.clone(), second));
         // With everything on offer the second list is the first.

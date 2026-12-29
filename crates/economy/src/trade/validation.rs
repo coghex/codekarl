@@ -416,6 +416,14 @@ pub fn validate_trade_state_at(
             }
         }
         for building in &place.buildings {
+            let accounts = building.storehouse_accounts.as_ref();
+            let store = accounts.map_or(&building.stock, |accounts| &accounts.communal);
+            if !building.workers_part.valid_for(store, pops) {
+                return Err(refuse(
+                    "workers_part".to_owned(),
+                    "exceeds the building's store, or names an invalid good or pop",
+                ));
+            }
             for (&good, &made) in &building.monthly_make {
                 let physical = building.storehouse_accounts.as_ref().map_or_else(
                     || building.stock.get(good as usize),

@@ -1,8 +1,8 @@
 //! Rank diet members and allocate food orders and keep-time limits.
 
 use super::{
-    Entry, FoodConversion, HeldAssignment, PreparedDiet, Trial, assign_held_with_other, share_out,
-    split_trial_units, trial_weights,
+    Entry, FoodConversion, FoodUse, HeldAssignment, KeepRoom, PreparedDiet, Trial,
+    assign_held_with_other, share_out, split_trial_units, trial_weights,
 };
 
 /// A diet-class member's price, kcal and culture-specific knowledge and taste.
@@ -107,14 +107,10 @@ pub fn orders_without_trials(
 pub fn trial_orders_with_keep_days(
     input: &FoodConversion<'_>,
     prepared: &PreparedDiet,
-    rates: &[u32],
-    daily: &[u128],
-) -> Option<Vec<u128>> {
-    if input.kcal.len() != input.held.len()
-        || input.kcal.len() != input.other_kcal.len()
-        || input.kcal.len() != rates.len()
-        || daily.len() != prepared.weights.len()
-    {
+    keep: KeepRoom<'_>,
+) -> Option<FoodUse> {
+    let KeepRoom { rates, daily } = keep;
+    if input.kcal.len() != rates.len() || daily.len() != prepared.weights.len() {
         return None;
     }
     let allocation = assign_held_with_other(
@@ -123,58 +119,75 @@ pub fn trial_orders_with_keep_days(
         input.other_kcal,
         input.person_limits,
         input.entries,
+        Some(keep),
     )?;
-    let held_energy = input
-        .kcal
-        .iter()
-        .zip(input.held)
-        .zip(input.other_kcal)
-        .map(|((&kcal, &units), other)| other.checked_add(u128::from(kcal).checked_mul(units)?))
-        .collect::<Option<Vec<_>>>()?;
-    let held_total = held_energy
-        .iter()
-        .try_fold(0_u128, |sum, value| sum.checked_add(*value))?;
-    let mut left = input.total.saturating_sub(held_total);
+    let mut food = FoodUse::assigned(&allocation, input.kcal.len())?;
     let mut limits = allocation.limits.clone();
-    let mut orders = vec![0_u128; input.kcal.len()];
     let mut used = vec![0_u128; daily.len()];
     for (index, entry_used) in used.iter_mut().enumerate() {
-        for (good, &rate) in rates.iter().enumerate() {
-            if matches!(crate::spoilage::keep_days(rate)?, Some(days) if days < 366) {
-                *entry_used = entry_used
-                    .checked_add(
-                        allocation.assigned[index][good]
-                            .checked_mul(u128::from(input.kcal[good]))?,
-                    )?
-                    .checked_add(allocation.assigned_other[index][good])?;
+        for good in 0..rates.len() {
+            if keep.left(index, good, 0)?.is_some() {
+                *entry_used = entry_used.checked_add(allocation.counted[index][good])?;
             }
         }
     }
     let mut trials = input.trials.to_vec();
     trials.sort_by_key(|trial| trial.good);
-    for trial in &trials {
+    // What is at hand is set against the trials first, each food that spoils within the room its entries have left.
+    for trial in &mut trials {
         let good = trial.good;
-        let unit = *input.kcal.get(good)?;
-        if unit == 0 {
-            return None;
-        }
         let weights = trial_weights(&prepared.weights, good);
         if weights.iter().all(|&weight| weight == 0) {
             return None;
         }
-        let is_perishable =
-            matches!(crate::spoilage::keep_days(rates[good])?, Some(days) if days < 366);
-        if is_perishable {
-            let held_shares = split_trial_units(input.held[good], &weights)?;
-            let other_shares = share_out(input.other_kcal[good], &weights)?;
-            for index in 0..used.len() {
-                used[index] = used[index]
-                    .checked_add(held_shares[index].checked_mul(u128::from(unit))?)?
-                    .checked_add(other_shares[index])?;
+        rates.get(good)?;
+        if keep.left(0, good, 0)?.is_none() {
+            (*trial, _) = food.count_on_trial(input, trial, trial.shortfall, None)?;
+            continue;
+        }
+        let parts = share_out(trial.shortfall, &weights)?;
+        let caps = weights
+            .iter()
+            .enumerate()
+            .map(|(index, &weight)| {
+                let left = keep.left(index, good, used[index])??;
+                Some(if weight == 0 { 0 } else { left })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let rooms = parts
+            .into_iter()
+            .zip(&caps)
+            .map(|(part, &cap)| part.min(cap))
+            .collect::<Vec<_>>();
+        let sum = |rows: &[u128]| {
+            rows.iter()
+                .try_fold(0_u128, |sum, row| sum.checked_add(*row))
+        };
+        let (room, cap) = (sum(&rooms)?, sum(&caps)?);
+        let counted;
+        (*trial, counted) = food.count_on_trial(input, trial, room, Some(cap))?;
+        // The last whole unit may have more than the trial wants; it uses up what the entries' other days have left.
+        let within = counted.min(room);
+        let slack = caps.iter().zip(&rooms).map(|(cap, room)| cap - room);
+        for (kcal, rooms) in [
+            (within, rooms.clone()),
+            (counted - within, slack.collect::<Vec<_>>()),
+        ] {
+            if kcal > 0 {
+                for (used, part) in used.iter_mut().zip(share_out(kcal, &rooms)?) {
+                    *used = used.checked_add(part)?;
+                }
             }
         }
-        let shortfall = trial.shortfall.saturating_sub(held_energy[good]);
-        let wanted = shortfall.div_ceil(u128::from(unit));
+    }
+    let mut left = input.total.saturating_sub(food.counted);
+    let mut orders = vec![0_u128; input.kcal.len()];
+    for trial in &trials {
+        let good = trial.good;
+        let unit = input.kcal[good];
+        let weights = trial_weights(&prepared.weights, good);
+        let is_perishable = keep.left(0, good, 0)?.is_some();
+        let wanted = trial.shortfall.div_ceil(u128::from(unit));
         let shares = split_trial_units(wanted, &weights)?;
         for (index, share) in shares.into_iter().enumerate() {
             if share == 0 {
@@ -276,7 +289,8 @@ pub fn trial_orders_with_keep_days(
             used[index] = used[index].checked_add(energy)?;
         }
     }
-    Some(orders)
+    food.orders = orders;
+    Some(food)
 }
 
 /// Allocate known diet rows with each perishable member's cumulative keep-time limit.
@@ -293,6 +307,7 @@ pub fn orders_with_keep_days(
         || daily.len() != assignment.entries.len()
         || daily.len() != assignment.assigned.len()
         || daily.len() != assignment.assigned_other.len()
+        || daily.len() != assignment.counted.len()
         || assignment
             .assigned
             .iter()
@@ -300,6 +315,7 @@ pub fn orders_with_keep_days(
         || assignment
             .assigned_other
             .iter()
+            .chain(&assignment.counted)
             .any(|row| row.len() != kcal.len())
     {
         return None;
@@ -314,11 +330,7 @@ pub fn orders_with_keep_days(
                 return None;
             }
             if matches!(crate::spoilage::keep_days(rates[good])?, Some(days) if days < 366) {
-                perishable_held = perishable_held
-                    .checked_add(
-                        assignment.assigned[index][good].checked_mul(u128::from(kcal[good]))?,
-                    )?
-                    .checked_add(assignment.assigned_other[index][good])?;
+                perishable_held = perishable_held.checked_add(assignment.counted[index][good])?;
             }
         }
         for &good in &entry.members {

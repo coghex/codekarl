@@ -52,6 +52,7 @@ fn a_short_saved_ore_plan_is_refused_by_the_game_loader() {
             local_pm: 0,
             cells: Vec::new(),
         }],
+        feeders: Vec::new(),
         downsize: None,
     });
     let mut archive = fs::File::open(prepared.storage.path.join("ARCH")).unwrap();

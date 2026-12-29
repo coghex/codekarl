@@ -49,12 +49,12 @@ pub fn take_daily_repair_work(
     Ok(remaining)
 }
 
-/// Exact progress planned with iron tools and makeshift pairs, before attendance.
+/// Exact progress planned with iron tools and with stones and sticks from the ground, before attendance.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepairProgress {
     /// Condition units planned with iron tools.
     pub iron: ck_sim::exact_ratio::ExactRatio,
-    /// Condition units planned with makeshift pairs.
+    /// Condition units planned with a stone and a stick.
     pub pairs: ck_sim::exact_ratio::ExactRatio,
     /// Work-days needed by the plan.
     pub work_days: ck_sim::exact_ratio::ExactRatio,
@@ -112,24 +112,20 @@ pub fn repair_requirements(
 }
 
 /// Calculate the month's iron-first progress before material clipping.
-/// Available iron and pairs are class units, and `work_per_unit` is the exact
-/// work-days per condition unit for this building's standing capacity.
+/// Available iron is in class units, `local` tells whether the place's own ground has stones and sticks for the rest (CK-778), and
+/// `work_per_unit` is the exact work-days per condition unit for this building's standing capacity.
 ///
 /// # Errors
 /// Rejects negative availability or target, or nonpositive work per unit.
 pub fn repair_progress(
     work_per_unit: &ck_sim::exact_ratio::ExactRatio,
     iron_available: &ck_sim::exact_ratio::ExactRatio,
-    pairs_available: &ck_sim::exact_ratio::ExactRatio,
+    local: bool,
     remaining_target: &ck_sim::exact_ratio::ExactRatio,
 ) -> Result<RepairProgress, &'static str> {
     use ck_sim::exact_ratio::ExactRatio as R;
     let zero = R::ZERO;
-    if work_per_unit <= &zero
-        || iron_available < &zero
-        || pairs_available < &zero
-        || remaining_target < &zero
-    {
+    if work_per_unit <= &zero || iron_available < &zero || remaining_target < &zero {
         return Err("invalid repair plan input");
     }
     let iron = (iron_available * R::from(100) / work_per_unit)
@@ -137,9 +133,11 @@ pub fn repair_progress(
         .min(remaining_target.clone());
     let fraction_of_month = &iron / R::from(6000);
     let pair_time_limit = R::from(1200) * (R::ONE - fraction_of_month);
-    let pairs = (pairs_available * R::from(100) / work_per_unit)
-        .min(pair_time_limit)
-        .min(remaining_target - &iron);
+    let pairs = if local {
+        pair_time_limit.min(remaining_target - &iron)
+    } else {
+        zero
+    };
     let work_days = (&iron + &pairs) * work_per_unit;
     Ok(RepairProgress {
         iron,

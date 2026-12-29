@@ -86,6 +86,7 @@ fn farm(rules: &Rules, units: u32, mut land: LandCounts, demand: &mut StartDeman
         land: &mut land,
         budget: Some(&mut budget),
         free: None,
+        hands: None,
     };
     let mut placing = Placing::new(&site, units, &mut ground, None).unwrap();
     placing
@@ -197,6 +198,7 @@ fn a_building_places_food_for_the_whole_place_before_salt() {
         sea: 1,
         budget: Some(&mut budget),
         free: None,
+        hands: None,
     };
     let quality = crate::FarmlandQuality::uniform(1000);
     let kept = vec![KeptLevels::default(); 2];
@@ -246,6 +248,7 @@ fn a_farm_in_its_own_part_boils_salt_once_the_places_calories_cover_its_year() {
             sea: 1,
             budget: Some(&mut budget),
             free: None,
+            hands: None,
         };
         let quality = crate::FarmlandQuality::uniform(1000);
         let kept = vec![KeptLevels::default()];

@@ -69,6 +69,7 @@ pub(crate) fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        workers_part: WorkersPart::default(),
         digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
@@ -77,6 +78,7 @@ pub(crate) fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize
         planned_move: None,
         paused_owners: std::collections::BTreeMap::new(),
         resumed: false,
+        local_tools: LocalTools::default(),
         heir: None,
         opening_owner: None,
         owner_type: None,
@@ -85,7 +87,7 @@ pub(crate) fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize
         levels,
         units: if methods == 0 { 0 } else { levels },
         method_levels: vec![0; methods],
-        level_records: Vec::new(),
+        level_records: LevelRecords::default(),
         herds: Vec::new(),
         employment: vec![Employment::default(); pops],
         stock: vec![0; goods],
@@ -357,7 +359,8 @@ pub(crate) fn cattle_farm(
         byproduct_carries: BTreeMap::new(),
         paydays_at_pause: None,
         paused_month: None,
-    }];
+    }]
+    .into();
     farm.herds = vec![0; rules.herd_species.len()];
     farm.herds[0] = head;
     farm.herd_birth_carries = vec![0; rules.herd_species.len()];

@@ -71,21 +71,25 @@ fn loads(rules: &Rules, place: &PlaceState, pop: usize, good: usize, units: u64)
     let mut place = place.clone();
     let mut goods = vec![0; rules.goods.len()];
     goods[good] = units;
+    let prices: Vec<u64> = rules
+        .goods
+        .iter()
+        .map(|good| good.base_price * 1000)
+        .collect();
+    let locks = PlaceEstateLocks::default();
+    let mut store = crate::food_lots::FoodStore::plain(rules, &place, &locks, &prices).unwrap();
     crate::trade::take(
         rules,
         &mut place,
-        &rules
-            .goods
-            .iter()
-            .map(|good| good.base_price * 1000)
-            .collect::<Vec<_>>(),
+        &prices,
         pop,
         &goods,
         &vec![0; rules.herd_species.len()],
-        &PlaceEstateLocks::default(),
+        &locks,
         &vec![0; rules.goods.len()],
         &mut crate::spoilage::Ages::default(),
         false,
+        &mut store,
     )
     .unwrap()
     .goods[good]

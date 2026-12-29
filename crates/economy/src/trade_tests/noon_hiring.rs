@@ -33,7 +33,7 @@ fn noon_contract_payment_precedes_waiting_build_wages() {
         .position(|building| building.kind == "farm")
         .unwrap();
     let mut prices = state.clone();
-    update_daily_prices_at(&rules, &mut prices, hours(at(2, 12))).unwrap();
+    update_daily_prices_at(&rules, &mut prices, hours(at(2, 12)), &BTreeMap::new()).unwrap();
     let wage_offer = prices.places[0].prices_milli[oats] * 270;
     state.places[0].buildings[farm]
         .wage_offers

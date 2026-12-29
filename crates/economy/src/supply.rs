@@ -6,7 +6,11 @@ use ck_sim::exact_ratio::ExactRatio;
 
 use num_bigint::BigInt;
 
-use crate::{DataError, Rules, fuel, missing_data, recipe};
+use crate::{
+    DataError, Rules,
+    daily_recipe::keeping::{has_keeping, is_fresh, is_keeping},
+    fuel, missing_data, recipe,
+};
 
 mod group;
 
@@ -79,8 +83,7 @@ enum MilkFoodStockKey {
         stock: Vec<u64>,
         communal: Option<Vec<u64>>,
     },
-    /// For milk-only buildings whose recipes never read stock:
-    /// `yearly_recipe_projection_inner` only mutates `stock[i]` via `checked_add(made)`.
+    /// Where the recipes that were reckoned never read stock: the forecast only mutates `stock[i]` via `checked_add(made)`.
     /// Reusing the cached value is exact iff `building.stock.len() == added.len()` and
     /// `building.stock[i].checked_add(added[i]).is_some()` for every good.
     OutputBounds(Vec<u64>),
@@ -102,6 +105,64 @@ struct MilkFoodSpoiledInputs {
     spoiled_fractions: BTreeMap<String, crate::RecipeFraction>,
 }
 
+/// What else the forecast reads where a milking method does other work too, so that the whole building is reckoned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MilkFoodOtherWork {
+    employment_jobs: Vec<BTreeMap<String, u64>>,
+    herd_grazing_sums: Vec<u64>,
+    fleece: BTreeMap<String, u64>,
+    work_in_hand: BTreeMap<String, crate::WorkInHand>,
+    pantry_milli: BTreeMap<String, u64>,
+    pantry_fractions: BTreeMap<String, crate::RecipeFraction>,
+    /// Populated only when `pantry_milli`, `pantry_fractions`, or `work_in_hand` is non-empty,
+    /// because `projected_milk_food` only touches `spoiled_*` during pantry expiry or discarded work.
+    spoiled_inputs: Option<MilkFoodSpoiledInputs>,
+}
+
+impl MilkFoodOtherWork {
+    fn from_building(building: &crate::BuildingState) -> Self {
+        let state = &building.recipe_state;
+        let has_spoilable_state = !state.pantry_milli.is_empty()
+            || !state.pantry_fractions.is_empty()
+            || !state.work_in_hand.is_empty();
+        Self {
+            employment_jobs: building
+                .employment
+                .iter()
+                .map(|entry| entry.jobs.clone())
+                .collect(),
+            herd_grazing_sums: building.herd_grazing_sums.clone(),
+            fleece: state.fleece.clone(),
+            work_in_hand: state.work_in_hand.clone(),
+            pantry_milli: state.pantry_milli.clone(),
+            pantry_fractions: state.pantry_fractions.clone(),
+            spoiled_inputs: has_spoilable_state.then(|| MilkFoodSpoiledInputs {
+                spoiled_milli: state.spoiled_milli.clone(),
+                spoiled_fractions: state.spoiled_fractions.clone(),
+            }),
+        }
+    }
+
+    fn matches(&self, building: &crate::BuildingState) -> bool {
+        let state = &building.recipe_state;
+        self.herd_grazing_sums == building.herd_grazing_sums
+            && self.employment_jobs.len() == building.employment.len()
+            && self
+                .employment_jobs
+                .iter()
+                .zip(&building.employment)
+                .all(|(jobs, entry)| *jobs == entry.jobs)
+            && self.fleece == state.fleece
+            && self.work_in_hand == state.work_in_hand
+            && self.pantry_milli == state.pantry_milli
+            && self.pantry_fractions == state.pantry_fractions
+            && self.spoiled_inputs.as_ref().is_none_or(|inputs| {
+                inputs.spoiled_milli == state.spoiled_milli
+                    && inputs.spoiled_fractions == state.spoiled_fractions
+            })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MilkFoodKey {
     year: u16,
@@ -112,17 +173,10 @@ struct MilkFoodKey {
     levels: u32,
     method_levels: Vec<u32>,
     level_records: Vec<MilkFoodLevelKey>,
-    employment_jobs: Vec<BTreeMap<String, u64>>,
     herds: Vec<u64>,
-    herd_grazing_sums: Vec<u64>,
     culture: Option<String>,
-    fleece: BTreeMap<String, u64>,
-    work_in_hand: BTreeMap<String, crate::WorkInHand>,
-    pantry_milli: BTreeMap<String, u64>,
-    pantry_fractions: BTreeMap<String, crate::RecipeFraction>,
-    /// Populated only when `pantry_milli`, `pantry_fractions`, or `work_in_hand` is non-empty,
-    /// because `projected_milk_food` only touches `spoiled_*` during pantry expiry or discarded work.
-    spoiled_inputs: Option<MilkFoodSpoiledInputs>,
+    /// None where the milk stands alone (`recipe::milk_stands_alone`).
+    other_work: Option<MilkFoodOtherWork>,
     stock_key: MilkFoodStockKey,
 }
 
@@ -131,10 +185,11 @@ impl MilkFoodKey {
         building: &crate::BuildingState,
         year: u16,
         month: u8,
+        stands_alone: bool,
         uses_stock: bool,
         added_stock: Vec<u64>,
     ) -> Self {
-        let stock_key = if uses_stock {
+        let stock_key = if uses_stock && !stands_alone {
             MilkFoodStockKey::Exact {
                 stock: building.stock.clone(),
                 communal: building
@@ -145,9 +200,6 @@ impl MilkFoodKey {
         } else {
             MilkFoodStockKey::OutputBounds(added_stock)
         };
-        let has_spoilable_state = !building.recipe_state.pantry_milli.is_empty()
-            || !building.recipe_state.pantry_fractions.is_empty()
-            || !building.recipe_state.work_in_hand.is_empty();
         Self {
             year,
             month,
@@ -168,22 +220,9 @@ impl MilkFoodKey {
                     weight_pm: r.weight_pm,
                 })
                 .collect(),
-            employment_jobs: building
-                .employment
-                .iter()
-                .map(|entry| entry.jobs.clone())
-                .collect(),
             herds: building.herds.clone(),
-            herd_grazing_sums: building.herd_grazing_sums.clone(),
             culture: building.recipe_state.culture.clone(),
-            fleece: building.recipe_state.fleece.clone(),
-            work_in_hand: building.recipe_state.work_in_hand.clone(),
-            pantry_milli: building.recipe_state.pantry_milli.clone(),
-            pantry_fractions: building.recipe_state.pantry_fractions.clone(),
-            spoiled_inputs: has_spoilable_state.then(|| MilkFoodSpoiledInputs {
-                spoiled_milli: building.recipe_state.spoiled_milli.clone(),
-                spoiled_fractions: building.recipe_state.spoiled_fractions.clone(),
-            }),
+            other_work: (!stands_alone).then(|| MilkFoodOtherWork::from_building(building)),
             stock_key,
         }
     }
@@ -197,7 +236,6 @@ impl MilkFoodKey {
             && self.kind == building.kind
             && self.method_levels == building.method_levels
             && self.herds == building.herds
-            && self.herd_grazing_sums == building.herd_grazing_sums
             && self.level_records.len() == building.level_records.len()
             && self
                 .level_records
@@ -211,24 +249,11 @@ impl MilkFoodKey {
                         && k.ore_factor_pm == r.ore_factor_pm
                         && k.weight_pm == r.weight_pm
                 })
-            && self.employment_jobs.len() == building.employment.len()
-            && self
-                .employment_jobs
-                .iter()
-                .zip(&building.employment)
-                .all(|(jobs, entry)| *jobs == entry.jobs)
             && self.culture == building.recipe_state.culture
-            && self.fleece == building.recipe_state.fleece
-            && self.work_in_hand == building.recipe_state.work_in_hand
-            && self.pantry_milli == building.recipe_state.pantry_milli
-            && self.pantry_fractions == building.recipe_state.pantry_fractions
-            && match &self.spoiled_inputs {
-                None => true,
-                Some(inputs) => {
-                    inputs.spoiled_milli == building.recipe_state.spoiled_milli
-                        && inputs.spoiled_fractions == building.recipe_state.spoiled_fractions
-                }
-            }
+            && self
+                .other_work
+                .as_ref()
+                .is_none_or(|other| other.matches(building))
             && match &self.stock_key {
                 MilkFoodStockKey::Exact { stock, communal } => {
                     *stock == building.stock
@@ -288,6 +313,16 @@ struct CachedBuilding {
     materials: Option<std::sync::Arc<BTreeSet<usize>>>,
     /// Those and the containers of the recipes, made when an owner first supplies the building.
     supplies: Option<std::sync::Arc<BTreeSet<usize>>>,
+    /// The purposes without those of the keeping recipes, made at the first meal.
+    without_keeping: WithoutKeeping,
+}
+
+#[derive(Debug)]
+enum WithoutKeeping {
+    NotReckoned,
+    /// No level of the building has a keeping recipe.
+    NoKeeper,
+    Targets(BuildingTargets),
 }
 
 fn boat_key(level: &crate::LevelRecord) -> Option<(u32, Option<crate::boat_wear::BoatWay>)> {
@@ -509,6 +544,92 @@ pub(crate) fn recipe_supplies(
     Ok(supplies)
 }
 
+/// The building's plan if its keeping recipes asked for nothing (CK-793), or none if its levels have no such recipe.
+pub(crate) fn plan_without_keeping(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    building: &crate::BuildingState,
+    index: usize,
+    prices: &[u64],
+) -> Result<Option<StockPlan>, DataError> {
+    let entry_name = "supply.keeping";
+    let year = place.supply_year;
+    let mut cache = place
+        .supply_cache
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let targets = &mut cache
+        .building_for(rules, building, year, index, prices, entry_name)?
+        .without_keeping;
+    if matches!(targets, WithoutKeeping::NotReckoned) {
+        *targets = targets_without_keeping(rules, year, building, prices, entry_name)?;
+    }
+    match targets {
+        WithoutKeeping::Targets(targets) => targets.plan(rules, building, prices).map(Some),
+        WithoutKeeping::NotReckoned | WithoutKeeping::NoKeeper => Ok(None),
+    }
+}
+
+/// Whether there is any food that keeps among these units.
+pub(crate) fn holds_lasting_food(rules: &Rules, units: &[u64]) -> bool {
+    let mut held = rules.goods.iter().zip(units);
+    held.any(|(good, &units)| units > 0 && is_lasting_food(good))
+}
+
+fn is_lasting_food(good: &crate::Good) -> bool {
+    good.kcal > 0 && !is_fresh(good)
+}
+
+/// The whole units of food that keeps which the building's plan for the year gives to its recipes, before anything goes to its upkeep
+/// (CK-795). `building` is the place's, as it stands or without what is held in it.
+pub(crate) fn recipe_food(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    building: &crate::BuildingState,
+    index: usize,
+    prices: &[u64],
+) -> Result<Vec<u64>, DataError> {
+    let mut cache = place
+        .supply_cache
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let year = place.supply_year;
+    let targets = &cache
+        .building_for(rules, building, year, index, prices, "supply.recipe_food")?
+        .targets;
+    let mut units = targets.plan_recipes(rules, building, prices)?.protected;
+    for (units, good) in units.iter_mut().zip(&rules.goods) {
+        if !is_lasting_food(good) {
+            *units = 0;
+        }
+    }
+    Ok(units)
+}
+
+fn targets_without_keeping(
+    rules: &Rules,
+    supply_year: u16,
+    building: &crate::BuildingState,
+    prices: &[u64],
+    missing_entry: &str,
+) -> Result<WithoutKeeping, DataError> {
+    let definition = definition_of(rules, building, missing_entry)?;
+    let keeps = building.level_records.iter().any(|level| {
+        let method = definition.methods.get(level.method as usize);
+        method.is_some_and(|method| has_keeping(rules, method))
+    });
+    if !keeps {
+        return Ok(WithoutKeeping::NoKeeper);
+    }
+    let mut definition = definition.clone();
+    for method in &mut definition.methods {
+        method.recipes.retain(|recipe| !is_keeping(rules, recipe));
+    }
+    targets_by(rules, supply_year, building, &definition, prices).map(WithoutKeeping::Targets)
+}
+
 /// Memoized `recipe::projected_milk_food` stored in `place.supply_cache`.
 ///
 /// # Errors
@@ -580,7 +701,14 @@ pub(crate) fn cached_projected_milk_food(
     let (value, added_stock) =
         recipe::projected_milk_food_with_added(rules, building, year, month)?;
     cache.milk_food[index] = Some((
-        MilkFoodKey::from_building(building, year, month, uses_stock, added_stock),
+        MilkFoodKey::from_building(
+            building,
+            year,
+            month,
+            recipe::milk_stands_alone(definition, building),
+            uses_stock,
+            added_stock,
+        ),
         value,
     ));
     Ok(value)
@@ -703,6 +831,7 @@ impl CacheState {
             plan: None,
             materials: None,
             supplies: None,
+            without_keeping: WithoutKeeping::NotReckoned,
         };
         slots[1] = slots[0].take();
         slots[0] = Some(fresh);
@@ -722,13 +851,8 @@ fn building_targets(
     prices: &[u64],
     missing_entry: &str,
 ) -> Result<BuildingTargets, DataError> {
-    building_targets_for_building(
-        rules,
-        &place.buildings[index],
-        place.supply_year,
-        prices,
-        missing_entry,
-    )
+    let building = &place.buildings[index];
+    building_targets_for_building(rules, building, place.supply_year, prices, missing_entry)
 }
 
 fn building_targets_for_building(
@@ -738,9 +862,27 @@ fn building_targets_for_building(
     prices: &[u64],
     missing_entry: &str,
 ) -> Result<BuildingTargets, DataError> {
-    let definition = rules
+    let definition = definition_of(rules, building, missing_entry)?;
+    targets_by(rules, supply_year, building, definition, prices)
+}
+
+fn definition_of<'a>(
+    rules: &'a Rules,
+    building: &crate::BuildingState,
+    missing_entry: &str,
+) -> Result<&'a crate::BuildingType, DataError> {
+    rules
         .building_def(&building.kind)
-        .ok_or_else(|| missing_data(missing_entry.into(), "unknown building"))?;
+        .ok_or_else(|| missing_data(missing_entry.into(), "unknown building"))
+}
+
+fn targets_by(
+    rules: &Rules,
+    supply_year: u16,
+    building: &crate::BuildingState,
+    definition: &crate::BuildingType,
+    prices: &[u64],
+) -> Result<BuildingTargets, DataError> {
     let (mut purposes, upkeep) =
         annual_targets_parts(rules, definition, building, supply_year, prices)?;
     let recipe_count = purposes.len();
@@ -765,6 +907,23 @@ impl BuildingTargets {
             building,
             prices,
             &self.purposes,
+            &self.groups,
+            self.recipe_count,
+        )
+    }
+
+    /// The plan of the recipes alone. They are planned first, so they get here what they get of the whole plan.
+    fn plan_recipes(
+        &self,
+        rules: &Rules,
+        building: &crate::BuildingState,
+        prices: &[u64],
+    ) -> Result<StockPlan, DataError> {
+        grouped_plan(
+            rules,
+            building,
+            prices,
+            &self.purposes[..self.recipe_count],
             &self.groups,
             self.recipe_count,
         )
@@ -801,6 +960,24 @@ pub enum Input {
     },
     /// A building upkeep or repair class with building-only supply values.
     BuildingClass(String),
+}
+
+impl Input {
+    /// Whether nothing but fresh food serves this input: a good that is fresh food, or a class of which every member is.
+    pub(crate) fn is_fresh_food(&self, rules: &Rules) -> bool {
+        match self {
+            Self::Good(index) => rules.goods.get(*index).is_some_and(is_fresh),
+            Self::Class { id, .. } => {
+                let mut members = rules
+                    .goods
+                    .iter()
+                    .filter(|good| good.category_supplied(id, 1) > 0)
+                    .peekable();
+                members.peek().is_some() && members.all(is_fresh)
+            }
+            Self::BuildingClass(_) => false,
+        }
+    }
 }
 
 /// An annual target in the input's own units.
@@ -875,11 +1052,13 @@ use planning::repair_daily_use;
 pub(crate) use planning::repairs_first;
 use planning::units_alone;
 
-pub(crate) use walk::{Walked, claimed_stock, walk_purposes};
+pub(crate) use walk::{Claims, Walked, claimed_stock, walk_purposes};
 
 pub use targets::annual_targets;
 use targets::annual_targets_parts;
 use targets::boat_purposes;
+pub(crate) use targets::monthly_batches;
+pub(crate) use targets::yearly_batches;
 
 pub use allocation::assign;
 pub use allocation::choose_payer;

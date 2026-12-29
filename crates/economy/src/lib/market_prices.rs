@@ -1,7 +1,7 @@
 //! Market prices.
 
 use super::{
-    DataError, EconomyState, Good, IndexedParallelIterator, IntoParallelRefMutIterator,
+    BTreeMap, DataError, EconomyState, Good, IndexedParallelIterator, IntoParallelRefMutIterator,
     ParallelIterator, Rules, TasteSnapshot, contracts, daily_market_orders_with_pop_orders,
     drift_value, good_market, missing_data,
 };
@@ -116,16 +116,17 @@ pub(super) fn update_daily_prices(
     rules: &Rules,
     state: &mut EconomyState,
 ) -> Result<(), DataError> {
-    update_daily_prices_at(rules, state, 0)
+    update_daily_prices_at(rules, state, 0, &BTreeMap::new())
 }
 
 pub(super) fn update_daily_prices_at(
     rules: &Rules,
     state: &mut EconomyState,
     now: u64,
+    latitudes: &BTreeMap<String, i32>,
 ) -> Result<(), DataError> {
     rules.validate("economy rules")?;
-    update_daily_prices_selected(rules, state, now, None, None)
+    update_daily_prices_selected(rules, state, now, None, None, Some(latitudes))
 }
 
 #[expect(
@@ -138,6 +139,7 @@ pub(super) fn update_daily_prices_selected(
     _now: u64,
     active: Option<&[bool]>,
     frozen_locks: Option<&[contracts::PlaceEstateLocks]>,
+    latitudes: Option<&BTreeMap<String, i32>>,
 ) -> Result<(), DataError> {
     if active.is_some_and(|items| items.len() != state.places.len())
         || frozen_locks.is_some_and(|items| items.len() != state.places.len())
@@ -182,6 +184,7 @@ pub(super) fn update_daily_prices_selected(
             let taste = sparse.then(|| TasteSnapshot {
                 cultures,
                 present: &presence[place_index],
+                latitude_e4: latitudes.and_then(|places| places.get(&place.id).copied()),
             });
             let locks = if let Some(locks) = frozen_locks {
                 locks[place_index].clone()

@@ -333,13 +333,23 @@ fn receive_primed_raw(
         if units == 0 {
             continue;
         }
-        if source.storehouse_accounts.is_some() {
-            crate::receive_storehouse(rules, source, None, index, units)?;
-        } else {
-            crate::receive_building(rules, source, index, units)?;
-        }
+        receive_forecast(rules, source, index, units)?;
     }
     Ok(())
+}
+
+/// Put units into the store of a forecast's building, as far as it has room; what it has no room for is returned.
+pub(super) fn receive_forecast(
+    rules: &Rules,
+    source: &mut BuildingState,
+    good: usize,
+    units: u64,
+) -> Result<u64, DataError> {
+    if source.storehouse_accounts.is_some() {
+        crate::receive_storehouse(rules, source, None, good, units)
+    } else {
+        crate::receive_building(rules, source, good, units)
+    }
 }
 
 #[expect(
@@ -518,7 +528,7 @@ pub(super) fn monthly_level_forecasts(
         &crate::standing_job_pools(def, &source)?,
         true,
     )?;
-    let project = |tools: Option<&[ExactRatio]>| {
+    let project = |tools: Option<&[ExactRatio]>, cutting: Option<&[ExactRatio]>| {
         crate::recipe::monthly_projection_with_tools(
             rules,
             def,
@@ -528,9 +538,11 @@ pub(super) fn monthly_level_forecasts(
             prices,
             Some(&production),
             tools,
+            cutting,
         )
     };
-    let upkeep = |projection: &mut crate::recipe::MonthlyRecipeProjection| {
+    let upkeep = |projection: &mut crate::recipe::MonthlyRecipeProjection,
+                  full: Option<&[LevelGross]>| {
         projected_upkeep(
             rules,
             place,
@@ -540,10 +552,11 @@ pub(super) fn monthly_level_forecasts(
             month_days,
             quality,
             projection,
+            full,
         )
     };
-    let mut projection = project(None)?;
-    let (mut gross_by_level, mut forecast) = upkeep(&mut projection)?;
+    let mut projection = project(None, None)?;
+    let (mut gross_by_level, mut forecast) = upkeep(&mut projection, None)?;
     if crate::is_craft_workshop(&source.kind)
         && forecast
             .tools
@@ -551,9 +564,13 @@ pub(super) fn monthly_level_forecasts(
             .any(|factor| *factor != ExactRatio::ONE)
     {
         // Missing tools slow a workshop, so it uses less material too (CK-657).
-        projection = project(Some(&forecast.tools))?;
-        (gross_by_level, forecast) = upkeep(&mut projection)?;
+        projection = project(Some(&forecast.tools), None)?;
+        (gross_by_level, forecast) = upkeep(&mut projection, None)?;
         forecast.without_tools();
+    } else if forecast.slows(&projection.cuts) {
+        // A butcher short of tools cuts more slowly, so he takes fewer animals. His tools stay as they were chosen (CK-783).
+        projection = project(None, Some(&forecast.cutting))?;
+        (gross_by_level, forecast) = upkeep(&mut projection, Some(&gross_by_level))?;
     }
     Ok(projection
         .values
@@ -562,8 +579,12 @@ pub(super) fn monthly_level_forecasts(
         .map(|(index, margin)| {
             let lacking = ExactRatio::ONE - &forecast.factors[index];
             let gross = &gross_by_level[index];
+            let uncut = &gross.recipes - &gross.cuts;
             LevelForecast {
-                rest: margin - &gross.recipes * &lacking - &forecast.costs[index],
+                rest: margin
+                    - uncut * &lacking
+                    - &gross.cuts * (ExactRatio::ONE - &forecast.others[index])
+                    - &forecast.costs[index],
                 loss: &gross.own * &lacking,
             }
         })
@@ -574,9 +595,18 @@ pub(super) fn monthly_level_forecasts(
 struct LevelGross {
     own: ExactRatio,
     recipes: ExactRatio,
+    /// The part of `recipes` that comes from cutting carcasses.
+    cuts: ExactRatio,
 }
 
-/// Each level's gross value in the projected month, and the upkeep and tools that it would get.
+impl LevelGross {
+    fn all(&self) -> ExactRatio {
+        &self.own + &self.recipes
+    }
+}
+
+/// Each level's gross value in the projected month, and the upkeep and tools that it would get. The tools are chosen by the
+/// value of the `full` work, which is the projection's own if none is given.
 #[expect(
     clippy::too_many_arguments,
     reason = "The upkeep reads the same frozen month as the projection."
@@ -590,6 +620,7 @@ fn projected_upkeep(
     month_days: u64,
     quality: &crate::FarmlandQuality,
     projection: &mut crate::recipe::MonthlyRecipeProjection,
+    full: Option<&[LevelGross]>,
 ) -> Result<(Vec<LevelGross>, crate::upkeep::ForecastMonthUpkeep), DataError> {
     use num_bigint::BigInt;
     let prices = &place.prices_milli;
@@ -639,27 +670,44 @@ fn projected_upkeep(
             &place.waters,
             Some((&crew, record)),
         )?);
-        let mut recipes = ExactRatio::ZERO;
-        for (id, amount) in &projection.nominal[index] {
-            let good = rules
-                .goods
+        let worth_of = |goods: &BTreeMap<String, ExactRatio>| {
+            goods
                 .iter()
-                .position(|good| good.id == *id)
-                .ok_or_else(|| missing_data("upkeep.forecast".into(), "unknown output"))?;
-            recipes += amount * BigInt::from(prices[good]);
-        }
-        gross_by_level.push(LevelGross { own, recipes });
+                .try_fold(ExactRatio::ZERO, |sum, (id, amount)| {
+                    let good = rules
+                        .goods
+                        .iter()
+                        .position(|good| good.id == *id)
+                        .ok_or_else(|| missing_data("upkeep.forecast".into(), "unknown output"))?;
+                    Ok::<_, DataError>(sum + amount * BigInt::from(prices[good]))
+                })
+        };
+        gross_by_level.push(LevelGross {
+            own,
+            recipes: worth_of(&projection.nominal[index])?,
+            cuts: worth_of(&projection.cuts[index])?,
+        });
     }
-    let totals = gross_by_level
+    let totals = full
+        .unwrap_or(&gross_by_level)
         .iter()
-        .map(|gross| &gross.own + &gross.recipes)
+        .map(LevelGross::all)
         .collect::<Vec<_>>();
+    let uses = crate::upkeep::ToolUse::forecast(
+        rules,
+        def,
+        &projection.projected,
+        &projection.pools,
+        &projection.staffed,
+    )?;
     let forecast = crate::upkeep::forecast_month_upkeep(
         rules,
         prices,
         &mut projection.projected,
         &needs,
         &totals,
+        &uses,
+        month,
     )?;
     Ok((gross_by_level, forecast))
 }

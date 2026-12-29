@@ -4,6 +4,86 @@ use super::{
     BTreeMap, BigInt, DataError, ExactRatio, Input, Purpose, Rules, missing_data, repair_daily_use,
 };
 
+/// The days of each month in which `recipe` is worked: all of them in the months of its season.
+fn worked_days(rules: &Rules, recipe: &crate::Recipe, year: u16) -> Result<[u64; 12], DataError> {
+    let season = recipe
+        .season
+        .as_ref()
+        .map(|season| {
+            rules
+                .seasons
+                .get(season)
+                .ok_or_else(|| missing_data("supply.targets".into(), "unknown season"))
+        })
+        .transpose()?;
+    let mut days = [0; 12];
+    for (month, days) in (1..=12).zip(&mut days) {
+        let worked = season
+            .is_none_or(|months| months.get(usize::from(month - 1)).copied().unwrap_or(0) > 0);
+        if worked {
+            *days = u64::from(
+                ck_sim::days_in_month(year, month)
+                    .map_err(|_| missing_data("supply.targets".into(), "invalid year"))?,
+            );
+        }
+    }
+    Ok(days)
+}
+
+/// The batches that `levels` levels make in `days` at full staffing with all their work on `recipe`.
+fn batches_in(
+    method: &crate::Method,
+    recipe: &crate::Recipe,
+    levels: u64,
+    days: u64,
+) -> Result<ExactRatio, DataError> {
+    if recipe.work_milli == 0 {
+        return Err(missing_data("supply.targets".into(), "zero work"));
+    }
+    let places = method
+        .producer
+        .as_ref()
+        .and_then(|producer| method.jobs.iter().find(|job| job.id == *producer))
+        .map_or(0, |job| u64::from(job.places));
+    Ok(ExactRatio::new(
+        BigInt::from(levels) * BigInt::from(places) * BigInt::from(days) * BigInt::from(1000),
+        BigInt::from(recipe.work_milli),
+    ))
+}
+
+/// The batches of `recipe` that `levels` levels of `method` make in a year at full staffing, with all their work on it: their
+/// producers' days in the months of its season, over the work of one batch.
+///
+/// # Errors
+/// Returns an error for a recipe without work, an unknown season or an invalid year.
+pub(crate) fn yearly_batches(
+    rules: &Rules,
+    method: &crate::Method,
+    recipe: &crate::Recipe,
+    levels: u64,
+    year: u16,
+) -> Result<ExactRatio, DataError> {
+    let days = worked_days(rules, recipe, year)?.iter().sum();
+    batches_in(method, recipe, levels, days)
+}
+
+/// The same batches by the month in which they are made.
+///
+/// # Errors
+/// As [`yearly_batches`].
+pub(crate) fn monthly_batches(
+    rules: &Rules,
+    method: &crate::Method,
+    recipe: &crate::Recipe,
+    levels: u64,
+    year: u16,
+) -> Result<Vec<ExactRatio>, DataError> {
+    worked_days(rules, recipe, year)?
+        .into_iter()
+        .map(|days| batches_in(method, recipe, levels, days))
+        .collect()
+}
+
 /// Full-staffing annual input targets, including standing paused levels.
 ///
 /// Recipe inputs are in method and recipe rank order; tools, containers and
@@ -37,12 +117,6 @@ pub(super) fn annual_targets_parts(
             .checked_add(1)
             .ok_or_else(|| missing_data("supply.targets".into(), "level overflow"))?;
     }
-    let year_days: u64 = (1..=12)
-        .map(|month| ck_sim::days_in_month(year, month).map(u64::from))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| missing_data("supply.targets".into(), "invalid year"))?
-        .into_iter()
-        .sum();
     let zero = ExactRatio::ZERO;
     let mut result = Vec::new();
     let mut tools = zero.clone();
@@ -81,14 +155,9 @@ pub(super) fn annual_targets_parts(
                 ),
             1000.into(),
         );
-        let Some(producer) = method.producer.as_deref() else {
+        if method.producer.is_none() {
             continue;
-        };
-        let places = method
-            .jobs
-            .iter()
-            .find(|job| job.id == producer)
-            .map_or(0, |job| u64::from(job.places));
+        }
         let mut recipes = Vec::new();
         for item in &method.recipes {
             if !matches!(
@@ -112,34 +181,7 @@ pub(super) fn annual_targets_parts(
             (bv * BigInt::from(a.work_milli)).cmp(&(av * BigInt::from(b.work_milli)))
         });
         for (item, _) in recipes {
-            if item.work_milli == 0 {
-                return Err(missing_data("supply.targets".into(), "zero work"));
-            }
-            let days = if let Some(season) = &item.season {
-                let months = rules
-                    .seasons
-                    .get(season)
-                    .ok_or_else(|| missing_data("supply.targets".into(), "unknown season"))?;
-                let mut days = 0_u64;
-                for month in 1..=12 {
-                    if months.get(usize::from(month - 1)).copied().unwrap_or(0) > 0 {
-                        days +=
-                            u64::from(ck_sim::days_in_month(year, month).map_err(|_| {
-                                missing_data("supply.targets".into(), "invalid month")
-                            })?);
-                    }
-                }
-                days
-            } else {
-                year_days
-            };
-            let batches = ExactRatio::new(
-                BigInt::from(count)
-                    * BigInt::from(places)
-                    * BigInt::from(days)
-                    * BigInt::from(1000),
-                BigInt::from(item.work_milli),
-            );
+            let batches = yearly_batches(rules, method, item, count, year)?;
             for requirement in crate::recipe_batch::requirements(rules, method, item)? {
                 // Fuel and comfort-profile ingredients (soap's tallow) for a method on spare fuel keep their slot and ask for none (CK-809, CK-820).
                 let target =

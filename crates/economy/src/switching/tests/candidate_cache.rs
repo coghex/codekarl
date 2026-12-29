@@ -69,6 +69,7 @@ fn ck519_forecast_makes_own_raw_input_available_to_its_recipe() {
         place: &place,
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
+        spare: &[],
     };
     let annual = joint_projection_with_upkeep(
         &rules,
@@ -90,23 +91,16 @@ fn ck519_forecast_makes_own_raw_input_available_to_its_recipe() {
 
 #[test]
 fn candidate_cache_distinguishes_record_order_and_upkeep_baselines() {
-    let (rules, place) = fixture(100, "oats");
+    let (_, place) = fixture(100, "oats");
     let building = &place.buildings[0];
     let mut other = building.clone();
     let mut second = other.level_records[0].clone();
     second.method = 1;
     second.number = 1;
     other.level_records.push(second);
-    let count = rules
-        .buildings
-        .iter()
-        .find(|item| item.id == building.kind)
-        .unwrap()
-        .methods
-        .len();
-    let original = candidate_key(&other, count, &[], 0, &[]);
+    let original = candidate_key(&other, &[], &[]);
     other.level_records.reverse();
-    assert_ne!(original, candidate_key(&other, count, &[], 0, &[]));
+    assert_ne!(original, candidate_key(&other, &[], &[]));
     other.level_records.reverse();
     other.level_records[0].upkeep_year.insert(
         "tools".into(),
@@ -116,14 +110,14 @@ fn candidate_cache_distinguishes_record_order_and_upkeep_baselines() {
             ..Default::default()
         },
     );
-    assert_ne!(original, candidate_key(&other, count, &[], 0, &[]));
-    let whole = candidate_key(&other, count, &[], 0, &[]);
+    assert_ne!(original, candidate_key(&other, &[], &[]));
+    let whole = candidate_key(&other, &[], &[]);
     other.level_records[0]
         .upkeep_year
         .get_mut("tools")
         .unwrap()
         .worker_days_fraction = ExactRatio::from_signed(1, 3);
-    assert_ne!(whole, candidate_key(&other, count, &[], 0, &[]));
+    assert_ne!(whole, candidate_key(&other, &[], &[]));
 }
 
 #[test]
@@ -172,9 +166,7 @@ fn switch_forecast_and_commit_share_the_seeded_sex_settlement() {
         &def,
         0,
         &[0],
-        1,
-        &[None],
-        &[],
+        &[level_group(1, &[None])],
         768,
         5,
         &prices,
@@ -200,9 +192,7 @@ fn switch_forecast_and_commit_share_the_seeded_sex_settlement() {
         &def,
         0,
         &[0],
-        1,
-        &[None],
-        &[],
+        &[level_group(1, &[None])],
         768,
         5,
         &prices,
@@ -268,7 +258,7 @@ fn shared_place_look_matches_fresh_context_before_and_after_a_move() {
     test_offers(def, &mut place.buildings[0]);
     let jobs = BTreeMap::from([("oats".into(), 100_000)]);
     let context =
-        PlaceLookContext::new(&rules, &place, &land, &jobs, 5, Some(768), &prices).unwrap();
+        PlaceLookContext::new(&rules, &place, &land, &jobs, 5, Some(768), &prices, None).unwrap();
     let fresh = look_in_year(&rules, &place, &land, 0, 5, Some(768), &prices, &jobs).unwrap();
     let shared = look_in_year_with_context(
         &rules,
@@ -289,7 +279,7 @@ fn shared_place_look_matches_fresh_context_before_and_after_a_move() {
         crate::PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
     test_make_move(&rules, &mut place, 0, entry, 768, 5, 1000, &mut ledger).unwrap();
     let rebuilt =
-        PlaceLookContext::new(&rules, &place, &land, &jobs, 5, Some(768), &prices).unwrap();
+        PlaceLookContext::new(&rules, &place, &land, &jobs, 5, Some(768), &prices, None).unwrap();
     let fresh = look_in_year(&rules, &place, &land, 0, 5, Some(768), &prices, &jobs).unwrap();
     let shared = look_in_year_with_context(
         &rules,

@@ -44,6 +44,7 @@ fn winter_material_move_keeps_its_owner_and_claim_until_reopening() {
         ore_claims: Vec::new(),
         sources: vec![chosen.level],
         grounds: vec![chosen.ground.clone()],
+        feeders: Vec::new(),
     };
     let selected = chosen.plan.as_ref().unwrap_or(&fallback);
     let building = &mut place.buildings[0];
@@ -69,6 +70,7 @@ fn winter_material_move_keeps_its_owner_and_claim_until_reopening() {
         sources,
         target: 2,
         grounds: selected.grounds.clone(),
+        feeders: Vec::new(),
         downsize: None,
     });
     let clay_good = good_at(&rules, "clay");
@@ -194,6 +196,7 @@ fn planned_moves_recheck_shared_land_in_building_order() {
                 }],
                 target: 0,
                 grounds: vec![Some("pasture".into())],
+                feeders: Vec::new(),
                 downsize: None,
             });
         }
@@ -330,8 +333,8 @@ fn a_level_waits_for_the_harvest_is_paid_its_crop_and_then_moves() {
     );
     assert_eq!(
         wood_surplus(&rules, &state, &land, 8),
-        (true, 145, 6),
-        "the surplus includes CK-499's forecast iron-tool cost"
+        (true, 719, 30),
+        "the surplus and its margin include CK-499's forecast iron-tool cost"
     );
     // A single September day pays one day of the harvest, not a whole month.
     let mut paid = state.clone();

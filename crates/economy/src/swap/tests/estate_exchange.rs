@@ -240,6 +240,7 @@ fn place_market_snapshot_matches_accepted_base_with_locks_and_taste() {
     let taste = crate::TasteSnapshot {
         cultures: &cultures,
         present: &present,
+        latitude_e4: None,
     };
 
     let snapshot = PlaceMarketSnapshot::new(&rules, &place, Some(&taste), &locks).unwrap();

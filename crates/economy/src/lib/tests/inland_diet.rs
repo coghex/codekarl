@@ -23,6 +23,7 @@ fn inland_place(
         month_opening_prices_milli: Vec::new(),
         supply_cache: supply::Cache::default(),
         supply_year: 768,
+        now: ck_sim::GameTime::from_hours(24),
         id: "inland".to_owned(),
         pops,
         buildings,
@@ -44,6 +45,7 @@ fn inland_place(
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
+        opening_food: Vec::new(),
     }
 }
 
@@ -89,7 +91,7 @@ fn inland_pops_keep_the_profile_share_of_every_other_food() {
 }
 
 #[test]
-fn owner_reserve_and_rent_basket_hold_fish_at_a_place_with_no_sea() {
+fn a_farm_keeps_its_owners_fresh_fish_and_the_rent_basket_holds_fish_with_no_sea() {
     let rules = direct_diet_fixture();
     let fish = good_at(&rules, "white_fish");
     let mut building = reserve_test_building(1, 0);
@@ -100,10 +102,14 @@ fn owner_reserve_and_rent_basket_hold_fish_at_a_place_with_no_sea() {
         vec![inland_pop(&rules, "peasant", 100, &[])],
         vec![building],
     );
-    // CK-518 r27 §4.1 makes the 60-day kcal reserve exceed 1,000 lb.
+    // Fresh fish counts for the few days it keeps, so the farm holds that much of it for the home and offers the rest (CK-810).
+    let mut empty = place.clone();
+    empty.buildings[0].stock[fish] = 0;
+    let counted = live_food_targets(&rules, &empty, 0).unwrap()[fish];
+    assert_eq!(counted, 26);
     assert_eq!(
         daily_market_orders(&rules, &place).unwrap().sell_units[fish],
-        0
+        1000 - counted
     );
     // At 370 kcal/lb and price 8, the 30-day basket uses six lb of fish.
     assert_eq!(
@@ -183,7 +189,7 @@ fn two_places_that_differ_only_in_their_sea_cells_give_the_same_orders_and_baske
             .iter_mut()
             .find(|building| building.kind == "farm")
             .unwrap()
-            .stock[1] = 1000;
+            .stock[1] = 2000;
     }
     let (inland, coast) = (&state.places[0], &state.places[1]);
     assert_ne!(inland.pops[0].id, coast.pops[0].id);
@@ -196,19 +202,25 @@ fn two_places_that_differ_only_in_their_sea_cells_give_the_same_orders_and_baske
     assert_eq!(inland.prices_milli, coast.prices_milli);
     let orders = daily_market_orders(&rules, inland).unwrap();
     assert_eq!(orders, daily_market_orders(&rules, coast).unwrap());
-    assert!(
-        orders.buy_units[1] > 0,
-        "the peasants want fish at both places"
-    );
     let farm = inland
         .buildings
         .iter()
-        .find(|building| building.kind == "farm")
+        .position(|building| building.kind == "farm")
         .expect("both places start the farm");
-    assert_eq!(farm.stock[1], 1000, "with fish in its store");
     assert_eq!(
-        orders.sell_units[1], 820,
-        "the farm and served storehouse share the owner's 360-pound reserve, leaving 180 against the farm's stock"
+        inland.buildings[farm].stock[1], 2000,
+        "with fish in its store"
+    );
+    // The home counts on part of its farm's fish, so it wants none, and the farm offers the rest.
+    let mut bare = inland.clone();
+    bare.buildings[farm].stock[1] = 0;
+    let counted: u128 = (0..bare.pops.len())
+        .map(|pop| live_food_targets(&rules, &bare, pop).unwrap()[1])
+        .sum();
+    assert!((1..2000).contains(&counted), "{counted}");
+    assert_eq!(
+        (orders.buy_units[1], orders.sell_units[1]),
+        (0, 2000 - counted)
     );
     assert_eq!(
         rent_basket_milli(&rules, inland, "peasant", 30),

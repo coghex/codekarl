@@ -488,7 +488,7 @@ fn the_rent_counters_roll_with_the_existing_counters_on_the_first_and_are_saved(
         .job(0, 0, 2);
     let mut place = place_of(&rules, &[("demesne", 1)], vec![tenant], &[("oats", 1300)]);
     place.buildings[0].method_levels[0] = 1;
-    place.buildings[0].level_records = vec![tests::level(0, 0, Some("pasture"), 13)];
+    place.buildings[0].level_records = vec![tests::level(0, 0, Some("pasture"), 13)].into();
     pay_rent(&rules, &mut place, 0, 30);
     // 3 due, one 1.3 unit held: paid 1.3, short 1.7 (the whole store is paid; the rest is unpaid).
     assert_eq!(paid_and_short(&place.pops[0]), (1300, 1700));

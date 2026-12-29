@@ -114,6 +114,7 @@ pub(super) fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        workers_part: WorkersPart::default(),
         digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
@@ -122,6 +123,7 @@ pub(super) fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize
         planned_move: None,
         paused_owners: std::collections::BTreeMap::new(),
         resumed: false,
+        local_tools: LocalTools::default(),
         heir: None,
         opening_owner: None,
         owner_type: None,
@@ -130,7 +132,7 @@ pub(super) fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize
         levels,
         units: if methods == 0 { 0 } else { levels * 5 },
         method_levels,
-        level_records: Vec::new(),
+        level_records: LevelRecords::default(),
         herds: Vec::new(),
         employment: vec![Employment::default(); pops],
         stock: vec![0; goods],
@@ -172,6 +174,7 @@ pub(super) fn place_of(
         month_opening_prices_milli: Vec::new(),
         supply_cache: supply::Cache::default(),
         supply_year: 768,
+        now: ck_sim::GameTime::from_hours(24),
         id: "fixture".to_owned(),
         pops: Vec::new(),
         buildings: buildings
@@ -196,6 +199,7 @@ pub(super) fn place_of(
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
+        opening_food: Vec::new(),
     };
     for (id, price) in prices {
         place.prices_milli[good(rules, id)] = *price;

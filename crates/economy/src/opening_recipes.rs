@@ -1,15 +1,20 @@
-//! The opening's full-staffing, shared-processor food projection.
+//! The opening's shared-processor food projection, at full staffing or with the hands that the start counts (CK-815).
 
 use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::BigInt;
 
-use crate::{BuildingType, DataError, LevelRecord, RecipeInput, Rules, missing_data, recipe};
+use crate::{
+    BuildingType, DataError, LevelRecord, RecipeInput, Rules, missing_data,
+    opening_hands::{self, LevelHands},
+    recipe,
+};
 
 fn zero() -> ExactRatio {
     ExactRatio::ZERO
 }
 
 /// Project a 70%-of-room herd through one year's milk and growth processing.
+#[cfg(test)]
 pub(crate) fn project(
     rules: &Rules,
     definition: &BuildingType,
@@ -19,10 +24,11 @@ pub(crate) fn project(
     start_month: u8,
 ) -> Result<Vec<ExactRatio>, DataError> {
     let start = (start_year, start_month);
-    project_herds(rules, definition, records, None, culture, start)
+    project_herds(rules, definition, (records, None), None, culture, start)
 }
 
-/// As `project`, with the `given` herds, the heads of each kind of animal, in place of 70% of their room.
+/// As `project`, with the `given` herds, the heads of each kind of animal, in place of 70% of their room, and with the hands that each
+/// of the levels has: a herd without its herders gives less, and milkers and butchers work the days they have.
 #[expect(
     clippy::too_many_lines,
     reason = "The projection follows each opening month in settlement order"
@@ -30,20 +36,30 @@ pub(crate) fn project(
 pub(crate) fn project_herds(
     rules: &Rules,
     definition: &BuildingType,
-    records: &[LevelRecord],
+    (records, hands): (&[LevelRecord], Option<&[LevelHands]>),
     given: Option<&[u64]>,
     culture: &str,
     (start_year, start_month): (u16, u8),
 ) -> Result<Vec<ExactRatio>, DataError> {
     let mut heads = vec![zero(); rules.herd_species.len()];
-    let mut counts = vec![0_u64; definition.methods.len()];
-    for record in records {
+    let mut room = heads.clone();
+    let mut producers = vec![0_u64; definition.methods.len()];
+    for (number, record) in records.iter().enumerate() {
         let index = record.method as usize;
         let method = definition
             .methods
             .get(index)
             .ok_or_else(|| missing_data("opening.recipes".into(), "unknown method"))?;
-        counts[index] += 1;
+        let full;
+        let level = if let Some(hands) = hands {
+            hands
+                .get(number)
+                .ok_or_else(|| missing_data("opening.recipes".into(), "a level has no hands"))?
+        } else {
+            full = opening_hands::crew(&mut None, method, Some(record));
+            &full
+        };
+        producers[index] += level.producing(method).0;
         let Some(name) = &method.herding else {
             continue;
         };
@@ -64,13 +80,24 @@ pub(crate) fn project_herds(
             .and_then(|values| values.get(name))
             .copied()
             .unwrap_or(0);
-        heads[species] += ExactRatio::new(
+        let grazed = ExactRatio::new(
             BigInt::from(capacity) * BigInt::from(grazing) * 7,
             10_000.into(),
         );
+        heads[species] += &grazed * opening_hands::share(level.working(method));
+        room[species] += grazed;
     }
     if let Some(given) = given {
-        heads = given.iter().copied().map(ExactRatio::from).collect();
+        for ((heads, room), given) in heads.iter_mut().zip(room).zip(given) {
+            // The herders have the part of the given herd that they have of its room.
+            *heads = if room == zero() {
+                room
+            } else if *heads == room {
+                ExactRatio::from(*given)
+            } else {
+                ExactRatio::from(*given) * &*heads / room
+            };
+        }
     }
     let mut growth = vec![zero(); heads.len()];
     for (index, species) in rules.herd_species.iter().enumerate() {
@@ -95,19 +122,11 @@ pub(crate) fn project_herds(
         }
         let mut milked = heads.clone();
         for (method_index, method) in definition.methods.iter().enumerate() {
-            if counts[method_index] == 0 || method.recipes.is_empty() {
+            if producers[method_index] == 0 || method.recipes.is_empty() {
                 continue;
             }
-            let Some(producer) = method.producer.as_ref() else {
-                continue;
-            };
-            let places = method
-                .jobs
-                .iter()
-                .find(|job| &job.id == producer)
-                .map_or(0, |job| job.places);
             let capacity = ExactRatio::from_integer(
-                BigInt::from(places) * BigInt::from(counts[method_index]) * BigInt::from(days),
+                BigInt::from(producers[method_index]) * BigInt::from(days),
             );
             let mut candidates = Vec::new();
             let mut mapped = Vec::new();

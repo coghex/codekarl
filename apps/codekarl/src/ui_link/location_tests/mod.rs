@@ -1529,13 +1529,13 @@ end
 local stores, burns = {stores}, {burns}
 for _, data in ipairs({{food_lib.place_data(stores), stores.pops[1].food_energy}}) do
   local text = said(data)
-  local headline = tonumber(text:match('Estimate now: ([%d.]+) yr'))
-  local held = tonumber(text:match('In stores: %S+ kcal %(([%d.]+) yr'))
+  local headline = tonumber(text:match('Estimate now: ([%d.]+) of need'))
+  local held = tonumber(text:match('In stores: %S+ kcal %(([%d.]+) of need'))
   assert(headline > 1e13 and math.abs(held / headline - 1) < 1e-12, 'stores account for the headline: ' .. text)
 end
 local text = said(food_lib.place_data(burns))
-assert(text:find('Last supper: 0.70 yr', 1, true) and text:find('(20000000000000.00M/day)', 1, true), text)
-assert(text:find('In stores: 0 kcal (0.00 yr', 1, true) and text:find('In all: 0.00 yr', 1, true), text)
+assert(text:find('Last supper: 0.70 of need', 1, true) and text:find('(20000000000000.00M/day)', 1, true), text)
+assert(text:find('In stores: 0 kcal (0.00 of need', 1, true) and text:find('In all: 0 kcal (0.00 of need)', 1, true), text)
 assert(text:find('(100%)', 1, true) and not text:find('could not be counted', 1, true), text)
 note('past_64_bits_ok')
 "
@@ -1544,7 +1544,7 @@ note('past_64_bits_ok')
 
 const DEMO_MAIN_CHECKS: &str = r"
 local pop = VIEWS[1].cards.pops[1]
-pop.food_energy = {sustainability_pm=500, eaten_kcal=800, burn_kcal=1000, protein_pm=120,
+pop.food_energy = {sustainability_pm=500, eaten_kcal=800, burn_kcal=1000, need_kcal=365000, protein_pm=120,
   nutrients_pm={250, 1000, 1000, 1000, 1000}, cold_pm=200, adult_weight_pm=800,
   necessity_parts_pm={900, 1000, 700, 1000}, necessity_weights_pm={500, 100, 150, 250},
   nicety_parts_pm={400, 600}, year={}}
@@ -1623,9 +1623,9 @@ end
 local pop = VIEWS[1].cards.pops[1]
 local forecast = food_lib.year_tooltip(pop.food_energy)
 assert(forecast.title == 'food for the year', 'food tooltip title')
-assert(tip_text(forecast[1]) == 'Last supper: 0.50 yr (183 days) · shortage', 'headline status')
+assert(tip_text(forecast[1]) == 'Last supper: 0.50 of need · shortage', 'headline status')
 assert(tip_text(forecast[2]):find('no prior month yet', 1, true), 'no prior month line')
-assert(tip_text(forecast[3]):find('Annual need:', 1, true), 'annual need line')
+assert(tip_text(forecast[3]):find('Need to the leanest day:', 1, true), 'need line')
 assert(tip_text(forecast[4]):find('Last meal: 800 / 1.0k kcal (80%)', 1, true), 'last meal pct')
 -- 12 measured columns on full, partial (4-month), and empty projections with identical column widths.
 local axis_w, col_w = food_lib.chart_metrics()
@@ -1669,16 +1669,16 @@ assert(bwo == 100 and dxo == 0 and dwo == 0 and dco == nil, 'off-scale both>=200
 -- Overflow-safe Lua 5.4 display arithmetic (including math.maxinteger / 1) & opening/first-closed seeded pop labels.
 local huge_tip = food_lib.year_tooltip({
   sustainability_pm = 1000, burn_kcal = 30000000000000000, eaten_kcal = 30000000000000000,
-  held_kcal = 30000000000000000, expected_in_kcal = 100, expected_out_kcal = 50,
+  need_kcal = math.maxinteger, held_kcal = 30000000000000000, expected_in_kcal = 100, expected_out_kcal = 50,
   last_month_in_kcal = 5000, last_month_out_kcal = 1000, month_closed = false, month_includes_seed = true,
   month_date = {year = 768, month = 10},
 })
-assert(not tip_text(huge_tip[3]):find('-', 1, true), 'large burn*365 does not wrap negative')
+assert(not tip_text(huge_tip[3]):find('-', 1, true), 'a large need does not wrap negative')
 local huge_blob = {}
 for _, ln in ipairs(huge_tip) do huge_blob[#huge_blob + 1] = tip_text(ln) end
 assert(table.concat(huge_blob, '\n'):find('Month in progress (Oct 768, includes opening seed)', 1, true), 'unclosed pop month warns opening seed')
 local maxint_tip = food_lib.year_tooltip({
-  sustainability_pm = 1000, burn_kcal = 1, eaten_kcal = 1, held_kcal = math.maxinteger,
+  sustainability_pm = 1000, burn_kcal = 1, eaten_kcal = 1, need_kcal = 365, held_kcal = math.maxinteger,
   last_month_in_kcal = 100, last_month_out_kcal = 0, month_closed = true, month_includes_seed = true,
   month_date = {year = 768, month = 10},
 })
@@ -1704,7 +1704,7 @@ place_card.sustainability_pm = 1140
 place_card.food_summary = {
   meal_recorded = true, burn_kcal = 1100, eaten_kcal = 1100, held_kcal = 280400,
   inbound_kcal = 15200, expected_in_kcal = 198000, expected_out_kcal = 36000,
-  forecast_days = 365, produced_kcal = 61400, used_kcal = 11200, lost_kcal = 2000,
+  need_kcal = 401500, produced_kcal = 61400, used_kcal = 11200, lost_kcal = 2000,
   month_closed = true, month_date = {year = 768, month = 10},
   previous_sustainability_pm = 1020, previous_month = {year = 768, month = 10},
 }
@@ -1758,10 +1758,10 @@ local place_tip = food_lib.year_tooltip(food_lib.place_data(place_card))
 local place_joined = {}
 for _, ln in ipairs(place_tip) do place_joined[#place_joined + 1] = tip_text(ln) end
 local place_blob = table.concat(place_joined, '\n')
-assert(place_blob:find('vs. Oct 768: +0.12 yr (from 1.02)', 1, true), 'place tooltip MoM')
+assert(place_blob:find('vs. Oct 768: +0.12 (from 1.02)', 1, true), 'place tooltip MoM')
 assert(place_blob:find('In stores: 280.4k kcal', 1, true), 'place tooltip held stores')
-assert(place_blob:find('Expected 12-mo net: +162.0k kcal', 1, true), 'place tooltip expected flow')
-assert(place_blob:find('In transit: 15.2k kcal', 1, true), 'place tooltip inbound')
+assert(place_blob:find('Expected by then: +162.0k kcal', 1, true), 'place tooltip expected flow')
+assert(place_blob:find('Cargo home by then: 15.2k kcal', 1, true), 'place tooltip inbound')
 assert(place_blob:find('Last meal: 1.1k / 1.1k kcal (100%)', 1, true), 'place tooltip last meal')
 assert(place_blob:find('Last closed month (Oct 768): +61.4k prod · -11.2k used · -2.0k lost', 1, true), 'place tooltip monthly balance labels used not eaten')
 -- Each state the last supper and the count can be in (CK-641): what is said, line by line, above the month balance.
@@ -1769,7 +1769,7 @@ do
   local function said(changes)
     local data = {
       sustainability_pm = 1140, meal_recorded = true, no_meal_reason = false, burn_kcal = 1000, meal_burn_kcal = 1100,
-      eaten_kcal = 1100, supper_at = {year = 768, month = 10, day = 31, hour = 18}, forecast_days = 365,
+      eaten_kcal = 1100, supper_at = {year = 768, month = 10, day = 31, hour = 18}, need_kcal = 365000,
       counted_at = {year = 768, month = 11, day = 1, hour = 13}, live_failed = false, coverage_now_pm = 821,
       held_kcal = 100000, inbound_kcal = 0, expected_in_kcal = 236000, expected_out_kcal = 36000,
       net_expected_kcal = 200000, shortfall_kcal = 0,
@@ -1788,29 +1788,30 @@ do
     assert(got == wanted, name .. ': ' .. got)
   end
   local no_month = 'Month-over-month: — (no prior month yet)'
-  local need, counted = 'Annual need: 365.0k kcal (1.0k/day)', 'Counted 1 Nov 768 · 13:00'
-  local stores = 'In stores: 100.0k kcal (0.27 yr · 100 days)'
-  local net, transit = 'Expected 12-mo net: +200.0k kcal (+236.0k in / -36.0k out)', 'In transit: 0 kcal (0.00 yr)'
+  local need, counted = 'Need to the leanest day: 365.0k kcal (1.0k/day, 365 days)', 'Counted 1 Nov 768 · 13:00'
+  local stores = 'In stores: 100.0k kcal (0.27 of need · 100 days)'
+  local net, transit = 'Expected by then: +200.0k kcal (+236.0k in / -36.0k out)', 'Cargo home by then: 0 kcal (0.00 of need)'
+  local in_all = 'In all: 300.0k kcal (0.82 of need)'
   local uncounted = 'Current stores could not be counted.'
-  check('recorded', {}, {'Last supper, 31 Oct: 1.14 yr (416 days) · sufficient', no_month, need, counted, stores, net, transit,
-    'In all: 0.82 yr', 'Last meal: 1.1k / 1.1k kcal (100%)'})
+  check('recorded', {}, {'Last supper, 31 Oct: 1.14 of need · sufficient', no_month, need, counted, stores, net, transit,
+    in_all, 'Last meal: 1.1k / 1.1k kcal (100%)'})
   for reason, meal in pairs({opening = 'no meal yet', not_recorded = 'none recorded at the last supper'}) do
     check(reason, {sustainability_pm = 821, meal_recorded = false, no_meal_reason = reason, supper_at = false, eaten_kcal = 0,
-      meal_burn_kcal = 0}, {'Estimate now: 0.82 yr (300 days) · caution', no_month, need, counted, stores, net, transit,
+      meal_burn_kcal = 0}, {'Estimate now: 0.82 of need · caution', no_month, need, counted, stores, net, transit, in_all,
       'Last meal: ' .. meal})
   end
   check('nobody home', {sustainability_pm = false, meal_recorded = false, no_meal_reason = 'nobody_home'}, {'Nobody is at home to feed.'})
-  local failed = {live_failed = true, coverage_now_pm = false, held_kcal = false, inbound_kcal = false,
+  local failed = {live_failed = true, coverage_now_pm = false, need_kcal = false, held_kcal = false, inbound_kcal = false,
     expected_in_kcal = false, expected_out_kcal = false, net_expected_kcal = false, shortfall_kcal = false}
-  check('failed count', failed, {'Last supper, 31 Oct: 1.14 yr (416 days) · sufficient', no_month, uncounted,
+  check('failed count', failed, {'Last supper, 31 Oct: 1.14 of need · sufficient', no_month, uncounted,
     'Last meal: 1.1k / 1.1k kcal (100%)'})
   failed.sustainability_pm, failed.meal_recorded, failed.no_meal_reason = false, false, 'not_recorded'
   check('failed count, no supper', failed, {uncounted})
   -- Two households, one owing a year's food and one holding it: the shortfall line makes the amounts add up to the half year.
-  local two = {burn_kcal = 2000, held_kcal = 365000, expected_in_kcal = 0, expected_out_kcal = 365000, net_expected_kcal = -365000,
+  local two = {kind = 'place', burn_kcal = 2000, need_kcal = 730000, held_kcal = 365000, expected_in_kcal = 0, expected_out_kcal = 365000, net_expected_kcal = -365000,
     shortfall_kcal = 365000, coverage_now_pm = 500}
-  assert(said(two):find('In stores: 365.0k kcal (0.50 yr · 183 days)\nExpected 12-mo net: -365.0k kcal (+0 in / -365.0k out)\n'
-    .. 'In transit: 0 kcal (0.00 yr)\nShortfall counted as zero: +365.0k kcal (0.50 yr)\nIn all: 0.50 yr\n', 1, true), said(two))
+  assert(said(two):find('In stores: 365.0k kcal (0.50 of need · 183 days)\nExpected by then: -365.0k kcal (+0 in / -365.0k out)\n'
+    .. 'Cargo home by then: 0 kcal (0.00 of need)\nShortfall counted as zero: +365.0k kcal (0.50 of need)\nIn all: 365.0k kcal (0.50 of need)\n', 1, true), said(two))
 end
 local pending = food_lib.year_tooltip({})
 assert(pending[1] == 'No food coverage recorded yet.' and #pending == 7 and pending[4][1].text == '1.0 |' and #pending[4] == 13, 'empty food tooltip shows framed 12-column grid')
@@ -1868,7 +1869,7 @@ assert(tick_r.x >= track_r.x and tick_r.x < track_r.x + track_r.width, 'pop good
 assert(saw_red_digit and not saw_green_delta_digit,
   'pop goods negative delta digits keep red over_limit tint instead of green: red=' .. tostring(saw_red_digit) .. ' green=' .. tostring(saw_green_delta_digit))
 local goods_tip = panel_detail.stack.items[1].tooltip(5, 14)
-assert(goods_tip and goods_tip.title == 'food for the year' and tip_text(goods_tip[2]):find('-0.14 yr', 1, true), 'pop goods hover shows loss tooltip')
+assert(goods_tip and goods_tip.title == 'food for the year' and tip_text(goods_tip[2]):find('-0.14', 1, true), 'pop goods hover shows loss tooltip')
 pop.food_energy = {sustainability_pm = 900, meal_recorded = false, burn_kcal = 2200, eaten_kcal = 0}
 panel_detail.tabs:select('health', true)
 local health_pre_tip = panel_detail.stack.items[1].tooltip(5, 16)

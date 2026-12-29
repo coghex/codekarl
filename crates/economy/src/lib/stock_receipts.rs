@@ -103,6 +103,17 @@ pub(super) fn receive_building_with_caps(
     Ok(offered - accepted)
 }
 
+/// How many of the `offered` units a building that is not a storehouse would take now.
+pub(super) fn building_room(
+    rules: &Rules,
+    building: &BuildingState,
+    good_index: usize,
+    offered: u64,
+    caps: &impl ReceiptCaps,
+) -> Result<u64, DataError> {
+    ordinary_building_accepts(rules, building, &building.stock, good_index, offered, caps)
+}
+
 fn ordinary_building_accepts(
     rules: &Rules,
     building: &BuildingState,
@@ -162,6 +173,69 @@ pub(super) fn own_make_room(
     good: usize,
 ) -> Result<u64, DataError> {
     ordinary_make_accepts(rules, building, &building.stock, good, u64::MAX, &LiveCaps)
+}
+
+/// How many of `offered` units of its own make an ordinary building would keep if it held `stock`.
+pub(super) fn own_make_accepts(
+    rules: &Rules,
+    building: &BuildingState,
+    stock: &[u64],
+    good: usize,
+    offered: u64,
+) -> Result<u64, DataError> {
+    ordinary_make_accepts(rules, building, stock, good, offered, &LiveCaps)
+}
+
+/// The units that a storehouse would take now for a pop's account, or for its common stock.
+pub(super) fn storehouse_room(
+    rules: &Rules,
+    building: &BuildingState,
+    account_pop: Option<usize>,
+    good: usize,
+) -> Result<u64, DataError> {
+    let Some(limits) = storehouse_limits(rules, building, account_pop, good, &LiveCaps)? else {
+        return Ok(0);
+    };
+    room_by_cap_and_volume(
+        rules,
+        &building.stock,
+        good,
+        limits.cap,
+        limits.capacity,
+        limits.group,
+        u64::MAX,
+    )
+}
+
+/// The units of its own `good` that a building of any kind would keep now.
+pub(super) fn own_store_room(
+    rules: &Rules,
+    building: &BuildingState,
+    good: usize,
+) -> Result<u64, DataError> {
+    if building.storehouse_accounts.is_some() {
+        storehouse_room(rules, building, None, good)
+    } else {
+        own_make_room(rules, building, good)
+    }
+}
+
+/// As [`own_store_room`], once the units in `opened`, by good, have left the store.
+pub(super) fn own_store_room_without(
+    rules: &Rules,
+    building: &BuildingState,
+    good: usize,
+    opened: &[u64],
+) -> Result<u64, DataError> {
+    let mut left = ProjectedStock {
+        stock: building.stock.clone(),
+        communal: building
+            .storehouse_accounts
+            .as_ref()
+            .map(|accounts| accounts.communal.clone()),
+    };
+    left.take_out(opened)?;
+    left.own_make_accepts(rules, building, good, u64::MAX, &LiveCaps)
 }
 
 pub(super) fn receive_storehouse(
@@ -350,6 +424,16 @@ pub(super) struct ProjectedStock {
 }
 
 impl ProjectedStock {
+    /// Takes units out of the physical stock, by good. The tables of whose they are stay as they were: only the room is asked for.
+    pub(super) fn take_out(&mut self, units: &[u64]) -> Result<(), DataError> {
+        for (held, units) in self.stock.iter_mut().zip(units) {
+            *held = held.checked_sub(*units).ok_or_else(|| {
+                missing_data("building.stock".into(), "more is opened than is there")
+            })?;
+        }
+        Ok(())
+    }
+
     pub(super) fn building_accepts(
         &self,
         rules: &Rules,

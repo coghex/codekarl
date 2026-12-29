@@ -2,6 +2,7 @@
 //!
 //! The noon market core itself lives in [`crate::market`] (CK-473).
 
+use crate::food_lots::PlaceFood;
 #[cfg(test)]
 use crate::pop_target_from_food;
 use crate::{
@@ -185,6 +186,16 @@ pub(crate) fn short_of_food(
     Ok(food < line)
 }
 
+/// The same for a pop whose day's burn is known, in the place as it stands.
+pub(crate) fn short_of_food_at(
+    rules: &Rules,
+    place: &PlaceState,
+    pop: usize,
+    burn: u64,
+) -> Result<bool, DataError> {
+    Ok(food_held(rules, place, place, pop)? < u128::from(burn) * FOOD_DAYS_KEPT)
+}
+
 /// The kcal a pop holds, opened food included, and the [`FOOD_DAYS_KEPT`] days it has to hold.
 pub(crate) fn food_and_line(
     rules: &Rules,
@@ -192,6 +203,20 @@ pub(crate) fn food_and_line(
     supply: &PlaceState,
     pop: usize,
 ) -> Result<(u128, u128), DataError> {
+    let food = food_held(rules, place, supply, pop)?;
+    let burn = crate::food_energy::household_burn(rules, place, pop)
+        .ok_or_else(|| missing_data("swap.food".into(), "invalid cohort"))?
+        .total;
+    Ok((food, u128::from(burn) * FOOD_DAYS_KEPT))
+}
+
+/// The kcal a pop holds, opened food included.
+fn food_held(
+    rules: &Rules,
+    place: &PlaceState,
+    supply: &PlaceState,
+    pop: usize,
+) -> Result<u128, DataError> {
     let overflow = || missing_data("swap.food".into(), "food total overflow");
     let opened = &place.pops[pop].consumption.pantry_kcal;
     let mut food = opened.iter().map(|&kcal| u128::from(kcal)).sum::<u128>();
@@ -203,10 +228,7 @@ pub(crate) fn food_and_line(
                 .ok_or_else(overflow)?;
         }
     }
-    let burn = crate::food_energy::household_burn(rules, place, pop)
-        .ok_or_else(|| missing_data("swap.food".into(), "invalid cohort"))?
-        .total;
-    Ok((food, u128::from(burn) * FOOD_DAYS_KEPT))
+    Ok(food)
 }
 
 /// What every pop of the place holds and aims at for the day's exchange. Targets do not change in it; monastery follow the swaps, a
@@ -689,6 +711,7 @@ impl Book {
                     cloth_tier = Some(cloth_tier.map_or(row.tier, |t| t.min(row.tier)));
                 }
                 Destination::Household(g)
+                | Destination::Mend { good: g, .. }
                 | Destination::Herd { good: g, .. }
                 | Destination::BuildingInput { good: g, .. }
                 | Destination::Job { good: g, .. } => {
@@ -838,6 +861,7 @@ impl FundedClasses {
             Destination::ComfortFuel if fuel_round != 1 => self.comfort.add(row),
             Destination::Clothing => self.clothing.add(row),
             Destination::Household(g)
+            | Destination::Mend { good: g, .. }
             | Destination::Herd { good: g, .. }
             | Destination::BuildingInput { good: g, .. }
             | Destination::Job { good: g, .. } => return Some(g),
@@ -852,6 +876,8 @@ pub(crate) struct BuildingParts {
     pub(crate) spare: Vec<Vec<Vec<u128>>>,
     /// What the owners' workshops keep for one another. It is out of `spare` and comes off the receiving workshop's order.
     pub(crate) cover: crate::own_workshops::Cover,
+    /// The homes' food that the parts of food above are the rest of. Their orders and their own offers go by it too (CK-810).
+    pub(crate) food: PlaceFood,
 }
 
 impl BuildingParts {
@@ -870,6 +896,7 @@ impl BuildingParts {
             opening,
             visitors,
             &crate::contracts::PlaceEstateLocks::default(),
+            None,
         )
     }
 
@@ -881,8 +908,10 @@ impl BuildingParts {
         opening: &[u64],
         visitors: usize,
         locks: &crate::contracts::PlaceEstateLocks,
+        taste: Option<&crate::TasteSnapshot<'_>>,
     ) -> Result<Self, DataError> {
-        let mut parts = Self::whole(rules, physical, place, opening, visitors, locks)?;
+        let food = PlaceFood::now(rules, place, opening, taste)?;
+        let mut parts = Self::whole(rules, physical, place, opening, visitors, locks, food)?;
         let claims = crate::own_workshops::Claims::standing(
             rules,
             physical,
@@ -906,6 +935,7 @@ impl BuildingParts {
         opening: &[u64],
         visitors: usize,
         locks: &crate::contracts::PlaceEstateLocks,
+        food: PlaceFood,
     ) -> Result<Self, DataError> {
         let sells =
             crate::building_market_sells_with_status(rules, physical, place, opening, locks)?;
@@ -930,10 +960,32 @@ impl BuildingParts {
                 }
             }
         }
-        Ok(Self {
+        let mut parts = Self {
             spare,
             cover: crate::own_workshops::Cover::new(),
-        })
+            food,
+        };
+        parts.set_food(rules);
+        Ok(parts)
+    }
+
+    /// Sets what each owner can part with of the food in the buildings by another reading of the homes.
+    pub(crate) fn read_food(&mut self, rules: &Rules, food: PlaceFood) {
+        self.food = food;
+        self.set_food(rules);
+    }
+
+    fn set_food(&mut self, rules: &Rules) {
+        let live = live_species(rules);
+        let foods = (0..rules.goods.len())
+            .filter(|&good| crate::food_lots::is_market_food(rules, &live, good));
+        for good in foods {
+            for (building, rows) in self.spare.iter_mut().enumerate() {
+                for (pop, row) in rows.iter_mut().enumerate().take(self.food.homes()) {
+                    row[good] = u128::from(self.food.spare(building, pop, good));
+                }
+            }
+        }
     }
 
     fn total(&self, book: &Book, pop: usize, good: usize) -> u128 {
@@ -987,6 +1039,8 @@ pub(crate) struct PlaceMarketSnapshot {
     want: Vec<u128>,
     spare: Vec<u128>,
     households: Vec<HouseholdMarket>,
+    /// The latitude that the homes' orders were made with.
+    pub(crate) latitude_e4: Option<i32>,
 }
 
 impl PlaceMarketSnapshot {
@@ -1040,7 +1094,13 @@ impl PlaceMarketSnapshot {
             want,
             spare,
             households,
+            latitude_e4: taste.and_then(|taste| taste.latitude_e4),
         })
+    }
+
+    /// Each home's food and what it can part with in the buildings.
+    pub(crate) fn food(&self) -> &PlaceFood {
+        &self.parts.food
     }
 
     /// Each household's side of the market, in the order of the pops.

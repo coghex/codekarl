@@ -389,7 +389,7 @@ pub struct StructuralUpkeepOutcome {
     pub unmet: ExactRatio,
     /// Fraction of the tools requirement supplied with iron tools.
     pub iron: ExactRatio,
-    /// Fraction of the tools requirement supplied by makeshift pairs.
+    /// Fraction of the tools requirement that a stone and a stick from the ground stood in for.
     pub makeshift: ExactRatio,
 }
 

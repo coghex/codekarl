@@ -57,6 +57,7 @@ fn saved_plan_preserves_sources_grounds_and_record_version() {
         }],
         target: 3,
         grounds: vec![Some("bog".into()), None],
+        feeders: Vec::new(),
         downsize: None,
     };
     let mut bytes = Vec::new();

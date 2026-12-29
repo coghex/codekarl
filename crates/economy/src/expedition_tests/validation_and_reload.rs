@@ -392,7 +392,7 @@ fn workers_away_on_an_expedition_are_excluded_from_hourly_death_pools() {
     state.places[0].pops[PEASANT].cells = population::Population::default();
     state.places[0].pops[PEASANT].cells.men.adults = 2;
     let pop = &mut state.places[0].pops[PEASANT];
-    pop.disease_state.plague = std::array::from_fn(|_| disease::PlagueCell::default());
+    pop.disease_state.plague = std::array::from_fn(|_| disease::PlagueCell::default()).into();
     pop.disease_state.plague[4] = disease::PlagueCell::new(2, 0, 0, 0);
     let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
     cells[4] = disease::DiseaseCell::new(2, 0, 0);
@@ -476,7 +476,7 @@ fn ck486_leave_carry_counts_only_workers_at_home_on_an_expedition() {
     pop.dependents = 0;
     pop.cells = population::Population::default();
     pop.cells.men.adults = 20;
-    pop.disease_state.plague = std::array::from_fn(|_| disease::PlagueCell::default());
+    pop.disease_state.plague = std::array::from_fn(|_| disease::PlagueCell::default()).into();
     pop.disease_state.plague[4] = disease::PlagueCell::new(20, 0, 0, 0);
     let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
     cells[4] = disease::DiseaseCell::new(20, 0, 0);

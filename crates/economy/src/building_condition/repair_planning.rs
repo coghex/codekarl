@@ -559,17 +559,14 @@ pub fn plan_repair_from_classes(
         Ok(total)
     };
     let iron = capacity("tools")?;
-    let pairs = capacity("stone")?.min(capacity("wood")?);
+    let local = building.local_tools.both();
     let mut progress =
-        repair_progress(&work_per_unit, &iron, &pairs, &remaining).map_err(|_| fail())?;
+        repair_progress(&work_per_unit, &iron, local, &remaining).map_err(|_| fail())?;
     let total_progress = &progress.iron + &progress.pairs;
     let requirements = repair_requirements(cost, units, &total_progress).map_err(|_| fail())?;
     let mut class_needs = requirements.materials;
     let iron_need = &progress.iron * &work_per_unit / num_bigint::BigInt::from(100);
-    let pair_need = &progress.pairs * &work_per_unit / num_bigint::BigInt::from(100);
     *class_needs.entry("tools".into()).or_default() += iron_need;
-    *class_needs.entry("stone".into()).or_default() += &pair_need;
-    *class_needs.entry("wood".into()).or_default() += pair_need;
     let mut scale = R::ONE;
     for (class, need) in &class_needs {
         if need > &R::default() {

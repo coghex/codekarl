@@ -22,7 +22,7 @@ fn boiled(camps: usize) -> (u64, u64) {
         land_cells: BTreeMap::from([("forest".into(), 100)]),
         ..land(1000)
     };
-    let ledger = replay_place(&rules, &mut place, &land, date(769, 10, 9, 0)).unwrap();
+    let ledger = replay_place(&rules, &mut place, &land, 530_000, date(769, 10, 9, 0)).unwrap();
     assert_eq!(ledger.gross_recipe[salt], ledger.gross_produced[salt]);
     (ledger.gross_recipe[salt], place.pops[0].stock[salt])
 }
@@ -121,8 +121,8 @@ fn mornings(rules: &Rules, place: &mut PlaceState, days: [u8; 2]) -> Mornings {
         ..Bucket::default()
     };
     pantries.free.insert((0, tallow), opened);
-    let mut households = Households::new(rules, place);
-    let mut make = MonthMake::new(rules, place);
+    let mut households = Households::new(rules, place).unwrap();
+    let mut make = MonthMake::new(rules, place).unwrap();
     let mut ledger = PlaceLedger::new(rules, place).unwrap();
     let turf = days.map(|day| {
         let before = ledger.household_opened[peat];
@@ -135,7 +135,7 @@ fn mornings(rules: &Rules, place: &mut PlaceState, days: [u8; 2]) -> Mornings {
                 .filter(|(_, units)| *units > 0)
             {
                 receipts
-                    .route_output(rules, place, b, Origin::Raw, lot)
+                    .route_alone(rules, place, b, Origin::Raw, lot)
                     .unwrap();
             }
         }
@@ -158,7 +158,14 @@ fn mornings(rules: &Rules, place: &mut PlaceState, days: [u8; 2]) -> Mornings {
         .unwrap();
         receipts.commit(rules, place, &mut make).unwrap();
         households
-            .day(rules, place, &mut make, &mut ledger, day, 0)
+            .day(
+                rules,
+                place,
+                &mut make,
+                &mut ledger,
+                (day, 530_000, 0),
+                &mut consumption::no_keeper,
+            )
             .unwrap();
         ledger.household_opened[peat] - before
     });
@@ -262,7 +269,7 @@ fn a_days_turf_goes_past_a_pan_to_the_cold_home() {
         }
         let mut receipts = Receipts::new(&rules, &place).covering_homes(august(&rules, &place, 1));
         receipts
-            .route_output(&rules, &place, 0, Origin::Raw, (peat, 3))
+            .route_alone(&rules, &place, 0, Origin::Raw, (peat, 3))
             .unwrap();
         receipts.pop_other[1][peat]
     };
@@ -283,7 +290,7 @@ fn a_pan_makes_no_room_for_fuel_and_burns_from_the_stack() {
     assert!(crate::building_target_cap(&rules, farm, wood).unwrap() > 380);
 
     let mut place = place;
-    let ledger = replay_place(&rules, &mut place, &shore(), date(769, 10, 9, 0)).unwrap();
+    let ledger = replay_place(&rules, &mut place, &shore(), 530_000, date(769, 10, 9, 0)).unwrap();
     assert!(ledger.gross_recipe[salt] > 0);
     assert!(ledger.recipe_opened[wood] > 0);
     assert!(place.buildings[0].stock[wood] <= target);
@@ -302,7 +309,7 @@ fn opened_at_the_store(held: u64, kept: u64, part: u64, lack: u64) -> (u64, u64)
     place.pops[0].stock[wood] = 60 - lack;
     place.pops[1].stock[wood] = 1000;
     let day = date(770, 8, 1, 0);
-    let households = Households::new(&rules, &place);
+    let households = Households::new(&rules, &place).unwrap();
     let make = made_and_kept(&rules, &place, &[(1, wood, kept)]);
     let mut protection =
         super::super::recipes::protection(&rules, &place, day, 0, &households).unwrap();
@@ -349,7 +356,7 @@ fn read_as_without(method: &str) {
         let caps = Receipts::new(&rules, &place).caps;
         let (caps, farm) = (caps.at(0), &place.buildings[0]);
         let day = date(770, 8, 1, 0);
-        let households = Households::new(&rules, &place);
+        let households = Households::new(&rules, &place).unwrap();
         let protection =
             super::super::recipes::protection(&rules, &place, day, 0, &households).unwrap();
         let prices = rules.goods.iter().map(|good| good.base_price);

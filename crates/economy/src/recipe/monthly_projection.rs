@@ -1,8 +1,8 @@
 //! Monthly food and goods projections and forecast stock preparation.
 
 use super::{
-    BTreeMap, BigInt, BuildingState, BuildingType, DataError, ExactRatio, ForecastTrace, JobPool,
-    RecipeInput, Rules, missing_data, settle_all_exact_with_nominal, zero,
+    BTreeMap, BigInt, BuildingState, BuildingType, Cutting, DataError, ExactRatio, ForecastTrace,
+    JobPool, RecipeInput, Rules, missing_data, settle_all_exact_with_nominal, zero,
 };
 
 #[cfg(test)]
@@ -618,6 +618,8 @@ pub(crate) struct MonthlyRecipeProjection {
     pub values: Vec<ExactRatio>,
     pub projected: BuildingState,
     pub nominal: Vec<BTreeMap<String, ExactRatio>>,
+    /// The part of `nominal` that comes from cutting carcasses.
+    pub cuts: Vec<BTreeMap<String, ExactRatio>>,
     pub pools: Vec<JobPool>,
     pub staffed: Vec<ExactRatio>,
 }
@@ -717,6 +719,7 @@ pub(crate) fn prime_forecast_milk(
         None,
         None,
         None,
+        None,
     )?;
     let mut primed = vec![(0, 0); rules.goods.len()];
     for (good, units) in output.into_iter().enumerate() {
@@ -777,7 +780,7 @@ pub(crate) fn monthly_recipe_projection(
     production: Option<&[ExactRatio]>,
 ) -> Result<MonthlyRecipeProjection, DataError> {
     monthly_projection_with_tools(
-        rules, definition, building, month, month_days, prices, production, None,
+        rules, definition, building, month, month_days, prices, production, None, None,
     )
 }
 
@@ -865,6 +868,7 @@ pub(crate) fn workshop_staffing(
         None,
         Some(&mut nominal),
         None,
+        None,
     )?;
     let mut needs = crate::upkeep::schedule_levels_exact(
         definition,
@@ -894,16 +898,19 @@ pub(crate) fn workshop_staffing(
             })
         })
         .collect::<Result<Vec<_>, DataError>>()?;
-    let tools =
-        crate::upkeep::forecast_month_upkeep_disposable(rules, prices, &mut trial, &needs, &gross)?
-            .tools;
+    let uses = crate::upkeep::ToolUse::of(rules, definition, &trial, pools, nominal_staffed);
+    let tools = crate::upkeep::forecast_month_upkeep_disposable(
+        rules, prices, &mut trial, &needs, &gross, &uses, month,
+    )?
+    .tools;
     Ok(tools
         .iter()
         .any(|factor| *factor != ExactRatio::ONE)
         .then(|| slowed_staffing(definition, building, pools, staffed, &tools)))
 }
 
-/// The month's recipes, with each level's work slowed to its factor in `tools` when they are given (CK-657).
+/// The month's recipes, with each level's work slowed to its factor in `tools` when they are given (CK-657), or only its cutting
+/// of carcasses to its part in `cutting` (CK-783).
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -918,6 +925,7 @@ pub(crate) fn monthly_projection_with_tools(
     prices: &[u64],
     production: Option<&[ExactRatio]>,
     tools: Option<&[ExactRatio]>,
+    cutting: Option<&[ExactRatio]>,
 ) -> Result<MonthlyRecipeProjection, DataError> {
     let mut projected = building.clone();
     for record in &mut projected.level_records {
@@ -1035,6 +1043,7 @@ pub(crate) fn monthly_projection_with_tools(
         &head_months,
     )?;
     let mut nominal = vec![BTreeMap::new(); projected.level_records.len()];
+    let mut cuts = nominal.clone();
     settle_all_exact_with_nominal(
         rules,
         definition,
@@ -1056,12 +1065,17 @@ pub(crate) fn monthly_projection_with_tools(
         None,
         Some(&mut nominal),
         None,
+        Some(Cutting {
+            speeds: cutting,
+            made: &mut cuts,
+        }),
     )?;
     clear_primed_milk(&mut projected, &primed_milk, &opened)?;
     Ok(MonthlyRecipeProjection {
         values: trace.finish(prices),
         projected,
         nominal,
+        cuts,
         pools,
         staffed: nominal_staffed,
     })

@@ -573,10 +573,19 @@ pub fn run_trade_hour_with_looks(
     ways: &mut dyn crate::choose::Ways,
     observer: &mut dyn crate::choose::LookObserver,
 ) -> Result<(), DataError> {
-    run_trade_hour_with_looks_and_quality(rules, state, date, ways, observer, None)
+    run_trade_hour_with_looks_and_quality(
+        rules,
+        state,
+        date,
+        ways,
+        observer,
+        None,
+        &BTreeMap::new(),
+    )
 }
 
-/// Run trade and looks with the map's place qualities for returning worker transfers.
+/// Run trade and looks with the map's place qualities for returning worker transfers, and the places' latitudes. The homes of a place
+/// without one order food as if no body were short of a nutrient (CK-799).
 ///
 /// # Errors
 /// Rejects malformed saved trade state or a route the network cannot provide.
@@ -587,6 +596,7 @@ pub fn run_trade_hour_with_looks_and_quality(
     ways: &mut dyn crate::choose::Ways,
     observer: &mut dyn crate::choose::LookObserver,
     quality: Option<&BTreeMap<String, crate::FarmlandQuality>>,
+    latitudes: &BTreeMap<String, i32>,
 ) -> Result<(), DataError> {
     let built = run_hour(rules, state, date, quality)?;
     if !rules.expedition.looks {
@@ -596,7 +606,7 @@ pub fn run_trade_hour_with_looks_and_quality(
         .map_err(|_| missing_data("trade.hour".to_owned(), "the date is outside the calendar"))?
         .hours();
     observer.looks_begin();
-    let looked = crate::choose::run_looks(rules, state, now, &built, ways, observer);
+    let looked = crate::choose::run_looks(rules, state, now, &built, ways, observer, latitudes);
     observer.looks_end();
     looked
 }

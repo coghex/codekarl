@@ -644,6 +644,7 @@ fn building_plan_readonly_matches_building_plan_and_precomputed_orders_match_unc
         place,
         &supply,
         None,
+        &crate::food_lots::PlaceFood::now(&rules, &supply, &place.prices_milli, None).unwrap(),
         &mut pop_orders,
         &mut sell_units,
     )
@@ -738,6 +739,7 @@ fn existing_ownership_memo_matches_individual_reads_for_ruins_and_lazy_error_pre
         &place.prices_milli,
         0,
         &crate::contracts::PlaceEstateLocks::default(),
+        crate::food_lots::PlaceFood::now(&rules, &place, &place.prices_milli, None).unwrap(),
     )
     .unwrap();
     // All storehouse spare must be allocated to pop 1 (Existing mode), zero to pop 0.
@@ -807,10 +809,10 @@ fn pop_order_prep_preserves_caller_error_mapping_and_per_pop_ordering() {
     let taste = crate::TasteSnapshot {
         cultures: &cultures,
         present: &present,
+        latitude_e4: None,
     };
 
-    // 1. Missing culture maps to market.budget/value overflow in orders_with_views_and_parts,
-    // and market.culture/culture is missing in daily_market_orders_with_pop_orders.
+    // 1. A missing culture is named by the homes' food, which both read first.
     let budget_err = orders_with_views_and_parts(
         &rules,
         &place,
@@ -823,8 +825,8 @@ fn pop_order_prep_preserves_caller_error_mapping_and_per_pop_ordering() {
     )
     .err()
     .expect("missing culture must fail budget orders");
-    assert_eq!(budget_err.entry, "market.budget");
-    assert_eq!(budget_err.problem, "value overflow");
+    assert_eq!(budget_err.entry, "market.culture");
+    assert_eq!(budget_err.problem, "culture is missing");
 
     let market_err =
         crate::daily_market_orders_with_pop_orders(&rules, &place, &place, Some(&taste), None)

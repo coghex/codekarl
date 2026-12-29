@@ -54,7 +54,7 @@ fn caps_match_before_and_after_replay_and_ignore_stock() {
     let (mut place, land) = shipped_place(&rules);
     let table = CapTable::default();
     all_caps(&table, &rules, &place);
-    replay_place(&rules, &mut place, &land, date(768, 10, 9, 0)).unwrap();
+    replay_place(&rules, &mut place, &land, 530_000, date(768, 10, 9, 0)).unwrap();
     all_caps(&table, &rules, &place);
     for amount in [0, 1_000_000] {
         for building in &mut place.buildings {

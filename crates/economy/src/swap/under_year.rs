@@ -142,7 +142,7 @@ impl Book {
         let of = |row: &Want| {
             let units = row.units.saturating_sub(row.funded);
             match row.destination {
-                Destination::Household(_) => Unpaid { units, value: 0 },
+                Destination::Household(_) | Destination::Mend { .. } => Unpaid { units, value: 0 },
                 Destination::Clothing | Destination::ComfortFuel => Unpaid {
                     units,
                     value: row.value.saturating_sub(row.funded_value),

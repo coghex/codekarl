@@ -121,6 +121,7 @@ fn luxury_dominant_comfort_want_uses_the_larger_tier_target() {
         month_opening_prices_milli: Vec::new(),
         supply_cache: supply::Cache::default(),
         supply_year: 768,
+        now: ck_sim::GameTime::from_hours(24),
         id: "luxury_market".to_owned(),
         pops: vec![pop],
         buildings: Vec::new(),
@@ -142,6 +143,7 @@ fn luxury_dominant_comfort_want_uses_the_larger_tier_target() {
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
+        opening_food: Vec::new(),
     };
     assert_eq!(tier_target_units(&rules, "clergy", 10, mead, 1), Ok(22));
     assert_eq!(tier_target_units(&rules, "clergy", 10, mead, 2), Ok(86));
@@ -186,6 +188,7 @@ fn comfort_goods_use_the_same_target_for_pop_buys_and_sells() {
             month_opening_prices_milli: Vec::new(),
             supply_cache: supply::Cache::default(),
             supply_year: 768,
+            now: ck_sim::GameTime::from_hours(24),
             id: "comfort_order".to_owned(),
             pops: vec![PopState {
                 delivery_plan: births::DeliveryPlan::default(),
@@ -232,6 +235,7 @@ fn comfort_goods_use_the_same_target_for_pop_buys_and_sells() {
             trade: PlaceTrade::default(),
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
+            opening_food: Vec::new(),
         };
         place.pops[0].cells.men.adults = 10;
         let oats_target = live_food_target_units(&rules, &place, 0, oats).unwrap();
@@ -274,8 +278,8 @@ fn assert_account_order_targets(rules: &Rules, place: &PlaceState) {
     );
     assert_eq!(
         orders.sell_units[index("apples")],
-        4,
-        "the building sells its 20 apples above the owner's 16-unit kcal reserve; storehouse physical stock is not counted again"
+        0,
+        "the owner counts on the building's 20 apples, so it keeps them; storehouse physical stock is not counted again"
     );
 }
 
@@ -347,6 +351,7 @@ fn pop_comfort_orders_subtract_pop_storehouse_accounts_once() {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        workers_part: WorkersPart::default(),
         digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
@@ -355,6 +360,7 @@ fn pop_comfort_orders_subtract_pop_storehouse_accounts_once() {
         planned_move: None,
         paused_owners: BTreeMap::new(),
         resumed: false,
+        local_tools: LocalTools::default(),
         heir: None,
         opening_owner: None,
         owner_type: None,
@@ -363,7 +369,7 @@ fn pop_comfort_orders_subtract_pop_storehouse_accounts_once() {
         levels: 1,
         units: 0,
         method_levels: vec![1, 0, 0],
-        level_records: Vec::new(),
+        level_records: LevelRecords::default(),
         herds: Vec::new(),
         employment: vec![Employment::default()],
         stock: physical,
@@ -402,6 +408,7 @@ fn pop_comfort_orders_subtract_pop_storehouse_accounts_once() {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        workers_part: WorkersPart::default(),
         digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
@@ -410,6 +417,7 @@ fn pop_comfort_orders_subtract_pop_storehouse_accounts_once() {
         planned_move: None,
         paused_owners: BTreeMap::new(),
         resumed: false,
+        local_tools: LocalTools::default(),
         heir: None,
         opening_owner: None,
         owner_type: None,
@@ -439,7 +447,8 @@ fn pop_comfort_orders_subtract_pop_storehouse_accounts_once() {
             byproduct_carries: BTreeMap::new(),
             paydays_at_pause: None,
             paused_month: None,
-        }],
+        }]
+        .into(),
         herds: vec![0; 3],
         employment: vec![Employment {
             sex_jobs: BTreeMap::new(),
@@ -480,6 +489,7 @@ fn pop_comfort_orders_subtract_pop_storehouse_accounts_once() {
         month_opening_prices_milli: Vec::new(),
         supply_cache: supply::Cache::default(),
         supply_year: 768,
+        now: ck_sim::GameTime::from_hours(24),
         id: "market_fixture".to_owned(),
         pops: vec![pop],
         buildings: vec![storehouse, farm],
@@ -501,6 +511,7 @@ fn pop_comfort_orders_subtract_pop_storehouse_accounts_once() {
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
+        opening_food: Vec::new(),
     };
     assert_account_order_targets(&rules, &place);
 }

@@ -2,18 +2,22 @@
 
 use super::{
     BTreeMap, BuildingAssignment, BuildingForm, BuildingState, CampsByNeed, CounterBuckets,
-    DataError, EconomyState, Employment, EstateHousehold, FreeGround, Ground, KeptLevels, Opening,
-    PlaceNeed, PlaceState, PlaceTrade, PlaceWaters, PopState, RecipeState, Rules, ScenarioEconomy,
-    StartDemand, StartFuelClimate, StartLocation, WAGE_HISTORY_MONTHS, allocate_pop_id,
-    assign_opening_owners, building_condition, building_footprint, camp_building, camp_owner,
-    contracts, craft_workshop, culture_goods, derive_level_sums, empty_storehouse_accounts,
-    fill_starting_employment, food_energy, good_market, herd_draw, horse_keep_chance, keeps_sheep,
-    kept_levels, land_claims, largest_remainder, make_pop, max_buildable_m2, missing_data,
-    opening_fleece_for_payday, opening_herds, opening_output_for_records, opening_recipe_culture,
-    opening_storage, owned_horse_grazing, place_camp, place_opening_shearing,
-    place_staffing_report, resolve_owner_shares_for, security, seed_unpaid_work, storehouse_kinds,
-    storehouse_physical_stock, supply, trade_food_for_opening_shearing, with_dairy_herds,
-    wright_workshop,
+    DataError, Date, EconomyState, Employment, EstateHousehold, FreeGround, Ground, KeptLevels,
+    Opening, PlaceNeed, PlaceState, PlaceTrade, PlaceWaters, PopState, RecipeState, Rules,
+    ScenarioEconomy, Short, StartDemand, StartFuelClimate, StartLocation, WAGE_HISTORY_MONTHS,
+    allocate_pop_id, assign_opening_owners, building_condition, building_footprint, camp_building,
+    camp_owner, contracts, craft_workshop, culture_goods, derive_level_sums,
+    empty_storehouse_accounts, fill_starting_employment, food_energy, good_market, herd_draw,
+    horse_keep_chance, keeps_sheep, kept_levels, land_claims, largest_remainder, make_pop,
+    max_buildable_m2, missing_data, opening_fleece_for_payday, opening_herds,
+    opening_output_for_records, opening_recipe_culture, opening_storage, owned_horse_grazing,
+    place_camp, place_opening_shearing, place_staffing_report, resolve_owner_shares_for, security,
+    seed_unpaid_work, storehouse_kinds, storehouse_physical_stock, supply,
+    trade_food_for_opening_shearing, with_dairy_herds, wright_workshop,
+};
+use crate::{
+    opening_hands::{FreeHands, Levels},
+    opening_output_of_herds,
 };
 
 #[expect(
@@ -32,13 +36,13 @@ pub(super) fn starting_state_with_payday(
     rules: &Rules,
     data: &ScenarioEconomy,
     locations: &[StartLocation],
-    start_month: u8,
+    start: Date,
     first_payday: u8,
-    start_year: u16,
     seed: u64,
     climate: &BTreeMap<String, StartFuelClimate>,
     asked: &BTreeMap<String, u128>,
 ) -> Result<(EconomyState, Vec<String>), DataError> {
+    let (start_year, start_month) = (start.year, start.month);
     if !(1..=12).contains(&start_month) {
         return Err(DataError {
             file: "scenario start".to_owned(),
@@ -333,6 +337,7 @@ pub(super) fn starting_state_with_payday(
             rules,
             quality_pm: &quality_pm,
             calendar: (start_year, start_month),
+            people: Some(FreeHands::of(&pops)),
         };
         let camp_owner = camp_owner(rules, &pops, noble.map_or(0, |noble| noble.people));
         if shares_budget && camp_owner.is_some() {
@@ -440,6 +445,7 @@ pub(super) fn starting_state_with_payday(
             sea: remaining_sea,
             budget: shares_budget.then_some(&mut land_budget),
             free: shares_budget.then_some(free),
+            hands: by_need.beside(&camp_buildings)?.0,
         };
         let herds_of = |opening: &Opening, assignment: &BuildingAssignment| {
             opening_herds(
@@ -474,19 +480,22 @@ pub(super) fn starting_state_with_payday(
             vec![KeptLevels::default(); openings.len()]
         };
         demand.count_herds_by_month();
+        demand.allow_keeping(rules, &pops, start)?;
         let camp_owner = camp_owner.filter(|_| shares_budget);
         let camps = (camp_buildings, camp_owner);
         let land_of = &location.land;
         let (placings, mut camp_buildings, camps_stand) =
             by_need.divide(&openings, kept, camps, land_of, &mut ground, &mut demand)?;
         let mut free = ground.free.take().unwrap_or_default();
+        let mut hands = ground.hands.take();
         let mut pending_openings = Vec::with_capacity(openings.len());
         for ((slot, opening), placing) in slots.into_iter().zip(openings).zip(placings) {
             let site = opening.site(rules, &quality_pm);
             let assignment = placing.finish(&site)?;
             let herds = herds_of(&opening, &assignment)?;
+            let counted = opening.counts_hands();
             pending_openings.push((
-                opening.kind,
+                (opening.kind, counted),
                 opening.units,
                 slot,
                 assignment,
@@ -497,16 +506,20 @@ pub(super) fn starting_state_with_payday(
             ));
         }
         // A trade must not affect the choices of any later building at this place.
+        let mut settled_openings = Vec::with_capacity(pending_openings.len());
         for (
-            kind,
-            wanted_units,
-            slot,
-            mut assignment,
-            herds,
-            recipe_culture,
-            settled_year,
-            settled_month,
-        ) in pending_openings
+            index,
+            (
+                (kind, counted),
+                wanted_units,
+                slot,
+                mut assignment,
+                herds,
+                recipe_culture,
+                settled_year,
+                settled_month,
+            ),
+        ) in pending_openings.into_iter().enumerate()
         {
             let building = rules
                 .buildings
@@ -514,7 +527,12 @@ pub(super) fn starting_state_with_payday(
                 .find(|item| item.id == kind)
                 .expect("opening building definition");
             let sheep = keeps_sheep(rules, &herds);
-            if ["monastery", "nunnery"].contains(&kind) && assignment.used_units == wanted_units {
+            let left_out = |assignment: &BuildingAssignment, id: &str| {
+                let mut without = assignment.without.iter();
+                without.any(|method| building.methods[*method].id == id)
+            };
+            let mut hands = hands.as_mut().filter(|_| counted);
+            if ["monastery", "nunnery"].contains(&kind) {
                 for (source, companion) in [
                     (
                         if kind == "monastery" {
@@ -534,13 +552,34 @@ pub(super) fn starting_state_with_payday(
                             .is_some_and(|index| assignment.method_levels[index] > 0)
                     };
                     if placed(source) && !placed(companion) {
+                        let reason = if left_out(&assignment, companion) {
+                            "no eligible hands"
+                        } else if assignment.used_units == wanted_units {
+                            "no unit left"
+                        } else {
+                            continue;
+                        };
                         report.push(format!(
-                            "{} {kind}: {companion} companion not placed: no unit left",
+                            "{} {kind}: {companion} companion not placed: {reason}",
                             location.id
                         ));
                     }
                 }
             }
+            // A year's make of the levels as they stand, for the keeping levels of the place (CK-775).
+            let make = |assignment: &BuildingAssignment| {
+                opening_output_of_herds(
+                    rules,
+                    building,
+                    (&assignment.level_records, Some(&assignment.hands)),
+                    None,
+                    recipe_culture.as_deref(),
+                    (settled_year, settled_month),
+                    &quality_pm,
+                )
+            };
+            let keeps = demand.keeps();
+            let counted_make = keeps.then(|| make(&assignment)).transpose()?;
             if sheep && assignment.used_units == wanted_units {
                 trade_food_for_opening_shearing(
                     rules,
@@ -549,26 +588,47 @@ pub(super) fn starting_state_with_payday(
                     &mut land,
                     shares_budget.then_some(&mut land_budget),
                     &quality_pm,
+                    hands.as_deref_mut(),
                 )?;
             }
-            place_opening_shearing(rules, building, &mut assignment, wanted_units, sheep)?;
+            place_opening_shearing(rules, building, &mut assignment, wanted_units, sheep, hands)?;
+            if let Some(before) = counted_make {
+                let now = make(&assignment)?;
+                let levels = Levels {
+                    records: assignment.level_records.clone(),
+                    hands: assignment.hands.clone(),
+                };
+                demand.turn_to(index);
+                demand.end_building(rules, building, &levels, (&before, &now));
+            }
             let has_shearer = building
                 .methods
                 .iter()
                 .position(|method| method.id == "shearing")
                 .is_some_and(|index| assignment.method_levels[index] > 0);
             if sheep && !has_shearer {
+                let reason = if left_out(&assignment, "shearing") {
+                    "no eligible hands"
+                } else {
+                    "no unit left"
+                };
                 report.push(format!(
-                    "{} {kind}: sheep without shearers: no unit left",
+                    "{} {kind}: sheep without shearers: {reason}",
                     location.id
                 ));
             }
-            let actual = assignment.method_levels.iter().sum();
+            let actual: u32 = assignment.method_levels.iter().sum();
             if assignment.used_units < wanted_units {
-                let reason = if assignment.cut_for_room == Some(false) {
-                    "a method has room, but none serves food or an unmet need"
-                } else {
-                    "no method has enough land or sea"
+                if assignment.no_herders {
+                    report.push(format!(
+                        "{} {kind}: another herd not kept: no eligible hands",
+                        location.id
+                    ));
+                }
+                let reason = match assignment.short {
+                    Some(Short::Need) => "a method has room, but none serves food or an unmet need",
+                    Some(Short::Hands) => "no eligible hands for another level",
+                    Some(Short::Room) | None => "no method has enough land or sea",
                 };
                 if uses_herding_methods {
                     report.push(format!(
@@ -583,6 +643,25 @@ pub(super) fn starting_state_with_payday(
                     ));
                 }
             }
+            settled_openings.push((
+                kind,
+                slot,
+                assignment,
+                herds,
+                recipe_culture,
+                (settled_year, settled_month),
+            ));
+        }
+        // Every level of the place stands: what its keeping levels make of the fresh food goes into the yearly output (CK-775).
+        for (index, (kind, slot, mut assignment, herds, recipe_culture, settled)) in
+            settled_openings.into_iter().enumerate()
+        {
+            let building = rules
+                .buildings
+                .iter()
+                .find(|item| item.id == kind)
+                .expect("opening building definition");
+            let actual: u32 = assignment.method_levels.iter().sum();
             (assignment.method_suitability, assignment.herd_grazing_sums) =
                 derive_level_sums(rules, building, &assignment.level_records)?;
             assignment.output = opening_output_for_records(
@@ -590,10 +669,26 @@ pub(super) fn starting_state_with_payday(
                 building,
                 &assignment.level_records,
                 recipe_culture.as_deref(),
-                (settled_year, settled_month),
+                settled,
                 &quality_pm,
             )?;
-            let forecast = assignment.output.clone();
+            for method in demand.keep_in_output(rules, index, &mut assignment.output) {
+                report.push(format!(
+                    "{} {kind}: {} has no work in the year before the start",
+                    location.id, building.methods[method].id
+                ));
+            }
+            // Its owners look forward to what the people counted for it make, as the place's count has it.
+            let mut forecast = opening_output_of_herds(
+                rules,
+                building,
+                (&assignment.level_records, Some(&assignment.hands)),
+                None,
+                recipe_culture.as_deref(),
+                settled,
+                &quality_pm,
+            )?;
+            demand.keep_in_output(rules, index, &mut forecast);
             for (good, quantity) in assignment.output {
                 let current = production.entry(good.clone()).or_default();
                 *current = (*current).checked_add(quantity).ok_or_else(|| DataError {
@@ -629,6 +724,7 @@ pub(super) fn starting_state_with_payday(
                 form: BuildingForm::WattleClay,
                 condition: building_condition::StructuralCondition::default(),
                 monthly_make: BTreeMap::new(),
+                workers_part: crate::WorkersPart::default(),
                 digging: crate::Digging::default(),
                 storage: None,
                 hire_carries: BTreeMap::new(),
@@ -637,6 +733,7 @@ pub(super) fn starting_state_with_payday(
                 planned_move: None,
                 paused_owners: BTreeMap::new(),
                 resumed: false,
+                local_tools: crate::LocalTools::default(),
                 heir: None,
                 opening_owner: None,
                 owner_type: None,
@@ -645,7 +742,7 @@ pub(super) fn starting_state_with_payday(
                 levels: actual,
                 units: assignment.used_units,
                 method_levels: assignment.method_levels,
-                level_records: assignment.level_records,
+                level_records: assignment.level_records.into(),
                 herds,
                 employment: vec![Employment::default(); pops.len()],
                 stock: vec![0; rules.goods.len()],
@@ -777,6 +874,7 @@ pub(super) fn starting_state_with_payday(
                 form: BuildingForm::WattleClay,
                 condition: building_condition::StructuralCondition::default(),
                 monthly_make: BTreeMap::new(),
+                workers_part: crate::WorkersPart::default(),
                 digging: crate::Digging::default(),
                 storage: None,
                 hire_carries: BTreeMap::new(),
@@ -785,6 +883,7 @@ pub(super) fn starting_state_with_payday(
                 planned_move: None,
                 paused_owners: BTreeMap::new(),
                 resumed: false,
+                local_tools: crate::LocalTools::default(),
                 heir: None,
                 opening_owner: None,
                 owner_type: None,
@@ -793,7 +892,7 @@ pub(super) fn starting_state_with_payday(
                 levels: store_levels,
                 units: 0,
                 method_levels: kinds,
-                level_records: Vec::new(),
+                level_records: crate::LevelRecords::default(),
                 herds: Vec::new(),
                 employment: vec![Employment::default(); pops.len()],
                 stock: storehouse_physical_stock(rules, &accounts),
@@ -859,7 +958,7 @@ pub(super) fn starting_state_with_payday(
         }
         let held = fill_starting_employment(rules, &mut pops, &mut buildings);
         assign_opening_owners(&pops, &mut buildings);
-        seed_owners_food(rules, &mut pops, &mut buildings, food_forecasts)?;
+        seed_owners_food(rules, &mut pops, &mut buildings, &food_forecasts)?;
         report.extend(place_staffing_report(rules, &location.id, &buildings)?);
         seed_unpaid_work(rules, &pops, &mut buildings, &quality_pm, first_payday)?;
         let prices_milli = rules
@@ -893,6 +992,10 @@ pub(super) fn starting_state_with_payday(
             pop.id = allocate_pop_id(&mut state.next_pop_serial)?;
             grant_opening_credit(rules, &mut state.contracts, seed, &location.id, pop)?;
         }
+        let local_tools = crate::LocalTools::of(rules, &location.land);
+        for building in &mut buildings {
+            building.local_tools = local_tools;
+        }
         state.opening_peasant_reservations.0.push(held);
         state.places.push(PlaceState {
             month_food_reference: contracts::month_food_reference(rules, &prices_milli),
@@ -900,6 +1003,13 @@ pub(super) fn starting_state_with_payday(
             month_opening_prices_milli: prices_milli.clone(),
             supply_cache: supply::Cache::default(),
             supply_year: start_year,
+            now: ck_sim::GameTime::from_date(Date {
+                year: start_year,
+                month: start_month,
+                day: 1,
+                hour: 0,
+            })
+            .map_err(|_| missing_data("scenario start".to_owned(), "invalid start date"))?,
             id: location.id.clone(),
             pops,
             buildings,
@@ -920,6 +1030,7 @@ pub(super) fn starting_state_with_payday(
             trade: PlaceTrade::default(),
             security: security::PlaceRecord::for_month(start_year, start_month),
             dug_ground: Vec::new(),
+            opening_food: food_forecasts,
         });
     }
     Ok((state, report))
@@ -940,11 +1051,11 @@ pub(super) fn seed_owners_food(
     rules: &Rules,
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
-    forecasts: Vec<(usize, BTreeMap<String, u64>)>,
+    forecasts: &[(usize, BTreeMap<String, u64>)],
 ) -> Result<(), DataError> {
     let mut annual_food = vec![0_u64; pops.len()];
     for (building_index, output) in forecasts {
-        let shares = resolve_owner_shares_for(pops, buildings, building_index)?;
+        let shares = resolve_owner_shares_for(pops, buildings, *building_index)?;
         if !shares.iter().any(|&share| share > 0) {
             continue;
         }
@@ -952,13 +1063,13 @@ pub(super) fn seed_owners_food(
             let kcal = rules
                 .goods
                 .iter()
-                .find(|good| good.id == id)
+                .find(|good| good.id == *id)
                 .ok_or_else(|| missing_data("food.forecast".into(), "unknown output"))?
                 .kcal;
             if kcal == 0 {
                 continue;
             }
-            let portions = largest_remainder(units, &shares)
+            let portions = largest_remainder(*units, &shares)
                 .map_err(|error| missing_data("food.forecast".into(), error))?;
             for (total, portion) in annual_food.iter_mut().zip(portions) {
                 *total =

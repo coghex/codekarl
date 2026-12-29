@@ -1,10 +1,10 @@
 //! Saved moves, source checks and ground and ore claim replay.
 
 use super::{
-    BuildingState, BuildingType, DataError, Date, Fraction, LandCounts, LevelRecord, Method,
-    MoveLook, MovePlan, PlaceState, Rules, SignedFraction, Usage, cells_of, cutting_reach,
-    definition, free_capacity, joint_budget, make_move, missing_data, own_cells, own_ground_across,
-    own_ground_fits, saved_cuts, settle_lost_units,
+    BuildingState, BuildingType, DataError, Date, LandCounts, LevelGroup, LevelRecord, Method,
+    PlaceState, Rules, Usage, cells_of, cutting_reach, definition, free_capacity, joint_budget,
+    make_move, missing_data, new_level, own_cells, own_ground_across, own_ground_fits, saved_cuts,
+    settle_lost_units,
 };
 use crate::workshop_earnings::WorkshopEarnings;
 
@@ -129,37 +129,34 @@ fn saved_ore_claims_fit(
     clippy::too_many_arguments,
     reason = "Settlement checks the exact saved claims against the current place and its sources."
 )]
-pub(super) fn saved_grounds_fit(
+fn saved_levels_fit(
     rules: &Rules,
-    place: &PlaceState,
+    usage: &Usage,
     land: &LandCounts,
     def: &BuildingType,
     sources: &[&LevelRecord],
     target: &Method,
     grounds: &[Option<String>],
     ore_claims: &[crate::ore_claims::SavedOreClaim],
-) -> Result<bool, DataError> {
+) -> bool {
     if !crate::water_access(land, &target.id) {
-        return Ok(false);
+        return false;
     }
-    let mut usage = Usage::new(rules, place)?;
-    release_saved_sources(def, sources, &mut usage);
+    let mut usage = usage.clone();
     if target.id == "bog_ore_digging" && land.ore_reach.is_some() {
-        return Ok(saved_ore_claims_fit(
-            land, &usage, sources, grounds, ore_claims,
-        ));
+        return saved_ore_claims_fit(land, &usage, sources, grounds, ore_claims);
     }
     if !ore_claims.is_empty() {
-        return Ok(saved_cuts(rules, land, &usage, sources, target, grounds, ore_claims).is_some());
+        return saved_cuts(rules, land, &usage, sources, target, grounds, ore_claims).is_some();
     }
     if own_ground_across(rules, land, target) {
-        return Ok(false);
+        return false;
     }
     let joint = joint_budget(rules);
     for ground in grounds {
         if crate::land_claims::MATERIALS.contains(&target.resource.as_str()) {
             if ground.is_some() {
-                return Ok(false);
+                return false;
             }
             let used = usage.materials.entry(target.resource.clone()).or_default();
             let mut claim = crate::land_claims::MaterialClaims::new(
@@ -167,15 +164,15 @@ pub(super) fn saved_grounds_fit(
             );
             claim.used = *used;
             if !claim.reserve(cells_of(target)) {
-                return Ok(false);
+                return false;
             }
             *used = claim.used;
         } else if target.herding.is_some() || target.resource == "usable_land" {
             let Some(ground) = ground else {
-                return Ok(false);
+                return false;
             };
             if !rules.terrain_order.contains(ground) {
-                return Ok(false);
+                return false;
             }
             if let Some(species) = &target.herding
                 && (!target.herding_terrain.contains(ground)
@@ -187,7 +184,7 @@ pub(super) fn saved_grounds_fit(
                         .unwrap_or(0)
                         == 0)
             {
-                return Ok(false);
+                return false;
             }
             let cost = if target.herding.is_some() {
                 u64::from(target.herding_land_size.unwrap_or(0))
@@ -208,26 +205,87 @@ pub(super) fn saved_grounds_fit(
                     used.saturating_add(cost) > claim.fertility
                 }
             {
-                return Ok(false);
+                return false;
             }
             *usage.by_ground.entry(ground.clone()).or_default() += cost;
         } else if target.resource == "forest" || target.resource == "bog" {
             if ground.as_deref() != Some(target.resource.as_str()) {
-                return Ok(false);
+                return false;
             }
             let cost = cells_of(target);
             if !own_ground_fits(joint, land, &usage, &target.resource, cost) {
-                return Ok(false);
+                return false;
             }
             *usage.cells.entry(target.resource.clone()).or_default() += cost;
         } else if ground.is_some()
             || (target.resource == "sea" && land.sea == 0)
             || !["sea", "none"].contains(&target.resource.as_str())
         {
-            return Ok(false);
+            return false;
         }
     }
-    Ok(true)
+    true
+}
+
+/// The levels of a saved move, those that feed the target first, with their claims rebuilt, when all of them can still be
+/// placed together.
+pub(super) fn saved_groups(
+    rules: &Rules,
+    place: &PlaceState,
+    land: &LandCounts,
+    def: &BuildingType,
+    sources: &[&LevelRecord],
+    saved: &[&crate::PlannedLevels],
+    date: (u16, u8),
+) -> Result<Option<Vec<LevelGroup>>, DataError> {
+    let mut usage = Usage::new(rules, place)?;
+    release_saved_sources(def, sources, &mut usage);
+    let mut cells = std::collections::BTreeSet::new();
+    let mut groups = Vec::with_capacity(saved.len());
+    for levels in saved {
+        let method_index = levels.method as usize;
+        let Some(method) = def.methods.get(method_index) else {
+            return Ok(None);
+        };
+        if levels.grounds.is_empty()
+            || method.size_units == 0
+            || !levels
+                .ore_claims
+                .iter()
+                .flat_map(|claim| &claim.cells)
+                .all(|cell| cells.insert(*cell))
+            || !saved_levels_fit(
+                rules,
+                &usage,
+                land,
+                def,
+                sources,
+                method,
+                &levels.grounds,
+                &levels.ore_claims,
+            )
+        {
+            return Ok(None);
+        }
+        let ore_claims = restore_saved_ore_claims(rules, land, method, &levels.ore_claims)?;
+        for (index, ground) in levels.grounds.iter().enumerate() {
+            let record = new_level(
+                rules,
+                def,
+                method_index,
+                ground.clone(),
+                ore_claims.get(index),
+                date,
+            )?;
+            usage.add(def, method, &record);
+        }
+        groups.push(LevelGroup {
+            method: method_index,
+            grounds: levels.grounds.clone(),
+            ore_claims,
+        });
+    }
+    Ok(Some(groups))
 }
 
 /// Recheck and apply saved moves in building order after the month's payday.
@@ -244,7 +302,7 @@ pub(crate) fn run_place_switches(
     run_place_switches_with_estates(rules, place, land, date, prices, ledger, seed, None, None)
 }
 
-/// Rebuild the claims of a move that [`saved_grounds_fit`] has found good.
+/// Rebuild the claims of a move that [`saved_levels_fit`] has found good.
 fn restore_saved_ore_claims(
     rules: &Rules,
     land: &LandCounts,
@@ -284,7 +342,7 @@ fn saved_move_sources<'a>(
     definition: &BuildingType,
     building: &'a BuildingState,
     plan: &crate::PlannedMove,
-    target: &Method,
+    saved: &[&crate::PlannedLevels],
     date: Date,
 ) -> Result<Option<Vec<&'a LevelRecord>>, DataError> {
     let mut sources = Vec::new();
@@ -314,9 +372,15 @@ fn saved_move_sources<'a>(
         free = free.saturating_add(u64::from(method.size_units));
         sources.push(record);
     }
-    let needed = u64::try_from(plan.grounds.len())
-        .unwrap_or(u64::MAX)
-        .saturating_mul(u64::from(target.size_units));
+    let mut needed = 0_u64;
+    for levels in saved {
+        let Some(method) = definition.methods.get(levels.method as usize) else {
+            return Ok(None);
+        };
+        needed = needed.saturating_add(
+            u64::from(method.size_units).saturating_mul(levels.grounds.len() as u64),
+        );
+    }
     Ok((free >= needed).then_some(sources))
 }
 
@@ -392,51 +456,29 @@ pub(crate) fn run_place_switches_with_estates(
             continue;
         }
         let def = definition(rules, building)?;
-        let Some(target) = def.methods.get(plan.target as usize) else {
+        let own = crate::PlannedLevels {
+            method: plan.target,
+            grounds: plan.grounds.clone(),
+            ore_claims: plan.ore_claims.clone(),
+        };
+        let saved = plan.feeders.iter().chain([&own]).collect::<Vec<_>>();
+        let Some(sources) = saved_move_sources(def, building, &plan, &saved, date)? else {
             continue;
         };
-        if target.size_units == 0 {
-            continue;
-        }
-        let Some(sources) = saved_move_sources(def, building, &plan, target, date)? else {
+        let stamp = (date.year, date.month);
+        let Some(groups) = saved_groups(rules, place, land, def, &sources, &saved, stamp)? else {
             continue;
         };
-        if !saved_grounds_fit(
-            rules,
-            place,
-            land,
-            def,
-            &sources,
-            target,
-            &plan.grounds,
-            &plan.ore_claims,
-        )? {
-            continue;
-        }
-        let ore_claims = restore_saved_ore_claims(rules, land, target, &plan.ore_claims)?;
-        let zero = Fraction::integer(0);
-        let entry = MoveLook {
-            level: plan.sources.first().map_or(0, |source| source.number),
-            method: plan.target as usize,
-            ground: plan.grounds[0].clone(),
-            plan: Some(MovePlan {
-                ore_claims: plan.ore_claims,
-                sources: plan.sources.iter().map(|source| source.number).collect(),
-                grounds: plan.grounds,
-            }),
-            staying: zero.clone(),
-            switching: zero.clone(),
-            unpaid: zero.clone(),
-            slow_start: zero.clone(),
-            herd_cost: zero.clone(),
-            surplus: SignedFraction::difference(&zero, &zero),
-        };
+        let numbers = sources
+            .iter()
+            .map(|record| record.number)
+            .collect::<Vec<_>>();
         make_move(
             rules,
             place,
             building_index,
-            &entry,
-            &ore_claims,
+            &numbers,
+            &groups,
             date.year,
             date.month,
             prices,

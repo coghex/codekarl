@@ -7,9 +7,10 @@ use std::{
 };
 
 use crate::{
-    BuildingForm, BuildingState, DataError, LevelRecord, ReceiptCaps, Rules,
-    building_condition::RepairIntent, building_target_cap, daily_capacity, receipt_capacity_ml,
-    standing_places, supply::reserve::YearlyNeeds,
+    BuildingForm, BuildingState, DataError, LevelRecords, ReceiptCaps, Rules,
+    building_condition::RepairIntent, building_good_cap_with_caps, daily_capacity,
+    daily_recipe::keeping::is_fresh, receipt_capacity_ml, replayed_target_cap, standing_places,
+    supply::reserve::YearlyNeeds,
 };
 use ck_sim::exact_ratio::ExactRatio;
 
@@ -22,7 +23,7 @@ pub(super) struct BuildingCaps {
     units: u32,
     levels: u32,
     method_levels: Vec<u32>,
-    level_records: Vec<LevelRecord>,
+    level_records: LevelRecords,
     condition_value: u32,
     recovery_carry: ExactRatio,
     repair_intent: Option<RepairIntent>,
@@ -136,6 +137,32 @@ impl BuildingCapSource<'_> {
     }
 }
 
+/// The caps of a building as the replay sees it, reckoned without a table: no recipe has a target for fresh food (CK-775).
+struct ReplayedCaps;
+
+impl ReceiptCaps for ReplayedCaps {
+    fn target(
+        &self,
+        rules: &Rules,
+        building: &BuildingState,
+        good: usize,
+    ) -> Result<u64, DataError> {
+        replayed_target_cap(rules, building, good)
+    }
+
+    fn own_make(
+        &self,
+        rules: &Rules,
+        building: &BuildingState,
+        good: usize,
+    ) -> Result<u64, DataError> {
+        if rules.goods.get(good).is_some_and(is_fresh) {
+            return building_good_cap_with_caps(rules, building, good, self);
+        }
+        daily_capacity::good_cap(rules, building, good)
+    }
+}
+
 fn cached(
     values: &mut BTreeMap<usize, u64>,
     good: usize,
@@ -160,7 +187,7 @@ impl ReceiptCaps for BuildingCapSource<'_> {
     ) -> Result<u64, DataError> {
         let mut entry = self.table.entry(self.index, building);
         cached(&mut entry.target, good, || {
-            building_target_cap(rules, &*seen_by(rules, building, good)?, good)
+            ReplayedCaps.target(rules, &*seen_by(rules, building, good)?, good)
         })
     }
 
@@ -172,7 +199,7 @@ impl ReceiptCaps for BuildingCapSource<'_> {
     ) -> Result<u64, DataError> {
         let mut entry = self.table.entry(self.index, building);
         cached(&mut entry.own_make, good, || {
-            daily_capacity::good_cap(rules, &*seen_by(rules, building, good)?, good)
+            ReplayedCaps.own_make(rules, &*seen_by(rules, building, good)?, good)
         })
     }
 

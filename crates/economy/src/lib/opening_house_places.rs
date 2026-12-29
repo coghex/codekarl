@@ -9,12 +9,11 @@ use super::{
     assign_opening_owners, building_job_pools, first_payday_for_start, is_craft_workshop,
     labourer_household_heads, make_pop, missing_data,
     opening_employment::{HeldPeasant, call_next, opening_space, women_share},
-    opening_output_for_records,
     place_hiring::{Idle, most_idle},
     population::{PersonCell, Population, Sex, Stage},
     population_moves::append_pop,
     report_unstaffed_shearers, resolve_owner_shares, seed_unpaid_work,
-    starting_state_builder::{grant_opening_credit, seed_owners_food, settled_month},
+    starting_state_builder::{grant_opening_credit, seed_owners_food},
     starting_vacancies,
 };
 use crate::{deaths::DeathPlans, population_transfer};
@@ -560,7 +559,7 @@ fn settle(
 }
 
 /// The owners' shares of the buildings whose make a household is forecast to eat from.
-fn food_shares(place: &PlaceState) -> Result<Vec<(usize, Vec<u64>)>, DataError> {
+pub(crate) fn food_shares(place: &PlaceState) -> Result<Vec<(usize, Vec<u64>)>, DataError> {
     place
         .buildings
         .iter()
@@ -573,34 +572,6 @@ fn food_shares(place: &PlaceState) -> Result<Vec<(usize, Vec<u64>)>, DataError> 
         })
         .map(|(index, _)| Ok((index, super::owner_shares_readonly(place, index)?.0)))
         .collect()
-}
-
-/// Forecast the food of every household again from what its buildings are projected to make, as the builder did.
-fn reckon_owners_food(
-    rules: &Rules,
-    place: &mut PlaceState,
-    calendar: (u16, u8),
-    quality: &crate::FarmlandQuality,
-) -> Result<(), DataError> {
-    let mut forecasts = Vec::new();
-    for (building, _) in food_shares(place)? {
-        let state = &place.buildings[building];
-        let def = rules
-            .buildings
-            .iter()
-            .find(|def| def.id == state.kind)
-            .ok_or_else(|| missing_data("food.forecast".into(), "building missing"))?;
-        let output = opening_output_for_records(
-            rules,
-            def,
-            &state.level_records,
-            state.recipe_state.culture.as_deref(),
-            calendar,
-            quality,
-        )?;
-        forecasts.push((building, output));
-    }
-    seed_owners_food(rules, &mut place.pops, &mut place.buildings, forecasts)
 }
 
 /// Settle who owns what once everybody has moved (CK-821). A workshop nobody works in gets another opening owner where its own household is
@@ -654,6 +625,7 @@ pub(super) fn fill_house_places(
         let place = &mut state.places[index];
         let named = people.named.get(&place.id).map_or(&[][..], Vec::as_slice);
         let shares = food_shares(place)?;
+        let quality = crate::FarmlandQuality::of(&location.land)?;
         let mut changed = BTreeSet::new();
         if some_named {
             changed.extend(hire_managers(rules, place, named)?);
@@ -683,7 +655,6 @@ pub(super) fn fill_house_places(
         let place = &mut state.places[index];
         changed.extend(later_kinds::hire(rules, place, named)?);
         settle_owners(place, &changed)?;
-        let quality = crate::FarmlandQuality::of(&location.land)?;
         for building in changed {
             let building = &mut place.buildings[building];
             for account in building
@@ -707,8 +678,15 @@ pub(super) fn fill_house_places(
             !after.starts_with(before) || after[before.len()..].iter().any(|&share| share > 0)
         });
         if changed {
-            let calendar = settled_month(first_payday, start.year, start.month);
-            reckon_owners_food(rules, place, calendar, &quality)?;
+            // Each building's year stays its own, with what its keeping levels made of it, whoever owns it now (CK-775).
+            let forecasts = place.opening_food.clone();
+            if forecasts.is_empty() {
+                return Err(missing_data(
+                    "food.forecast".into(),
+                    "the builder's forecasts are gone",
+                ));
+            }
+            seed_owners_food(rules, &mut place.pops, &mut place.buildings, &forecasts)?;
         }
     }
     Ok(())

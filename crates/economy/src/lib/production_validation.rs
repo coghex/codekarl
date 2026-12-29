@@ -29,6 +29,9 @@ pub(super) fn check_recipe_state(
     {
         return Err(format!("{name}: invalid drying manure"));
     }
+    if !crate::church_light::valid(rules, building) {
+        return Err(format!("{name}: invalid opened light"));
+    }
     let known_good = |id: &str| rules.goods.iter().any(|good| good.id == id);
     // A reservation can hold opened input while upkeep opens another unit.
     // Those inputs remain opened, so their combined pantry can exceed one unit.

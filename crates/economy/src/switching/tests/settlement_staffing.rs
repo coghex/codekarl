@@ -55,7 +55,7 @@ fn forecast_adds_hiring_only_after_exact_transfers() {
     building.kind = "monastery".into();
     building.levels = 1;
     building.method_levels = vec![0, 1];
-    building.level_records = vec![crate::tests::level(0, 1, None, 13)];
+    building.level_records = vec![crate::tests::level(0, 1, None, 13)].into();
     building.production_carries = vec![vec![0; rules.goods.len()]; 2];
     building.herds.clear();
     for entry in &mut building.employment {
@@ -182,9 +182,7 @@ fn replacing_multiple_levels_rebuilds_one_final_pool_and_renumbers() {
         def,
         0,
         &[0, 1],
-        1,
-        &[None],
-        &[],
+        &[level_group(1, &[None])],
         768,
         5,
         &place.prices_milli,
@@ -285,7 +283,7 @@ fn manager_first_transfer_fills_manager_before_herder() {
     building.kind = "demesne".into();
     building.levels = 1;
     building.method_levels = vec![1, 0];
-    building.level_records = vec![crate::tests::level(0, 0, Some("pasture"), 13)];
+    building.level_records = vec![crate::tests::level(0, 0, Some("pasture"), 13)].into();
     for entry in &mut building.employment {
         entry.jobs.clear();
         entry.workers = 0;
@@ -331,7 +329,7 @@ fn monastery_switches_transfer_staff_and_start_by_growth_flag() {
     building.method_levels = vec![0, 1];
     building.method_levels.resize(def.methods.len(), 0);
     building.production_carries = vec![vec![0; rules.goods.len()]; def.methods.len()];
-    building.level_records = vec![crate::tests::level(0, 1, None, 13)];
+    building.level_records = vec![crate::tests::level(0, 1, None, 13)].into();
     building.level_records[0].unpaid_work = seasonal_accounts(&rules, def, &def.methods[1]);
     assert!(building.level_records[0].unpaid_work.is_empty());
     building.herds.fill(0);
@@ -353,6 +351,8 @@ fn monastery_switches_transfer_staff_and_start_by_growth_flag() {
         slow_start: z.clone(),
         herd_cost: z.clone(),
         surplus: SignedFraction::difference(&z, &z),
+        makes_more: true,
+        keeps_food: true,
     };
     let mut ledger =
         crate::PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());

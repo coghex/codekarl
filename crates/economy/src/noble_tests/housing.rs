@@ -227,7 +227,7 @@ fn the_live_housing_read_keeps_the_months_priority_until_the_next_first_and_surv
         .job(0, 0, 1);
     let mut place = place_of(&rules, &[("demesne", 1)], vec![first, second, worker], &[]);
     place.buildings[0].method_levels[0] = 1;
-    place.buildings[0].level_records = vec![tests::level(0, 0, Some("pasture"), 13)];
+    place.buildings[0].level_records = vec![tests::level(0, 0, Some("pasture"), 13)].into();
     let mut state = EconomyState {
         supper: SupperState::default(),
         contracts: contracts::ContractBook::default(),

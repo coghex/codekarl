@@ -86,19 +86,19 @@ impl Canonical for DiseaseTrack {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiseaseStates {
     /// Non-plague rows, keyed by their disease id.
-    pub diseases: BTreeMap<String, DiseaseTrack>,
+    pub diseases: crate::Shared<BTreeMap<String, DiseaseTrack>>,
     /// Plague introduction for bubonic and pneumonic forms.
     pub plague_introduction_ppm: [u32; 2],
     /// The ten shared plague cells.
-    pub plague: [PlagueCell; 10],
+    pub plague: crate::Shared<[PlagueCell; 10]>,
 }
 
 impl Default for DiseaseStates {
     fn default() -> Self {
         Self {
-            diseases: BTreeMap::new(),
+            diseases: BTreeMap::new().into(),
             plague_introduction_ppm: [0; 2],
-            plague: std::array::from_fn(|_| PlagueCell::default()),
+            plague: std::array::from_fn(|_| PlagueCell::default()).into(),
         }
     }
 }
@@ -345,9 +345,9 @@ impl Canonical for DiseaseStates {
             *cell = PlagueCell::decode(input)?;
         }
         Ok(Self {
-            diseases,
+            diseases: diseases.into(),
             plague_introduction_ppm,
-            plague,
+            plague: plague.into(),
         })
     }
 }

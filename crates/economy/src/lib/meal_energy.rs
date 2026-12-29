@@ -34,15 +34,15 @@ pub(super) fn consume_pop_energy(
     turn: &mut crate::OwnerTurn<'_>,
     cache: &mut food_energy::MealPlaceCache,
 ) -> Result<u16, DataError> {
-    let inbound = food_energy::inbound_kcal(rules, place, pop_index)
-        .ok_or_else(|| missing_data("food.inbound".into(), "invalid inbound cargo"))?;
+    let ahead = food_energy::FoodAhead::of(rules, place, pop_index)
+        .ok_or_else(|| missing_data("food.ahead".into(), "invalid inbound cargo or date"))?;
     let meal = food_energy::feed_noon_at_prices_in_place(
         rules,
         place,
         pop_index,
         owners,
         allowances,
-        inbound,
+        &ahead,
         latitude_e4,
         month,
         ledger,

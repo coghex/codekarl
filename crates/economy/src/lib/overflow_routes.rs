@@ -1,12 +1,14 @@
 //! Overflow routes.
 
 use super::{
-    BuildingState, DataError, PlaceProductionLedger, PlaceState, PopState, Rules, bigint,
-    building_target_cap, food_credit,
+    BTreeMap, BuildingState, DataError, LiveCaps, PlaceProductionLedger, PlaceState, PopState,
+    Rules, StorehouseAccounts, bigint, building_room, building_target_cap, food_credit,
     fuel::{Origin, SurplusDay},
-    is_craft_workshop, missing_data, receive_building, receive_pop, receive_storehouse,
-    resolve_owner_shares_for, settle_own_output, split_with_caps, spoilage, store_capacity_ml,
-    switching,
+    is_craft_workshop, largest_remainder, missing_data, pop_occupied_stock, pop_store_accepts,
+    receive_building, receive_pop, receive_storehouse, resolve_owner_shares_for,
+    resolved_owner_shares_readonly, settle_own_output, split_with_caps, spoilage,
+    stock_receipts::storehouse_room,
+    store_capacity_ml, switching,
     workshop_earnings::makes,
     workshop_store::made_room_ml,
 };
@@ -30,10 +32,20 @@ impl AlmsRatio {
     }
 }
 
+/// The account table of every storehouse of a place.
+pub(super) fn storehouse_accounts(buildings: &[BuildingState]) -> Vec<&StorehouseAccounts> {
+    buildings
+        .iter()
+        .filter_map(|building| building.storehouse_accounts.as_ref())
+        .collect()
+}
+
+/// The pops that take alms, in order: labourers, then the pops holding under sixty days of food, the hungriest first.
+/// A pop's food counts its own store, its pantry and its account at every storehouse in `accounts`.
 pub(super) fn alms_order(
     rules: &Rules,
     pops: &[PopState],
-    storehouse: Option<&BuildingState>,
+    accounts: &[&StorehouseAccounts],
 ) -> Result<Vec<usize>, DataError> {
     let mut order = Vec::new();
     for (index, _) in pops
@@ -60,13 +72,13 @@ pub(super) fn alms_order(
             if good.kcal == 0 {
                 continue;
             }
-            let held = u128::from(pop.stock.get(good_index).copied().unwrap_or(0))
-                + storehouse
-                    .and_then(|building| building.storehouse_accounts.as_ref())
-                    .and_then(|accounts| accounts.pops.get(index))
-                    .and_then(|account| account.get(good_index))
-                    .copied()
-                    .map_or(0, u128::from);
+            let held = accounts
+                .iter()
+                .filter_map(|table| table.pops.get(index)?.get(good_index))
+                .fold(
+                    u128::from(pop.stock.get(good_index).copied().unwrap_or(0)),
+                    |held, &units| held + u128::from(units),
+                );
             food = food
                 .checked_add(
                     held.checked_mul(u128::from(good.kcal)).ok_or_else(|| {
@@ -102,21 +114,742 @@ pub(super) fn alms_order(
     Ok(order)
 }
 
-pub(super) fn receive_storehouse_at(
-    rules: &Rules,
-    buildings: &mut [BuildingState],
-    storehouse_index: usize,
-    account_pop: Option<usize>,
-    good_index: usize,
-    offered: u64,
-) -> Result<u64, DataError> {
-    let building = buildings
-        .get_mut(storehouse_index)
-        .ok_or_else(|| missing_data("storehouse".to_owned(), "storehouse index is missing"))?;
-    receive_storehouse(rules, building, account_pop, good_index, offered)
+/// Where one share of a surplus landed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Landing {
+    /// A pop's account at a storehouse.
+    Account { building: usize, pop: usize },
+    /// A building's own stock.
+    Building(usize),
+    /// A pop's personal store.
+    Pop(usize),
 }
 
-// Pass a pop's surplus to its account, eligible buildings and other pops.
+/// Units of one good on their way to a store: in the live place, at the opening's payday, or in the opening's receipts of a day.
+/// The route decides where they go; this decides what fits there and carries their age and records along.
+pub(super) trait Surplus {
+    fn rules(&self) -> &Rules;
+    fn buildings(&self) -> &[BuildingState];
+    fn good(&self) -> usize;
+    /// The units not placed yet.
+    fn left(&self) -> u64;
+    /// How many of the units left an ordinary building would take.
+    fn room(&self, building: usize) -> Result<u64, DataError>;
+    /// Offer units to a building that is not a storehouse.
+    fn give_building(&mut self, building: usize, offered: u64) -> Result<(), DataError>;
+    /// Offer everything left to a pop's account at a storehouse.
+    fn give_account(&mut self, building: usize, pop: usize) -> Result<(), DataError>;
+    /// Offer everything left to a pop's personal store.
+    fn give_pop(&mut self, pop: usize) -> Result<(), DataError>;
+    fn alms_order(&self) -> Result<Vec<usize>, DataError>;
+}
+
+/// How far along the owner's order a pop's surplus may go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Reach {
+    /// The pop's own stores: its buildings, its granaries and barns, and its accounts at storehouses it owns a share of.
+    OwnStores,
+    /// Its own stores, then its account at any other local storehouse.
+    Voucher,
+    /// All of the order, down to alms.
+    Alms,
+}
+
+/// Whose surplus is placed, and what the caller leaves out.
+pub(super) struct Route<'a> {
+    pub(super) giver: usize,
+    /// The ownership shares of every building of the place, by building and pop.
+    pub(super) shares: &'a [Vec<u64>],
+    /// A building that receives nothing at any step.
+    pub(super) left_out: Option<usize>,
+    /// Pops that receive no alms, besides the giver.
+    pub(super) no_alms: &'a [usize],
+    /// Whether the giver may keep goods on account at a storehouse. A pop with nobody left may not.
+    pub(super) accounts: bool,
+    pub(super) reach: Reach,
+}
+
+/// What a route placed. The rest is still with the surplus.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Placed {
+    /// Units in the pop's own stores.
+    pub(super) own: u64,
+    /// Units placed after its own stores.
+    pub(super) beyond: u64,
+}
+
+/// Place what a pop's personal store cannot hold, in the owner's order (nobles-food r196, CK-661): the ordinary buildings it owns
+/// by its shares, its granaries, its barns, its accounts at its own storehouses, a voucher at another storehouse, its workplaces if
+/// it owns no building, the local religious buildings, then alms.
+pub(super) fn place_surplus(
+    goods: &mut impl Surplus,
+    route: &Route<'_>,
+) -> Result<Placed, DataError> {
+    let offered = goods.left();
+    if offered == 0 {
+        return Ok(Placed::default());
+    }
+    let mut ordinary = Vec::new();
+    let mut stores = Vec::new();
+    let mut own_storehouses = Vec::new();
+    let mut other_storehouses = Vec::new();
+    for (index, building) in goods.buildings().iter().enumerate() {
+        if Some(index) == route.left_out {
+            continue;
+        }
+        let share = route.shares[index][route.giver];
+        let larger_first = std::cmp::Reverse(share);
+        if building.storehouse_accounts.is_some() {
+            if !route.accounts {
+                continue;
+            }
+            if share > 0 {
+                own_storehouses.push((larger_first, index));
+            } else {
+                other_storehouses.push(index);
+            }
+        } else if share > 0 {
+            if building.storage.is_some() {
+                stores.push((building.kind != "granary", larger_first, index));
+            } else if has_use(goods.rules(), building, goods.good())? {
+                ordinary.push((index, share));
+            }
+        }
+    }
+    stores.sort_unstable();
+    own_storehouses.sort_unstable();
+    split_among(goods, &ordinary)?;
+    for (_, _, index) in stores {
+        goods.give_building(index, goods.left())?;
+    }
+    for (_, index) in own_storehouses {
+        goods.give_account(index, route.giver)?;
+    }
+    let own = offered - goods.left();
+    if route.reach != Reach::OwnStores {
+        for index in other_storehouses {
+            goods.give_account(index, route.giver)?;
+        }
+    }
+    if route.reach == Reach::Alms {
+        if route.shares.iter().all(|shares| shares[route.giver] == 0) {
+            let staffed = open_buildings(goods, route.left_out, |building| {
+                building
+                    .employment
+                    .get(route.giver)
+                    .map_or(0, |entry| entry.workers)
+            });
+            let mut workplaces = Vec::new();
+            for (index, workers) in staffed {
+                if has_use(goods.rules(), &goods.buildings()[index], goods.good())? {
+                    workplaces.push((index, workers));
+                }
+            }
+            split_among(goods, &workplaces)?;
+        }
+        give_away(goods, route.left_out, Some(route.giver), route.no_alms)?;
+    }
+    Ok(Placed {
+        own,
+        beyond: offered - own - goods.left(),
+    })
+}
+
+/// Whether surplus of this good may enter an ordinary building. A workshop or lumber camp takes only what it makes or uses, because
+/// other goods would take the room of its own products.
+fn has_use(rules: &Rules, building: &BuildingState, good: usize) -> Result<bool, DataError> {
+    if !is_craft_workshop(&building.kind) && building.kind != "lumber_camp" {
+        return Ok(true);
+    }
+    Ok(makes(rules, &building.kind, good) || building_target_cap(rules, building, good)? > 0)
+}
+
+/// How much of `offered` surplus may enter the building at all, before its caps. What a workshop only uses enters only the room that its
+/// own products do not need: its store without the room for two months of its make (CK-821). Goods outside take no room. `stock` is
+/// what counts as standing in the building.
+pub(crate) fn open_to_surplus(
+    rules: &Rules,
+    building: &BuildingState,
+    stock: &[u64],
+    good: usize,
+    offered: u64,
+) -> Result<u64, DataError> {
+    if !has_use(rules, building, good)? {
+        return Ok(0);
+    }
+    let item = &rules.goods[good];
+    if !is_craft_workshop(&building.kind)
+        || makes(rules, &building.kind, good)
+        || item.stacked_outside
+        || item.volume_ml == 0
+    {
+        return Ok(offered);
+    }
+    let materials = rules
+        .goods
+        .iter()
+        .zip(stock)
+        .enumerate()
+        .filter(|(index, (item, _))| !item.stacked_outside && !makes(rules, &building.kind, *index))
+        .map(|(_, (item, units))| u128::from(item.volume_ml) * u128::from(*units))
+        .sum::<u128>();
+    let room = store_capacity_ml(rules, building)?
+        .saturating_sub(made_room_ml(rules, building)?)
+        .saturating_sub(materials);
+    Ok(
+        u64::try_from(room / u128::from(item.volume_ml))
+            .map_or(offered, |units| units.min(offered)),
+    )
+}
+
+/// The last two steps: the local religious buildings by their levels, then alms.
+pub(super) fn give_away(
+    goods: &mut impl Surplus,
+    left_out: Option<usize>,
+    giver: Option<usize>,
+    no_alms: &[usize],
+) -> Result<(), DataError> {
+    if goods.left() == 0 {
+        return Ok(());
+    }
+    let religious = open_buildings(goods, left_out, |building| {
+        let church = goods
+            .rules()
+            .buildings
+            .iter()
+            .any(|kind| kind.id == building.kind && kind.church);
+        if church {
+            u64::from(building.levels)
+        } else {
+            0
+        }
+    });
+    split_among(goods, &religious)?;
+    if goods.left() == 0 {
+        return Ok(());
+    }
+    for pop in goods.alms_order()? {
+        if Some(pop) != giver && !no_alms.contains(&pop) {
+            goods.give_pop(pop)?;
+        }
+    }
+    Ok(())
+}
+
+/// The buildings with a weight, but no storehouse, granary or barn and not the one left out.
+fn open_buildings(
+    goods: &impl Surplus,
+    left_out: Option<usize>,
+    weight: impl Fn(&BuildingState) -> u64,
+) -> Vec<(usize, u64)> {
+    goods
+        .buildings()
+        .iter()
+        .enumerate()
+        .filter(|(index, building)| {
+            Some(*index) != left_out
+                && building.storage.is_none()
+                && building.storehouse_accounts.is_none()
+        })
+        .map(|(index, building)| (index, weight(building)))
+        .filter(|(_, weight)| *weight > 0)
+        .collect()
+}
+
+/// Split what is left among buildings by weight. The part that does not fit in one is shared again among the others.
+fn split_among(goods: &mut impl Surplus, weighted: &[(usize, u64)]) -> Result<(), DataError> {
+    if goods.left() == 0 || weighted.is_empty() {
+        return Ok(());
+    }
+    let rooms = weighted
+        .iter()
+        .map(|&(index, _)| goods.room(index))
+        .collect::<Result<Vec<_>, _>>()?;
+    let weights = weighted
+        .iter()
+        .map(|&(_, weight)| weight)
+        .collect::<Vec<_>>();
+    let shares = split_with_caps(goods.left(), &weights, &rooms)
+        .map_err(|error| missing_data("surplus.split".to_owned(), error))?;
+    for (&(index, _), share) in weighted.iter().zip(shares) {
+        goods.give_building(index, share)?;
+    }
+    Ok(())
+}
+
+/// A surplus in the live place. It moves the goods' age with them and lists where they landed.
+pub(super) struct LiveSurplus<'a> {
+    rules: &'a Rules,
+    pops: &'a mut [PopState],
+    buildings: &'a mut [BuildingState],
+    good: usize,
+    key: u32,
+    left: u64,
+    age: &'a mut spoilage::Ages,
+    landings: Vec<(Landing, u64)>,
+}
+
+impl<'a> LiveSurplus<'a> {
+    pub(super) fn new(
+        rules: &'a Rules,
+        pops: &'a mut [PopState],
+        buildings: &'a mut [BuildingState],
+        good: usize,
+        units: u64,
+        age: &'a mut spoilage::Ages,
+    ) -> Result<Self, DataError> {
+        let key = u32::try_from(good)
+            .map_err(|_| missing_data("spoilage.route".into(), "good index overflow"))?;
+        Ok(Self {
+            rules,
+            pops,
+            buildings,
+            good,
+            key,
+            left: units,
+            age,
+            landings: Vec::new(),
+        })
+    }
+
+    /// Where the units landed, in the order they were placed.
+    pub(super) fn into_landings(self) -> Vec<(Landing, u64)> {
+        self.landings
+    }
+
+    /// Offer everything left to the common stock of the place's first storehouse. Only an ownerless building's goods go there.
+    pub(super) fn give_common_stock(&mut self) -> Result<(), DataError> {
+        let Some((index, building)) = self
+            .buildings
+            .iter_mut()
+            .enumerate()
+            .find(|(_, building)| building.storehouse_accounts.is_some())
+        else {
+            return Ok(());
+        };
+        let before = building
+            .storehouse_accounts
+            .as_ref()
+            .map_or(0, |accounts| accounts.communal[self.good]);
+        let received =
+            self.left - receive_storehouse(self.rules, building, None, self.good, self.left)?;
+        carry_age(
+            self.age,
+            &mut building.recipe_state.communal_spoilage,
+            self.key,
+            &mut self.left,
+            received,
+            before,
+        )?;
+        self.landed(Landing::Building(index), received);
+        Ok(())
+    }
+
+    /// Offer up to `offered` of the units left to a pop's personal store.
+    pub(super) fn give_home(&mut self, index: usize, offered: u64) -> Result<(), DataError> {
+        if offered == 0 {
+            return Ok(());
+        }
+        let pop = &mut self.pops[index];
+        let before = pop.stock[self.good];
+        let received = offered - receive_pop(self.rules, pop, self.good, offered)?;
+        carry_age(
+            self.age,
+            &mut pop.consumption.stock_spoilage,
+            self.key,
+            &mut self.left,
+            received,
+            before,
+        )?;
+        self.landed(Landing::Pop(index), received);
+        Ok(())
+    }
+
+    /// Stack everything left at the building that made it, above its limit and outside the month's make (CK-686).
+    pub(super) fn stack_at(&mut self, index: usize) -> Result<(), DataError> {
+        if self.left == 0 {
+            return Ok(());
+        }
+        let building = &mut self.buildings[index];
+        let before = building.stock[self.good];
+        let stacked = self.left;
+        building.stock[self.good] = before
+            .checked_add(stacked)
+            .ok_or_else(|| missing_data("storage.stack".into(), "stacked stock overflow"))?;
+        carry_age(
+            self.age,
+            &mut building.recipe_state.stock_spoilage,
+            self.key,
+            &mut self.left,
+            stacked,
+            before,
+        )?;
+        self.landed(Landing::Building(index), stacked);
+        Ok(())
+    }
+
+    fn landed(&mut self, landing: Landing, received: u64) {
+        if received > 0 {
+            self.landings.push((landing, received));
+        }
+    }
+}
+
+/// Take units off a surplus with their part of its age.
+fn carry_age(
+    age: &mut spoilage::Ages,
+    target: &mut spoilage::Ages,
+    key: u32,
+    left: &mut u64,
+    received: u64,
+    before: u64,
+) -> Result<(), DataError> {
+    if received > 0 {
+        age.transfer(target, key, *left, received, before, 1)
+            .ok_or_else(|| missing_data("spoilage.route".into(), "invalid receipt age"))?;
+        *left -= received;
+    }
+    Ok(())
+}
+
+impl Surplus for LiveSurplus<'_> {
+    fn rules(&self) -> &Rules {
+        self.rules
+    }
+
+    fn buildings(&self) -> &[BuildingState] {
+        self.buildings
+    }
+
+    fn good(&self) -> usize {
+        self.good
+    }
+
+    fn left(&self) -> u64 {
+        self.left
+    }
+
+    fn room(&self, index: usize) -> Result<u64, DataError> {
+        let building = &self.buildings[index];
+        let offered = open_to_surplus(self.rules, building, &building.stock, self.good, self.left)?;
+        building_room(self.rules, building, self.good, offered, &LiveCaps)
+    }
+
+    fn give_building(&mut self, index: usize, offered: u64) -> Result<(), DataError> {
+        if offered == 0 {
+            return Ok(());
+        }
+        let building = &mut self.buildings[index];
+        let before = building.stock[self.good];
+        let received = offered - receive_building(self.rules, building, self.good, offered)?;
+        carry_age(
+            self.age,
+            &mut building.recipe_state.stock_spoilage,
+            self.key,
+            &mut self.left,
+            received,
+            before,
+        )?;
+        self.landed(Landing::Building(index), received);
+        Ok(())
+    }
+
+    fn give_account(&mut self, index: usize, pop: usize) -> Result<(), DataError> {
+        if self.left == 0 {
+            return Ok(());
+        }
+        let building = &mut self.buildings[index];
+        let before = building
+            .storehouse_accounts
+            .as_ref()
+            .and_then(|accounts| accounts.pops.get(pop)?.get(self.good))
+            .copied()
+            .unwrap_or(0);
+        let received =
+            self.left - receive_storehouse(self.rules, building, Some(pop), self.good, self.left)?;
+        if received > 0 {
+            let owner = u32::try_from(pop)
+                .map_err(|_| missing_data("spoilage.route".into(), "pop index overflow"))?;
+            let ages = building
+                .recipe_state
+                .account_spoilage
+                .entry(owner)
+                .or_default();
+            carry_age(self.age, ages, self.key, &mut self.left, received, before)?;
+            if ages.is_empty() {
+                building.recipe_state.account_spoilage.remove(&owner);
+            }
+        }
+        self.landed(
+            Landing::Account {
+                building: index,
+                pop,
+            },
+            received,
+        );
+        Ok(())
+    }
+
+    fn give_pop(&mut self, index: usize) -> Result<(), DataError> {
+        self.give_home(index, self.left)
+    }
+
+    fn alms_order(&self) -> Result<Vec<usize>, DataError> {
+        alms_order(self.rules, self.pops, &storehouse_accounts(self.buildings))
+    }
+}
+
+/// What each store of a place still takes of one good. Reading it changes nothing.
+pub(super) trait Rooms {
+    fn rules(&self) -> &Rules;
+    fn buildings(&self) -> &[BuildingState];
+    /// The room of a home's own store.
+    fn home(&self, pop: usize) -> Result<u64, DataError>;
+    /// The room of a building that is not a storehouse.
+    fn building(&self, index: usize) -> Result<u64, DataError>;
+    /// The room of a storehouse for a home's account, or for its common stock.
+    fn storehouse(&self, index: usize, account: Option<usize>) -> Result<u64, DataError>;
+    /// The homes that take alms, in order, each with what it is `given` beside what it has.
+    fn alms_order(&self, given: &StorehouseAccounts) -> Result<Vec<usize>, DataError>;
+}
+
+/// A surplus that is only reckoned (CK-822): it goes the way of a real one, and each store's room is counted down as it is offered.
+pub(super) struct Reckoned<'a, R> {
+    rooms: &'a R,
+    good: usize,
+    left: u64,
+    homes: BTreeMap<usize, u64>,
+    stores: BTreeMap<usize, u64>,
+    /// What each home has of this surplus, in its own store and on account. It is no longer hungry if that feeds it.
+    given: StorehouseAccounts,
+}
+
+impl<'a, R: Rooms> Reckoned<'a, R> {
+    pub(super) fn new(rooms: &'a R, good: usize, units: u64) -> Self {
+        Self {
+            rooms,
+            good,
+            left: units,
+            homes: BTreeMap::new(),
+            stores: BTreeMap::new(),
+            given: StorehouseAccounts {
+                pops: Vec::new(),
+                communal: Vec::new(),
+            },
+        }
+    }
+
+    fn gave(&mut self, pop: usize, units: u64) {
+        let pops = &mut self.given.pops;
+        if pops.len() <= pop {
+            pops.resize(pop + 1, Vec::new());
+        }
+        pops[pop].resize(self.good + 1, 0);
+        pops[pop][self.good] += units;
+    }
+
+    /// Units that a building's store takes before the owners' order begins.
+    pub(super) fn taken_by(&mut self, building: usize, units: u64) {
+        let units = units.min(self.left);
+        *self.stores.entry(building).or_default() += units;
+        self.left -= units;
+    }
+
+    /// Offer a home up to `offered` of the units left.
+    pub(super) fn give_home(&mut self, pop: usize, offered: u64) -> Result<(), DataError> {
+        let taken = self.homes.entry(pop).or_default();
+        let units = self
+            .rooms
+            .home(pop)?
+            .saturating_sub(*taken)
+            .min(offered)
+            .min(self.left);
+        *taken += units;
+        self.left -= units;
+        self.gave(pop, units);
+        Ok(())
+    }
+
+    fn give_store(&mut self, index: usize, account: Option<usize>) -> Result<(), DataError> {
+        let taken = self.stores.entry(index).or_default();
+        let room = self.rooms.storehouse(index, account)?;
+        let units = room.saturating_sub(*taken).min(self.left);
+        *taken += units;
+        self.left -= units;
+        if let Some(pop) = account {
+            self.gave(pop, units);
+        }
+        Ok(())
+    }
+
+    /// Send what is left the way of a building's own output past its store: to its owners by their shares, then to the common steps.
+    /// An ownerless building's goes as alms and to the common stock. Returns the units that find no room.
+    pub(super) fn past_store(
+        mut self,
+        source: usize,
+        shares: &[Vec<u64>],
+    ) -> Result<u64, DataError> {
+        if shares[source].iter().all(|share| *share == 0) {
+            for pop in self.rooms.alms_order(&self.given)? {
+                self.give_pop(pop)?;
+            }
+            let buildings = self.rooms.buildings();
+            if let Some(index) = buildings
+                .iter()
+                .position(|building| building.storehouse_accounts.is_some())
+                // A storehouse that made the goods has filled its own store already.
+                .filter(|&index| index != source)
+            {
+                self.give_store(index, None)?;
+            }
+            return Ok(self.left);
+        }
+        let parts = largest_remainder(self.left, &shares[source])
+            .map_err(|problem| missing_data("surplus.owners".into(), problem))?;
+        let mut unplaced = 0;
+        for (owner, units) in parts.into_iter().enumerate() {
+            self.left = units;
+            self.give_pop(owner)?;
+            place_surplus(
+                &mut self,
+                &Route {
+                    giver: owner,
+                    shares,
+                    left_out: Some(source),
+                    no_alms: &[],
+                    accounts: true,
+                    reach: Reach::Voucher,
+                },
+            )?;
+            unplaced += self.left;
+        }
+        self.left = unplaced;
+        give_away(&mut self, Some(source), None, &[])?;
+        Ok(self.left)
+    }
+}
+
+impl<R: Rooms> Surplus for Reckoned<'_, R> {
+    fn rules(&self) -> &Rules {
+        self.rooms.rules()
+    }
+
+    fn buildings(&self) -> &[BuildingState] {
+        self.rooms.buildings()
+    }
+
+    fn good(&self) -> usize {
+        self.good
+    }
+
+    fn left(&self) -> u64 {
+        self.left
+    }
+
+    fn room(&self, building: usize) -> Result<u64, DataError> {
+        let taken = self.stores.get(&building).copied().unwrap_or(0);
+        let room = self.rooms.building(building)?.saturating_sub(taken);
+        Ok(room.min(self.left))
+    }
+
+    fn give_building(&mut self, building: usize, offered: u64) -> Result<(), DataError> {
+        if offered > 0 {
+            let units = self.room(building)?.min(offered);
+            self.taken_by(building, units);
+        }
+        Ok(())
+    }
+
+    fn give_account(&mut self, building: usize, pop: usize) -> Result<(), DataError> {
+        if self.left > 0 {
+            self.give_store(building, Some(pop))?;
+        }
+        Ok(())
+    }
+
+    fn give_pop(&mut self, pop: usize) -> Result<(), DataError> {
+        if self.left > 0 {
+            self.give_home(pop, self.left)?;
+        }
+        Ok(())
+    }
+
+    fn alms_order(&self) -> Result<Vec<usize>, DataError> {
+        self.rooms.alms_order(&self.given)
+    }
+}
+
+/// The stores of a live place, as they stand.
+pub(super) struct StandingRooms<'a> {
+    pub(super) rules: &'a Rules,
+    pub(super) place: &'a PlaceState,
+    pub(super) good: usize,
+}
+
+impl Rooms for StandingRooms<'_> {
+    fn rules(&self) -> &Rules {
+        self.rules
+    }
+
+    fn buildings(&self) -> &[BuildingState] {
+        &self.place.buildings
+    }
+
+    fn home(&self, pop: usize) -> Result<u64, DataError> {
+        let pop = &self.place.pops[pop];
+        let people = pop
+            .workers
+            .checked_add(pop.dependents)
+            .ok_or_else(|| missing_data("pop.size".into(), "population size overflow"))?;
+        let stock = pop_occupied_stock(self.rules, pop)?;
+        pop_store_accepts(self.rules, people, &stock, self.good, u64::MAX)
+    }
+
+    fn building(&self, index: usize) -> Result<u64, DataError> {
+        let building = &self.place.buildings[index];
+        let offered = open_to_surplus(self.rules, building, &building.stock, self.good, u64::MAX)?;
+        building_room(self.rules, building, self.good, offered, &LiveCaps)
+    }
+
+    fn storehouse(&self, index: usize, account: Option<usize>) -> Result<u64, DataError> {
+        storehouse_room(self.rules, &self.place.buildings[index], account, self.good)
+    }
+
+    fn alms_order(&self, given: &StorehouseAccounts) -> Result<Vec<usize>, DataError> {
+        let mut accounts = storehouse_accounts(&self.place.buildings);
+        accounts.push(given);
+        alms_order(self.rules, &self.place.pops, &accounts)
+    }
+}
+
+/// How much of `units` of a building's own make past its store would find room now, as [`super::settle_own_output`] sends it (CK-822).
+/// Nothing is changed or booked.
+pub(crate) fn room_past_store(
+    rules: &Rules,
+    place: &PlaceState,
+    source: usize,
+    good: usize,
+    units: u64,
+) -> Result<u64, DataError> {
+    let shares = (0..place.buildings.len())
+        .map(|index| resolved_owner_shares_readonly(place, index).map(|(shares, _)| shares))
+        .collect::<Result<Vec<_>, _>>()?;
+    let rooms = StandingRooms { rules, place, good };
+    let lost = Reckoned::new(&rooms, good, units).past_store(source, &shares)?;
+    Ok(units - lost)
+}
+
+/// The ownership shares of every building of a place.
+pub(super) fn resolve_all_shares(
+    pops: &[PopState],
+    buildings: &mut [BuildingState],
+) -> Result<Vec<Vec<u64>>, DataError> {
+    (0..buildings.len())
+        .map(|index| resolve_owner_shares_for(pops, buildings, index))
+        .collect()
+}
+
+/// Place a pop's surplus as far as it goes and return what is lost.
 pub(super) fn route_pop_surplus(
     rules: &Rules,
     pops: &mut [PopState],
@@ -125,16 +858,14 @@ pub(super) fn route_pop_surplus(
     good: usize,
     remaining: u64,
 ) -> Result<u64, DataError> {
-    route_pop_surplus_excluding(
+    route_pop_surplus_aged(
         rules,
         pops,
         buildings,
         giver,
         good,
         remaining,
-        None,
-        &[],
-        None,
+        &mut spoilage::Ages::default(),
     )
 }
 
@@ -156,11 +887,74 @@ pub(super) fn route_pop_surplus_aged(
         remaining,
         None,
         &[],
-        Some(age),
+        age,
     )
 }
 
-/// Route daily raw output through its source, the homes' need of fuel, alms and the communal storehouse.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Liquidation carries its excluded debtor and owners through every surplus route."
+)]
+pub(super) fn route_pop_surplus_excluding(
+    rules: &Rules,
+    pops: &mut [PopState],
+    buildings: &mut [BuildingState],
+    giver: usize,
+    good: usize,
+    remaining: u64,
+    excluded_building: Option<usize>,
+    excluded_pops: &[usize],
+    age: &mut spoilage::Ages,
+) -> Result<u64, DataError> {
+    if remaining == 0 {
+        return Ok(0);
+    }
+    let shares = resolve_all_shares(pops, buildings)?;
+    let mut goods = LiveSurplus::new(rules, pops, buildings, good, remaining, age)?;
+    place_surplus(
+        &mut goods,
+        &Route {
+            giver,
+            shares: &shares,
+            left_out: excluded_building,
+            no_alms: excluded_pops,
+            accounts: true,
+            reach: Reach::Alms,
+        },
+    )?;
+    Ok(goods.left())
+}
+
+/// Place what a pop with nobody left still held, past its accounts, and return what is lost.
+pub(super) fn route_past_account(
+    rules: &Rules,
+    pops: &mut [PopState],
+    buildings: &mut [BuildingState],
+    giver: usize,
+    good: usize,
+    remaining: u64,
+    age: &mut spoilage::Ages,
+) -> Result<u64, DataError> {
+    if remaining == 0 {
+        return Ok(0);
+    }
+    let shares = resolve_all_shares(pops, buildings)?;
+    let mut goods = LiveSurplus::new(rules, pops, buildings, good, remaining, age)?;
+    place_surplus(
+        &mut goods,
+        &Route {
+            giver,
+            shares: &shares,
+            left_out: None,
+            no_alms: &[],
+            accounts: false,
+            reach: Reach::Alms,
+        },
+    )?;
+    Ok(goods.left())
+}
+
+/// Route daily raw output through its source, the homes' need of fuel and then its owners' stores (CK-661).
 /// Units retained at their source become make; food credits follow where units land.
 ///
 /// # Errors
@@ -284,6 +1078,14 @@ pub fn route_daily_recipe(
     Ok(())
 }
 
+/// The storehouses of a place, in building order. A home may have an account in each of them.
+pub(super) fn storehouses(buildings: &[BuildingState]) -> impl Iterator<Item = usize> + use<> {
+    let found: Vec<_> = (0..buildings.len())
+        .filter(|&index| buildings[index].storehouse_accounts.is_some())
+        .collect();
+    found.into_iter()
+}
+
 pub(super) fn needs_draw_order(buildings: &[BuildingState]) -> Vec<usize> {
     let mut order = (0..buildings.len()).collect::<Vec<_>>();
     order.sort_by_key(|&index| {
@@ -296,284 +1098,4 @@ pub(super) fn needs_draw_order(buildings: &[BuildingState]) -> Vec<usize> {
         (tier, index)
     });
     order
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Liquidation carries its excluded debtor and owners through every surplus route."
-)]
-pub(super) fn route_pop_surplus_excluding(
-    rules: &Rules,
-    pops: &mut [PopState],
-    buildings: &mut [BuildingState],
-    giver: usize,
-    good: usize,
-    mut remaining: u64,
-    excluded_building: Option<usize>,
-    excluded_pops: &[usize],
-    mut age: Option<&mut spoilage::Ages>,
-) -> Result<u64, DataError> {
-    if remaining == 0 {
-        return Ok(0);
-    }
-    let storehouse = storehouse_index(buildings, excluded_building);
-    let key = u32::try_from(good)
-        .map_err(|_| missing_data("spoilage.route".into(), "good index overflow"))?;
-    if let Some(index) = storehouse {
-        let before = buildings[index]
-            .storehouse_accounts
-            .as_ref()
-            .and_then(|a| a.pops.get(giver))
-            .and_then(|a| a.get(good))
-            .copied()
-            .unwrap_or(0);
-        let source = remaining;
-        remaining = receive_storehouse_at(rules, buildings, index, Some(giver), good, remaining)?;
-        if let Some(ages) = age.as_deref_mut() {
-            let owner = u32::try_from(giver)
-                .map_err(|_| missing_data("spoilage.route".into(), "pop index overflow"))?;
-            let target = buildings[index]
-                .recipe_state
-                .account_spoilage
-                .entry(owner)
-                .or_default();
-            ages.transfer(target, key, source, source - remaining, before, 1)
-                .ok_or_else(|| missing_data("spoilage.route".into(), "invalid account age"))?;
-            if target.is_empty() {
-                buildings[index]
-                    .recipe_state
-                    .account_spoilage
-                    .remove(&owner);
-            }
-        }
-    }
-    route_past_account(
-        rules,
-        pops,
-        buildings,
-        giver,
-        good,
-        remaining,
-        excluded_building,
-        excluded_pops,
-        age,
-    )
-}
-
-fn storehouse_index(buildings: &[BuildingState], excluded: Option<usize>) -> Option<usize> {
-    buildings
-        .iter()
-        .enumerate()
-        .find_map(|(i, b)| (Some(i) != excluded && b.storehouse_accounts.is_some()).then_some(i))
-}
-
-/// Whether surplus of this good may enter an ordinary building. A workshop or lumber camp takes only what it makes or uses, because
-/// other goods would take the room of its own products.
-fn has_use(rules: &Rules, building: &BuildingState, good: usize) -> Result<bool, DataError> {
-    if !is_craft_workshop(&building.kind) && building.kind != "lumber_camp" {
-        return Ok(true);
-    }
-    Ok(makes(rules, &building.kind, good) || building_target_cap(rules, building, good)? > 0)
-}
-
-/// How much of `offered` surplus may enter the building at all, before its caps. What a workshop only uses enters only the room that its
-/// own products do not need: its store without the room for two months of its make (CK-821). Goods outside take no room.
-pub(crate) fn open_to_surplus(
-    rules: &Rules,
-    building: &BuildingState,
-    good: usize,
-    offered: u64,
-) -> Result<u64, DataError> {
-    if !has_use(rules, building, good)? {
-        return Ok(0);
-    }
-    let item = &rules.goods[good];
-    if !is_craft_workshop(&building.kind)
-        || makes(rules, &building.kind, good)
-        || item.stacked_outside
-        || item.volume_ml == 0
-    {
-        return Ok(offered);
-    }
-    let materials = rules
-        .goods
-        .iter()
-        .zip(&building.stock)
-        .enumerate()
-        .filter(|(index, (item, _))| !item.stacked_outside && !makes(rules, &building.kind, *index))
-        .map(|(_, (item, units))| u128::from(item.volume_ml) * u128::from(*units))
-        .sum::<u128>();
-    let room = store_capacity_ml(rules, building)?
-        .saturating_sub(made_room_ml(rules, building)?)
-        .saturating_sub(materials);
-    Ok(
-        u64::try_from(room / u128::from(item.volume_ml))
-            .map_or(offered, |units| units.min(offered)),
-    )
-}
-
-/// The surplus route after the giver's own account. Nothing comes back to a giver with nobody left: it owns and works in no building,
-/// and alms pass it by.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Liquidation carries its excluded debtor and owners through every surplus route."
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The surplus route keeps ownership and overflow ordering together."
-)]
-pub(super) fn route_past_account(
-    rules: &Rules,
-    pops: &mut [PopState],
-    buildings: &mut [BuildingState],
-    giver: usize,
-    good: usize,
-    mut remaining: u64,
-    excluded_building: Option<usize>,
-    excluded_pops: &[usize],
-    mut age: Option<&mut spoilage::Ages>,
-) -> Result<u64, DataError> {
-    let storehouse = storehouse_index(buildings, excluded_building);
-    let key = u32::try_from(good)
-        .map_err(|_| missing_data("spoilage.route".into(), "good index overflow"))?;
-    let mut owner_shares = Vec::with_capacity(buildings.len());
-    for index in 0..buildings.len() {
-        owner_shares.push(resolve_owner_shares_for(pops, buildings, index)?);
-    }
-    let owns = owner_shares.iter().any(|shares| shares[giver] > 0);
-    let mut tried = vec![false; buildings.len()];
-    for church in [false, true] {
-        if remaining == 0 {
-            return Ok(0);
-        }
-        let mut indexes = Vec::new();
-        let mut weights = Vec::new();
-        let mut caps = Vec::new();
-        for (index, building) in buildings.iter().enumerate() {
-            if Some(index) == excluded_building {
-                continue;
-            }
-            if building.storage.is_some() {
-                continue;
-            }
-            let weight = if church {
-                if tried[index]
-                    || !rules
-                        .buildings
-                        .iter()
-                        .any(|b| b.id == building.kind && b.church)
-                {
-                    0
-                } else {
-                    u64::from(building.levels)
-                }
-            } else if owns {
-                owner_shares[index][giver]
-            } else {
-                building
-                    .employment
-                    .get(giver)
-                    .map_or(0, |entry| entry.workers)
-            };
-            if weight == 0 {
-                continue;
-            }
-            tried[index] = true;
-            let mut copy = building.clone();
-            let offered = open_to_surplus(rules, building, good, remaining)?;
-            let left = if copy.storehouse_accounts.is_some() {
-                receive_storehouse(rules, &mut copy, None, good, offered)?
-            } else {
-                receive_building(rules, &mut copy, good, offered)?
-            };
-            indexes.push(index);
-            weights.push(weight);
-            caps.push(offered - left);
-        }
-        let shares = split_with_caps(remaining, &weights, &caps)
-            .map_err(|error| missing_data("surplus.split".to_owned(), error))?;
-        for (index, share) in indexes.into_iter().zip(shares) {
-            let building = &mut buildings[index];
-            let before = building
-                .storehouse_accounts
-                .as_ref()
-                .map_or(building.stock[good], |a| a.communal[good]);
-            let left = if building.storehouse_accounts.is_some() {
-                receive_storehouse(rules, building, None, good, share)?
-            } else {
-                receive_building(rules, building, good, share)?
-            };
-            let received = share - left;
-            if let Some(ages) = age.as_deref_mut() {
-                let target = if building.storehouse_accounts.is_some() {
-                    &mut building.recipe_state.communal_spoilage
-                } else {
-                    &mut building.recipe_state.stock_spoilage
-                };
-                ages.transfer(target, key, remaining, received, before, 1)
-                    .ok_or_else(|| missing_data("spoilage.route".into(), "invalid building age"))?;
-            }
-            remaining -= received;
-        }
-        if !church && owns && remaining > 0 {
-            let mut storage = buildings
-                .iter()
-                .enumerate()
-                .filter_map(|(index, building)| {
-                    if Some(index) == excluded_building
-                        || building.storage.is_none()
-                        || owner_shares[index][giver] == 0
-                    {
-                        return None;
-                    }
-                    let tier = u8::from(building.kind != "granary");
-                    Some((tier, std::cmp::Reverse(owner_shares[index][giver]), index))
-                })
-                .collect::<Vec<_>>();
-            storage.sort_unstable();
-            for (_, _, index) in storage {
-                let building = &mut buildings[index];
-                let before = building.stock[good];
-                let source = remaining;
-                remaining = receive_building(rules, building, good, remaining)?;
-                if let Some(ages) = age.as_deref_mut() {
-                    ages.transfer(
-                        &mut building.recipe_state.stock_spoilage,
-                        key,
-                        source,
-                        source - remaining,
-                        before,
-                        1,
-                    )
-                    .ok_or_else(|| missing_data("spoilage.route".into(), "invalid storage age"))?;
-                }
-                if remaining == 0 {
-                    break;
-                }
-            }
-        }
-    }
-    if remaining == 0 {
-        return Ok(0);
-    }
-    let order = alms_order(rules, pops, storehouse.and_then(|i| buildings.get(i)))?;
-    for index in order {
-        if index != giver && !excluded_pops.contains(&index) {
-            let before = pops[index].stock[good];
-            let source = remaining;
-            remaining = receive_pop(rules, &mut pops[index], good, remaining)?;
-            if let Some(ages) = age.as_deref_mut() {
-                ages.transfer(
-                    &mut pops[index].consumption.stock_spoilage,
-                    key,
-                    source,
-                    source - remaining,
-                    before,
-                    1,
-                )
-                .ok_or_else(|| missing_data("spoilage.route".into(), "invalid alms age"))?;
-            }
-        }
-    }
-    Ok(remaining)
 }

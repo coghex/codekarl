@@ -96,15 +96,26 @@ pub(super) struct CachedPlace {
 }
 
 impl CachedPlace {
+    #[cfg(test)]
     pub(super) fn build(
         rules: &Rules,
         state: &EconomyState,
         place_index: usize,
     ) -> Result<Self, DataError> {
+        Self::build_at(rules, state, place_index, None)
+    }
+
+    /// The market of a place, with its homes' orders for the sun of a latitude, or as the opening makes them.
+    pub(super) fn build_at(
+        rules: &Rules,
+        state: &EconomyState,
+        place_index: usize,
+        latitude_e4: Option<i32>,
+    ) -> Result<Self, DataError> {
         let place = &state.places[place_index];
         // Exact validation precedence: look_taste (`market.presence`) ->
         // PlaceEstateLocks::snapshot (`trade.look`) -> PlaceMarketSnapshot::new (`swap.estate`).
-        let day = look_taste(rules, state, place)?;
+        let day = look_taste(rules, state, place, latitude_e4)?;
         let taste = day.as_ref().map(LookTaste::snapshot);
         let locks = crate::contracts::PlaceEstateLocks::snapshot(place, &state.contracts)
             .ok_or_else(|| missing_data("trade.look".into(), "invalid estate locks"))?;
@@ -136,6 +147,8 @@ pub(super) struct LookCache {
     pub(super) enabled: bool,
     pub(super) places: Vec<Option<CachedPlace>>,
     pub(super) forecasts: Option<Forecasts>,
+    /// The places' latitudes. None in the opening's looks.
+    pub(super) latitudes: Vec<Option<i32>>,
     #[cfg(test)]
     pub(super) place_builds: usize,
     #[cfg(test)]
@@ -148,6 +161,7 @@ impl LookCache {
             enabled: true,
             places: (0..place_count).map(|_| None).collect(),
             forecasts: None,
+            latitudes: vec![None; place_count],
             #[cfg(test)]
             place_builds: 0,
             #[cfg(test)]
@@ -161,6 +175,7 @@ impl LookCache {
             enabled: false,
             places: (0..place_count).map(|_| None).collect(),
             forecasts: None,
+            latitudes: vec![None; place_count],
             place_builds: 0,
             forecast_builds: 0,
         }
@@ -180,7 +195,8 @@ impl LookCache {
         place_index: usize,
     ) -> Result<&CachedPlace, DataError> {
         if !self.enabled || self.places[place_index].is_none() {
-            let entry = CachedPlace::build(rules, state, place_index)?;
+            let latitude = self.latitudes[place_index];
+            let entry = CachedPlace::build_at(rules, state, place_index, latitude)?;
             self.insert(place_index, entry);
         }
         Ok(self.places[place_index]

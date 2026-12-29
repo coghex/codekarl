@@ -210,6 +210,13 @@ fn with_the_demesne_store_full_the_excess_goes_on_by_the_overflow_route() {
     let cap = building_good_cap(&rules, &place.buildings[demesne_index], oats).unwrap();
     place.buildings[demesne_index].stock[oats] = cap;
     place.pops[labourers].stock[oats] = 0;
+    let nobles = kind_index(place, "noble");
+    let owner_before = place.pops[nobles].stock[oats];
+    // Without the skins of the start (CK-802), with which they would buy oats of the nobles.
+    let skins = good(&rules, "sheepskins");
+    place.pops[labourers].stock[skins] = 0;
+    let key = u32::try_from(skins).unwrap();
+    place.pops[labourers].consumption.stock_spoilage.set(key, 0);
     let total_before = total_stored_goods(&rules, place).unwrap()[oats];
     tests::prepare_test_people(&mut state.places[0]);
     rehydrate_market_prices(&rules, &mut state).unwrap();
@@ -225,12 +232,18 @@ fn with_the_demesne_store_full_the_excess_goes_on_by_the_overflow_route() {
     .unwrap();
     assert!(ledger.produced[oats] > 0);
     let place = &state.places[0];
+    // The labourers opened one unit of the full store for supper, as their part of its food (CK-796).
+    let supper = ledger.supper_consumption.as_ref().unwrap();
+    let meals = &supper.pantry_meals[&(place.id.clone(), place.pops[labourers].id)];
+    assert_eq!(meals[0].opened_units[oats], 1);
     assert_eq!(
-        place.buildings[demesne_index].stock[oats], cap,
+        place.buildings[demesne_index].stock[oats],
+        cap - 1,
         "the store stays full"
     );
-    // The overhead and the pay both reached the labourers (alms, then wages); nothing is lost on the way.
-    assert!(place.pops[labourers].stock[oats] > 0);
+    // The overhead reached the demesne's owners, who have room, and not the labourers as alms (CK-661); nothing is lost on the way.
+    assert!(place.pops[nobles].stock[oats] > owner_before);
+    assert_eq!(place.pops[labourers].stock[oats], 0);
     let eaten = ledger.daily_consumption.as_ref().unwrap();
     assert_eq!(
         total_stored_goods(&rules, place).unwrap()[oats]

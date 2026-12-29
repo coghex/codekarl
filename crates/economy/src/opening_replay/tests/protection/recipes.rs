@@ -68,7 +68,11 @@ fn the_shipped_singletons_reserve_their_inputs_and_nothing_for_containers() {
     }
     let butter = method_index(&rules, "farm", "butter_making");
     let protection = compute(&rules, &place, YEAR, None);
-    assert!(recipe_units(&protection, &rules, farm, butter, "cow_milk") > 0);
+    // Nothing is kept for a recipe of a food that keeps under thirty days (CK-775).
+    assert_eq!(
+        recipe_units(&protection, &rules, farm, butter, "cow_milk"),
+        0
+    );
     assert!(recipe_units(&protection, &rules, farm, butter, "sea_salt") > 0);
     assert_eq!(
         units(
@@ -162,7 +166,7 @@ fn an_alternative_is_scaled_to_the_month_before_it_is_allocated() {
 }
 
 #[test]
-fn the_grouped_planner_reserves_a_three_requirement_alternative() {
+fn the_grouped_planner_reserves_an_alternatives_salt_and_not_its_fresh_fish() {
     let mut rules = shipped();
     let mut alternative = method_of(farm_def(&mut rules), "fish_curing").recipes[0].clone();
     alternative.input = RecipeInput::Good("clay".into());
@@ -179,7 +183,7 @@ fn the_grouped_planner_reserves_a_three_requirement_alternative() {
     let curing = method_index(&rules, "farm", "fish_curing");
     let protection = compute(&rules, &place, YEAR, None);
     // A recipe outside the craft workshops has no claim on the homes' fuel, nor have the repairs of its units (CK-697).
-    for (id, reserved, free) in [("white_fish", 3, 0), ("sea_salt", 1, 0), ("hardwood", 0, 1)] {
+    for (id, reserved, free) in [("white_fish", 0, 3), ("sea_salt", 1, 0), ("hardwood", 0, 1)] {
         assert_eq!(
             recipe_units(&protection, &rules, farm, curing, id),
             reserved

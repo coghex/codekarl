@@ -170,12 +170,12 @@ fn first_shipped_month_reconciles_every_place_and_world_stock() {
             .any(|amount| *amount != 0)
     }));
     let mut world = vec![0_u64; rules.goods.len()];
-    assert_eq!(ledger.supper_segments.len(), state.places.len() * 3);
+    assert_eq!(ledger.supper_segments.len(), state.places.len() * 4);
     for ((place, entry), evening) in state
         .places
         .iter()
         .zip(&ledger.places)
-        .zip(ledger.supper_segments.chunks_exact(3))
+        .zip(ledger.supper_segments.chunks_exact(4))
     {
         let mut measured = vec![0_u64; rules.goods.len()];
         for stock in place
@@ -191,7 +191,8 @@ fn first_shipped_month_reconciles_every_place_and_world_stock() {
         assert_eq!(evening[0].opening, entry.stock_after, "{}", place.id);
         assert_eq!(evening[0].closing, evening[1].opening, "{}", place.id);
         assert_eq!(evening[1].closing, evening[2].opening, "{}", place.id);
-        assert_eq!(evening[2].closing, measured, "{}", place.id);
+        assert_eq!(evening[2].closing, evening[3].opening, "{}", place.id);
+        assert_eq!(evening[3].closing, measured, "{}", place.id);
         assert!(
             evening
                 .iter()
@@ -619,6 +620,11 @@ fn the_filed_milking_case_reaches_the_building_line_through_the_production_bridg
                 .retain(|recipe| matches!(&recipe.input, ck_economy::RecipeInput::Milk(id) if id == "cattle"));
         }
     }
+    // Homes keep no crops, so giving the field up costs nobody food (CK-776).
+    for id in ["oats", "barley", "peas_beans", "vegetables"] {
+        let good = rules.goods.iter_mut().find(|good| good.id == id);
+        good.unwrap().pop_limit_milli = 0;
+    }
     let farm = rules
         .buildings
         .iter()
@@ -664,7 +670,8 @@ fn the_filed_milking_case_reaches_the_building_line_through_the_production_bridg
         fixture_record(0, mixed, Some("pasture")),
         fixture_record(1, herding, Some("pasture")),
         fixture_record(2, herding, Some("pasture")),
-    ];
+    ]
+    .into();
     // A growing method keeps an account of unpaid seasonal work for each good it makes.
     for record in &mut building.level_records {
         let method = &farm.methods[record.method as usize];
@@ -1031,6 +1038,7 @@ mod settlement_cases {
                 .iter()
                 .map(|ground| ground.map(str::to_owned))
                 .collect(),
+            feeders: Vec::new(),
             downsize: None,
         }
     }

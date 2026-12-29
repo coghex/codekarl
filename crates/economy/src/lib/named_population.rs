@@ -52,7 +52,8 @@ struct StagedMove {
     worker: bool,
     genetics: PopGenetics,
     sick_share_millionths: u32,
-    claims: Vec<(BTreeMap<u32, u64>, BTreeMap<u32, u64>)>,
+    /// Each building's arrears, current claims and worth drawn, before the move.
+    claims: Vec<[BTreeMap<u32, u64>; 3]>,
     /// Contract state before a last-person move, for transactional rollback.
     contracts: Option<contracts::ContractBook>,
     /// Destination security state before refilling a zero-person pop, for transactional rollback.
@@ -875,7 +876,13 @@ impl EconomyState {
             .ok_or_else(|| missing_data("marriage.move".into(), "source place is missing"))?
             .buildings
             .iter()
-            .map(|building| (building.wage_arrears.clone(), building.wage_current.clone()))
+            .map(|building| {
+                [
+                    building.wage_arrears.clone(),
+                    building.wage_current.clone(),
+                    building.workers_part.drawn.clone(),
+                ]
+            })
             .collect();
         let size = destination
             .workers
@@ -1118,9 +1125,12 @@ impl EconomyState {
                     .as_ref()
                     .map_or("", |head| head.place.as_str())
         }) {
-            for (building, (arrears, current)) in place.buildings.iter_mut().zip(&staged.claims) {
+            for (building, [arrears, current, drawn]) in
+                place.buildings.iter_mut().zip(&staged.claims)
+            {
                 building.wage_arrears.clone_from(arrears);
                 building.wage_current.clone_from(current);
+                building.workers_part.drawn.clone_from(drawn);
             }
         }
         self.restore_character_head(&staged.head);

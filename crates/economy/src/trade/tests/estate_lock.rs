@@ -249,3 +249,36 @@ fn job_collection_cannot_draw_another_owners_building_lock() {
     assert!(got[oats] <= 500_000);
     assert!(place.buildings[farm].stock[oats] >= 500_000);
 }
+
+/// One load from the food as it is divided at this moment.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The same arguments as the load itself."
+)]
+fn take(
+    rules: &crate::Rules,
+    place: &mut crate::PlaceState,
+    prices: &[u64],
+    pop: usize,
+    goods: &[u64],
+    animals: &[u64],
+    locks: &crate::contracts::PlaceEstateLocks,
+    job_stock: &[u64],
+    age: &mut crate::spoilage::Ages,
+    for_vehicle: bool,
+) -> Result<super::super::stock::Taken, crate::DataError> {
+    let mut store = crate::food_lots::FoodStore::plain(rules, place, locks, prices)?;
+    super::super::stock::take(
+        rules,
+        place,
+        prices,
+        pop,
+        goods,
+        animals,
+        locks,
+        job_stock,
+        age,
+        for_vehicle,
+        &mut store,
+    )
+}

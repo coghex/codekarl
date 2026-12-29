@@ -283,7 +283,7 @@ fn next_day_reservation_offsets_use_historical_hearth_and_clothing() {
     assert_eq!(case.history.pops[0].clothing, 7990);
     assert_eq!(case.history.pops[0].hearth, 980);
     let day = date(769, 1, 3, 12);
-    let empty = Households::new(&rules, &case.place);
+    let empty = Households::new(&rules, &case.place).unwrap();
     let without =
         super::super::super::recipes::protection(&rules, &case.place, day, 0, &empty).unwrap();
     let with = super::super::super::recipes::protection(&rules, &case.place, day, 0, &case.history)

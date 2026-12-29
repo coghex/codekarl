@@ -133,9 +133,17 @@ pub(crate) fn take_spoken(
     spoken: &[u64],
 ) -> Result<(), DataError> {
     let opening = place.prices_milli.clone();
-    let sells = building_market_sells(rules, place, &opening)?;
-    let book = Book::new_with(rules, place, &opening, &[])?;
+    let mut sells = building_market_sells(rules, place, &opening)?;
     let live = live_species(rules);
+    let food = crate::food_lots::PlaceFood::now(rules, place, &opening, None)?;
+    for (building, row) in sells.iter_mut().enumerate() {
+        for (good, units) in row.iter_mut().enumerate() {
+            if crate::food_lots::is_market_food(rules, &live, good) {
+                *units = food.offered(building, good);
+            }
+        }
+    }
+    let book = Book::new_with(rules, place, &opening, &[])?;
     for (good, units) in spoken.iter().enumerate().take(rules.goods.len()) {
         let mut left = *units;
         if let Some(species) = live[good] {

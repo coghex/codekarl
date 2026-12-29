@@ -38,7 +38,7 @@ fn sharing_place(rules: &Rules, rooms: [u64; 3], middle: &[(&str, u32)]) -> Plac
 }
 
 fn commit(rules: &Rules, receipts: Receipts, place: &mut PlaceState) {
-    let mut make = MonthMake::new(rules, place);
+    let mut make = MonthMake::new(rules, place).unwrap();
     receipts.commit(rules, place, &mut make).unwrap();
     assert!(make.kept.iter().flatten().all(|&units| units == 0));
 }
@@ -107,7 +107,14 @@ fn earlier_downstream_receipt_limits_the_middle_buildings_share() {
     assert_eq!(receipts.operational_room(&rules, &place, 0, x).unwrap(), 15);
     assert_eq!(
         receipts
-            .route_operational(&rules, &place, 0, Origin::Raw, (y, 1))
+            .route_operational(
+                &rules,
+                &place,
+                &mut WorkersPart::new(&rules, &place).unwrap(),
+                0,
+                Origin::Raw,
+                (y, 1)
+            )
             .unwrap(),
         0
     );
@@ -158,7 +165,14 @@ fn ineligible_buildings_take_no_share_of_the_second_hop() {
     assert_eq!(receipts.operational_room(&rules, &place, 0, x).unwrap(), 15);
     assert_eq!(
         receipts
-            .route_operational(&rules, &place, 0, Origin::Raw, (x, 6))
+            .route_operational(
+                &rules,
+                &place,
+                &mut WorkersPart::new(&rules, &place).unwrap(),
+                0,
+                Origin::Raw,
+                (x, 6)
+            )
             .unwrap(),
         0
     );

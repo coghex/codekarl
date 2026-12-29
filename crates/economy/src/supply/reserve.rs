@@ -136,7 +136,8 @@ fn taken(before: &[u64], stock: &[u64]) -> Option<Vec<u64>> {
 /// Reserve `scale` of one year's inputs and upkeep of `building` out of `stock`, with no pantry.
 ///
 /// `stock` is the stock the building's reservations are drawn from (a storehouse's communal account, say) and is left as
-/// given. `year` is the year the annual targets are made for and `prices` the planner's price vector.
+/// given. `year` is the year the annual targets are made for and `prices` the planner's price vector. Nothing is reserved for a recipe's
+/// fresh food (CK-775): a keeping recipe takes in the evening what the homes have left.
 ///
 /// # Errors
 /// Returns an error for invalid rules, records, prices or dimensions.
@@ -148,6 +149,49 @@ pub(crate) fn thirty_day_reserve(
     scale: &ExactRatio,
     stock: &[u64],
 ) -> Result<Reserve, DataError> {
+    reserve_with(rules, building, year, prices, scale, stock, Vec::new())
+}
+
+/// The units by good that a building in play keeps of `stock` at payday for its next thirty days (CK-795): what the replay reserves for
+/// it, and after that the wear of its boats. What is backed already of its repairs is not kept again.
+///
+/// # Errors
+/// Returns an error for invalid rules, records, prices or dimensions.
+pub(crate) fn month_at_payday(
+    rules: &Rules,
+    building: &crate::BuildingState,
+    year: u16,
+    prices: &[u64],
+    stock: &[u64],
+) -> Result<Vec<u64>, DataError> {
+    let mut view = std::borrow::Cow::Borrowed(building);
+    if building.condition.repair_intent.is_some() {
+        super::credit_repair_reserve(rules, view.to_mut(), building)?;
+    }
+    let year = year.max(1);
+    let days = if ck_sim::is_leap_year(year) { 366 } else { 365 };
+    let scale = ExactRatio::from_signed(30, days);
+    let boats = super::boat_purposes(rules, building)?;
+    let reserve = reserve_with(rules, &view, year, prices, &scale, stock, boats)?;
+    let mut kept = vec![0_u64; stock.len()];
+    for (_, units) in reserve.recipes.iter().chain(&reserve.upkeep) {
+        for (kept, units) in kept.iter_mut().zip(units) {
+            *kept += units;
+        }
+    }
+    Ok(kept)
+}
+
+/// [`thirty_day_reserve`] with purposes that follow the building's upkeep.
+fn reserve_with(
+    rules: &Rules,
+    building: &crate::BuildingState,
+    year: u16,
+    prices: &[u64],
+    scale: &ExactRatio,
+    stock: &[u64],
+    after: Vec<Purpose>,
+) -> Result<Reserve, DataError> {
     if stock.len() != rules.goods.len() {
         return Err(error("stock dimensions differ"));
     }
@@ -156,7 +200,19 @@ pub(crate) fn thirty_day_reserve(
         .iter()
         .find(|item| item.id == building.kind)
         .ok_or_else(|| error("unknown building"))?;
-    let (recipes, upkeep) = annual_targets_parts(rules, definition, building, year, prices)?;
+    let (mut recipes, mut upkeep) =
+        annual_targets_parts(rules, definition, building, year, prices)?;
+    upkeep.extend(after);
+    let mut groups = group::groups(rules, definition, building, year, prices)?;
+    for purpose in &mut recipes {
+        if purpose.input.is_fresh_food(rules) {
+            purpose.target = ExactRatio::ZERO;
+        }
+    }
+    for alternative in groups.iter_mut().flat_map(|group| &mut group.recipes) {
+        let requirements = &mut alternative.requirements;
+        requirements.retain(|requirement| !requirement.input.is_fresh_food(rules));
+    }
     let mut free = stock.to_vec();
     let mut pantry = vec![ExactRatio::ZERO; stock.len()];
     let mut reserve = Reserve::default();
@@ -164,7 +220,7 @@ pub(crate) fn thirty_day_reserve(
         rules,
         definition,
         building,
-        &group::groups(rules, definition, building, year, prices)?,
+        &groups,
         prices,
         scale,
         &recipes,

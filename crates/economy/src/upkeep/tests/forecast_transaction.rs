@@ -74,8 +74,16 @@ fn ck625_atomic_two_months_keep_opened_tool_and_protected_stock() {
     let f = fixture();
     let mut building = f.building.clone();
     for month in 0..2 {
-        let result =
-            forecast_month_upkeep(&f.rules, &f.prices, &mut building, &f.needs, &f.gross).unwrap();
+        let result = forecast_month_upkeep(
+            &f.rules,
+            &f.prices,
+            &mut building,
+            &f.needs,
+            &f.gross,
+            &idle(),
+            1,
+        )
+        .unwrap();
         assert_eq!(
             (
                 building.stock[f.iron],
@@ -113,14 +121,16 @@ fn ck625_atomic_two_months_keep_opened_tool_and_protected_stock() {
                 ExactRatio::ZERO
             );
         }
+        // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
         assert_eq!(
             snapshot(&building, &result.factors, &result.costs),
             // CK-724 adds a good, tallow, to every list kept by good.
             // CK-802 adds two more, bone and sheepskins.
             // CK-809 gives farms and three other kinds one more method, boiled bones.
             // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
+            // CK-778 adds `local_tools` to each building's state. Nothing else moves.
             // CK-820 adds a good, soap.
-            [1_522_071_669_586_034_018, 2_690_763_814_140_600_728][month]
+            [1_046_334_575_720_483_495, 10_724_864_456_887_784_169][month]
         );
     }
 }
@@ -131,21 +141,38 @@ fn ck625_atomic_forecast_rejects_bad_late_make_without_mutating() {
     let mut building = f.building.clone();
     building.monthly_make.insert(u32::MAX, 1);
     let before = building.clone();
-    let error = forecast_month_upkeep(&f.rules, &f.prices, &mut building, &f.needs, &f.gross)
-        .err()
-        .expect("bad monthly make must fail");
+    let error = forecast_month_upkeep(
+        &f.rules,
+        &f.prices,
+        &mut building,
+        &f.needs,
+        &f.gross,
+        &idle(),
+        1,
+    )
+    .err()
+    .expect("bad monthly make must fail");
     assert_eq!(
         error,
         missing_data("upkeep.forecast".into(), "invalid repair hold")
     );
     assert_eq!(building, before);
-    let early = forecast_month_upkeep(&f.rules, &f.prices, &mut building, &f.needs, &[])
-        .err()
-        .expect("bad gross dimensions must fail first");
+    let early = forecast_month_upkeep(
+        &f.rules,
+        &f.prices,
+        &mut building,
+        &f.needs,
+        &[],
+        &idle(),
+        1,
+    )
+    .err()
+    .expect("bad gross dimensions must fail first");
     assert_eq!(
         early,
         missing_data("upkeep.forecast".into(), "invalid monthly allocation")
     );
+    // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     assert_eq!(building, before);
 }
 
@@ -158,13 +185,29 @@ fn ck625_disposable_two_months_match_atomic_complete_state() {
     // CK-802 adds two more, bone and sheepskins.
     // CK-809 gives farms and three other kinds one more method, boiled bones.
     // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
+    // CK-778 adds `local_tools` to each building's state. Nothing else moves.
     // CK-820 adds a good, soap.
-    for expected in [1_522_071_669_586_034_018, 2_690_763_814_140_600_728] {
-        let staged =
-            forecast_month_upkeep(&f.rules, &f.prices, &mut atomic, &f.needs, &f.gross).unwrap();
-        let owned =
-            forecast_month_upkeep_disposable(&f.rules, &f.prices, &mut direct, &f.needs, &f.gross)
-                .unwrap();
+    for expected in [1_046_334_575_720_483_495, 10_724_864_456_887_784_169] {
+        let staged = forecast_month_upkeep(
+            &f.rules,
+            &f.prices,
+            &mut atomic,
+            &f.needs,
+            &f.gross,
+            &idle(),
+            1,
+        )
+        .unwrap();
+        let owned = forecast_month_upkeep_disposable(
+            &f.rules,
+            &f.prices,
+            &mut direct,
+            &f.needs,
+            &f.gross,
+            &idle(),
+            1,
+        )
+        .unwrap();
         assert_eq!(atomic, direct);
         assert_eq!(staged.factors, owned.factors);
         assert_eq!(staged.costs, owned.costs);
@@ -179,21 +222,44 @@ fn ck625_disposable_late_failure_has_same_error_and_dirties_only_private_input()
     atomic.monthly_make.insert(u32::MAX, 1);
     let before = atomic.clone();
     let mut direct = before.clone();
-    let early = forecast_month_upkeep_disposable(&f.rules, &f.prices, &mut direct, &f.needs, &[])
-        .err()
-        .expect("bad gross dimensions");
+    let early = forecast_month_upkeep_disposable(
+        &f.rules,
+        &f.prices,
+        &mut direct,
+        &f.needs,
+        &[],
+        &idle(),
+        1,
+    )
+    .err()
+    .expect("bad gross dimensions");
     assert_eq!(
         early,
         missing_data("upkeep.forecast".into(), "invalid monthly allocation")
     );
     assert_eq!(direct, before);
-    let staged_error = forecast_month_upkeep(&f.rules, &f.prices, &mut atomic, &f.needs, &f.gross)
-        .err()
-        .expect("bad monthly make");
-    let direct_error =
-        forecast_month_upkeep_disposable(&f.rules, &f.prices, &mut direct, &f.needs, &f.gross)
-            .err()
-            .expect("bad monthly make");
+    let staged_error = forecast_month_upkeep(
+        &f.rules,
+        &f.prices,
+        &mut atomic,
+        &f.needs,
+        &f.gross,
+        &idle(),
+        1,
+    )
+    .err()
+    .expect("bad monthly make");
+    let direct_error = forecast_month_upkeep_disposable(
+        &f.rules,
+        &f.prices,
+        &mut direct,
+        &f.needs,
+        &f.gross,
+        &idle(),
+        1,
+    )
+    .err()
+    .expect("bad monthly make");
     assert_eq!(staged_error, direct_error);
     assert_eq!(
         direct_error,

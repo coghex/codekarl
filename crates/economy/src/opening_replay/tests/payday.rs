@@ -4,7 +4,7 @@ use super::*;
 use crate::{StorageIdentity, receipt_capacity_ml, spoilage::Ages};
 use ck_sim::exact_ratio::ExactRatio;
 
-fn def_mut<'a>(rules: &'a mut Rules, kind: &str) -> &'a mut crate::BuildingType {
+pub(super) fn def_mut<'a>(rules: &'a mut Rules, kind: &str) -> &'a mut crate::BuildingType {
     rules
         .buildings
         .iter_mut()
@@ -12,7 +12,7 @@ fn def_mut<'a>(rules: &'a mut Rules, kind: &str) -> &'a mut crate::BuildingType 
         .unwrap()
 }
 
-fn staffed(place: &mut PlaceState, b: usize, p: usize, job: &str, workers: u64) {
+pub(super) fn staffed(place: &mut PlaceState, b: usize, p: usize, job: &str, workers: u64) {
     let entry = Employment {
         workers,
         jobs: BTreeMap::from([(job.into(), workers)]),
@@ -22,7 +22,7 @@ fn staffed(place: &mut PlaceState, b: usize, p: usize, job: &str, workers: u64) 
     place.pops[p].employment[b] = entry;
 }
 
-fn working_building(
+pub(super) fn working_building(
     rules: &Rules,
     place: &mut PlaceState,
     kind: &str,
@@ -35,7 +35,7 @@ fn working_building(
     b
 }
 
-fn fixture(rules: &Rules, kind: &str, method: usize, count: usize) -> PlaceState {
+pub(super) fn fixture(rules: &Rules, kind: &str, method: usize, count: usize) -> PlaceState {
     let mut place = place(rules, count.min(3));
     if count > 3 {
         place.pops.resize(count, place.pops[2].clone());
@@ -57,19 +57,25 @@ fn pay(
     payday: &mut Payday,
     make: &mut MonthMake,
 ) -> PlaceLedger {
+    pay_on(rules, place, payday, make, date(769, 1, 1, 0))
+}
+
+fn pay_on(
+    rules: &Rules,
+    place: &mut PlaceState,
+    payday: &mut Payday,
+    make: &mut MonthMake,
+    day: Date,
+) -> PlaceLedger {
     let mut ledger = PlaceLedger::new(rules, place).unwrap();
     let receipts = Receipts::new(rules, place);
+    make.part.begin_day(day);
     payday
-        .pay(
-            rules,
-            place,
-            date(769, 1, 1, 0),
-            make,
-            &mut ledger,
-            &receipts,
-        )
+        .pay(rules, place, day, make, &mut ledger, &receipts)
         .unwrap();
-    assert_eq!(*make, MonthMake::new(rules, place));
+    let counts = make.kept.iter().chain(&make.made).flatten();
+    assert!(counts.copied().all(|units| units == 0));
+    assert!((0..place.buildings.len()).all(|building| make.part.foods(building).is_empty()));
     ledger.finish(rules, place).unwrap();
     ledger
 }
@@ -94,9 +100,10 @@ fn worker_carry_survives_twelve_months() {
     let mut place = fixture(&rules, "farm", 0, 2);
     let mut payday = Payday::new(&rules, &place);
     let mut paid = Vec::new();
+    let mut make = MonthMake::new(&rules, &place).unwrap();
     for month in 1..=12 {
         let before = place.pops[0].stock[g];
-        let mut make = made_and_kept(&rules, &place, &[(0, g, 1)]);
+        add_make(&mut make, 0, g, 1);
         place.buildings[0].stock[g] += 1;
         let mut ledger = PlaceLedger::new(&rules, &place).unwrap();
         let receipts = Receipts::new(&rules, &place);
@@ -118,7 +125,7 @@ fn worker_carry_survives_twelve_months() {
     assert_eq!(paid, [3, 5, 8, 10]);
     assert_eq!(place.pops[0].stock[g], 4);
     assert_eq!(place.pops[1].stock[g], 8);
-    assert_eq!(payday.carry[0][g], ExactRatio::from_signed(4, 5));
+    assert_eq!(make.part.owed(0, g), [800_000_000, 0]);
 }
 
 #[test]
@@ -154,6 +161,7 @@ fn protection_precedes_shares_and_paid_ages_are_proportional() {
     let stock = stock_rows(&place).unwrap();
     let protection = compute_protection(&rules, &place, &stock, 769, None).unwrap();
     assert_eq!(protection.free[&Holding::Building(0)][g], 5);
+    // The workers have 3 of the 8 from the day they were made, and the reserve falls on what the owners get.
     let mut make = made_and_kept(&rules, &place, &[(0, g, 8)]);
     pay(&rules, &mut place, &mut payday, &mut make);
     assert_eq!(
@@ -162,10 +170,10 @@ fn protection_precedes_shares_and_paid_ages_are_proportional() {
             place.pops[1].stock[g],
             place.buildings[0].stock[g]
         ),
-        (2, 3, 5)
+        (3, 2, 5)
     );
-    assert_eq!(place.pops[0].consumption.stock_spoilage.get(key), 100_000);
-    assert_eq!(place.pops[1].consumption.stock_spoilage.get(key), 150_000);
+    assert_eq!(place.pops[0].consumption.stock_spoilage.get(key), 150_000);
+    assert_eq!(place.pops[1].consumption.stock_spoilage.get(key), 100_000);
     assert_eq!(
         place.buildings[0].recipe_state.stock_spoilage.get(key),
         250_000
@@ -208,7 +216,7 @@ fn replacement_receipts_are_never_paid_as_make() {
     losses::spoil(
         &rules,
         &mut place,
-        &mut make.kept,
+        &mut make,
         &mut ledger,
         &mut Pantries::default(),
         &caps::CapTable::default(),
@@ -217,6 +225,8 @@ fn replacement_receipts_are_never_paid_as_make() {
     assert_eq!(place.buildings[0].stock[g], 0);
     assert_eq!(make.kept[0][g], 0);
     ledger.finish(&rules, &place).unwrap();
+    // The churner has no target for fresh food (CK-775), so what replaces the milk is milk that keeps.
+    rules.goods[g].spoil_ppm = 0;
     let mut receipts = Receipts::new(&rules, &place);
     assert_eq!(receipts.route(&rules, &place, source, g, 10).unwrap(), 0);
     receipts.commit(&rules, &mut place, &mut make).unwrap();
@@ -313,7 +323,7 @@ fn owners_receive_household_goods_by_share_and_other_goods_stay_old() {
         [4, 0, 0]
     );
     assert_eq!(place.buildings[0].stock[material], 6);
-    let mut make = MonthMake::new(&rules, &place);
+    let mut make = MonthMake::new(&rules, &place).unwrap();
     pay(&rules, &mut place, &mut payday, &mut make);
     assert_eq!(place.buildings[0].stock[material], 6);
 
@@ -354,7 +364,7 @@ fn zero_weight_owners_keep_an_eligible_good_as_old_stock() {
     let mut payday = Payday::new(&rules, &place);
     make_and_pay(&rules, &mut place, &mut payday, g, 10);
     assert_eq!(place.buildings[0].stock[g], 10);
-    let mut make = MonthMake::new(&rules, &place);
+    let mut make = MonthMake::new(&rules, &place).unwrap();
     pay(&rules, &mut place, &mut payday, &mut make);
     assert_eq!(place.buildings[0].stock[g], 10);
     assert!(place.pops.iter().all(|p| p.stock[g] == 0));

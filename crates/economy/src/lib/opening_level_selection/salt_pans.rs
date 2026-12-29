@@ -6,7 +6,9 @@ use super::{
     BuildingType, Candidate, DataError, LandCounts, Method, Rules, missing_data, water_access,
 };
 use crate::{
-    RecipeInput, daily_recipe, recipe_batch,
+    RecipeInput, daily_recipe,
+    opening_hands::{Crew, FreeHands, LevelHands, working_crew},
+    recipe_batch,
     start_levels::{Burnt, MONTH_DAYS},
 };
 
@@ -36,7 +38,7 @@ pub(crate) fn cheapest_pan(
     building: &BuildingType,
     land: &LandCounts,
 ) -> Result<Option<u128>, DataError> {
-    let pans = candidates(rules, building, land, u32::MAX)?;
+    let pans = candidates(rules, building, land, None, u32::MAX)?;
     Ok(pans
         .into_iter()
         .filter_map(|pan| pan.burnt)
@@ -55,11 +57,12 @@ impl super::Placing {
 }
 
 /// The levels of `building` within `units_left` that burn only fuel, each with what its workers make at full supply in
-/// a year and what that burns.
+/// a year and what that burns: those `free` for it, or a full crew where nobody is counted.
 pub(super) fn candidates(
     rules: &Rules,
     building: &BuildingType,
     land: &LandCounts,
+    free: Option<&FreeHands>,
     units_left: u32,
 ) -> Result<Vec<Candidate>, DataError> {
     building
@@ -71,8 +74,12 @@ pub(super) fn candidates(
                 && burns_only_fuel(method)
                 && water_access(land, &method.id)
         })
-        .map(|(index, method)| {
-            let (output, burnt) = year_of(rules, method)?;
+        .filter_map(|(index, method)| {
+            let hands = working_crew(&mut free.cloned(), method, None)?;
+            Some((index, method, hands))
+        })
+        .map(|(index, method, hands)| {
+            let (output, burnt) = year_of(rules, method, &hands)?;
             Ok(Candidate {
                 index,
                 terrain: None,
@@ -81,6 +88,11 @@ pub(super) fn candidates(
                 accompanies: Vec::new(),
                 cut: None,
                 burnt: Some(burnt),
+                keeps: None,
+                crew: Crew {
+                    hands: vec![hands],
+                    without: Vec::new(),
+                },
             })
         })
         .collect()
@@ -88,7 +100,11 @@ pub(super) fn candidates(
 
 /// What one level makes in a year and what it burns: each month its workers are at the recipe of that season that is
 /// worth most for their work, as the replayed year has it.
-fn year_of(rules: &Rules, method: &Method) -> Result<(super::LevelOutput, Burnt), DataError> {
+fn year_of(
+    rules: &Rules,
+    method: &Method,
+    hands: &LevelHands,
+) -> Result<(super::LevelOutput, Burnt), DataError> {
     let fail = |problem: &str| missing_data(format!("methods.{}", method.id), problem);
     let prices = rules
         .goods
@@ -96,11 +112,7 @@ fn year_of(rules: &Rules, method: &Method) -> Result<(super::LevelOutput, Burnt)
         .map(|good| good.base_price)
         .collect::<Vec<_>>();
     let order = daily_recipe::recipe_order(rules, &prices, method)?;
-    let places = method
-        .jobs
-        .iter()
-        .find(|job| Some(&job.id) == method.producer.as_ref())
-        .map_or(0, |job| u64::from(job.places));
+    let (boilers, _) = hands.producing(method);
     let mut made = vec![ExactRatio::ZERO; rules.goods.len()];
     let (mut fuel, mut containers) = (ExactRatio::ZERO, ExactRatio::ZERO);
     for (month, days) in MONTH_DAYS.into_iter().enumerate() {
@@ -119,7 +131,7 @@ fn year_of(rules: &Rules, method: &Method) -> Result<(super::LevelOutput, Burnt)
         else {
             continue;
         };
-        let work = u128::from(places) * u128::from(days) * 1000;
+        let work = u128::from(boilers) * u128::from(days) * 1000;
         let batches = ExactRatio::from_unsigned(work, recipe.work_milli.into());
         for need in recipe_batch::requirements(rules, method, recipe)? {
             fuel += &batches * &need.per_batch;

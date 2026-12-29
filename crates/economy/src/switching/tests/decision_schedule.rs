@@ -16,6 +16,7 @@ fn planned_move_survives_save_and_drops_if_records_were_renumbered() {
         }],
         target: 2,
         grounds: vec![Some("forest".into())],
+        feeders: Vec::new(),
         downsize: None,
     });
     let mut bytes = Vec::new();
@@ -69,7 +70,7 @@ fn a_decision_day_saves_a_move_until_the_next_first() {
         hour: 12,
     };
     assert!(look_on_day(LookCadence::Winter, "place19", 0, decision).unwrap());
-    plan_place_switches(&rules, place, &land, decision, 0).unwrap();
+    plan_place_switches(&rules, place, &land, decision, 0, None).unwrap();
     assert_eq!(place.buildings[0].level_records[0].method, 0);
     assert!(place.buildings[0].planned_move.is_some());
     apply_plans(&rules, &mut state, &land, on(12, YEAR), 1);
@@ -176,6 +177,7 @@ fn a_planned_opening_is_dropped_when_its_free_capacity_is_taken() {
         sources: Vec::new(),
         target: 2,
         grounds: vec![Some("forest".into())],
+        feeders: Vec::new(),
         downsize: None,
     });
     building.units -= 5;

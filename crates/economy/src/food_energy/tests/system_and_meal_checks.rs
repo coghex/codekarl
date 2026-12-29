@@ -98,14 +98,17 @@ fn a_household_asks_for_its_sustainability_band() {
         (1_095_000, 2000),
         (2_000_000, 2000),
     ] {
-        assert_eq!(requested_intake(&rules, 1000, available), Some(requested));
+        assert_eq!(
+            requested_intake(&rules, 1000, available, 365),
+            Some(requested)
+        );
     }
-    assert_eq!(sustainability(&rules, 1000, 730_000), Some(2_000_000));
-    assert_eq!(requested_intake(&rules, 0, 10), None);
-    // The target is the annual gap held between 60 and 365 days' burn.
-    assert_eq!(food_target(&rules, 200, 73_000), Some(12_000));
-    assert_eq!(food_target(&rules, 200, 40_000), Some(33_000));
-    assert_eq!(food_target(&rules, 200, -5_000), Some(73_000));
+    assert_eq!(sustainability(730_000, 365_000), Some(2_000_000));
+    assert_eq!(requested_intake(&rules, 0, 10, 365), None);
+    // The target is what is needed today, held between 60 and 365 days' burn.
+    assert_eq!(food_target(&rules, 200, 0), Some(12_000));
+    assert_eq!(food_target(&rules, 200, 33_000), Some(33_000));
+    assert_eq!(food_target(&rules, 200, 78_000), Some(73_000));
 }
 
 fn the_weight_moves_by_the_whole_balance_and_carries_what_is_too_small() {
@@ -392,7 +395,7 @@ pub(super) fn noon_credits_iodine_from_held_salt() {
             0,
             &[],
             &mut allowances,
-            0,
+            &FoodAhead::year(0),
             530_000,
             1,
             &mut ledger,

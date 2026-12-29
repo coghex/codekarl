@@ -52,7 +52,7 @@ fn a_herds_milk_counts_up_to_each_months_dairy_room() {
     for (month, days) in MONTH_DAYS.iter().enumerate() {
         let made = 175_200 * u128::from(season[month]);
         let holds = 480_000 * u128::from(*days);
-        let arriving = nourishment.arriving(&rules, &nourishment.food, *room, month);
+        let arriving = nourishment.arriving(&rules, &nourishment.food.fresh, *room, month);
         assert_eq!(
             (arriving.kcal, nourishment.rooms[*room][month]),
             (made, holds)

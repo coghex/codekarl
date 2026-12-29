@@ -81,7 +81,14 @@ pub(crate) fn settle_prices(
                 )
             })
             .collect();
-        crate::update_daily_prices_selected(rules, state, start, Some(&active), Some(&locks))?;
+        crate::update_daily_prices_selected(
+            rules,
+            state,
+            start,
+            Some(&active),
+            Some(&locks),
+            None,
+        )?;
         for (index, place) in state.places.iter().enumerate() {
             if active[index] {
                 iterations[index] += 1;

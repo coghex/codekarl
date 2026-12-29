@@ -94,7 +94,7 @@ fn ck458_payday_records_owner_food_and_stock_wages_in_the_receivers_ring() {
     }
     let expected = i128::try_from(place.pops[1].consumption.food_history.expected_kcal()).unwrap();
     assert_eq!(
-        food_energy::food_target(&rules.food_energy, 200, expected),
+        food_energy::food_target(&rules.food_energy, 200, 200 * 365 - expected),
         Some(12_000)
     );
     let mut current_output = vec![0; n];
@@ -291,80 +291,31 @@ fn ck458_held_kcal_counts_storehouse_claim_once_and_owner_share() {
 }
 
 #[test]
-fn building_food_reserve_covers_whole_owner_pops_and_apportions_them_by_positions() {
+fn farms_keep_what_their_owner_counts_on_and_an_unowned_one_offers_nothing() {
     let rules = tiny_rules();
-
-    let mut whole_pop = reserve_test_pop(10);
-    whole_pop.dependents = 7;
-    let whole_pop_orders = daily_market_orders(
-        &rules,
-        &reserve_test_place(whole_pop, vec![reserve_test_building(1, 1200)]),
-    )
-    .unwrap();
-    assert_eq!(
-        whole_pop_orders.sell_units[0], 180,
-        "17 people reserve 1020 food units for 60 days"
-    );
-
-    let apportioned_orders = daily_market_orders(
-        &rules,
-        &reserve_test_place(
-            reserve_test_pop(20),
-            vec![
-                reserve_test_building(1, 500),
-                reserve_test_building(3, 1100),
-            ],
-        ),
-    )
-    .unwrap();
-    assert_eq!(
-        apportioned_orders.sell_units[0], 500,
-        "the sole pop owns each farm wholly, so its people split equally between them"
-    );
-
-    let non_divisible_and_unowned = daily_market_orders(
-        &rules,
-        &reserve_test_place(
-            reserve_test_pop(3),
-            vec![
-                reserve_test_building(1, 100),
-                reserve_test_building(1, 70),
-                reserve_test_building(0, 30),
-            ],
-        ),
-    )
-    .unwrap();
-    assert_eq!(
-        non_divisible_and_unowned.sell_units[0], 10,
-        "the two owned farms reserve 2 and 1 people; the abandoned farm offers nothing"
-    );
-}
-
-#[test]
-fn owner_reserve_vector_matches_the_per_good_food_contract() {
-    let shipped = fixtures::shipped();
-    let mut direct = shipped.clone();
-    for profile in direct.diet_profiles.values_mut() {
-        for (class, good) in [("fish", "white_fish"), ("dairy", "cow_milk")] {
-            if let Some(share) = profile.remove(class) {
-                profile.insert(good.into(), share);
-            }
-        }
-    }
-    for rules in [&shipped, &direct] {
-        for kind in rules.diet_profiles.keys() {
-            for people in [1, 17, 1000] {
-                let targets = owner_food_targets(rules, kind, people).unwrap();
-                for (good, &target) in targets.iter().enumerate() {
-                    assert_eq!(
-                        target,
-                        food_target_units(rules, kind, people, good, 60).unwrap(),
-                        "{kind}, {people}, {}",
-                        rules.goods[good].id
-                    );
-                }
-            }
-        }
+    let people = |dependents| {
+        let mut pop = reserve_test_pop(20 - dependents);
+        pop.dependents = dependents;
+        pop.cells = population::Population::opening(pop.workers, dependents, false);
+        pop
+    };
+    // What a home without a farm would keep in its own store.
+    let alone = reserve_test_place(people(7), Vec::new());
+    let counted = u64::try_from(live_food_targets(&rules, &alone, 0).unwrap()[0]).unwrap();
+    assert!(counted > 100);
+    for (stocks, offered) in [
+        (vec![(1, counted + 180)], 180),
+        (vec![(1, counted), (3, 500)], 500),
+        (vec![(1, 100), (1, counted - 90), (0, 30)], 10),
+        (vec![(1, 40), (1, counted - 41)], 0),
+    ] {
+        let farms = stocks
+            .iter()
+            .map(|&(workers, stock)| reserve_test_building(workers, stock))
+            .collect();
+        let place = reserve_test_place(people(7), farms);
+        let orders = daily_market_orders(&rules, &place).unwrap();
+        assert_eq!(orders.sell_units[0], offered, "{stocks:?}");
     }
 }
 
@@ -424,6 +375,7 @@ fn drawing_uses_the_pop_account_before_owner_stock_and_communal_account() {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        workers_part: WorkersPart::default(),
         digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
@@ -432,6 +384,7 @@ fn drawing_uses_the_pop_account_before_owner_stock_and_communal_account() {
         planned_move: None,
         paused_owners: BTreeMap::new(),
         resumed: false,
+        local_tools: LocalTools::default(),
         heir: None,
         opening_owner: None,
         owner_type: None,
@@ -440,7 +393,7 @@ fn drawing_uses_the_pop_account_before_owner_stock_and_communal_account() {
         levels: 1,
         units: 0,
         method_levels: vec![1, 0, 0],
-        level_records: Vec::new(),
+        level_records: LevelRecords::default(),
         herds: Vec::new(),
         employment: vec![Employment::default()],
         stock: vec![2],
@@ -473,6 +426,7 @@ fn drawing_uses_the_pop_account_before_owner_stock_and_communal_account() {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        workers_part: WorkersPart::default(),
         digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
@@ -481,6 +435,7 @@ fn drawing_uses_the_pop_account_before_owner_stock_and_communal_account() {
         planned_move: None,
         paused_owners: BTreeMap::new(),
         resumed: false,
+        local_tools: LocalTools::default(),
         heir: None,
         opening_owner: None,
         owner_type: None,
@@ -508,7 +463,8 @@ fn drawing_uses_the_pop_account_before_owner_stock_and_communal_account() {
             byproduct_carries: BTreeMap::new(),
             paydays_at_pause: None,
             paused_month: None,
-        }],
+        }]
+        .into(),
         herds: vec![0, 0, 0],
         employment: vec![Employment {
             sex_jobs: BTreeMap::new(),
@@ -545,6 +501,7 @@ fn drawing_uses_the_pop_account_before_owner_stock_and_communal_account() {
         month_opening_prices_milli: Vec::new(),
         supply_cache: supply::Cache::default(),
         supply_year: 768,
+        now: ck_sim::GameTime::from_hours(24),
         id: "test".to_owned(),
         pops: vec![pop],
         buildings: vec![farm, storehouse],
@@ -562,6 +519,7 @@ fn drawing_uses_the_pop_account_before_owner_stock_and_communal_account() {
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
+        opening_food: Vec::new(),
     };
     let (owners, mut allowances) = daily_ownership(&mut place, goods).unwrap();
     food_energy::draw_kcal(&rules, &mut place, 0, &owners, &mut allowances, 60 * 2400).unwrap();

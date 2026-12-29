@@ -432,6 +432,7 @@ fn ck526_ranked_direct_and_class_recipes_share_one_prepaid_good() {
             vec![(1, Fraction::integer(1))],
         ],
         None,
+        &CuttingSpeeds::new(),
     )
     .unwrap();
     assert_eq!(shared.stock.recipes.len(), 2);
@@ -512,16 +513,27 @@ fn ck519_closing_payday_clips_before_resetting_the_saved_basis() {
         .iter_mut()
         .find(|record| record.method as usize == shearing)
         .unwrap();
-    record.shear_month.add_day(10, 8000).unwrap();
+    // Three fifths of the tools and nothing for the rest: the clip is four fifths.
+    record
+        .shear_month
+        .exact_tools
+        .add_day(
+            &ExactRatio::ONE,
+            &ExactRatio::from_signed(3, 5),
+            &ExactRatio::ZERO,
+        )
+        .unwrap();
     record.shear_month.add_work(&Fraction::ratio(1, 2)).unwrap();
     let mut exact_clip = building.clone();
     exact_clip.condition.value = 30_000;
-    exact_clip
+    let month = &mut exact_clip
         .level_records
         .iter_mut()
         .find(|record| record.method as usize == shearing)
         .unwrap()
-        .shear_month
+        .shear_month;
+    month.exact_tools = crate::upkeep::ShearTools::default();
+    month
         .exact_tools
         .add_day(
             &ExactRatio::ONE,
@@ -549,7 +561,7 @@ fn ck519_closing_payday_clips_before_resetting_the_saved_basis() {
         .find(|record| record.method as usize == shearing)
         .unwrap()
         .shear_month
-        .supplied_micro = 10_000;
+        .exact_tools = crate::upkeep::ShearTools::default();
     let mut restored = crate::EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
     crate::rehydrate_market_prices(&rules, &mut restored).unwrap();
     assert_eq!(state.places[0].counters, restored.places[0].counters);
@@ -596,7 +608,7 @@ fn ck519_closing_payday_clips_before_resetting_the_saved_basis() {
         .find(|record| record.method as usize == shearing)
         .unwrap();
     assert_eq!(record.shear_month.work(), Some(Fraction::integer(0)));
-    assert_eq!(record.shear_month.factor_pm(), Some(1000));
+    assert_eq!(record.shear_month, crate::upkeep::ShearMonth::default());
 }
 
 #[test]

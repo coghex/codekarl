@@ -130,8 +130,10 @@ fn ck519_same_day_milk_supplies_butter_without_double_counting_food() {
         places: vec![place],
         ..Default::default()
     };
-    crate::trade::take_waiting_with_locks(&rules, &mut state.places[0], &prices, &noon_locks)
-        .unwrap();
+    let place = &mut state.places[0];
+    let mut store =
+        crate::food_lots::FoodStore::plain(&rules, place, &noon_locks, &prices).unwrap();
+    crate::trade::take_waiting_with_locks(&rules, place, &prices, &noon_locks, &mut store).unwrap();
     let now = ck_sim::GameTime::from_date(ck_sim::Date {
         year: 768,
         month: 4,

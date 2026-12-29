@@ -29,18 +29,20 @@ pub use planning_and_recipes::plan;
 pub(crate) use planning_and_recipes::plan_after;
 pub use planning_and_recipes::plan_morning;
 pub use planning_and_recipes::plan_recipe;
-use planning_and_recipes::plan_recipe_prepaid;
 pub use planning_and_recipes::requirements;
-use planning_and_recipes::{allowed_stock, spend_fuel};
+use planning_and_recipes::{allowed_stock, measure, plan_recipe_prepaid, spend_fuel};
 
 pub use rates_milk_and_shear::accrue_milk;
 pub use rates_milk_and_shear::recipe_credit_rates;
 pub use rates_milk_and_shear::shear_close;
 pub use rates_milk_and_shear::shear_close_with_exact_tools;
 
+pub(crate) use rounding_and_work::CuttingSpeeds;
 pub use rounding_and_work::Plan;
 pub use rounding_and_work::Requirement;
+use rounding_and_work::attribute_cut;
 pub use rounding_and_work::attribute_outputs;
+use rounding_and_work::cutting_capacity;
 pub use rounding_and_work::level_work;
 pub use rounding_and_work::level_work_exact;
 pub use rounding_and_work::recipe_order;

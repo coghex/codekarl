@@ -256,7 +256,7 @@ fn fuel_output_and_estimates_ignore_field_quality() {
             let mut state = shipped_production_fixture(&rules);
             let building = &mut state.places[0].buildings[0];
             building.method_levels = assignment.method_levels;
-            building.level_records = assignment.level_records;
+            building.level_records = assignment.level_records.into();
             building.method_suitability = assignment.method_suitability;
             building.herd_grazing_sums = assignment.herd_grazing_sums;
             building.stock[good_at(&rules, "hardwood")] = 10;

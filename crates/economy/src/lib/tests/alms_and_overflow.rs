@@ -48,6 +48,7 @@ fn overflow_moves_from_building_through_alms_then_source_accounts() {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        workers_part: WorkersPart::default(),
         digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
@@ -56,6 +57,7 @@ fn overflow_moves_from_building_through_alms_then_source_accounts() {
         planned_move: None,
         paused_owners: BTreeMap::new(),
         resumed: false,
+        local_tools: LocalTools::default(),
         heir: None,
         opening_owner: None,
         owner_type: None,
@@ -83,7 +85,8 @@ fn overflow_moves_from_building_through_alms_then_source_accounts() {
             byproduct_carries: BTreeMap::new(),
             paydays_at_pause: None,
             paused_month: None,
-        }],
+        }]
+        .into(),
         herds: Vec::new(),
         employment: vec![
             Employment {
@@ -122,6 +125,7 @@ fn overflow_moves_from_building_through_alms_then_source_accounts() {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        workers_part: WorkersPart::default(),
         digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
@@ -130,6 +134,7 @@ fn overflow_moves_from_building_through_alms_then_source_accounts() {
         planned_move: None,
         paused_owners: BTreeMap::new(),
         resumed: false,
+        local_tools: LocalTools::default(),
         heir: None,
         opening_owner: None,
         owner_type: None,
@@ -138,7 +143,7 @@ fn overflow_moves_from_building_through_alms_then_source_accounts() {
         levels: 1,
         units: 0,
         method_levels: vec![1, 0, 0],
-        level_records: Vec::new(),
+        level_records: LevelRecords::default(),
         herds: Vec::new(),
         employment: vec![Employment::default()],
         stock: vec![0],
@@ -188,12 +193,32 @@ fn overflow_moves_from_building_through_alms_then_source_accounts() {
         "wage overflow keeps its worker account"
     );
     assert_eq!(
-        accounts.communal,
-        [2],
-        "overhead keeps its communal account"
+        (&accounts.pops[0][..], &accounts.communal[..]),
+        (&[2][..], &[0][..]),
+        "overhead goes to its owner's account (CK-661)"
     );
     assert_eq!(buildings[1].stock, [4]);
     assert_eq!(ledger.lost, [0]);
+}
+
+#[test]
+fn alms_go_to_a_home_with_less_than_sixty_days_of_food_of_its_own() {
+    let (rules, food) = food_lots::tests::eel_rules();
+    let mut place = fixtures::place(&rules, 1);
+    let pop = &mut place.pops[0];
+    pop.consumption.last_food_burn = 1_000;
+    for (units, opened, order) in [
+        (590, 999, vec![0]),
+        (590, 1_000, vec![]),
+        (0, 59_000, vec![0]),
+    ] {
+        pop.stock[food] = units;
+        pop.consumption.pantry_kcal[food] = opened;
+        assert_eq!(
+            alms_order(&rules, std::slice::from_ref(pop), &[]).unwrap(),
+            order
+        );
+    }
 }
 
 #[test]
@@ -231,12 +256,12 @@ fn alms_order_puts_labourers_first_then_the_hungriest_pop() {
         pending_deaths: 0,
     };
     let pops = vec![pop("peasant", 0), pop("clergy", 10), pop("labourer", 100)];
-    assert_eq!(alms_order(&rules, &pops, None).unwrap(), [2, 0, 1]);
+    assert_eq!(alms_order(&rules, &pops, &[]).unwrap(), [2, 0, 1]);
     rules.goods[0].kcal = 10;
     let mut fractional = vec![pop("peasant", 1), pop("clergy", 1), pop("labourer", 100)];
     fractional[0].consumption.last_food_burn = 2;
     fractional[1].consumption.last_food_burn = 3;
-    assert_eq!(alms_order(&rules, &fractional, None).unwrap(), [2, 1, 0]);
+    assert_eq!(alms_order(&rules, &fractional, &[]).unwrap(), [2, 1, 0]);
 }
 
 #[test]
@@ -284,6 +309,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        workers_part: WorkersPart::default(),
         digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
@@ -292,6 +318,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         planned_move: None,
         paused_owners: BTreeMap::new(),
         resumed: false,
+        local_tools: LocalTools::default(),
         heir: None,
         opening_owner: None,
         owner_type: None,
@@ -319,7 +346,8 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
             byproduct_carries: BTreeMap::new(),
             paydays_at_pause: None,
             paused_month: None,
-        }],
+        }]
+        .into(),
         herds: Vec::new(),
         employment: vec![
             Employment {
@@ -357,6 +385,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        workers_part: WorkersPart::default(),
         digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
@@ -365,6 +394,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         planned_move: None,
         paused_owners: BTreeMap::new(),
         resumed: false,
+        local_tools: LocalTools::default(),
         heir: None,
         opening_owner: None,
         owner_type: None,
@@ -373,7 +403,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         levels: 1,
         units: 0,
         method_levels: vec![1, 0, 0],
-        level_records: Vec::new(),
+        level_records: LevelRecords::default(),
         herds: Vec::new(),
         employment: vec![Employment::default(); 2],
         stock: vec![50],
@@ -402,7 +432,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         labour_days: BTreeMap::new(),
         earnings: workshop_earnings::WorkshopEarnings::default(),
     };
-    // The account takes first, followed by the giver's workplace, the church and alms.
+    // The giver's own farm takes first, followed by its account, the church and alms (CK-661).
     let mut route_rules = rules.clone();
     route_rules.goods[0].pop_limit_milli = 450_000;
     let mut church_type = route_rules.buildings[0].clone();
@@ -469,7 +499,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     assert_eq!(route_buildings[1].stock[0], 730);
     assert_eq!(route_pops[1].stock[0], 2);
 
-    // Building overhead retains its old alms-then-communal route, skipping the church.
+    // A building's own output goes to its owner, who also holds the church here (CK-661).
     let mut source = farm.clone();
     source.stock[0] = 60;
     let mut church = farm.clone();
@@ -497,15 +527,15 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         &mut overhead_ledger,
     )
     .unwrap();
-    assert_eq!(overhead_pops[1].stock[0], 450);
-    assert_eq!(overhead_buildings[1].stock[0], 728);
+    assert_eq!(overhead_pops[1].stock[0], 449);
+    assert_eq!(overhead_buildings[1].stock[0], 730);
     assert_eq!(
         overhead_buildings[2]
             .storehouse_accounts
             .as_ref()
             .unwrap()
             .communal[0],
-        1
+        0
     );
 
     // The giver owns both farms through its work; surplus can use both stores.
@@ -585,7 +615,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     );
     assert_eq!((workplaces[0].stock[0], workplaces[1].stock[0]), (3, 3));
 
-    // A worker at another storehouse gives to its communal account after the first is full.
+    // A pop fills its own account at the storehouse it works in and holds, never the common stock (CK-661).
     let mut worker_store = storehouse.clone();
     worker_store.stock[0] = 0;
     worker_store.storehouse_accounts.as_mut().unwrap().communal[0] = 0;
@@ -599,7 +629,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         0
     );
     let accounts = stores[1].storehouse_accounts.as_ref().unwrap();
-    assert_eq!((accounts.pops[0][0], accounts.communal[0]), (0, 3));
+    assert_eq!((accounts.pops[0][0], accounts.communal[0]), (3, 0));
 
     // With no job or ownership, two church buildings share by levels.
     let mut churches = vec![farm.clone(), farm.clone()];
@@ -727,7 +757,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     .unwrap();
     let accounts = destinations[1].storehouse_accounts.as_ref().unwrap();
     assert_eq!(accounts.pops[1][0], 0);
-    assert_eq!(accounts.communal[0], 1);
+    assert_eq!((accounts.pops[0][0], accounts.communal[0]), (1, 0));
 
     // Exercise each destination with two units of room, then make each one full in turn.
     for full in 0..=5 {

@@ -5,6 +5,9 @@ use super::{
     MATURE_PAYDAYS, Method, RecipeInput, Rules, StartDemand, days_in_month, derive_level_sums,
     land_claims, method_suitability_pm, missing_data, opening_recipes, seasonal_accounts, upkeep,
 };
+use crate::opening_hands::{
+    FreeHands, LevelHands, crew, weight_byproducts, work_output, worked, working_crew,
+};
 
 pub(super) fn report_unstaffed_shearers(
     rules: &Rules,
@@ -51,24 +54,35 @@ pub(super) fn opening_output_for_records(
     calendar: (u16, u8),
     quality_pm: &crate::FarmlandQuality,
 ) -> Result<BTreeMap<String, u64>, DataError> {
-    opening_output_of_herds(
-        rules, building, records, None, culture, calendar, quality_pm,
-    )
+    let levels = (records, None);
+    opening_output_of_herds(rules, building, levels, None, culture, calendar, quality_pm)
 }
 
-/// As `opening_output_for_records`, with the given `herds`, the heads of each kind of animal, where some are given.
+/// As `opening_output_for_records`, with the given `herds`, the heads of each kind of animal, and with the people that each level has,
+/// where some are given. With people it has what comes by weight with their harvest, as a level's pick has (CK-815).
 pub(super) fn opening_output_of_herds(
     rules: &Rules,
     building: &BuildingType,
-    records: &[LevelRecord],
+    (records, hands): (&[LevelRecord], Option<&[LevelHands]>),
     herds: Option<&[u64]>,
     culture: Option<&str>,
     calendar: (u16, u8),
     quality_pm: &crate::FarmlandQuality,
 ) -> Result<BTreeMap<String, u64>, DataError> {
     let mut output = BTreeMap::<String, u64>::new();
-    for record in records {
+    for (number, record) in records.iter().enumerate() {
         let method = &building.methods[record.method as usize];
+        let level = hands.and_then(|hands| hands.get(number));
+        let mut add = |id: &str, amount: u128| {
+            let amount = u64::try_from(amount)
+                .map_err(|_| missing_data("projection".into(), "annual output overflow"))?;
+            let current = output.entry(id.to_owned()).or_default();
+            *current = current
+                .checked_add(amount)
+                .ok_or_else(|| missing_data("projection".into(), "annual output sum overflow"))?;
+            Ok::<_, DataError>(())
+        };
+        let mut harvest = BTreeMap::new();
         for (id, base) in &method.annual_output {
             let amount = starting_method_output(
                 rules,
@@ -79,19 +93,29 @@ pub(super) fn opening_output_of_herds(
                 record.ground.as_deref(),
                 quality_pm,
             )?;
-            let amount = u64::try_from(super::carried(amount, record.ore_factor_pm))
-                .map_err(|_| missing_data("projection".into(), "annual output overflow"))?;
-            let current = output.entry(id.clone()).or_default();
-            *current = current
-                .checked_add(amount)
-                .ok_or_else(|| missing_data("projection".into(), "annual output sum overflow"))?;
+            let carried = super::carried(amount, record.ore_factor_pm);
+            let amount = level.map_or(carried, |level| worked(carried, level.making(method, id)));
+            add(id, amount)?;
+            harvest.insert(id.as_str(), amount);
+        }
+        if level.is_some() {
+            let harvest = |id: &str| harvest.get(id).copied().unwrap_or(0);
+            for (good, amount) in weight_byproducts(rules, method, harvest) {
+                add(&rules.goods[good].id, amount)?;
+            }
         }
     }
     if let Some(culture) = culture {
-        for (good, amount) in
-            opening_recipes::project_herds(rules, building, records, herds, culture, calendar)?
-                .into_iter()
-                .enumerate()
+        for (good, amount) in opening_recipes::project_herds(
+            rules,
+            building,
+            (records, hands),
+            herds,
+            culture,
+            calendar,
+        )?
+        .into_iter()
+        .enumerate()
         {
             let amount = u64::try_from(amount.to_integer())
                 .map_err(|_| missing_data("projection".into(), "recipe output overflow"))?;
@@ -103,13 +127,13 @@ pub(super) fn opening_output_of_herds(
             }
         }
     }
-    opening_drink_projection(building, records, calendar, output)
+    opening_drink_projection(building, (records, hands), calendar, output)
 }
 
 /// Apply the building's own projected ingredients to its placed drink companions exactly once.
 fn opening_drink_projection(
     building: &BuildingType,
-    records: &[LevelRecord],
+    (records, hands): (&[LevelRecord], Option<&[LevelHands]>),
     calendar: (u16, u8),
     output: BTreeMap<String, u64>,
 ) -> Result<BTreeMap<String, u64>, DataError> {
@@ -135,7 +159,7 @@ fn opening_drink_projection(
                 .map_err(|error| missing_data("projection.drinks".into(), &error.to_string()))?,
         );
     }
-    for record in records {
+    for (number, record) in records.iter().enumerate() {
         let method = &building.methods[record.method as usize];
         if !["brewing", "mead_making"].contains(&method.id.as_str()) {
             continue;
@@ -146,11 +170,10 @@ fn opening_drink_projection(
         let RecipeInput::Good(input) = &recipe.input else {
             continue;
         };
-        let places = method
-            .producer
-            .as_ref()
-            .and_then(|producer| method.jobs.iter().find(|job| &job.id == producer))
-            .map_or(0, |job| job.places);
+        let level = hands
+            .and_then(|hands| hands.get(number).cloned())
+            .unwrap_or_else(|| crew(&mut None, method, Some(record)));
+        let (makers, _) = level.producing(method);
         if recipe.work_milli == 0 || recipe.input_units == 0 {
             return Err(missing_data(
                 "projection.drinks".into(),
@@ -160,7 +183,7 @@ fn opening_drink_projection(
         let available = ledger.get(input).cloned().unwrap_or(ExactRatio::ZERO);
         let input_per_batch = ExactRatio::from(recipe.input_units);
         let capacity = ExactRatio::new(
-            BigInt::from(days) * BigInt::from(places) * BigInt::from(1000),
+            BigInt::from(days) * BigInt::from(makers) * BigInt::from(1000),
             BigInt::from(recipe.work_milli),
         );
         let batches = (available / &input_per_batch).min(capacity);
@@ -189,7 +212,8 @@ fn opening_drink_projection(
         .collect()
 }
 
-/// Free the least-credit small food pick for the flock's shearing level.
+/// Free the least-credit small food pick for the flock's shearing level. The people of that pick go back to `free`, the ones the start
+/// counts, if they and the others there can shear; else it stands (CK-815).
 #[expect(
     clippy::too_many_lines,
     reason = "Scoring, removing and releasing a traded level form one operation"
@@ -201,6 +225,7 @@ pub(super) fn trade_food_for_opening_shearing(
     land: &mut LandCounts,
     budget: Option<&mut land_claims::LandBudget>,
     quality_pm: &crate::FarmlandQuality,
+    free: Option<&mut FreeHands>,
 ) -> Result<(), DataError> {
     let Some(shearing) = building
         .methods
@@ -252,6 +277,9 @@ pub(super) fn trade_food_for_opening_shearing(
                 )?,
             ));
         }
+        if let Some(hands) = assignment.hands.get(index) {
+            work_output(rules, method, hands, &mut output);
+        }
         let score = StartDemand::food_credit(rules, &output);
         if victim.is_none_or(|(best, _)| score <= best) {
             victim = Some((score, index));
@@ -260,6 +288,16 @@ pub(super) fn trade_food_for_opening_shearing(
     let Some((_, index)) = victim else {
         return Ok(());
     };
+    if let Some(free) = free {
+        let mut trial = free.clone();
+        trial.give_back(assignment.hands[index].clone());
+        if working_crew(&mut Some(trial.clone()), &building.methods[shearing], None).is_none() {
+            assignment.without.insert(shearing);
+            return Ok(());
+        }
+        *free = trial;
+    }
+    assignment.hands.remove(index);
     let record = assignment.level_records.remove(index);
     let method = &building.methods[record.method as usize];
     assignment.method_levels[record.method as usize] -= 1;
@@ -311,13 +349,14 @@ pub(super) fn trade_food_for_opening_shearing(
     Ok(())
 }
 
-/// Add the non-food processor only after the allocator has made every food pick.
+/// Add the non-food processor only after the allocator has made every food pick, if somebody of `free` can work it.
 pub(super) fn place_opening_shearing(
     rules: &Rules,
     building: &BuildingType,
     assignment: &mut BuildingAssignment,
     capacity: u32,
     has_sheep: bool,
+    free: Option<&mut FreeHands>,
 ) -> Result<(), DataError> {
     if !has_sheep {
         return Ok(());
@@ -335,6 +374,15 @@ pub(super) fn place_opening_shearing(
     {
         return Ok(());
     }
+    let mut left = free.as_deref().cloned();
+    let Some(hands) = working_crew(&mut left, method, None) else {
+        assignment.without.insert(index);
+        return Ok(());
+    };
+    if let (Some(free), Some(left)) = (free, left) {
+        *free = left;
+    }
+    assignment.hands.push(hands);
     assignment.used_units = assignment
         .used_units
         .checked_add(method.size_units)

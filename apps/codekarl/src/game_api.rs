@@ -1727,6 +1727,7 @@ fn with_live_food<const N: usize>(
     let live = [
         ("live_failed", ConfigValue::Bool(live.failed)),
         ("coverage_now_pm", amount(live.coverage_now_pm)),
+        ("need_kcal", amount(live.need_kcal)),
         ("held_kcal", amount(live.held_kcal)),
         ("inbound_kcal", amount(live.inbound_kcal)),
         ("expected_in_kcal", amount(live.expected_in_kcal)),
@@ -1831,10 +1832,6 @@ fn pop_table(pop: &PopView) -> ConfigValue {
                     ),
                     ("supper_at", hour_value(pop.food_energy.supper_at)),
                     ("counted_at", hour_value(pop.food_energy.counted_at)),
-                    (
-                        "forecast_days",
-                        integer(u64::from(pop.food_energy.forecast_days)),
-                    ),
                     (
                         "last_month_in_kcal",
                         integer(pop.food_energy.last_month_in_kcal),
@@ -2330,10 +2327,6 @@ pub(crate) fn place_table(place: &PlaceView) -> ConfigValue {
                     ),
                     ("supper_at", hour_value(place.food_summary.supper_at)),
                     ("counted_at", hour_value(place.food_summary.counted_at)),
-                    (
-                        "forecast_days",
-                        integer(u64::from(place.food_summary.forecast_days)),
-                    ),
                     ("produced_kcal", integer(place.food_summary.produced_kcal)),
                     ("used_kcal", integer(place.food_summary.used_kcal)),
                     ("lost_kcal", integer(place.food_summary.lost_kcal)),
@@ -4182,6 +4175,7 @@ mod tests {
                 live: crate::game::view::LiveFoodView {
                     failed: false,
                     coverage_now_pm: Some(1_139),
+                    need_kcal: Some(401_500),
                     held_kcal: Some(280_400),
                     inbound_kcal: Some(15_200),
                     expected_in_kcal: Some(198_000),
@@ -4201,7 +4195,6 @@ mod tests {
                     day: 1,
                     hour: 13,
                 }),
-                forecast_days: 365,
                 produced_kcal: 61_400,
                 used_kcal: 11_200,
                 lost_kcal: 2_000,
@@ -4316,7 +4309,6 @@ mod tests {
                         failed: true,
                         ..crate::game::view::LiveFoodView::default()
                     },
-                    forecast_days: 365,
                     last_month_in_kcal: 24_500,
                     last_month_out_kcal: 1_800,
                     month_closed: true,
@@ -4484,6 +4476,7 @@ mod tests {
         assert_eq!(food_summary["meal_burn_kcal"], ConfigValue::Integer(1_060));
         for (name, value) in [
             ("coverage_now_pm", 1_139),
+            ("need_kcal", 401_500),
             ("held_kcal", 280_400),
             ("inbound_kcal", 15_200),
             ("expected_in_kcal", 198_000),

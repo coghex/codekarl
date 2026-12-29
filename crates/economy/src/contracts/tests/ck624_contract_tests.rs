@@ -102,8 +102,11 @@ fn ck624_public_matching_late_policy_failure_rolls_back_and_retries() {
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
     // CK-809 gives farms and three other kinds one more method, boiled bones.
+    // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
+    // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
+    // CK-778 adds `local_tools` to each building's state. Nothing else moves.
     // CK-820 adds a good, soap.
-    assert_eq!(digest, 5_613_792_907_181_374_181);
+    assert_eq!(digest, 15_372_695_967_294_983_542);
 }
 
 #[test]
@@ -145,10 +148,13 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
     // CK-809 gives farms and three other kinds one more method, boiled bones.
+    // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
+    // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-820 adds a good, soap.
     assert_eq!(
         f.digest(&segments, stages.as_deref()),
-        4_970_105_336_720_781_484
+        // CK-778 adds `local_tools` to each building's state. Nothing else moves.
+        0x761e_d03e_5d7a_37b9
     );
     assert_eq!(
         f.state.contracts.records[&2].directions[0].term[&f.resource()].arrears,
@@ -167,9 +173,12 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     let (empty, segments, stages) = run(empty, &empty_nearby);
     assert!(stages.is_none());
     assert_eq!(format!("{:?}", empty.state), before);
+    // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
+    // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     assert_eq!(
         empty.digest(&segments, stages.as_deref()),
-        15_814_447_827_624_026_800
+        // CK-778 adds `local_tools` to each building's state. Nothing else moves.
+        0x29c5_2a99_4155_deb3
     );
 
     let mut estate = Fixture::new();
@@ -179,9 +188,11 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     assert!(stages.is_some());
     assert!(estate.state.contracts.estates.is_empty());
     assert_eq!(estate.stock(), (12, 0, 0));
+    // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
+    // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     assert_eq!(
         estate.digest(&segments, stages.as_deref()),
-        6_918_665_785_650_036_473
+        0x3e21_28f6_deee_6ce4
     );
 
     let mut forced = Fixture::new();
@@ -219,9 +230,12 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     let (forced, segments, stages) = run(forced, &nearby);
     assert_eq!(forced.stock(), (9, 3, 0));
     assert!(!forced.state.contracts.records.contains_key(&number));
+    // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
+    // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     assert_eq!(
         forced.digest(&segments, stages.as_deref()),
-        8_293_741_046_799_151_455
+        // CK-778 adds `local_tools` to each building's state. Nothing else moves.
+        0xbba4_0b98_865f_b7ba
     );
 }
 

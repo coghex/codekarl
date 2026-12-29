@@ -181,6 +181,8 @@ pub struct RecipeState {
     pub culture: Option<String>,
     /// Manure drying at the building (CK-739).
     pub(crate) drying: crate::manure::Drying,
+    /// Light that a church has opened and its lamps have not burned (CK-801).
+    pub(crate) church_light: u64,
     /// Room a workshop holds for the main goods of the morning's plan, in whole units by good, until they are delivered
     /// (CK-657). It lives within one day and is not saved.
     pub(crate) held_room: BTreeMap<u32, u64>,
@@ -215,6 +217,7 @@ impl std::fmt::Debug for RecipeState {
             fleece,
             culture,
             drying,
+            church_light,
             held_room,
             spare_fuel,
             spare_tallow,
@@ -240,6 +243,9 @@ impl std::fmt::Debug for RecipeState {
             .field("culture", culture);
         if !drying.is_empty() {
             out.field("drying", drying);
+        }
+        if *church_light != 0 {
+            out.field("church_light", church_light);
         }
         if !held_room.is_empty() {
             out.field("held_room", held_room);
@@ -276,7 +282,8 @@ impl Canonical for RecipeState {
         self.work_in_hand.encode(out)?;
         self.fleece.encode(out)?;
         self.culture.encode(out)?;
-        self.drying.encode(out)
+        self.drying.encode(out)?;
+        self.church_light.encode(out)
     }
 
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
@@ -299,6 +306,7 @@ impl Canonical for RecipeState {
             fleece: BTreeMap::decode(input)?,
             culture: Option::<String>::decode(input)?,
             drying: crate::manure::Drying::decode(input)?,
+            church_light: u64::decode(input)?,
             held_room: BTreeMap::new(),
             spare_fuel: None,
             spare_tallow: None,
@@ -338,6 +346,9 @@ pub struct BuildingState {
     /// Whether a paused level went back to work this noon, so that the month's hiring takes the owners' people first (CK-713).
     /// It is not saved, and none outlives the noon.
     pub resumed: bool,
+    /// Whether the place's own ground gives a stone and a stick to work with where iron is short (CK-778). It is worked out from
+    /// the land, is not saved and does not participate in state equality.
+    pub local_tools: crate::LocalTools,
     /// Saved inheriting pop slot.
     pub heir: Option<u32>,
     /// The pop slot that owns an authored workshop (a wright's) nobody was hired to at the opening, until its first hire clears it for
@@ -355,7 +366,7 @@ pub struct BuildingState {
     /// refuses a save where they differ); a storehouse's are its kinds of storage.
     pub method_levels: Vec<u32>,
     /// A record for each level of a producing building, in level-number order; empty for a storehouse.
-    pub level_records: Vec<LevelRecord>,
+    pub level_records: crate::LevelRecords,
     /// Herd counts in species order.
     pub herds: Vec<u64>,
     /// Employment by pop index.
@@ -386,6 +397,8 @@ pub struct BuildingState {
     pub wage_arrears: BTreeMap<u32, u64>,
     /// Current monthly wage claims by creditor pop slot, in thousandths of value.
     pub wage_current: BTreeMap<u32, u64>,
+    /// The workers' part of the food made here, and what their homes have drawn of their pay since the last payday (CK-796).
+    pub workers_part: crate::WorkersPart,
     /// Storehouse fee units awaiting its keepers, in good order.
     pub fee_pending: Vec<u64>,
     /// Gross output of the month the latest payday closed, in goods order.

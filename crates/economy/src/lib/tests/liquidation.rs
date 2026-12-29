@@ -183,7 +183,7 @@ fn liquidation_places_a_head_in_a_creditors_herd_and_butchers_the_other() {
     target.herds.fill(0);
     target.units = 1;
     target.method_levels = vec![0, 1];
-    target.level_records = vec![level(0, 1, Some("pasture"), MATURE_PAYDAYS)];
+    target.level_records = vec![level(0, 1, Some("pasture"), MATURE_PAYDAYS)].into();
     target.stock.fill(0);
     target.employment = vec![
         Employment {

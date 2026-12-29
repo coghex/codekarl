@@ -9,17 +9,19 @@ use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::{BigInt, Sign};
 
 use crate::{
-    BuildingState, BuildingType, DataError, JobPool, RecipeFraction, RecipeInput, Rules,
-    WorkInHand, herd_maximums, herd_standard_level, missing_data,
+    BuildingState, BuildingType, DataError, JobPool, RecipeFraction, RecipeInput, RecipeState,
+    Rules, WorkInHand, herd_maximums, herd_standard_level, missing_data,
 };
 
 #[cfg(test)]
 mod tests;
 
 mod batch_settlement;
+mod cutting;
 mod goods_settlement;
 mod herd_settlement;
 mod input_allocation;
+mod milk_year;
 mod monthly_projection;
 mod pooled_settlement;
 mod yearly_projection;
@@ -30,6 +32,12 @@ use batch_settlement::carcass_value;
 use batch_settlement::credit_recipe_amount;
 use batch_settlement::priced_outputs;
 use batch_settlement::settle_batch_method;
+
+use cutting::cut_carcass;
+pub(crate) use cutting::{CutYear, Cutting, cuts_carcasses, cutters};
+#[cfg(test)]
+pub(crate) use milk_year::milk_food_of_the_whole_year;
+pub(crate) use milk_year::{MilkMade, milk_stands_alone, milks};
 
 pub(crate) use goods_settlement::credit_output;
 pub(crate) use goods_settlement::net_internal_outputs;
@@ -83,9 +91,9 @@ pub(crate) use monthly_projection::workshop_staffing;
 pub(crate) use pooled_settlement::settle_all_exact;
 pub(crate) use pooled_settlement::settle_all_exact_with_nominal;
 
+pub use milk_year::projected_milk_food;
+pub(crate) use milk_year::projected_milk_food_with_added;
 pub(crate) use yearly_projection::BusinessUpkeep;
-pub use yearly_projection::projected_milk_food;
-pub(crate) use yearly_projection::projected_milk_food_with_added;
 /// Memoized annual milk food value stored in `place.supply_cache`.
 ///
 /// # Errors

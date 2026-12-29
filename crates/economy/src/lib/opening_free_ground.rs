@@ -12,6 +12,7 @@ use super::{
     StartDemand, derive_level_sums, land_claims, missing_data, opening_output_for_records,
     seasonal_accounts,
 };
+use crate::opening_hands::{FreeHands, LevelHands};
 use crate::ore_claims::SavedOreClaim;
 use crate::ore_claims::across_water::{Carriage, CutLevel, CutReach};
 use crate::ore_claims::free_ground::CutGround;
@@ -153,12 +154,10 @@ pub(super) fn camp_owner(rules: &Rules, pops: &[PopState], nobles: u64) -> Optio
         .iter()
         .find(|item| item.id == "lumber_camp")?;
     let jobs = &camp.methods.first()?.jobs;
-    let fells = pops.iter().filter(|pop| pop.workers > 0).any(|pop| {
-        jobs.iter().any(|job| {
-            job.pop_types.contains(&pop.kind)
-                || (pop.kind == "peasant" && job.newcomers_become() == Some("labourer"))
-        })
-    });
+    let fells = pops
+        .iter()
+        .filter(|pop| pop.workers > 0)
+        .any(|pop| jobs.iter().any(|job| camp_kinds(job).contains(&pop.kind)));
     if !fells {
         None
     } else if any("peasant") {
@@ -177,14 +176,52 @@ fn fuel_hands(places: u64, (lacking, credit): (u128, u128)) -> Option<u64> {
     u64::try_from(hands.div_ceil(credit.max(1)).min(u128::from(places))).ok()
 }
 
+/// The people a standing `camp` calls to a job: its fuel hands, which have those of its listed levels in them, or else its places.
+fn called(camp: &BuildingAssignment, job: &crate::ProductionJob) -> u64 {
+    camp.fuel_hands.get(&job.id).copied().unwrap_or_else(|| {
+        let records = camp.level_records.iter();
+        records.map(|record| record.places_of(job.places)).sum()
+    })
+}
+
+/// Whom a camp may call to a job, the first first. Where labourers have it, peasants become labourers for it and go before them, as the
+/// real camp has its peasants kept for it. No other count of the place's people turns a peasant into a labourer.
+fn camp_kinds(job: &crate::ProductionJob) -> Vec<String> {
+    let becomes = job.newcomers_become() == Some("labourer");
+    let newcomers = becomes.then(|| "peasant".to_owned());
+    newcomers.into_iter().chain(job.pop_types.clone()).collect()
+}
+
 /// A place's levels of woodcutting by need.
 pub(super) struct CampsByNeed<'a> {
     pub(super) rules: &'a Rules,
     pub(super) quality_pm: &'a crate::FarmlandQuality,
     pub(super) calendar: (u16, u8),
+    /// All the people of the place, before its camps have any (CK-815).
+    pub(super) people: Option<FreeHands>,
 }
 
 impl CampsByNeed<'_> {
+    /// Who is left of the place's people for its buildings when its standing `camps` have theirs, and the people of each camp.
+    pub(super) fn beside(
+        &self,
+        camps: &Camps,
+    ) -> Result<(Option<FreeHands>, Vec<LevelHands>), DataError> {
+        let Some(mut free) = self.people.clone() else {
+            return Ok((None, Vec::new()));
+        };
+        let mut taken = Vec::with_capacity(camps.len());
+        for (camp, _) in camps {
+            let (_, method) = self.camp()?;
+            let jobs = method.jobs.iter();
+            let jobs = jobs.map(|job| free.take(&camp_kinds(job), called(camp, job)));
+            taken.push(LevelHands {
+                jobs: jobs.collect(),
+            });
+        }
+        Ok((Some(free), taken))
+    }
+
     fn camp(&self) -> Result<(&BuildingType, &Method), DataError> {
         self.rules
             .buildings
@@ -333,7 +370,10 @@ impl CampsByNeed<'_> {
                 used_sea: 0,
                 used_units: 0,
                 output: BTreeMap::new(),
-                cut_for_room: None,
+                hands: Vec::new(),
+                without: BTreeSet::new(),
+                short: None,
+                no_herders: false,
                 fuel_hands: BTreeMap::new(),
             });
             self.add_level(camp, level)?;

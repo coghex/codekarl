@@ -6,7 +6,7 @@
 
 use super::{
     BuildingState, BuildingType, CrewFactors, DataError, Fraction, LevelRecord, PlaceState, Rules,
-    Span, Wanted, WantedBase, as_rational, method_units, missing_data, paid_share,
+    Span, Wanted, WantedBase, as_rational, method_units, missing_data, paid_share, paid_units,
 };
 use ck_sim::exact_ratio::ExactRatio as R;
 use num_bigint::BigInt;

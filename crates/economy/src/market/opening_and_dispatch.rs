@@ -16,6 +16,10 @@ pub(crate) struct NoonDay<'a> {
     pub(super) quality_by_place: &'a BTreeMap<String, crate::FarmlandQuality>,
     /// None where the rules have no dug goods.
     pub(super) dig: Option<DigDay>,
+    /// The owners' lots of food by place, where jobs have taken from them already this noon (CK-810).
+    pub(super) food: Vec<crate::food_lots::FoodLots>,
+    /// The places' latitudes, for the food that their homes lack.
+    latitudes: Option<&'a BTreeMap<String, i32>>,
 }
 
 impl<'a> NoonDay<'a> {
@@ -31,7 +35,25 @@ impl<'a> NoonDay<'a> {
             date,
             quality_by_place,
             dig: digs.then(|| DigDay::new(rules, places, date, lands)),
+            food: Vec::new(),
+            latitudes: None,
         }
+    }
+
+    /// Goes on with the food lots that the noon divided before its jobs loaded, one for each place.
+    pub(crate) fn with_food(mut self, food: Vec<crate::food_lots::FoodLots>) -> Self {
+        self.food = food;
+        self
+    }
+
+    /// Has the homes order for the sun of their places.
+    pub(crate) fn with_latitudes(mut self, latitudes: &'a BTreeMap<String, i32>) -> Self {
+        self.latitudes = Some(latitudes);
+        self
+    }
+
+    pub(super) fn latitude_e4(&self, place: &str) -> Option<i32> {
+        self.latitudes?.get(place).copied()
     }
 }
 

@@ -38,9 +38,7 @@ fn settle(
         def,
         0,
         &input.sources,
-        input.target_index,
-        &input.grounds,
-        &input.ore_claims,
+        &input.groups,
         768,
         5,
         &place.prices_milli,
@@ -52,21 +50,13 @@ fn settle(
 
 fn plan(
     jobs: &mut SettlementJobs,
-    rules: &Rules,
     place: &PlaceState,
     input: &SettlementInput,
     reuse: bool,
 ) -> usize {
-    let def = definition(rules, &place.buildings[0]).unwrap();
     jobs.plan(
-        candidate_key(
-            &place.buildings[0],
-            def.methods.len(),
-            &input.sources,
-            input.target_index,
-            &input.grounds,
-        ),
-        !reuse || !input.ore_claims.is_empty(),
+        candidate_key(&place.buildings[0], &input.sources, &input.groups),
+        !reuse || !input.groups[0].ore_claims.is_empty(),
         || input.clone(),
     )
 }
@@ -75,13 +65,13 @@ fn sea_input(rules: &Rules, place: &PlaceState, count: usize) -> SettlementInput
     let def = definition(rules, &place.buildings[0]).unwrap();
     SettlementInput {
         sources: vec![0],
-        target_index: def
-            .methods
-            .iter()
-            .position(|method| method.id == "sea_fishing")
-            .unwrap(),
-        grounds: vec![None; count],
-        ore_claims: vec![],
+        groups: vec![level_group(
+            def.methods
+                .iter()
+                .position(|method| method.id == "sea_fishing")
+                .unwrap(),
+            &vec![None; count],
+        )],
     }
 }
 
@@ -99,15 +89,17 @@ fn ck627_settlement_slots_match_sequential_buildings_on_one_and_eight_threads() 
         .unwrap();
     let ore = SettlementInput {
         sources: vec![0],
-        target_index: ore_target,
-        grounds: vec![None],
-        ore_claims: vec![OreClaim {
-            local_pm: 4000,
-            cells: vec![],
+        groups: vec![LevelGroup {
+            method: ore_target,
+            grounds: vec![None],
+            ore_claims: vec![OreClaim {
+                local_pm: 4000,
+                cells: vec![],
+            }],
         }],
     };
     let mut outside = ore.clone();
-    outside.ore_claims = vec![OreClaim {
+    outside.groups[0].ore_claims = vec![OreClaim {
         local_pm: 3000,
         cells: vec![OutsideCell {
             index: 1,
@@ -133,7 +125,7 @@ fn ck627_settlement_slots_match_sequential_buildings_on_one_and_eight_threads() 
     assert_ne!(expected[2], expected[3]);
     for threads in [1, 8] {
         let mut jobs = SettlementJobs::default();
-        let slots = requests.map(|(input, reuse)| plan(&mut jobs, &rules, &place, input, reuse));
+        let slots = requests.map(|(input, reuse)| plan(&mut jobs, &place, input, reuse));
         assert_eq!(slots, expected_slots);
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
@@ -173,16 +165,9 @@ fn ck627_repeated_key_uses_first_inputs_even_when_later_input_is_distinct() {
     let (rules, place) = job_fixture();
     let a = sea_input(&rules, &place, 1);
     let b = sea_input(&rules, &place, 2);
-    let def = definition(&rules, &place.buildings[0]).unwrap();
     // A synthetic repeated key with a distinct alternative input witnesses the
     // first-use contract without needing a repeated shipped candidate.
-    let key = candidate_key(
-        &place.buildings[0],
-        def.methods.len(),
-        &a.sources,
-        a.target_index,
-        &a.grounds,
-    );
+    let key = candidate_key(&place.buildings[0], &a.sources, &a.groups);
     let mut jobs = SettlementJobs::default();
     assert_eq!(jobs.plan(key.clone(), false, || a.clone()), 0);
     assert_eq!(jobs.plan(key.clone(), false, || b.clone()), 0);
@@ -202,15 +187,15 @@ fn ck627_settlement_and_later_stage_errors_keep_candidate_order() {
     let mut bad_source = valid.clone();
     bad_source.sources = vec![u32::MAX];
     let mut bad_method = valid.clone();
-    bad_method.target_index = usize::MAX;
+    bad_method.groups[0].method = usize::MAX;
     let source_error = missing_data("switch.level".into(), "a source level has no record");
     let method_error = missing_data("switch.method".into(), "unknown method");
     let enum_error = missing_data("switch.capacity".into(), "zero target size");
     let prep_error = missing_data("test.preparation".into(), "earlier preparation");
     let projection_error = missing_data("test.projection".into(), "earlier projection");
     let mut jobs = SettlementJobs::default();
-    let slots = [&valid, &bad_source, &bad_method]
-        .map(|input| plan(&mut jobs, &rules, &place, input, true));
+    let slots =
+        [&valid, &bad_source, &bad_method].map(|input| plan(&mut jobs, &place, input, true));
     assert_eq!(slots, [0, 1, 2]);
     let settled = rayon::ThreadPoolBuilder::new()
         .num_threads(8)

@@ -19,7 +19,7 @@ fn pooled_days_are_attributed_once_to_working_records() {
     let mut extra = building.level_records[0].clone();
     extra.number = 1;
     extra.method = second_method;
-    building.level_records = vec![building.level_records[0].clone(), extra];
+    building.level_records = vec![building.level_records[0].clone(), extra].into();
     building.level_records[0].paused = false;
     building.level_records[1].paused = false;
     building.method_levels.fill(0);

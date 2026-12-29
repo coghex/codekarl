@@ -117,6 +117,7 @@ fn turf_plan(
         target: u32::try_from(method_at(rules, "farm", "turf_cutting")).unwrap(),
         grounds: vec![Some("bog".into()); levels],
         ore_claims: claims,
+        feeders: Vec::new(),
         downsize: None,
     }
 }
@@ -157,7 +158,7 @@ fn a_camp_level_takes_its_own_cell_and_the_three_nearest_free_ones() {
     record.ore_claim = claims[0].saved();
     record.ore_factor_pm = 966;
     record.paused = true;
-    place.buildings[index].level_records = vec![record];
+    place.buildings[index].level_records = vec![record].into();
     let mut usage = Usage::new(&rules, &place).unwrap();
     assert_eq!(usage.cells["forest"], 1);
     assert_eq!(overdrawn_ground(&rules, &place, &ground).unwrap(), None);
@@ -228,7 +229,7 @@ fn a_camp_level_on_free_forest_makes_and_uses_its_factor_and_pays_whole_wages() 
     let camp = &mut place.buildings[index];
     camp.units = 5;
     camp.method_levels = vec![1];
-    camp.level_records = vec![crate::tests::level(0, 0, Some("forest"), 13)];
+    camp.level_records = vec![crate::tests::level(0, 0, Some("forest"), 13)].into();
     let own = camp.clone();
     camp.level_records[0].ore_claim = Some(claim(1000, &[0, 6, 11]));
     camp.level_records[0].ore_factor_pm = 966;
@@ -311,8 +312,11 @@ fn a_farm_plans_turf_on_free_bog_and_makes_what_the_look_forecast() {
     let forecast = |land: &LandCounts| {
         let usage = Usage::new(&rules, &place).unwrap();
         let source = &place.buildings[0].level_records[0];
-        let claims =
-            claims_after(&rules, def, land, &usage, &[source], &def.methods[turf], 1).unwrap();
+        let group = LevelGroup {
+            ore_claims: claims_after(&rules, def, land, &usage, &[source], &def.methods[turf], 1)
+                .unwrap(),
+            ..level_group(turf, &[Some("bog".into())])
+        };
         let exact = candidate_for_move(
             &rules,
             &place,
@@ -320,9 +324,7 @@ fn a_farm_plans_turf_on_free_bog_and_makes_what_the_look_forecast() {
             def,
             0,
             &[source.number],
-            turf,
-            &[Some("bog".into())],
-            &claims,
+            &[group],
             768,
             5,
             &place.prices_milli,
@@ -485,7 +487,7 @@ fn turf_on_own_bog_alone_is_planned_and_made_as_without_a_reach() {
         for (month, days) in [(11, 30), (12, 31)] {
             for day in 1..=days {
                 let today = Date { day, ..date(month) };
-                plan_place_switches(&rules, &mut place, ground, today, 0).unwrap();
+                plan_place_switches(&rules, &mut place, ground, today, 0, None).unwrap();
             }
         }
         let plan = place.buildings[0].planned_move.clone();
@@ -580,7 +582,7 @@ fn no_look_and_no_saved_plan_founds_a_level_across_the_water() {
         for (month, days) in [(11, 30), (12, 31)] {
             for day in 1..=days {
                 let today = Date { day, ..date(month) };
-                plan_place_switches(&rules, &mut place, land, today, 0).unwrap();
+                plan_place_switches(&rules, &mut place, land, today, 0, None).unwrap();
             }
         }
         place.buildings[0]

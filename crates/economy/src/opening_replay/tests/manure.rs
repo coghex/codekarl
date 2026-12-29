@@ -75,7 +75,7 @@ fn a_replayed_year_keeps_its_drying_and_starts_without_any() {
     let mut place = herd_farm(&rules, 100, 4);
     place.buildings[0].recipe_state.culture = Some("ulaid".into());
     let start = date(768, 10, 9, 12);
-    let ledger = replay_place(&rules, &mut place, &land(1000), start).unwrap();
+    let ledger = replay_place(&rules, &mut place, &land(1000), 530_000, start).unwrap();
     // 366 days of gathering less the fourteen that are still drying.
     let made = ledger.gross_produced[good(&rules, MANURE)];
     assert!((864..=868).contains(&made), "{made}");
@@ -87,10 +87,10 @@ fn burned(rules: &Rules, mut place: PlaceState) -> ([u64; 3], u128, PlaceState) 
     place.dh_months.fill(0);
     place.pops[0].workers = 1;
     place.pops[0].dependents = 0;
-    let mut history = Households::new(rules, &place);
-    let mut make = MonthMake::new(rules, &place);
+    let mut history = Households::new(rules, &place).unwrap();
+    let mut make = MonthMake::new(rules, &place).unwrap();
     let mut ledger = PlaceLedger::new(rules, &place).unwrap();
-    let mut draw = DayDraw::new(rules, &mut place, &mut make, &mut ledger).unwrap();
+    let mut draw = DayDraw::new(rules, &mut place, &mut make, &mut ledger, 768).unwrap();
     let ranking = fuel_ranking(rules);
     burn(&mut draw, 0, &mut history.pops[0], 0, 365, &ranking).unwrap();
     let opened = FUELS.map(|id| draw.ledger.household_opened[good(rules, id)]);
@@ -139,10 +139,10 @@ fn the_year_before_opens_no_manure_for_an_extra_fire() {
         place.dh_months = vec![20_000; 12];
         place.pops[0].workers = 1;
         place.pops[0].dependents = 0;
-        let mut history = Households::new(&rules, &place);
-        let mut make = MonthMake::new(&rules, &place);
+        let mut history = Households::new(&rules, &place).unwrap();
+        let mut make = MonthMake::new(&rules, &place).unwrap();
         let mut ledger = PlaceLedger::new(&rules, &place).unwrap();
-        let mut draw = DayDraw::new(&rules, &mut place, &mut make, &mut ledger).unwrap();
+        let mut draw = DayDraw::new(&rules, &mut place, &mut make, &mut ledger, 768).unwrap();
         history.pops[0].hearth = 0;
         let ranking = fuel_ranking(&rules);
         burn(&mut draw, 0, &mut history.pops[0], 0, 365, &ranking).unwrap();

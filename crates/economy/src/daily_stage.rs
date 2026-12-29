@@ -15,11 +15,14 @@ mod recipe_output;
 mod reservations;
 
 pub use morning_planning::BuildingMorning;
+pub(crate) use morning_planning::PlaceMorning;
 use morning_planning::exact_recipe_work;
 pub(crate) use morning_planning::has_process_input;
 #[cfg(test)]
 pub(crate) use morning_planning::plan_place_morning;
+#[cfg(test)]
 pub(crate) use morning_planning::plan_place_morning_at;
+#[cfg(test)]
 pub(crate) use morning_planning::plan_place_morning_with_exact;
 pub(crate) use morning_planning::work_evening;
 

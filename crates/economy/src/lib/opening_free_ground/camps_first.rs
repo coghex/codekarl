@@ -7,9 +7,13 @@
 
 use super::{
     BuildingAssignment, CampsByNeed, Carriage, CutLevel, DataError, FreeGround, LandCounts,
-    StartDemand, fuel_hands, land_claims, missing_data,
+    StartDemand, called, camp_kinds, fuel_hands, land_claims, missing_data,
 };
-use crate::{Ground, KeptLevels, Opening, Placing, cheapest_pan, divide_place, has_salt_pans};
+use crate::{
+    Ground, KeptLevels, Opening, Placing, cheapest_pan, divide_place, has_salt_pans,
+    opening_hands::{FreeHands, LevelHands},
+    opening_output_of_herds,
+};
 
 /// The camps of a place, each with who owns it.
 pub(crate) type Camps = Vec<(BuildingAssignment, String)>;
@@ -26,6 +30,12 @@ pub(super) struct Division {
     pub(super) camps: Camps,
     /// Whether a camp level more than the homes need stands in it for a pan.
     pub(super) more: bool,
+    /// The people whom neither the camps nor a level has.
+    pub(super) hands: Option<FreeHands>,
+    /// The people of each camp.
+    pub(super) fellers: Vec<LevelHands>,
+    /// Whether its camps could be given their people only from the kept levels.
+    pub(super) refused: bool,
 }
 
 impl Division {
@@ -48,6 +58,9 @@ impl Division {
             placings: Vec::new(),
             camps,
             more: false,
+            hands: ground.hands.clone(),
+            fellers: Vec::new(),
+            refused: false,
         })
     }
 
@@ -59,6 +72,7 @@ impl Division {
             **budget = self.budget;
         }
         ground.free = Some(self.free);
+        ground.hands = self.hands;
         *demand = self.demand;
         (self.placings, self.camps)
     }
@@ -75,6 +89,7 @@ impl Division {
             sea: self.sea,
             budget: Some(&mut self.budget),
             free: Some(std::mem::take(&mut self.free)),
+            hands: self.hands.take(),
         };
         self.placings = divide_place(
             by_need.rules,
@@ -86,14 +101,22 @@ impl Division {
         )?;
         self.sea = ground.sea;
         self.free = ground.free.take().unwrap_or_default();
+        self.hands = ground.hands.take();
         Ok(())
     }
 
+    /// Whether its kept levels have all the people at work that they have in the `first`.
+    fn keeps_the_hands_of(&self, first: &Self, openings: &[Opening]) -> bool {
+        let mut buildings = self.placings.iter().zip(&first.placings).zip(openings);
+        buildings.all(|((now, first), opening)| now.keeps_the_hands_of(first, opening.building))
+    }
+
     /// Whether this second division is the place's result, and not the first, whole: its levels give the year's fuel, with
-    /// what its pans burn, and a camp level more stands only for a pan that was placed.
+    /// what its pans burn, a camp level more stands only for a pan that was placed, and no kept level lost its people to a camp.
     pub(super) fn is_the_result(&self, openings: &[Opening]) -> bool {
         let mut placed = self.placings.iter().zip(openings);
-        self.demand.fuel_lacking() == 0
+        !self.refused
+            && self.demand.fuel_lacking() == 0
             && (!self.more || placed.any(|(placing, opening)| placing.has_a_pan(opening.building)))
     }
 }
@@ -168,8 +191,88 @@ impl CampsByNeed<'_> {
                 Some(fuel_hands(places, fuel)?.max(fuel_hands(places, containers)?))
             })?;
         }
+        let called = second.placings.clone();
+        second.refused = !second.keeps_the_hands_of(&first, openings)
+            || !self.call_from_the_picks(&mut second, openings)?;
+        self.keep_with_fewer(&mut second, &called, openings)?;
         second.demand.credit_held(self.rules);
         Ok(Some((first, second)))
+    }
+
+    /// Count the food work of `place` anew where its keeping levels stand and a level lost people to a camp since the levels were as
+    /// `before` (CK-775).
+    fn keep_with_fewer(
+        &self,
+        place: &mut Division,
+        before: &[Placing],
+        openings: &[Opening],
+    ) -> Result<(), DataError> {
+        if !place.demand.keeps() {
+            return Ok(());
+        }
+        for (index, (opening, (now, before))) in openings
+            .iter()
+            .zip(place.placings.iter().zip(before))
+            .enumerate()
+        {
+            if now.levels().hands == before.levels().hands {
+                continue;
+            }
+            let make = |placing: &Placing| {
+                opening_output_of_herds(
+                    self.rules,
+                    opening.building,
+                    (&placing.levels().records, Some(&placing.levels().hands)),
+                    None,
+                    opening.culture.as_deref(),
+                    opening.calendar,
+                    self.quality_pm,
+                )
+            };
+            let (had, has) = (make(before)?, make(now)?);
+            place.demand.turn_to(index);
+            let makes = (&had, &has);
+            place
+                .demand
+                .end_building(self.rules, opening.building, now.levels(), makes);
+        }
+        Ok(())
+    }
+
+    /// Give the camps the people that they call when the buildings of `place` have picked: those still free, and then one after another
+    /// from the last picks (CK-815). Returns whether no kept level would have to give one.
+    pub(super) fn call_from_the_picks(
+        &self,
+        place: &mut Division,
+        openings: &[Opening],
+    ) -> Result<bool, DataError> {
+        let Some(free) = &mut place.hands else {
+            return Ok(true);
+        };
+        for fellers in place.fellers.drain(..) {
+            free.give_back(fellers);
+        }
+        let (_, method) = self.camp()?;
+        for (camp, _) in &place.camps {
+            for job in &method.jobs {
+                let (called, kinds) = (called(camp, job), &camp_kinds(job));
+                for _ in free.take(kinds, called).filled..called {
+                    let mut buildings = place.placings.iter_mut().zip(openings).rev();
+                    if buildings.any(|(placing, of)| placing.give_one(of.building, kinds)) {
+                        continue;
+                    }
+                    if place
+                        .placings
+                        .iter()
+                        .any(|placing| placing.keeps_one(kinds))
+                    {
+                        return Ok(false);
+                    }
+                    break;
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// The camp level that would give the `first` division's place the fuel of a pan: none where its year is not met, where
@@ -273,6 +376,7 @@ impl CampsByNeed<'_> {
             }
         }
         place.camps.clone_from(camps);
+        (place.hands, place.fellers) = self.beside(camps)?;
         place.demand.allow_salt_pans();
         Ok(place)
     }

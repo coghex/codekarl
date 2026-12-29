@@ -350,8 +350,10 @@ fn ck499_processing_multiplies_exact_tools_with_other_shortages() {
         &zeros,
         &zeros,
         &nominal,
+        &BTreeMap::new(),
         &[],
         &zeros,
+        &crate::workers_part::Theirs::default(),
         crate::fixtures::noon(768, 3, 1),
         ledger,
     )

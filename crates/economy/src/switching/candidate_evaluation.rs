@@ -1,11 +1,13 @@
 //! Source evaluation, candidate keys and single-source choices.
 
 use super::{
-    BTreeMap, Big, BuildingState, BuildingType, DataError, ExactRatio, Fraction, HerdSwitch,
-    JointProjection, LevelRecord, Method, Ordering, PlaceState, Rules, SignedFraction, Wanted,
-    WantedBase, is_land, missing_data, output, own_output, projected_staffing_candidate,
-    projected_staffing_nominal, switching_heads_for, value, wanted_without,
+    BTreeMap, Big, BuildingState, BuildingType, DataError, ExactRatio, FoodBefore, Fraction,
+    HerdSwitch, JointProjection, LevelGroup, LevelRecord, Ordering, PlaceState, Rules,
+    SignedFraction, Wanted, WantedBase, founded_herd, founds_land, joint_value, less, missing_data,
+    output, own_output, projected_staffing_candidate, projected_staffing_nominal,
+    switching_heads_for, value, wanted_without,
 };
+use std::cell::OnceCell;
 
 pub(super) fn add_quantities(total: &mut [Fraction], values: &[Fraction]) {
     for (total, value) in total.iter_mut().zip(values) {
@@ -33,6 +35,27 @@ pub(super) fn unpaid_value(
     Ok(total)
 }
 
+/// The levels a candidate gives up and the building as it stands, valued once for every target tried from them.
+pub(super) struct SourceEvaluation {
+    /// What the place wants once the other buildings' output is counted.
+    pub(super) open: Wanted,
+    /// The yearly output, by themselves, of the levels that stay.
+    pub(super) kept: Vec<Fraction>,
+    /// All that the building makes as the place's wants count it.
+    pub(super) own: Vec<Fraction>,
+    /// What the place wants with the levels that stay.
+    pub(super) want: Wanted,
+    /// The sources' own mature yearly output, and its worth by the wants.
+    pub(super) old_made: Vec<Fraction>,
+    pub(super) old_value: Fraction,
+    pub(super) unpaid: Fraction,
+    pub(super) old_herd: Fraction,
+    /// The worth of the forecast year as the building stands.
+    pub(super) before_value: Option<SignedFraction>,
+    /// The place's food without the sources, once a move is scored that gives them up.
+    pub(super) food: OnceCell<FoodBefore>,
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "The source valuation uses the frozen place and demand snapshot."
@@ -41,7 +64,6 @@ pub(super) fn source_evaluation(
     rules: &Rules,
     place: &PlaceState,
     building_index: usize,
-    building: &BuildingState,
     def: &BuildingType,
     sources: &[&LevelRecord],
     month: u8,
@@ -50,9 +72,14 @@ pub(super) fn source_evaluation(
     base: &WantedBase,
     old_herd_made: &[Fraction],
     joint_before: Option<&JointProjection>,
-) -> Result<(Wanted, Fraction, Fraction, Fraction, Option<SignedFraction>), DataError> {
+) -> Result<SourceEvaluation, DataError> {
+    let building = &place.buildings[building_index];
+    let mut kept = base.levels_by_building[building_index].clone();
     let mut own = old_herd_made.to_vec();
-    if let Some(joint) = joint_before {
+    add_quantities(&mut own, &kept);
+    // The place's output counts the building's own as it stands with nothing received from the others.
+    let standing = &base.joint_by_building[building_index];
+    if let Some(joint) = standing {
         add_quantities(&mut own, &joint.output);
     }
     let mut old = vec![Fraction::integer(0); rules.goods.len()];
@@ -76,20 +103,15 @@ pub(super) fn source_evaluation(
             None,
             Some(source),
         )?;
-        if let Some(joint) = joint_before {
+        if let Some(joint) = standing {
             let index = building
                 .level_records
                 .iter()
                 .position(|record| record.number == source.number)
                 .ok_or_else(|| missing_data("look.upkeep".into(), "unknown source level"))?;
-            for (amount, loss) in source_output
-                .iter_mut()
-                .zip(&joint.lost_ramped_by_level[index])
-            {
-                *amount = amount.saturating_sub(loss);
-            }
+            source_output = less(&source_output, &joint.lost_ramped_by_level[index]);
         }
-        add_quantities(&mut own, &source_output);
+        kept = less(&kept, &source_output);
         add_quantities(
             &mut old,
             &output(
@@ -109,20 +131,23 @@ pub(super) fn source_evaluation(
         );
         unpaid = unpaid.add(&unpaid_value(rules, source, prices)?);
     }
-    let others = base.burnt_elsewhere(building_index);
-    let want = wanted_without(rules, base, &own).burning(&others);
-    let old_value = value(rules, &old, &want, prices);
+    let open = wanted_without(rules, base, building_index, &own);
+    let (want, served) = open.after_own_use(rules, &kept, joint_before, prices);
     let old_herd = value(rules, old_herd_made, &want, prices);
-    let before_value = joint_before.map(|before| {
-        // What a boiler burns, the place wants in heat besides (CK-809).
-        let want = want.burning(&before.burnt_heat);
-        let debit = before
-            .debit
-            .add(&value(rules, &before.lost_mature, &want, prices));
-        SignedFraction::difference(&value(rules, &before.output, &want, prices), &debit)
-            .add(&before.growth)
-    });
-    Ok((want, old_value, unpaid, old_herd, before_value))
+    let before_value =
+        joint_before.map(|before| joint_value(rules, before, &want, &served, prices));
+    Ok(SourceEvaluation {
+        old_value: value(rules, &old, &want, prices),
+        food: OnceCell::new(),
+        open,
+        kept,
+        own,
+        want,
+        old_made: old,
+        unpaid,
+        old_herd,
+        before_value,
+    })
 }
 
 // Both recipe work and upkeep follow record order; each retained level also
@@ -136,14 +161,16 @@ type CandidateRecordKey = (
     Vec<(String, u64, u64, ExactRatio)>,
 );
 
-pub(super) type CandidateKey = (Vec<CandidateRecordKey>, usize, usize, Vec<Option<String>>);
+pub(super) type CandidateKey = (
+    Vec<CandidateRecordKey>,
+    usize,
+    Vec<(usize, Vec<Option<String>>)>,
+);
 
 pub(super) fn candidate_key(
     building: &BuildingState,
-    _method_count: usize,
     sources: &[u32],
-    target: usize,
-    grounds: &[Option<String>],
+    groups: &[LevelGroup],
 ) -> CandidateKey {
     let insertion = building
         .level_records
@@ -156,7 +183,11 @@ pub(super) fn candidate_key(
         .filter(|record| !sources.contains(&record.number))
         .map(forecast_record_key)
         .collect();
-    (records, target, insertion, grounds.to_vec())
+    let founded = groups
+        .iter()
+        .map(|group| (group.method, group.grounds.clone()))
+        .collect();
+    (records, insertion, founded)
 }
 
 fn forecast_record_key(record: &LevelRecord) -> CandidateRecordKey {
@@ -203,15 +234,18 @@ pub(super) fn candidate_parts(
     building: &BuildingState,
     def: &BuildingType,
     exact: &BuildingState,
-    target: &Method,
-    grounds: &[Option<String>],
+    groups: &[LevelGroup],
     levels: &[u32],
     month: u8,
     quality: &crate::FarmlandQuality,
 ) -> Result<CandidateParts, DataError> {
     let mut mature = vec![Fraction::integer(0); rules.goods.len()];
     let mut ramped = mature.clone();
-    for ground in grounds {
+    let new_levels = groups.iter().flat_map(|group| {
+        let method = &def.methods[group.method];
+        group.grounds.iter().map(move |ground| (method, ground))
+    });
+    for (target, ground) in new_levels {
         add_quantities(
             &mut mature,
             &output(
@@ -252,11 +286,8 @@ pub(super) fn candidate_parts(
         exact,
         def,
         levels,
-        is_land(target),
-        target
-            .herding
-            .as_deref()
-            .map(|species| (species, grounds.len() as u64)),
+        founds_land(def, groups),
+        founded_herd(def, groups),
     )?;
     let (pools, staffed, factor) =
         projected_staffing_candidate(rules, place, building, def, exact)?;
@@ -280,7 +311,6 @@ pub(super) fn single_sources<'a>(
     rules: &Rules,
     place: &PlaceState,
     building_index: usize,
-    building: &BuildingState,
     def: &BuildingType,
     eligible: &[&'a LevelRecord],
     month: u8,
@@ -288,11 +318,11 @@ pub(super) fn single_sources<'a>(
     prices: &[u64],
     base: &WantedBase,
 ) -> Result<Vec<&'a LevelRecord>, DataError> {
+    let building = &place.buildings[building_index];
     let mut groups = BTreeMap::<(u32, Option<String>, (u16, u16)), (&LevelRecord, Fraction)>::new();
-    let others = base.burnt_elsewhere(building_index);
     for record in eligible {
         let own = own_output(rules, place, building, def, record, month, quality)?;
-        let wanted = wanted_without(rules, base, &own).burning(&others);
+        let wanted = wanted_without(rules, base, building_index, &own);
         let old = if record.paused {
             vec![Fraction::integer(0); rules.goods.len()]
         } else {

@@ -1,10 +1,10 @@
 //! Evaluation of one destination, including food, timing, trade, and return supplies.
 
 use super::{
-    BTreeMap, DataError, EconomyState, ExpeditionVehicle, Hours, Journey, JourneyQuery, LookEvent,
-    LookInputs, LookObserver, Mode, Paces, Party, PlaceState, Plan, Rules, Shape, Way, Worked,
-    assign_leg, carrier_bound, expected_market_days, fit_shares, forecast, missing_data, pace_of,
-    pack_return, price, room_for_more, share_weight, ticks_of, trade, whole, worth,
+    BTreeMap, DataError, EconomyState, ExpeditionVehicle, Hours, Journey, JourneyQuery, LegFit,
+    LookEvent, LookInputs, LookObserver, Mode, Paces, Party, PlaceState, Plan, Rules, Shape, Way,
+    Worked, assign_leg, carrier_bound, expected_market_days, fit_shares, forecast, missing_data,
+    pace_of, pack_return, price, room_for_more, share_weight, ticks_of, trade, whole, worth,
 };
 use crate::swap::HouseholdMarket;
 
@@ -1091,11 +1091,11 @@ impl Evaluation<'_, '_, '_> {
                 (*units).min(crate::expedition::MOST_UNITS).min(held)
             })
             .collect();
-        let fits = |trial: &[u64]| {
-            modes
-                .iter()
-                .all(|mode| assign_leg(rules, vehicles, people, trial, supplies, *mode).is_some())
-        };
+        let legs: Vec<LegFit<'_>> = modes
+            .iter()
+            .map(|mode| LegFit::new(rules, vehicles, people, supplies, *mode))
+            .collect();
+        let fits = |trial: &[u64]| legs.iter().all(|leg| leg.fits(trial));
         if fits(&capped) {
             return capped;
         }
@@ -1259,6 +1259,10 @@ impl Evaluation<'_, '_, '_> {
         let mut value = 0_i128;
         trial.resize(goods, 0);
         trial.fill(0);
+        let legs: Vec<LegFit<'_>> = modes
+            .iter()
+            .map(|mode| LegFit::new(rules, vehicles, people, supplies, *mode))
+            .collect();
         for good in order {
             let unit_price = i128::try_from(price(other, good)).unwrap_or(i128::MAX);
             if value >= cap {
@@ -1281,9 +1285,7 @@ impl Evaluation<'_, '_, '_> {
                     return false;
                 };
                 trial[good] = units;
-                modes.iter().all(|mode| {
-                    assign_leg(rules, vehicles, people, trial, supplies, *mode).is_some()
-                })
+                legs.iter().all(|leg| leg.fits(trial))
             });
             let chosen = u64::try_from(units).unwrap_or(0);
             cargo[good] = chosen;
@@ -1361,6 +1363,11 @@ impl Evaluation<'_, '_, '_> {
                 crate::contracts::PlaceEstateLocks::snapshot(&home, &self.input.state.contracts)
                     .ok_or_else(fail)?;
             let prices = home.prices_milli.clone();
+            let cultures = &self.input.state.culture_goods;
+            let latitude = self.input.home_snapshot.latitude_e4;
+            let mut store = crate::food_lots::FoodStore::now(
+                rules, &home, &locks, &prices, cultures, latitude,
+            )?;
             trade::take(
                 rules,
                 &mut home,
@@ -1372,6 +1379,7 @@ impl Evaluation<'_, '_, '_> {
                 &vec![0; rules.goods.len()],
                 &mut age,
                 false,
+                &mut store,
             )?;
             self.outbound_ages.entry(needs.clone()).or_insert(age)
         };
@@ -1484,6 +1492,11 @@ impl Evaluation<'_, '_, '_> {
                 crate::contracts::PlaceEstateLocks::snapshot(&home, &self.input.state.contracts)
                     .ok_or_else(fail)?;
             let prices = home.prices_milli.clone();
+            let cultures = &self.input.state.culture_goods;
+            let latitude = self.input.home_snapshot.latitude_e4;
+            let mut store = crate::food_lots::FoodStore::now(
+                rules, &home, &locks, &prices, cultures, latitude,
+            )?;
             trade::take(
                 rules,
                 &mut home,
@@ -1495,6 +1508,7 @@ impl Evaluation<'_, '_, '_> {
                 &vec![0; rules.goods.len()],
                 &mut age,
                 false,
+                &mut store,
             )?;
         }
         let out_ticks = ticks_of(&timing.out.hours(timing.paces.0)).ok_or_else(fail)?;

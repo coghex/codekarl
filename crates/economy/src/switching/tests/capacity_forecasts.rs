@@ -52,7 +52,8 @@ fn ck499_structural_charges_stay_out_of_pause_and_capacity_decisions() {
     assert_eq!(base_move.staying, Fraction::integer(100));
     assert_eq!(base_move.switching, Fraction::integer(118));
     assert!(base_move.surplus.negative);
-    assert_eq!(base_move.surplus.magnitude, Fraction::integer(2));
+    // The margin is a fifth of what the level earns once its tools of 1 are paid (CK-784).
+    assert_eq!(base_move.surplus.magnitude, Fraction::ratio(9, 5));
     assert!(base.answer.is_none());
     assert_eq!(base_move.staying, costly_move.staying);
     assert_eq!(base_move.switching, costly_move.switching);

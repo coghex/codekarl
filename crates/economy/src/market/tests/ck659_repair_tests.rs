@@ -113,7 +113,7 @@ fn ck659_a_household_pays_for_repairs_only_above_its_needs() {
             let year = if harvest { burn * 500 } else { 0 };
             place.pops[PEASANT].consumption.food_history =
                 crate::food_energy::FoodHistory::seeded(year);
-            let (target, _, _) = crate::food_target_components(&rules, &place, PEASANT).unwrap();
+            let (target, _) = crate::food_total(&rules, &place, PEASANT).unwrap();
             assert_eq!(target, u128::from(burn) * if harvest { 60 } else { 365 });
 
             let mut market = group(&rules, &place);
@@ -190,7 +190,7 @@ fn straw_and_barley(rules: &mut Rules) -> PlaceState {
         .unwrap();
     let building = &mut place.buildings[monastery];
     let brewing_level = crate::tests::level(0, u32::try_from(brewing).unwrap(), None, 13);
-    building.level_records = vec![brewing_level];
+    building.level_records = vec![brewing_level].into();
     building.method_levels[brewing] = 1;
     // The monks hold a year of everything. Herbs nobody wants give them a budget that they cannot use.
     spare(rules, &mut place, CLERGY, "oats", 0);
@@ -424,7 +424,7 @@ fn ck659_repair_goods_and_their_payment_share_one_buildings_room() {
     spare(&rules, &mut place, THIRD, BEAM, 5);
     stores(&rules, &mut place, THIRD, 15, 60, 60);
     // Its indoor room comes with its levels of work.
-    place.buildings[0].level_records = vec![crate::tests::level(0, 0, None, 13)];
+    place.buildings[0].level_records = vec![crate::tests::level(0, 0, None, 13)].into();
     place.buildings[0].method_levels[0] = 1;
     // Five beams fill the farm, so the oats go home. With no room at home either, two beams and their oats fit the farm.
     // Then there is room for all of it.

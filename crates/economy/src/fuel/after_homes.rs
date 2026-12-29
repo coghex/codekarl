@@ -93,6 +93,8 @@ pub(crate) struct SpareTallow {
     pub reserve: u64,
     /// Remaining soap allowance for the day (or look ahead).
     pub left: u64,
+    /// The whole units that soap opened in a look ahead. They are paid as opened, but heat nothing.
+    pub opened: u64,
 }
 
 /// The home fuels and tallow allowance left by the morning's check of the homes.
@@ -242,7 +244,7 @@ pub(crate) fn spare_fuel(
 fn spare_fuel_with_claims(
     rules: &Rules,
     building: &BuildingState,
-    claims: &[ExactRatio],
+    claims: &supply::Claims,
 ) -> Result<SpareFuel, DataError> {
     let overflow = || missing_data("fuel.after_homes".into(), "invalid building fuel");
     let mut spare = SpareFuel::new();
@@ -260,7 +262,7 @@ fn spare_fuel_with_claims(
             .and_then(|whole| whole.checked_add(opened?))
             .ok_or_else(overflow)?;
         // A claim is rounded up, so that the method never takes a part of a thousandth that another purpose has.
-        let claimed = (&claims[good] * BigInt::from(1000)).ceil();
+        let claimed = (&claims.total[good] * BigInt::from(1000)).ceil();
         let claimed = u64::try_from(claimed.to_integer())
             .map_err(|_| overflow())?
             .min(held);
@@ -281,9 +283,30 @@ fn spare_fuel_with_claims(
     Ok(spare)
 }
 
-/// CK-801 church light reserve in tallow thousandths (zero until CK-801 lands).
-fn church_light_tallow_reserve_milli(_rules: &Rules, _place: &PlaceState, _index: usize) -> u64 {
-    0
+/// The tallow that a church keeps for its month of light (CK-801), in thousandths, out of the whole units that nothing in the building
+/// claims, as CK-801 counts them: what a purpose takes of an opened unit takes nothing off the whole ones. Light already opened, and
+/// goods that burn before tallow, count first.
+fn church_light_tallow_reserve_milli(
+    rules: &Rules,
+    place: &PlaceState,
+    index: usize,
+    building: &BuildingState,
+    year: u16,
+    prices: &[u64],
+    claims: &supply::Claims,
+) -> Result<u64, DataError> {
+    let overflow = || missing_data("fuel.after_homes".into(), "invalid church light");
+    let Some(&lamps) = crate::church_light::lamps(rules, place)?.get(&index) else {
+        return Ok(0);
+    };
+    let free = |good: usize| building.stock[good].saturating_sub(claims.whole[good]);
+    let (kept, _) = crate::church_light::kept(rules, building, lamps, year, prices, free);
+    let tallow = kept
+        .iter()
+        .find(|(good, _)| rules.goods[*good].id == "tallow");
+    tallow.map_or(Ok(0), |(_, units)| {
+        units.checked_mul(1000).ok_or_else(overflow)
+    })
 }
 
 fn spare_tallow_with_claims(
@@ -291,8 +314,9 @@ fn spare_tallow_with_claims(
     place: &PlaceState,
     index: usize,
     building: &BuildingState,
+    year: u16,
     prices: &[u64],
-    claims: &[ExactRatio],
+    claims: &supply::Claims,
 ) -> Result<Option<SpareTallow>, DataError> {
     let overflow = || missing_data("fuel.after_homes".into(), "invalid tallow reserve");
     let Some((tallow_good, tallow_item)) = rules
@@ -318,7 +342,7 @@ fn spare_tallow_with_claims(
         .checked_mul(1000)
         .and_then(|whole| whole.checked_add(opened))
         .ok_or_else(overflow)?;
-    let claimed = (&claims[tallow_good] * BigInt::from(1000)).ceil();
+    let claimed = (&claims.total[tallow_good] * BigInt::from(1000)).ceil();
     let claimed = u64::try_from(claimed.to_integer())
         .map_err(|_| overflow())?
         .min(held);
@@ -348,7 +372,8 @@ fn spare_tallow_with_claims(
         }
     }
     let personal_reserve = u64::try_from(personal_reserve).map_err(|_| overflow())?;
-    let church_reserve = church_light_tallow_reserve_milli(rules, place, index);
+    let church_reserve =
+        church_light_tallow_reserve_milli(rules, place, index, building, year, prices, claims)?;
     let reserve = personal_reserve
         .checked_add(church_reserve)
         .ok_or_else(overflow)?;
@@ -357,6 +382,7 @@ fn spare_tallow_with_claims(
         claimed,
         reserve,
         left: free_tallow.saturating_sub(reserve),
+        opened: 0,
     }))
 }
 
@@ -513,7 +539,7 @@ pub(crate) fn answer(
     let building = &view.as_ref().unwrap_or(place).buildings[index];
     let claims = supply::claimed_stock(rules, building, year, prices)?;
     let fuels = spare_fuel_with_claims(rules, building, &claims)?;
-    let tallow = spare_tallow_with_claims(rules, place, index, building, prices, &claims)?;
+    let tallow = spare_tallow_with_claims(rules, place, index, building, year, prices, &claims)?;
     Ok(Some(MorningSpare { fuels, tallow }))
 }
 
@@ -604,7 +630,7 @@ pub(crate) fn keep_for_the_looks(
                 .checked_mul(1000)
                 .and_then(|whole| whole.checked_add(opened))
                 .ok_or_else(overflow)?;
-            let claimed = (&claims[tallow_good] * BigInt::from(1000)).ceil();
+            let claimed = (&claims.total[tallow_good] * BigInt::from(1000)).ceil();
             let claimed = u64::try_from(claimed.to_integer())
                 .map_err(|_| overflow())?
                 .min(held);
@@ -616,6 +642,7 @@ pub(crate) fn keep_for_the_looks(
                 left: free_now
                     .saturating_sub(morning_tallow.reserve)
                     .min(morning_tallow.left),
+                opened: 0,
             })
         } else {
             None
@@ -720,7 +747,7 @@ pub(crate) fn weighed(
     {
         return Ok(None);
     }
-    let tallow = spare_tallow_with_claims(rules, place, index, building, prices, &claims)?;
+    let tallow = spare_tallow_with_claims(rules, place, index, building, year, prices, &claims)?;
     Ok(Some(MorningSpare { fuels, tallow }))
 }
 

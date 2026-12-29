@@ -50,12 +50,13 @@ pub(super) fn test_make_move(
     let def = definition(rules, &place.buildings[index])?;
     test_offers(def, &mut place.buildings[index]);
     let prices = place.prices_milli.clone();
+    let (sources, groups) = levels_of(entry);
     make_move(
         rules,
         place,
         index,
-        entry,
-        &[],
+        &sources,
+        &groups,
         year,
         month,
         &prices,
@@ -63,6 +64,54 @@ pub(super) fn test_make_move(
         ledger,
         0,
     )
+}
+
+/// The levels a move gives up and the ones it founds, without claims.
+pub(super) fn levels_of(entry: &MoveLook) -> (Vec<u32>, Vec<LevelGroup>) {
+    let Some(plan) = &entry.plan else {
+        let group = level_group(entry.method, std::slice::from_ref(&entry.ground));
+        return (vec![entry.level], vec![group]);
+    };
+    let groups = plan
+        .feeders
+        .iter()
+        .map(|levels| level_group(levels.method as usize, &levels.grounds))
+        .chain([level_group(entry.method, &plan.grounds)])
+        .collect();
+    (plan.sources.clone(), groups)
+}
+
+pub(super) fn level_group(method: usize, grounds: &[Option<String>]) -> LevelGroup {
+    LevelGroup {
+        method,
+        grounds: grounds.to_vec(),
+        ore_claims: Vec::new(),
+    }
+}
+
+/// Whether the saved levels of one method still fit once the sources are gone.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The check needs the exact saved claims, the place and the sources."
+)]
+pub(super) fn saved_grounds_fit(
+    rules: &Rules,
+    place: &PlaceState,
+    land: &LandCounts,
+    def: &BuildingType,
+    sources: &[&LevelRecord],
+    target: &Method,
+    grounds: &[Option<String>],
+    ore_claims: &[crate::ore_claims::SavedOreClaim],
+) -> Result<bool, DataError> {
+    let method = def.methods.iter().position(|method| method.id == target.id);
+    let saved = crate::PlannedLevels {
+        method: u32::try_from(method.unwrap()).unwrap(),
+        grounds: grounds.to_vec(),
+        ore_claims: ore_claims.to_vec(),
+    };
+    saved_groups(rules, place, land, def, sources, &[&saved], (768, 5))
+        .map(|groups| groups.is_some())
 }
 
 pub(super) fn fixture(annual: u64, good: &str) -> (Rules, PlaceState) {

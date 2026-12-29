@@ -458,3 +458,43 @@ fn ck519_contract_transfer_records_each_places_real_stock_flow() {
     assert_eq!(world.state.places[0].pops[0].stock[oats], 6);
     assert_eq!(world.state.places[1].pops[0].stock[oats], 4);
 }
+
+#[test]
+fn contract_receipts_split_by_shares_and_a_voucher_or_alms_is_not_own_room() {
+    use crate::tests::owner_order::{full_pops, owned, pop_room, unit_rules};
+    let rules = unit_rules();
+    let oats = crate::fixtures::good(&rules, "oats");
+    let mut place = full_pops(&rules, &["peasant", "labourer"]);
+    let farms = [(); 2].map(|()| owned(&rules, &mut place, "farm", 0, 60));
+    let stage = PlaceAssetStage::snapshot(&place).unwrap();
+    let receipt = stage
+        .receive_good(&rules, &mut place, 0, oats, 60, false)
+        .unwrap();
+    assert_eq!(
+        (receipt.held, receipt.overflowed, receipt.unplaced),
+        (60, 0, 0)
+    );
+    assert_eq!(
+        farms.map(|farm| place.buildings[farm].stock[oats]),
+        [30, 30]
+    );
+
+    // The receiver has no room of its own. Its neighbour would take alms.
+    let mut place = full_pops(&rules, &["peasant", "labourer"]);
+    pop_room(&rules, &mut place, 1, 100);
+    for (index, pop) in place.pops.iter_mut().enumerate() {
+        pop.id = u64::try_from(index + 1).unwrap();
+    }
+    let world = crate::fixtures::world(vec![place.clone()]);
+    let assets = WorldAssets::new(&rules, &world, &ContractBook::default(), 0).unwrap();
+    assert_eq!(assets.can_receive_good(1, oats, 5), Some(false));
+    let stage = PlaceAssetStage::snapshot(&place).unwrap();
+    let receipt = stage
+        .receive_good(&rules, &mut place, 0, oats, 5, true)
+        .unwrap();
+    assert_eq!(
+        (receipt.held, receipt.overflowed, receipt.unplaced),
+        (0, 5, 0)
+    );
+    assert_eq!(place.pops[1].stock[oats], 5);
+}

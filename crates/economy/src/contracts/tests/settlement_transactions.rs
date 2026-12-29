@@ -186,10 +186,13 @@ fn ck618_noon_claims_share_one_opening_allowance() {
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
     // CK-809 gives farms and three other kinds one more method, boiled bones.
+    // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
+    // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-820 adds a good, soap.
     assert_eq!(
         f.digest(&segments, stages.as_deref()),
-        4_970_105_336_720_781_484
+        // CK-778 adds `local_tools` to each building's state. Nothing else moves.
+        0x761e_d03e_5d7a_37b9
     );
     let mut stages = stages.unwrap();
     let mut payer = f.state.places[0].clone();
@@ -217,10 +220,13 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
     // CK-809 gives farms and three other kinds one more method, boiled bones.
+    // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
+    // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-820 adds a good, soap.
     assert_eq!(
         empty.digest(&segments, stages.as_deref()),
-        15_814_447_827_624_026_800
+        // CK-778 adds `local_tools` to each building's state. Nothing else moves.
+        0x29c5_2a99_4155_deb3
     );
     let mut estate = Fixture::new();
     estate.state.contracts.records.clear();
@@ -229,9 +235,11 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     assert!(stages.is_some());
     assert!(estate.state.contracts.estates.is_empty());
     assert_eq!(estate.stock(), (12, 0, 0));
+    // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
+    // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     assert_eq!(
         estate.digest(&segments, stages.as_deref()),
-        6_918_665_785_650_036_473
+        0x3e21_28f6_deee_6ce4
     );
     let mut held = Fixture::new();
     held.state.contracts.records.clear();
@@ -249,9 +257,11 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     assert!(held.state.contracts.estates.is_empty());
     assert!(held.state.contracts.records.is_empty());
     assert_eq!(held.stock(), (6, 6, 0));
+    // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
+    // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     assert_eq!(
         held.digest(&segments, stages.as_deref()),
-        10_545_768_193_627_637_431
+        0x228d_143f_a668_d7f0
     );
 }
 
@@ -304,10 +314,13 @@ fn ck618_forced_close_after_saved_rebinding_precedes_due_payment() {
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
     // CK-809 gives farms and three other kinds one more method, boiled bones.
+    // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
+    // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-820 adds a good, soap.
     assert_eq!(
         f.digest(&segments, stages.as_deref()),
-        8_293_741_046_799_151_455
+        // CK-778 adds `local_tools` to each building's state. Nothing else moves.
+        0xbba4_0b98_865f_b7ba
     );
 }
 

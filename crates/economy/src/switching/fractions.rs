@@ -46,7 +46,16 @@ pub struct Fraction {
     pub denominator: Big,
 }
 
+impl Default for Fraction {
+    fn default() -> Self {
+        Self::integer(0)
+    }
+}
+
 impl Fraction {
+    pub(crate) fn positive(&self) -> bool {
+        !self.numerator.is_zero()
+    }
     #[expect(
         clippy::needless_pass_by_value,
         reason = "Callers construct these integers for reduction and hand ownership to the fraction."
@@ -208,6 +217,11 @@ impl Fraction {
             .sub(&other.numerator.mul(&self.denominator))
             .map(|n| Self::new(n, self.denominator.mul(&other.denominator)))
     }
+    /// The whole units, rounded down, if they fit.
+    pub(crate) fn whole(&self) -> Option<u128> {
+        self.numerator.divmod(&self.denominator).0.to_u128()
+    }
+
     pub(crate) fn mul(&self, other: &Self) -> Self {
         assert!(
             !self.denominator.is_zero() && !other.denominator.is_zero(),

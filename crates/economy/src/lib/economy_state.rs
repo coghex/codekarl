@@ -19,6 +19,8 @@ pub struct PlaceState {
     pub supply_cache: supply::Cache,
     /// Calendar year used by annual building supply targets.
     pub supply_year: u16,
+    /// The game hour the place is at. Households count the days ahead of them from it (CK-786).
+    pub now: ck_sim::GameTime,
     /// Scenario-local location key.
     pub id: String,
     /// Pop slots are append-only: existing indices never move or disappear.
@@ -53,12 +55,16 @@ pub struct PlaceState {
     pub security: security::PlaceRecord,
     /// Units dug from the place's own ground in a year, in the order of the rules' dug goods; empty until something is dug (CK-680).
     pub dug_ground: Vec<crate::DugGround>,
+    /// What each food building, by index, is forecast to make in a year with the people the start counted for it: from the builder until the
+    /// opening's last hiring has shared it out among the final owners (CK-775). Empty after that, and never saved.
+    #[doc(hidden)]
+    pub opening_food: Vec<(usize, BTreeMap<String, u64>)>,
 }
 
 // The trace digest uses this stable representation; derived memoization is not state.
 #[expect(
     clippy::missing_fields_in_debug,
-    reason = "The derived cache is excluded to preserve the state trace digest."
+    reason = "The derived cache and the builder's forecasts are excluded to preserve the state trace digest."
 )]
 impl fmt::Debug for PlaceState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -70,6 +76,7 @@ impl fmt::Debug for PlaceState {
                 &self.month_opening_prices_milli,
             )
             .field("supply_year", &self.supply_year)
+            .field("now", &self.now)
             .field("id", &self.id)
             .field("pops", &self.pops)
             .field("buildings", &self.buildings)

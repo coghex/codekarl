@@ -456,6 +456,7 @@ fn ck462_neutral_known_profiles_keep_the_existing_price_orders() {
     let taste = TasteSnapshot {
         cultures: &cultures,
         present: &present,
+        latitude_e4: None,
     };
     let baseline = daily_market_orders(&rules, &place).unwrap();
     let actual = daily_market_orders_with_taste(&rules, &place, Some(&taste)).unwrap();

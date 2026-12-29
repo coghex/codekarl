@@ -45,7 +45,7 @@ fn household() -> Household {
     }
 }
 
-/// The units of one row that the four accounts hold between them.
+/// The units of one row that the five accounts hold between them.
 fn accounted(protection: &Protection, holding: Holding, index: usize) -> u64 {
     let building = match holding {
         Holding::Communal(building) | Holding::Building(building) => Some(building),
@@ -62,6 +62,9 @@ fn accounted(protection: &Protection, holding: Holding, index: usize) -> u64 {
         + protection.reserved_household[&holding][index]
         + kept(&protection.reserved_recipe)
         + kept(&protection.reserved_upkeep)
+        + building
+            .and_then(|building| protection.reserved_light.get(&building))
+            .map_or(0, |row| row[index])
 }
 
 #[test]

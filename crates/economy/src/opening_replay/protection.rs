@@ -1,7 +1,7 @@
 //! The protection ledger of the opening replay (design §5.3, `compute_protection`): which stock of a place is spoken for.
 //!
 //! Step R1 sets aside thirty days of every working building's inputs and upkeep. Step R2 then sets aside thirty days of the
-//! households' food, fuel and clothing from what R1 left. The ledger changes nothing in the place; it says how every unit
+//! households' food, fuel and clothing from what R1 left, and after them thirty days of light for the churches. The ledger changes nothing in the place; it says how every unit
 //! it is given is held. Of the fuel that homes burn nothing is reserved for a salt pan (CK-697).
 
 mod climate;
@@ -38,7 +38,7 @@ pub enum Holding {
 /// Whole units by good, one row for each holding.
 pub type Rows = BTreeMap<Holding, Vec<u64>>;
 
-/// How every unit of a place is held. For every holding and good the units given are the sum of the four accounts.
+/// How every unit of a place is held. For every holding and good the units given are the sum of the five accounts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Protection {
     /// Units no step has spoken for, for every holding.
@@ -51,6 +51,8 @@ pub struct Protection {
     pub reserved_upkeep: BTreeMap<(usize, usize), Vec<u64>>,
     /// What step R2 took from `free`, for every holding. It is zero when R2 did not run, and no recipe or upkeep may use it.
     pub reserved_household: Rows,
+    /// What each church keeps after that for thirty days of light, by building (CK-801). Churches that keep nothing are absent.
+    pub reserved_light: BTreeMap<usize, Vec<u64>>,
     /// What the salt pans leave in each building's store (CK-697). Empty in a place without a pan.
     pub floors: Vec<super::pans::Floor>,
     /// What the pan at work may open of each building's free stock. None while any other recipe works.
@@ -65,6 +67,17 @@ impl Protection {
             .unwrap_or(&self.free)
             .get(&Holding::Building(building))
             .map_or(0, |row| row[good])
+    }
+
+    /// The units of a good in a building that its upkeep and its methods other than this one have spoken for.
+    pub(super) fn for_other_work(&self, building: usize, method: usize, good: usize) -> u64 {
+        let recipes = self.reserved_recipe.range((building, 0)..(building + 1, 0));
+        let upkeep = self.reserved_upkeep.range((building, 0)..(building + 1, 0));
+        recipes
+            .filter(|((_, other), _)| *other != method)
+            .chain(upkeep)
+            .map(|(_, row)| row[good])
+            .sum()
     }
 
     /// Free the fresh food that is kept for the homes: they have eaten, and food that keeps under thirty days is no reserve (CK-792).
@@ -130,7 +143,7 @@ fn account(place: &PlaceState, building: usize) -> Result<&crate::StorehouseAcco
 
 /// Whether step R1 reserves for this building: one with standing level records, or a storehouse, barn or granary with levels
 /// and no records.
-fn reserves(building: &crate::BuildingState) -> bool {
+pub(crate) fn keeps_a_month(building: &crate::BuildingState) -> bool {
     !building.abandoned
         && (!building.level_records.is_empty()
             || (building.levels > 0
@@ -169,7 +182,7 @@ pub fn compute_protection(
         .collect::<Result<Vec<_>, _>>()?;
     let scale = ExactRatio::from_signed(30, i128::from(calendar::year_days(year)));
     for (index, building) in place.buildings.iter().enumerate() {
-        if !reserves(building) {
+        if !keeps_a_month(building) {
             continue;
         }
         let holding = if building.storehouse_accounts.is_some() {
@@ -220,6 +233,18 @@ pub fn compute_protection(
             household,
         )?;
     }
+    let light = crate::church_light::kept_by_building(rules, place, year, &prices, |b, good| {
+        free.get(&Holding::Building(b)).map_or(0, |row| row[good])
+    })?;
+    for (&building, units) in &light {
+        let row = free
+            .get_mut(&Holding::Building(building))
+            .ok_or_else(|| error("missing row"))?;
+        for (free, units) in row.iter_mut().zip(units) {
+            *free -= units;
+        }
+    }
+    protection.reserved_light = light;
     protection.free = free;
     Ok(protection)
 }

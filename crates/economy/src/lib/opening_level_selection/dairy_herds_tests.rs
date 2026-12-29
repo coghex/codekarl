@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use super::super::{LandCounts, kept_levels, land_claims, opening_level};
+use super::super::{LandCounts, LevelRecord, kept_levels, land_claims, opening_level};
 use super::*;
 use crate::{BTreeMap, FarmlandQuality, fixtures::shipped, make_pop};
 
@@ -57,6 +57,7 @@ fn kept(herds: Vec<HerdLevel>) -> KeptLevels {
     KeptLevels {
         herds,
         shearing: false,
+        no_herders: false,
     }
 }
 
@@ -86,6 +87,7 @@ fn at_a_place_of<T>(
         sea: 0,
         budget: Some(&mut budget),
         free: None,
+        hands: None,
     };
     check(&ground, &demand)
 }
@@ -201,7 +203,11 @@ fn milk(rules: &Rules, kind: &str, herds: usize) -> u128 {
             opening_level(number, method(rules, kind, id), ground, BTreeMap::new()).unwrap()
         })
         .collect::<Vec<_>>();
-    milk_of(&opening.site(rules, &quality), &records).unwrap()
+    milk_of(
+        &opening.site(rules, &quality),
+        &Levels::full(opening.building, &records),
+    )
+    .unwrap()
 }
 
 fn count(rules: &Rules, kind: &str, id: &str, kept: &KeptLevels) -> usize {
@@ -502,7 +508,7 @@ fn the_forecast_takes_the_herds_it_is_given() {
         let mut output = opening_output_of_herds(
             &rules,
             opening.building,
-            &records,
+            (&records, None),
             herds.as_deref(),
             opening.culture.as_deref(),
             opening.calendar,
@@ -775,6 +781,7 @@ fn second_placing_counting(
             sea: 0,
             budget: budget.as_mut(),
             free: None,
+            hands: None,
         };
         let mut demand = demand.clone();
         if by_month {
@@ -930,4 +937,480 @@ fn ck779_the_trials_keep_the_herds_counted_whole() {
         ["mixed_farming", "beekeeping"].map(|id| levels_of(&rules, &placed, id))
     };
     assert_eq!((placed(false), placed(true)), ([1, 5], [2, 0]));
+}
+
+/// The shipped rules with cattle, milkers, butchers, salt pans and salters alone, and herds that give much meat. A store has room for it.
+fn salters() -> Rules {
+    let mut rules = shipped();
+    let wanted = [
+        CATTLE,
+        "milking",
+        "butchering",
+        "salt_boiling",
+        "meat_salting",
+    ];
+    for building in &mut rules.buildings {
+        building
+            .methods
+            .retain(|method| wanted.contains(&&*method.id));
+        if let Some(cattle) = building.herds.get_mut("cattle") {
+            cattle.maximum = 1000;
+        }
+    }
+    let beef = rules.goods.iter_mut().find(|good| good.id == "beef");
+    beef.unwrap().pop_limit_milli = 10_000_000;
+    rules
+}
+
+/// The same with the cattle slaughtered in August, when the pans boil.
+fn salters_in_august() -> Rules {
+    let mut rules = salters();
+    let august: [u16; 12] = std::array::from_fn(|month| u16::from(month == 7) * 1000);
+    rules.seasons.insert("beef".to_owned(), august.into());
+    rules
+}
+
+/// The day a game begins.
+const OCTOBER: ck_sim::Date = ck_sim::Date {
+    year: 768,
+    month: 10,
+    day: 9,
+    hour: 12,
+};
+
+/// A place whose buildings have picked, and all that they left.
+#[derive(Clone)]
+struct BySea {
+    placings: Vec<Placing>,
+    demand: StartDemand,
+    land: LandCounts,
+    budget: land_claims::LandBudget,
+}
+
+/// The buildings of `divide_by_the_sea` with their levels finished.
+fn by_the_sea(
+    rules: &Rules,
+    openings: &[Opening],
+    people: &[(&str, u64)],
+    salt: bool,
+) -> (Vec<BuildingAssignment>, StartDemand) {
+    let place = divide_by_the_sea(rules, openings, people, salt);
+    let quality = FarmlandQuality::uniform(1000);
+    let placed = place
+        .placings
+        .into_iter()
+        .zip(openings)
+        .map(|(placing, opening)| placing.finish(&opening.site(rules, &quality)).unwrap());
+    (placed.collect(), place.demand)
+}
+
+/// A place by the sea, or without it if not `salt`, with these buildings. The last has a level of cattle and its milkers.
+fn divide_by_the_sea(
+    rules: &Rules,
+    openings: &[Opening],
+    people: &[(&str, u64)],
+    salt: bool,
+) -> BySea {
+    let mut land = LandCounts {
+        sea: 9,
+        land_cells: [("pasture".to_owned(), 1000)].into(),
+        fertility_pm: [("pasture".to_owned(), 1_000_000)].into(),
+        fertile_cells: 1000,
+        fertile_cells_by_terrain: [("pasture".to_owned(), 1000)].into(),
+        ..Default::default()
+    };
+    if !salt {
+        land.sea = 0;
+    }
+    let mut budget = land_claims::LandBudget::new(&land);
+    let pops = people
+        .iter()
+        .map(|(kind, people)| make_pop(rules, kind, "ulaid", "christianity", *people).unwrap());
+    let pops = pops.collect::<Vec<_>>();
+    let mut demand = StartDemand::with_fuel_climate(rules, &pops, 365, 0, 530_000).unwrap();
+    let wood = rules.goods.iter().position(|good| good.id == "hardwood");
+    demand.provide(rules, &vec![(wood.unwrap(), 1_000_000)]);
+    demand.count_herds_by_month();
+    demand.allow_salt_pans();
+    demand.allow_keeping(rules, &pops, OCTOBER).unwrap();
+    let mut herds = vec![kept(Vec::new()); openings.len()];
+    let last = openings.last().unwrap();
+    herds[openings.len() - 1] = kept(vec![herd(rules, last.kind, CATTLE, &["milking"])]);
+    let quality = FarmlandQuality::uniform(1000);
+    let mut ground = Ground {
+        sea: land.sea,
+        land: &mut land,
+        budget: Some(&mut budget),
+        free: None,
+        hands: None,
+    };
+    let placings =
+        divide_place(rules, openings, herds, &mut ground, &mut demand, &quality).unwrap();
+    BySea {
+        placings,
+        demand,
+        land,
+        budget,
+    }
+}
+
+#[test]
+fn ck780_a_butcher_comes_with_a_salter_and_his_salt() {
+    let rules = salters();
+    let openings = [opening(&rules, "farm", 6)];
+    let names = ["butchering", "meat_salting", "salt_boiling"];
+    let levels = |placed: &BuildingAssignment| names.map(|id| levels_of(&rules, placed, id));
+    let (placed, _) = by_the_sea(&rules, &openings, &[("peasant", 100)], true);
+    assert_eq!(levels(&placed[0]), [1, 1, 1]);
+    // The meat is taken off the building's year once: 1,500 of fresh meat for a pound, of which a pound of beef has 1,100.
+    let august = salters_in_august();
+    let openings = [opening(&august, "farm", 6)];
+    let (placed, demand) = by_the_sea(&august, &openings, &[("peasant", 100)], true);
+    assert_eq!(levels(&placed[0]), [1, 1, 1]);
+    let raw = placed[0].output["beef"];
+    let mut output = placed[0].output.clone();
+    assert!(demand.keep_in_output(&august, 0, &mut output).is_empty());
+    let salted = output["salted_meat"];
+    assert!(salted > 1_000, "{output:?}");
+    assert!(((raw - output["beef"]) * 1_100).abs_diff(salted * 1_500) <= 2_500);
+    let openings = [opening(&rules, "farm", 6)];
+
+    // Without the sea there is no salt, and no salter.
+    let (placed, _) = by_the_sea(&rules, &openings, &[("peasant", 100)], false);
+    assert_eq!(levels(&placed[0])[1..], [0, 0]);
+    // So many people eat all of the meat fresh.
+    let (placed, demand) = by_the_sea(&rules, &openings, &[("peasant", 10_000)], true);
+    assert_eq!(levels(&placed[0])[1], 0);
+    assert!(!demand.keeps());
+}
+
+#[test]
+fn ck780_a_nunnerys_butcher_comes_with_a_salter_on_a_farms_salt() {
+    let rules = salters();
+    let openings = [opening(&rules, "farm", 2), opening(&rules, "nunnery", 4)];
+    let people = [("clergy", 20), ("labourer", 20), ("peasant", 60)];
+    let nunnery = |salt| {
+        let (placed, demand) = by_the_sea(&rules, &openings, &people, salt);
+        assert_eq!(
+            levels_of(&rules, &placed[0], "salt_boiling"),
+            u32::from(salt)
+        );
+        let of = |id| placed[1].method_levels[method(&rules, "nunnery", id)];
+        let mut output = placed[1].output.clone();
+        demand.keep_in_output(&rules, 1, &mut output);
+        (
+            ["butchering", "meat_salting"].map(of),
+            output.contains_key("salted_meat"),
+        )
+    };
+    assert_eq!(nunnery(true), ([1, 1], true));
+    let ([_, salters], salted) = nunnery(false);
+    assert_eq!((salters, salted), (0, false));
+}
+
+/// The methods of a building's levels, those of each pick together.
+fn picks_of<'a>(building: &'a crate::BuildingType, placing: &Placing) -> Vec<Vec<&'a str>> {
+    let records = &placing.levels().records;
+    let ends = placing.picks.iter().skip(1).copied().chain([records.len()]);
+    let name = |record: &LevelRecord| &*building.methods[record.method as usize].id;
+    let picks = placing.picks.iter().zip(ends);
+    picks
+        .map(|(from, to)| records[*from..to].iter().map(name).collect())
+        .collect()
+}
+
+#[test]
+fn ck780_the_butcher_the_salter_and_the_pan_are_one_pick() {
+    let rules = salters_in_august();
+    let farms = |people: u64| {
+        let openings = [opening(&rules, "farm", 6)];
+        let place = divide_by_the_sea(&rules, &openings, &[("peasant", people)], true);
+        let picks = picks_of(openings[0].building, &place.placings[0]);
+        picks
+            .into_iter()
+            .map(|pick| pick.join(" "))
+            .collect::<Vec<_>>()
+    };
+    // Few people eat little of the month's meat: a butcher alone adds less for each worker than all three.
+    assert_eq!(farms(10), ["butchering meat_salting salt_boiling"]);
+    // Many eat most of it, so the butcher goes first. The levels in the end are the same.
+    assert_eq!(farms(100), ["butchering", "meat_salting salt_boiling"]);
+
+    // On the salt of the farm a nunnery's butcher and salter come without a pan.
+    let openings = [opening(&rules, "farm", 2), opening(&rules, "nunnery", 4)];
+    let people = [("clergy", 10), ("labourer", 10), ("peasant", 10)];
+    let place = divide_by_the_sea(&rules, &openings, &people, true);
+    let picks = |of: usize| picks_of(openings[of].building, &place.placings[of]);
+    assert_eq!(picks(0), [["salt_boiling"]]);
+    assert_eq!(picks(1), [["butchering", "meat_salting"]]);
+}
+
+#[test]
+fn ck780_a_salter_who_is_offered_with_a_butcher_and_not_taken_changes_nothing() {
+    let rules = salters();
+    let farm = opening(&rules, "farm", 0).building;
+    let units = |ids: &[&str]| {
+        let sizes = ids
+            .iter()
+            .map(|id| farm.methods[method(&rules, "farm", id)].size_units);
+        sizes.sum::<u32>()
+    };
+    // The herd and its milkers fill the farm. So many people eat all of the meat fresh.
+    let herd = units(&[CATTLE, "milking"]);
+    let openings = [opening(&rules, "farm", herd)];
+    let people = [("peasant", 10_000)];
+    let of = divide_by_the_sea(&rules, &openings, &people, true);
+    let quality = FarmlandQuality::uniform(1000);
+    let site = openings[0].site(&rules, &quality);
+    let bundle = ["butchering", "meat_salting", "salt_boiling"];
+    let capacity = herd + units(&bundle);
+
+    // The herds are fixed when the buildings pick.
+    let methods = farm.methods.iter();
+    let herding = methods
+        .filter_map(|method| method.herding.clone())
+        .collect();
+
+    // The next level where a salter may be offered or not, and all that its placing leaves.
+    let next = |salters: bool| {
+        let mut place = of.clone();
+        let mut ground = Ground {
+            sea: 9,
+            land: &mut place.land,
+            budget: Some(&mut place.budget),
+            free: None,
+            hands: Some(crate::opening_hands::tests::hands(&rules, &people)),
+        };
+        let placing = &mut place.placings[0];
+        let mut asked = if salters {
+            place.demand.clone()
+        } else {
+            place.demand.without_keeping(&rules).into_owned()
+        };
+        // The farm's own part is filled: it works for the whole place.
+        asked.go_to_whole();
+        let before = asked.clone();
+        let offers = placing
+            .pick(&site, capacity, &ground, &mut asked, Some(&herding))
+            .unwrap();
+        assert_eq!(asked, before);
+        let name = |of: &Candidate| {
+            let methods = std::iter::once(&of.index).chain(&of.accompanies);
+            methods
+                .map(|index| &*farm.methods[*index].id)
+                .collect::<Vec<_>>()
+        };
+        let names = offers.candidates.iter().map(name).collect::<Vec<_>>();
+        let chosen = offers.chosen.unwrap();
+        assert_eq!(names[chosen], ["butchering"]);
+        let taken = offers.candidates.into_iter().nth(chosen).unwrap();
+        placing
+            .take(&site, taken, &mut ground, &mut place.demand)
+            .unwrap();
+        let hands = ground.hands.clone();
+        let levels = place.placings[0].levels();
+        let left = (
+            levels.records.clone(),
+            levels.hands.clone(),
+            hands,
+            format!("{:?}", place.budget.terrains),
+            place.land,
+            place.demand,
+        );
+        (names.iter().any(|names| names == &bundle), left)
+    };
+    let ((offered, with), (none, without)) = (next(true), next(false));
+    assert!(offered && !none);
+    assert!(with == without);
+}
+
+/// The shipped rules for a farm with fields, cattle and sheep, and a monastery with pigs, the only meat that a trial's butcher sees (CK-724),
+/// with dairies and salters or without. The stores have room for much milk and meat, so that a dairy would have work.
+fn herds_and_dairies(dairies: bool) -> Rules {
+    let mut rules = shipped();
+    for kind in &mut rules.buildings {
+        kind.methods.retain(|method| {
+            let id = &&*method.id;
+            let of_the_farm = id.ends_with("_farming")
+                || [CATTLE, "milking", "sheep_herding", "shearing"].contains(id);
+            let dairy = ["butter_making", "cheese_making", "meat_salting"].contains(id);
+            ["butchering", "salt_boiling"].contains(id)
+                || dairy && dairies
+                || of_the_farm && kind.id == "farm"
+                || *id == "pig_keeping" && kind.id == "monastery"
+        });
+        for method in &mut kind.methods {
+            if method.id == "pig_keeping" {
+                method.herding_terrain = vec!["pasture".to_owned()];
+            }
+        }
+    }
+    for good in &mut rules.goods {
+        if ["cow_milk", "beef"].contains(&&*good.id) {
+            good.pop_limit_milli = 10_000_000;
+        }
+    }
+    rules
+}
+
+/// The herds of a building with their ground and companions, whether it has shearers, and whether it had no more herders.
+type NamedHerds = (Vec<(String, Option<String>, Vec<String>)>, bool, bool);
+
+/// The kept levels by the names of their methods, whose indices are not the same in all rules.
+fn named(openings: &[Opening], kept: &[KeptLevels]) -> Vec<NamedHerds> {
+    let of = |(opening, kept): (&Opening, &KeptLevels)| {
+        let name = |index: &usize| opening.building.methods[*index].id.clone();
+        let herds = kept.herds.iter().map(|level| {
+            let companions = level.companions.iter().map(name).collect();
+            (name(&level.method), level.ground.clone(), companions)
+        });
+        (herds.collect(), kept.shearing, kept.no_herders)
+    };
+    openings.iter().zip(kept).map(of).collect()
+}
+
+/// A building's records in the same way.
+fn named_records(opening: &Opening, placing: &Placing) -> Vec<(String, LevelRecord)> {
+    let records = placing.levels().records.iter().map(|record| {
+        let name = opening.building.methods[record.method as usize].id.clone();
+        let record = LevelRecord {
+            method: 0,
+            ..record.clone()
+        };
+        (name, record)
+    });
+    records.collect()
+}
+
+/// What the trials of the start make of a farm and a monastery by the sea, with wood for the pans.
+#[derive(Debug, PartialEq, Eq)]
+struct Trials {
+    /// The levels of each building in the first trial, on whose herds the start settles.
+    first: Vec<Vec<(String, LevelRecord)>>,
+    kept_first: Vec<NamedHerds>,
+    /// The levels in the last division of the second trial, and its food.
+    second: Vec<Vec<(String, LevelRecord)>>,
+    food: u128,
+    kept_second: Vec<NamedHerds>,
+}
+
+/// The trials, with each record's method by its name, and the real levels that keep food and make salt afterwards.
+fn trials_by_the_sea(rules: &Rules) -> (Trials, [usize; 2]) {
+    const PEOPLE: u64 = 200;
+    let openings = [opening(rules, "farm", 40), opening(rules, "monastery", 20)];
+    let quality = FarmlandQuality::uniform(1000);
+    // The start tries the herds on buildings that butcher no animal kept for milk or wool (CK-724).
+    let choosing = buildings_for_choosing(rules, &openings);
+    let tried = openings_with(&openings, &choosing);
+    let heads = herds_at(rules, 700);
+    at_a_place_of(rules, PEOPLE, |inland, demand| {
+        let mut land = inland.land.clone();
+        land.sea = 9;
+        let mut budget = land_claims::LandBudget::new(&land);
+        let ground = Ground {
+            sea: 9,
+            land: &mut land,
+            budget: Some(&mut budget),
+            free: None,
+            hands: None,
+        };
+        let mut demand = demand.clone();
+        let wood = rules.goods.iter().position(|good| good.id == "hardwood");
+        demand.provide(rules, &vec![(wood.unwrap(), 1_000_000)]);
+
+        let mut even = demand.shared_evenly(rules);
+        let first = on_copies(&ground, |trial| {
+            let fill = |opening: &Opening| {
+                let site = opening.site(rules, &quality);
+                let mut placing = Placing::new(&site, opening.units, trial, None).unwrap();
+                let left_out = Some(&opening.excluded_species);
+                placing
+                    .fill(&site, opening.units, trial, &mut even, left_out)
+                    .unwrap();
+                named_records(opening, &placing)
+            };
+            tried.iter().map(fill).collect::<Vec<_>>()
+        });
+        let kept = kept_levels(rules, &openings, &ground, &demand, &quality, &heads).unwrap();
+        let need = PlaceNeed {
+            dairy: u128::from(PEOPLE) * YEAR_KCAL / 5,
+            food: u128::from(PEOPLE) * YEAR_KCAL,
+        };
+        let kept_first = named(&openings, &kept);
+        let kept = with_dairy_herds(
+            rules, &openings, &ground, &demand, &quality, &need, &heads, kept,
+        )
+        .unwrap();
+        let divided = |openings: &[Opening], mut demand: StartDemand| {
+            on_copies(&ground, |trial| {
+                let kept = kept.clone();
+                divide_place(rules, openings, kept, trial, &mut demand, &quality).unwrap()
+            })
+        };
+        let second = divided(&tried, demand.clone());
+        let place = Place {
+            rules,
+            openings: &tried,
+            ground: &ground,
+            demand: &demand,
+            quality_pm: &quality,
+            need: &need,
+            herds: &heads,
+        };
+        let trials = Trials {
+            first,
+            kept_first,
+            second: tried
+                .iter()
+                .zip(&second)
+                .map(|(opening, placing)| named_records(opening, placing))
+                .collect(),
+            food: place.division(&kept).unwrap().food,
+            kept_second: named(&openings, &kept),
+        };
+
+        // What the start does next on the same ground.
+        let mut real = demand.clone();
+        let pops = [make_pop(rules, "peasant", "ulaid", "christianity", PEOPLE).unwrap()];
+        real.count_herds_by_month();
+        real.allow_salt_pans();
+        real.allow_keeping(rules, &pops, OCTOBER).unwrap();
+        let real = divided(&openings, real);
+        let real = openings.iter().zip(&real);
+        let real = real.flat_map(|(opening, placing)| named_records(opening, placing));
+        let real = real.map(|(name, _)| name).collect::<Vec<_>>();
+        let of = |wanted: &[&str]| real.iter().filter(|id| wanted.contains(&&***id)).count();
+        (trials, [of(&DAIRIES), of(&["salt_boiling"])])
+    })
+}
+
+const DAIRIES: [&str; 3] = ["butter_making", "cheese_making", "meat_salting"];
+
+/// Runs `check` on copies of the ground.
+fn on_copies<T>(ground: &Ground, check: impl FnOnce(&mut Ground) -> T) -> T {
+    let (mut land, mut budget) = (ground.land.clone(), budget_copy(ground));
+    check(&mut Ground {
+        land: &mut land,
+        sea: ground.sea,
+        budget: budget.as_mut(),
+        free: ground.free.clone(),
+        hands: ground.hands.clone(),
+    })
+}
+
+#[test]
+fn ck780_neither_trial_of_the_herds_sees_a_dairy_or_a_salter() {
+    let (with, after) = trials_by_the_sea(&herds_and_dairies(true));
+    let (without, bare) = trials_by_the_sea(&herds_and_dairies(false));
+    // The first trial has a butcher and shearers follow it; both leave each building its herds.
+    let butcher = |levels: &[Vec<(String, LevelRecord)>]| {
+        let mut names = levels.iter().flatten().map(|(name, _)| name);
+        names.any(|name| name == "butchering")
+    };
+    assert!(butcher(&with.first) && butcher(&with.second));
+    assert!(with.kept_first.iter().any(|(_, shearers, _)| *shearers));
+    assert!(with.kept_second.iter().all(|(herds, ..)| !herds.is_empty()));
+    assert_eq!(with, without);
+    // On the same ground the real placing then takes keepers and their salt.
+    assert!(after[0] > 0 && after[1] > 0 && bare[0] == 0);
 }

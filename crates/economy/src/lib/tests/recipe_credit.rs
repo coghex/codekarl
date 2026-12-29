@@ -126,7 +126,7 @@ fn ck517_mixed_raw_and_recipe_mead_pays_the_recipe_lot_first() {
 }
 
 #[test]
-fn ck517_mead_credit_follows_overflow_into_communal_stock_or_is_lost() {
+fn ck517_mead_credit_follows_overflow_into_the_owners_account_or_is_lost() {
     let rules = fixtures::rules();
     let mead = fixtures::good(&rules, "mead");
     let mut place = fixtures::place(&rules, 2);
@@ -167,7 +167,7 @@ fn ck517_mead_credit_follows_overflow_into_communal_stock_or_is_lost() {
             .storehouse_accounts
             .as_ref()
             .unwrap()
-            .communal[mead],
+            .pops[0][mead],
         1
     );
     assert_eq!(place.pops[0].consumption.food_history.expected_kcal(), 1360);

@@ -8,9 +8,7 @@
 //! Everything here is simulation-side code: it lives in `game/` so that the build id covers it (a change to the display rules
 //! is a change to what a save means to the UI, and the numbers it derives are checked by tests).
 
-use ck_economy::{
-    BuildingState, EconomyState, LandCounts, PlaceState, PopConsumption, PopState, Rules,
-};
+use ck_economy::{BuildingState, EconomyState, LandCounts, PlaceState, PopState, Rules};
 use ck_sim::Date;
 use rayon::prelude::*;
 use std::collections::BTreeMap;
@@ -320,7 +318,6 @@ pub(crate) struct FoodEnergyView {
     pub(crate) live: LiveFoodView,
     pub(crate) supper_at: Option<Date>,
     pub(crate) counted_at: Option<Date>,
-    pub(crate) forecast_days: u16,
     pub(crate) last_month_in_kcal: u64,
     pub(crate) last_month_out_kcal: u64,
     pub(crate) month_closed: bool,
@@ -354,7 +351,6 @@ impl Default for FoodEnergyView {
             live: LiveFoodView::default(),
             supper_at: None,
             counted_at: None,
-            forecast_days: 365,
             last_month_in_kcal: 0,
             last_month_out_kcal: 0,
             month_closed: false,
@@ -376,13 +372,17 @@ impl Default for FoodEnergyView {
     }
 }
 
-/// Food counted now, apart from what the last supper scored (CK-641). The amounts are `None` when `failed`. They stay as wide as
-/// they were added, so that what is shown always accounts for the coverage beside it.
+/// Food counted now, apart from what the last supper scored (CK-641): what a household can count on by its leanest day, and the
+/// need to that day (CK-786). A place's amounts are its households' own, added up. The amounts are `None` when `failed`. They stay as
+/// wide as they were added, so that they always add up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LiveFoodView {
     /// A household's stores, cargo or need could not be looked up, so there is no live figure.
     pub(crate) failed: bool,
+    /// The figure now. A place's is the mean of its households', by their burn, as the last supper's is.
     pub(crate) coverage_now_pm: Option<u128>,
+    /// The burn of the days to the leanest day.
+    pub(crate) need_kcal: Option<u128>,
     pub(crate) held_kcal: Option<u128>,
     pub(crate) inbound_kcal: Option<u128>,
     pub(crate) expected_in_kcal: Option<u128>,
@@ -396,6 +396,7 @@ impl LiveFoodView {
     const FAILED: Self = Self {
         failed: true,
         coverage_now_pm: None,
+        need_kcal: None,
         held_kcal: None,
         inbound_kcal: None,
         expected_in_kcal: None,
@@ -405,72 +406,74 @@ impl LiveFoodView {
     };
 }
 
-/// The same amounts as they are added up: `held + net + inbound + shortfall = available`, always.
+/// The same amounts as they are added up: `held + net + inbound + shortfall` is the food by the leanest day, always.
 #[derive(Clone, Copy, Default)]
 struct LiveFood {
     burn: u128,
+    need: u128,
     held: u128,
     inbound: u128,
     expected_in: u128,
     expected_out: u128,
     net: i128,
     shortfall: u128,
-    /// Never below zero.
-    available: u128,
+    /// Each household's figure, in millionths, times its burn.
+    figures: u128,
 }
 
 impl LiveFood {
     /// One household's amounts, or `None` when a lookup fails.
-    fn of_household(burn: u128, held: u128, inbound: u128, c: &PopConsumption) -> Option<Self> {
-        let net = c.food_history.net_expected_kcal(&c.food_out_history);
+    fn of_household(
+        burn: u64,
+        held: u128,
+        ahead: &ck_economy::food_energy::FoodAhead,
+    ) -> Option<Self> {
+        let leanest = ahead.leanest(held)?;
+        let net = i128::try_from(leanest.received)
+            .ok()?
+            .checked_sub(i128::try_from(leanest.paid).ok()?)?;
         let total = i128::try_from(held)
             .ok()?
             .checked_add(net)?
-            .checked_add(i128::try_from(inbound).ok()?)?;
+            .checked_add(i128::try_from(leanest.cargo).ok()?)?;
+        let figure = if burn == 0 { 0 } else { leanest.figure(burn)? };
         Some(Self {
-            burn,
+            burn: u128::from(burn),
+            need: u128::from(burn).checked_mul(u128::from(leanest.days))?,
             held,
-            inbound,
-            expected_in: c.food_history.expected_kcal(),
-            expected_out: c.food_out_history.expected_kcal(),
+            inbound: leanest.cargo,
+            expected_in: leanest.received,
+            expected_out: leanest.paid,
             net,
             shortfall: total.min(0).unsigned_abs(),
-            available: total.max(0).unsigned_abs(),
+            figures: figure.checked_mul(u128::from(burn))?,
         })
     }
 
-    /// Adds a household to a place. Each household's `available` is already at least zero, so one's shortfall is never paid
-    /// from another's store.
+    /// Adds a household to a place. Each household's food is already at least zero, so one's shortfall is never paid from another's
+    /// store.
     fn checked_add(self, other: &Self) -> Option<Self> {
         Some(Self {
             burn: self.burn.checked_add(other.burn)?,
+            need: self.need.checked_add(other.need)?,
             held: self.held.checked_add(other.held)?,
             inbound: self.inbound.checked_add(other.inbound)?,
             expected_in: self.expected_in.checked_add(other.expected_in)?,
             expected_out: self.expected_out.checked_add(other.expected_out)?,
             net: self.net.checked_add(other.net)?,
             shortfall: self.shortfall.checked_add(other.shortfall)?,
-            available: self.available.checked_add(other.available)?,
+            figures: self.figures.checked_add(other.figures)?,
         })
     }
 
-    /// The display form. A coverage that cannot be worked out is a failed lookup.
-    fn view(&self, rules: &Rules) -> LiveFoodView {
-        let coverage = if self.burn == 0 {
-            None
-        } else {
-            let Some(score) = ck_economy::food_energy::sustainability(
-                &rules.food_energy,
-                self.burn,
-                self.available,
-            ) else {
-                return LiveFoodView::FAILED;
-            };
-            Some(score / 1000)
-        };
+    fn view(&self) -> LiveFoodView {
         LiveFoodView {
             failed: false,
-            coverage_now_pm: coverage,
+            coverage_now_pm: self
+                .figures
+                .checked_div(self.burn)
+                .map(|figure| figure / 1000),
+            need_kcal: Some(self.need),
             held_kcal: Some(self.held),
             inbound_kcal: Some(self.inbound),
             expected_in_kcal: Some(self.expected_in),
@@ -517,7 +520,6 @@ pub(crate) struct PlaceFoodSummaryView {
     pub(crate) live: LiveFoodView,
     pub(crate) supper_at: Option<Date>,
     pub(crate) counted_at: Option<Date>,
-    pub(crate) forecast_days: u16,
     pub(crate) produced_kcal: u64,
     pub(crate) used_kcal: u64,
     pub(crate) lost_kcal: u64,
@@ -870,11 +872,14 @@ pub(crate) fn build_with_census(
                     (Some(rules), Some(row)) => place_view_with_paths(
                         rules,
                         row,
-                        ck_economy::contracts::PlaceEstateLocks::snapshot(row, &state.contracts)
-                            .filter(|locks| !locks.is_empty())
-                            .and_then(|locks| locks.supply_view(row, rules))
-                            .as_ref()
-                            .unwrap_or(row),
+                        (
+                            row,
+                            ck_economy::contracts::PlaceEstateLocks::snapshot(
+                                row,
+                                &state.contracts,
+                            )
+                            .as_ref(),
+                        ),
                         &context,
                         land_by_place.get(id),
                         moment,
@@ -1714,14 +1719,12 @@ fn food_energy_view(
         .any(|part| *part > 0);
     let live_food = need.and_then(|burn| {
         LiveFood::of_household(
-            u128::from(burn),
+            burn,
             food_ctx?.held_kcal(rules, place, index)?,
-            ck_economy::food_energy::inbound_kcal(rules, place, index)?,
-            c,
+            &ck_economy::food_energy::FoodAhead::of(rules, place, index)?,
         )
     });
-    let live = live_food.map_or(LiveFoodView::FAILED, |food| food.view(rules));
-    let live_food = live_food.filter(|_| !live.failed);
+    let live = live_food.map_or(LiveFoodView::FAILED, |food| food.view());
     let daily_eaten = if meal_recorded {
         c.last_food_eaten
     } else {
@@ -1797,7 +1800,6 @@ fn food_energy_view(
                 None
             },
             counted_at: Some(date),
-            forecast_days: rules.food_energy.forecast_days,
             last_month_in_kcal,
             last_month_out_kcal,
             month_closed,
@@ -1869,7 +1871,7 @@ fn place_food(
             Some(food) if food.burn == 0 => Some(sum),
             food => sum.checked_add(food.as_ref()?),
         });
-    let live = live_food.map_or(LiveFoodView::FAILED, |food| food.view(rules));
+    let live = live_food.map_or(LiveFoodView::FAILED, |food| food.view());
     let recorded = || pops.iter().filter(|pop| pop.food_energy.meal_recorded);
     let meal_recorded = recorded().next().is_some();
     let sustainability_pm = if meal_recorded {
@@ -1908,7 +1910,7 @@ fn place_food(
     let summary = PlaceFoodSummaryView {
         meal_recorded,
         no_meal_reason,
-        burn_kcal: live_food.map_or(0, |food| if live.failed { 0 } else { food.burn }),
+        burn_kcal: live_food.map_or(0, |food| food.burn),
         meal_burn_kcal: recorded()
             .map(|pop| u128::from(pop.food_energy.meal_burn_kcal))
             .sum(),
@@ -1922,7 +1924,6 @@ fn place_food(
             None
         },
         counted_at: Some(moment.date),
-        forecast_days: rules.food_energy.forecast_days,
         produced_kcal: kcal_sum(rules, &month.produced),
         used_kcal: kcal_sum(rules, &month.used_by_pops),
         lost_kcal: kcal_sum(rules, &month.lost),
@@ -2526,7 +2527,7 @@ fn place_view(
     place_view_with_paths(
         rules,
         place,
-        food_supply,
+        (food_supply, None),
         context,
         land,
         moment,
@@ -2543,7 +2544,11 @@ fn place_view(
 fn place_view_with_paths(
     rules: &Rules,
     place: &PlaceState,
-    food_supply: &PlaceState,
+    // The place whose food is counted, and what is held of its stores.
+    (food_supply, food_locks): (
+        &PlaceState,
+        Option<&ck_economy::contracts::PlaceEstateLocks>,
+    ),
     context: &ContractContext<'_>,
     land: Option<&LandCounts>,
     moment: Moment,
@@ -2559,7 +2564,12 @@ fn place_view_with_paths(
         .unwrap_or_default();
     let housing = ck_economy::housing_fill(rules, place, shelter).ok();
     let food_ctx = (!food_supply.pops.is_empty())
-        .then(|| ck_economy::food_energy::PlaceFoodContext::new(rules, food_supply))
+        .then(|| match food_locks {
+            Some(locks) => {
+                ck_economy::food_energy::PlaceFoodContext::with_locks(rules, food_supply, locks)
+            }
+            None => ck_economy::food_energy::PlaceFoodContext::new(rules, food_supply),
+        })
         .flatten();
     let building_jobs: Vec<(&BuildingState, Vec<String>)> = if place.pops.is_empty() {
         Vec::new()
@@ -2812,8 +2822,8 @@ pub(super) mod parallel_tests;
 pub(crate) mod tests {
     use super::*;
     use ck_economy::{
-        CounterBuckets, Employment, NearbyPlace, PlaceTrade, StorehouseAccounts, TradeCounters,
-        run_daily_economy_with_context,
+        CounterBuckets, Employment, NearbyPlace, PlaceTrade, PopConsumption, StorehouseAccounts,
+        TradeCounters, run_daily_economy_with_context,
     };
     use ck_log::Level;
     use ck_sim::{Canonical, Date, GameTime, Save, Scheduler, Simulation};
@@ -2880,6 +2890,7 @@ pub(crate) mod tests {
             month_opening_prices_milli: Vec::new(),
             supply_cache: ck_economy::supply::Cache::default(),
             supply_year: 768,
+            now: GameTime::from_hours(24),
             id: "fixture".to_owned(),
             counters: CounterBuckets::default(),
             pops: vec![PopState {
@@ -2933,6 +2944,7 @@ pub(crate) mod tests {
                     form: ck_economy::BuildingForm::WattleClay,
                     condition: ck_economy::building_condition::StructuralCondition::default(),
                     monthly_make: BTreeMap::new(),
+                    workers_part: ck_economy::WorkersPart::default(),
                     digging: ck_economy::Digging::default(),
                     storage: None,
                     hire_carries: BTreeMap::new(),
@@ -2941,6 +2953,7 @@ pub(crate) mod tests {
                     planned_move: None,
                     paused_owners: std::collections::BTreeMap::new(),
                     resumed: false,
+                    local_tools: ck_economy::LocalTools::default(),
                     heir: None,
                     opening_owner: None,
                     owner_type: None,
@@ -2949,7 +2962,7 @@ pub(crate) mod tests {
                     levels: 3,
                     units: 15,
                     method_levels: farm_levels,
-                    level_records: Vec::new(),
+                    level_records: ck_economy::LevelRecords::default(),
                     herds: vec![27, 18, 15, 0],
                     employment: vec![Employment {
                         sex_jobs: BTreeMap::new(),
@@ -2987,6 +3000,7 @@ pub(crate) mod tests {
                     form: ck_economy::BuildingForm::WattleClay,
                     condition: ck_economy::building_condition::StructuralCondition::default(),
                     monthly_make: BTreeMap::new(),
+                    workers_part: ck_economy::WorkersPart::default(),
                     digging: ck_economy::Digging::default(),
                     storage: None,
                     hire_carries: BTreeMap::new(),
@@ -2995,6 +3009,7 @@ pub(crate) mod tests {
                     planned_move: None,
                     paused_owners: std::collections::BTreeMap::new(),
                     resumed: false,
+                    local_tools: ck_economy::LocalTools::default(),
                     heir: None,
                     opening_owner: None,
                     owner_type: None,
@@ -3003,7 +3018,7 @@ pub(crate) mod tests {
                     levels: 1,
                     units: 0,
                     method_levels: vec![1, 0, 0],
-                    level_records: Vec::new(),
+                    level_records: ck_economy::LevelRecords::default(),
                     herds: Vec::new(),
                     employment: vec![Employment::default()],
                     stock: account,
@@ -3047,6 +3062,7 @@ pub(crate) mod tests {
             trade: PlaceTrade::default(),
             security: ck_economy::security::PlaceRecord::default(),
             dug_ground: Vec::new(),
+            opening_food: Vec::new(),
         }
     }
 
@@ -3573,7 +3589,8 @@ pub(crate) mod tests {
             byproduct_carries: BTreeMap::new(),
             paydays_at_pause: None,
             paused_month: None,
-        }];
+        }]
+        .into();
         monastery.herds = vec![0; 4];
         monastery.employment.clear();
         monastery.stock = vec![0; goods];
@@ -4614,7 +4631,7 @@ pub(crate) mod tests {
         let mut rules = shipped_rules();
         grow(&mut rules, "pasture", &[("oats", u64::MAX / 1000, 1000)]);
         let mut place = fixture(&rules);
-        place.buildings[0].level_records = vec![field(0, "pasture", false)];
+        place.buildings[0].level_records = vec![field(0, "pasture", false)].into();
         assert_eq!(
             projected_yield(
                 &rules,
@@ -4671,7 +4688,8 @@ pub(crate) mod tests {
             paydays_at_pause: None,
             paused_month: None,
             paused: false,
-        }];
+        }]
+        .into();
         (farm.method_suitability, farm.herd_grazing_sums) =
             ck_economy::derive_level_sums(&rules, def, &farm.level_records).unwrap();
         farm.employment[0].jobs.insert("peasant_labour".into(), 2);
@@ -4694,7 +4712,8 @@ pub(crate) mod tests {
         assert_eq!(yield_with(&rules, |_| {}), dairy_only);
         // Two fields of oats at full suitability, with barley at a quarter.
         let crops = |farm: &mut BuildingState| {
-            farm.level_records = vec![field(0, "pasture", false), field(1, "pasture", false)];
+            farm.level_records =
+                vec![field(0, "pasture", false), field(1, "pasture", false)].into();
         };
         let expected = 900 * 2_000 / 1_000 * hunger("oats") + 150 * 500 / 1_000 * hunger("barley");
         assert!(expected > 0);
@@ -4718,7 +4737,7 @@ pub(crate) mod tests {
         let mut place = fixture(&rules);
         place.buildings[0].levels = 1;
         place.buildings[0].method_levels = vec![1, 0];
-        place.buildings[0].level_records = vec![field(0, "pasture", false)];
+        place.buildings[0].level_records = vec![field(0, "pasture", false)].into();
         place.buildings[0].herds = vec![0, 0, 0];
         assert_eq!(
             yield_with_fertility(&rules, place.clone(), Some(825)),
@@ -4779,7 +4798,8 @@ pub(crate) mod tests {
             field(0, "pasture", false),
             field(1, "bog", false),
             field(2, "pasture", true),
-        ];
+        ]
+        .into();
         let land = LandCounts {
             land_cells: BTreeMap::from([("pasture".to_owned(), 10), ("bog".to_owned(), 20)]),
             fertility_pm: BTreeMap::from([
@@ -4815,7 +4835,7 @@ pub(crate) mod tests {
         rich.buildings[0].levels = 1;
         rich.buildings[0].method_levels = vec![1, 0];
         rich.buildings[0].herds = vec![0, 0, 0];
-        rich.buildings[0].level_records = vec![field(0, "pasture", false)];
+        rich.buildings[0].level_records = vec![field(0, "pasture", false)].into();
         let mut poor = rich.clone();
         poor.id = "poor".to_owned();
         let land = BTreeMap::from([
@@ -5251,36 +5271,40 @@ pub(crate) mod tests {
     #[test]
     fn place_food_adds_up_each_household_and_keeps_the_last_supper_apart() {
         // The last supper's headline and the food counted now are two figures.
-        let (rules, mut place) = men_of_a_thousand_kcal(&[(100_000, 200_000, 0)]);
+        // It is 2 January: with even food the leanest day is the last of the view, 395 days on.
+        let (rules, mut place) = men_of_a_thousand_kcal(&[(100_000, 216_000, 0)]);
         ate(&mut place.pops[0], 1_140_000);
         let before = view_for_place(&rules, place.clone());
         assert_eq!(before.sustainability_pm, Some(1140));
         assert_eq!(before.pops[0].food_energy.sustainability_pm, Some(1140));
         assert_eq!(
             before.pops[0].food_energy.live.coverage_now_pm,
-            Some(821),
-            "300,000 of 365,000"
+            Some(800),
+            "316,000 of 395,000"
         );
         assert_eq!(before.food_summary.live, before.pops[0].food_energy.live);
         place.pops[0].consumption.food_history.advance_month();
         let after = view_for_place(&rules, place);
         assert_eq!(after.pops[0].food_energy.sustainability_pm, Some(1140));
-        assert!(after.pops[0].food_energy.live.coverage_now_pm < Some(821));
+        // January turned without its food, so that its 18,000 are still to come this month.
+        assert_eq!(after.pops[0].food_energy.live.coverage_now_pm, Some(845));
 
         // One household with a recorded supper and one without: the headline is the first's alone, the live amounts both's.
-        let (rules, mut place) = men_of_a_thousand_kcal(&[(365_000, 0, 0), (73_000, 0, 0)]);
+        let (rules, mut place) = men_of_a_thousand_kcal(&[(395_000, 0, 0), (79_000, 0, 0)]);
         ate(&mut place.pops[0], 1_000_000);
         let mixed = view_for_place(&rules, place);
         assert_eq!(mixed.sustainability_pm, Some(1000));
         assert_eq!(mixed.food_summary.meal_burn_kcal, 1000);
         assert_eq!(mixed.food_summary.eaten_kcal, 1000);
         assert_eq!(mixed.food_summary.burn_kcal, 2000);
-        assert_eq!(mixed.food_summary.live.held_kcal, Some(438_000));
+        assert_eq!(mixed.food_summary.live.held_kcal, Some(474_000));
+        assert_eq!(mixed.food_summary.live.need_kcal, Some(790_000));
         assert_eq!(mixed.food_summary.live.coverage_now_pm, Some(600));
         assert_eq!(mixed.pops[1].food_energy.sustainability_pm, Some(200));
 
-        // One household's shortfall is never paid from the other's store.
-        let (rules, place) = men_of_a_thousand_kcal(&[(0, 0, 365_000), (365_000, 0, 0)]);
+        // One household's shortfall is never paid from the other's store. It pays out 30,000 on each month after this one, so its
+        // leanest day is the last of February, 58 days on.
+        let (rules, place) = men_of_a_thousand_kcal(&[(10_000, 0, 360_000), (395_000, 0, 0)]);
         let of = |score: Option<u128>, break_pantry: bool| {
             let mut place = place.clone();
             for pop in &mut place.pops {
@@ -5297,7 +5321,7 @@ pub(crate) mod tests {
         let alone = |index: usize| estimate.pops[index].food_energy.live;
         assert_eq!(
             (alone(0).coverage_now_pm, alone(0).shortfall_kcal),
-            (Some(0), Some(365_000))
+            (Some(0), Some(20_000))
         );
         assert_eq!(
             (alone(1).coverage_now_pm, alone(1).shortfall_kcal),
@@ -5308,10 +5332,11 @@ pub(crate) mod tests {
             let live = view.food_summary.live;
             assert_eq!(view.sustainability_pm, Some(headline));
             assert_eq!(live.coverage_now_pm, Some(500));
-            assert_eq!(live.held_kcal, Some(365_000));
-            assert_eq!(live.net_expected_kcal, Some(-365_000));
-            assert_eq!(live.expected_out_kcal, Some(365_000));
-            assert_eq!(live.shortfall_kcal, Some(365_000));
+            assert_eq!(live.need_kcal, Some(58_000 + 395_000));
+            assert_eq!(live.held_kcal, Some(405_000));
+            assert_eq!(live.net_expected_kcal, Some(-30_000));
+            assert_eq!(live.expected_out_kcal, Some(30_000));
+            assert_eq!(live.shortfall_kcal, Some(20_000));
         }
 
         // A lookup that fails leaves the place without a live figure, never with one that left a household out.
@@ -5336,7 +5361,7 @@ pub(crate) mod tests {
         assert_eq!(live.held_kcal, Some(held));
         assert_eq!(
             live.coverage_now_pm,
-            Some((held * 1_000_000 + 365_000) / 730_000 / 1000)
+            Some((held * 1_000_000 + 395_000) / 790_000 / 1000)
         );
         assert_eq!(stores.sustainability_pm, live.coverage_now_pm);
         let food = &burns.food_summary;

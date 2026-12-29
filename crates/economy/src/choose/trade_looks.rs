@@ -247,6 +247,7 @@ pub(crate) fn run_looks(
     built: &[(usize, u32)],
     ways: &mut dyn Ways,
     observer: &mut dyn LookObserver,
+    latitudes: &BTreeMap<String, i32>,
 ) -> Result<(), DataError> {
     // An economy that runs without the application's opening writes its first reports here, before any trader acts (CK-653). Every place
     // has a report or none has, so the first place tells.
@@ -258,6 +259,9 @@ pub(crate) fn run_looks(
         trade::open_market_reports(rules, &mut state.places)?;
     }
     let mut cache = LookCache::new(state.places.len());
+    for (latitude, place) in cache.latitudes.iter_mut().zip(&state.places) {
+        *latitude = latitudes.get(&place.id).copied();
+    }
     run_looks_with_cache(rules, state, now, built, ways, observer, &mut cache)
 }
 
@@ -325,7 +329,8 @@ pub(super) fn run_looks_with_cache(
             let mut mutated = false;
             match decision {
                 Some(Decision::Trade(plan)) => {
-                    state.order_trade(rules, place, pop, *plan, now)?;
+                    let latitude = cache.latitudes[place];
+                    state.order_trade_at(rules, place, pop, *plan, now, latitude)?;
                     observer.observe(LookEvent::Trade);
                     trade::start_new_job(rules, state, place, now)?;
                     mutated = true;
@@ -339,6 +344,7 @@ pub(super) fn run_looks_with_cache(
                         parts.as_ref(),
                         Some(*trip),
                         now,
+                        cache.latitudes[place],
                     )?;
                     observer.observe(LookEvent::Build);
                     trade::start_new_job(rules, state, place, now)?;
@@ -610,7 +616,8 @@ pub(super) fn work_destination(
     let entry = if let Some(cached) = cached {
         cached
     } else {
-        match CachedPlace::build(input.rules, input.state, destination) {
+        let latitude = cache.latitudes[destination];
+        match CachedPlace::build_at(input.rules, input.state, destination, latitude) {
             Ok(entry) => outcome.snapshot.insert(entry),
             Err(problem) => {
                 outcome.worked = Err(problem);
@@ -700,6 +707,7 @@ impl EconomyState {
         parts: Option<&VehicleParts>,
         trip: Option<Trip>,
         now: u64,
+        latitude_e4: Option<i32>,
     ) -> Result<u64, DataError> {
         let id = rules
             .vehicles
@@ -707,7 +715,7 @@ impl EconomyState {
             .ok_or_else(|| missing_data("trade.order_build".to_owned(), "vehicle kind is missing"))?
             .id
             .clone();
-        let number = self.order_build_of(rules, place, pop, &id, parts, now)?;
+        let number = self.order_build_of(rules, place, pop, &id, (parts, now), latitude_e4)?;
         if let Some(job) = self.places[place]
             .trade
             .jobs

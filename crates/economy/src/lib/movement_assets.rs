@@ -16,6 +16,17 @@ pub struct PlannedSource {
     pub ground: Option<String>,
 }
 
+/// The new levels of one method in a move, beside those of its target (CK-776).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlannedLevels {
+    /// The method index.
+    pub method: u32,
+    /// Ground for each new level.
+    pub grounds: Vec<Option<String>>,
+    /// Ore claims planned for each new level, empty for other methods.
+    pub ore_claims: Vec<ore_claims::SavedOreClaim>,
+}
+
 /// A move saved between its decision day and the next first of the month.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlannedMove {
@@ -29,6 +40,8 @@ pub struct PlannedMove {
     pub target: u32,
     /// Destination ground for each new level.
     pub grounds: Vec<Option<String>>,
+    /// The new levels of other work that feed the destination's, placed with them or not at all (CK-776).
+    pub feeders: Vec<PlannedLevels>,
     /// A downsize instead of a move (CK-541 §3.5): the record numbers it removes, in the order the look saved. The unused
     /// units go first and are not listed. A downsize has no sources, target or grounds.
     pub downsize: Option<Vec<u32>>,
@@ -50,6 +63,22 @@ impl Canonical for PlannedSource {
     }
 }
 
+impl Canonical for PlannedLevels {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        self.method.encode(out)?;
+        self.grounds.encode(out)?;
+        self.ore_claims.encode(out)
+    }
+
+    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
+        Ok(Self {
+            method: u32::decode(input)?,
+            grounds: Vec::<Option<String>>::decode(input)?,
+            ore_claims: Vec::decode(input)?,
+        })
+    }
+}
+
 impl Canonical for PlannedMove {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
         self.records_version.encode(out)?;
@@ -57,6 +86,7 @@ impl Canonical for PlannedMove {
         self.target.encode(out)?;
         self.grounds.encode(out)?;
         self.ore_claims.encode(out)?;
+        self.feeders.encode(out)?;
         self.downsize.encode(out)
     }
 
@@ -67,6 +97,7 @@ impl Canonical for PlannedMove {
             target: u32::decode(input)?,
             grounds: Vec::<Option<String>>::decode(input)?,
             ore_claims: Vec::decode(input)?,
+            feeders: Vec::<PlannedLevels>::decode(input)?,
             downsize: Option::<Vec<u32>>::decode(input)?,
         })
     }
@@ -433,11 +464,15 @@ pub(super) fn transfer_wage_claims(
             false
         };
         let building = &mut place.buildings[index];
+        let mut claims_moved = 0_u64;
         for claims in [&mut building.wage_arrears, &mut building.wage_current] {
             let Some(amount) = claims.get(&source_slot).copied() else {
                 continue;
             };
             let share = scaled_share(amount, moved, size)?;
+            claims_moved = claims_moved
+                .checked_add(share)
+                .ok_or_else(|| missing_data("movement.claim".into(), "claims overflow"))?;
             if share == amount {
                 claims.remove(&source_slot);
             } else {
@@ -450,6 +485,17 @@ pub(super) fn transfer_wage_claims(
                 })?;
             }
         }
+        // What the home has drawn of its pay goes with its claims (CK-796).
+        let heir = destination_slot.filter(|_| !destination_owns);
+        let worked = &place.trade.worked_days_millionths;
+        crate::workers_part::claims_moved(
+            building,
+            worked,
+            index,
+            (source_slot, heir),
+            claims_moved,
+        )
+        .ok_or_else(|| missing_data("movement.claim".into(), "worth drawn overflow"))?;
     }
     Ok(())
 }

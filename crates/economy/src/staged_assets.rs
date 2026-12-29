@@ -455,8 +455,10 @@ fn transfer_validated(
         } else {
             false
         };
-        let building = &mut next.places[source.0].buildings[index];
+        let place = &mut next.places[source.0];
+        let building = &mut place.buildings[index];
         let remaining_claims = &mut next_snapshot.claims_remaining[index];
+        let mut claims_moved = 0_u64;
         for (claims, amount, remaining) in [
             (&mut building.wage_arrears, arrears, &mut remaining_claims.0),
             (&mut building.wage_current, current, &mut remaining_claims.1),
@@ -465,6 +467,7 @@ fn transfer_validated(
             let moved =
                 share(amount, *remaining, people, snapshot.size, held, last).ok_or_else(fail)?;
             *remaining = remaining.checked_sub(moved).ok_or_else(fail)?;
+            claims_moved = claims_moved.checked_add(moved).ok_or_else(fail)?;
             if moved == held {
                 claims.remove(&source_slot);
             } else {
@@ -475,6 +478,12 @@ fn transfer_validated(
                 *target = target.checked_add(moved).ok_or_else(fail)?;
             }
         }
+        // What the home has drawn of its pay goes with its claims (CK-796).
+        let heir = (source.0 == destination.0 && !destination_owns).then_some(destination_slot);
+        let worked = &place.trade.worked_days_millionths;
+        let homes = (source_slot, heir);
+        crate::workers_part::claims_moved(building, worked, index, homes, claims_moved)
+            .ok_or_else(fail)?;
     }
     let held = next.places[source.0].pops[source.1]
         .consumption

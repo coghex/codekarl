@@ -1,9 +1,5 @@
 use super::*;
 
-fn monthly_make(rules: &Rules, place: &PlaceState) -> Vec<Vec<u64>> {
-    vec![vec![0; rules.goods.len()]; place.buildings.len()]
-}
-
 #[test]
 fn pop_spoilage_matches_all_five_worked_rows() {
     let rules = shipped();
@@ -18,7 +14,7 @@ fn pop_spoilage_matches_all_five_worked_rows() {
         let mut place = place(&rules, 1);
         place.pops[0].stock[g] = units;
         let mut ledger = PlaceLedger::new(&rules, &place).unwrap();
-        let mut make = monthly_make(&rules, &place);
+        let mut make = MonthMake::new(&rules, &place).unwrap();
         for _ in 0..days {
             losses::spoil(
                 &rules,
@@ -65,7 +61,7 @@ fn granary_oats_and_storehouse_account_ages_are_independent() {
         .or_default()
         .set(u32::try_from(milk).unwrap(), 500_000);
     let mut ledger = PlaceLedger::new(&rules, &place).unwrap();
-    let mut make = monthly_make(&rules, &place);
+    let mut make = MonthMake::new(&rules, &place).unwrap();
     losses::spoil(
         &rules,
         &mut place,
@@ -105,8 +101,8 @@ fn spoilage_debits_old_stock_before_this_months_make() {
     let mut place = empty_fixture(&rules, farm(&rules, &[("mixed_farming", 1)], "pasture"));
     place.buildings[0].stock[g] = 10;
     let mut ledger = PlaceLedger::new(&rules, &place).unwrap();
-    let mut make = monthly_make(&rules, &place);
-    make[0][g] = 4;
+    let mut make = MonthMake::new(&rules, &place).unwrap();
+    make.kept[0][g] = 4;
     losses::spoil(
         &rules,
         &mut place,
@@ -118,5 +114,5 @@ fn spoilage_debits_old_stock_before_this_months_make() {
     .unwrap();
     assert_eq!(ledger.physical_loss[g], 7);
     assert_eq!(place.buildings[0].stock[g], 3);
-    assert_eq!(make[0][g], 3);
+    assert_eq!(make.kept[0][g], 3);
 }

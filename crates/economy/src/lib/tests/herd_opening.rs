@@ -37,7 +37,7 @@ fn herd_room_and_soft_limit_use_species_levels_and_shared_herders() {
     sheep_record.number = 1;
     sheep_record.method += 1;
     sheep_record.ground = Some("mountain".into());
-    building.level_records = vec![cattle_record, sheep_record];
+    building.level_records = vec![cattle_record, sheep_record].into();
     building.method_levels = vec![0; rules.buildings[farm_index].methods.len()];
     building.method_levels[cattle_index] = 1;
     building.method_levels[cattle_index + 1] = 1;

@@ -83,7 +83,8 @@ fn works(rules: &Rules, place: &mut PlaceState, kind: &str, owners: &[(u32, u64)
         u32::try_from(method).unwrap(),
         Some(ground),
         13,
-    )];
+    )]
+    .into();
     building.method_levels.fill(0);
     building.method_levels[method] = 1;
     building.paused_owners = owners.iter().copied().collect();
@@ -291,7 +292,7 @@ fn ck762_the_owner_counts_what_its_store_takes_and_its_workshop_leaves() {
     works(&rules, &mut place, "lumber_camp", &[(0, 1000)]);
     let kiln = add_building(&rules, &mut place, "lime_kiln", 1);
     let building = &mut place.buildings[kiln];
-    building.level_records = vec![crate::tests::level(0, 0, None, 13)];
+    building.level_records = vec![crate::tests::level(0, 0, None, 13)].into();
     building.paused_owners = BTreeMap::from([(0, 1000)]);
     let (floor, sold) = noon(&rules, &place, on(769, 1, 1));
     near(floor[0], 514_942);

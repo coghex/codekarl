@@ -481,10 +481,6 @@ pub fn choose_claim(
 ///
 /// # Errors
 /// Identifies the place, building and failed claim rule.
-#[expect(
-    clippy::too_many_lines,
-    reason = "Every level and plan is checked against the one index of held cells, in the order of the levels."
-)]
 pub fn validate_saved_claims(
     rules: &crate::Rules,
     land_by_place: &BTreeMap<String, crate::LandCounts>,
@@ -571,25 +567,8 @@ pub fn validate_saved_claims(
             }
             if let Some(plan) = &building.planned_move {
                 let name = format!("place {} building {} pending move", place.id, building.kind);
-                let Some(target) = definition.methods.get(plan.target as usize) else {
-                    continue;
-                };
-                if target.id != ORE_METHOD {
-                    check_pending_cuts(rules, land, target, plan)
-                        .map_err(|reason| format!("{name}: {reason}"))?;
-                    continue;
-                }
-                if plan.ore_claims.len() != plan.grounds.len() {
-                    return Err(format!("{name}: claim count does not match destinations"));
-                }
-                let mut seen = BTreeSet::new();
-                for claim in &plan.ore_claims {
-                    validate_one_claim(claim, &candidates)
-                        .map_err(|reason| format!("{name}: {reason}"))?;
-                    if !claim.cells.iter().all(|cell| seen.insert(*cell)) {
-                        return Err(format!("{name}: repeated cell in plan"));
-                    }
-                }
+                check_pending_claims(rules, land, definition, &candidates, plan)
+                    .map_err(|reason| format!("{name}: {reason}"))?;
             }
         }
         if let Some(land) = land
@@ -700,16 +679,55 @@ fn cuts_wood_or_turf(method: &crate::Method) -> bool {
     free_ground::CutGround::named(&method.resource).is_some() && method.cells_per_level.is_some()
 }
 
+/// Check the destinations and claims of all the new levels of a pending move. No cell may be planned twice.
+fn check_pending_claims(
+    rules: &crate::Rules,
+    land: Option<&crate::LandCounts>,
+    definition: &crate::BuildingType,
+    candidates: &[OutsideCell],
+    plan: &crate::PlannedMove,
+) -> Result<(), &'static str> {
+    let feeders = plan
+        .feeders
+        .iter()
+        .map(|levels| (levels.method, &levels.grounds, &levels.ore_claims));
+    let mut seen = BTreeSet::new();
+    for (method, grounds, claims) in feeders.chain([(plan.target, &plan.grounds, &plan.ore_claims)])
+    {
+        let Some(target) = definition.methods.get(method as usize) else {
+            continue;
+        };
+        if target.id == ORE_METHOD {
+            if claims.len() != grounds.len() {
+                return Err("claim count does not match destinations");
+            }
+            for claim in claims {
+                validate_one_claim(claim, candidates)?;
+            }
+        } else {
+            check_pending_cuts(rules, land, target, grounds, claims)?;
+        }
+        if !claims
+            .iter()
+            .flat_map(|claim| &claim.cells)
+            .all(|cell| seen.insert(*cell))
+        {
+            return Err("repeated cell in plan");
+        }
+    }
+    Ok(())
+}
+
 /// Check the destinations and entries of a pending move into any method but ore.
 fn check_pending_cuts(
     rules: &crate::Rules,
     land: Option<&crate::LandCounts>,
     target: &crate::Method,
-    plan: &crate::PlannedMove,
+    grounds: &[Option<String>],
+    claims: &[SavedOreClaim],
 ) -> Result<(), &'static str> {
     if cuts_wood_or_turf(target)
-        && plan
-            .grounds
+        && grounds
             .iter()
             .any(|ground| ground.as_deref() != Some(target.resource.as_str()))
     {
@@ -717,7 +735,7 @@ fn check_pending_cuts(
     }
     let cut = rules.outside_ground.reach_of(target);
     let place = land.and_then(|land| land.ore_reach.as_ref());
-    if plan.ore_claims.is_empty() {
+    if claims.is_empty() {
         // No move founds a level across the water, and a missing claim does not make its ground local (CK-740).
         return if cut
             .zip(place)
@@ -731,15 +749,7 @@ fn check_pending_cuts(
     let (ground, reach) = cut.ok_or("claims on another method")?;
     let place = place.ok_or("outside cell is not free ground for the place")?;
     let need = u64::from(target.cells_per_level.unwrap_or(0));
-    free_ground::check_cut_plan(
-        &plan.ore_claims,
-        plan.grounds.len(),
-        need,
-        place,
-        ground,
-        reach,
-    )
-    .map(|_| ())
+    free_ground::check_cut_plan(claims, grounds.len(), need, place, ground, reach).map(|_| ())
 }
 
 fn validate_one_claim(

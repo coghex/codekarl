@@ -44,6 +44,7 @@ fn a_non_growing_move_is_mature_and_drops_old_accounts() {
             paydays_at_pause: None,
             paused_month: None,
         }]
+        .into()
     );
     assert_eq!(farm.method_levels, vec![0, 0, 1, 0]);
     let def = definition(&rules, farm).unwrap();

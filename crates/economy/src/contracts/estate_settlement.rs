@@ -347,12 +347,12 @@ fn alms_receivers(
     rules: &crate::Rules,
     place: &crate::PlaceState,
 ) -> Result<Vec<usize>, &'static str> {
-    let storehouse = place
-        .buildings
-        .iter()
-        .find(|building| building.storehouse_accounts.is_some());
-    let mut order = crate::alms_order(rules, &place.pops, storehouse)
-        .map_err(|_| "estate alms order invalid")?;
+    let mut order = crate::alms_order(
+        rules,
+        &place.pops,
+        &crate::storehouse_accounts(&place.buildings),
+    )
+    .map_err(|_| "estate alms order invalid")?;
     order.retain(|&index| {
         let pop = &place.pops[index];
         matches!(pop.kind.as_str(), "peasant" | "labourer")

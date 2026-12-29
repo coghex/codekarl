@@ -19,6 +19,7 @@ impl RawBuildingDay<'_> {
         if building.level_records.is_empty() {
             return Ok(PreparedDailyInputs {
                 tool_needs_milli: Vec::new(),
+                uses: upkeep::ToolUse::default(),
                 other_factors_pm: Vec::new(),
                 opened: vec![0; self.rules.goods.len()],
             });
@@ -62,9 +63,20 @@ impl RawBuildingDay<'_> {
         )?;
         let other_factors_pm =
             upkeep::finish_daily(self.definition, &mut staged, &other, &allocations)?;
+        let days = exact.map_or_else(
+            || {
+                let whole = staffed.iter().map(|&days| {
+                    ck_sim::exact_ratio::ExactRatio::from_unsigned(days.into(), 1_000_000)
+                });
+                std::borrow::Cow::Owned(whole.collect::<Vec<_>>())
+            },
+            std::borrow::Cow::Borrowed,
+        );
+        let uses = upkeep::ToolUse::of(self.rules, self.definition, &staged, &pools, &days);
         *building = staged;
         Ok(PreparedDailyInputs {
             tool_needs_milli,
+            uses,
             other_factors_pm,
             opened,
         })

@@ -124,7 +124,8 @@ fn fifteen_decision(
     let _fixed = fix_place_wants(&state.places[0].id, wants.clone());
     let place = state.places[0].clone();
     let mut context =
-        PlaceLookContext::new(&rules, &place, &land, &wants, 12, Some(YEAR), &prices).unwrap();
+        PlaceLookContext::new(&rules, &place, &land, &wants, 12, Some(YEAR), &prices, None)
+            .unwrap();
     let standing = downsize::Standing::new(
         &rules,
         &place,
@@ -168,7 +169,7 @@ fn fifteen_decision(
         .best_after(&rules, &place, &context.quality, &prices, &look.after)
         .unwrap();
     let mut scheduled = state.places[0].clone();
-    plan_place_switches(&rules, &mut scheduled, &land, decision_day(), 0).unwrap();
+    plan_place_switches(&rules, &mut scheduled, &land, decision_day(), 0, None).unwrap();
     let plan = scheduled.buildings[0].planned_move.clone();
     state.places[0].buildings[0].planned_move = plan.clone();
     (

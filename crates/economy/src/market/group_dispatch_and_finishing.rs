@@ -53,6 +53,7 @@ pub(super) fn run_group_market(
         let taste = (!cultures.is_empty()).then(|| TasteSnapshot {
             cultures,
             present: &input.presence[lp],
+            latitude_e4: noon.and_then(|noon| noon.latitude_e4(&input.places[lp].id)),
         });
         // The opening's single market is before the first noon, so nobody supplies a building there.
         let parts = if opening {
@@ -64,6 +65,8 @@ pub(super) fn run_group_market(
                 &input.opening_prices[lp],
                 &input.locks[lp],
                 taste.as_ref(),
+                noon.and_then(|noon| noon.food.get(input.place_indices[lp]))
+                    .cloned(),
             )?)
         };
         if let Some(dig_day) = noon.and_then(|noon| noon.dig.as_ref()) {

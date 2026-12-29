@@ -219,7 +219,8 @@ fn the_picture_shades_free_forest_and_bog_and_colours_the_cells_cut_there() {
         upkeep_year: BTreeMap::new(),
         last_switch: None,
         byproduct_carries: BTreeMap::new(),
-    }];
+    }]
+    .into();
     let (digging, held) = claimed_ground(&economy).unwrap();
     assert!(digging.is_empty(), "own bog cells are no ore");
     let pixels = ore_claim_pixels(&scenario, &grounds, &digging, &held).unwrap();

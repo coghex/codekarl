@@ -68,7 +68,8 @@ fn butchering_forecast_includes_the_coming_months_births() {
             MATURE_PAYDAYS,
         ),
         level(1, u32::try_from(butcher).unwrap(), None, MATURE_PAYDAYS),
-    ];
+    ]
+    .into();
     building.method_levels = vec![0; farm.methods.len()];
     building.method_levels[herding] = 1;
     building.method_levels[butcher] = 1;

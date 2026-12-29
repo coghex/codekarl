@@ -23,8 +23,10 @@ mod tests;
 
 mod candidate_evaluation;
 mod capacity_look;
+mod chains;
 mod fractions;
 mod free_ground;
+mod fresh_food;
 mod ground_capacity;
 mod herd_switches;
 mod job_ranking;
@@ -34,16 +36,23 @@ mod look_dispatch;
 mod market_wants;
 mod monthly_forecasts;
 mod monthly_pause;
+mod more_food;
+mod place_food;
 mod projected_output;
 mod projected_staffing;
 mod saved_moves;
 mod single_level_look;
+mod spare;
 mod structural_losses;
 mod wage_offers;
+mod work_given_up;
+mod work_made;
+mod work_wants;
 mod worker_settlement;
 
 use candidate_evaluation::CandidateKey;
 use candidate_evaluation::CandidateParts;
+use candidate_evaluation::SourceEvaluation;
 use candidate_evaluation::add_quantities;
 use candidate_evaluation::candidate_key;
 use candidate_evaluation::candidate_parts;
@@ -56,6 +65,11 @@ use capacity_look::CandidateResults;
 #[cfg(test)]
 use capacity_look::gather_in_candidate_order;
 use capacity_look::look_capacity;
+
+use chains::Chains;
+use chains::LevelGroup;
+use chains::WorkSet;
+use chains::supplied;
 
 pub use fractions::Fraction;
 pub use fractions::SignedFraction;
@@ -99,7 +113,10 @@ pub(crate) use level_settlement::AfterState;
 #[cfg(test)]
 use level_settlement::SettlementContext;
 use level_settlement::candidate_for_move;
+use level_settlement::founded_herd;
+use level_settlement::founds_land;
 use level_settlement::make_move;
+use level_settlement::new_level;
 #[cfg(test)]
 use level_settlement::replace_levels;
 pub(super) use level_settlement::validate_carries_across_levels;
@@ -125,6 +142,7 @@ use look_dispatch::own_look_place_id;
 pub(super) use look_dispatch::plan_place_switches;
 pub(super) use look_dispatch::weighed_today;
 
+use market_wants::Counted;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use market_wants::FixedPlaceWants;
 use market_wants::Wanted;
@@ -133,12 +151,17 @@ use market_wants::WantedBase;
 pub use market_wants::fix_place_wants;
 use market_wants::fixed_place_wants;
 use market_wants::own_output;
+use market_wants::paid_units;
 use market_wants::positive_difference;
 use market_wants::value;
+#[cfg(test)]
+use market_wants::value_by_good;
+use market_wants::value_with_cuts;
 #[cfg(test)]
 use market_wants::wanted;
 use market_wants::wanted_base;
 use market_wants::wanted_without;
+use market_wants::wants_of_others;
 
 use monthly_forecasts::CrewFactors;
 use monthly_forecasts::LevelForecast;
@@ -174,6 +197,9 @@ use projected_staffing::projected_staffing_nominal;
 use projected_staffing::scale_fraction;
 use projected_staffing::staffing;
 
+use fresh_food::FreshWants;
+use fresh_food::household_wants;
+
 use free_ground::claims_after;
 use free_ground::cutting_reach;
 use free_ground::joint_budget;
@@ -191,9 +217,17 @@ use saved_moves::release_saved_sources;
 pub(super) use saved_moves::run_place_switches;
 pub(super) use saved_moves::run_place_switches_with_estates;
 #[cfg(test)]
-use saved_moves::saved_grounds_fit;
+use saved_moves::saved_groups;
 
 use single_level_look::look_in_year_with_context;
+
+#[cfg(test)]
+use more_food::Asked;
+use more_food::{Making, Meals};
+use place_food::{Eaters, FoodBefore, NewOutput, RecipeYield, Standing, less, lost_by};
+
+use spare::Allocations;
+use spare::to_spare;
 
 use structural_losses::HerdSwitch;
 pub use structural_losses::StructuralUpkeepOutcome;
@@ -210,6 +244,24 @@ pub(super) use wage_offers::business_value_at;
 pub(super) use wage_offers::commit_wage_offers;
 pub(super) use wage_offers::commit_wage_offers_for_days;
 pub(super) use wage_offers::paid_share;
+
+use work_given_up::GivenUp;
+use work_given_up::ReplayInput;
+use work_given_up::earned;
+use work_given_up::gain;
+use work_given_up::joint_value;
+use work_given_up::keep_heads;
+use work_given_up::margin;
+use work_given_up::vacant_year;
+use work_made::goods_made;
+use work_made::makes_more;
+
+use work_wants::WorkWants;
+use work_wants::goods_at_hand;
+use work_wants::has_some;
+use work_wants::held_free;
+use work_wants::takes;
+use work_wants::work_wants;
 
 #[cfg(test)]
 use worker_settlement::Freed;

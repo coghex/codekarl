@@ -201,6 +201,8 @@ fn two_paydays_are_added_before_the_demand_cap() {
         jobs: vec![Fraction::integer(0); rules.goods.len()],
         heat: Fraction::integer(0),
         heat_over: Fraction::integer(0),
+        classes: BTreeMap::new(),
+        fresh: FreshWants::default(),
     };
     want.goods[oats] = Fraction::integer(10);
     assert_eq!(
@@ -243,6 +245,8 @@ fn zero_quantity_value_matches_the_full_calculation_for_fuel_and_goods() {
         jobs: vec![Fraction::ratio(2, 3); 3],
         heat: Fraction::ratio(7, 5),
         heat_over: Fraction::integer(0),
+        classes: BTreeMap::new(),
+        fresh: FreshWants::default(),
     };
     let choices = [
         Fraction::integer(0),
@@ -273,6 +277,8 @@ fn fuel_fills_its_job_before_the_remaining_heat() {
         jobs: vec![Fraction::integer(1)],
         heat: Fraction::ratio(7, 10),
         heat_over: Fraction::integer(0),
+        classes: BTreeMap::new(),
+        fresh: FreshWants::default(),
     };
     assert_eq!(
         value(&rules, &[Fraction::integer(1)], &want, &[100]),
@@ -292,6 +298,8 @@ fn fuel_fills_its_job_before_the_remaining_heat() {
         jobs: vec![Fraction::integer(1)],
         heat: Fraction::integer(1),
         heat_over: Fraction::integer(0),
+        classes: BTreeMap::new(),
+        fresh: FreshWants::default(),
     };
     assert_eq!(
         value(&rules, &[Fraction::integer(2)], &default_heat, &[100]),
@@ -311,10 +319,20 @@ fn ck729_a_fuel_ordered_as_light_counts_once_beside_the_job_that_needs_it() {
     place.pops[0].dependents = 0;
     let jobs = BTreeMap::from([("tallow".to_owned(), 7)]);
     let tallow = crate::tests::good_at(&rules, "tallow");
-    let base = wanted_base(&rules, &place, &jobs, 3, &quality, 1, &place.prices_milli).unwrap();
+    let base = wanted_base(
+        &rules,
+        &place,
+        &jobs,
+        3,
+        &quality,
+        1,
+        &place.prices_milli,
+        None,
+    )
+    .unwrap();
     let mut own = vec![Fraction::integer(0); rules.goods.len()];
     own[tallow] = base.produced[tallow].clone();
-    let want = wanted_without(&rules, &base, &own);
+    let want = wanted_without(&rules, &base, 0, &own);
     // A hundred monks order 292 pounds for a year's share of light, and the job needs seven.
     assert_eq!(want.jobs[tallow], Fraction::integer(292 + 7));
     assert_eq!(want.goods[tallow], Fraction::integer(0));

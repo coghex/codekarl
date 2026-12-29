@@ -32,6 +32,7 @@ fn drawn(
     animals[CATTLE] = lack;
     let nothing = vec![0; rules.goods.len()];
     let prices = place.prices_milli.clone();
+    let mut store = food_lots::FoodStore::plain(rules, place, locks, &prices).unwrap();
     trade::take(
         rules,
         place,
@@ -43,6 +44,7 @@ fn drawn(
         &nothing,
         &mut spoilage::Ages::default(),
         for_vehicle,
+        &mut store,
     )
     .unwrap()
     .animals[CATTLE]

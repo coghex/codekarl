@@ -5,7 +5,9 @@ use std::{collections::BTreeMap, path::Path};
 use super::*;
 use crate::{
     Date, Ground, LandCounts, Placing, Recipe, ScenarioEconomy, Site, StartDefaults, StartLocation,
-    StartOverride, build_structural_state, level_candidates, make_pop, tests::tiny_rules,
+    StartOverride, build_structural_state, level_candidates, make_pop,
+    opening_hands::{Crew, FreeHands, tests::hands},
+    tests::tiny_rules,
 };
 
 mod part_tests;
@@ -84,6 +86,8 @@ fn candidate(index: usize, output: &[(usize, u128)]) -> Candidate {
         accompanies: Vec::new(),
         cut: None,
         burnt: None,
+        keeps: None,
+        crew: Crew::default(),
     }
 }
 
@@ -554,6 +558,11 @@ fn the_herds_and_shearers_are_those_of_levels_shared_evenly() {
 /// The levels of a monastery of `units` with a one-unit method making `small` bushels of oats a year for one
 /// worker, and farming, which makes 900 for six and brings the brewer with it if there is a unit for them.
 fn monastery_of(units: u32, small: u64) -> Vec<String> {
+    let rules = monastery_rules(small);
+    staffed_monastery(&rules, units, None).0
+}
+
+fn monastery_rules(small: u64) -> Rules {
     let mut rules = shipped();
     let monastery = rules
         .buildings
@@ -573,12 +582,23 @@ fn monastery_of(units: u32, small: u64) -> Vec<String> {
         method.byproducts.clear();
         method.annual_output = BTreeMap::from([("oats".to_owned(), oats)]);
     }
-    let monastery = monastery.clone();
-    let pops = [make_pop(&rules, "peasant", "connachta", "christianity", 1000).unwrap()];
-    let mut demand = StartDemand::with_fuel_climate(&rules, &pops, 365, 0, LATITUDE).unwrap();
+    rules
+}
+
+/// The levels of a monastery of `units` with these people, or with all it can use, and whom they leave.
+fn staffed_monastery(
+    rules: &Rules,
+    units: u32,
+    hands: Option<FreeHands>,
+) -> (Vec<String>, Option<FreeHands>) {
+    let mut buildings = rules.buildings.iter();
+    let monastery = buildings.find(|building| building.id == "monastery");
+    let monastery = monastery.unwrap();
+    let pops = [make_pop(rules, "peasant", "connachta", "christianity", 1000).unwrap()];
+    let mut demand = StartDemand::with_fuel_climate(rules, &pops, 365, 0, LATITUDE).unwrap();
     let site = Site {
-        rules: &rules,
-        building: &monastery,
+        rules,
+        building: monastery,
         quality_pm: &crate::FarmlandQuality::uniform(1000),
         culture: Some("connachta"),
         calendar: (768, 9),
@@ -590,18 +610,50 @@ fn monastery_of(units: u32, small: u64) -> Vec<String> {
         sea: 0,
         budget: Some(&mut budget),
         free: None,
+        hands,
     };
     let mut placing = Placing::new(&site, units, &mut ground, None).unwrap();
     placing
         .fill(&site, units, &mut ground, &mut demand, None)
         .unwrap();
-    placing
-        .finish(&site)
-        .unwrap()
+    let placed = placing.finish(&site).unwrap();
+    let methods = placed
         .level_records
         .iter()
         .map(|record| monastery.methods[record.method as usize].id.clone())
-        .collect()
+        .collect();
+    (methods, ground.hands)
+}
+
+#[test]
+fn small_levels_tried_against_a_larger_one_use_each_adult_once_and_keep_nobody() {
+    let of = |small: u64, labourers: u64| {
+        let mut rules = monastery_rules(small);
+        let methods = rules
+            .buildings
+            .iter_mut()
+            .flat_map(|kind| &mut kind.methods);
+        for garden in methods.filter(|method| method.id == "monastic_garden") {
+            garden.jobs[0].pop_types = vec!["labourer".to_owned()];
+        }
+        let people = |labourers| hands(&rules, &[("clergy", 1), ("labourer", labourers)]);
+        let (methods, left) = staffed_monastery(&rules, 5, Some(people(labourers)));
+        let left = left.unwrap();
+        let labourers = (0..=labourers).find(|labourers| {
+            [0, 1].into_iter().any(|clergy| {
+                left == hands(&rules, &[("clergy", clergy), ("labourer", *labourers)])
+            })
+        });
+        (methods, labourers.unwrap())
+    };
+    // Seven labourers: five gardens make 850, and the field 900. The gardens that were tried hold nobody.
+    assert_eq!(of(170, 7), (vec!["monastic_farming".to_owned()], 2));
+    // Five gardens make 1,000.
+    assert_eq!(of(200, 7), (vec!["monastic_garden".to_owned(); 5], 2));
+    // Two labourers make 360 in the field and 340 in two gardens. Were they free again after each garden, five would make 850.
+    assert_eq!(of(170, 2), (vec!["monastic_farming".to_owned()], 0));
+    // And 400 in two gardens.
+    assert_eq!(of(200, 2), (vec!["monastic_garden".to_owned(); 2], 0));
 }
 
 #[test]

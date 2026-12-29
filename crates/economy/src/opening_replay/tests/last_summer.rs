@@ -86,7 +86,7 @@ fn ore_is_dug_in_summer_up_to_the_bloomerys_year_or_the_farms_days() {
             wanted
         };
         assert_eq!(expected < wanted, bound_by_days);
-        let ledger = replay_place(&rules, &mut place, &land, start).unwrap();
+        let ledger = replay_place(&rules, &mut place, &land, 530_000, start).unwrap();
         assert_eq!(ledger.gross_raw[ore], expected);
         // The bloomery had no charcoal, so it still holds all of it, and nobody else has any.
         assert_eq!(place.buildings[1].stock[ore], expected);
@@ -247,7 +247,7 @@ fn a_place_with_nothing_to_dig_opens_as_before() {
             material_pm: BTreeMap::new(),
             ..ground("none")
         };
-        replay_place(rules, &mut place, &land, date(769, 10, 9, 0)).unwrap();
+        replay_place(rules, &mut place, &land, 530_000, date(769, 10, 9, 0)).unwrap();
         assert!(place.dug_ground.is_empty());
         for building in &mut place.buildings {
             building.digging = crate::Digging::default();

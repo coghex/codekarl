@@ -293,6 +293,13 @@ pub fn schedule_daily_exact(
     Ok(needs)
 }
 
+/// Whether the work of a level wears tools at all. A day's or a month's wear can still round to nothing.
+pub(crate) fn wears_tools(method: &crate::Method, record: &crate::LevelRecord) -> bool {
+    let gear = method.gear_annual_milli.get("tools").copied().unwrap_or(0);
+    let workers = record.all_places(method).unwrap_or(0);
+    workers > 0 && (gear > 0 || record.ore_factor_pm > 0)
+}
+
 /// Preview today's scheduled tool milliunits per level without advancing the year.
 /// The actual daily schedule advances once when the raw stage settles.
 ///

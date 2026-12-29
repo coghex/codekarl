@@ -6,6 +6,9 @@ use super::salt::{turf_rules, two_homes};
 use super::*;
 use crate::{RecipeIngredient, RecipeInput};
 
+mod fresh_food;
+mod room;
+
 const DAY: (u16, u8, u8) = (770, 8, 1);
 
 fn day() -> Date {
@@ -20,7 +23,7 @@ fn method(rules: &Rules, id: &str) -> usize {
 
 /// What is spoken for as the case stands, and with `evening` the fresh food of the homes set free.
 fn reckon(rules: &Rules, case: &mut Case, evening: bool) {
-    let homes = Households::new(rules, &case.place);
+    let homes = Households::new(rules, &case.place).unwrap();
     case.protection = protection_now(rules, &case.place, day(), 0, &homes, &case.make).unwrap();
     if evening {
         case.protection.open_fresh_food(rules).unwrap();
@@ -34,6 +37,10 @@ fn a_years_catch_is_cured_on_the_day_it_is_landed() {
     for profile in rules.diet_profiles.values_mut() {
         *profile = BTreeMap::from([("oats".into(), 1000)]);
     }
+    crate::fixtures::enrich(&mut rules, "oats");
+    // The home's oats stand outside, so that it has room for all that is cured.
+    let oats = good(&rules, "oats");
+    rules.goods[oats].stacked_outside = true;
     let fishing = method_mut(&mut rules, "sea_fishing");
     only_output(fishing, "white_fish", 3650);
     fishing.resource = "none".into();
@@ -47,7 +54,8 @@ fn a_years_catch_is_cured_on_the_day_it_is_landed() {
         0,
         &[("sea_salt", 1000), ("hardwood", 2000)],
     );
-    let ledger = replay_place(&rules, &mut place, &land(1000), date(770, 1, 1, 0)).unwrap();
+    let ledger =
+        replay_place(&rules, &mut place, &land(1000), 530_000, date(770, 1, 1, 0)).unwrap();
     let [fish, cured] = ["white_fish", "cured_fish"].map(|id| good(&rules, id));
     let landed = ledger.gross_raw[fish];
     assert!(landed > 3000, "{landed}");
@@ -74,11 +82,11 @@ fn a_curer_works_in_the_evening_and_takes_no_reserve_but_fresh_food() {
         &[("sea_salt", 50), ("hardwood", 500)],
     );
     place.buildings[0].units = 100;
-    // The food lies in a building that has no use for it, and is less than the homes' thirty days.
-    place.buildings.push(farm(&rules, &[], "pasture"));
-    stock(&rules, &mut place, 1, &[("white_fish", 100), ("oats", 20)]);
+    // The food is less than the homes' thirty days.
+    let food = [("white_fish", 100), ("oats", 20)];
+    stock(&rules, &mut place, 0, &food);
     let mut case = Case::new(&rules, place);
-    let store = Holding::Building(1);
+    let store = Holding::Building(0);
 
     case.production.work[0][curing] = Ratio::from(1);
     for (hour, evening, made) in [
@@ -105,8 +113,39 @@ fn a_curer_works_in_the_evening_and_takes_no_reserve_but_fresh_food() {
     );
     assert_eq!(case.make.made[0][cured], 33);
     assert_eq!(case.make.kept[0][cured], place.buildings[0].stock[cured]);
-    assert_eq!(case.place.buildings[1].stock[oats], 20);
+    assert_eq!(case.place.buildings[0].stock[oats], 20);
     case.finish(&rules);
+}
+
+/// CK-786 writes a home's first food record by the days on which its buildings made food, the evening's among them.
+#[test]
+fn what_the_keeper_makes_counts_as_the_days_food() {
+    let rules = shipped();
+    let mut place = empty_fixture(&rules, farm(&rules, &[("fish_curing", 1)], "pasture"));
+    (place.pops[0].workers, place.pops[0].dependents) = (100, 0);
+    let held = [("sea_salt", 50), ("hardwood", 500), ("white_fish", 100)];
+    stock(&rules, &mut place, 0, &held);
+    let mut case = Case::new(&rules, place);
+    case.production.work[0][method(&rules, "fish_curing")] = Ratio::from(1);
+    let homes = Households::new(&rules, &case.place).unwrap();
+    let receipts = Receipts::new(&rules, &case.place);
+    let mut food_made = FoodMade::new(&rules, &case.place, date(770, 12, 31, 0)).unwrap();
+    keep_in_the_evening(
+        &rules,
+        &mut case.place,
+        (day(), 0),
+        &homes,
+        &mut case.production,
+        &mut case.pantries,
+        receipts,
+        &mut case.make,
+        &mut case.ledger,
+        &mut food_made,
+    )
+    .unwrap();
+    assert!(case.ledger.gross_recipe[good(&rules, "cured_fish")] > 0);
+    // The first of August is the only day with food.
+    assert_eq!(food_made.spread(0, 1000).unwrap().first[7], 1000);
 }
 
 #[test]

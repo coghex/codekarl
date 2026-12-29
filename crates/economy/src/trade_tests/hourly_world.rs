@@ -200,6 +200,7 @@ fn hourly_world_transaction_matches_atomic_place_phases_and_rolls_back() {
     let named = vec![population::Population::default()];
     let when = GameTime::from_date(at(1, 0)).unwrap();
     let mut expected = initial.clone();
+    expected.now = when;
     expected.security.violence.prepare_month(768, 3);
     expected.pops[0].demography.prepare_month(768, 3);
     place_accidents::hour(&rules, &mut expected, &named, 42, when).unwrap();
@@ -245,6 +246,7 @@ fn hourly_world_preserves_cold_state_for_empty_and_populated_pops() {
     let named = vec![population::Population::default(); 2];
     let when = GameTime::from_date(at(1, 0)).unwrap();
     let mut expected = initial.clone();
+    expected.now = when;
     expected.security.violence.prepare_month(768, 3);
     for pop in &mut expected.pops {
         pop.demography.prepare_month(768, 3);
@@ -309,6 +311,7 @@ fn hourly_world_transaction_matches_place_phases_when_a_death_is_due() {
     let named = vec![population::Population::default()];
     let when = GameTime::from_date(at(1, 12)).unwrap();
     let mut expected = initial.clone();
+    expected.now = when;
     expected.security.violence.prepare_month(768, 3);
     expected.pops[0].demography.prepare_month(768, 3);
     place_accidents::hour(&rules, &mut expected, &named, 42, when).unwrap();

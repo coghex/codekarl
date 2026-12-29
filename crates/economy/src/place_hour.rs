@@ -10,7 +10,15 @@ fn fail() -> DataError {
     )
 }
 
+/// Set the place's clock. A date outside the calendar has no hour. The day's own steps refuse it.
+pub(crate) fn set_clock(place: &mut crate::PlaceState, date: ck_sim::Date) {
+    if let Ok(now) = ck_sim::GameTime::from_date(date) {
+        place.now = now;
+    }
+}
+
 fn prepare_place_counters(place: &mut crate::PlaceState, date: ck_sim::Date) {
+    set_clock(place, date);
     place.security.violence.prepare_month(date.year, date.month);
     let month = u64::from(date.year) * 12 + u64::from(date.month);
     let must_roll = |open: Option<u64>| open.is_some_and(|old| old != month);
@@ -28,6 +36,8 @@ fn prepare_place_counters(place: &mut crate::PlaceState, date: ck_sim::Date) {
             roll_births_and_deaths(&mut pop.counters);
         }
         pop.demography.prepare_month(date.year, date.month);
+        pop.consumption.food_history.begin_day(date.day);
+        pop.consumption.food_out_history.begin_day(date.day);
     }
 }
 
@@ -36,7 +46,7 @@ fn roll_births_and_deaths(counters: &mut crate::CounterBuckets) {
     counters.last.deaths = std::mem::take(&mut counters.current.deaths);
 }
 
-/// Prepare calendar-month birth and death counters before the hour's events.
+/// Prepare calendar-month birth and death counters and the day of the food records before the hour's events.
 /// Production and price counters continue to close at noon.
 pub fn prepare_counters(economy: &mut EconomyState, date: ck_sim::Date) {
     for place in &mut economy.places {

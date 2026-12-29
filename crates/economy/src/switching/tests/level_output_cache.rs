@@ -118,6 +118,7 @@ fn ck626_repeated_levels_keep_individual_upkeep_and_projection() {
         place: &place,
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
+        spare: &[],
     };
     let projected = joint_projection_with_upkeep(
         &rules,

@@ -373,7 +373,7 @@ fn fuels_share_one_heat_balance_instead_of_each_claiming_the_demand() {
     let mut quantities = vec![Fraction::integer(0); rules.goods.len()];
     quantities[peat] = Fraction::integer(1);
     quantities[brushwood] = Fraction::integer(1);
-    let shared = value_by_good(&rules, &quantities, &want, &prices);
+    let shared = crate::switching::value_by_good(&rules, &quantities, &want, &prices);
     let total = shared
         .iter()
         .fold(Fraction::integer(0), |sum, item| sum.add(item));
@@ -599,6 +599,7 @@ fn the_scheduled_look_downsizes_the_cattle_farm_that_only_two_changes_together_w
             12,
             Some(768),
             &prices,
+            None,
         )
         .unwrap();
         context.base.goods = vec![Fraction::integer(10_u128.pow(15)); rules.goods.len()];
@@ -855,6 +856,7 @@ fn assert_zero_tallow_demand_debit_and_credit(prices: &[u64], want: &Wanted, own
         claimed: 0,
         reserve: 0,
         left: 1000,
+        opened: 0,
     });
     let mut no_tallow_want = ample(&p.0);
     no_tallow_want.goods[tallow] = Fraction::integer(0);
@@ -923,6 +925,7 @@ fn ck820_the_years_figure_values_both_boiling_recipes_after_other_work() {
         claimed: 0,
         reserve: 0,
         left: 50_000,
+        opened: 0,
     });
     let frame = framed(&rules, &place, &prices, &want, &quality, &owners);
     let earned = earnings(&frame, &building, &building.herds).unwrap();

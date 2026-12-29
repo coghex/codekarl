@@ -30,6 +30,8 @@ pub struct PlaceEstateLocks {
     pub(super) building_made: std::collections::BTreeMap<(usize, u32), u64>,
     repair_whole: std::collections::BTreeMap<(usize, u32), crate::daily_production::HoldSplit>,
     building_pantry: std::collections::BTreeMap<(usize, u32), u64>,
+    /// Of the holds on building goods, the workers' part of the food (CK-796).
+    workers: std::collections::BTreeMap<(usize, u32), crate::daily_production::HoldSplit>,
     /// Estate ownership shares remain distinct even when the estate holds no stock.
     status_estates: std::collections::BTreeMap<u64, EstateHold>,
 }
@@ -56,9 +58,108 @@ impl PlaceEstateLocks {
             && self.building_pantry.is_empty()
     }
 
-    /// Collect saved holds for this place. Returns `None` on invalid identities or overflowing totals.
+    /// Collect the holds of this place for everyone but the workers' homes, payday and a building's own work: the saved holds, and after them
+    /// the workers' part of the food. Returns `None` on invalid identities or overflowing totals.
     #[must_use]
     pub fn snapshot(place: &crate::PlaceState, book: &ContractBook) -> Option<Self> {
+        let mut locks = Self::before_parts(place, book)?;
+        locks.hold_parts(place, &[])?;
+        Some(locks)
+    }
+
+    /// Hold the workers' part of the food in every building, after the holds that are here already. `reserved` has the units of each good
+    /// that a building's recipes have bound today among those holds, by building. They will come from both sides, so what they take of the
+    /// part is not held twice.
+    pub(crate) fn hold_parts(
+        &mut self,
+        place: &crate::PlaceState,
+        reserved: &[Vec<u64>],
+    ) -> Option<()> {
+        for (index, building) in place.buildings.iter().enumerate() {
+            for (&good, food) in &building.workers_part.foods {
+                if food.counts == 0 {
+                    continue;
+                }
+                let store = building
+                    .storehouse_accounts
+                    .as_ref()
+                    .map_or(&building.stock, |accounts| &accounts.communal);
+                let physical = *store.get(good as usize)?;
+                let bound = reserved
+                    .get(index)
+                    .and_then(|row| row.get(good as usize))
+                    .copied()
+                    .unwrap_or(0);
+                let held = self.building_good_split(index, good)?;
+                let total = held.old.checked_add(held.made)?;
+                let free = physical.checked_sub(total)?;
+                let given = building
+                    .workers_part
+                    .given(good, bound, free.checked_add(bound)?)?;
+                let units = food.counts.checked_sub(given)?.min(free);
+                if units == 0 {
+                    continue;
+                }
+                let this_month = building.monthly_make.get(&good).copied().unwrap_or(0);
+                let made = units.min(this_month.checked_sub(held.made)?);
+                self.buildings
+                    .insert((index, Resource::Good(good)), total + units);
+                if held.made + made > 0 {
+                    self.building_made.insert((index, good), held.made + made);
+                }
+                let old = units - made;
+                self.workers.insert(
+                    (index, good),
+                    crate::daily_production::HoldSplit { old, made },
+                );
+            }
+        }
+        Some(())
+    }
+
+    /// The units held for a building's workers of a food.
+    pub(crate) fn part(&self, building: usize, good: u32) -> u64 {
+        self.workers
+            .get(&(building, good))
+            .map_or(0, |hold| hold.old + hold.made)
+    }
+
+    /// The workers take units of their part, which leave its hold: this month's make first. Returns how many of them are of that make.
+    pub(crate) fn release_part(&mut self, building: usize, good: u32, units: u64) -> Option<u64> {
+        let hold = self.workers.get_mut(&(building, good))?;
+        let made = units.min(hold.made);
+        hold.made -= made;
+        hold.old = hold.old.checked_sub(units - made)?;
+        let total = self.buildings.get_mut(&(building, Resource::Good(good)))?;
+        *total = total.checked_sub(units)?;
+        if *total == 0 {
+            self.buildings.remove(&(building, Resource::Good(good)));
+        }
+        if made > 0 {
+            let this_month = self.building_made.get_mut(&(building, good))?;
+            *this_month = this_month.checked_sub(made)?;
+            if *this_month == 0 {
+                self.building_made.remove(&(building, good));
+            }
+        }
+        Some(made)
+    }
+
+    /// The holds on a building's goods, in goods order.
+    pub(crate) fn building_rows(
+        &self,
+        building: usize,
+        goods: usize,
+    ) -> Option<Vec<crate::daily_production::HoldSplit>> {
+        (0..goods)
+            .map(|good| self.building_good_split(building, u32::try_from(good).ok()?))
+            .collect()
+    }
+
+    /// Collect the holds made before the workers' part: the estates' and the repairs'. The workers' homes, payday and a building's own work
+    /// go by these. Returns `None` on invalid identities or overflowing totals.
+    #[must_use]
+    pub fn before_parts(place: &crate::PlaceState, book: &ContractBook) -> Option<Self> {
         let mut locks = Self::default();
         for hold in book.estates.values().filter(|hold| hold.place == place.id) {
             locks.status_estates.insert(hold.pop, hold.clone());
@@ -441,6 +542,25 @@ impl PlaceEstateLocks {
         Some(std::borrow::Cow::Owned(view))
     }
 
+    /// The households' own stores less what is held of them, for those that something is held of.
+    pub(crate) fn free_personal_stocks(
+        &self,
+        place: &crate::PlaceState,
+    ) -> Option<std::collections::BTreeMap<usize, Vec<u64>>> {
+        let mut free = std::collections::BTreeMap::new();
+        for (&(pop, good), &units) in &self.personal {
+            let stock = match free.entry(pop) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(place.pops.get(pop)?.stock.clone())
+                }
+            };
+            let left = stock.get_mut(good)?;
+            *left = left.checked_sub(units)?;
+        }
+        Some(free)
+    }
+
     /// Validate all place locks and return a supply view for a single building without cloning
     /// [`crate::PlaceState`]. Matches `self.supply_view(place, rules).map(|v| v.buildings[building_index])`.
     #[must_use]
@@ -452,6 +572,18 @@ impl PlaceEstateLocks {
     ) -> Option<std::borrow::Cow<'a, crate::BuildingState>> {
         self.validate_against(place, rules)?;
         self.building_supply_view_unchecked(place, building_index, rules)
+    }
+
+    /// A home's own store without what is held of it. None if any home has less than is held of its own.
+    pub(crate) fn free_at_home(&self, place: &crate::PlaceState, pop: usize) -> Option<Vec<u64>> {
+        for (&(home, good), &units) in &self.personal {
+            place.pops.get(home)?.stock.get(good)?.checked_sub(units)?;
+        }
+        let mut stock = place.pops.get(pop)?.stock.clone();
+        for (&(_, good), &units) in self.personal.range((pop, 0)..=(pop, usize::MAX)) {
+            stock[good] -= units;
+        }
+        Some(stock)
     }
 
     /// Make a supply view with repair pantry balances excluded as well as whole holds.
@@ -524,6 +656,18 @@ impl PlaceEstateLocks {
         }
         Some(view)
     }
+}
+
+/// An owner's share is in what stands past the workers' part (CK-796): that, and what of it no older hold has.
+fn past_part(
+    building: &crate::BuildingState,
+    good: u32,
+    units: u64,
+    locked: u64,
+) -> Option<(u64, u64)> {
+    let part = building.workers_part.counts(good);
+    let unlocked = units.checked_sub(locked)?.saturating_sub(part);
+    Some((units.checked_sub(part)?, unlocked))
 }
 
 impl EstateHold {
@@ -798,9 +942,10 @@ impl EstateHold {
                 // Ownership locks apply only to the communal account, separately from this pop's private account.
                 let mut communal_locks = BTreeMap::new();
                 for (good, &units) in accounts.communal.iter().enumerate() {
-                    let resource = Resource::Good(u32::try_from(good).ok()?);
-                    let unlocked =
-                        units.checked_sub(*already_locked.get(&(slot, resource)).unwrap_or(&0))?;
+                    let good = u32::try_from(good).ok()?;
+                    let resource = Resource::Good(good);
+                    let locked = *already_locked.get(&(slot, resource)).unwrap_or(&0);
+                    let (units, unlocked) = past_part(building, good, units, locked)?;
                     let share =
                         u64::try_from(u128::from(units) * u128::from(shares[index]) / 1000).ok()?;
                     if share.min(unlocked) > 0 {
@@ -824,9 +969,10 @@ impl EstateHold {
             }
             let mut saved = BTreeMap::new();
             for (index, &units) in building.stock.iter().enumerate() {
-                let resource = Resource::Good(u32::try_from(index).ok()?);
-                let unlocked =
-                    units.checked_sub(*already_locked.get(&(slot, resource)).unwrap_or(&0))?;
+                let good = u32::try_from(index).ok()?;
+                let resource = Resource::Good(good);
+                let locked = *already_locked.get(&(slot, resource)).unwrap_or(&0);
+                let (units, unlocked) = past_part(building, good, units, locked)?;
                 let share = u64::try_from(
                     u128::from(units) * u128::from(shares[usize::try_from(slot).ok()?]) / 1000,
                 )

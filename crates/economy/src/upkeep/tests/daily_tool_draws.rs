@@ -187,7 +187,7 @@ fn ck499_class_draw_uses_ranked_goods_and_charges_the_opening_price() {
 }
 
 #[test]
-fn ck499_tool_pair_debit_is_atomic_and_keeps_opened_balances() {
+fn ck499_a_tool_debit_is_atomic_and_keeps_opened_balances() {
     let rules = crate::fixtures::rules();
     let wood = crate::fixtures::good(&rules, "hardwood");
     let stone = crate::fixtures::good(&rules, "stone");
@@ -198,18 +198,6 @@ fn ck499_tool_pair_debit_is_atomic_and_keeps_opened_balances() {
     building.stock[stone] = 0;
     let zeros = vec![0; rules.goods.len()];
     let locks = vec![crate::daily_production::HoldSplit::default(); rules.goods.len()];
-    let prices = rules
-        .goods
-        .iter()
-        .map(|good| good.base_price)
-        .collect::<Vec<_>>();
-    let wanted = ExactRatio::from(10);
-    let inventory = production_tool_inventory(&rules, building, &zeros, &zeros, &locks).unwrap();
-    assert!(
-        try_ranked_production_pair(&rules, &prices, &inventory, "wood", "stone", &wanted)
-            .unwrap()
-            .is_none()
-    );
     let mut used = zeros.clone();
     used[wood] = 3;
     used[stone] = 10;
@@ -217,73 +205,11 @@ fn ck499_tool_pair_debit_is_atomic_and_keeps_opened_balances() {
     assert!(commit_production_tool_draws(&rules, building, &zeros, &zeros, &locks, &used).is_err());
     assert_eq!(*building, before);
     building.stock[stone] = 1;
-    let inventory = production_tool_inventory(&rules, building, &zeros, &zeros, &locks).unwrap();
-    let plan = try_ranked_production_pair(&rules, &prices, &inventory, "wood", "stone", &wanted)
-        .unwrap()
-        .unwrap();
-    assert_eq!(plan.drawn_milli, used);
-    assert_eq!(plan.supplied, wanted);
-    let mut overlap_rules = rules.clone();
-    overlap_rules.goods[stone].tags.push("wood".into());
-    overlap_rules.goods[stone]
-        .supplies
-        .insert("wood".into(), 1000);
-    let mut shared = zeros.clone();
-    shared[stone] = 1000;
-    assert!(
-        try_ranked_production_pair(
-            &overlap_rules,
-            &prices,
-            &shared,
-            "wood",
-            "stone",
-            &ExactRatio::from(600)
-        )
-        .unwrap()
-        .is_none()
-    );
-    assert_eq!(shared[stone], 1000);
     let opened =
         commit_production_tool_draws(&rules, building, &zeros, &zeros, &locks, &used).unwrap();
     assert_eq!((opened[wood], opened[stone]), (1, 1));
     assert_eq!(building.recipe_state.pantry_milli["hardwood"], 997);
     assert_eq!(building.recipe_state.pantry_milli["stone"], 990);
-}
-
-#[test]
-fn ck499_pair_attempt_failure_does_not_prove_alternative_is_infeasible() {
-    let mut rules = crate::fixtures::rules();
-    let wood = crate::fixtures::good(&rules, "hardwood");
-    let stone = crate::fixtures::good(&rules, "stone");
-    rules.goods[stone].tags.push("wood".into());
-    rules.goods[stone].supplies.insert("wood".into(), 1000);
-    let mut prices = rules
-        .goods
-        .iter()
-        .map(|good| good.base_price)
-        .collect::<Vec<_>>();
-    prices[stone] = 1;
-    prices[wood] = 1000;
-    let mut inventory = vec![0; rules.goods.len()];
-    inventory[stone] = 1000;
-    inventory[wood] = 1000;
-    let wanted = ExactRatio::from(600);
-    assert!(
-        try_ranked_production_pair(&rules, &prices, &inventory, "wood", "stone", &wanted)
-            .unwrap()
-            .is_none()
-    );
-    let alternative =
-        try_ranked_production_pair(&rules, &prices, &inventory, "stone", "wood", &wanted)
-            .unwrap()
-            .unwrap();
-    assert_eq!(
-        (
-            alternative.drawn_milli[stone],
-            alternative.drawn_milli[wood]
-        ),
-        (1000, 60)
-    );
 }
 
 #[test]

@@ -305,9 +305,10 @@ fn coastal_methods_need_nearby_sea_but_one_sea_cell_allows_many_levels() {
         .get_mut("peasant")
         .unwrap()
         .insert("food".to_owned(), 1000);
+    let jobs = rules.buildings[0].methods[0].jobs.clone();
     rules.buildings[0].methods.push(Method {
         grows: false,
-        jobs: Vec::new(),
+        jobs,
         made_by: BTreeMap::new(),
         producer: None,
         herding: None,
@@ -331,12 +332,14 @@ fn coastal_methods_need_nearby_sea_but_one_sea_cell_allows_many_levels() {
         weight_byproducts: Vec::new(),
     });
     let mut data = tiny_start_data();
-    data.defaults
+    let defaults = data
+        .defaults
         .get_mut("ringfort")
         .unwrap()
         .get_mut("1")
-        .unwrap()
-        .farm_levels = 3;
+        .unwrap();
+    // Enough people for three levels (CK-815).
+    (defaults.farm_levels, defaults.peasants) = (3, 100);
     let (no_sea, _) = starting_state(
         &rules,
         &data,
@@ -426,7 +429,10 @@ fn close_startup_methods_share_the_levels_by_need() {
     .unwrap();
     // Both methods serve food with the same hands, and a level of oats gives the more of it (CK-660): it has all six levels.
     assert_eq!(result.method_levels, [0, 6]);
-    assert_eq!(result.output, BTreeMap::from([("oats".to_owned(), 1548)]));
+    assert_eq!(
+        result.output,
+        BTreeMap::from([("oats".to_owned(), 1548), ("straw".to_owned(), 3 * 448)])
+    );
 }
 
 #[test]

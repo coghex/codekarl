@@ -48,6 +48,7 @@ fn place(id: &str, pop: PopState) -> PlaceState {
         month_opening_prices_milli: Vec::new(),
         supply_cache: ck_economy::supply::Cache::default(),
         supply_year: 768,
+        now: GameTime::from_hours(24),
         id: id.to_owned(),
         pops: vec![pop],
         buildings: Vec::new(),
@@ -65,6 +66,7 @@ fn place(id: &str, pop: PopState) -> PlaceState {
         trade: PlaceTrade::default(),
         security: ck_economy::security::PlaceRecord::default(),
         dug_ground: Vec::new(),
+        opening_food: Vec::new(),
     }
 }
 

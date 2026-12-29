@@ -2,9 +2,10 @@
 
 use super::{
     Allocation, BigInt, BuildingState, DataError, ExactRatio, Need, ProductionToolRequest, Rules,
-    allocate_building, allocate_building_production_tools, is_negative, level_factors,
-    missing_data, zero_rational,
+    ToolUse, allocate_building, allocate_building_production_tools, cutting_speeds, is_negative,
+    level_factors, missing_data, reduce_outputs, zero_rational,
 };
+use std::collections::BTreeMap;
 
 /// Remove survival and repair holds from a disposable forecast copy.
 /// Survival takes unearmarked whole stock first; any later shortfall displaces
@@ -79,18 +80,59 @@ pub(crate) struct ForecastMonthUpkeep {
     pub(crate) factors: Vec<ExactRatio>,
     /// The part of each factor that the level's tools make.
     pub(crate) tools: Vec<ExactRatio>,
+    /// Each factor without the tools' part.
+    pub(crate) others: Vec<ExactRatio>,
+    /// The part of its work that each level gets through when it cuts carcasses (CK-783).
+    pub(crate) cutting: Vec<ExactRatio>,
     pub(crate) costs: Vec<ExactRatio>,
 }
+
+/// The thousandths of each good that the levels get, and the part of them that is cut.
+type ReducedOutputs = (BTreeMap<String, u64>, BTreeMap<String, ExactRatio>);
 
 impl ForecastMonthUpkeep {
     /// Leave the tools out of the factors, when the work has been slowed to them already (CK-657).
     pub(crate) fn without_tools(&mut self) {
-        for (factor, tool) in self.factors.iter_mut().zip(&self.tools) {
-            // A level without any tool factor does no work, so its factor reduces nothing.
-            if *tool != ExactRatio::ZERO {
-                *factor = &*factor / tool;
+        self.factors.clone_from(&self.others);
+    }
+
+    /// Whether a level that made some of the `cuts` cuts more slowly for want of tools (CK-783).
+    pub(crate) fn slows(&self, cuts: &[BTreeMap<String, ExactRatio>]) -> bool {
+        cuts.iter().any(|cuts| !cuts.is_empty())
+            && self.cutting.iter().any(|speed| *speed != ExactRatio::ONE)
+    }
+
+    /// The thousandths of each good that the levels get, and the part of them that comes from cutting carcasses. `cuts` is what
+    /// `nominal` holds of them. A want of tools has slowed the cutting itself, so it takes nothing from the `cuts` (CK-783).
+    pub(crate) fn reduce(
+        &self,
+        nominal: &[BTreeMap<String, ExactRatio>],
+        cuts: &[BTreeMap<String, ExactRatio>],
+    ) -> Result<ReducedOutputs, DataError> {
+        if cuts.iter().all(BTreeMap::is_empty) {
+            return Ok((reduce_outputs(nominal, &self.factors)?, BTreeMap::new()));
+        }
+        let mut rest = nominal.to_vec();
+        for (rest, cuts) in rest.iter_mut().zip(cuts) {
+            for (id, amount) in cuts {
+                if let Some(all) = rest.get_mut(id) {
+                    *all -= amount;
+                }
             }
         }
+        let mut made = reduce_outputs(&rest, &self.factors)?;
+        let cut = reduce_outputs(cuts, &self.others)?;
+        for (id, milli) in &cut {
+            let total = made.entry(id.clone()).or_default();
+            *total = total
+                .checked_add(*milli)
+                .ok_or_else(|| missing_data("upkeep.output".into(), "output overflow"))?;
+        }
+        let cut = cut
+            .into_iter()
+            .map(|(id, milli)| (id, ExactRatio::from(milli)))
+            .collect();
+        Ok((made, cut))
     }
 }
 
@@ -144,6 +186,7 @@ fn forecast_gear(
 
 /// Forecast the same shared production-tool choice used by the daily step.
 /// Raw and reserved recipe values are measured before tool and condition factors.
+/// `uses` tells which levels work with tools, and `month` whether one of them shears.
 ///
 /// # Errors
 /// Rejects inconsistent needs, holds, values or stock without changing the building.
@@ -153,10 +196,20 @@ pub(crate) fn forecast_month_upkeep(
     building: &mut BuildingState,
     needs: &[Need],
     gross_by_level: &[ExactRatio],
+    uses: &ToolUse,
+    month: u8,
 ) -> Result<ForecastMonthUpkeep, DataError> {
     validate_month_upkeep(rules, prices, building, gross_by_level)?;
     let mut staged = building.clone();
-    let result = apply_month_upkeep(rules, prices, &mut staged, needs, gross_by_level)?;
+    let result = apply_month_upkeep(
+        rules,
+        prices,
+        &mut staged,
+        needs,
+        gross_by_level,
+        uses,
+        month,
+    )?;
     *building = staged;
     Ok(result)
 }
@@ -172,9 +225,11 @@ pub(crate) fn forecast_month_upkeep_disposable(
     building: &mut BuildingState,
     needs: &[Need],
     gross_by_level: &[ExactRatio],
+    uses: &ToolUse,
+    month: u8,
 ) -> Result<ForecastMonthUpkeep, DataError> {
     validate_month_upkeep(rules, prices, building, gross_by_level)?;
-    apply_month_upkeep(rules, prices, building, needs, gross_by_level)
+    apply_month_upkeep(rules, prices, building, needs, gross_by_level, uses, month)
 }
 
 fn validate_month_upkeep(
@@ -204,6 +259,8 @@ fn apply_month_upkeep(
     building: &mut BuildingState,
     needs: &[Need],
     gross_by_level: &[ExactRatio],
+    uses: &ToolUse,
+    month: u8,
 ) -> Result<ForecastMonthUpkeep, DataError> {
     let fail = || missing_data("upkeep.forecast".into(), "invalid monthly allocation");
     let levels = building.level_records.len();
@@ -269,18 +326,18 @@ fn apply_month_upkeep(
                     .ok_or_else(fail)?;
         }
     }
-    let tool_alloc = allocate_building_production_tools(
-        rules,
-        building,
-        &ProductionToolRequest {
-            prices,
-            reserved: &zero,
-            reserved_pantry: &zero,
-            locks: &locks,
-            needs_milli: &tools,
-            output_value_milli: &output,
-        },
-    )?;
+    let request = ProductionToolRequest {
+        prices,
+        reserved: &zero,
+        reserved_pantry: &zero,
+        locks: &locks,
+        needs_milli: &tools,
+        output_value_milli: &output,
+        working: &uses.working,
+        iron_first: uses.shears_in(month),
+    };
+    let tool_alloc = allocate_building_production_tools(rules, building, &request)?;
+    let cutting = cutting_speeds(&uses.cutters, &tool_alloc.effective);
     let container_alloc = forecast_gear(rules, prices, building, &containers)?;
     let container_factors = level_factors(levels, &containers, &container_alloc)?;
     let mut costs = vec![zero_rational(); levels];
@@ -309,19 +366,25 @@ fn apply_month_upkeep(
             *cost += ExactRatio::new(&value * BigInt::from(need), total.into());
         }
     }
-    let factors = cordage_factors
+    let others = cordage_factors
         .into_iter()
         .zip(container_factors)
-        .zip(&tool_alloc.levels)
-        .map(|((cordage, container), tool)| cordage.min(container) * &tool.factor * &condition)
+        .map(|(cordage, container)| cordage.min(container) * &condition)
+        .collect::<Vec<_>>();
+    let factors = others
+        .iter()
+        .zip(&tool_alloc.effective)
+        .map(|(other, tool)| other * &tool.factor)
         .collect();
     Ok(ForecastMonthUpkeep {
         factors,
         tools: tool_alloc
-            .levels
+            .effective
             .into_iter()
             .map(|tool| tool.factor)
             .collect(),
+        others,
+        cutting,
         costs,
     })
 }

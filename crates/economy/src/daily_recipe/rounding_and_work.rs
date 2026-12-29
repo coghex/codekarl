@@ -109,6 +109,47 @@ impl Plan {
     }
 }
 
+/// How fast each level cuts carcasses, by its number. A level that is not named cuts at full speed (CK-783).
+pub(crate) type CuttingSpeeds = std::collections::BTreeMap<u32, Fraction>;
+
+/// The cutting that the levels can do in the work that they have left.
+pub(crate) fn cutting_capacity(levels: &[(u32, Fraction)], speeds: &CuttingSpeeds) -> Fraction {
+    levels
+        .iter()
+        .fold(Fraction::integer(0), |sum, (level, work)| {
+            sum.add(
+                &speeds
+                    .get(level)
+                    .map_or_else(|| work.clone(), |speed| work.mul(speed)),
+            )
+        })
+}
+
+/// Assign what a `cut` made to the levels in work order, each level cutting at its own speed and spending its work on it. Too
+/// little work leaves the levels unchanged.
+pub(crate) fn attribute_cut(
+    levels: &mut [(u32, Fraction)],
+    speeds: &CuttingSpeeds,
+    cut: &Fraction,
+    output: &std::collections::BTreeMap<String, Fraction>,
+) -> Option<std::collections::BTreeMap<u32, std::collections::BTreeMap<String, Fraction>>> {
+    // The same work in days of an unslowed worker, and back.
+    let mut able = levels.to_vec();
+    for (level, work) in &mut able {
+        if let Some(speed) = speeds.get(level) {
+            *work = work.mul(speed);
+        }
+    }
+    let assigned = attribute_outputs(&mut able, cut, output)?;
+    for (level, work) in &mut able {
+        if let Some(speed) = speeds.get(level) {
+            *work = work.div(speed);
+        }
+    }
+    levels.clone_from_slice(&able);
+    Some(assigned)
+}
+
 /// Assign one recipe's exact output to levels in work order, retaining each
 /// level's unused work for later recipes. Invalid capacity leaves it unchanged.
 #[must_use]

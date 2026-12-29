@@ -43,6 +43,7 @@ fn housing_fill_splits_non_divisible_overflow_and_preserves_totals() {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        workers_part: WorkersPart::default(),
         digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
@@ -51,6 +52,7 @@ fn housing_fill_splits_non_divisible_overflow_and_preserves_totals() {
         planned_move: None,
         paused_owners: BTreeMap::new(),
         resumed: false,
+        local_tools: LocalTools::default(),
         heir: None,
         opening_owner: None,
         owner_type: None,
@@ -78,7 +80,8 @@ fn housing_fill_splits_non_divisible_overflow_and_preserves_totals() {
             byproduct_carries: BTreeMap::new(),
             paydays_at_pause: None,
             paused_month: None,
-        }],
+        }]
+        .into(),
         herds: Vec::new(),
         employment: vec![Employment::default()],
         stock: vec![0],
@@ -110,6 +113,7 @@ fn housing_fill_splits_non_divisible_overflow_and_preserves_totals() {
         month_opening_prices_milli: Vec::new(),
         supply_cache: supply::Cache::default(),
         supply_year: 768,
+        now: ck_sim::GameTime::from_hours(24),
         id: "fort".to_owned(),
         pops: vec![pop],
         buildings: vec![farm],
@@ -127,6 +131,7 @@ fn housing_fill_splits_non_divisible_overflow_and_preserves_totals() {
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
+        opening_food: Vec::new(),
     };
     let fill = housing_fill(&rules, &place, 3).unwrap();
     assert_eq!((fill.basic_capacity, fill.makeshift_capacity), (17, 3));
@@ -160,6 +165,7 @@ fn housing_test_place(
             form: BuildingForm::WattleClay,
             condition: building_condition::StructuralCondition::default(),
             monthly_make: BTreeMap::new(),
+            workers_part: WorkersPart::default(),
             digging: Digging::default(),
             storage: None,
             hire_carries: BTreeMap::new(),
@@ -168,6 +174,7 @@ fn housing_test_place(
             planned_move: None,
             paused_owners: BTreeMap::new(),
             resumed: false,
+            local_tools: LocalTools::default(),
             heir: None,
             opening_owner: None,
             owner_type: None,
@@ -176,7 +183,7 @@ fn housing_test_place(
             levels: *level,
             units: (*level) * 5,
             method_levels: vec![1],
-            level_records: Vec::new(),
+            level_records: LevelRecords::default(),
             herds: Vec::new(),
             employment: employment_by_pop
                 .iter()
@@ -246,6 +253,7 @@ fn housing_test_place(
         month_opening_prices_milli: Vec::new(),
         supply_cache: supply::Cache::default(),
         supply_year: 768,
+        now: ck_sim::GameTime::from_hours(24),
         id: "housing-fixture".to_owned(),
         pops,
         buildings,
@@ -263,6 +271,7 @@ fn housing_test_place(
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
+        opening_food: Vec::new(),
     }
 }
 

@@ -159,6 +159,9 @@ fn prepare_lost_geometry(
                 .collect();
         }
         staged.levels = u32::try_from(staged.level_records.len()).map_err(|_| fail())?;
+        if staged.levels == 0 {
+            staged.recipe_state.church_light = 0;
+        }
         staged.method_levels = vec![0; definition.methods.len()];
         for record in &staged.level_records {
             let count = staged

@@ -309,6 +309,7 @@ fn standing_and_contested_plans_roundtrip_and_bad_loads_name_the_rule() {
         target: u32::try_from(method).unwrap(),
         grounds: vec![None],
         ore_claims: vec![claim.clone()],
+        feeders: Vec::new(),
         downsize: None,
     });
     // A pending move is allowed to name a standing holder's cell.
@@ -456,6 +457,7 @@ fn load_rejects_duplicate_holders_excess_local_and_invalid_plans() {
             local_pm: 3000,
             cells: vec![1],
         }],
+        feeders: Vec::new(),
         downsize: None,
     });
     assert!(
@@ -484,6 +486,22 @@ fn load_rejects_duplicate_holders_excess_local_and_invalid_plans() {
             .unwrap_err()
             .contains("not eligible")
     );
+    // A level that feeds the target is held to the same rules, and shares no cell with it.
+    let pending = plan.places[0].buildings[0].planned_move.as_mut().unwrap();
+    pending.ore_claims[0] = SavedOreClaim {
+        local_pm: 3000,
+        cells: vec![1],
+    };
+    pending.feeders = vec![crate::PlannedLevels {
+        method: pending.target,
+        grounds: vec![None],
+        ore_claims: pending.ore_claims.clone(),
+    }];
+    let refused = |plan: &crate::EconomyState| validate_saved_claims(&rules, &lands, plan);
+    assert!(refused(&plan).unwrap_err().contains("repeated cell"));
+    let pending = plan.places[0].buildings[0].planned_move.as_mut().unwrap();
+    pending.feeders[0].grounds.push(None);
+    assert!(refused(&plan).unwrap_err().contains("claim count"));
 }
 
 #[test]
@@ -517,6 +535,7 @@ fn two_contested_pending_plans_survive_roundtrip_without_holding_the_cell() {
             local_pm: 3000,
             cells: vec![1],
         }],
+        feeders: Vec::new(),
         downsize: None,
     });
     let mut second = first.clone();

@@ -20,7 +20,7 @@ mod forecast;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::expedition::{
-    ExpeditionVehicle, Hours, Leg, Mode, Phase, Plan, assign_leg, pace_of, room_for_more,
+    ExpeditionVehicle, Hours, Leg, LegFit, Mode, Phase, Plan, assign_leg, pace_of, room_for_more,
     species_of, ticks_of, whole,
 };
 use crate::swap;

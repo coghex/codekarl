@@ -239,6 +239,7 @@ fn daily_eating_opens_only_whole_goods_and_drifts_needs() {
             month_opening_prices_milli: Vec::new(),
             supply_cache: supply::Cache::default(),
             supply_year: 768,
+            now: ck_sim::GameTime::from_hours(24),
             id: "test".to_owned(),
             pops: vec![PopState {
                 delivery_plan: births::DeliveryPlan::default(),
@@ -289,6 +290,7 @@ fn daily_eating_opens_only_whole_goods_and_drifts_needs() {
             trade: PlaceTrade::default(),
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
+            opening_food: Vec::new(),
         }],
         trade: TradeCounters::default(),
     };
@@ -385,6 +387,7 @@ fn zero_population_skips_food_and_ticking_divisions() {
             month_opening_prices_milli: Vec::new(),
             supply_cache: supply::Cache::default(),
             supply_year: 768,
+            now: ck_sim::GameTime::from_hours(24),
             id: "test".to_owned(),
             pops: vec![PopState {
                 delivery_plan: births::DeliveryPlan::default(),
@@ -435,6 +438,7 @@ fn zero_population_skips_food_and_ticking_divisions() {
             trade: PlaceTrade::default(),
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
+            opening_food: Vec::new(),
         }],
         trade: TradeCounters::default(),
     };

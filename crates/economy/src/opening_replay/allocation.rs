@@ -63,7 +63,8 @@ struct Member {
     contribution: Q,
 }
 
-fn contribution(input: &Input, rules: &Rules, good: usize) -> Result<Q, DataError> {
+/// How much one unit of a good gives of an input.
+pub(super) fn contribution(input: &Input, rules: &Rules, good: usize) -> Result<Q, DataError> {
     match input {
         Input::Good(g) => Ok(Q::from(u64::from(*g == good))),
         Input::Class { id, quality } => {

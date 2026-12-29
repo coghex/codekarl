@@ -16,6 +16,8 @@ mod building_levels;
 mod character_departure;
 #[path = "tests/character_moves.rs"]
 mod character_moves;
+#[path = "tests/church_light.rs"]
+mod church_light;
 #[path = "tests/clothing.rs"]
 mod clothing_tests;
 #[path = "tests/comfort_orders.rs"]
@@ -38,6 +40,8 @@ mod emergency_butchering;
 pub(crate) mod field_ground;
 #[path = "tests/food_receipts.rs"]
 mod food_receipts;
+#[path = "tests/food_to_the_harvest.rs"]
+mod food_to_the_harvest;
 #[path = "tests/fuel_balances.rs"]
 mod fuel_balances;
 #[path = "tests/fuel_comfort.rs"]
@@ -82,8 +86,12 @@ mod opening_land;
 mod opening_outputs;
 #[path = "tests/opening_wages.rs"]
 mod opening_wages;
+#[path = "tests/owner_order.rs"]
+pub(crate) mod owner_order;
 #[path = "tests/owner_shares.rs"]
 mod owner_shares;
+#[path = "tests/payday_month.rs"]
+mod payday_month;
 #[path = "tests/population_state.rs"]
 mod population_state;
 #[path = "tests/production_fixtures.rs"]
@@ -138,7 +146,7 @@ mod water_and_extraction;
 mod worker_moves;
 use production_fixtures::{FLAT, sync_all_levels};
 pub(crate) use production_fixtures::{
-    farm_with, flatten_pasture, level, level_rules, set_monastery_staffing,
+    farm_with, flatten_pasture, homes_keep_none, level, level_rules, set_monastery_staffing,
     shipped_production_fixture, stock_fixture_upkeep, sync_levels, two_method_staffing_fixture,
     with_farm_wood,
 };

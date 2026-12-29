@@ -26,6 +26,6 @@ mod step_support;
 #[path = "switch_schedule.rs"]
 mod switch_schedule;
 use step_support::{
-    YEAR, apply_plans, culling, decision_day, good_named, held, march, methods, on, step, step_at,
-    winter_march,
+    YEAR, apply_plans, culling, decision_day, good_named, held, hungry_march, march, methods, on,
+    step, step_at, winter_march, without_herd_food,
 };

@@ -117,6 +117,7 @@ pub(super) fn allocate_for_classes(
                     }
                     let matching = match pop[index].destination {
                         Destination::Household(g)
+                        | Destination::Mend { good: g, .. }
                         | Destination::Herd { good: g, .. }
                         | Destination::BuildingInput { good: g, .. }
                         | Destination::Job { good: g, .. } => g == good,

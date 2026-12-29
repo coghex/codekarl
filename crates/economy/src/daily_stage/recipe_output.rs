@@ -12,6 +12,22 @@ pub(super) fn valid_tool_factors(tools: &[crate::switching::Fraction], levels: u
         })
 }
 
+/// Add what each level made to `target`.
+fn add_level_outputs(
+    target: &mut BTreeMap<u32, BTreeMap<String, crate::switching::Fraction>>,
+    made: &BTreeMap<u32, BTreeMap<String, crate::switching::Fraction>>,
+) {
+    for (&level, goods) in made {
+        let target = target.entry(level).or_default();
+        for (id, amount) in goods {
+            let prior = target.remove(id).unwrap_or_default();
+            target.insert(id.clone(), prior.add(amount));
+        }
+    }
+}
+
+/// Finish a pass of the recipes: containers, factors, rounding and routing. `cuts` is what the levels cut from carcasses, apart
+/// from their other `nominal` output: a want of tools has slowed the cutting itself, so it takes nothing from it (CK-783).
 #[expect(
     clippy::too_many_arguments,
     reason = "Finishing a recipe uses its frozen inputs, factors, locks and ledger."
@@ -32,8 +48,10 @@ pub(super) fn finish_recipe_output(
     reserved_stock: &[u64],
     reserved_pantry: &[u64],
     nominal: &BTreeMap<u32, BTreeMap<String, crate::switching::Fraction>>,
+    cuts: &BTreeMap<u32, BTreeMap<String, crate::switching::Fraction>>,
     milk_nominal: &[BTreeMap<u32, BTreeMap<String, crate::switching::Fraction>>],
     inputs: &[u64],
+    theirs: &crate::workers_part::Theirs,
     date: ck_sim::Date,
     mut ledger: crate::PlaceProductionLedger,
 ) -> Result<crate::PlaceProductionLedger, DataError> {
@@ -44,18 +62,12 @@ pub(super) fn finish_recipe_output(
         .iter()
         .find(|kind| kind.id == building.kind)
         .ok_or_else(fail)?;
-    let mut container_outputs = nominal.clone();
+    let mut uncut = nominal.clone();
     for levels in milk_nominal {
-        for (&level, goods) in levels {
-            let target = container_outputs.entry(level).or_default();
-            for (id, amount) in goods {
-                let prior = target
-                    .remove(id)
-                    .unwrap_or_else(|| crate::switching::Fraction::integer(0));
-                target.insert(id.clone(), prior.add(amount));
-            }
-        }
+        add_level_outputs(&mut uncut, levels);
     }
+    let mut container_outputs = uncut.clone();
+    add_level_outputs(&mut container_outputs, cuts);
     let container = crate::daily_recipe::round_container_needs(
         rules,
         definition,
@@ -120,13 +132,9 @@ pub(super) fn finish_recipe_output(
     } else {
         None
     };
-    let milli = if let Some(exact) = &exact_factors {
+    let mut milli = if let Some(exact) = &exact_factors {
         crate::daily_recipe::record_full_condition_value_exact(
-            rules,
-            prices,
-            building,
-            &container_outputs,
-            exact,
+            rules, prices, building, &uncut, exact,
         )
         .ok_or_else(fail)?;
         crate::daily_recipe::round_level_outputs_exact(
@@ -138,14 +146,8 @@ pub(super) fn finish_recipe_output(
         )
         .ok_or_else(fail)?
     } else {
-        crate::daily_recipe::record_full_condition_value(
-            rules,
-            prices,
-            building,
-            &container_outputs,
-            &factors,
-        )
-        .ok_or_else(fail)?;
+        crate::daily_recipe::record_full_condition_value(rules, prices, building, &uncut, &factors)
+            .ok_or_else(fail)?;
         crate::daily_recipe::round_level_outputs(
             rules,
             &mut building.recipe_state,
@@ -155,6 +157,22 @@ pub(super) fn finish_recipe_output(
         )
         .ok_or_else(fail)?
     };
+    if !cuts.is_empty() {
+        crate::daily_recipe::record_full_condition_value(rules, prices, building, cuts, &factors)
+            .ok_or_else(fail)?;
+        let cut = crate::daily_recipe::round_level_outputs(
+            rules,
+            &mut building.recipe_state,
+            cuts,
+            &factors,
+            building.condition.value,
+        )
+        .ok_or_else(fail)?;
+        for (total, cut) in milli.iter_mut().zip(cut) {
+            *total = total.checked_add(cut).ok_or_else(fail)?;
+        }
+    }
+    let growth = crate::workers_part::growth(rules, definition, &milli, theirs)?;
     let mut output = vec![0_u64; rules.goods.len()];
     for (good, amount) in milli.into_iter().enumerate() {
         if amount != 0 {
@@ -236,8 +254,20 @@ pub(super) fn finish_recipe_output(
             )?;
         }
     }
-    crate::route_daily_recipe(rules, place, index, &output, rates, date, &mut ledger)?;
-    crate::route_daily_raw(rules, place, index, &milk_output, date, &mut ledger)?;
+    let milk_growth =
+        crate::workers_part::raw_growth(rules, &place.buildings[index], &milk_output)?;
+    let day = crate::workers_part::PartDay {
+        rules,
+        prices,
+        date,
+        estate,
+    };
+    day.receive(place, index, &output, &growth, |place, output| {
+        crate::route_daily_recipe(rules, place, index, output, rates, date, &mut ledger)
+    })?;
+    day.receive(place, index, &milk_output, &milk_growth, |place, output| {
+        crate::route_daily_raw(rules, place, index, output, date, &mut ledger)
+    })?;
     ledger.stock_after = crate::total_stored_goods(rules, place)?;
     ledger.herds_after = crate::total_herds(place, rules.herd_species.len())?;
     ledger

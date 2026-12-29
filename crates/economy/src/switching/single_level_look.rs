@@ -1,11 +1,12 @@
 //! The single-level look and its selection of a replacement.
 
 use super::{
-    AfterState, BTreeMap, Big, DataError, Date, Fraction, LandCounts, LevelRecord, Look, MoveLook,
-    MovePlan, Ordering, PlaceLookContext, PlaceState, Rules, SignedFraction, Wanted,
-    candidate_for_move, claims_after, definition, free_capacity, herd_loss, herd_output,
-    look_capacity, missing_data, output, own_output, projected_staffing_candidate, single_sources,
-    switching_heads, target_ground, value, wanted_without,
+    AfterState, BTreeMap, Big, DataError, Date, Fraction, LandCounts, LevelGroup, LevelRecord,
+    Look, MoveLook, MovePlan, Ordering, PlaceLookContext, PlaceState, Rules, Wanted,
+    candidate_for_move, claims_after, definition, free_capacity, gain, herd_loss, herd_output,
+    look_capacity, makes_more, margin, missing_data, output, own_output,
+    projected_staffing_candidate, single_sources, switching_heads, target_ground, value,
+    wanted_without,
 };
 
 #[expect(
@@ -67,7 +68,7 @@ pub(super) fn look_in_year_with_context(
     let context = if let Some(shared) = shared {
         shared
     } else {
-        owned = PlaceLookContext::new(rules, place, land, jobs, month, year, prices)?;
+        owned = PlaceLookContext::new(rules, place, land, jobs, month, year, prices, None)?;
         &owned
     };
     let quality = &context.quality;
@@ -92,7 +93,6 @@ pub(super) fn look_in_year_with_context(
         rules,
         place,
         building_index,
-        building,
         def,
         &ordered_levels,
         month,
@@ -128,8 +128,7 @@ pub(super) fn look_in_year_with_context(
             if let std::collections::btree_map::Entry::Vacant(slot) = per_level.entry(level.number)
             {
                 let own = own_output(rules, place, building, def, level, month, quality)?;
-                let want = wanted_without(rules, base, &own)
-                    .burning(&base.burnt_elsewhere(building_index));
+                let want = wanted_without(rules, base, building_index, &own);
                 let old = if level.paused {
                     vec![Fraction::integer(0); rules.goods.len()]
                 } else {
@@ -151,10 +150,15 @@ pub(super) fn look_in_year_with_context(
                 let old_value = value(rules, &old, &want, prices);
                 slot.insert((want, old, old_value));
             }
-            let (want, _, old_value) = &per_level[&level.number];
+            let (want, old, old_value) = &per_level[&level.number];
             let Some(ore_claims) = claims_after(rules, def, land, usage, &[level], target, 1)
             else {
                 continue;
+            };
+            let group = LevelGroup {
+                method: target_index,
+                grounds: vec![ground.clone()],
+                ore_claims,
             };
             let exact = candidate_for_move(
                 rules,
@@ -163,9 +167,7 @@ pub(super) fn look_in_year_with_context(
                 def,
                 building_index,
                 &[level.number],
-                target_index,
-                std::slice::from_ref(&ground),
-                &ore_claims,
+                std::slice::from_ref(&group),
                 year.unwrap_or(1).max(1),
                 month,
                 prices,
@@ -240,31 +242,21 @@ pub(super) fn look_in_year_with_context(
                 .map(|(slaughter, deaths)| slaughter.saturating_add(*deaths))
                 .collect::<Vec<_>>();
             let herd_cost = herd_loss(rules, &lost, &founders, prices)?;
-            let threshold = staying
-                .add(&staying.mul(&Fraction::ratio(
-                    u128::from(rules.method_switch_margin_pm),
-                    1000,
-                )))
-                .add(&unpaid)
-                .add(&slow_start)
-                .add(&herd_cost);
-            let surplus = SignedFraction::difference(&switching, &threshold);
+            // Such a building has no year of recipes and herds, so the level earns what it makes itself.
+            let losses = [&unpaid, &slow_start, &herd_cost];
+            let surplus = gain(&switching, &staying, losses, &margin(rules, old_value));
             let entry = MoveLook {
                 level: level.number,
                 method: target_index,
-                plan: if ore_claims.is_empty() {
+                plan: if group.ore_claims.is_empty() {
                     None
                 } else {
+                    let saved = group.saved()?;
                     Some(MovePlan {
-                        ore_claims: ore_claims
-                            .iter()
-                            .map(crate::ore_claims::OreClaim::saved)
-                            .collect::<Option<Vec<_>>>()
-                            .ok_or_else(|| {
-                                missing_data("switch.ore_claim".into(), "cell index exceeds u32")
-                            })?,
+                        ore_claims: saved.ore_claims,
                         sources: vec![level.number],
-                        grounds: vec![ground.clone()],
+                        grounds: saved.grounds,
+                        feeders: Vec::new(),
                     })
                 },
                 ground,
@@ -274,8 +266,10 @@ pub(super) fn look_in_year_with_context(
                 slow_start,
                 herd_cost,
                 surplus,
+                makes_more: makes_more(rules, target, &[old], &[&new])?,
+                keeps_food: true,
             };
-            if entry.surplus.positive()
+            if entry.passes()
                 && answer.is_none_or(|i| entry.surplus.cmp(&moves[i].surplus) == Ordering::Greater)
             {
                 answer = Some(moves.len());

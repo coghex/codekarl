@@ -198,6 +198,17 @@ pub(super) struct Item {
     pub(super) units: u64,
 }
 
+impl Item {
+    /// The order in which things are placed, whatever number there is of each.
+    pub(super) fn placed_before(&self, other: &Self) -> std::cmp::Ordering {
+        self.rank
+            .cmp(&other.rank)
+            .then(other.space_ml.cmp(&self.space_ml))
+            .then(other.weight_g.cmp(&self.weight_g))
+            .then(self.key.cmp(&other.key))
+    }
+}
+
 /// Puts `units` of an item into the first carrier of `rooms` that has room for each, as many as fit before the next, in whole units.
 /// Returns the carrier each batch went to as `(carrier, units)`, or `None` if some unit has no carrier.
 pub(super) fn first_fit(rooms: &mut [Room], item: &Item) -> Option<Vec<(usize, u64)>> {
@@ -289,16 +300,16 @@ pub(crate) fn assign_partly(
     )
 }
 
-struct LegLoad<'a> {
+pub(super) struct LegLoad<'a> {
     order: Vec<usize>,
-    kinds: Vec<&'a crate::VehicleKind>,
-    moving: Vec<usize>,
-    rooms: Vec<Room>,
-    items: Vec<Item>,
+    pub(super) kinds: Vec<&'a crate::VehicleKind>,
+    pub(super) moving: Vec<usize>,
+    pub(super) rooms: Vec<Room>,
+    pub(super) items: Vec<Item>,
     driven: Vec<(usize, u64)>,
 }
 
-fn cargo_item(
+pub(super) fn cargo_item(
     rules: &Rules,
     good: usize,
     item: &crate::Good,
@@ -328,7 +339,7 @@ pub(crate) fn unit_load(rules: &Rules, good: usize) -> Option<(u128, u128)> {
 }
 
 /// The carriers, riding vehicles, packed goods and driven stock of a leg.
-fn leg_load<'a>(
+pub(super) fn leg_load<'a>(
     rules: &'a Rules,
     vehicles: &[ExpeditionVehicle],
     people: u64,
@@ -488,13 +499,7 @@ fn assign_partly_with_cargo_losses(
         mut driven,
     } = leg_load(rules, vehicles, people, cargo, supplies, mode)?;
     let on_foot = vehicles.is_empty();
-    items.sort_by(|a, b| {
-        a.rank
-            .cmp(&b.rank)
-            .then(b.space_ml.cmp(&a.space_ml))
-            .then(b.weight_g.cmp(&a.weight_g))
-            .then(a.key.cmp(&b.key))
-    });
+    items.sort_by(Item::placed_before);
     let mut loads = vec![(0_u128, 0_u128); rooms.len()];
     let mut carried = Vec::new();
     // Where each batch of goods went, to take what has been eaten out of the last of them.
@@ -575,13 +580,7 @@ fn assign_partly_with_cargo_losses(
             });
         }
     }
-    extra.sort_by(|a, b| {
-        a.rank
-            .cmp(&b.rank)
-            .then(b.space_ml.cmp(&a.space_ml))
-            .then(b.weight_g.cmp(&a.weight_g))
-            .then(a.key.cmp(&b.key))
-    });
+    extra.sort_by(Item::placed_before);
     let mut extra_placed = Vec::new();
     for item in &extra {
         for (carrier, count) in first_fit(&mut rooms, item)? {

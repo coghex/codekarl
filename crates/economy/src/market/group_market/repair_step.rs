@@ -1,16 +1,19 @@
-//! The last step of a noon: households pay for repairs from their stores (CK-659).
+//! The last step of a noon: households pay for repairs from their stores (CK-659), and then for the light of their churches from what they
+//! have over (CK-801).
 
 use super::{
     Agreed, Basket, Bid, DataError, Destination, GroupMarket, ParticipantKind, Route,
     SellerValuation, SourceDebit, Terms, TradePlan, willing_price,
 };
-use crate::market::repair_orders::{Purse, RepairOrder, repair_orders};
+use crate::market::repair_orders::{Purse, RepairOrder, light_orders, repair_orders};
 use std::cmp::Reverse;
 
 /// One building's order in the step. What it lacks goes down with every delivery.
 pub(super) struct StepOrder {
     buyer: usize,
     order: RepairOrder,
+    /// Light for services, which is paid from the buyer's ordinary surplus alone.
+    light: bool,
 }
 
 /// Units of a good that a trade brought into a building of a place.
@@ -22,11 +25,20 @@ pub(super) struct Delivery {
 }
 
 impl GroupMarket<'_> {
-    /// Sells what the ordinary market left to households that can pay for repairs, until a round makes no trade.
+    /// Sells what the ordinary market left to households that can pay for repairs, until a round makes no trade, and then in the same way to
+    /// those that pay for the light of a church.
     pub(in crate::market) fn run_repair_step(&mut self) -> Result<(), DataError> {
-        self.repairs = self.step_orders()?;
-        let mut buyers = self
-            .repairs
+        self.repairs = self.step_orders(false)?;
+        self.fill_orders_from(0)?;
+        let repairs = self.repairs.len();
+        let light = self.step_orders(true)?;
+        self.repairs.extend(light);
+        self.fill_orders_from(repairs)
+    }
+
+    /// Fills the step's orders from the one at `first` on.
+    fn fill_orders_from(&mut self, first: usize) -> Result<(), DataError> {
+        let mut buyers = self.repairs[first..]
             .iter()
             .map(|item| item.buyer)
             .collect::<Vec<_>>();
@@ -36,7 +48,7 @@ impl GroupMarket<'_> {
         loop {
             round += 1;
             for &buyer in &buyers {
-                self.place_repair_bid(buyer)?;
+                self.place_repair_bid(buyer, first)?;
             }
             if self.settle_round(round)? == 0 {
                 return Ok(());
@@ -44,41 +56,59 @@ impl GroupMarket<'_> {
         }
     }
 
-    /// The orders for goods still on sale where the payer may buy. No new sale opens in the step, so no other order can be filled.
-    fn step_orders(&self) -> Result<Vec<StepOrder>, DataError> {
+    /// The orders for repairs or for `light`, of goods still on sale where the payer may buy. No new sale opens in the step, so no other
+    /// order can be filled.
+    fn step_orders(&self, light: bool) -> Result<Vec<StepOrder>, DataError> {
         let mut found = Vec::new();
         for (lp, place) in self.places.iter().enumerate() {
             let mut on_sale = vec![false; self.rules.goods.len()];
+            let mut open = Vec::new();
             for sale in self.sales.iter().filter(|sale| sale.amount > 0) {
                 if (sale.local_place == lp || self.local_adj[lp][sale.local_place])
                     && !self.only_under_year(sale.seller, sale.good)?
                 {
                     on_sale[sale.good] = true;
+                    open.push(sale);
                 }
             }
             if !on_sale.contains(&true) {
                 continue;
             }
             let day = &self.days[lp];
-            let orders = repair_orders(self.rules, place, &day.estate_locks, &day.parts, |good| {
-                on_sale[good]
-            })?;
-            for order in orders {
+            let (locks, parts) = (&day.estate_locks, &day.parts);
+            let wanted = |good: usize| on_sale[good];
+            let buyer_of = |payer: usize| {
                 let buyer = self.participants.iter().position(|part| {
                     part.local_place == lp
-                        && matches!(part.kind, ParticipantKind::Pop(pop) if pop == order.payer)
+                        && matches!(part.kind, ParticipantKind::Pop(pop) if pop == payer)
                 });
-                let buyer = buyer.expect("every household takes part in the market");
-                found.push(StepOrder { buyer, order });
+                buyer.expect("every household takes part in the market")
+            };
+            let orders = if light {
+                let may_buy = |payer: usize, good: usize| {
+                    let buyer = buyer_of(payer);
+                    let mut sales = open.iter().filter(|sale| sale.good == good);
+                    sales.any(|sale| self.may_bid(buyer, sale))
+                };
+                light_orders(self.rules, place, locks, parts, wanted, may_buy)?
+            } else {
+                repair_orders(self.rules, place, locks, parts, wanted)?
+            };
+            for order in orders {
+                found.push(StepOrder {
+                    buyer: buyer_of(order.payer),
+                    order,
+                    light,
+                });
             }
         }
         Ok(found)
     }
 
-    /// Bids for the buyer's order with the largest missing value that some open sale can fill.
-    fn place_repair_bid(&mut self, buyer: usize) -> Result<(), DataError> {
+    /// Bids for the buyer's order, from the one at `first` on, with the largest missing value that some open sale can fill.
+    fn place_repair_bid(&mut self, buyer: usize, first: usize) -> Result<(), DataError> {
         // The orders of one place are in building and good order, so a stable sort settles the ties.
-        let mut mine = (0..self.repairs.len())
+        let mut mine = (first..self.repairs.len())
             .filter(|&index| {
                 self.repairs[index].buyer == buyer && self.repairs[index].order.units > 0
             })
@@ -104,7 +134,7 @@ impl GroupMarket<'_> {
     }
 
     pub(super) fn repair_willing_price(&self, index: usize) -> u128 {
-        let StepOrder { buyer, order } = &self.repairs[index];
+        let StepOrder { buyer, order, .. } = &self.repairs[index];
         willing_price(
             self.day_price(*buyer, order.good),
             self.participant_target(*buyer, order.good),
@@ -118,7 +148,14 @@ impl GroupMarket<'_> {
         index: usize,
         seller: usize,
     ) -> Result<SellerValuation, DataError> {
-        let StepOrder { buyer, order } = &self.repairs[index];
+        let StepOrder {
+            buyer,
+            order,
+            light,
+        } = &self.repairs[index];
+        if *light {
+            return self.seller_valuation(*buyer, seller, order.good);
+        }
         let lp = self.participants[*buyer].local_place;
         let day = &self.days[lp];
         let purse = Purse::new(
@@ -139,7 +176,7 @@ impl GroupMarket<'_> {
         Ok(valuation)
     }
 
-    /// The most the bid's building takes on these `terms`, paid from the payer's list.
+    /// The most the bid's building takes on these `terms`, paid from the payer's list, or for light from its ordinary surplus.
     pub(super) fn repair_quantity(
         &self,
         sale_idx: usize,
@@ -148,9 +185,10 @@ impl GroupMarket<'_> {
         check_pool: bool,
         valuation: &SellerValuation,
     ) -> Result<Option<TradePlan>, DataError> {
-        let Some(purse) = &valuation.purse else {
+        let purse = valuation.purse.as_ref();
+        if purse.is_none() && !self.repairs[index].light {
             return Ok(None);
-        };
+        }
         let sale = &self.sales[sale_idx];
         let spare = self.participant_surplus(sale.seller, sale.good)?;
         let most = u128::from(self.repairs[index].order.units)
@@ -180,18 +218,22 @@ impl GroupMarket<'_> {
         q: u64,
         check_pool: bool,
         basket: &Basket,
-        purse: &Purse,
+        purse: Option<&Purse>,
     ) -> Result<Option<TradePlan>, DataError> {
-        let StepOrder { buyer, order } = &self.repairs[index];
+        let StepOrder { buyer, order, .. } = &self.repairs[index];
         let lp = self.participants[*buyer].local_place;
         let Some(size) = self.pool_share(sale_idx, q, basket, check_pool) else {
             return Ok(None);
         };
         let mut debits = Vec::with_capacity(basket.len());
         for &(good, units) in basket {
-            let Some(debit) =
-                self.plan_household_debit(lp, order.payer, good, units, purse.own[good])?
-            else {
+            let debit = match purse {
+                Some(purse) => {
+                    self.plan_household_debit(lp, order.payer, good, units, purse.own[good])?
+                }
+                None => self.plan_source_debit(*buyer, good, units)?,
+            };
+            let Some(debit) = debit else {
                 return Ok(None);
             };
             debits.push(debit);
@@ -299,7 +341,7 @@ impl GroupMarket<'_> {
         let Some(index) = repair else {
             return;
         };
-        let StepOrder { buyer, order } = &self.repairs[index];
+        let StepOrder { buyer, order, .. } = &self.repairs[index];
         let lp = self.participants[*buyer].local_place;
         let bought = deliveries.iter().filter(|delivery| {
             (delivery.local_place, delivery.building, delivery.good)

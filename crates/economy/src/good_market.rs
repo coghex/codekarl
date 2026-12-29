@@ -41,11 +41,10 @@ fn resident_signals_with_estates(
     }
     let locks = crate::contracts::PlaceEstateLocks::snapshot(place, book)?;
     let status = crate::status::herd_plan(rules, place, book, Some(&locks))?;
-    let unlocked = if locks.is_empty() {
-        None
-    } else {
-        Some(locks.supply_view(place, rules)?)
-    };
+    let locked = !locks.is_empty();
+    if locked {
+        locks.validate_against(place, rules)?;
+    }
     for building in &place.buildings {
         add_stock(&building.stock)?;
         if let Some(accounts) = &building.storehouse_accounts {
@@ -76,13 +75,16 @@ fn resident_signals_with_estates(
         for animal in definition.herds.keys() {
             wanted[index(animal)?] = true;
         }
-        let available = unlocked
-            .as_ref()
-            .map_or(building, |view| &view.buildings[building_index]);
+        // Only the herds are read, so a building without any is as good as its view.
+        let available = if locked && building.herds.iter().any(|&heads| heads > 0) {
+            locks.building_supply_view_unchecked(place, building_index, rules)?
+        } else {
+            std::borrow::Cow::Borrowed(building)
+        };
         for (species_index, (species, (offered, _))) in rules
             .herd_species
             .iter()
-            .zip(crate::herd_levels(rules, available).ok()?)
+            .zip(crate::herd_levels(rules, &available).ok()?)
             .enumerate()
         {
             let heads = available.herds.get(species_index).copied().unwrap_or(0);

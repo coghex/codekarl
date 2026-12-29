@@ -19,6 +19,7 @@ mod daily_schedule;
 mod daily_tools;
 mod level_needs;
 mod monthly_forecast;
+mod tool_use;
 mod year_state;
 
 pub use building_allocation::allocate;
@@ -29,23 +30,24 @@ pub use daily_schedule::finish_daily;
 pub use daily_schedule::preview_daily_tool_needs;
 pub use daily_schedule::schedule_daily;
 pub use daily_schedule::schedule_daily_exact;
+pub(crate) use daily_schedule::wears_tools;
 
 pub use daily_tools::DailyAllocation;
 pub use daily_tools::DailyNeed;
 pub use daily_tools::Need;
 pub use daily_tools::ProductionClassDraw;
-pub use daily_tools::ProductionPairDraw;
 pub use daily_tools::ProductionToolAllocation;
 pub use daily_tools::ProductionToolRequest;
 pub use daily_tools::allocate_building_daily;
 pub use daily_tools::allocate_building_production_tools;
 pub use daily_tools::allocate_daily;
 pub use daily_tools::commit_production_tool_draws;
+pub(crate) use daily_tools::cutting_speeds;
 pub use daily_tools::forestry_own_wood_daily;
 pub use daily_tools::plan_production_class_draw;
 pub use daily_tools::production_class_capacity;
 pub use daily_tools::production_tool_inventory;
-pub use daily_tools::try_ranked_production_pair;
+pub(crate) use daily_tools::tools_compete;
 
 pub use level_needs::Allocation;
 pub use level_needs::Period;
@@ -65,6 +67,8 @@ pub(crate) use monthly_forecast::ForecastMonthUpkeep;
 pub(crate) use monthly_forecast::forecast_month_upkeep;
 pub(crate) use monthly_forecast::forecast_month_upkeep_disposable;
 pub(crate) use monthly_forecast::protect_forecast_reserves;
+
+pub use tool_use::ToolUse;
 
 pub use year_state::ShearMonth;
 pub use year_state::ShearTools;

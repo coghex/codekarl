@@ -6,6 +6,7 @@ use crate::fuel::{
     Schedule,
     surplus::tests::{flat_rules, four_homes},
 };
+use crate::tests::owner_order::{owned, pop_room};
 
 const START: (u16, u8, u8) = (770, 10, 9);
 
@@ -59,7 +60,7 @@ fn shared(
     };
     let before = promised(receipts);
     receipts
-        .route_output(rules, place, camp, Origin::Raw, lot)
+        .route_alone(rules, place, camp, Origin::Raw, lot)
         .unwrap();
     let after = promised(receipts);
     [0, 1, 2].map(|taker| after[taker] - before[taker])
@@ -177,7 +178,7 @@ fn other_fuel_and_a_place_without_a_workshop_go_as_before() {
             .covering_homes(on(&rules, &place, day).with_schedule(Schedule::default()));
         for receipts in [&mut now, &mut before] {
             let lot = (item, 10);
-            let left = receipts.route_output(&rules, &place, camp, Origin::Raw, lot);
+            let left = receipts.route_alone(&rules, &place, camp, Origin::Raw, lot);
             assert_eq!(left.unwrap(), 0);
         }
         assert!(now == before, "{id}");
@@ -189,7 +190,7 @@ fn other_fuel_and_a_place_without_a_workshop_go_as_before() {
 fn felling(rules: &Rules, daily: u64) -> ([u64; 3], [u64; 2]) {
     let wood = good(rules, "hardwood");
     let (mut place, _, _) = camp_and_wright(rules);
-    let mut make = MonthMake::new(rules, &place);
+    let mut make = MonthMake::new(rules, &place).unwrap();
     let mut hearths = [0, 0];
     let mut received = [0; 3];
     for (year, month, days) in [(769, 11, 30), (769, 12, 31), (770, 1, 31), (770, 2, 28)] {
@@ -230,4 +231,42 @@ fn over_a_felling_the_homes_get_their_year_and_the_wright_the_rest() {
     assert!(near(&held, &[441, 49]), "{held:?}");
     let (received, _) = felling(&rules, 4);
     assert_eq!(received[2], 0);
+}
+
+#[test]
+fn after_the_homes_need_the_rest_is_the_owners_and_then_the_stack() {
+    let rules = crate::tests::owner_order::wood_rules();
+    let wood = good(&rules, "hardwood");
+    let day = date(769, 11, 1, 0);
+    let (mut place, camp, wright) = camp_and_wright(&rules);
+    let all = shared(
+        &rules,
+        &place,
+        &mut receipts(&rules, &place, day),
+        (wood, 100_000),
+    );
+    place.buildings[wright].stock[wood] = all[2] - 2;
+    let barn = owned(&rules, &mut place, "barn", 0, 40);
+    // Both homes need their year, 657 and 73 loads. The owners have room for five more, the labourers for none.
+    pop_room(&rules, &mut place, 0, 657 + 5);
+    pop_room(&rules, &mut place, 1, 73);
+    // The camp's own store has room for three more.
+    let capacity = crate::receipt_capacity_ml(&rules, &place.buildings[camp]).unwrap();
+    let stock = u64::try_from(capacity).unwrap() - 3;
+    place.buildings[camp].stock[wood] = stock;
+    let mut receipts = receipts(&rules, &place, day);
+    let lot = 3 + 2 + 657 + 73 + 5 + 40 + 9;
+    let unplaced = receipts.route_alone(&rules, &place, camp, Origin::Raw, (wood, lot));
+    assert_eq!(unplaced.unwrap(), 0);
+    let mut make = MonthMake::new(&rules, &place).unwrap();
+    receipts.commit(&rules, &mut place, &mut make).unwrap();
+    assert_eq!(
+        [0, 1].map(|pop: usize| place.pops[pop].stock[wood]),
+        [662, 73]
+    );
+    assert_eq!(place.buildings[wright].stock[wood], all[2]);
+    assert_eq!(place.buildings[barn].stock[wood], 40);
+    assert_eq!(place.buildings[camp].stock[wood], stock + 3 + 9);
+    // The camp holds three of the month's make. The nine on its stack are not among them, and it made the whole lot.
+    assert_eq!((make.kept[camp][wood], make.made[camp][wood]), (3, lot));
 }
