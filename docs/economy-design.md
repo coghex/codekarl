@@ -297,6 +297,7 @@ The numbers are placeholders for tuning.
 | (garden) vegetables, herbs | as above | | | | | the fishing method's garden (Firm) |
 | seabirds | bird | low | ✓ | a little | | monastery, fishing method (Firm) |
 | beeswax | pound | `light` | | ✓ (small) | | monastery: burned as light (§3.7 step 6) |
+| soap | pound | `washing` | | ✓ (small) | | boiling house: boiled from tallow for clergy and noble washing (CK-820) |
 | wool, hides | pound, hide | none | | | | farm, monastery: held for the later clothing need (§3.7 step 6) |
 | linen, hemp | pound of cloth, pound of fibre | none | | | | subsistence mixed farm: 10 lb each per level per year |
 
@@ -322,6 +323,7 @@ then "you can add a tag for 'herd' too for the cattle, pigs, and sheep herbs and
   | `fabric` | hides, linen, hemp |
   | `herd` | cattle, pigs, sheep, horses |
   | `light` | tallow (also `fuel`), beeswax (CK-728) |
+  | `washing` | soap (CK-820) |
   | `handle` | hardwood (20 handles a load), bone (2 lb a handle) (CK-802) |
   | none | herbs |
 
@@ -819,6 +821,7 @@ the monthly death step, which clears them. The variable temperature-related need
      labourers burn neither as light: the hearth is their light, and tallow is the last fuel on it.
      **They keep a store of it (CK-729):** 240 days, held in tallow or wax together. They order, buy and sell against that store, and
      fetch light each day from their own account and buildings.
+     **Washing (CK-820).** Clergy (`15`‰ of niceties) and nobles (`11`‰, taken from ale) burn `5,500` millionths of washing (soap) a person a day and keep a `240`-day store in soap. Labourers and peasants keep and burn none.
 
      - "A monk would use more beeswax than a peasant" (owner): altar and liturgical candles for monks; herbs for the kitchen and
        infirmary.

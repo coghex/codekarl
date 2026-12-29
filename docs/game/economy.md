@@ -326,6 +326,7 @@ Answers to ck-guide's three questions of 12:39Z (at 12:49Z), its three follow-up
     butcher's outputs). Butchering also gives bone and horn, one good, and a sheep its skin (owner, 2026-12-27, CK-802).
   - **Boiling house (CK-809).** Farms, monasteries, nunneries and demesnes can boil old bones for tallow: 20 pounds of bone and horn give one pound. The fire costs more than twelve
     times the heat in the fat, so the boiler burns only fuel that is left over, and waits while the home of any owner has less than a month of heat.
+  - **Soap (CK-820).** The same boiling house also boils tallow with wood ash lye into soap (`1` lb tallow, `27` thousandths of a load of hardwood of spare fuel heat and a tenth of a day's work per pound of soap), when soap pays strictly more than the tallow and fuel burnt. It uses only free tallow above what its owners' homes still lack for a month of personal light and any church light reserve, and is a washing comfort (`15`‰ of clergy niceties and `11`‰ of noble niceties, taken from ale; labourers and peasants use none).
   - Different animals produce different products in different quantities.
   - *ck-guide's 03:54Z note (not an owner decision):* processing consumes the cattle and produces the listed goods together, so the same
     cattle cannot also remain for sale.
