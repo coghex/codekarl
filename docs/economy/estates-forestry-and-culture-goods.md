@@ -68,12 +68,12 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   35 from turf cutting; none from herding, the fisheries or the processors. It is a fuel by the accepted fuel rules, the cheapest per unit of fuel
   at base prices (8 for a thousand units, peat 8.57, hardwood 10), and keeps its small reserve through the pops' demand for fuel.
 - **The wright's workshop** (`wright`, footprint 100 m² a level, no land, housing or herds): one method, `hewing`, 5 units a level, 4
-  `wrights` a level (peasants and labourers, men first, women at most a tenth), 2.5 loads of `hardwood` into 1 beam and 2.5 faggots (the
+  `wrights` a level (labourers, then clergy, CK-821; men first, women at most a tenth), 2.5 loads of `hardwood` into 1 beam and 2.5 faggots (the
   chips) for 0.4 work-days a beam: a level of four wrights makes 300 beams and 750 faggots in a month of thirty days from 750 loads, with its upkeep tools stocked beside the loads; one short of its tools makes four fifths of that (CK-454's shortage factor), 240 beams and 600 faggots. Its
   input is the good `hardwood` until CK-497 gives recipes class inputs, when it takes `roundwood`.
 - **Ownership:** the wright is a farm-like kind (owner resolution by employed workers, the pause writer, the saved-owner validator, the
-  storage capacity). An authored workshop nobody was hired to at the opening saves an **opening owner**, the place's largest peasant pop (a
-  labourer pop with no peasant pop; with neither it is abandoned), its sole owner while it has no wright; the first hire clears it for
+  storage capacity). An authored workshop nobody was hired to at the opening saves an **opening owner**, the place's largest peasant pop (with
+  no peasant pop the largest labourer pop, then the largest clergy pop, CK-821; with none it is abandoned), its sole owner while it has no wright; the first hire clears it for
   good, the day its pop has no people clears it too (the workshop is then abandoned and keeps its stock), and a later pop in the slot never
   revives it. A pause before the first hire keeps the opening owner as the one ownership state (no retained owners beside it), so the save loads. The saved building gains the field, so earlier saves are refused by the load identity check.
 - **The 768 placement** is ordinary scenario data (`[places.<id>] wright_levels`), written once by the rule: a workshop where the radius
@@ -92,7 +92,7 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
 - **The building.** `lumber_camp` is universal, with one method, `woodcutting`: today's farm `wood_focus` moved. It is 5 units a level,
   resource `forest` at 4 cells a level from the place's terrain budget, suitability `hardwood`, serving fuel, 12,000 loads of hardwood
   a year (CK-608) in November to February and the brushwood by-product of 3,000 faggots (§3.26). Its job `fellers` has 10 places a level, takes
-  peasants and labourers, has activity 4 and CK-456's wood sex row (men by target, women at most a tenth). It has no footprint, housing
+  labourers and then clergy (CK-821), has activity 4 and CK-456's wood sex row (men by target, women at most a tenth). It has no footprint, housing
   or herds beyond its land claim (the loader accepts a zero footprint for this one building). The farm no longer offers woodcutting, and
   no other building offers a forest fuel method.
 - **Owners by owner type.** A camp is placed with an owner type, `peasant`, `noble` or `religious`, saved on the building
@@ -117,8 +117,8 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
 - **Camps by need (CK-735).** When the demesne, the monastery and the farm have their levels and one year's fuel is still not covered, the
   start adds levels of woodcutting one at a time, until the need is met or no level can fill its cells. They take the forest that the
   herds left, then free forest beyond the place's land, and are credited by their hardwood at the factor of their distance. They join the
-  peasants' camp or make one. A place without peasants gets a camp of its clergy, or else of its nobles. A place without a peasant or
-  labourer of working age gets none. The need is always that of one year, never the higher target the start works to when it has land and
+  peasants' camp or make one. A place without peasants gets a camp of its clergy, or else of its nobles. A place without a peasant,
+  labourer or cleric of working age gets none (CK-821). The need is always that of one year, never the higher target the start works to when it has land and
   hands to spare.
 - **Camps before the buildings pick (CK-777, CK-794).** What the camps by need must cut is known only when the buildings have picked, and a
   building boils salt only from wood that is already provided (CK-697). So where a place may have camps by need and a building of it could
