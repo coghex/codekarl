@@ -465,6 +465,7 @@ fn ck459_the_look_primes_raw_inputs_from_its_own_crew_and_active_levels() {
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
         spare: &[],
+        salting: None,
     };
     let made = current_joint_projection(
         &rules,
@@ -500,7 +501,7 @@ fn ck459_the_look_primes_raw_inputs_from_its_own_crew_and_active_levels() {
 }
 
 /// CK-459 review 2 (P1c): each good is valued at its own producing job's crew factor: oats at the field hands' factor and
-/// linen at the nuns' on `nunnery_farming`.
+/// flax at the nuns' on `nunnery_farming`.
 fn ck459_each_good_takes_its_producing_jobs_crew_factor() {
     let rules = crate::fixtures::shipped();
     let def = rules.buildings.iter().find(|b| b.id == "nunnery").unwrap();
@@ -540,7 +541,7 @@ fn ck459_each_good_takes_its_producing_jobs_crew_factor() {
         labour: BTreeMap::new(),
     };
     let crew = CrewFactors::of(&rules, &place.pops, &place.buildings[shop], def).unwrap();
-    // The full strong crew of field hands makes oats at 1.10; the nuns, a light job nobody holds, make linen at one.
+    // The full strong crew of field hands makes oats at 1.10; the nuns, a light job nobody holds, make flax at one.
     assert_eq!(
         crew.good_factor(
             &def.methods[method],
@@ -552,7 +553,7 @@ fn ck459_each_good_takes_its_producing_jobs_crew_factor() {
     assert_eq!(
         crew.good_factor(
             &def.methods[method],
-            "linen",
+            "flax",
             &crate::tests::level(0, 0, None, 1)
         ),
         Fraction::integer(1)
@@ -610,6 +611,7 @@ fn ck459_a_standing_strong_smith_raises_the_standing_recipe_forecasts() {
             quality: &crate::FarmlandQuality::uniform(1000),
             reserved: &reserved,
             spare: &[],
+            salting: None,
         };
         current_joint_projection(
             &rules,
@@ -673,6 +675,7 @@ fn ck459_a_standing_strong_smith_raises_the_standing_recipe_forecasts() {
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
         spare: &[],
+        salting: None,
     };
     let project = |staffed: &[ExactRatio], nominal_staffed: Option<&[ExactRatio]>| {
         joint_projection_with_upkeep(
@@ -784,6 +787,7 @@ fn ck657_a_full_store_stops_the_month_but_not_the_year() {
             quality: &crate::FarmlandQuality::uniform(1000),
             reserved: &reserved,
             spare: &[],
+            salting: None,
         };
         let look =
             current_joint_projection(&rules, building, def, 769, 4, &place.prices_milli, &context)

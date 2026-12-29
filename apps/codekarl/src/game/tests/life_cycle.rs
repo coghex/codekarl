@@ -276,27 +276,26 @@ fn fuel_levels_and_stacks_survive_saves_before_and_after_noon() {
     let mut economy = crate::testing::private_economy_clone(initial);
     let hardwood = rules.goods.iter().position(|g| g.id == "hardwood").unwrap();
     let peat = rules.goods.iter().position(|g| g.id == "peat").unwrap();
+    let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+    // Weavers and tanners would lose their work when the levels are laid anew (CK-816).
+    let suits = |farm: &ck_economy::BuildingState| {
+        let mut methods = definition.methods.iter().zip(&farm.method_levels);
+        farm.kind == "farm"
+            && farm.levels >= 2
+            && methods.all(|(method, levels)| {
+                *levels == 0 || !["weaving", "tanning"].contains(&method.id.as_str())
+            })
+    };
     let place = economy
         .places
         .iter_mut()
-        .find(|place| {
-            place
-                .buildings
-                .iter()
-                .any(|b| b.kind == "farm" && b.levels >= 2)
-                && !place.pops.is_empty()
-        })
+        .find(|place| place.buildings.iter().any(suits) && !place.pops.is_empty())
         .unwrap();
-    let farm = place
-        .buildings
-        .iter_mut()
-        .find(|b| b.kind == "farm")
-        .unwrap();
+    let farm = place.buildings.iter_mut().find(|b| suits(b)).unwrap();
     farm.method_levels.fill(0);
     farm.method_levels[0] = farm.levels - 2;
     farm.method_levels[2] = 1;
     farm.method_levels[3] = 1;
-    let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
     // Methods 0, 2 and 3 are the field, wood and turf: the levels stand on pasture, forest and bog.
     farm.level_records = farm
         .method_levels

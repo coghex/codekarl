@@ -70,6 +70,7 @@ fn ck519_forecast_makes_own_raw_input_available_to_its_recipe() {
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
         spare: &[],
+        salting: None,
     };
     let annual = joint_projection_with_upkeep(
         &rules,

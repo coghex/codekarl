@@ -447,7 +447,7 @@ fn a_mend_that_nobody_sells_passes_its_money_to_the_next() {
     ];
     let mut rows = rows.to_vec();
     fund(&mut rows, 60).unwrap();
-    fund_again(&mut rows, 60, false, |destination| {
+    fund_again(&mut rows, 60, false, &[], |destination| {
         destination != mend(0, 0)
     })
     .unwrap();

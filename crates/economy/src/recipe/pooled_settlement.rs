@@ -137,7 +137,7 @@ pub(crate) fn settle_all_exact_combined(
     mut milk_made: Option<MilkMade<'_>>,
     mut nominal: Option<&mut [BTreeMap<String, ExactRatio>]>,
     mut internal_consumed: Option<&mut [ExactRatio]>,
-    cutting: Option<Cutting<'_>>,
+    mut cutting: Option<Cutting<'_>>,
 ) -> Result<(), DataError> {
     if day_scale == 0
         || !(1..=12).contains(&month)
@@ -313,6 +313,9 @@ pub(crate) fn settle_all_exact_combined(
                 soft_limits,
                 business_surplus.as_deref_mut(),
                 internal_consumed.as_deref_mut(),
+                cutting
+                    .as_mut()
+                    .and_then(|cutting| cutting.salting.as_deref_mut()),
             )?;
             continue;
         }

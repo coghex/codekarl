@@ -42,7 +42,7 @@ pub use rounding_and_work::Plan;
 pub use rounding_and_work::Requirement;
 use rounding_and_work::attribute_cut;
 pub use rounding_and_work::attribute_outputs;
-use rounding_and_work::cutting_capacity;
+pub(crate) use rounding_and_work::cutting_capacity;
 pub use rounding_and_work::level_work;
 pub use rounding_and_work::level_work_exact;
 pub use rounding_and_work::recipe_order;

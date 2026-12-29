@@ -617,8 +617,15 @@ fn emergency_supper_receipt_does_not_fund_the_earlier_noon_fee() {
         .unwrap();
     assert!(supper.reconciles());
     assert_eq!(supper.opening[beef], entry.stock_after[beef]);
+    // The hungry then eat what of the meat would spoil overnight (CK-832).
+    let helpings = ledger
+        .supper_segments
+        .iter()
+        .find(|segment| segment.phase == daily_ledger::Phase::Helpings)
+        .unwrap();
+    assert!(helpings.reconciles());
     assert_eq!(
-        supper.closing[beef],
+        supper.closing[beef] - helpings.left["eaten before spoilage"][beef],
         total_stored_goods(&rules, &state.places[0]).unwrap()[beef]
     );
     assert_eq!(

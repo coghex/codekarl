@@ -1316,7 +1316,7 @@ APP_PATHS = (
 )
 
 # CK-509: the tests of `methods.year` by name: twelve of the `codekarl` library, then six of the `ck-economy` crate (CK-668, CK-676). Each
-# carries `#[ignore]` naming `methods.year`, so `rust.app`, `app.long` and `economy.core` skip it; the group runs them with `--ignored`.
+# carries `#[ignore]` naming `methods.year`, so `rust.app` and `economy.core` skip it; the group runs them with `--ignored`.
 # A test that steps 365 or more simulated days of the shipped game, a shipped scenario, the economy soak or a fixture it builds belongs
 # here (a shorter test stays in its group, however long it takes).
 YEAR_SCALE_TESTS = (
@@ -1326,12 +1326,12 @@ YEAR_SCALE_TESTS = (
     "fixed_seed_and_horizon_produce_byte_identical_csv",
     "ten_year_soak_reports_the_surviving_herds",
     "ten_year_authored_islands_record_death_causes",
-    "app_long_five_years_of_switching_saved_at_the_named_points_follow_the_unbroken_game_by_both_load_paths",
+    "five_years_of_switching_saved_at_the_named_points_follow_the_unbroken_game_by_both_load_paths",
     "adding_daily_weather_keeps_a_year_of_economy_identical",
     "fixture_stretches_remain_unchanged_through_the_real_daily_and_monthly_systems",
     "the_shipped_scenario_runs_a_year_from_its_seeded_opening",
-    "app_long_a_year_of_the_shipped_game_with_seeded_herds_and_levels_that_switch",
-    "app_long_the_shipped_economy_runs_ten_years_with_levels_that_switch_without_an_error",
+    "a_year_of_the_shipped_game_with_seeded_herds_and_levels_that_switch",
+    "the_shipped_economy_runs_ten_years_with_levels_that_switch_without_an_error",
 )
 ECONOMY_YEAR_SCALE_TESTS = (
     "two_years_of_the_real_start_follow_seeded_opening",
@@ -1472,7 +1472,6 @@ STEPS = [
                     "--test",
                     "ui_pointer_streams",
                 ],
-                ["--skip", "app_long_"],
             ),
             cargo_test(["-p", "codekarl", "--test", "cli_spec"], ["--set", "plain"]),
             # Cargo refuses `--doc` beside other target selectors (CK-131: the library has doctests to run).
@@ -1482,15 +1481,6 @@ STEPS = [
         analyze=True,
         description="The codekarl application's tests without a real window or the GPU, with every feature "
         "(unit and boundary tests over fakes, the CLI spec's plain cases, Lua VMs, modes, signals, runtime).",
-        paths=APP_PATHS,
-    ),
-    Step(
-        "app.long",
-        FAST,
-        lambda: [cargo_test(["-p", "codekarl", "--lib"], ["app_long_"])],
-        full_spec=True,
-        analyze=True,
-        description="Long application unit tests, selected by their source marker.",
         paths=APP_PATHS,
     ),
     # CK-44: the application without its `metal` feature. The CLI spec runner's normal mode shows the
@@ -2234,7 +2224,7 @@ def matched(step: Step, changed: Sequence[str]) -> tuple[bool, str]:
     hits = [(path, pattern) for path in changed for pattern in step.paths if touches(pattern, path)]
     if not hits:
         return False, "no changed path matches its patterns"
-    if step.name in ("rust.app", "app.long", "rust.app-default"):
+    if step.name in ("rust.app", "rust.app-default"):
         economy_hits = [path for path, _ in hits if path.startswith("crates/economy/")]
         if economy_hits:
             return True, f"changed economy path {economy_hits[0]} selects application tests"

@@ -178,7 +178,7 @@ fn the_route_chosen_on_whole_seconds_is_a_good_path_on_the_fixture_network() {
 
 /// The same on the shipped scenario for five homes spread over the island and every kind.
 #[test]
-fn app_long_the_route_chosen_on_whole_seconds_is_a_good_path_on_the_shipped_scenario() {
+fn the_route_chosen_on_whole_seconds_is_a_good_path_on_the_shipped_scenario() {
     let (scenario, rules, states) = shipped();
     let (mut ways, _) = ways_of(&scenario, &rules, &states);
     let all = ways.places.clone();
@@ -192,7 +192,7 @@ fn app_long_the_route_chosen_on_whole_seconds_is_a_good_path_on_the_shipped_scen
 /// CK-478 rule 1, the routes of a boat alone, which end with a terminal landing a search adds to the graph's transitions: compared in exact
 /// hours, the landing read from the search's own transition data, on every sixth place of the island.
 #[test]
-fn app_long_a_route_that_ends_with_a_terminal_landing_is_a_good_path_in_exact_hours() {
+fn a_route_that_ends_with_a_terminal_landing_is_a_good_path_in_exact_hours() {
     let (scenario, rules, states) = shipped();
     let (mut ways, _) = ways_of(&scenario, &rules, &states);
     ways.places = ways.places.clone().into_iter().step_by(6).collect();

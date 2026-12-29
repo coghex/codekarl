@@ -600,7 +600,7 @@ proposed_note = "Plants grown for flavour by monks and nuns. They grow herbs alo
 
 [term.wool]
 title = "wool"
-text = "The fleece of {sheep}, {shearing|shorn} in June and used to make {clothing}."
+text = "The fleece of {sheep}, {shearing|shorn} in June. {weavers|Weavers} spin it and make it into {woollen_cloth|woollen cloth}. Nobody wears it raw."
 
 [term.beeswax]
 title = "beeswax"
@@ -616,8 +616,7 @@ text = "{tallow|Tallow} boiled with the lye of wood ashes, used for washing by m
 
 [term.hides]
 title = "hides"
-text = "Dried animal skins used for {clothing} and stretched over the wooden frames of {currach|currachs}."
-proposed_note = "Dried animal skins used for {clothing} and stretched over the wooden frames of {currach|currachs}. They can also be tanned into {leather}."
+text = "The dried skins of {cattle}. {tanners|Tanners} make them into {leather}, and they are stretched over the wooden frames of {currach|currachs}."
 
 [term.bone]
 title = "bone and horn"
@@ -625,11 +624,11 @@ text = "The bones and horns of butchered {cattle}, {pigs} and {sheep}, made into
 
 [term.sheepskins]
 title = "sheepskins"
-text = "The dried skins of butchered {sheep}, worn as {clothing}."
+text = "The dried skins of butchered {sheep}, without the fleece. {tanners|Tanners} make them into {leather}."
 
 [term.clothing]
 title = "clothing"
-text = "{wool|Wool}, {linen}, {hides}, and {sheepskins} supply a {pop|pop's} need for clothing. As clothing wears out, {satisfaction} falls and the cold grows more dangerous."
+text = "{woollen_cloth|Woollen cloth}, {linen} and {leather} supply a {pop|pop's} need for clothing. Households wear them as they are. As clothing wears out, {satisfaction} falls and the cold grows more dangerous."
 
 [term.currach]
 title = "currach"
@@ -637,18 +636,25 @@ text = "A boat made of {hides} stretched over a wooden frame."
 
 [term.leather]
 title = "leather"
-text = "A material made by tanning {hides}."
-proposed = true
+text = "{tanners|Tanners} make it from {hides} and {sheepskins}. It is worn as {clothing}: one pound lasts an adult 80 days."
 
 [term.linen]
 title = "linen"
-text = "Cloth made from flax. {farm|Subsistence farms} and {nunnery|nunneries} produce it in October and November. It supplies {clothing} and fabric for {covered_wagon|covered wagons} and barges."
-proposed_note = "Cloth made from flax. {farm|Subsistence farms} and {nunnery|nunneries} produce it in October and November. It supplies {clothing} and fabric for {covered_wagon|covered wagons} and barges. Like {hemp}, it can also supply cordage for fishing nets and lines."
+text = "Cloth that {weavers} spin and weave from {flax} or {hemp}. It is worn as {clothing}, a pound lasting an adult 150 days, and supplies fabric for {covered_wagon|covered wagons} and barges."
+proposed_note = "Cloth that {weavers} spin and weave from {flax} or {hemp}. It is worn as {clothing}, a pound lasting an adult 150 days, and supplies fabric for {covered_wagon|covered wagons} and barges. Like {hemp}, it can also supply cordage for fishing nets and lines."
 
 [term.hemp]
 title = "hemp"
-text = "Plant fibre harvested on {farm|subsistence farms} in September. It supplies fabric for {covered_wagon|covered wagons} and barges."
-proposed_note = "Plant fibre harvested on {farm|subsistence farms} in September. It supplies fabric for {covered_wagon|covered wagons} and barges. Like {linen}, it can also supply cordage for fishing nets and lines."
+text = "Plant fibre harvested on {farm|subsistence farms} in September. It supplies fabric for {covered_wagon|covered wagons} and barges, and {weavers} can make {linen} from it."
+proposed_note = "Plant fibre harvested on {farm|subsistence farms} in September. It supplies fabric for {covered_wagon|covered wagons} and barges, and {weavers} can make {linen} from it. Like {linen}, it can also supply cordage for fishing nets and lines."
+
+[term.flax]
+title = "flax"
+text = "The combed fibre of a plant grown on {farm|subsistence farms} and by {nunnery|nunneries}, harvested in September. {weavers|Weavers} spin it and make it into {linen}."
+
+[term.woollen_cloth]
+title = "woollen cloth"
+text = "Cloth that {weavers} spin and weave from {wool}, two pounds from three pounds of fleece. It is worn as {clothing}: one pound lasts an adult 225 days."
 
 [term.hardwood]
 title = "raw hardwood"
@@ -718,7 +724,7 @@ text = "{peasant|Peasants} on a {farm|subsistence farm} cut {peat} from nearby {
 [term.nunnery_farming]
 title = "nunnery farming"
 tooltip_only = true
-text = "{field_hands|Field hands} tend the {nunnery}'s land under the {abbess}'s direction. The {nun|nuns} tend gardens, keep bees, brew {ale} and {mead}, and make {linen}."
+text = "{field_hands|Field hands} tend the {nunnery}'s land under the {abbess}'s direction. The {nun|nuns} tend gardens, keep bees, brew {ale} and {mead}, and grow {flax}."
 
 [term.demesne_farming]
 title = "demesne farming"
@@ -963,6 +969,14 @@ text = "A worker who slaughters {cattle}, {pigs} and {sheep} for meat. All of th
 title = "curers"
 text = "{labourer|Labourers} who preserve fish with salt and smoke."
 
+[term.weavers]
+title = "weavers"
+text = "Women and men who spin {wool}, {flax} or {hemp} and weave the yarn into {clothing|cloth}. Spinning takes most of the work: a pound of {woollen_cloth|woollen cloth} takes more than fourteen days."
+
+[term.tanners]
+title = "tanners"
+text = "Women and men who make {leather} from {hides} and {sheepskins}. A tanner turns a dried hide into ten pounds of leather. Together they clothe one adult for 800 days."
+
 [term.beekeeper]
 title = "beekeeper"
 text = "A worker who tends beehives and gathers {honey}."
@@ -1033,6 +1047,16 @@ text = "A {method} that preserves fresh meat with salt as {salted_meat|salted me
 title = "boiling house"
 tooltip_only = true
 text = "A {method} that boils {bone|bones} in water for {tallow} and {tallow} for {soap}. It burns only fuel the building has to spare, and stands still while the home of any owner has less than a month of heat."
+
+[term.weaving]
+title = "weaving"
+tooltip_only = true
+text = "A {method} that turns {wool} into {woollen_cloth|woollen cloth}, and {flax} or {hemp} into {linen}."
+
+[term.tanning]
+title = "tanning"
+tooltip_only = true
+text = "A {method} that turns {hides} and {sheepskins} into {leather}."
 
 [term.milking]
 title = "milking"

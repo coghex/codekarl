@@ -25,12 +25,14 @@ fn ck518_structural_and_repair_rows_share_each_members_keep_limit() {
             target: q(568, 25),
             daily_use: None,
             backed: BTreeMap::new(),
+            makes: Vec::new(),
         },
         Purpose {
             input: Input::BuildingClass("straw".into()),
             target: q(142, 1),
             daily_use: Some(q(71, 150)),
             backed: BTreeMap::new(),
+            makes: Vec::new(),
         },
     ];
     let building = &place.buildings[farm];
@@ -102,6 +104,7 @@ fn ck518_direct_building_input_orders_only_keep_days() {
         target: q(73, 1),
         daily_use: None,
         backed: BTreeMap::new(),
+        makes: Vec::new(),
     };
     let building = &mut place.buildings[farm];
     building.stock[good] = 0;
@@ -287,7 +290,10 @@ fn alternative_recipes_share_opened_and_unopened_fractions() {
         &groups[0],
     )
     .unwrap();
-    assert_eq!(plan.wants[salt], 113);
+    let cheese = good(&rules, "cow_cheese");
+    let lots = plan.lots.iter().filter(|lot| lot.good == salt);
+    let lots: Vec<_> = lots.map(|lot| (lot.units, &lot.makes[..])).collect();
+    assert_eq!(lots, [(113, &[cheese][..])]);
     assert_eq!(stock[salt], 0);
     assert_eq!(pantry[salt], q(0, 1));
 }

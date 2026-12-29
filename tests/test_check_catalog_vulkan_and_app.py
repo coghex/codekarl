@@ -49,9 +49,8 @@ class ApplicationLibrary(unittest.TestCase):
     ) -> None:
         step = next(step for step in check.STEPS if step.name == "rust.app")
         units = group_units(step, TARGETS)
-        for kind in ("doc", "bin"):
+        for kind in ("lib", "doc", "bin"):
             self.assertIn(("codekarl", kind, "codekarl", ALL_FEATURES, "*"), units, kind)
-        self.assertIn(("codekarl", "lib", "codekarl", ALL_FEATURES, "short"), units)
         self.assertNotIn("windowed", {unit[2] for unit in units})
 
     def test_03_the_windowed_target_is_a_supervisor_and_worker_executable_that_needs_the_metal_feature(

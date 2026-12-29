@@ -991,6 +991,8 @@ pub struct Purpose {
     pub daily_use: Option<ExactRatio>,
     /// Whole-good equivalents already backed by a repair reservation.
     pub backed: BTreeMap<usize, ExactRatio>,
+    /// The goods that a recipe makes with it, by-products too. Empty for upkeep, tools and gear.
+    pub makes: Vec<usize>,
 }
 
 /// Whole goods and opened pantry balances assigned to one purpose.
@@ -1004,12 +1006,13 @@ pub struct Assignment {
     pub shortfall: ExactRatio,
 }
 
-/// What a purpose still needs of a class that the data mark with `alternatives` (CK-802).
+/// What a purpose still needs of a class that the data mark with `alternatives` (CK-802), or a method of one of the materials that its
+/// recipes share its work between (CK-813).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {
-    /// What the building lacks, in the class's own units.
+    /// What the building lacks, in the class's own units or in days of work.
     pub need: ExactRatio,
-    /// The goods that serve, the cheapest first.
+    /// The goods that serve, the one to ask for first at the front.
     pub members: Vec<Alternative>,
 }
 
@@ -1018,10 +1021,23 @@ pub struct Choice {
 pub struct Alternative {
     /// The good's index.
     pub good: usize,
-    /// What a unit of it supplies, in the class's own units.
+    /// What a unit of it supplies, in the unit of the need.
     pub supply: ExactRatio,
     /// How many of the good's units in the plan's wants are for this need.
     pub wanted: u64,
+    /// The goods that the work makes with it, by-products too.
+    pub makes: Vec<usize>,
+}
+
+/// Units of a good that a plan orders for one input of a recipe (CK-789).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecipeLot {
+    /// The good's index.
+    pub good: usize,
+    /// The units ordered.
+    pub units: u64,
+    /// The goods that the recipe makes, by-products too.
+    pub makes: Vec<usize>,
 }
 
 /// Building stock reserved for annual purposes and the remaining whole-unit wants.
@@ -1031,8 +1047,10 @@ pub struct StockPlan {
     pub protected: Vec<u64>,
     /// Whole units wanted by good, summed across purposes.
     pub wants: Vec<u64>,
-    /// What is still needed of each class whose members may each fill it. The wants have it as the cheapest member.
+    /// What is still needed where any of several goods may fill it. The wants have it as the first of them.
     pub choices: Vec<Choice>,
+    /// The part of the wants that recipes order, apart from the choices.
+    pub lots: Vec<RecipeLot>,
 }
 
 mod allocation;
@@ -1045,17 +1063,21 @@ mod walk;
 use planning::building_members;
 pub(crate) use planning::credit_repair_reserve;
 use planning::grouped_plan;
+pub(crate) use planning::keeps_a_year;
+pub(crate) use planning::month_of_work_tools;
 use planning::order_lots;
 pub(crate) use planning::plan_order_view_with_reserve;
 pub use planning::plan_stock;
 use planning::repair_daily_use;
 pub(crate) use planning::repairs_first;
 use planning::units_alone;
+pub(crate) use planning::work_tool;
 
 pub(crate) use walk::{Claims, Walked, claimed_stock, walk_purposes};
 
 pub use targets::annual_targets;
 use targets::annual_targets_parts;
+use targets::annual_work_tools;
 use targets::boat_purposes;
 pub(crate) use targets::monthly_batches;
 pub(crate) use targets::yearly_batches;

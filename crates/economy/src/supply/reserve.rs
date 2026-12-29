@@ -433,6 +433,7 @@ pub(super) fn month_and_containers(
         target: ExactRatio::ZERO,
         daily_use: None,
         backed: BTreeMap::new(),
+        makes: Vec::new(),
     };
     for purpose in needs.upkeep.iter().filter(|item| is_container(&item.input)) {
         packaging.target += &purpose.target * &needs.scale;
@@ -455,6 +456,70 @@ pub(super) fn month_and_containers(
     let purposes = std::slice::from_ref(&packaging);
     let given = assign(rules, prices, &mut free, &mut pantry, purposes)?.remove(0);
     Ok((ingredients, (packaging, given)))
+}
+
+/// What `days` of work at one method lack that its recipes share between materials, set against the `usable` units (CK-816): the days
+/// without material, and the materials in the order in which they are bought. What is counted as used is taken off `usable`. Nothing if no
+/// day lacks material, or if the method's recipes are no choice between single materials.
+///
+/// # Errors
+/// Returns an error for invalid rules, records, prices or dimensions.
+pub(crate) fn craft_lacks(
+    rules: &Rules,
+    (building, method): (&crate::BuildingState, usize),
+    year: u16,
+    prices: &[u64],
+    days: &ExactRatio,
+    usable: &mut [ExactRatio],
+) -> Result<Option<super::Choice>, DataError> {
+    let definition = definition(rules, building)?;
+    let needs = YearlyNeeds::new(rules, building, year, prices)?;
+    let ranges = method_ranges(rules, definition, building, needs.recipes.len())?;
+    let start = ranges.iter().find(|range| range.method == method);
+    let Some(start) = start.map(|range| range.start) else {
+        return Ok(None);
+    };
+    let mut groups = needs.groups.into_iter();
+    let Some(mut group) = groups.find(|group| group.start == start) else {
+        return Ok(None);
+    };
+    for recipe in &mut group.recipes {
+        recipe.batches = days * ExactRatio::from_unsigned(1000, recipe.work_milli.into());
+    }
+    let mut whole = vec![0; usable.len()];
+    let plan = group::plan(rules, building, prices, &mut whole, usable, &group)?;
+    Ok(group.choice(&plan))
+}
+
+/// The units of `goods` that the boats and the repairs of a building lack for thirty days, past what it holds itself and what its month
+/// of work takes of that (CK-816). Its boats' ways are set.
+///
+/// # Errors
+/// Returns an error for invalid rules, records, prices or dimensions.
+pub(crate) fn boats_and_repairs_lack(
+    rules: &Rules,
+    building: &crate::BuildingState,
+    year: u16,
+    prices: &[u64],
+    goods: &BTreeSet<usize>,
+) -> Result<BTreeMap<usize, ExactRatio>, DataError> {
+    let mut lacks = BTreeMap::new();
+    let boats = super::boat_purposes(rules, building)?;
+    if boats.is_empty() && building.condition.repair_intent.is_none() {
+        return Ok(lacks);
+    }
+    let needs = YearlyNeeds::new(rules, building, year, prices)?;
+    let (_, mut free, mut pantry) = walk_month(rules, building, &needs, prices, &building.stock)?;
+    for purpose in needs.upkeep.iter().chain(&boats) {
+        let (_, given) =
+            scaled_assign(rules, prices, &mut free, &mut pantry, purpose, &needs.scale)?;
+        let members = group::members(rules, prices, &purpose.input)?;
+        let serving = members.into_iter().find(|(good, _)| goods.contains(good));
+        if let Some((good, effective)) = serving {
+            *lacks.entry(good).or_default() += given.shortfall / effective;
+        }
+    }
+    Ok(lacks)
 }
 
 fn push_lack(

@@ -7,6 +7,9 @@ use crate::{
 use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::BigInt;
 
+mod second_sharing;
+pub(crate) use second_sharing::{HandedOn, fund_again, input_parts};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Destination {
     Household(usize),
@@ -134,7 +137,12 @@ pub(super) fn fund(rows: &mut [Want], mut remaining: u128) -> Result<(), DataErr
     Ok(())
 }
 
-/// A building's order for a class whose members may each fill it, as the day's first list has it (CK-802).
+/// Which household pays for a building's inputs, and the plan they are ordered by. Nothing for a building that does not stand or has
+/// no owner.
+pub(crate) type PaidPlan = Option<(usize, std::sync::Arc<crate::supply::StockPlan>)>;
+
+/// A building's order that any of several goods may fill, as the day's first list has it: a class (CK-802), or the materials of
+/// alternative recipes, counted in days of work (CK-813).
 #[derive(Clone, Debug)]
 pub(crate) struct ClassOrder {
     /// The household that pays.
@@ -195,13 +203,13 @@ impl ClassOrder {
     /// Asks for the cheapest good as far as `offered` goes and for the next with the rest of the need, each within its room and in
     /// whole units rounded up. What is offered of a good serves the building's other uses of it first, and is counted once. Each part
     /// takes its place in the payer's list as an order of its own. With nothing on offer for the class the order stays as it is.
-    /// Returns whether the list changed.
+    /// Returns the units of each good that are now for the class, or nothing where the list did not change.
     pub(super) fn split(
         &self,
         rules: &Rules,
         rows: &mut Vec<Want>,
         offered: &[u128],
-    ) -> Result<bool, DataError> {
+    ) -> Result<Vec<(usize, u128)>, DataError> {
         let destination = |good| Destination::BuildingInput {
             building: self.building,
             good,
@@ -218,7 +226,7 @@ impl ClassOrder {
             .map(|(member, &others)| offered[member.good].saturating_sub(others))
             .collect();
         if offers.iter().all(|&units| units == 0) {
-            return Ok(false);
+            return Ok(Vec::new());
         }
         let mut left = self.need.clone();
         let mut parts = Vec::with_capacity(self.members.len());
@@ -234,7 +242,7 @@ impl ClassOrder {
             .zip(&self.members)
             .all(|(&units, member)| units == member.ordered)
         {
-            return Ok(false);
+            return Ok(Vec::new());
         }
         let ours = |row: &Want| {
             let mut members = self.members.iter();
@@ -243,7 +251,7 @@ impl ClassOrder {
         let at = rows.iter().position(ours).unwrap_or(rows.len());
         let old: Vec<Want> = rows.extract_if(.., |row| ours(row)).collect();
         let mut new = Vec::with_capacity(parts.len());
-        for ((member, units), others) in self.members.iter().zip(parts).zip(others) {
+        for ((member, &units), others) in self.members.iter().zip(&parts).zip(others) {
             let destination = destination(member.good);
             let row = old.iter().find(|row| row.destination == destination);
             // The good's other uses in the building keep their order and what the first list gave them.
@@ -263,49 +271,9 @@ impl ClassOrder {
             }
         }
         rows.splice(at..at, new);
-        Ok(true)
+        let goods = self.members.iter().map(|member| member.good);
+        Ok(goods.zip(parts).collect())
     }
-}
-
-/// Shares out the budget again among the wishes that somebody can fill (CK-678). A wish that nobody can fill keeps what `fund` gave
-/// it, and what later steps get is only what all needs, also those nobody can fill, leave over. A list as `fund` left it stays if
-/// all of it is on offer. One with a `changed` order is shared out in any case.
-pub(super) fn fund_again(
-    rows: &mut [Want],
-    budget: u128,
-    changed: bool,
-    on_offer: impl Fn(Destination) -> bool,
-) -> Result<(), DataError> {
-    let offered: Vec<bool> = rows.iter().map(|row| on_offer(row.destination)).collect();
-    if !changed && !offered.contains(&false) {
-        return Ok(());
-    }
-    let needs = rows
-        .iter()
-        .filter(|row| row.tier < NEED_TIERS)
-        .try_fold(0_u128, |sum, row| sum.checked_add(row.value))
-        .ok_or_else(overflow)?;
-    for (tiers, share) in [
-        (0..NEED_TIERS, budget),
-        (NEED_TIERS..usize::MAX, budget.saturating_sub(needs)),
-    ] {
-        let chosen: Vec<usize> = (0..rows.len())
-            .filter(|&index| offered[index] && tiers.contains(&rows[index].tier))
-            .collect();
-        let mut wishes: Vec<Want> = chosen
-            .iter()
-            .map(|&index| Want {
-                funded: 0,
-                funded_value: 0,
-                ..rows[index]
-            })
-            .collect();
-        fund(&mut wishes, share)?;
-        for (index, wish) in chosen.into_iter().zip(wishes) {
-            rows[index] = wish;
-        }
-    }
-    Ok(())
 }
 
 /// Whole fuel loads bounded by both funded heat and funded base value.
@@ -813,7 +781,7 @@ fn add_building_inputs(
     budgets: &[u128],
     cover: &crate::own_workshops::Cover,
     rows: &mut [Vec<Want>],
-) -> Result<Vec<ClassOrder>, DataError> {
+) -> Result<(Vec<ClassOrder>, Vec<PaidPlan>), DataError> {
     if budgets.len() != place.pops.len()
         || rows.len() != place.pops.len()
         || supply.buildings.len() != place.buildings.len()
@@ -835,6 +803,7 @@ fn add_building_inputs(
     let mut owners_memo =
         crate::ownership_shares::ReadonlyMemo::new(place.buildings.len(), place.pops.len());
     let mut class_orders = Vec::new();
+    let mut plans = vec![None; place.buildings.len()];
     let base_prices: Vec<u64> = rules.goods.iter().map(|item| item.base_price).collect();
     for (index, building) in place.buildings.iter().enumerate() {
         let Some(plan) = building_plan_readonly(rules, place, supply, index, prices)? else {
@@ -888,8 +857,9 @@ fn add_building_inputs(
                 rules,
             )?;
         }
+        plans[index] = Some((payer, plan));
     }
-    Ok(class_orders)
+    Ok((class_orders, plans))
 }
 
 /// Fixed funded rows at either the opening price snapshot or the start of exchange.
@@ -1080,6 +1050,7 @@ pub(super) struct OrdersWithParts {
     /// Each pop's budget for the day, in thousandths of base prices.
     pub(super) budgets: Vec<u128>,
     pub(super) class_orders: Vec<ClassOrder>,
+    pub(super) plans: Vec<PaidPlan>,
 }
 
 #[cfg(test)]
@@ -1344,7 +1315,7 @@ pub(super) fn orders_with_views_and_parts(
         food_by_pop.push(prep.food_targets.clone());
         pop_preps.push(prep);
     }
-    let class_orders = add_building_inputs(
+    let (class_orders, plans) = add_building_inputs(
         rules,
         place,
         supply,
@@ -1365,6 +1336,7 @@ pub(super) fn orders_with_views_and_parts(
         building_parts,
         budgets,
         class_orders,
+        plans,
     })
 }
 

@@ -567,6 +567,7 @@ fn the_live_opening_is_valued_on_the_snapshot_of_fixed_place_wants() {
                 month: 12,
                 quality: &context.quality,
                 owners: &standing.owners,
+                salting: None,
             };
             let opened = look
                 .after
@@ -598,4 +599,54 @@ fn the_live_opening_is_valued_on_the_snapshot_of_fixed_place_wants() {
         price += price / 8 + 1;
     }
     assert!(found, "a price exists where only the look's opening pays");
+}
+
+/// Two farm levels that salt meat with their owners' hands, in a place that wants so many pounds beside theirs (CK-835).
+#[test]
+fn salters_earn_by_what_the_place_wants_and_cost_their_hands_without_it() {
+    let (mut rules, mut place, farm) = farm(0, false, 2);
+    crate::fixtures::without_byproducts(&mut rules);
+    let def = rules.buildings.iter().find(|kind| kind.id == "farm");
+    let mut methods = def.unwrap().methods.iter();
+    let salting = methods.position(crate::salting::salts).unwrap();
+    let building = &mut place.buildings[farm];
+    building.method_levels.fill(0);
+    building.method_levels[salting] = 2;
+    crate::tests::sync_levels(&rules, building);
+    let salted = crate::salting::good(&rules).unwrap();
+    let want = ample(&rules);
+    let prices = priced(&rules, &[(crate::salting::GOOD, 1000)]);
+    let quality = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+    // Two owners hold half of the farm each, or strangers work in it for pay.
+    let year = |room: Option<u64>, owners: &[u64]| {
+        let room = room.map(R::from);
+        let mut frame = framed(&rules, &place, &prices, &want, &quality, owners);
+        frame.salting = room.as_ref();
+        let year = earnings(&frame, &place.buildings[farm], &[]).unwrap();
+        let made = year.figures.iter().map(|level| {
+            let made = level.made.get(&salted).cloned();
+            made.unwrap_or_else(zero)
+        });
+        (made.collect::<Vec<_>>(), year.total)
+    };
+    let own = [1000, 1000];
+    let level = 365 * 50;
+    let (all, best) = year(None, &own);
+    assert_eq!(all, [R::from(level), R::from(level)]);
+    // The first level takes what there is room for, and the second what is left.
+    for (room, made) in [
+        (2 * level, [level, level]),
+        (level + 100, [level, 100]),
+        (100, [100, 0]),
+        (0, [0, 0]),
+    ] {
+        let (all, total) = year(Some(room), &own);
+        assert_eq!(all, made.map(R::from), "{room}");
+        let lost = 2 * level - made[0] - made[1];
+        assert_eq!(&best - total, BigInt::from(lost * 1000), "{room}");
+    }
+    // Hands that are paid cost as much without work, so the farm loses by them.
+    let (_, paid) = year(Some(0), &[0, 0]);
+    let (_, unpaid) = year(Some(0), &own);
+    assert!(paid < unpaid && paid < BigInt::from(0));
 }

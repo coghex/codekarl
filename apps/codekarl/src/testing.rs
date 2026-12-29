@@ -88,17 +88,92 @@ pub(crate) struct SharedPreparedParts {
     opening: Vec<u8>,
 }
 
+/// The start's date and hour, the scenario's own start seed and whether the economy looks at its trade.
 type ShippedStartKey = ((u16, u8, u8, u8), u64, bool);
 type SharedParts = Arc<std::sync::OnceLock<SharedPreparedParts>>;
 
+/// CK-840: the start seed of the shipped Ireland, if `config` is that scenario or an exact copy whose start alone is moved to `date`. Only
+/// such a start may share its prepared parts. An edited rule, map or scenario has to build its own. The rules are compared with all their
+/// folders; the folders under the maps and the scenario hold sources that the game does not read.
+pub(crate) fn shipped_start_seed(
+    config: &crate::config::GameConfig,
+    date: (u16, u8, u8, u8),
+) -> Result<u64, String> {
+    fn files_in(directory: &Path, nested: bool) -> Result<BTreeMap<PathBuf, Vec<u8>>, String> {
+        let fail = |error| format!("{}: {error}", directory.display());
+        let mut files = BTreeMap::new();
+        for entry in fs::read_dir(directory).map_err(fail)? {
+            let entry = entry.map_err(fail)?;
+            let (name, path) = (PathBuf::from(entry.file_name()), entry.path());
+            if path.is_file() {
+                files.insert(name, fs::read(path).map_err(fail)?);
+            } else if nested {
+                let inner = files_in(&path, true)?;
+                files.extend(
+                    inner
+                        .into_iter()
+                        .map(|(file, bytes)| (name.join(file), bytes)),
+                );
+            }
+        }
+        Ok(files)
+    }
+    let shipped = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let own = config.scenario.join("scenario.toml");
+    let text = fs::read_to_string(&own).map_err(|error| format!("{}: {error}", own.display()))?;
+    let header: toml::Table = toml::from_str(&text).map_err(|error| error.to_string())?;
+    let number = |value: Option<&toml::Value>| value.and_then(toml::Value::as_integer);
+    let start = header.get("start");
+    let clock = ["year", "month", "day", "hour"]
+        .map(|part| number(start.and_then(|start| start.get(part))).unwrap_or(-1));
+    let (year, month, day, hour) = date;
+    if clock != [year, month.into(), day.into(), hour.into()].map(i64::from) {
+        return Err(format!("the scenario starts at {clock:?}, not at {date:?}"));
+    }
+    let id = header.get("id").and_then(toml::Value::as_str);
+    if (id, number(header.get("start_seed"))) != (Some("ireland_768"), Some(768)) {
+        return Err(format!("{id:?} is not the shipped Ireland"));
+    }
+    let root = config.scenario.parent().and_then(Path::parent);
+    let root = root.ok_or("the scenario lies outside an assets folder")?;
+    if root.canonicalize().ok() == shipped.canonicalize().ok() {
+        return Ok(768);
+    }
+    for (part, nested) in [
+        ("game", true),
+        ("map/ireland", false),
+        ("map/backdrop", false),
+    ] {
+        if files_in(&root.join(part), nested)? != files_in(&shipped.join(part), nested)? {
+            return Err(format!("{part} is not the shipped one"));
+        }
+    }
+    let mut expected = files_in(&shipped.join("scenarios/ireland-768"), false)?;
+    let header = expected.get_mut(Path::new("scenario.toml"));
+    let header = header.ok_or("the shipped scenario has a header")?;
+    *header = String::from_utf8_lossy(header)
+        .replace(
+            "month = 10, day = 9, hour = 0",
+            &format!("month = {month}, day = {day}, hour = {hour}"),
+        )
+        .into_bytes();
+    if files_in(&config.scenario, false)? != expected {
+        return Err("the scenario differs from the shipped one in more than its start".into());
+    }
+    Ok(768)
+}
+
+/// The two prepared parts of the shipped start at `date`, with trade looks as they are set now, built once for all play seeds: setup
+/// writes both parts with the scenario's start seed and brings in the play seed after them (CK-840).
 pub(crate) fn shared_prepared_parts(
     config: &crate::config::GameConfig,
     date: (u16, u8, u8, u8),
-    seed: u64,
 ) -> SharedParts {
     use std::sync::LazyLock;
     static PARTS: LazyLock<Mutex<BTreeMap<ShippedStartKey, SharedParts>>> =
         LazyLock::new(|| Mutex::new(BTreeMap::new()));
+    let seed = shipped_start_seed(config, date)
+        .unwrap_or_else(|error| panic!("only the shipped start is shared: {error}"));
     let looks = crate::game::economy::TRADE_LOOKS.with(std::cell::Cell::get);
     let entry = Arc::clone(
         PARTS
@@ -140,11 +215,7 @@ impl SharedPreparedParts {
 
 /// Populate a test directory once. A subsequent start (including one after a
 /// deliberate deletion or corruption) uses its own files exactly as a player does.
-pub(crate) fn seed_shared_prepared(
-    config: &crate::config::GameConfig,
-    date: (u16, u8, u8, u8),
-    seed: u64,
-) {
+pub(crate) fn seed_shared_prepared(config: &crate::config::GameConfig, date: (u16, u8, u8, u8)) {
     use std::collections::BTreeSet;
     use std::sync::LazyLock;
     static FILLED: LazyLock<Mutex<BTreeSet<PathBuf>>> =
@@ -158,7 +229,7 @@ pub(crate) fn seed_shared_prepared(
     if !FILLED.lock().unwrap().insert(parent) || path.exists() {
         return;
     }
-    let entry = shared_prepared_parts(config, date, seed);
+    let entry = shared_prepared_parts(config, date);
     let parts = entry.get().expect("shared opening ready");
     fs::create_dir_all(&path).unwrap();
     for (name, bytes) in ["people", "opening"].into_iter().zip(parts.files()) {

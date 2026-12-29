@@ -11,6 +11,8 @@ use crate::{
 };
 use ck_sim::Date;
 
+#[path = "last_helping_tests.rs"]
+mod last_helping;
 #[path = "recipe_food_tests.rs"]
 mod recipe_food;
 
@@ -146,7 +148,7 @@ fn supper(
         .after_keeper(&place, &mut evening, PlaceEstateLocks::default(), &received)
         .unwrap();
     let mut homes = Vec::new();
-    for (pop, (meal, first)) in begun.into_iter().enumerate() {
+    for (pop, (mut meal, first)) in begun.into_iter().enumerate() {
         let before = place.clone();
         let open = (0..goods).map(|good| evening.rights.most(pop, 0, good, u64::MAX));
         let mut home = Home {
@@ -155,7 +157,9 @@ fn supper(
             eaten: Vec::new(),
             takes: [first, Vec::new()],
         };
-        let eaten = table.finish(&mut place, &mut evening, pop, Some(meal), &mut ledger);
+        let eaten = table.finish(&mut place, &mut evening, pop, &mut meal, &mut ledger);
+        eaten.unwrap();
+        let eaten = table.settle(&mut place, &evening, pop, Some(meal), None, &mut ledger);
         let eaten = eaten.unwrap().eaten_by_good.into_iter();
         home.eaten = eaten.map(|kcal| u64::try_from(kcal).unwrap()).collect();
         home.takes[1] = taken(&before, &place);
@@ -175,7 +179,7 @@ fn keeper(rules: &Rules, days: u64) -> impl FnOnce(&mut PlaceState) -> Vec<Vec<u
         let prices = place.prices_milli.clone();
         let opening = total_stored_goods(rules, place).unwrap();
         let book = crate::contracts::ContractBook::default();
-        let kept = work_place(rules, place, &book, &prices, NIGHT, &rows, opening);
+        let kept = work_place(rules, place, &book, &prices, NIGHT, &rows, opening, 0);
         kept.unwrap().received
     }
 }
@@ -271,7 +275,8 @@ fn the_salter_has_the_salt_when_the_homes_have_eaten_the_fish() {
     // A fifth of a pound for a pound of meat: the salt is for ten pounds.
     stock[0].1 = 2;
     stock.extend([("white_fish", 20), ("beef", 100)]);
-    let place = farm(&rules, &["fish_curing", "meat_salting"], &stock, YEAR);
+    let mut place = farm(&rules, &["fish_curing", "meat_salting"], &stock, YEAR);
+    place.salted_meat_orders = 1000;
     let night = supper(&rules, place, free, keeper(&rules, 30));
     let farm = &night.place.buildings[0].stock;
     assert_eq!((farm[fish], farm[good(&rules, "cured_fish")]), (0, 0));

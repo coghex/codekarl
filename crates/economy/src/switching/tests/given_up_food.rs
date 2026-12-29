@@ -34,6 +34,7 @@ fn makes(rules: &Rules, place: &PlaceState, good: &str) -> Fraction {
         quality: &crate::FarmlandQuality::of(&coast()).unwrap(),
         reserved: &vec![0; rules.goods.len()],
         spare: &vec![Fraction::default(); rules.goods.len()],
+        salting: None,
     };
     let building = &place.buildings[0];
     let prices = only_priced(rules, good);

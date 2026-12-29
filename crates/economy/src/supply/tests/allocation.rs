@@ -60,7 +60,7 @@ fn forecast_charges_exhausted_substitutes_and_not_opened_pantry_twice() {
     .unwrap();
     assert_eq!(
         (drawn[hemp].clone(), drawn[linen].clone(), cost),
-        (q(1, 1), q(1, 1), 150)
+        (q(1, 1), q(1, 1), 325)
     );
     stock[hemp] = 1;
     let (_, first) = forecast_draw(
@@ -83,7 +83,7 @@ fn forecast_charges_exhausted_substitutes_and_not_opened_pantry_twice() {
         &q(1, 10),
     )
     .unwrap();
-    assert_eq!((first, second), (30, 0));
+    assert_eq!((first, second), (50, 0));
     pantry[hemp] = q(9996, 10000);
     stock[hemp] = 1;
     let (_, rounded_cost) = forecast_draw(
@@ -96,7 +96,7 @@ fn forecast_charges_exhausted_substitutes_and_not_opened_pantry_twice() {
         &q(9991, 10000),
     )
     .unwrap();
-    assert_eq!(rounded_cost, 30);
+    assert_eq!(rounded_cost, 50);
 }
 
 #[test]
@@ -217,6 +217,7 @@ fn direct_milk_is_not_also_reserved_for_butter() {
                 target: q(1, 1),
                 daily_use: None,
                 backed: BTreeMap::new(),
+                makes: Vec::new(),
             },
             class("milk", q(1, 1)),
         ],

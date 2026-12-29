@@ -15,6 +15,7 @@ pub(super) fn class(id: &str, target: ExactRatio) -> Purpose {
         target,
         daily_use: None,
         backed: BTreeMap::new(),
+        makes: Vec::new(),
     }
 }
 
@@ -82,6 +83,8 @@ pub(super) fn cheese_plan_fixture() -> (Rules, crate::PlaceState, usize, Vec<u64
     prices[good(&rules, "cow_milk")] = 1;
     prices[good(&rules, "sheep_milk")] = 2;
     prices[good(&rules, "sea_salt")] = 1;
+    // The price of the milk alone decides which cheese it buys for.
+    prices[good(&rules, "sheep_cheese")] = prices[good(&rules, "cow_cheese")];
     (rules, place, farm, prices)
 }
 

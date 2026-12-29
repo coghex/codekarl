@@ -411,6 +411,16 @@ impl MorningPlan {
         definition: &crate::BuildingType,
         level_work: &mut [Vec<(u32, Fraction)>],
     ) -> Option<std::collections::BTreeMap<u32, std::collections::BTreeMap<String, Fraction>>> {
+        self.attribute_at(definition, level_work, &CuttingSpeeds::new())
+    }
+
+    /// The same with levels that work at their own `speeds`, by their numbers. The others work at full speed.
+    pub(crate) fn attribute_at(
+        &self,
+        definition: &crate::BuildingType,
+        level_work: &mut [Vec<(u32, Fraction)>],
+        speeds: &CuttingSpeeds,
+    ) -> Option<std::collections::BTreeMap<u32, std::collections::BTreeMap<String, Fraction>>> {
         if level_work.len() != definition.methods.len() {
             return None;
         }
@@ -428,7 +438,12 @@ impl MorningPlan {
                 .batches
                 .mul(&Fraction::ratio(u128::from(recipe.work_milli), 1000));
             let made = chosen.plan.output_milli(&chosen.inputs, recipe)?;
-            let assigned = attribute_outputs(next.get_mut(chosen.method)?, &work, &made)?;
+            let levels = next.get_mut(chosen.method)?;
+            let assigned = if speeds.is_empty() {
+                attribute_outputs(levels, &work, &made)?
+            } else {
+                attribute_cut(levels, speeds, &work, &made)?
+            };
             for (level, goods) in assigned {
                 let totals = output.entry(level).or_default();
                 for (id, amount) in goods {

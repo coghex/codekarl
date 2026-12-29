@@ -8,6 +8,7 @@ mod allocation;
 mod annual_planning;
 mod boats;
 mod cache;
+mod crafts;
 mod opening;
 mod support;
 

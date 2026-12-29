@@ -556,19 +556,23 @@ mod tests {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml");
         let rules = crate::Rules::load(path).unwrap();
-        let wool = rules.goods.iter().position(|g| g.id == "wool").unwrap();
+        let woollen = rules
+            .goods
+            .iter()
+            .position(|g| g.id == "woollen_cloth")
+            .unwrap();
         let linen = rules.goods.iter().position(|g| g.id == "linen").unwrap();
         let mut stock = vec![0; rules.goods.len()];
-        stock[wool] = 2;
+        stock[woollen] = 2;
         stock[linen] = 2;
         let prices = rules
             .goods
             .iter()
             .map(|good| good.base_price * 1000)
             .collect::<Vec<_>>();
-        assert_eq!(holding(&rules, &stock, 100).unwrap(), 5500);
+        assert_eq!(holding(&rules, &stock, 100).unwrap(), 7600);
         let available = spare(&rules, &stock, 100, 2000, &prices).unwrap();
-        assert_eq!((available[wool], available[linen]), (0, 2));
+        assert_eq!((available[woollen], available[linen]), (1, 2));
         assert!(holding(&rules, &stock[..1], 0).is_err());
     }
 
@@ -577,12 +581,7 @@ mod tests {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml");
         let mut rules = crate::Rules::load(path).unwrap();
-        for (id, expected) in [
-            ("wool", 150),
-            ("linen", 120),
-            ("hides", 800),
-            ("sheepskins", 70),
-        ] {
+        for (id, expected) in [("linen", 150), ("woollen_cloth", 225), ("leather", 80)] {
             assert_eq!(
                 rules
                     .goods
@@ -596,7 +595,7 @@ mod tests {
         rules
             .goods
             .iter_mut()
-            .find(|good| good.id == "wool")
+            .find(|good| good.id == "woollen_cloth")
             .unwrap()
             .clothing_person_days = 0;
         assert!(rules.validate("test").is_err());

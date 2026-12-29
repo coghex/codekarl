@@ -248,6 +248,10 @@ pub(crate) struct Book {
     pub(crate) budgets: Vec<u128>,
     /// The orders for a class whose members may each fill it, for the sharing again to split by what is on offer (CK-802).
     pub(crate) class_orders: Vec<crate::budget::ClassOrder>,
+    /// Who pays for each building's inputs, and by what plan (CK-789).
+    pub(crate) plans: Vec<crate::budget::PaidPlan>,
+    /// What the second sharing leaves each pop for the day's looks (CK-789). Empty before it.
+    pub(crate) handed_on: Vec<crate::budget::HandedOn>,
     fuel_data: Vec<(u128, u64)>,
     /// The heat of each good in an extra fire, with its base price.
     comfort_data: Vec<(u128, u64)>,
@@ -376,6 +380,7 @@ impl Book {
             building_parts,
             budgets,
             class_orders,
+            plans,
             ..
         } = crate::budget::orders_with_views_and_parts(
             rules,
@@ -398,6 +403,8 @@ impl Book {
             funded: Some(funded),
             budgets,
             class_orders,
+            plans,
+            handed_on: Vec::new(),
             fuel_data: rules
                 .goods
                 .iter()

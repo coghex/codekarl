@@ -1,12 +1,20 @@
-//! The last step of a noon: households pay for repairs from their stores (CK-659), and then for the light of their churches from what they
-//! have over (CK-801).
+//! The last step of a noon: households pay for repairs from their stores (CK-659), then for the tools of buildings that have none left
+//! (CK-833), and then for the light of their churches from what they have over (CK-801).
 
 use super::{
     Agreed, Basket, Bid, DataError, Destination, GroupMarket, ParticipantKind, Route,
     SellerValuation, SourceDebit, Terms, TradePlan, willing_price,
 };
-use crate::market::repair_orders::{Purse, RepairOrder, light_orders, repair_orders};
+use crate::market::repair_orders::{Purse, RepairOrder, light_orders, repair_orders, tool_orders};
 use std::cmp::Reverse;
+
+/// The turns of the step, in their order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    Repairs,
+    Tools,
+    Light,
+}
 
 /// One building's order in the step. What it lacks goes down with every delivery.
 pub(super) struct StepOrder {
@@ -26,14 +34,16 @@ pub(super) struct Delivery {
 
 impl GroupMarket<'_> {
     /// Sells what the ordinary market left to households that can pay for repairs, until a round makes no trade, and then in the same way to
-    /// those that pay for the light of a church.
+    /// those that pay for tools, and to those that pay for the light of a church.
     pub(in crate::market) fn run_repair_step(&mut self) -> Result<(), DataError> {
-        self.repairs = self.step_orders(false)?;
-        self.fill_orders_from(0)?;
-        let repairs = self.repairs.len();
-        let light = self.step_orders(true)?;
-        self.repairs.extend(light);
-        self.fill_orders_from(repairs)
+        self.repairs.clear();
+        for turn in [Turn::Repairs, Turn::Tools, Turn::Light] {
+            let first = self.repairs.len();
+            let orders = self.step_orders(turn)?;
+            self.repairs.extend(orders);
+            self.fill_orders_from(first)?;
+        }
+        Ok(())
     }
 
     /// Fills the step's orders from the one at `first` on.
@@ -56,9 +66,9 @@ impl GroupMarket<'_> {
         }
     }
 
-    /// The orders for repairs or for `light`, of goods still on sale where the payer may buy. No new sale opens in the step, so no other
+    /// The orders of a `turn`, of goods still on sale where the payer may buy. No new sale opens in the step, so no other
     /// order can be filled.
-    fn step_orders(&self, light: bool) -> Result<Vec<StepOrder>, DataError> {
+    fn step_orders(&self, turn: Turn) -> Result<Vec<StepOrder>, DataError> {
         let mut found = Vec::new();
         for (lp, place) in self.places.iter().enumerate() {
             let mut on_sale = vec![false; self.rules.goods.len()];
@@ -84,21 +94,23 @@ impl GroupMarket<'_> {
                 });
                 buyer.expect("every household takes part in the market")
             };
-            let orders = if light {
-                let may_buy = |payer: usize, good: usize| {
-                    let buyer = buyer_of(payer);
-                    let mut sales = open.iter().filter(|sale| sale.good == good);
-                    sales.any(|sale| self.may_bid(buyer, sale))
-                };
-                light_orders(self.rules, place, locks, parts, wanted, may_buy)?
-            } else {
-                repair_orders(self.rules, place, locks, parts, wanted)?
+            let orders = match turn {
+                Turn::Repairs => repair_orders(self.rules, place, locks, parts, wanted)?,
+                Turn::Tools => tool_orders(self.rules, place, locks, parts, wanted)?,
+                Turn::Light => {
+                    let may_buy = |payer: usize, good: usize| {
+                        let buyer = buyer_of(payer);
+                        let mut sales = open.iter().filter(|sale| sale.good == good);
+                        sales.any(|sale| self.may_bid(buyer, sale))
+                    };
+                    light_orders(self.rules, place, locks, parts, wanted, may_buy)?
+                }
             };
             for order in orders {
                 found.push(StepOrder {
                     buyer: buyer_of(order.payer),
                     order,
-                    light,
+                    light: turn == Turn::Light,
                 });
             }
         }

@@ -119,6 +119,7 @@ fn ck626_repeated_levels_keep_individual_upkeep_and_projection() {
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
         spare: &[],
+        salting: None,
     };
     let projected = joint_projection_with_upkeep(
         &rules,
@@ -147,9 +148,10 @@ fn ck626_repeated_levels_keep_individual_upkeep_and_projection() {
     );
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
+    // CK-812 adds three, flax, woollen cloth and leather.
     // CK-773 spreads the garden's season; the developing level's vegetables move.
     // CK-820 adds a good, soap.
-    assert_eq!(projection_digest(&projected), 3_521_354_635_194_319_185);
+    assert_eq!(projection_digest(&projected), 11_934_967_042_946_632_758);
 }
 
 #[test]

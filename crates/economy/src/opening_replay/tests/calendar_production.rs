@@ -242,9 +242,11 @@ fn doubling_the_hemp_rule_doubles_historical_production() {
     let land = land(rules.fertility_reference_pm);
     let mut first = original.clone();
     let mut second = original;
+    method_mut(&mut rules, "mixed_farming")
+        .annual_output
+        .insert("hemp".into(), 30);
     let before = replay_place(&rules, &mut first, &land, 530_000, date(768, 10, 9, 0)).unwrap();
     let method = method_mut(&mut rules, "mixed_farming");
-    assert_eq!(method.annual_output["hemp"], 30);
     method.annual_output.insert("hemp".into(), 60);
     let after = replay_place(&rules, &mut second, &land, 530_000, date(768, 10, 9, 0)).unwrap();
     let hemp = good(&rules, "hemp");

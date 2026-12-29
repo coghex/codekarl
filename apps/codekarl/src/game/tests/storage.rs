@@ -539,6 +539,7 @@ fn same_build_saves_and_digests_ignore_derived_daily_market_orders() {
         opening_peasant_reservations: ck_economy::OpeningPeasantReservations::default(),
         places: vec![ck_economy::PlaceState {
             month_food_reference: None,
+            salted_meat_orders: 0,
             market: ck_economy::good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             supply_cache: ck_economy::supply::Cache::default(),
@@ -1272,6 +1273,7 @@ fn character_archive_logs_and_live_state_survive_streamed_save() {
     let mut state = GameState::default();
     state.economy.places.push(ck_economy::PlaceState {
         month_food_reference: None,
+        salted_meat_orders: 0,
         market: ck_economy::good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
         supply_cache: ck_economy::supply::Cache::default(),

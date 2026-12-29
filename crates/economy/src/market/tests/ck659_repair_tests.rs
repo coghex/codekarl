@@ -9,7 +9,7 @@ use crate::swap_tests::{add_building, capacity, own};
 const BEAM: &str = "hewn_timber_hard";
 
 /// The shipped goods with small, even prices, so that whole units can pay for one another fairly.
-fn plain_rules() -> Rules {
+pub(super) fn plain_rules() -> Rules {
     let mut rules = crate::fixtures::rules();
     for (id, price) in [("oats", 2), ("barley", 2), ("herbs", 1), ("straw", 10)] {
         let item = good(&rules, id);
@@ -23,7 +23,7 @@ fn plain_rules() -> Rules {
 }
 
 /// Gives a household `food` days of oats and no other food, and `fuel` and `clothing` days of a year's use.
-fn stores(
+pub(super) fn stores(
     rules: &Rules,
     place: &mut PlaceState,
     pop: usize,
@@ -71,7 +71,7 @@ fn beams_for_sale(rules: &mut Rules, food: u128, fuel: u128, clothing: u64) -> P
     place
 }
 
-fn group<'a>(rules: &'a Rules, place: &PlaceState) -> GroupMarket<'a> {
+pub(super) fn group<'a>(rules: &'a Rules, place: &PlaceState) -> GroupMarket<'a> {
     let day = PlaceDay::new_with(rules, place, &place.prices_milli, Vec::new()).unwrap();
     let places = vec![place.clone()];
     GroupMarket::new(rules, 0, &[0], places, vec![day], vec![vec![false]])

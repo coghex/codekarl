@@ -311,6 +311,18 @@ pub(crate) fn weighed_today(
         .collect()
 }
 
+/// Whether a building of `place` has its own look on `date`.
+pub(crate) fn looks_today(
+    rules: &Rules,
+    place: &PlaceState,
+    index: usize,
+    date: Date,
+) -> Result<bool, DataError> {
+    let building = &place.buildings[index];
+    Ok(!building.abandoned
+        && look_on_day(definition(rules, building)?.look, &place.id, index, date)?)
+}
+
 /// Decide on scheduled days, after exchange and consumption; decisions wait for the next payday.
 #[expect(
     clippy::too_many_lines,
@@ -323,6 +335,7 @@ pub(crate) fn plan_place_switches(
     date: Date,
     seed: u64,
     latitude_e4: Option<i32>,
+    book: &crate::contracts::ContractBook,
 ) -> Result<(), DataError> {
     let (forecast_year, forecast_month) = forecast_start(date)?;
     let jobs = fixed_place_wants(&place.id);
@@ -359,7 +372,7 @@ pub(crate) fn plan_place_switches(
             continue;
         }
         if shared.is_none() {
-            shared = Some(PlaceLookContext::new(
+            let context = PlaceLookContext::under(
                 rules,
                 place,
                 land,
@@ -368,9 +381,16 @@ pub(crate) fn plan_place_switches(
                 Some(forecast_year),
                 &prices,
                 latitude_e4,
-            )?);
-            shared.as_mut().expect("just initialized").eligibility = Some((date.year, date.month));
+                book,
+            )?;
+            // Noon and supper go by these orders until the next look (CK-835).
+            place.salted_meat_orders = context.base.salted_orders;
+            shared = Some(PlaceLookContext {
+                eligibility: Some((date.year, date.month)),
+                ..context
+            });
         }
+        let building = &place.buildings[building_index];
         // The yearly figure of the building as it stands (CK-541 §3.2), worked once for the look and its downsize. A craft
         // workshop is judged on what it really earned instead (CK-655).
         let standing = if downsizable && !workshop {

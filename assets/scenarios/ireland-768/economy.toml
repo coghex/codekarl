@@ -937,6 +937,7 @@ clergy_religion="christianity"
 [places.lagore]
 craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
+wright_levels=1
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"

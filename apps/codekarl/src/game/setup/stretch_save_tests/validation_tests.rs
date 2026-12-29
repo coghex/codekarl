@@ -128,8 +128,7 @@ fn both_load_paths_refuse_bad_stretch_states_before_installing_storage() {
     clippy::too_many_lines,
     reason = "Each invalid fuel field is checked through both real load paths and their storage readers."
 )]
-// Long run: selected by app.long.
-fn app_long_both_load_paths_refuse_invalid_fuel_and_older_builds_without_installing_storage() {
+fn both_load_paths_refuse_invalid_fuel_and_older_builds_without_installing_storage() {
     let dir = crate::testing::Dir::new();
     let game = GameConfig {
         scenario: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/scenarios/ireland-768"),
@@ -149,6 +148,7 @@ fn app_long_both_load_paths_refuse_invalid_fuel_and_older_builds_without_install
         )
         .unwrap()
     };
+    crate::testing::seed_shared_prepared(&game, (768, 10, 9, 0));
     let source = new_game();
     let path = crate::game::saves::quicksave_path(&game.saves);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -253,7 +253,9 @@ pub(super) fn target(save: &mut Save<GameState>) -> &mut ck_economy::BuildingSta
         .expect("the start has a farm of two levels")
 }
 
-/// The first such farm with a field at a place that cuts no wood and no turf, whose forest and bog have room for a field (CK-734).
+/// The first such farm with a field at a place that cuts no wood and no turf on its own land, only on free ground beyond it if at all: a
+/// save whose levels' own cells exceed the place's forest or bog is refused where some are cut (CK-734). Since CK-839 every farming place
+/// cuts wood or turf.
 fn uncut_target(save: &mut Save<GameState>) -> &mut ck_economy::BuildingState {
     const TURF: usize = 2;
     save.state
@@ -262,8 +264,12 @@ fn uncut_target(save: &mut Save<GameState>) -> &mut ck_economy::BuildingState {
         .iter_mut()
         .filter(|place| {
             place.buildings.iter().all(|building| {
-                building.kind != "lumber_camp"
-                    && (building.kind != "farm" || building.method_levels[TURF] == 0)
+                building.level_records.iter().all(|record| {
+                    let cuts = building.kind == "lumber_camp"
+                        || (building.kind == "farm" && record.method as usize == TURF);
+                    let beyond = record.ore_claim.as_ref();
+                    !cuts || beyond.is_some_and(|claim| claim.local_pm == 0)
+                })
             })
         })
         .flat_map(|place| &mut place.buildings)
@@ -272,7 +278,7 @@ fn uncut_target(save: &mut Save<GameState>) -> &mut ck_economy::BuildingState {
                 && building.level_records.len() >= 2
                 && building.method_levels[0] > 0
         })
-        .expect("the start has a farm of two levels with a field where nothing is cut")
+        .expect("the start has a farm of two levels with a field where no own ground is cut")
 }
 
 /// A field level's ground changed, as a played game's field on forest or bog ground would have it.
@@ -347,9 +353,7 @@ type LevelChange = fn(&mut ck_economy::BuildingState);
     clippy::too_many_lines,
     reason = "Each invalid level record is checked through both real load paths and their storage readers."
 )]
-// Long run: selected by app.long.
-fn app_long_both_load_paths_refuse_invalid_level_records_and_accept_land_levels_on_forest_and_bog()
-{
+fn both_load_paths_refuse_invalid_level_records_and_accept_land_levels_on_forest_and_bog() {
     let dir = crate::testing::Dir::new();
     let game = GameConfig {
         scenario: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/scenarios/ireland-768"),
@@ -372,6 +376,7 @@ fn app_long_both_load_paths_refuse_invalid_level_records_and_accept_land_levels_
         )
         .unwrap()
     };
+    crate::testing::seed_shared_prepared(&game, (768, 10, 9, 0));
     let source = new_game();
     let path = crate::game::saves::quicksave_path(&game.saves);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -802,8 +807,7 @@ fn a_root_without_backdrop_refuses_a_nonempty_weather_list() {
 }
 
 #[test]
-// Long run: selected by app.long.
-fn app_long_malformed_weather_lists_are_refused_by_both_load_paths() {
+fn malformed_weather_lists_are_refused_by_both_load_paths() {
     let dir = crate::testing::Dir::new();
     let source = shipped_start(&dir.0, None);
     let game = GameConfig {

@@ -197,9 +197,10 @@ fn homes_with_equal_shares_have_equal_rights_in_the_fish() {
     let mut keeper = |homes: &Households,
                       place: &mut PlaceState,
                       make: &mut MonthMake,
-                      ledger: &mut PlaceLedger| {
+                      ledger: &mut PlaceLedger,
+                      on_plates: u128| {
         left = place.buildings[farm].stock[fish];
-        no_keeper(homes, place, make, ledger)
+        no_keeper(homes, place, make, ledger, on_plates)
     };
     homes.meal(&mut draw, JUNE, &mut keeper).unwrap();
     let took: Vec<_> = draw.consumed.iter().map(|row| row[fish]).collect();

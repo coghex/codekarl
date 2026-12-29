@@ -3,12 +3,13 @@
 use super::{Plan, Requirement, Rules};
 use crate::{
     DataError, Good, Method, PlaceState, Recipe, RecipeInput, missing_data, room_past_store,
-    spoilage,
+    salting, spoilage,
     start_levels::KEEPS_DAYS,
     stock_receipts::{own_store_room, own_store_room_without},
     switching::Fraction,
     workshop_store,
 };
+use ck_sim::exact_ratio::ExactRatio;
 
 /// The hour of the day at which stock-backed recipes are planned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +98,16 @@ pub(crate) struct Keeper<'a> {
     index: usize,
     /// The thousandths of kept food that its recipes have planned this evening. They are not in a store yet.
     planned: Vec<(usize, Fraction)>,
+    /// The pounds of salted meat that the place still wants this evening, which all its buildings share (CK-835).
+    salting: Option<&'a mut ExactRatio>,
+}
+
+/// How the levels of a building salt in the evening (CK-835).
+pub(crate) struct EveningSalting<'a> {
+    /// The tools' part of the speed of each level that salts, by its number.
+    pub(crate) speeds: &'a super::CuttingSpeeds,
+    /// The pounds of salted meat that the place still wants.
+    pub(crate) room: Option<&'a mut ExactRatio>,
 }
 
 impl<'a> Keeper<'a> {
@@ -106,7 +117,22 @@ impl<'a> Keeper<'a> {
             place,
             index,
             planned: Vec::new(),
+            salting: None,
         }
+    }
+
+    /// The same keeper, who salts no more meat than there is `room` for.
+    pub(crate) fn salting_within(mut self, room: Option<&'a mut ExactRatio>) -> Self {
+        self.salting = room;
+        self
+    }
+
+    /// The most days of work that a recipe may take for what the place wants of it. None if nothing limits it.
+    pub(super) fn wanted_work(&self, method: &Method, recipe: &Recipe) -> Option<Fraction> {
+        let room = self.salting.as_deref()?;
+        let batches = salting::salts(method).then(|| salting::batches_for(recipe, room))??;
+        let work = batches * ExactRatio::from_unsigned(recipe.work_milli.into(), 1000);
+        Fraction::from_nonnegative_rational(&work)
     }
 
     pub(super) fn building(&self) -> &'a crate::BuildingState {
@@ -231,7 +257,12 @@ impl<'a> Keeper<'a> {
     }
 
     /// Count what a recipe has planned against the room of the next.
-    pub(super) fn plan(&mut self, recipe: &Recipe, batches: &Fraction) {
+    pub(super) fn plan(&mut self, method: &Method, recipe: &Recipe, batches: &Fraction) {
+        if let Some(room) = self.salting.as_deref_mut()
+            && salting::salts(method)
+        {
+            *room = salting::less_batches(recipe, room, &batches.to_exact_ratio());
+        }
         if let Some((good, milli)) = keeping_main_good(self.rules, recipe) {
             let made = batches.mul(&Fraction::integer(u128::from(milli)));
             self.planned.push((good, made));

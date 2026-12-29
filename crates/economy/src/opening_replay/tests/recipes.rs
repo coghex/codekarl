@@ -72,6 +72,7 @@ pub(super) struct Case {
     pub(super) ledger: PlaceLedger,
     pub(super) protection: Protection,
     pub(super) make: MonthMake,
+    pub(super) credit: Credit,
 }
 impl Case {
     pub(super) fn new(rules: &Rules, place: PlaceState) -> Self {
@@ -85,6 +86,7 @@ impl Case {
             ledger: PlaceLedger::new(rules, &place).unwrap(),
             make: MonthMake::new(rules, &place).unwrap(),
             pantries: Pantries::default(),
+            credit: Credit::default(),
             protection,
             place,
         }
@@ -110,12 +112,14 @@ impl Case {
             production: &mut self.production,
             pantries: &mut self.pantries,
             receipts: &mut self.receipts,
+            credit: &mut self.credit,
             withdrawal: Withdrawal {
                 place: &mut self.place,
                 monthly_make: &mut self.make,
                 protection: &mut self.protection,
                 ledger: &mut self.ledger,
             },
+            salting: None,
         }
     }
     fn execute(&mut self, rules: &Rules, mi: usize, recipe: &Recipe) -> Assignment {

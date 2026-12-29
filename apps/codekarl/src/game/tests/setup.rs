@@ -1215,15 +1215,7 @@ fn weather_map_changes_refuse_existing_saves_through_real_loader() {
 
 #[test]
 fn the_shipped_scenario_starts_with_its_landings_and_its_straits() {
-    let dir = Dir::new();
-    let game = GameConfig {
-        scenario: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/scenarios/ireland-768"),
-        saves: dir.0.join("saves"),
-        events_fixture: None,
-    };
-    let started = prepared(&game, None, Some(42))
-        .0
-        .expect("the shipped scenario starts");
+    let (_dir, started, _) = super::start_768::shipped(42);
     let network = started.scenario.network.as_ref().expect("a stored network");
     assert_eq!(network.landings.len(), 213);
     assert_eq!(network.straits.len(), 10);

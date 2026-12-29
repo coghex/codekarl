@@ -4,7 +4,8 @@
 //! reserves, protects and withholds what it would if the recipe were not there, and the pan burns what lies free in the morning.
 
 use super::{
-    DataError, Holding, Households, PlaceState, Protection, Rows, Rules, error, make::MonthMake,
+    DataError, Holding, Households, PlaceState, Protection, Rows, Rules, error, firewood::Firewood,
+    make::MonthMake,
 };
 use crate::{
     BuildingState, Good, Method, RecipeInput, building_supply_protection,
@@ -239,8 +240,14 @@ pub(super) fn floors(
 }
 
 /// The units of each good that a pan may open from each building now, all of them together: of a home fuel what lies free above the
-/// floor of the store, and of tallow nothing. One load that can hold the pan's output goes first, and then the cheapest heat.
-pub(super) fn open_to_pan(rules: &Rules, place: &PlaceState, protection: &Protection) -> Rows {
+/// floor of the store, and of tallow nothing. One load that can hold the pan's output goes first, and then the cheapest heat. The wood that
+/// lies there for the pans' fires counts for nothing here, or its heat would set other fuel free (CK-836).
+pub(super) fn open_to_pan(
+    rules: &Rules,
+    place: &PlaceState,
+    protection: &Protection,
+    firewood: &Firewood,
+) -> Rows {
     let mut open = protection.free.clone();
     let mut fuels = (0..rules.goods.len())
         .filter(|&good| is_home_fuel(&rules.goods[good]))
@@ -265,7 +272,8 @@ pub(super) fn open_to_pan(rules: &Rules, place: &PlaceState, protection: &Protec
             &place.buildings[building].stock,
             &protection.floors[building],
         );
-        let held: u128 = fuels.iter().map(|&g| heat(g) * u128::from(stock[g])).sum();
+        let there = |good: usize| stock[good].saturating_sub(firewood.of(building, good));
+        let held: u128 = fuels.iter().map(|&g| heat(g) * u128::from(there(g))).sum();
         let mut spare = held.saturating_sub(floor.heat);
         let mut left = row.clone();
         for (units, _) in row
@@ -276,7 +284,7 @@ pub(super) fn open_to_pan(rules: &Rules, place: &PlaceState, protection: &Protec
             *units = 0;
         }
         for &good in &fuels {
-            left[good] = left[good].min(stock[good].saturating_sub(floor.each[good]));
+            left[good] = left[good].min(there(good).saturating_sub(floor.each[good]));
         }
         for &(good, most) in &turns {
             let covered = u64::try_from(spare / heat(good)).unwrap_or(u64::MAX);

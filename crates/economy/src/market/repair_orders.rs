@@ -8,16 +8,39 @@ fn overflow() -> DataError {
     missing_data("market.repairs".into(), "repair order overflow")
 }
 
-/// The food, fuel and clothing a household keeps when it pays for repairs. Trade does not change them.
+/// The food, fuel and clothing a household keeps when it pays for repairs, or for tools. Trade does not change them.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Floors {
     pub(crate) food_kcal: u128,
     pub(crate) fuel_milli: u128,
     pub(crate) clothing_tenths: u128,
+    /// The good bought as a tool for work, if it is one. A household short of food still pays for that with what is no food, and never
+    /// with the good itself (CK-833).
+    tool: Option<usize>,
 }
 
 impl Floors {
     pub(crate) fn new(rules: &Rules, place: &PlaceState, pop: usize) -> Result<Self, DataError> {
+        Self::keeping(rules, place, pop, FOOD_DAYS_KEPT, None)
+    }
+
+    /// What it keeps when it pays for a `tool`: the same fuel and clothing, and food for the `days` to the harvest.
+    pub(crate) fn for_tool(
+        rules: &Rules,
+        place: &PlaceState,
+        pop: usize,
+        (tool, days): (usize, u64),
+    ) -> Result<Self, DataError> {
+        Self::keeping(rules, place, pop, days.into(), Some(tool))
+    }
+
+    fn keeping(
+        rules: &Rules,
+        place: &PlaceState,
+        pop: usize,
+        food_days: u128,
+        tool: Option<usize>,
+    ) -> Result<Self, DataError> {
         let household = &place.pops[pop];
         let mut burn = crate::food_energy::household_burn(rules, place, pop)
             .ok_or_else(overflow)?
@@ -31,17 +54,20 @@ impl Floors {
             mul_div_floor(year, u128::from(share_pm), 1000).ok_or_else(overflow)
         };
         Ok(Self {
-            food_kcal: u128::from(burn) * FOOD_DAYS_KEPT,
+            food_kcal: u128::from(burn)
+                .checked_mul(food_days)
+                .ok_or_else(overflow)?,
             fuel_milli: near(
                 crate::fuel::fuel_year_target(rules, place, household)?,
                 rules.fuel_near_pm,
             )?,
             clothing_tenths: near(clothing, rules.clothing_near_pm)?,
+            tool,
         })
     }
 }
 
-/// What one household may pay for repairs with.
+/// What one household may pay for repairs or tools with.
 pub(crate) struct Purse {
     /// Units from its own store and storehouse account, by good.
     pub(crate) own: Vec<u128>,
@@ -50,7 +76,8 @@ pub(crate) struct Purse {
 }
 
 impl Purse {
-    /// Works the list out from what the household holds now, or gives nothing when it is short of food, fuel or clothing.
+    /// Works the list out from what the household holds now, or gives nothing when it is short of food, fuel or clothing. For a tool, a
+    /// household short of food has a list without any.
     ///
     /// All of the list can be given at once and the household still keeps its floors, so any part of it is safe to give.
     pub(crate) fn new(
@@ -95,7 +122,8 @@ impl Purse {
         let fuel = crate::fuel::fuel_holding(rules, &stock, state.hearth_milli)?;
         let worn = household.clothing_state.balance_tenths;
         let clothing = crate::clothing::holding(rules, &stock, worn)?;
-        if food < floors.food_kcal
+        let hungry = food < floors.food_kcal;
+        if (hungry && floors.tool.is_none())
             || fuel.saturating_sub(comfort) < floors.fuel_milli
             || clothing < floors.clothing_tenths
         {
@@ -111,7 +139,7 @@ impl Purse {
                 .cmp(&(u128::from(prices[a]) * kcal(b)))
                 .then(a.cmp(&b))
         });
-        let mut free = food - floors.food_kcal;
+        let mut free = food.saturating_sub(floors.food_kcal);
         for good in foods {
             own[good] = own[good].min(free / kcal(good));
             free -= own[good] * kcal(good);
@@ -135,10 +163,14 @@ impl Purse {
         let mut all = own.clone();
         for building in &parts.spare {
             for (good, &part) in building[pop].iter().enumerate() {
-                if live[good].is_none() {
+                if live[good].is_none() && !(hungry && kcal(good) > 0) {
                     all[good] = all[good].checked_add(part).ok_or_else(overflow)?;
                 }
             }
+        }
+        if let Some(tool) = floors.tool {
+            own[tool] = 0;
+            all[tool] = 0;
         }
         Ok(Some(Self { own, all }))
     }
@@ -159,7 +191,7 @@ fn base_value(units: u128, base_price: u64) -> Option<u128> {
     units.checked_mul(u128::from(base_price))?.checked_mul(1000)
 }
 
-/// Goods one building lacks for repairs, a workshop's month or a church's services, and the owner who pays for them.
+/// Goods one building lacks for repairs, a workshop's month, a month of work or a church's services, and the owner who pays for them.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RepairOrder {
     pub(crate) building: usize,
@@ -171,6 +203,24 @@ pub(crate) struct RepairOrder {
     pub(crate) floors: Floors,
 }
 
+/// A building's view as its orders count it: at a storehouse the common stock alone, and the repair reserve credited to the repair.
+fn credited_view(
+    rules: &Rules,
+    place_building: &crate::BuildingState,
+    supply_building: &crate::BuildingState,
+) -> Result<crate::BuildingState, DataError> {
+    let mut view = supply_building.clone();
+    if let Some(communal) = view
+        .storehouse_accounts
+        .as_ref()
+        .map(|accounts| accounts.communal.clone())
+    {
+        view.stock = communal;
+    }
+    crate::supply::credit_repair_reserve(rules, &mut view, place_building)?;
+    Ok(view)
+}
+
 fn building_repair_limits(
     rules: &Rules,
     place_building: &crate::BuildingState,
@@ -179,15 +229,7 @@ fn building_repair_limits(
     prices: &[u64],
     wants: &[u64],
 ) -> Result<Limits, DataError> {
-    let mut view_building = supply_building.clone();
-    if let Some(communal) = view_building
-        .storehouse_accounts
-        .as_ref()
-        .map(|accounts| accounts.communal.clone())
-    {
-        view_building.stock = communal;
-    }
-    crate::supply::credit_repair_reserve(rules, &mut view_building, place_building)?;
+    let view_building = credited_view(rules, place_building, supply_building)?;
     let mut limits = Limits::new_for_building(
         rules,
         place_building,
@@ -206,6 +248,8 @@ struct Payers<'a> {
     place: &'a PlaceState,
     locks: &'a PlaceEstateLocks,
     parts: &'a BuildingParts,
+    /// The good bought as a tool and the days of food its payer keeps, in the turn for tools (CK-833).
+    tool: Option<(usize, u64)>,
     /// What was worked out by household: the worth of its list and what it keeps, or nothing for one that is short.
     known: std::collections::BTreeMap<usize, Option<(u128, Floors)>>,
     owners: crate::ownership_shares::ReadonlyMemo,
@@ -223,6 +267,7 @@ impl<'a> Payers<'a> {
             place,
             locks,
             parts,
+            tool: None,
             known: std::collections::BTreeMap::new(),
             owners: crate::ownership_shares::ReadonlyMemo::new(
                 place.buildings.len(),
@@ -244,7 +289,10 @@ impl<'a> Payers<'a> {
             let known = if let Some(&known) = self.known.get(&pop) {
                 known
             } else {
-                let floors = Floors::new(rules, place, pop)?;
+                let floors = match self.tool {
+                    Some(tool) => Floors::for_tool(rules, place, pop, tool)?,
+                    None => Floors::new(rules, place, pop)?,
+                };
                 let purse = Purse::new(rules, place, self.locks, self.parts, pop, floors)?;
                 let worth = purse.map(|purse| purse.worth(rules)).transpose()?;
                 let known = worth.map(|worth| (worth, floors));
@@ -307,6 +355,88 @@ pub(crate) fn light_orders(
                 });
                 break;
             }
+        }
+    }
+    Ok(orders)
+}
+
+/// One order for each building that has work for tools and no whole one left: for a month of that work, as far as its plan wants them, it
+/// has room and an owner can pay (CK-833).
+pub(crate) fn tool_orders(
+    rules: &Rules,
+    place: &PlaceState,
+    locks: &PlaceEstateLocks,
+    parts: &BuildingParts,
+    wanted: impl Fn(usize) -> bool,
+) -> Result<Vec<RepairOrder>, DataError> {
+    let prices = &place.prices_milli;
+    let Some((good, supply)) =
+        crate::supply::work_tool(rules, prices)?.filter(|&(good, _)| wanted(good))
+    else {
+        return Ok(Vec::new());
+    };
+    let date = place
+        .now
+        .date()
+        .map_err(|_| missing_data("market.tools".into(), "invalid date"))?;
+    let days = crate::food_energy::days_to_harvest(rules, date).ok_or_else(overflow)?;
+    let mut payers = Payers {
+        tool: Some((good, days)),
+        ..Payers::new(rules, place, locks, parts)
+    };
+    let base_prices: Vec<u64> = rules.goods.iter().map(|item| item.base_price).collect();
+    let mut locks_validated = false;
+    let mut orders = Vec::new();
+    for (building, here) in place.buildings.iter().enumerate() {
+        if here.level_records.is_empty() {
+            continue;
+        }
+        let (cache_place, bview) =
+            repair_building_view(rules, place, None, locks, &mut locks_validated, building)?;
+        let missing = crate::supply::month_of_work_tools(
+            rules,
+            &credited_view(rules, here, &bview)?,
+            here,
+            cache_place.supply_year,
+            prices,
+            (good, &supply),
+        )?;
+        if missing == 0 {
+            continue;
+        }
+        let plan = crate::budget::building_plan_for_view(
+            rules,
+            place,
+            cache_place,
+            std::borrow::Cow::Borrowed(&bview),
+            building,
+            prices,
+        )?;
+        let missing = plan.map_or(0, |plan| plan.wants[good].min(missing));
+        if missing == 0 {
+            continue;
+        }
+        let Some((worth, payer, floors)) = payers.of(building)? else {
+            continue;
+        };
+        let capacity = crate::receipt_capacity_ml(rules, here)?;
+        let mut room = crate::storage_capacity::BuildingRoomContext::new(
+            rules,
+            place,
+            building,
+            capacity,
+            &base_prices,
+        );
+        let units = room.room(rules, good, missing)?;
+        if units > 0 {
+            orders.push(RepairOrder {
+                building,
+                good,
+                units,
+                payer,
+                worth,
+                floors,
+            });
         }
     }
     Ok(orders)

@@ -492,3 +492,18 @@ fn a_skipped_alternative_leaves_the_work_to_the_others_in_the_numbers_of_the_spe
         (12, 0, 100)
     );
 }
+
+#[test]
+fn ck813_a_tanners_month_is_fifteen_hides_or_the_skins_in_store_first() {
+    let rules = shipped();
+    let tanning = method_index(&rules, "farm", "tanning");
+    for (hides, skins, expected) in [(100, 0, (15, 0)), (100, 4, (14, 4)), (0, 100, (0, 60))] {
+        let (mut place, farm) = place_with(&rules, "farm", &[("tanning", 1)]);
+        place.buildings[farm].stock[good(&rules, "hides")] = hides;
+        place.buildings[farm].stock[good(&rules, "sheepskins")] = skins;
+        let protection = compute(&rules, &place, YEAR, None);
+        let kept =
+            ["hides", "sheepskins"].map(|id| recipe_units(&protection, &rules, farm, tanning, id));
+        assert_eq!((kept[0], kept[1]), expected, "{hides} hides, {skins} skins");
+    }
+}

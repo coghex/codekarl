@@ -117,6 +117,7 @@ fn validate_structural_place(rules: &Rules, place: &PlaceState) -> Result<(), Da
             || !building.wage_current.is_empty()
             || !recipe.drying.is_empty()
             || recipe.church_light != 0
+            || !recipe.eaten_early.is_empty()
         {
             return Err(error("Stage A needs clean structural building holdings"));
         }
@@ -232,7 +233,8 @@ fn carry_holding(
 }
 
 /// Put the goods that a replayed year left in the homes, the stores and the storehouses' accounts, with their ages, into the place as the
-/// structural build left it. Nothing else of that year is carried: no pay owed, no opened unit, no balance, no digging, no record (CK-788).
+/// structural build left it, and what the hungry ate out of the buildings on its last evening, which the next pass of spoilage counts
+/// (CK-832). Nothing else of that year is carried: no pay owed, no opened unit, no balance, no digging, no record (CK-788).
 pub(super) fn carry_goods(rules: &Rules, left: &PlaceState, place: &mut PlaceState) {
     for (old, pop) in left.pops.iter().zip(&mut place.pops) {
         carry_holding(
@@ -248,6 +250,7 @@ pub(super) fn carry_goods(rules: &Rules, left: &PlaceState, place: &mut PlaceSta
             (&old.stock, &old.recipe_state.stock_spoilage),
             (&mut building.stock, &mut recipe.stock_spoilage),
         );
+        recipe.eaten_early.clone_from(&old.recipe_state.eaten_early);
         let (Some(old_accounts), Some(accounts)) =
             (&old.storehouse_accounts, &mut building.storehouse_accounts)
         else {

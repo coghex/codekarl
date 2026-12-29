@@ -189,8 +189,9 @@ fn a_stack_spoils_at_its_own_rate_day_by_day() {
 fn after_a_lost_level_the_stack_is_what_stands_above_the_new_limit() {
     let rules = stack_rules();
     let (peat, wood) = (good(&rules, "peat"), good(&rules, "hardwood"));
-    let stack =
-        |building: &BuildingState, good| open_stack(&rules, building, good, &LiveCaps).unwrap().0;
+    let stack = |building: &BuildingState, good| {
+        open_stack(&rules, building, good, 0, &LiveCaps).unwrap().0
+    };
     let (mut place, farm) = turf_farm(&rules, 2);
     let building = &mut place.buildings[farm];
     building.stock[peat] = 200;

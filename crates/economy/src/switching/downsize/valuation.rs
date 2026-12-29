@@ -469,6 +469,8 @@ pub(crate) fn earnings(
         left: spare_tallow_units(building),
         opening_used: vec![zero(); working.len()],
     };
+    // The salters share the building's room in record order (CK-835).
+    let salting = std::cell::RefCell::new(crate::salting::Forecast::within(frame.salting.cloned()));
     let batches_of = |at: usize,
                       index: usize,
                       batches: &R,
@@ -485,6 +487,10 @@ pub(crate) fn earnings(
         let recipe = &method.recipes[index];
         let requirements = crate::recipe_batch::requirements(rules, method, recipe)?;
         let mut batches = batches.clone();
+        let salts = crate::salting::salts(method);
+        if let Some(most) = salting.borrow().batches_left(recipe).filter(|_| salts) {
+            batches = batches.min(most);
+        }
         for requirement in &requirements {
             if crate::fuel::only_spare_fuel(method, &requirement.input)
                 && requirement.per_batch.is_pos()
@@ -519,6 +525,9 @@ pub(crate) fn earnings(
         }
         let settled = batches.clone();
         let batches = &settled;
+        if salts {
+            salting.borrow_mut().make(recipe, batches);
+        }
         for (id, amount) in &recipe.outputs_milli {
             let good = good_index(rules, id)?;
             *made[at].entry(good).or_insert_with(zero) += batches * ratio(*amount, 1000);

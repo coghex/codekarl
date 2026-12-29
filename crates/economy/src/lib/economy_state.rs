@@ -55,6 +55,9 @@ pub struct PlaceState {
     pub security: security::PlaceRecord,
     /// Units dug from the place's own ground in a year, in the order of the rules' dug goods; empty until something is dug (CK-680).
     pub dug_ground: Vec<crate::DugGround>,
+    /// The pounds of salted meat that the homes order for a year after their fresh food, as the start or the place's last look reckoned them
+    /// (CK-835). Saved.
+    pub salted_meat_orders: u128,
     /// What each food building, by index, is forecast to make in a year with the people the start counted for it: from the builder until the
     /// opening's last hiring has shared it out among the final owners (CK-775). Empty after that, and never saved.
     #[doc(hidden)]
@@ -94,6 +97,7 @@ impl fmt::Debug for PlaceState {
             .field("trade", &self.trade)
             .field("security", &self.security)
             .field("dug_ground", &self.dug_ground)
+            .field("salted_meat_orders", &self.salted_meat_orders)
             .finish()
     }
 }

@@ -71,12 +71,13 @@ impl Case<'_> {
             None,
         )
         .unwrap();
-        let spare = to_spare(self.rules, &base, 0).unwrap();
+        let spare = with_lots(to_spare(self.rules, &base, 0).unwrap(), building);
         let context = LookUpkeep {
             place: &self.place,
             quality: &quality,
             reserved: &reserved,
             spare: &spare,
+            salting: None,
         };
         let mut standing =
             current_joint_projection(self.rules, building, def, YEAR, 1, &prices, &context)

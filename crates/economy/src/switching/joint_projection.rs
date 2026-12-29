@@ -22,6 +22,8 @@ pub(super) struct JointProjection {
     pub(super) burnt_heat: Fraction,
     /// The whole units of each good that the recipes took from the building's stock, which `debit` holds at their prices.
     pub(super) used: Vec<u64>,
+    /// The salted meat that it made, and the most that it had made at any time (CK-835).
+    pub(super) salting: crate::salting::Forecast,
     /// The goods that recipes both made and used up within the building, which `output` leaves out.
     pub(super) used_as_made: Vec<bool>,
     pub(super) growth: SignedFraction,
@@ -36,6 +38,8 @@ pub(super) struct LookUpkeep<'a> {
     pub(super) reserved: &'a [u64],
     /// What the other buildings have to spare of each good for this building's work; empty where a forecast receives nothing.
     pub(super) spare: &'a [Fraction],
+    /// The pounds of salted meat that the building may make in the year (CK-835). `None` for a forecast that goes by no orders.
+    pub(super) salting: Option<&'a ExactRatio>,
 }
 
 // Carry only nonzero quantities, in the original rules order.
@@ -292,6 +296,7 @@ impl LookMonth<'_> {
         projected: &mut BuildingState,
         monthly_output: &mut MonthOutputRows,
         slowed: Option<(&[ExactRatio], &[ExactRatio])>,
+        salting: &mut crate::salting::Forecast,
     ) -> Result<MonthRun, DataError> {
         let Self {
             rules,
@@ -356,6 +361,7 @@ impl LookMonth<'_> {
             Some(crate::recipe::Cutting {
                 speeds: slowed.map(|(speeds, _)| speeds),
                 made: &mut cuts,
+                salting: Some(salting),
             }),
         )?;
         let kept = upkeep
@@ -597,6 +603,7 @@ pub(super) fn joint_projection_with_upkeep(
             debit,
             burnt_heat: Fraction::integer(0),
             used,
+            salting: crate::salting::Forecast::default(),
             used_as_made,
             growth: SignedFraction::difference(&births_value, &deaths_value),
             #[cfg(test)]
@@ -649,6 +656,9 @@ pub(super) fn joint_projection_with_upkeep(
         None => crate::upkeep::ToolUse::default(),
     };
     let mut cut_year = crate::recipe::CutYear::new(rules);
+    let mut salting =
+        crate::salting::Forecast::within(upkeep.and_then(|context| context.salting.cloned()));
+    let salters = crate::salting::hands(def, &projected, pools, staffed, manager)?;
     let mut raw_needed = None;
     let mut allocations = upkeep
         .map(|context| Allocations::new(rules, def, &projected, context.spare, year, prices))
@@ -765,17 +775,23 @@ pub(super) fn joint_projection_with_upkeep(
             step,
             head_months: &head_months,
         };
-        let before = (!tool_use.cutters.is_empty()).then(|| projected.clone());
-        let mut run = look_month.settle(&mut projected, &mut monthly_output, None)?;
-        // A butcher short of tools cuts more slowly, so he takes fewer animals. The month is settled again from its start with
+        let before = (!tool_use.cutters.is_empty()).then(|| (projected.clone(), salting.clone()));
+        let mut run = look_month.settle(&mut projected, &mut monthly_output, None, &mut salting)?;
+        // A butcher short of tools cuts more slowly, so he takes fewer animals, and a salter salts less. The month is settled again from its start with
         // the tools that were chosen for his full work (CK-783).
-        if let Some(before) = before
+        if let Some((before, salted)) = before
             && let Some(kept) = &run.kept
             && kept.forecast.slows(&run.cuts)
         {
             projected = before;
+            salting.back_to(salted);
             let slowed = (kept.forecast.cutting.as_slice(), kept.gross.as_slice());
-            run = look_month.settle(&mut projected, &mut monthly_output, Some(slowed))?;
+            run = look_month.settle(
+                &mut projected,
+                &mut monthly_output,
+                Some(slowed),
+                &mut salting,
+            )?;
         }
         let MonthRun {
             mut made,
@@ -799,6 +815,7 @@ pub(super) fn joint_projection_with_upkeep(
             {
                 tool_need += month_tools;
             }
+            salting.count_month(&salters, &forecast.cutting, days);
             let factors = &forecast.factors;
             // The forecast changes only inventory and its accounting. It preserves the
             // order and output inputs of the level records (method, pause, ground, ore
@@ -855,6 +872,8 @@ pub(super) fn joint_projection_with_upkeep(
                     amount * BigInt::from(1000);
             }
         }
+        // Salted meat is worth no more than its orders, whatever tools it was made with (CK-835).
+        cut_milli.remove(crate::salting::GOOD);
         let primed_opened =
             crate::recipe::clear_primed_milk(&mut projected, &primed_milk, &opened)?;
         for (good, units) in primed_opened.into_iter().enumerate() {
@@ -951,6 +970,7 @@ pub(super) fn joint_projection_with_upkeep(
         debit,
         burnt_heat: Fraction::ratio(burnt, 1_000_000),
         used,
+        salting,
         used_as_made,
         growth: SignedFraction::difference(&births_value, &deaths_value),
         #[cfg(test)]

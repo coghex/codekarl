@@ -598,6 +598,7 @@ fn joint_projection_accumulates_mature_loss_when_ramped_output_is_zero() {
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &vec![0; rules.goods.len()],
         spare: &[],
+        salting: None,
     };
     let projected = joint_projection_with_upkeep(
         &rules,

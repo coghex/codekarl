@@ -1,8 +1,10 @@
 //! Before the first round, money set aside for goods that nobody sells goes to the household's other wishes (CK-678), and an order
-//! for a class whose members may each fill it is split by what is on offer of each (CK-802).
+//! for a class whose members may each fill it is split by what is on offer of each (CK-802). Money for a food that nobody sells pays
+//! first for what the household's own work makes it from (CK-789).
 
 use super::{DataError, Destination, GroupMarket, ParticipantKind, missing_data};
-use crate::budget::fund_again;
+use crate::budget::{fund_again, input_parts};
+use std::collections::BTreeMap;
 
 impl GroupMarket<'_> {
     /// Shares out every household's budget again among the wishes that some other participant has goods for. The books hold the
@@ -18,6 +20,9 @@ impl GroupMarket<'_> {
                     .checked_add(units)
                     .ok_or_else(|| missing_data("market.budget".into(), "offers overflow"))?;
             }
+        }
+        for (day, place) in self.days.iter_mut().zip(&self.places) {
+            day.book.handed_on = vec![crate::budget::HandedOn::default(); place.pops.len()];
         }
         for (participant, own) in self.participants.iter().zip(&offers) {
             let ParticipantKind::Pop(pop) = participant.kind else {
@@ -51,20 +56,47 @@ impl GroupMarket<'_> {
             let Some(rows) = book.funded.as_mut().and_then(|rows| rows.get_mut(pop)) else {
                 continue;
             };
-            let mut changed = false;
+            let mut split = BTreeMap::new();
             for order in book.class_orders.iter().filter(|order| order.payer == pop) {
-                changed |= order.split(self.rules, rows, &offered)?;
+                for (good, units) in order.split(self.rules, rows, &offered)? {
+                    split.insert((order.building, good), units);
+                }
             }
-            fund_again(rows, budget, changed, |destination| match destination {
-                Destination::Fuel => fuel,
-                Destination::ComfortFuel => comfort,
-                Destination::Clothing => clothing,
-                Destination::Household(good)
-                | Destination::Mend { good, .. }
-                | Destination::Herd { good, .. }
-                | Destination::BuildingInput { good, .. }
-                | Destination::Job { good, .. } => on_offer[good],
-            })?;
+            let mut inputs = Vec::new();
+            for (at, row) in rows.iter().enumerate() {
+                let Destination::BuildingInput { building, good } = row.destination else {
+                    continue;
+                };
+                let Some(Some((_, plan))) = book.plans.get(building) else {
+                    continue;
+                };
+                let parts = input_parts(plan, good, row, split.get(&(building, good)).copied());
+                let standing = &self.places[home].buildings[building];
+                if on_offer[good]
+                    && !parts.is_empty()
+                    && crate::supply::keeps_a_year(self.rules, standing, good)?
+                {
+                    inputs.push((at, parts));
+                }
+            }
+            let handed_on =
+                fund_again(
+                    rows,
+                    budget,
+                    !split.is_empty(),
+                    &inputs,
+                    |destination| match destination {
+                        Destination::Fuel => fuel,
+                        Destination::ComfortFuel => comfort,
+                        Destination::Clothing => clothing,
+                        Destination::Household(good)
+                        | Destination::Mend { good, .. }
+                        | Destination::Herd { good, .. }
+                        | Destination::BuildingInput { good, .. }
+                        | Destination::Job { good, .. } => on_offer[good],
+                    },
+                )?;
+            book.handed_on[pop] = handed_on;
         }
         Ok(())
     }

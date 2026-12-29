@@ -93,6 +93,31 @@ class WeatherGenerationTests(unittest.TestCase):
             for cell, value in {**cells, **kept}.items():
                 self.assertEqual(image.getpixel(cell), value, cell)
 
+    def test_lagore_edit_paints_only_its_four_pasture_cells(self) -> None:
+        document = tomllib.loads((MAP / "edits.toml").read_text(encoding="utf-8"))
+        found = [item for item in document["edit"] if item["id"] == "lagore-shore-wood"]
+        self.assertEqual(len(found), 1)
+        edit = found[0]
+        self.assertEqual(edit["paint"], "forest")
+        self.assertEqual(edit["where"], {"terrain": ["pasture"]})
+        cells = {(579, 466): 111, (579, 467): 108, (580, 467): 110, (581, 467): 113}
+        state = edits.State(MAP)
+        current = state.terrain.copy()
+        rows, columns = edits.region_mask(state, edit["region"], edit["id"]).nonzero()
+        self.assertEqual(
+            set(zip(columns.tolist(), rows.tolist(), strict=True)),
+            set(cells),
+            "the polygon's cells",
+        )
+        for x, y in cells:
+            self.assertEqual(current[y, x], edits.NAMES.index("forest"))
+            state.terrain[y, x] = edits.NAMES.index("pasture")
+        self.assertEqual(edits.apply_edit(state, edit), 4)
+        np.testing.assert_array_equal(state.terrain, current)
+        with Image.open(MAP / "fertility.png") as image:
+            for cell, value in cells.items():
+                self.assertEqual(image.getpixel(cell), value, cell)
+
     def test_tables_reproduce_committed_data_and_single_rounding_witnesses(self) -> None:
         text = (ROOT / "assets/game/weather.toml").read_text()
         self.assertEqual(generator.generate(), text)

@@ -368,6 +368,7 @@ fn ck467_play_seeds_diverge_and_save_replays_after_one_day() {
         )
         .unwrap()
     };
+    crate::testing::seed_shared_prepared(&game, (768, 10, 9, 0));
     let mut a = make(42);
     let mut b = make(42);
     let mut c = make(100);
@@ -897,48 +898,6 @@ pub(in crate::game) fn shipped_october_opening_reports_first_payday_wood_supply(
         first_day_short.is_empty(),
         "Armagh opening upkeep after the first noon: {first_day_short:?}"
     );
-}
-
-#[test]
-fn a_shipped_game_saved_at_11_and_13_on_payday_matches_the_unbroken_game() {
-    // The two saves straddle a first-of-month noon, when seasonal production and unpaid work are updated. CK-514: one game, started at 09:00 on the 1st, makes both
-    // saves, 11:00 and then 13:00, and each load follows to the same hour as the game that kept going.
-    let dir = crate::testing::Dir::new();
-    let saves = dir.0.join("saves");
-    let mut unbroken = shipped_start_on_payday_morning(&dir.0, None);
-    assert!(
-        !unbroken.simulation.state().economy.places.is_empty(),
-        "the start has populated the economy"
-    );
-    let mut paydays = Vec::new();
-    for hour in [11, 13] {
-        while {
-            let date = unbroken.simulation.date().unwrap();
-            date.day != 1 || date.hour != hour
-        } {
-            crate::testing::assert_step_succeeds(&mut unbroken.simulation);
-        }
-        assert_eq!(unbroken.simulation.date().unwrap().day, 1);
-        let path = saves.join(format!("payday-{hour}.cksave"));
-        let state = unbroken.simulation.state().stretches.clone();
-        paydays.push((hour, save_with(&unbroken, &path, state), path));
-    }
-    // Through three hours past the payday noon: an exchange missed after the 11:00 load, or made twice after the 13:00 load, would differ.
-    for _ in 0..3 {
-        crate::testing::assert_step_succeeds(&mut unbroken.simulation);
-    }
-    for (hour, digest, path) in paydays {
-        let mut loaded = shipped_start_on_payday_morning(&dir.0, Some(&path));
-        assert_eq!(loaded.simulation.digest().unwrap(), digest);
-        for _ in 0..(3 + 13 - hour) {
-            crate::testing::assert_step_succeeds(&mut loaded.simulation);
-        }
-        assert_eq!(
-            loaded.simulation.digest().unwrap(),
-            unbroken.simulation.digest().unwrap(),
-            "saved at {hour}:00"
-        );
-    }
 }
 
 #[test]

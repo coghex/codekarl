@@ -46,16 +46,20 @@ import check
 
 
 class ApplicationPartition(unittest.TestCase):
-    def test_long_group_has_the_same_paths_and_complementary_marker(self) -> None:
-        steps = {step.name: step for step in check.STEPS}
-        order = [step.name for step in check.STEPS]
-        self.assertEqual(order.index("app.long"), order.index("rust.app") + 1)
-        self.assertEqual(steps["rust.app"].paths, steps["app.long"].paths)
-        self.assertEqual(steps["rust.app"].commands()[0][-3:], ["--", "--skip", "app_long_"])
-        self.assertEqual(steps["app.long"].commands()[0][-2:], ["--", "app_long_"])
+    def test_the_library_runs_once_and_whole_with_every_feature(self) -> None:
+        # CK-840: no second group and no filter, in a batch as in a full run.
+        full_library = [
+            (step.name, command)
+            for step in check.STEPS
+            if step.name not in ("methods.year", "rust.app-default")
+            for command in (step.commands() if step.action is None else [])
+            if command[:4] == ["cargo", "test", "-p", "codekarl"] and "--lib" in command
+        ]
+        self.assertEqual([name for name, _ in full_library], ["rust.app"])
+        self.assertNotIn("--", full_library[0][1])
         for path in ("apps/codekarl/src/lib.rs", "crates/economy/src/lib.rs"):
             chosen = {c.step.name for c in check.plan(check.STEPS, [path]).choices if c.selected}
-            self.assertTrue({"rust.app", "app.long"} <= chosen)
+            self.assertIn("rust.app", chosen)
 
     def test_default_filters_name_real_tests(self) -> None:
         self.assertTrue(check.APP_DEFAULT_TESTS)

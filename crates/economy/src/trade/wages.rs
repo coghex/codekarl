@@ -1,6 +1,7 @@
 //! Hired-crew building positions, wage goods, payments, and accounting.
 
 use super::convert;
+use crate::home_goods::HomeParts;
 use crate::{BuildingState, DataError, PlaceState, Rules, missing_data, pop_market_holding};
 
 fn job_heads(rules: &Rules, building: &BuildingState, pop: usize, manager: bool) -> u64 {
@@ -266,7 +267,8 @@ pub(crate) fn record_hired_wage(
     Ok(())
 }
 
-/// Takes `units` of a good from a pop: its store first, then its storehouse account.
+/// Takes `units` of a good from a pop: its store first, then its storehouse accounts in building order. Nothing leaves it where they are
+/// too few.
 #[cfg(test)]
 pub(crate) fn pay_from(
     rules: &Rules,
@@ -294,73 +296,15 @@ pub(crate) fn pay_from_with_locks(
     units: u64,
     locks: &crate::contracts::PlaceEstateLocks,
 ) -> Result<crate::spoilage::Ages, DataError> {
-    let from_store = locks
-        .personal_available(pop, good, place.pops[pop].stock[good])
-        .ok_or_else(|| missing_data("trade.wage".into(), "invalid estate lock"))?
-        .min(units);
-    let from_account = units - from_store;
-    let key = u32::try_from(good)
-        .map_err(|_| missing_data("trade.spoilage".into(), "good index overflow"))?;
-    let mut moved_age = crate::spoilage::Ages::default();
-    let mut personal_age = place.pops[pop].consumption.stock_spoilage.clone();
-    personal_age
-        .transfer(
-            &mut moved_age,
-            key,
-            place.pops[pop].stock[good],
-            from_store,
-            0,
-            1,
-        )
-        .ok_or_else(|| missing_data("trade.spoilage".into(), "invalid wage source age"))?;
-    if from_account > 0 {
-        let house = place
-            .buildings
-            .iter()
-            .position(|building| building.storehouse_accounts.is_some())
-            .ok_or_else(|| missing_data("trade.wage".to_owned(), "the payer holds too little"))?;
-        let building = &mut place.buildings[house];
-        let held = building
-            .storehouse_accounts
-            .as_mut()
-            .and_then(|accounts| accounts.pops.get_mut(pop))
-            .and_then(|account| account.get_mut(good))
-            .ok_or_else(|| missing_data("trade.wage".to_owned(), "the payer holds too little"))?;
-        if locks
-            .account_available(house, pop, good, *held)
-            .is_none_or(|available| available < from_account)
-        {
-            return Err(missing_data(
-                "trade.wage".into(),
-                "the payer holds too little",
-            ));
-        }
-        let owner = u32::try_from(pop)
-            .map_err(|_| missing_data("trade.spoilage".into(), "pop index overflow"))?;
-        let mut account_age = building
-            .recipe_state
-            .account_spoilage
-            .get(&owner)
-            .cloned()
-            .unwrap_or_default();
-        account_age
-            .transfer(&mut moved_age, key, *held, from_account, from_store, 1)
-            .ok_or_else(|| missing_data("trade.spoilage".into(), "invalid wage account age"))?;
-        if account_age.is_empty() {
-            building.recipe_state.account_spoilage.remove(&owner);
-        } else {
-            building
-                .recipe_state
-                .account_spoilage
-                .insert(owner, account_age);
-        }
-        *held = held
-            .checked_sub(from_account)
-            .ok_or_else(|| missing_data("trade.wage".to_owned(), "the payer holds too little"))?;
-        building.stock[good] -= from_account;
+    let parts = HomeParts::of(place, Some(locks), pop, good, units)?;
+    if parts.units() < units {
+        return Err(missing_data(
+            "trade.wage".into(),
+            "the payer holds too little",
+        ));
     }
-    crate::fuel::debit_comfort_first(rules, &mut place.pops[pop], good, from_store);
-    place.pops[pop].stock[good] -= from_store;
-    place.pops[pop].consumption.stock_spoilage = personal_age;
+    let mut moved_age = crate::spoilage::Ages::default();
+    parts.take(place, pop, good, 0, &mut moved_age)?;
+    crate::fuel::debit_comfort_first(rules, &mut place.pops[pop], good, parts.store);
     Ok(moved_age)
 }

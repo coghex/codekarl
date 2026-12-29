@@ -5,7 +5,10 @@ use super::{
     finish_recipe_output, upkeep, valid_tool_factors,
 };
 use crate::{
-    daily_recipe::keeping::{Hour, Keeper},
+    daily_recipe::{
+        CuttingSpeeds, cutting_capacity,
+        keeping::{EveningSalting, Hour, Keeper},
+    },
     fuel::{LookFuel, SpareFuel, SpareTallow},
     switching::Fraction,
     workers_part::Theirs,
@@ -387,7 +390,7 @@ impl PlaceMorning {
                     &herd_limits,
                     &level_work,
                     status_place.as_mut(),
-                    &crate::daily_recipe::CuttingSpeeds::new(),
+                    &CuttingSpeeds::new(),
                 )?
             } else {
                 let work = level_work
@@ -493,7 +496,7 @@ impl PlaceMorning {
                 .zip(&speeds[index])
                 .filter(|(_, speed)| **speed != one)
                 .map(|(record, speed)| (record.number, speed.clone()))
-                .collect::<crate::daily_recipe::CuttingSpeeds>();
+                .collect::<CuttingSpeeds>();
             // Without a household's target on the herds the other buildings' animals do not matter here.
             if self.guarded.is_none() && (named.is_empty() || plan.herd_nominal.is_empty()) {
                 continue;
@@ -924,7 +927,7 @@ impl BuildingMorning {
                 &self.estate,
                 &mut level_work,
                 &self.recipes.planned_milli,
-                Hour::Noon,
+                None,
             )?
         };
         theirs.join(more);
@@ -991,7 +994,8 @@ struct FreeWork {
     theirs: Theirs,
 }
 
-/// Plan the recipes of `hour` on what a building holds free now, open their inputs, and take their work from `level_work`.
+/// Plan a building's recipes on what it holds free now, open their inputs, and take their work from `level_work`. In the `evening` these are
+/// the keeping recipes, and at noon the others.
 #[expect(
     clippy::too_many_arguments,
     reason = "The plan reads the building, its work, prices, holds and the goods already planned."
@@ -1005,18 +1009,19 @@ fn work_free_stock(
     estate: &[daily_production::HoldSplit],
     level_work: &mut [Vec<(u32, Fraction)>],
     planned: &BTreeMap<u32, u64>,
-    hour: Hour,
+    evening: Option<EveningSalting<'_>>,
 ) -> Result<FreeWork, DataError> {
     let fail = || crate::missing_data("production.processing".into(), "invalid daily processing");
+    let full_speed = CuttingSpeeds::new();
+    let speeds = evening
+        .as_ref()
+        .map_or(&full_speed, |salting| salting.speeds);
     let work = level_work
         .iter()
-        .map(|levels| {
-            levels
-                .iter()
-                .fold(Fraction::integer(0), |sum, (_, work)| sum.add(work))
-        })
+        .map(|levels| cutting_capacity(levels, speeds))
         .collect::<Vec<_>>();
-    let keeper = (hour == Hour::Evening).then(|| Keeper::new(rules, place, index));
+    let keeper =
+        evening.map(|salting| Keeper::new(rules, place, index).salting_within(salting.room));
     let plan = crate::daily_recipe::plan_after(
         rules,
         definition,
@@ -1030,7 +1035,9 @@ fn work_free_stock(
     )?;
     let building = &mut place.buildings[index];
     let splits = split_reservation(building, estate, &plan.reservation.stock).ok_or_else(fail)?;
-    let nominal = plan.attribute(definition, level_work).ok_or_else(fail)?;
+    let nominal = plan
+        .attribute_at(definition, level_work, speeds)
+        .ok_or_else(fail)?;
     let (opened, theirs) = plan.consume_shared(rules, definition, building, &splits, estate)?;
     Ok(FreeWork {
         planned_milli: plan.planned_milli,
@@ -1042,7 +1049,8 @@ fn work_free_stock(
 
 /// One building's keeping recipes after supper, on what it holds free then (CK-792).
 ///
-/// `level_work` is what noon left of the day's work, by method and level; the factors are noon's, in the order of the level records.
+/// `level_work` is what noon left of the day's work, by method and level; the factors are noon's, in the order of the level records. `salting`
+/// is what the place still wants of salted meat, in pounds. What the building salts comes off it (CK-835).
 ///
 /// # Errors
 /// Returns an error for invalid work, factors, inventory, rates or ledger totals.
@@ -1060,6 +1068,7 @@ pub(crate) fn work_evening(
     level_work: &mut [Vec<(u32, Fraction)>],
     factors_pm: &[u16],
     tools: &[Fraction],
+    salting: Option<&mut ck_sim::exact_ratio::ExactRatio>,
 ) -> Result<crate::PlaceProductionLedger, DataError> {
     let fail = || crate::missing_data("production.evening".into(), "invalid evening work");
     let mut ledger =
@@ -1078,8 +1087,17 @@ pub(crate) fn work_evening(
         return Err(fail());
     }
     let rates = crate::daily_recipe::recipe_credit_rates(rules, definition)?;
+    // A want of tools slows the salting, as it does the cutting of carcasses. It takes nothing from what is salted.
+    let records = building.level_records.iter().zip(tools);
+    let speeds = records
+        .filter(|(record, _)| {
+            let method = definition.methods.get(record.method as usize);
+            method.is_some_and(crate::salting::salts)
+        })
+        .map(|(record, tools)| (record.number, tools.clone()))
+        .collect::<CuttingSpeeds>();
     let FreeWork {
-        nominal,
+        mut nominal,
         opened,
         theirs,
         ..
@@ -1092,9 +1110,16 @@ pub(crate) fn work_evening(
         estate,
         level_work,
         &BTreeMap::new(),
-        Hour::Evening,
+        Some(EveningSalting {
+            speeds: &speeds,
+            room: salting,
+        }),
     )?;
     let none = vec![0; rules.goods.len()];
+    let salted = speeds
+        .keys()
+        .filter_map(|level| nominal.remove_entry(level))
+        .collect::<BTreeMap<_, _>>();
     finish_recipe_output(
         rules,
         place,
@@ -1107,7 +1132,7 @@ pub(crate) fn work_evening(
         &none,
         &none,
         &nominal,
-        &BTreeMap::new(),
+        &salted,
         &[],
         &opened,
         &theirs,

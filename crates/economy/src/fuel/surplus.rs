@@ -205,6 +205,19 @@ impl SurplusDay<'_> {
         Ok(taken)
     }
 
+    /// What each home needs to the end of the last round in which a surplus of `good` at `building` is shared.
+    pub(crate) fn last_round(
+        &self,
+        rules: &Rules,
+        building: &BuildingState,
+        good: usize,
+        pops: &[PopState],
+    ) -> Result<Vec<u128>, DataError> {
+        let days = days_to_cover(rules, building, good, self.origin, self.date)?;
+        let last = self.rounds(rules, pops, days)?.pop();
+        Ok(last.unwrap_or_else(|| vec![0; pops.len()]))
+    }
+
     /// What each home needs, in thousandths of a load of fuel, from this day to the end of each round: this day, this month, each
     /// later month, and the last of the next `days`.
     fn rounds(

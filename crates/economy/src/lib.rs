@@ -94,6 +94,7 @@ pub mod recipe;
 pub mod recipe_batch;
 pub mod roster;
 pub(crate) mod rules_class_index;
+mod salting;
 pub mod security;
 mod shared;
 pub mod spoilage;
@@ -232,6 +233,8 @@ mod food_targets;
 mod herd_capacity;
 #[path = "lib/herd_opening.rs"]
 mod herd_opening;
+#[path = "lib/home_goods.rs"]
+mod home_goods;
 #[path = "lib/household_rules.rs"]
 mod household_rules;
 #[path = "lib/household_state.rs"]
@@ -619,11 +622,15 @@ use opening_free_ground::{CampsByNeed, FreeGround, camp_owner, carried, own_leve
 
 use opening_level_selection::Placing;
 #[cfg(test)]
-use opening_level_selection::Site;
-#[cfg(test)]
 use opening_level_selection::assign_building_levels;
 use opening_level_selection::level_candidates;
-use opening_level_selection::{BuildingAssignment, Ground, KeptLevels, Opening};
+use opening_level_selection::{
+    BuildingAssignment, Ground, KeptLevels, Opening, Site, counts_hands,
+};
+use opening_level_selection::{
+    Clothing, LaterCamps, divide_clothed, empty_crafts, makes_clothing, stands_settled,
+    year_of_wear,
+};
 use opening_level_selection::{
     PlaceNeed, burns_only_fuel, cheapest_pan, divide_place, has_salt_pans, with_dairy_herds,
 };
@@ -638,6 +645,7 @@ use opening_population::merge_into_cohort;
 
 use opening_shearing::place_opening_shearing;
 use opening_shearing::report_unstaffed_shearers;
+use opening_shearing::settle_shearers;
 use opening_shearing::starting_method_output;
 use opening_shearing::trade_food_for_opening_shearing;
 use opening_shearing::{opening_output_for_records, opening_output_of_herds};

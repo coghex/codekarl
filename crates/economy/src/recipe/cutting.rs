@@ -1,5 +1,5 @@
 //! Cutting up carcasses with the tools that a level has (CK-783). A want of tools slows the cutting. It takes nothing from what an
-//! animal gives.
+//! animal gives. Salting meat is slowed in the same way (CK-835).
 
 use super::{
     BTreeMap, BigInt, BuildingState, BuildingType, DataError, ExactRatio, JobPool,
@@ -7,15 +7,17 @@ use super::{
     spend_carcass_exact, zero,
 };
 
-/// How the levels cut in a month that is settled, and what they make by it.
+/// How the levels cut and salt in a month that is settled, and what they make by it.
 pub(crate) struct Cutting<'a> {
     /// The part of its work that each level gets through, in record order. `None` if none is slowed.
     pub(crate) speeds: Option<&'a [ExactRatio]>,
-    /// What each level makes by cutting, in units. The nominal output of the level holds it too.
+    /// What each level makes by cutting and salting, in units. The nominal output of the level holds it too.
     pub(crate) made: &'a mut [BTreeMap<String, ExactRatio>],
+    /// The room that the forecast has for salted meat. `None` where salting goes by no orders.
+    pub(crate) salting: Option<&'a mut crate::salting::Forecast>,
 }
 
-/// The working levels that cut carcasses and wear tools, in record order. Empty if the building has none.
+/// The working levels that cut carcasses or salt meat and wear tools, in record order. Empty if the building has none.
 ///
 /// # Errors
 /// Rejects staffing that does not fit the building.
@@ -33,7 +35,8 @@ pub(crate) fn cutters(
         let Some(producer) = method.producer.as_deref().filter(|_| !record.paused) else {
             continue;
         };
-        if !cuts_carcasses(method) || !crate::upkeep::wears_tools(method, record) {
+        let slowed = cuts_carcasses(method) || crate::salting::salts(method);
+        if !slowed || !crate::upkeep::wears_tools(method, record) {
             continue;
         }
         let days =

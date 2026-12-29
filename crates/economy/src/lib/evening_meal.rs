@@ -1,5 +1,5 @@
-//! A place's supper: its homes' shares, the keeper's work and the second helpings, in that order (CK-793), and the evening's rows of the
-//! ledger.
+//! A place's supper: its homes' shares, the keeper's work, the second helpings (CK-793) and what the hungry eat before it spoils (CK-832),
+//! in that order, and the evening's rows of the ledger.
 
 use super::{
     BTreeMap, DailyConsumptionLedger, DataError, Date, PlaceState, Rules, contracts, daily_ledger,
@@ -69,6 +69,8 @@ pub(super) struct FirstRows {
     before_keeper: Moves,
     after_first_pass: Vec<u64>,
     kept: daily_ledger::Segment,
+    /// The units of each good that were opened in the last helping.
+    early: Vec<u64>,
 }
 
 impl FirstRows {
@@ -88,11 +90,19 @@ impl FirstRows {
             opening,
             self.after_first_pass,
         )?;
-        let helpings = after.segment(
+        let mut helpings = after.segment(
             daily_ledger::Phase::Helpings,
             self.kept.closing.clone(),
             closing,
         )?;
+        if self.early.iter().any(|&units| units > 0) {
+            let opened = helpings.left.get_mut("goods opened")?;
+            for (opened, early) in opened.iter_mut().zip(&self.early) {
+                *opened = opened.checked_sub(*early)?;
+            }
+            let early = ("eaten before spoilage".into(), self.early);
+            helpings.left.extend([early]);
+        }
         Some([interval, meal, self.kept, helpings])
     }
 }
@@ -104,7 +114,8 @@ pub(super) struct Served {
     pub(super) rows: FirstRows,
 }
 
-/// Feeds a place's homes in three passes, each through all homes before the next begins.
+/// Feeds a place's homes in three passes, each through all homes before the next begins. Then the hungry eat what would spoil in the
+/// buildings, and each home's day of food is settled once.
 #[expect(
     clippy::too_many_arguments,
     reason = "The passes share the place's rights, holds, day and ledger."
@@ -128,13 +139,19 @@ pub(super) fn serve<'c>(
         meals.push(if table.no_supper[pop] {
             None
         } else {
+            // None too for a home with nobody to eat.
             let culture = culture(&place.pops[pop].culture);
             let begun = table.begin(place, &mut evening, pop, culture, ledger);
-            Some(begun.ok_or_else(fail)?)
+            begun.ok_or_else(fail)?
         });
     }
     let before_keeper = Moves::so_far(ledger).since(&before).ok_or_else(fail)?;
     let after_first_pass = total_stored_goods(rules, place)?;
+    let salted = crate::salting::good(rules).filter(|_| !keeping.is_empty());
+    let on_plates = salted.map_or(0, |good| {
+        let plates = meals.iter().flatten();
+        plates.map(|meal| u128::from(meal.on_plate(good))).sum()
+    });
     let kept = evening_keeping::work_place(
         rules,
         place,
@@ -143,6 +160,7 @@ pub(super) fn serve<'c>(
         date,
         keeping,
         after_first_pass.clone(),
+        on_plates,
     )?;
     if !keeping.is_empty() {
         let locks = contracts::PlaceEstateLocks::snapshot(place, book)
@@ -151,10 +169,31 @@ pub(super) fn serve<'c>(
             .after_keeper(place, &mut evening, locks, &kept.received)
             .ok_or_else(fail)?;
     }
+    for (pop, meal) in meals.iter_mut().enumerate() {
+        if let Some(meal) = meal {
+            let eaten = table.finish(place, &mut evening, pop, meal, ledger);
+            eaten.ok_or_else(fail)?;
+        }
+    }
+    let ordinary = ledger.opened.clone();
+    let helpings = table.last_helping(place, &mut evening, &meals, ledger);
+    let mut helpings = helpings.ok_or_else(fail)?;
+    let early: Vec<_> = ledger
+        .opened
+        .iter()
+        .zip(&ordinary)
+        .map(|(now, before)| now - before)
+        .collect();
+    if !helpings.balance(rules, &early) {
+        return Err(fail());
+    }
     let mut intake = vec![0; place.pops.len()];
     for (pop, meal) in meals.into_iter().enumerate() {
-        let Some(meal) = meal else { continue };
-        let meal = table.finish(place, &mut evening, pop, meal, ledger);
+        if table.no_supper[pop] {
+            continue;
+        }
+        let helping = helpings.plates.remove(&pop);
+        let meal = table.settle(place, &evening, pop, meal, helping, ledger);
         credit_meal(rules, place, pop, &meal.ok_or_else(fail)?, ledger)?;
         intake[pop] = place.pops[pop].consumption.food_part_pm;
     }
@@ -165,6 +204,7 @@ pub(super) fn serve<'c>(
             before_keeper,
             after_first_pass,
             kept: kept.segment,
+            early,
         },
     })
 }

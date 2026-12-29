@@ -632,6 +632,18 @@ death_ppm_year = [1000, 500]
 injury_ppm_year = [2000, 1000]
 
 [[work_risk]]
+method = "weaving"
+job = "weavers"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
+method = "tanning"
+job = "tanners"
+death_ppm_year = [1000, 1000]
+injury_ppm_year = [2000, 2000]
+
+[[work_risk]]
 method = "meat_salting"
 job = "peasant_labour"
 death_ppm_year = [1000, 500]

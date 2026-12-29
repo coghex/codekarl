@@ -94,6 +94,7 @@ fn pooled_butter_settlement_opens_salt_once_and_keeps_the_remainder() {
         &vec![None; rules.herd_species.len()],
         None,
         None,
+        None,
     )
     .unwrap();
     assert_eq!((opened[cow], opened[salt]), (300, 8));
@@ -178,6 +179,7 @@ fn a_butter_level_can_store_its_year_of_salt_and_draw_it_in_winter() {
             &vec![None; rules.herd_species.len()],
             None,
             None,
+            None,
         )
         .unwrap();
         assert_eq!(made["butter"], q(120_000, 1));
@@ -246,6 +248,7 @@ fn salt_boiling_runs_only_during_the_authored_season() {
         &vec![None; rules.herd_species.len()],
         None,
         None,
+        None,
     )
     .unwrap();
     assert!(made.is_empty());
@@ -266,6 +269,7 @@ fn salt_boiling_runs_only_during_the_authored_season() {
         None,
         &mut vec![0; rules.herd_species.len()],
         &vec![None; rules.herd_species.len()],
+        None,
         None,
         None,
     )

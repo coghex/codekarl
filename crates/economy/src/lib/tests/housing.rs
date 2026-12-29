@@ -132,6 +132,7 @@ fn housing_fill_splits_non_divisible_overflow_and_preserves_totals() {
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        salted_meat_orders: 0,
     };
     let fill = housing_fill(&rules, &place, 3).unwrap();
     assert_eq!((fill.basic_capacity, fill.makeshift_capacity), (17, 3));
@@ -272,6 +273,7 @@ fn housing_test_place(
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        salted_meat_orders: 0,
     }
 }
 

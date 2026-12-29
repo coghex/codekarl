@@ -46,6 +46,7 @@ fn inland_place(
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        salted_meat_orders: 0,
     }
 }
 

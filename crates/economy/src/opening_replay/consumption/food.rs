@@ -8,6 +8,7 @@ use crate::{
     DataError, PlaceState, Rules,
     food_energy::{
         self,
+        last_helping::if_hungry,
         plate::{DietShare, Foods, HomePlate, Needs, usual_plate},
     },
     opening_replay::Holding,
@@ -44,7 +45,7 @@ impl Kitchen {
                     goods.sort_by_key(|&good| (Reverse(rules.goods[good].spoil_ppm), good));
                     foods.order(&mut goods);
                     DietShare {
-                        weight: entry.share_pm,
+                        weight: entry.share_pm.into(),
                         foods: goods,
                     }
                 };
@@ -62,6 +63,20 @@ impl Kitchen {
 /// The place's latitude in ten-thousandths of a degree, and the month: the sun of a meal's day.
 pub(in crate::opening_replay) type Sky = (i32, u8);
 
+/// A home's meal from the first pass to the last.
+pub(in crate::opening_replay) struct Meal {
+    plate: HomePlate,
+    /// What the home burns on the day.
+    burn: u64,
+}
+
+impl Meal {
+    /// The calories of a food on the home's plate.
+    pub(in crate::opening_replay) fn on_plate(&self, good: usize) -> u64 {
+        self.plate.kcal[good]
+    }
+}
+
 /// The first pass: the home fills its usual plate, and takes the helpings that a need it falls short of asks for. Its food is brought home.
 /// None for a home without people.
 pub(in crate::opening_replay) fn begin(
@@ -70,7 +85,7 @@ pub(in crate::opening_replay) fn begin(
     pop: usize,
     history: &mut PopHistory,
     sky: Sky,
-) -> Result<Option<HomePlate>, DataError> {
+) -> Result<Option<Meal>, DataError> {
     let invalid = || error("invalid historical meal");
     let (kcal, needs) = day_needs(draw.rules, draw.place, pop, sky)?;
     if kcal == 0 {
@@ -86,7 +101,7 @@ pub(in crate::opening_replay) fn begin(
         bring(draw, pop, &stores, history, &plate.kcal)?;
     }
     eat_of_recipes(draw, pop, history, &mut plate.kcal, kcal)?;
-    Ok(Some(plate))
+    Ok(Some(Meal { plate, burn: kcal }))
 }
 
 /// Fills what the plate lacks of the day's calories from the home's part of the food that its buildings keep for their recipes, in
@@ -137,7 +152,7 @@ pub(in crate::opening_replay) fn finish(
     kitchen: &Kitchen,
     pop: usize,
     history: &mut PopHistory,
-    mut plate: HomePlate,
+    Meal { plate, .. }: &mut Meal,
 ) -> Result<(), DataError> {
     let stores = draw.sources(pop, Order::Food)?;
     let there = together(&within_reach(draw, pop, &stores, history)?)?;
@@ -148,6 +163,46 @@ pub(in crate::opening_replay) fn finish(
     for (good, &kcal) in plate.kcal.iter().enumerate().filter(|(_, kcal)| **kcal > 0) {
         eat(&mut history.food[good], kcal)?;
         add_kcal(&mut draw.ledger.food_consumed_kcal[good], kcal.into())?;
+    }
+    Ok(())
+}
+
+/// What would spoil in the buildings until the next morning feeds the homes that are still hungry (CK-832). It goes into no pantry: what the
+/// homes leave of the last unit of a food is thrown away.
+pub(in crate::opening_replay) fn last_helping(
+    draw: &mut DayDraw<'_>,
+    kitchen: &Kitchen,
+    meals: &[Option<Meal>],
+) -> Result<(), DataError> {
+    let invalid = || error("invalid historical last helping");
+    let mut hungry = Vec::new();
+    for (pop, meal) in meals.iter().enumerate() {
+        if let Some(Meal { plate, burn }) = meal {
+            let diet = &kitchen.diets[pop];
+            if_hungry(&mut hungry, pop, &plate.kcal, *burn, diet).ok_or_else(invalid)?;
+        }
+    }
+    if hungry.is_empty() {
+        return Ok(());
+    }
+    let offers = draw.would_spoil(&kitchen.foods)?;
+    let helpings = offers.serve(draw.rules, hungry).ok_or_else(invalid)?;
+    let mut opened = vec![0; draw.rules.goods.len()];
+    for &(building, g, units) in &helpings.opened {
+        draw.open_early(building, g, units)?;
+        crate::opening_replay::add(&mut opened[g], units)?;
+    }
+    if !helpings.balance(draw.rules, &opened) {
+        return Err(invalid());
+    }
+    for (&g, food) in &helpings.foods {
+        let kcal = u128::from(opened[g]) * u128::from(draw.rules.goods[g].kcal);
+        add_kcal(&mut draw.ledger.opened_food_kcal[g], kcal)?;
+        add_kcal(&mut draw.ledger.food_consumed_kcal[g], food.eaten.into())?;
+        add_kcal(
+            &mut draw.ledger.food_pantry_discarded_kcal[g],
+            food.left.into(),
+        )?;
     }
     Ok(())
 }

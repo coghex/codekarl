@@ -70,14 +70,14 @@ pub(crate) struct ForecastTrace {
     /// The thousandths of each main good that a workshop's own store has room for this month (CK-657). Only a forecast of the
     /// coming month has a trace; the forecasts of a year do not use the room.
     pub(super) room_milli: BTreeMap<usize, ExactRatio>,
-    /// How fast each level cuts carcasses, if any is slowed (CK-783).
+    /// How fast each level cuts carcasses and salts, if any is slowed (CK-783).
     pub(super) cutting_speeds: Option<Vec<ExactRatio>>,
 }
 
 pub(super) struct OutputAttribution {
     pub(super) remaining: Vec<Vec<(usize, ExactRatio)>>,
     pub(super) outputs: Vec<BTreeMap<String, ExactRatio>>,
-    /// The part of `outputs` that comes from cutting carcasses.
+    /// The part of `outputs` that comes from cutting carcasses and salting.
     pub(super) cuts: Vec<BTreeMap<String, ExactRatio>>,
     cutting_speeds: Option<Vec<ExactRatio>>,
 }
@@ -376,7 +376,9 @@ pub(super) fn settle_batch_method(
     soft_limits: &[Option<u64>],
     mut business_surplus: Option<&mut [u64]>,
     mut internal_consumed: Option<&mut [ExactRatio]>,
+    mut salting: Option<&mut crate::salting::Forecast>,
 ) -> Result<(), DataError> {
+    let salts = crate::salting::salts(method);
     let mut order = method
         .recipes
         .iter()
@@ -685,7 +687,21 @@ pub(super) fn settle_batch_method(
             }
             // A workshop stops when its own store is full of its main good (CK-657).
             let main = crate::workshop_store::main_good(rules, item);
-            let mut limit = capacity.clone();
+            // Salting goes at the speed of the tools, and no further than the place wants (CK-835).
+            let mut limit = output_attribution
+                .as_deref()
+                .filter(|_| salts)
+                .and_then(|attribution| attribution.cutting_capacity(method_index))
+                .unwrap_or_else(|| capacity.clone());
+            if salts
+                && let Some(batches) = salting.as_deref().and_then(|room| room.batches_left(item))
+            {
+                limit =
+                    limit.min(batches * ExactRatio::from_signed(i128::from(item.work_milli), 1000));
+                if limit <= zero() {
+                    continue;
+                }
+            }
             if let Some((good, milli)) = main
                 && let Some(room) = trace.as_deref().and_then(|t| t.room_milli.get(&good))
             {
@@ -815,6 +831,10 @@ pub(super) fn settle_batch_method(
             }
             let work =
                 &plan.inputs.batches * ExactRatio::from_signed(i128::from(item.work_milli), 1000);
+            let mut time = work.clone();
+            if salts && let Some(room) = salting.as_deref_mut() {
+                room.make(item, &plan.inputs.batches);
+            }
             let prior = output_attribution.as_ref().map(|_| made.clone());
             let mut output_value = zero();
             for (id, amount) in &plan.outputs {
@@ -827,15 +847,23 @@ pub(super) fn settle_batch_method(
                 *made.entry(id.clone()).or_insert_with(zero) += amount * BigInt::from(1000);
             }
             if let (Some(attribution), Some(prior)) = (output_attribution.as_deref_mut(), prior) {
-                attribution.assign(method_index, &work, &prior, made)?;
+                if salts {
+                    time = attribution.assign_cut(method_index, &work, &prior, made)?;
+                } else {
+                    attribution.assign(method_index, &work, &prior, made)?;
+                }
             }
             if let Some(trace) = trace.as_deref_mut() {
-                let last = trace.consume(method_index, &work, &output_value, &debit_value)?;
+                let last = if salts {
+                    trace.consume_cut(method_index, &work, &output_value, &debit_value)?
+                } else {
+                    trace.consume(method_index, &work, &output_value, &debit_value)?
+                };
                 for good in fresh_goods {
                     trace.last_fresh[good] = last;
                 }
             }
-            *capacity -= work;
+            *capacity -= time;
         }
     }
     // Output that processing did not consume is routed once by the caller,

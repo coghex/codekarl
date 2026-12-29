@@ -15,6 +15,9 @@ fuel_near_pm = 83
 clothing_near_pm = 83
 fuel_heat_base_tenths = 140
 comfort_heat_pm = 500
+# At the start a place has this much of one year's food, in thousandths, and a year's heat before its units go to
+# clothing. More fields come after the clothing.
+opening_food_before_clothing_pm = 1250
 price_k_pm = 500
 method_switch_margin_pm = 200
 # Buildings that work the land may give one day in fifty to digging ore, clay and stone to order.
@@ -383,7 +386,7 @@ full = {noble={cattle=[8,1], horses=[1,1], land=[1,8]}, peasant={cattle=[2,1], h
 sources = ["Welsh laws"]
 
 [culture_goods.isles]
-known = ["oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "butter", "buttermilk", "cow_cheese", "sheep_cheese", "sea_salt", "beef", "pork", "mutton", "white_fish", "oily_fish", "salmon", "eels", "freshwater_fish", "shellfish", "seaweed", "bird_game", "seabird_eggs", "feathers", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "tallow", "soap", "bone", "hides", "sheepskins", "linen", "hemp", "cattle", "pigs", "sheep", "hardwood", "peat", "horses", "straw", "brushwood", "hewn_timber_hard", "cured_fish", "salted_meat", "clay", "stone", "quarry_stone", "limestone", "bog_ore", "shells", "cut_stone", "lime", "charcoal", "wrought_iron", "iron_tools", "manure"]
+known = ["oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "butter", "buttermilk", "cow_cheese", "sheep_cheese", "sea_salt", "beef", "pork", "mutton", "white_fish", "oily_fish", "salmon", "eels", "freshwater_fish", "shellfish", "seaweed", "bird_game", "seabird_eggs", "feathers", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "tallow", "soap", "bone", "hides", "sheepskins", "linen", "hemp", "cattle", "pigs", "sheep", "hardwood", "peat", "horses", "straw", "brushwood", "hewn_timber_hard", "cured_fish", "salted_meat", "clay", "stone", "quarry_stone", "limestone", "bog_ore", "shells", "cut_stone", "lime", "charcoal", "wrought_iron", "iron_tools", "manure", "flax", "woollen_cloth", "leather"]
 # The isles knew wine from the 450s (CK-463): its arrival shows that year, not the prehistoric mark.
 arrival = { wine = 450 }
 
@@ -880,8 +883,7 @@ pop_limit_milli=1000
 [[goods]]
 id="wool"
 category = "textiles"
-clothing_person_days=150
-tags=["clothing"]
+tags=[]
 unit="pound fleece"
 weight_g=450
 volume_ml=3000
@@ -947,8 +949,7 @@ pop_limit_milli=20000
 id="hides"
 spoil_ppm=335
 category = "hides_wax"
-clothing_person_days=800
-tags=["clothing", "fabric"]
+tags=["fabric"]
 supplies={ fabric=8000 }
 unit="hide dried"
 weight_g=10000
@@ -962,8 +963,7 @@ pop_limit_milli=1000
 id="sheepskins"     # the dried skin without its wool, which is paid out as wool (CK-802)
 spoil_ppm=335
 category = "hides_wax"
-clothing_person_days=70
-tags=["clothing"]
+tags=[]
 unit="skin dried"
 weight_g=900
 volume_ml=3000
@@ -975,7 +975,7 @@ pop_limit_milli=10000
 [[goods]]
 id="linen"
 category = "textiles"
-clothing_person_days=120
+clothing_person_days=150
 tags=["clothing", "fabric", "cordage"]
 supplies={cordage=1000}
 unit="pound of cloth"
@@ -984,7 +984,7 @@ volume_ml=2000
 necessities_centi=0
 niceties_centi=0
 luxuries_centi=0
-base_price=120
+base_price=275
 pop_limit_milli=5000
 [[goods]]
 id="hemp"
@@ -997,7 +997,45 @@ volume_ml=4000
 necessities_centi=0
 niceties_centi=0
 luxuries_centi=0
+base_price=50
+pop_limit_milli=5000
+[[goods]]
+id="flax"     # the combed fibre, which a weaver spins and weaves into linen (CK-812)
+category = "textiles"
+tags=[]
+unit="pound of fibre"
+weight_g=450
+volume_ml=4000
+necessities_centi=0
+niceties_centi=0
+luxuries_centi=0
 base_price=30
+pop_limit_milli=5000
+[[goods]]
+id="woollen_cloth"     # from fleece: worn as it is, like linen and leather (CK-812)
+category = "textiles"
+clothing_person_days=225
+tags=["clothing"]
+unit="pound of cloth"
+weight_g=450
+volume_ml=2000
+necessities_centi=0
+niceties_centi=0
+luxuries_centi=0
+base_price=210
+pop_limit_milli=5000
+[[goods]]
+id="leather"     # from hides and sheepskins (CK-812)
+category = "hides_wax"
+clothing_person_days=80
+tags=["clothing"]
+unit="pound of leather"
+weight_g=450
+volume_ml=1000
+necessities_centi=0
+niceties_centi=0
+luxuries_centi=0
+base_price=25
 pop_limit_milli=5000
 [[goods]]
 id="cattle"
@@ -1504,8 +1542,8 @@ grows=true
 jobs=[{ id="peasant_labour", activity=3, places=10, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 resource="usable_land"
 suitability="crops"
-annual_output={ oats=900, barley=150, peas_beans=18, vegetables=96, linen=30, hemp=30 }
-score_share_pm={ oats=760, barley=120, peas_beans=30, vegetables=80, linen=5, hemp=5 }
+annual_output={ oats=900, barley=150, peas_beans=18, vegetables=96, flax=57, hemp=3 }
+score_share_pm={ oats=760, barley=120, peas_beans=30, vegetables=80, flax=9, hemp=1 }
 byproducts={ brushwood=270 }
 weight_byproducts=[{ good="straw", from=["oats", "barley"], ratio_pm=1500 }]
 [[buildings.methods]]
@@ -1773,6 +1811,23 @@ producer="peasant_labour"
 jobs=[{id="peasant_labour", activity=3, places=1, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false}]
 fuel_after_homes=true
 recipes=[{input={kind="good",id="bone"}, input_units=20, work_milli=100, outputs_milli={tallow=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=272,denominator=1}}]}, {input={kind="good",id="tallow"}, input_units=1, work_milli=100, outputs_milli={soap=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=27,denominator=1}}]}]
+
+[[buildings.methods]]
+id="weaving"
+size_units=1
+resource="none"
+suitability="none"
+producer="weavers"
+jobs=[{ id="weavers", activity=2, places=1, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="good",id="wool"}, input_units=3, work_milli=29000, outputs_milli={woollen_cloth=2000}}, {input={kind="good",id="flax"}, input_units=4, work_milli=81175, outputs_milli={linen=3400}}, {input={kind="good",id="hemp"}, work_milli=18700, outputs_milli={linen=850}}]
+[[buildings.methods]]
+id="tanning"
+size_units=1
+resource="none"
+suitability="none"
+producer="tanners"
+jobs=[{ id="tanners", activity=3, places=1, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="good",id="hides"}, work_milli=2000, outputs_milli={leather=10000}}, {input={kind="good",id="sheepskins"}, work_milli=500, outputs_milli={leather=1000}}]
 [[buildings]]
 id="monastery"
 digs=true
@@ -1996,6 +2051,23 @@ producer="butcher"
 jobs=[{id="butcher", activity=4, sex_target={women=0,men=1000}, sex_max={women=100,men=1000}, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false}]
 fuel_after_homes=true
 recipes=[{input={kind="good",id="bone"}, input_units=20, work_milli=100, outputs_milli={tallow=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=272,denominator=1}}]}, {input={kind="good",id="tallow"}, input_units=1, work_milli=100, outputs_milli={soap=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=27,denominator=1}}]}]
+
+[[buildings.methods]]
+id="weaving"
+size_units=1
+resource="none"
+suitability="none"
+producer="weavers"
+jobs=[{ id="weavers", activity=2, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="good",id="wool"}, input_units=3, work_milli=29000, outputs_milli={woollen_cloth=2000}}, {input={kind="good",id="flax"}, input_units=4, work_milli=81175, outputs_milli={linen=3400}}, {input={kind="good",id="hemp"}, work_milli=18700, outputs_milli={linen=850}}]
+[[buildings.methods]]
+id="tanning"
+size_units=1
+resource="none"
+suitability="none"
+producer="tanners"
+jobs=[{ id="tanners", activity=3, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="good",id="hides"}, work_milli=2000, outputs_milli={leather=10000}}, {input={kind="good",id="sheepskins"}, work_milli=500, outputs_milli={leather=1000}}]
 [[buildings]]
 id="nunnery"
 digs=true
@@ -2012,11 +2084,11 @@ size_units=5
 id="nunnery_farming"
 grows=true
 jobs=[{ id="abbess", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["clergy"], wage_weight_pm=1500, manager=true }, { id="nuns", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=2, pop_types=["clergy", "labourer"], wage_weight_pm=1000, manager=false }, { id="field_hands", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=5, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
-made_by={ oats="field_hands", barley="field_hands", peas_beans="field_hands", apples="field_hands", linen="nuns", brushwood="field_hands" }
+made_by={ oats="field_hands", barley="field_hands", peas_beans="field_hands", apples="field_hands", flax="nuns", brushwood="field_hands" }
 resource="usable_land"
 suitability="crops"
-annual_output={ oats=777, barley=129, peas_beans=15, apples=78, linen=300 }
-score_share_pm={ oats=630, barley=108, peas_beans=36, apples=126, linen=100 }
+annual_output={ oats=777, barley=129, peas_beans=15, apples=78, flax=300 }
+score_share_pm={ oats=630, barley=108, peas_beans=36, apples=126, flax=100 }
 byproducts={ brushwood=270 }
 weight_byproducts=[{ good="straw", from=["oats", "barley"], ratio_pm=1500 }]
 [[buildings.methods]]
@@ -2141,6 +2213,23 @@ producer="butcher"
 jobs=[{id="butcher", activity=4, sex_target={women=0,men=1000}, sex_max={women=100,men=1000}, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false}]
 fuel_after_homes=true
 recipes=[{input={kind="good",id="bone"}, input_units=20, work_milli=100, outputs_milli={tallow=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=272,denominator=1}}]}, {input={kind="good",id="tallow"}, input_units=1, work_milli=100, outputs_milli={soap=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=27,denominator=1}}]}]
+
+[[buildings.methods]]
+id="weaving"
+size_units=1
+resource="none"
+suitability="none"
+producer="weavers"
+jobs=[{ id="weavers", activity=2, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="good",id="wool"}, input_units=3, work_milli=29000, outputs_milli={woollen_cloth=2000}}, {input={kind="good",id="flax"}, input_units=4, work_milli=81175, outputs_milli={linen=3400}}, {input={kind="good",id="hemp"}, work_milli=18700, outputs_milli={linen=850}}]
+[[buildings.methods]]
+id="tanning"
+size_units=1
+resource="none"
+suitability="none"
+producer="tanners"
+jobs=[{ id="tanners", activity=3, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="good",id="hides"}, work_milli=2000, outputs_milli={leather=10000}}, {input={kind="good",id="sheepskins"}, work_milli=500, outputs_milli={leather=1000}}]
 [[buildings]]
 id="demesne"
 digs=true
@@ -2364,6 +2453,23 @@ producer="butcher"
 jobs=[{id="butcher", activity=4, sex_target={women=0,men=1000}, sex_max={women=100,men=1000}, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false}]
 fuel_after_homes=true
 recipes=[{input={kind="good",id="bone"}, input_units=20, work_milli=100, outputs_milli={tallow=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=272,denominator=1}}]}, {input={kind="good",id="tallow"}, input_units=1, work_milli=100, outputs_milli={soap=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=27,denominator=1}}]}]
+
+[[buildings.methods]]
+id="weaving"
+size_units=1
+resource="none"
+suitability="none"
+producer="weavers"
+jobs=[{ id="weavers", activity=2, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="good",id="wool"}, input_units=3, work_milli=29000, outputs_milli={woollen_cloth=2000}}, {input={kind="good",id="flax"}, input_units=4, work_milli=81175, outputs_milli={linen=3400}}, {input={kind="good",id="hemp"}, work_milli=18700, outputs_milli={linen=850}}]
+[[buildings.methods]]
+id="tanning"
+size_units=1
+resource="none"
+suitability="none"
+producer="tanners"
+jobs=[{ id="tanners", activity=3, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="good",id="hides"}, work_milli=2000, outputs_milli={leather=10000}}, {input={kind="good",id="sheepskins"}, work_milli=500, outputs_milli={leather=1000}}]
 [[buildings]]
 id="wright"
 land_per_level=0
@@ -2502,7 +2608,7 @@ hardwood=[250,250,0,0,0,0,0,0,0,0,250,250]
 brushwood=[250,250,0,0,0,0,0,0,0,0,250,250]
 peat=[0,0,0,0,0,0,0,500,500,0,0,0]
 hemp=[0,0,0,0,0,0,0,0,1000,0,0,0]
-linen=[0,0,0,0,0,0,0,0,0,500,500,0]
+flax=[0,0,0,0,0,0,0,0,1000,0,0,0]
 grain=[0,0,0,0,0,0,0,0,1000,0,0,0]
 vegetables=[45,45,40,35,0,0,170,190,190,180,55,50]
 apples=[0,0,0,0,0,0,0,250,250,250,250,0]

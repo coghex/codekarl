@@ -802,7 +802,7 @@ fn split_methods_retain_their_pooled_work_risks() {
     clippy::too_many_lines,
     reason = "The split's staffing and its opening are witnessed on one nunnery."
 )]
-fn nunnery_split_keeps_linen_on_nuns_and_offers_no_water_method() {
+fn nunnery_split_keeps_flax_on_nuns_and_offers_no_water_method() {
     let rules = shipped_rules();
     let nunnery = rules.buildings.iter().find(|b| b.id == "nunnery").unwrap();
     let farm = nunnery
@@ -813,8 +813,8 @@ fn nunnery_split_keeps_linen_on_nuns_and_offers_no_water_method() {
     for good in ["honey", "beeswax", "ale", "mead", "vegetables", "herbs"] {
         assert!(!farm.annual_output.contains_key(good), "{good}");
     }
-    assert_eq!(farm.annual_output["linen"], 300);
-    assert_eq!(farm.made_by["linen"], "nuns");
+    assert_eq!(farm.annual_output["flax"], 300);
+    assert_eq!(farm.made_by["flax"], "nuns");
     assert_eq!(
         (
             farm.annual_output["oats"],
@@ -843,7 +843,7 @@ fn nunnery_split_keeps_linen_on_nuns_and_offers_no_water_method() {
         };
         let staffed = pool_staffing(&pools, &[entry], &[0], 1).unwrap();
         assert_eq!(
-            good_staffing(farm, "linen", &pools, &staffed, 1, 1000).unwrap(),
+            good_staffing(farm, "flax", &pools, &staffed, 1, 1000).unwrap(),
             expected
         );
     }

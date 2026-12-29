@@ -1,6 +1,6 @@
 //! Daily accrual of non-container annual upkeep purposes (design §7.1 item 5).
 
-use super::super::{Holding, add, calendar, workers_part::stock as held};
+use super::super::{Holding, add, calendar};
 use super::{draw::DayDraw, error};
 use crate::{
     DataError, Rules,
@@ -136,9 +136,9 @@ impl Plan {
         };
         *balance += &self.daily;
         for (g, supply) in &self.members {
-            while *balance >= *supply && held(&draw.place.buildings[b], *g) > 0 {
+            while *balance >= *supply && draw.in_store(b, *g) > 0 {
                 let kept = draw.make.kept[b][*g];
-                let store = held(&draw.place.buildings[b], *g);
+                let store = draw.in_store(b, *g);
                 draw.make.part.work(b, *g, 1, store)?;
                 draw.withdraw(source, *g, 1)?;
                 draw.make.used(b, *g, kept)?;
@@ -146,10 +146,7 @@ impl Plan {
                 *balance -= supply;
             }
         }
-        if !self
-            .members
-            .iter()
-            .any(|(g, _)| held(&draw.place.buildings[b], *g) > 0)
+        if !self.members.iter().any(|(g, _)| draw.in_store(b, *g) > 0)
             && let Some(fallback) = &self.fallback
         {
             *balance -= (&*balance / fallback).floor() * fallback;

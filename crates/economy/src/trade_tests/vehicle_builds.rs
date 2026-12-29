@@ -636,3 +636,34 @@ fn two_builds_held_at_once_charge_their_hands_to_different_positions_of_the_pop(
     assert_eq!(away.get(&(b, 0)), Some(&1));
     assert_eq!(away.len(), 2, "one absence against each farm");
 }
+
+/// The payer's oats lie in the second of two storehouses (CK-831).
+#[test]
+fn a_hired_builder_is_paid_out_of_a_second_account() {
+    let rules = herd_rules();
+    let oats = good(&rules, "oats");
+    let mut place = place(&rules, 3);
+    set_price(&rules, &mut place, "oats", 1);
+    settle_the_rest(&rules, &mut place, &["oats", "hardwood"]);
+    only_workers(&mut place, CLERGY, 5);
+    farm_workers(&rules, &mut place, CLERGY, 5);
+    place.pops[CLERGY].stock[oats] = 0;
+    spare(&rules, &mut place, PEASANT, "oats", 5);
+    place.pops[PEASANT].stock[wood(&rules)] = 2;
+    let houses = [0, 1].map(|_| swap_tests::storehouse(&rules, &mut place));
+    let units = std::mem::take(&mut place.pops[PEASANT].stock[oats]);
+    swap_tests::account(&mut place, houses[1], PEASANT, oats, units);
+    tests::prepare_test_people(&mut place);
+    let mut state = state_of(place);
+    state
+        .order_build(&rules, 0, PEASANT, "hand_cart", hours(at(14, 8)))
+        .unwrap();
+    run_trade_hour(&rules, &mut state, at(14, 8)).unwrap();
+    let place = &state.places[0];
+    let hands = place.trade.jobs[0].hands.clone().unwrap();
+    assert_eq!(hands.pop as usize, CLERGY);
+    assert_eq!(hands.paid, [(u32::try_from(oats).unwrap(), 1)]);
+    let accounts = place.buildings[houses[1]].storehouse_accounts.as_ref();
+    assert_eq!(accounts.unwrap().pops[PEASANT][oats], units - 1);
+    assert_eq!(place.pops[CLERGY].stock[oats], 1);
+}

@@ -223,6 +223,7 @@ fn ck621_linked_world_and_daily_plans_match_accepted() {
     // Accepted disease plans, disease world, demography world, daily world and ledger.
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
+    // CK-812 adds three, flax, woollen cloth and leather.
     // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
     // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
     // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
@@ -232,12 +233,14 @@ fn ck621_linked_world_and_daily_plans_match_accepted() {
         [
             0x8f16_e629_0dee_c867,
             // CK-778 adds `local_tools` to each building's state. Nothing else moves.
-            0x9171_d2bf_4164_689e,
-            0xa9b9_b3e7_cc00_5fe6,
+            // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+            0x581c_5a9f_f8f8_ca2f,
+            0xa0af_57ad_f5b4_b7ef,
             // B18 adds `pantry_left` to each place of the pending supper; the ledger is unchanged.
             // CK-792 adds `keeping` there; the ledger is unchanged.
-            0x391c_f79b_a4a8_7603,
-            0xb619_0a5e_9834_4f7c,
+            // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+            0x1003_7d3e_972f_fdbb,
+            0x6998_5f08_5e96_7eb8,
         ]
     );
 }

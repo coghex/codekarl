@@ -66,11 +66,11 @@ fn a_prior_alone_works_no_field_and_stays_free() {
 }
 
 #[test]
-fn nuns_without_field_hands_make_linen_alone_and_field_hands_without_nuns_none() {
+fn nuns_without_field_hands_grow_flax_alone_and_field_hands_without_nuns_none() {
     let made = |rules: &Rules, people: &[(&str, u64)]| {
         let farming = method(rules, "nunnery", "nunnery_farming");
         let level = working_crew(&mut Some(hands(rules, people)), farming, None).unwrap();
-        ["linen", "oats", "barley"].map(|good| of_sixty(rules, farming, &level, good))
+        ["flax", "oats", "barley"].map(|good| of_sixty(rules, farming, &level, good))
     };
     let (shipped, apart) = (shipped_rules(), each_their_own());
     let field_hands = [("clergy", 1), ("labourer", 5)];

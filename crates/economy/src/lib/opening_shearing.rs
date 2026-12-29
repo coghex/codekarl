@@ -1,12 +1,13 @@
 //! Opening projections and placement of shearing levels.
 
 use super::{
-    BTreeMap, BuildingAssignment, BuildingState, BuildingType, DataError, LandCounts, LevelRecord,
-    MATURE_PAYDAYS, Method, RecipeInput, Rules, StartDemand, days_in_month, derive_level_sums,
-    land_claims, method_suitability_pm, missing_data, opening_recipes, seasonal_accounts, upkeep,
+    BTreeMap, BuildingAssignment, BuildingState, BuildingType, DataError, Ground, LandCounts,
+    LevelRecord, MATURE_PAYDAYS, Method, RecipeInput, Rules, Site, StartDemand, counts_hands,
+    days_in_month, derive_level_sums, land_claims, method_suitability_pm, missing_data,
+    opening_recipes, seasonal_accounts, upkeep,
 };
 use crate::opening_hands::{
-    FreeHands, LevelHands, crew, weight_byproducts, work_output, worked, working_crew,
+    FreeHands, LevelHands, Levels, crew, weight_byproducts, work_output, worked, working_crew,
 };
 
 pub(super) fn report_unstaffed_shearers(
@@ -210,6 +211,54 @@ fn opening_drink_projection(
             )
         })
         .collect()
+}
+
+/// Give the flock of the place's building `index` of so many `units` its shearing level, in the stead of a small food pick where no unit is
+/// left, and let the place's keeping levels follow what changes (CK-775).
+pub(super) fn settle_shearers(
+    site: &Site,
+    (index, units, sheep): (usize, u32, bool),
+    assignment: &mut BuildingAssignment,
+    ground: &mut Ground,
+    demand: &mut StartDemand,
+) -> Result<(), DataError> {
+    let (rules, building) = (site.rules, site.building);
+    // A year's make of the levels as they stand.
+    let make = |assignment: &BuildingAssignment| {
+        opening_output_of_herds(
+            rules,
+            building,
+            (&assignment.level_records, Some(&assignment.hands)),
+            None,
+            site.culture,
+            site.calendar,
+            site.quality_pm,
+        )
+    };
+    let before = demand.keeps().then(|| make(assignment)).transpose()?;
+    let mut hands = ground.hands.as_mut().filter(|_| counts_hands(building));
+    if sheep && assignment.used_units == units {
+        trade_food_for_opening_shearing(
+            rules,
+            building,
+            assignment,
+            ground.land,
+            ground.budget.as_deref_mut(),
+            site.quality_pm,
+            hands.as_deref_mut(),
+        )?;
+    }
+    place_opening_shearing(rules, building, assignment, units, sheep, hands)?;
+    if let Some(before) = before {
+        let now = make(assignment)?;
+        let levels = Levels {
+            records: assignment.level_records.clone(),
+            hands: assignment.hands.clone(),
+        };
+        demand.turn_to(index);
+        demand.end_building(rules, building, &levels, (&before, &now));
+    }
+    Ok(())
 }
 
 /// Free the least-credit small food pick for the flock's shearing level. The people of that pick go back to `free`, the ones the start

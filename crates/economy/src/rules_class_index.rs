@@ -503,6 +503,7 @@ mod tests {
                 target: ExactRatio::from(10_u64),
                 daily_use: None,
                 backed: BTreeMap::new(),
+                makes: Vec::new(),
             };
             assert_eq!(
                 target_cap_bounded(
@@ -555,6 +556,7 @@ mod tests {
                     target: ExactRatio::from(10_u64),
                     daily_use: None,
                     backed: BTreeMap::new(),
+                    makes: Vec::new(),
                 }],
             ),
             Err(crate::missing_data(
@@ -604,6 +606,7 @@ mod tests {
             target: ExactRatio::from(10_u64),
             daily_use: None,
             backed: BTreeMap::new(),
+            makes: Vec::new(),
         };
         assert_eq!(
             target_cap_bounded(
@@ -628,6 +631,7 @@ mod tests {
             target: ExactRatio::from(10_u64),
             daily_use: None,
             backed: BTreeMap::new(),
+            makes: Vec::new(),
         };
         let err = target_cap_bounded(
             &rules,
@@ -686,6 +690,7 @@ mod tests {
             target: ExactRatio::from(10_u64),
             daily_use: None,
             backed: BTreeMap::new(),
+            makes: Vec::new(),
         };
 
         // Reversed effective-price order: cheaper second_idx reports first.

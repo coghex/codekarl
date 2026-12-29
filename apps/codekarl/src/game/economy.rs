@@ -679,6 +679,7 @@ mod tests {
         let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
         let (scenario, state, _) = shipped_structural_fixture();
         let mut fuel_levels = 0;
+        let mut farm_fuel_levels = 0;
         let mut wood_places = 0;
         let mut turf_places = 0;
         let mut neither_places = 0;
@@ -697,6 +698,7 @@ mod tests {
                 .copied()
                 .unwrap_or(0)
                 > 0;
+            farm_fuel_levels += farm.map_or(0, |farm| farm.method_levels[2..].iter().sum::<u32>());
             wood_places += usize::from(wood);
             turf_places += usize::from(turf);
             neither_places += usize::from(!wood && !turf);
@@ -761,6 +763,10 @@ mod tests {
             }
         }
         assert!(fuel_levels > 0);
+        assert!(
+            farm_fuel_levels > 0,
+            "a farm's own fuel methods have levels"
+        );
         assert!(water_levels > 0);
     }
 

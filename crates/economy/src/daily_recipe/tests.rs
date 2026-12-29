@@ -11,6 +11,7 @@ fn rational(value: &Fraction) -> ExactRatio {
     )
 }
 
+mod cloth_and_leather;
 mod prepaid_and_closing;
 mod rates_and_rounding;
 mod slaughter_and_dairy;

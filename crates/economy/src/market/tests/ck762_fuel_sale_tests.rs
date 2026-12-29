@@ -131,7 +131,7 @@ fn noon(list: Homes<'_>) -> (Vec<u64>, Vec<u128>) {
 }
 
 /// A merchant with oats who wants ten loads of hardwood and has five.
-fn merchant(rules: &Rules) -> Visit {
+pub(super) fn merchant(rules: &Rules) -> Visit {
     let mut travel = herd_rules();
     let mut state = two_places(&mut travel);
     state
@@ -419,4 +419,31 @@ fn ck762_it_is_for_the_homes_own_fire_alone() {
     assert_eq!(held(&rules, place, "hardwood"), [1000, 130, 0]);
     assert_eq!(place.buildings[herd].stock[wood], 16);
     assert!(place.buildings[herd].herds[0] > 7, "it could give another");
+}
+
+/// A buyer whose money lies in the second of two storehouses pays as one that has it at home (CK-831).
+#[test]
+fn a_sale_is_paid_out_of_a_second_account() {
+    let rules = fuel_rules();
+    let list = [(10, 130), (2, 0), (1, 0)];
+    let oats = good(&rules, "oats");
+    let mut place = homes(&rules, &list);
+    let houses = [0, 1].map(|_| crate::swap_tests::storehouse(&rules, &mut place));
+    let at_home = alone(&rules, place.clone());
+    for pop in [1, 2] {
+        let units = std::mem::take(&mut place.pops[pop].stock[oats]);
+        crate::swap_tests::account(&mut place, houses[1], pop, oats, units);
+    }
+    let on_account = alone(&rules, place.clone());
+    let wood = |done: &GroupOutcome| held(&rules, &done.places[0], "hardwood");
+    assert_eq!(wood(&at_home), [106, 16, 8]);
+    assert_eq!(wood(&on_account), wood(&at_home));
+    let has = |place: &PlaceState, pop: usize| crate::pop_market_holding(place, pop, oats).unwrap();
+    for pop in 0..3 {
+        assert_eq!(
+            has(&on_account.places[0], pop),
+            has(&at_home.places[0], pop)
+        );
+    }
+    assert!(has(&on_account.places[0], 1) < has(&place, 1));
 }

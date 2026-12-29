@@ -445,6 +445,7 @@ fn first_of_month_rollover_uses_the_price_updated_by_that_days_market() {
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        salted_meat_orders: 0,
     };
     place.counters.current.produced[0] = 12;
     let mut state = EconomyState {

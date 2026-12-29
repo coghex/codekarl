@@ -1,11 +1,14 @@
 //! Same-day receipts are isolated from physical stock until the day's commit.
 
+mod boilers;
+
 use std::rc::Rc;
 
 use super::{
     Households, add, add_stock,
     caps::CapTable,
     error,
+    firewood::Firewood,
     make::MonthMake,
     salt_containers::SaltContainers,
     workers_part::{WorkersPart, stock as own_stock},
@@ -35,6 +38,9 @@ pub(super) struct Receipts {
     historical_food: Vec<Vec<u64>>,
     pub(super) caps: Rc<CapTable>,
     homes: Option<HomeDay>,
+    /// The wood that lies in the stores for the pans' fires, and what of [`Self::building_other`] comes to it today (CK-836).
+    lying: Firewood,
+    pub(super) coming: Firewood,
 }
 
 /// What a surplus of fuel needs to be shared by the homes' need: the day, the month of the start, by which the place's record of twelve
@@ -121,6 +127,7 @@ impl PartialEq for Receipts {
             && self.account_other == other.account_other
             && self.pop_other == other.pop_other
             && self.historical_food == other.historical_food
+            && self.coming == other.coming
     }
 }
 
@@ -151,6 +158,8 @@ impl Receipts {
             historical_food: vec![empty; place.pops.len()],
             caps,
             homes: None,
+            lying: Firewood::default(),
+            coming: Firewood::new(rules, place.buildings.len()),
         }
     }
 
@@ -176,6 +185,24 @@ impl Receipts {
         self
     }
 
+    /// The day begins with this wood in the stores for the pans' fires.
+    pub(super) fn beside(mut self, lying: &Firewood) -> Self {
+        self.see(lying);
+        self
+    }
+
+    /// This much of that wood is left.
+    pub(super) fn see(&mut self, lying: &Firewood) {
+        self.lying.clone_from(lying);
+    }
+
+    /// The wood for its pans' fires that a building holds with today's receipts.
+    fn firewood(&self, index: usize, good: usize) -> Result<u64, DataError> {
+        let mut loads = self.lying.of(index, good);
+        add(&mut loads, self.coming.of(index, good))?;
+        Ok(loads)
+    }
+
     /// A storehouse's pop accounts with today's receipts in them.
     fn add_accounts(
         &self,
@@ -199,6 +226,16 @@ impl Receipts {
                 Ok(received)
             })
             .collect()
+    }
+
+    /// The units of a good that are on their way to a store of the place.
+    pub(super) fn pending(&self, good: usize) -> Result<u128, DataError> {
+        let received = self.received()?;
+        let buildings = received.iter().map(|row| row[good]);
+        let accounts = self.account_other.iter().flatten().map(|row| row[good]);
+        let homes = self.pop_other.iter().map(|row| row[good]);
+        let all = buildings.chain(accounts).chain(homes);
+        Ok(all.map(u128::from).sum())
     }
 
     pub(super) fn building_projection(
@@ -346,7 +383,8 @@ impl Receipts {
                 .needs(rules, building, place.supply_year, &prices)?;
             workshop_lacks(rules, building, &needs, &prices, &projected.stock)?.room(good)?
         } else {
-            target.saturating_sub(projected.stock[good])
+            let firewood = self.firewood(index, good)?;
+            target.saturating_sub(projected.stock[good].saturating_sub(firewood))
         };
         let offer = offered.min(lacking);
         projected.building_accepts(rules, building, good, offer, &self.caps.at(index))
@@ -554,6 +592,60 @@ impl Receipts {
         Ok(received)
     }
 
+    /// Whether a home has room for one more unit of a good, with it or in its account at a storehouse, past today's receipts.
+    pub(super) fn home_takes(
+        &self,
+        rules: &Rules,
+        place: &PlaceState,
+        pop: usize,
+        good: usize,
+    ) -> Result<bool, DataError> {
+        let rooms = HeldRooms {
+            receipts: self,
+            rules,
+            place,
+            good,
+        };
+        if rooms.home(pop)? > 0 {
+            return Ok(true);
+        }
+        for (index, building) in place.buildings.iter().enumerate() {
+            if building.storehouse_accounts.is_some() && rooms.storehouse(index, Some(pop))? > 0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// One unit that the source made today goes straight to a home that it is owed to (CK-816). It counts as made there and never as kept.
+    /// Returns whether the home had room.
+    pub(super) fn pay_home(
+        &mut self,
+        rules: &Rules,
+        place: &PlaceState,
+        (source, good): (usize, usize),
+        pop: usize,
+    ) -> Result<bool, DataError> {
+        let mut unit = HeldSurplus {
+            receipts: self,
+            rules,
+            place,
+            good,
+            left: 1,
+        };
+        unit.give_pop(pop)?;
+        for (index, building) in place.buildings.iter().enumerate() {
+            if building.storehouse_accounts.is_some() {
+                unit.give_account(index, pop)?;
+            }
+        }
+        let paid = unit.left == 0;
+        if paid {
+            add(&mut self.today_made[source][good], 1)?;
+        }
+        Ok(paid)
+    }
+
     /// Put into the source's own store what it takes, and return the rest.
     fn keep_own_make(
         &mut self,
@@ -750,8 +842,9 @@ impl Receipts {
         stock.building_accepts(rules, building, good, offered, &self.caps.at(index))
     }
 
-    /// What the workshops leave of a lot: for the homes' need, and for the containers of the salt pans if it is wood of a camp (CK-823).
-    /// The boilers are asked after today's fires where the homes have had their part on schedule, and else after all their need.
+    /// What the workshops leave of a lot: for the homes' need, and for the salt pans if it is wood of a camp. Containers are asked for after
+    /// today's fires where the homes have had their part on schedule, and else after all their need (CK-823). Wood for the pans' own fires
+    /// always comes after all their need (CK-836).
     fn cover_homes_and_boilers(
         &mut self,
         rules: &Rules,
@@ -783,7 +876,7 @@ impl Receipts {
         if let Some(later) = later {
             left = self.cover_homes(rules, place, from, (good, left), Cover::Need(later))?;
         }
-        Ok(left)
+        self.fire_boilers(rules, place, source, today, (good, left), boilers)
     }
 
     /// Send the boilers what containers they still need of a lot, as far as their buildings have room, and return the rest.
@@ -799,35 +892,12 @@ impl Receipts {
             return Ok(0);
         }
         let offers = boilers.offers(day, |index| {
-            let ordinary = self
-                .caps
-                .at(index)
-                .target(rules, &place.buildings[index], good)?;
-            let held = self.projected_stock(rules, place, index)?.stock[good];
-            Ok(held.saturating_sub(ordinary))
+            Ok(self.lying_for_boilers(rules, place, index, good)?.spare)
         })?;
-        let mut rooms = Vec::new();
-        for (index, offer) in offers {
-            let room = self
-                .projected_stock(rules, place, index)?
-                .building_accepts(
-                    rules,
-                    &place.buildings[index],
-                    good,
-                    offer,
-                    &self.caps.at(index),
-                )?;
-            if room > 0 {
-                rooms.push((index, room));
-            }
-        }
-        let before = rooms
-            .iter()
-            .map(|&(index, _)| (index, self.building_other[index][good]))
-            .collect::<Vec<_>>();
-        let left = self.share_out(good, rooms, units)?;
-        for (index, before) in before {
-            boilers.sent(index, self.building_other[index][good] - before)?;
+        let rooms = self.rooms_of(rules, place, good, offers)?;
+        let (got, left) = self.send_to(good, units, rooms)?;
+        for (index, units) in got {
+            boilers.sent(index, units)?;
         }
         Ok(left)
     }
@@ -847,6 +917,17 @@ impl Receipts {
         let left = self.route_operational(rules, place, part, source, origin, (good, amount))?;
         let lot = (good, left);
         let left = self.cover_homes_and_boilers(rules, place, (source, origin), lot, boilers)?;
+        self.share_surplus(rules, place, source, (good, left))
+    }
+
+    /// Hold what is left of a lot for the building's owners and the common steps, and return what nobody took.
+    fn share_surplus(
+        &mut self,
+        rules: &Rules,
+        place: &PlaceState,
+        source: usize,
+        (good, left): (usize, u64),
+    ) -> Result<u64, DataError> {
         if left == 0 {
             return Ok(0);
         }
@@ -939,10 +1020,7 @@ impl Receipts {
             (good, amount),
             boilers,
         )?;
-        if left == 0
-            || rules.goods[good].stack_spoil_ppm.is_none()
-            || place.buildings[source].storehouse_accounts.is_some()
-        {
+        if left == 0 || !stacks(rules, place, source, good) {
             return Ok(left);
         }
         add(&mut self.stacked[source][good], left)?;
@@ -971,6 +1049,7 @@ impl Receipts {
             })
             .collect::<Result<Vec<_>, DataError>>()?;
         monthly_make.commit(&self.today_own_make, &self.today_made)?;
+        monthly_make.firewood.put_all(&self.coming)?;
         for (building, projected) in place.buildings.iter_mut().zip(buildings) {
             building.stock = projected.stock;
             building.storehouse_accounts = projected.storehouse_accounts;
@@ -980,6 +1059,12 @@ impl Receipts {
         }
         monthly_make.part.arrive(place)
     }
+}
+
+/// Whether a good that finds no room is stacked at its maker (CK-686).
+fn stacks(rules: &Rules, place: &PlaceState, source: usize, good: usize) -> bool {
+    rules.goods[good].stack_spoil_ppm.is_some()
+        && place.buildings[source].storehouse_accounts.is_none()
 }
 
 /// What the day's receipts have left of each store's room for a good.

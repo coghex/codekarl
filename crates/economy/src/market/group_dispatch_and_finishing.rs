@@ -113,6 +113,7 @@ pub(super) fn run_group_market(
     group.run()?;
     if !opening {
         group.run_repair_step()?;
+        group.leave_lots_for_looks(noon.map(|noon| noon.date))?;
     }
 
     let flows = group
@@ -301,10 +302,7 @@ pub(super) fn finish_place_visitors_with_mode(
     let exchange = Exchange {
         estate_locks: Some(&locks),
         rules,
-        house: place
-            .buildings
-            .iter()
-            .position(|b| b.storehouse_accounts.is_some()),
+        accounts: true,
     };
     let goods = rules.goods.len();
     let visitors = std::mem::take(&mut day.visitors);

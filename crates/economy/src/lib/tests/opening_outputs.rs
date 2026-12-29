@@ -12,8 +12,8 @@ const EXPECTED: &[OutputTable] = &[
             ("barley", 150),
             ("peas_beans", 18),
             ("vegetables", 96),
-            ("linen", 30),
-            ("hemp", 30),
+            ("flax", 57),
+            ("hemp", 3),
         ],
     ),
     (
@@ -32,7 +32,7 @@ const EXPECTED: &[OutputTable] = &[
             ("barley", 129),
             ("peas_beans", 15),
             ("apples", 78),
-            ("linen", 300),
+            ("flax", 300),
         ],
     ),
     (

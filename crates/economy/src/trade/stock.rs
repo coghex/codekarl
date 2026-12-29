@@ -5,7 +5,9 @@ use crate::{
     DataError, EconomyState, PlaceState, Rules, building_market_sells,
     choose::VehicleParts,
     food_lots::{FoodStore, PlaceFood},
-    herd_levels, herd_maximums, herd_standard_level, missing_data, resolve_owner_shares,
+    herd_levels, herd_maximums, herd_standard_level,
+    home_goods::HomeParts,
+    missing_data, resolve_owner_shares,
     swap::wide_shares,
 };
 use std::collections::BTreeMap;
@@ -132,7 +134,7 @@ pub(crate) struct Taken {
     drawn: Vec<(usize, usize, u64)>,
 }
 
-/// Takes from a pop what it holds of the given needs, for a job: its store first, then its storehouse account, then its part of the
+/// Takes from a pop what it holds of the given needs, for a job: its store first, then its storehouse accounts, then its part of the
 /// spare stock of the buildings it owns, animals from the herds it owns above their standard levels (r5 3.4). Returns what was got.
 /// Forecasts call it on a copy, so it records no workshop earnings; the job that really loads does. A vehicle order (`for_vehicle`) may
 /// take the household's own animals whatever its standing asks and the herd normally keeps (CK-731). Food in the buildings comes from
@@ -162,69 +164,11 @@ pub(crate) fn take(
     let mut got = vec![0_u64; goods.len()];
     let mut head = vec![0_u64; animals.len()];
     let mut fleece = BTreeMap::<String, u64>::new();
-    for (good, lack) in goods.iter().enumerate() {
-        let available = locks
-            .personal_available(pop, good, place.pops[pop].stock[good])
-            .ok_or_else(|| missing_data("trade.take".into(), "invalid personal estate lock"))?;
-        let moved = (*lack).min(available);
-        let key = u32::try_from(good)
-            .map_err(|_| missing_data("trade.spoilage".into(), "good index overflow"))?;
-        let destination = job_stock[good]
-            .checked_add(got[good])
-            .ok_or_else(|| missing_data("trade.spoilage".into(), "job stock overflow"))?;
-        let source_stock = place.pops[pop].stock[good];
-        place.pops[pop]
-            .consumption
-            .stock_spoilage
-            .transfer(job_age, key, source_stock, moved, destination, 1)
-            .ok_or_else(|| missing_data("trade.spoilage".into(), "invalid personal age"))?;
-        crate::fuel::debit_comfort_first(rules, &mut place.pops[pop], good, moved);
-        place.pops[pop].stock[good] -= moved;
-        got[good] += moved;
-    }
-    if let Some(house) = place
-        .buildings
-        .iter()
-        .position(|building| building.storehouse_accounts.is_some())
-    {
-        let building = &mut place.buildings[house];
-        if let Some(accounts) = &mut building.storehouse_accounts {
-            for (good, lack) in goods.iter().enumerate() {
-                let available = locks
-                    .account_available(house, pop, good, accounts.pops[pop][good])
-                    .ok_or_else(|| {
-                        missing_data("trade.take".into(), "invalid account estate lock")
-                    })?;
-                let moved = (*lack - got[good]).min(available);
-                let key = u32::try_from(good)
-                    .map_err(|_| missing_data("trade.spoilage".into(), "good index overflow"))?;
-                let owner = u32::try_from(pop)
-                    .map_err(|_| missing_data("trade.spoilage".into(), "pop index overflow"))?;
-                let mut ages = building
-                    .recipe_state
-                    .account_spoilage
-                    .remove(&owner)
-                    .unwrap_or_default();
-                let destination = job_stock[good]
-                    .checked_add(got[good])
-                    .ok_or_else(|| missing_data("trade.spoilage".into(), "job stock overflow"))?;
-                ages.transfer(
-                    job_age,
-                    key,
-                    accounts.pops[pop][good],
-                    moved,
-                    destination,
-                    1,
-                )
-                .ok_or_else(|| missing_data("trade.spoilage".into(), "invalid account age"))?;
-                if !ages.is_empty() {
-                    building.recipe_state.account_spoilage.insert(owner, ages);
-                }
-                accounts.pops[pop][good] -= moved;
-                building.stock[good] -= moved;
-                got[good] += moved;
-            }
-        }
+    for (good, &lack) in goods.iter().enumerate() {
+        let parts = HomeParts::of(place, Some(locks), pop, good, lack)?;
+        parts.take(place, pop, good, job_stock[good], job_age)?;
+        crate::fuel::debit_comfort_first(rules, &mut place.pops[pop], good, parts.store);
+        got[good] = parts.units();
     }
     let locked_view = if locks.is_empty() {
         None
@@ -510,77 +454,25 @@ pub(crate) fn preview_take_for_vehicle(
     let mut head = vec![0_u64; animals.len()];
     let mut job_age = vec![0_u128; goods.len()];
     let mut fleece = BTreeMap::<usize, u64>::new();
+    let mut own = Vec::with_capacity(goods.len());
     for (good, &lack) in goods.iter().enumerate() {
-        let available = locks
-            .personal_available(pop, good, place.pops[pop].stock[good])
-            .ok_or_else(|| missing_data("trade.take".into(), "invalid personal estate lock"))?;
-        let moved = lack.min(available);
-        let key = u32::try_from(good)
-            .map_err(|_| missing_data("trade.spoilage".into(), "good index overflow"))?;
-        let source_stock = place.pops[pop].stock[good];
-        let source_age = place.pops[pop].consumption.stock_spoilage.get(key);
-        let (_, dest_after) = crate::spoilage::transfer_remainders(
-            (source_stock, source_age),
-            (got[good], job_age[good]),
-            moved,
-            1,
-        )
-        .ok_or_else(|| missing_data("trade.spoilage".into(), "invalid personal age"))?;
-        job_age[good] = dest_after;
-        got[good] += moved;
-    }
-    let personal = got.clone();
-    if let Some(house) = place
-        .buildings
-        .iter()
-        .position(|building| building.storehouse_accounts.is_some())
-        && let Some(accounts) = &place.buildings[house].storehouse_accounts
-    {
-        let building = &place.buildings[house];
-        let owner = u32::try_from(pop)
-            .map_err(|_| missing_data("trade.spoilage".into(), "pop index overflow"))?;
-        let account_ages = building.recipe_state.account_spoilage.get(&owner);
-        for (good, &lack) in goods.iter().enumerate() {
-            let available = locks
-                .account_available(house, pop, good, accounts.pops[pop][good])
-                .ok_or_else(|| missing_data("trade.take".into(), "invalid account estate lock"))?;
-            let moved = (lack - got[good]).min(available);
-            let key = u32::try_from(good)
-                .map_err(|_| missing_data("trade.spoilage".into(), "good index overflow"))?;
-            let source_age = account_ages.map_or(0, |ages| ages.get(key));
-            let (_, dest_after) = crate::spoilage::transfer_remainders(
-                (accounts.pops[pop][good], source_age),
-                (got[good], job_age[good]),
-                moved,
-                1,
-            )
-            .ok_or_else(|| missing_data("trade.spoilage".into(), "invalid account age"))?;
-            job_age[good] = dest_after;
+        let fail = || missing_data("trade.spoilage".into(), "invalid age of the home's goods");
+        let parts = HomeParts::of(place, Some(locks), pop, good, lack)?;
+        for (source, moved) in parts.sources(place, pop, good).ok_or_else(fail)? {
+            let to = (got[good], job_age[good]);
+            let after = crate::spoilage::transfer_remainders(source, to, moved, 1);
+            job_age[good] = after.ok_or_else(fail)?.1;
             got[good] += moved;
         }
+        own.push(parts);
     }
     // The barn keeps what the home counts on after the job has had the home's own food, as when a load is taken (CK-810).
     let food_wanted = (0..goods.len()).any(|good| foods[good] && goods[good] > got[good]);
     let food_drawn = (0..goods.len()).any(|good| foods[good] && got[good] > 0);
     let after = if food_wanted && food_drawn {
-        let fail = || missing_data("trade.take".into(), "invalid own food");
         let mut view = supply_view.clone();
         for good in (0..goods.len()).filter(|&good| foods[good]) {
-            let own = &mut view.pops[pop].stock[good];
-            *own = own.checked_sub(personal[good]).ok_or_else(fail)?;
-            let account = got[good] - personal[good];
-            if account > 0 {
-                let house = view
-                    .buildings
-                    .iter_mut()
-                    .find(|building| building.storehouse_accounts.is_some())
-                    .ok_or_else(fail)?;
-                let accounts = house.storehouse_accounts.as_mut().ok_or_else(fail)?;
-                let own = &mut accounts.pops[pop][good];
-                *own = own.checked_sub(account).ok_or_else(fail)?;
-                let stock = &mut house.stock[good];
-                *stock = stock.checked_sub(account).ok_or_else(fail)?;
-            }
+            own[good].leave(&mut view, pop, good)?;
         }
         Some(homes.spare_after(rules, &view, pop, taste)?)
     } else {

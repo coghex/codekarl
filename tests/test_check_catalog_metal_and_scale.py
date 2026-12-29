@@ -300,12 +300,12 @@ class MethodsYearGroup(unittest.TestCase):
             "fixed_seed_and_horizon_produce_byte_identical_csv",
             "ten_year_soak_reports_the_surviving_herds",
             "ten_year_authored_islands_record_death_causes",
-            "app_long_five_years_of_switching_saved_at_the_named_points_follow_the_unbroken_game_by_both_load_paths",
+            "five_years_of_switching_saved_at_the_named_points_follow_the_unbroken_game_by_both_load_paths",
             "adding_daily_weather_keeps_a_year_of_economy_identical",
             "fixture_stretches_remain_unchanged_through_the_real_daily_and_monthly_systems",
             "the_shipped_scenario_runs_a_year_from_its_seeded_opening",
-            "app_long_a_year_of_the_shipped_game_with_seeded_herds_and_levels_that_switch",
-            "app_long_the_shipped_economy_runs_ten_years_with_levels_that_switch_without_an_error",
+            "a_year_of_the_shipped_game_with_seeded_herds_and_levels_that_switch",
+            "the_shipped_economy_runs_ten_years_with_levels_that_switch_without_an_error",
         }
     )
 
@@ -399,7 +399,7 @@ class MethodsYearGroup(unittest.TestCase):
 
     def test_the_ordinary_groups_never_run_an_ignored_test(self) -> None:
         # An ordinary group runs without `--ignored`, so it never runs an ignored test.
-        for name in ("rust.app", "app.long", "economy.core"):
+        for name in ("rust.app", "economy.core"):
             step = next(item for item in check.STEPS if item.name == name)
             for command in step.commands():
                 self.assertNotIn("--ignored", command, name)

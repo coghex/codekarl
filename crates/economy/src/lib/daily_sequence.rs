@@ -1090,6 +1090,7 @@ fn run_daily_economy_attempt(
                     date,
                     joint.map_or(0, |input| input.seed),
                     latitudes.get(&place.id).copied().filter(|_| has_cultures),
+                    contracts,
                 )?;
             }
             Ok(())

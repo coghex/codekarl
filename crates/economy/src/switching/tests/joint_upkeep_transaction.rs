@@ -43,6 +43,7 @@ fn ck625_joint_forecast_late_upkeep_failure_preserves_source_and_retries() {
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
         spare: &[],
+        salting: None,
     };
     let run = |building: &BuildingState| {
         joint_projection_with_upkeep(
@@ -76,5 +77,6 @@ fn ck625_joint_forecast_late_upkeep_failure_preserves_source_and_retries() {
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
     // CK-820 adds a good, soap.
-    assert_eq!(projection_digest(&actual), 10_174_412_516_550_935_820);
+    // CK-812 adds three, flax, woollen cloth and leather.
+    assert_eq!(projection_digest(&actual), 4_273_919_553_551_456_952);
 }

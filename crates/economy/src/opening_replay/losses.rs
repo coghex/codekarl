@@ -5,35 +5,40 @@ use super::{
 };
 use crate::{
     DataError, PlaceState, Rules, open_stack,
-    spoilage::{self, Ages},
+    spoilage::{
+        self, Ages,
+        eaten_early::{EatenEarly, NightLoss, night_loss},
+    },
     storehouse_physical_stock_checked,
 };
 
+/// Returns the pass over each good of which something was eaten early.
 fn spoil_holding(
     rules: &Rules,
-    stock: &mut [u64],
-    ages: &mut Ages,
+    (stock, ages): (&mut [u64], &mut Ages),
     rates: &[u32],
     stacks: &[(u64, u32)],
+    early: &EatenEarly,
     losses: &mut [u64],
-) -> Result<(), DataError> {
+) -> Result<Vec<(usize, NightLoss)>, DataError> {
+    let mut nights = Vec::new();
     for (g, (units, &rate)) in stock.iter_mut().zip(rates).enumerate() {
         if crate::expedition::species_of(rules, g).is_some() {
             continue;
         }
         let id = u32::try_from(g).map_err(|_| error("good index exceeds u32"))?;
-        let (lost, age) = spoilage::daily_loss_with_stack(
-            *units,
-            stacks.get(g).copied().unwrap_or_default(),
-            ages.get(id),
-            rate,
-        )
-        .ok_or_else(|| error("invalid spoilage holding or rate"))?;
-        add(&mut losses[g], lost)?;
-        *units -= lost;
-        ages.set(id, age);
+        let pile = stacks.get(g).copied().unwrap_or_default();
+        let early = early.get(id);
+        let night = night_loss(*units, pile, ages.get(id), rate, early)
+            .ok_or_else(|| error("invalid spoilage holding or rate"))?;
+        add(&mut losses[g], night.lost)?;
+        *units -= night.lost;
+        ages.set(id, night.age);
+        if early.units > 0 {
+            nights.push((g, night));
+        }
     }
-    Ok(())
+    Ok(nights)
 }
 
 pub(super) fn spoil(
@@ -45,13 +50,14 @@ pub(super) fn spoil(
     caps: &CapTable,
 ) -> Result<(), DataError> {
     let rates = rules.goods.iter().map(|g| g.spoil_ppm).collect::<Vec<_>>();
+    let nothing = EatenEarly::default();
     for pop in &mut place.pops {
         spoil_holding(
             rules,
-            &mut pop.stock,
-            &mut pop.consumption.stock_spoilage,
+            (&mut pop.stock, &mut pop.consumption.stock_spoilage),
             &rates,
             &[],
+            &nothing,
             &mut ledger.physical_loss,
         )?;
     }
@@ -76,50 +82,64 @@ pub(super) fn spoil(
             })
             .collect::<Result<Vec<_>, _>>()?;
         pantries.spoil_building(b, &rates, &mut ledger.pantry_spoiled_milli)?;
-        let stacks = (0..rules.goods.len())
-            .map(|g| open_stack(rules, building, g, &caps.at(b)))
-            .collect::<Result<Vec<_>, _>>()?;
+        // What was eaten early counts for this pass alone.
+        let early = std::mem::take(&mut building.recipe_state.eaten_early);
+        let stacks = rules.goods.iter().enumerate().map(|(g, _)| {
+            let id = u32::try_from(g).map_err(|_| error("good index exceeds u32"))?;
+            open_stack(rules, building, g, early.get(id).units, &caps.at(b))
+        });
+        let stacks = stacks.collect::<Result<Vec<_>, _>>()?;
         let recipe = &mut building.recipe_state;
+        let nights;
         let retained_stock = if let Some(accounts) = &mut building.storehouse_accounts {
             for (p, stock) in accounts.pops.iter_mut().enumerate() {
                 let key = u32::try_from(p).map_err(|_| error("pop index exceeds u32"))?;
                 let ages = recipe.account_spoilage.entry(key).or_default();
-                spoil_holding(rules, stock, ages, &rates, &[], &mut ledger.physical_loss)?;
+                let losses = &mut ledger.physical_loss;
+                spoil_holding(rules, (stock, ages), &rates, &[], &nothing, losses)?;
                 if ages.is_empty() {
                     recipe.account_spoilage.remove(&key);
                 }
             }
-            spoil_holding(
+            nights = spoil_holding(
                 rules,
-                &mut accounts.communal,
-                &mut recipe.communal_spoilage,
+                (&mut accounts.communal, &mut recipe.communal_spoilage),
                 &rates,
                 &[],
+                &early,
                 &mut ledger.physical_loss,
             )?;
             building.stock = storehouse_physical_stock_checked(rules, accounts)?;
             &accounts.communal
         } else {
-            spoil_holding(
+            nights = spoil_holding(
                 rules,
-                &mut building.stock,
-                &mut recipe.stock_spoilage,
+                (&mut building.stock, &mut recipe.stock_spoilage),
                 &rates,
                 &stacks,
+                &early,
                 &mut ledger.physical_loss,
             )?;
             &building.stock
         };
         // Old stock is lost first. Only the part of loss in excess of old
         // stock can reduce the month's retained make.
-        for (made, &remaining) in monthly_make.kept[b].iter_mut().zip(retained_stock) {
+        for (g, (made, &remaining)) in monthly_make.kept[b]
+            .iter_mut()
+            .zip(retained_stock)
+            .enumerate()
+        {
             *made = (*made).min(remaining);
+            monthly_make.firewood.clip(b, g, remaining - *made);
         }
-        // What the workers have in the store spoils as the rest of it does.
+        // What the workers have in the store spoils as the rest of it does, and as if what was eaten early had lain there still.
         for (g, held) in before {
-            monthly_make
-                .part
-                .spoil(b, g, held, held - retained_stock[g])?;
+            let night = nights.iter().find(|(good, _)| *good == g);
+            let (whole, lost) = night.map_or((held, held - retained_stock[g]), |(_, night)| {
+                (night.whole, night.reckoned)
+            });
+            monthly_make.part.spoil(b, g, whole, lost)?;
+            monthly_make.part.clip(b, g, retained_stock[g])?;
         }
     }
     Ok(())

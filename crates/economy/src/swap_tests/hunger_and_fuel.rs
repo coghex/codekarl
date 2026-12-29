@@ -168,9 +168,9 @@ fn funded_clothing_order_buys_cheapest_available_good_in_the_exchange() {
     }
     let mut place = place(&rules, 3);
     small(&mut place, 2);
-    settle_the_rest(&rules, &mut place, &["oats", "wool", "linen"]);
+    settle_the_rest(&rules, &mut place, &["oats", "woollen_cloth", "linen"]);
     place.pops[PEASANT].clothing_state.balance_tenths = 0;
-    // Separate sellers for wool (cheaper ask) and linen (dearer ask); PEASANT turns after both
+    // Separate sellers for woollen cloth (cheaper ask) and linen (dearer ask); PEASANT turns after both
     // sellers and bids on the cheapest open sale for its funded clothing order.
     place.pops[CLERGY].consumption.status_pm = 0;
     place.pops[THIRD].consumption.status_pm = 0;
@@ -178,18 +178,18 @@ fn funded_clothing_order_buys_cheapest_available_good_in_the_exchange() {
     spare(&rules, &mut place, PEASANT, "oats", 1000);
     want(&rules, &mut place, CLERGY, "oats", 10);
     want(&rules, &mut place, THIRD, "oats", 10);
-    spare(&rules, &mut place, CLERGY, "wool", 5000);
+    spare(&rules, &mut place, CLERGY, "woollen_cloth", 5000);
     spare(&rules, &mut place, THIRD, "linen", 5000);
-    let wool = good(&rules, "wool");
+    let cloth = good(&rules, "woollen_cloth");
     let linen = good(&rules, "linen");
-    rules.goods[wool].base_price = 10;
+    rules.goods[cloth].base_price = 10;
     rules.goods[linen].base_price = 100;
     set_price(&rules, &mut place, "oats", 15);
-    set_price(&rules, &mut place, "wool", 40);
+    set_price(&rules, &mut place, "woollen_cloth", 40);
     set_price(&rules, &mut place, "linen", 1000);
     capacity(&mut rules, &mut place, PEASANT, 100_000_000);
     exchange(&rules, &mut place);
-    assert!(place.pops[PEASANT].stock[wool] > 0);
+    assert!(place.pops[PEASANT].stock[cloth] > 0);
     assert_eq!(place.pops[PEASANT].stock[linen], 0);
 }
 

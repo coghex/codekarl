@@ -22,7 +22,11 @@ struct Years {
 }
 
 static YEARS: LazyLock<Years> = LazyLock::new(|| {
-    let rules = shipped();
+    let mut rules = shipped();
+    // Nobody weaves or tans here. The homes wear the flax of the fields, so that a year ends with wear left over (CK-812).
+    let flax = good(&rules, "flax");
+    rules.goods[flax].clothing_person_days = 120;
+    rules.goods[flax].tags.push("clothing".into());
     let (structural, land) = whole_window::shipped_place(&rules);
     let first_day = date(768, 10, 9, 0);
     let mut once = structural.clone();

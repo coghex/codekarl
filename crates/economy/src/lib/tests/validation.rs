@@ -42,6 +42,10 @@ fn rules_validation_refusals_are_table_driven_and_name_the_entry() {
             }),
         ),
         ("price_k_pm", Box::new(|rules| rules.price_k_pm = 10_001)),
+        (
+            "opening_food_before_clothing_pm",
+            Box::new(|rules| rules.opening_food_before_clothing_pm = 999),
+        ),
         ("goods[0]", Box::new(|rules| rules.goods[0].base_price = 0)),
         (
             "goods[0].pop_limit_milli",

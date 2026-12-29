@@ -504,8 +504,16 @@ fn a_full_wright_whose_forecast_loses_plans_no_downsize_without_a_record() {
                     day,
                     hour: 12,
                 };
-                crate::switching::plan_place_switches(&rules, &mut looked, &land, date, 0, None)
-                    .unwrap();
+                crate::switching::plan_place_switches(
+                    &rules,
+                    &mut looked,
+                    &land,
+                    date,
+                    0,
+                    None,
+                    &crate::contracts::ContractBook::default(),
+                )
+                .unwrap();
             }
         }
         (

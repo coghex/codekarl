@@ -235,6 +235,7 @@ fn a_maker_and_its_user_are_missed_together() {
             quality: &crate::FarmlandQuality::uniform(1000),
             reserved: &vec![0; rules.goods.len()],
             spare: &[],
+            salting: None,
         };
         let prices = &place.prices_milli;
         if let Some(gone) = gone {

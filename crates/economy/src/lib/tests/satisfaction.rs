@@ -201,6 +201,7 @@ fn monthly_satisfaction_drift_runs_on_day_one_only() {
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            salted_meat_orders: 0,
         }],
         trade: TradeCounters::default(),
     };
@@ -352,6 +353,7 @@ fn missing_ticking_rate_is_refused_by_good_name() {
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            salted_meat_orders: 0,
         }],
         trade: TradeCounters::default(),
     };
@@ -476,6 +478,7 @@ fn zero_hunger_tick_spends_goods_and_contributes_tier_benefits() {
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            salted_meat_orders: 0,
         }],
         trade: TradeCounters::default(),
     };
@@ -640,6 +643,7 @@ fn wool_and_hides_are_held_without_ticking_or_niceties() {
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            salted_meat_orders: 0,
         }],
         trade: TradeCounters::default(),
     };

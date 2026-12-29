@@ -94,12 +94,22 @@ pub(super) fn has_some(rules: &Rules, method: &Method, input: &Input, at_hand: &
     goods.any(|(good, held)| *held && takes(rules, method, input, good))
 }
 
+/// What limits the salting that a building wants goods for (CK-835).
+pub(super) struct SaltingWants<'a> {
+    /// The pounds of salted meat that it may make.
+    pub(super) room: Option<&'a ck_sim::exact_ratio::ExactRatio>,
+    /// The forecast of its year, which knows its hands and tools. `None` if all its levels are paused.
+    pub(super) year: Option<&'a crate::salting::Forecast>,
+}
+
+/// What the building's work would use in the year, at full staffing but for its salting.
 pub(super) fn work_wants(
     rules: &Rules,
     building: &BuildingState,
     def: &BuildingType,
     year: u16,
     at_hand: &[bool],
+    salting: &SaltingWants<'_>,
 ) -> Result<WorkWants, DataError> {
     let mut wants = WorkWants::default();
     for (index, method) in def.methods.iter().enumerate() {
@@ -123,7 +133,16 @@ pub(super) fn work_wants(
                 .iter()
                 .map(|item| has_some(rules, method, &item.input, at_hand))
                 .collect::<Vec<_>>();
-            let batches = crate::supply::yearly_batches(rules, method, recipe, levels, year)?;
+            let salts = crate::salting::salts(method);
+            let mut batches = match salting.year.filter(|_| salts) {
+                Some(forecast) => forecast.able_batches(recipe),
+                None => crate::supply::yearly_batches(rules, method, recipe, levels, year)?,
+            };
+            if let Some(room) = salting.room.filter(|_| salts)
+                && let Some(most) = crate::salting::batches_for(recipe, room)
+            {
+                batches = batches.min(most);
+            }
             for (at, item) in inputs.into_iter().enumerate() {
                 let others = held
                     .iter()

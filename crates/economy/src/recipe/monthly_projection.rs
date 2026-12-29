@@ -1068,6 +1068,7 @@ pub(crate) fn monthly_projection_with_tools(
         Some(Cutting {
             speeds: cutting,
             made: &mut cuts,
+            salting: None,
         }),
     )?;
     clear_primed_milk(&mut projected, &primed_milk, &opened)?;

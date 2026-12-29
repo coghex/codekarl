@@ -59,6 +59,7 @@ fn a_year(rules: &Rules, place: &PlaceState) -> Fraction {
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &vec![0; rules.goods.len()],
         spare: &[],
+        salting: None,
     };
     let run = || {
         current_joint_projection(rules, building, kind, YEAR, 9, prices, &context)
@@ -103,7 +104,7 @@ fn ck809_a_cold_owner_stops_the_boiler_for_the_whole_look() {
 }
 
 /// The best that a look says of boilers in place of the farm's own work, nothing when it weighs none, and whether it takes one.
-fn a_first_boiler(rules: &Rules, place: &PlaceState) -> (Fraction, bool) {
+pub(super) fn a_first_boiler(rules: &Rules, place: &PlaceState) -> (Fraction, bool) {
     let farm = rules.buildings.iter().find(|kind| kind.id == "farm");
     let mut methods = farm.unwrap().methods.iter();
     let boiler = methods.position(|method| method.id == "bone_boiling");
@@ -185,6 +186,7 @@ fn projected(rules: &Rules, place: &PlaceState) -> JointProjection {
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &vec![0; rules.goods.len()],
         spare: &[],
+        salting: None,
     };
     current_joint_projection(rules, building, kind.unwrap(), YEAR, 9, prices, &context).unwrap()
 }
@@ -370,6 +372,7 @@ fn proj_soap_asked(rules: &Rules, place: &PlaceState) -> JointProjection {
         quality: &quality_1000,
         reserved: &zero_reserved,
         spare: &[],
+        salting: None,
     };
     current_joint_projection(rules, building, kind, YEAR, 9, &place.prices_milli, &ctx).unwrap()
 }
@@ -383,6 +386,7 @@ fn proj_soap_building(rules: &Rules, place: &PlaceState) -> JointProjection {
         quality: &quality_1000,
         reserved: &zero_reserved,
         spare: &[],
+        salting: None,
     };
     current_joint_projection(
         rules,

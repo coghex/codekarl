@@ -5,7 +5,10 @@ use super::consumption::no_keeper;
 use super::payday::{def_mut, fixture, staffed, working_building};
 use super::recipes::{Case, synthetic};
 use super::*;
-use crate::{RecipeInput, food_energy::YearFood};
+use crate::{
+    RecipeInput,
+    food_energy::{YearFood, last_helping::if_hungry, plate::Foods},
+};
 use ck_sim::exact_ratio::ExactRatio as Q;
 
 const DAY: (u16, u8, u8) = (769, 6, 10);
@@ -216,6 +219,60 @@ fn the_part_spoils_as_the_store_does() {
     farm.pay();
     assert_eq!(*farm.home(LABOURERS, "cow_milk"), 6);
     assert_eq!(*farm.home(OWNERS, "cow_milk"), 9);
+}
+
+#[test]
+fn what_the_hungry_eat_early_costs_the_part_nothing() {
+    let mut left = Vec::new();
+    for early in [0, 2, 4] {
+        let mut farm = Farm::new(&[("oats", 1000)]);
+        room_for(&mut farm.rules, &["white_fish"]);
+        let fish = good(&farm.rules, "white_fish");
+        farm.rules.goods[fish].spoil_ppm = 400_000;
+        let farms = def_mut(&mut farm.rules, "farm");
+        farms.spoil_pm.goods.insert("white_fish".into(), 1000);
+        farm.makes("white_fish", 10);
+        assert_eq!((farm.store("white_fish"), farm.part("white_fish")), (10, 4));
+        let (make, ledger) = (&mut farm.make, &mut farm.ledger);
+        let mut draw = DayDraw::new(&farm.rules, &mut farm.place, make, ledger, 768).unwrap();
+        draw.open_early(0, fish, early).unwrap();
+        let (caps, mut pantries) = (caps::CapTable::default(), Pantries::default());
+        losses::spoil(
+            &farm.rules,
+            &mut farm.place,
+            make,
+            ledger,
+            &mut pantries,
+            &caps,
+        )
+        .unwrap();
+        assert_eq!(ledger.physical_loss[fish], 4 - early);
+        left.push((farm.store("white_fish"), farm.part("white_fish")));
+    }
+    assert_eq!(left, [left[0]; 3]);
+    assert_eq!(left[0].0, 6);
+    assert!((1..4).contains(&left[0].1), "the part loses with the store");
+}
+
+#[test]
+fn the_part_is_not_the_hungrys_to_eat() {
+    let mut farm = Farm::new(&[("oats", 1000)]);
+    room_for(&mut farm.rules, &["white_fish"]);
+    let fish = good(&farm.rules, "white_fish");
+    farm.rules.goods[fish].spoil_ppm = 900_000;
+    let farms = def_mut(&mut farm.rules, "farm");
+    farms.spoil_pm.goods.insert("white_fish".into(), 1000);
+    farm.makes("white_fish", 10);
+    let foods = Foods::new(&farm.rules.goods).unwrap();
+    let (make, ledger) = (&mut farm.make, &mut farm.ledger);
+    let mut draw = DayDraw::new(&farm.rules, &mut farm.place, make, ledger, 768).unwrap();
+    // Nine pounds would spoil, and four of the ten are the labourers'.
+    let offers = draw.would_spoil(&foods).unwrap();
+    let mut hungry = Vec::new();
+    let nothing = vec![0; farm.rules.goods.len()];
+    if_hungry(&mut hungry, OWNERS, &nothing, 1_000_000, &[]).unwrap();
+    let helpings = offers.serve(&farm.rules, hungry).unwrap();
+    assert_eq!(helpings.opened, [(0, fish, 6)]);
 }
 
 #[test]
@@ -438,4 +495,45 @@ fn small_makes_reach_every_home_by_its_weight() {
         assert!(owed.iter().all(|&home| home > -1_000_000_000), "{owed:?}");
         assert!(owed.iter().sum::<i128>() < 1_000_000_000, "{owed:?}");
     }
+}
+
+#[test]
+fn the_hungry_are_offered_what_the_morning_would_take_of_a_stack() {
+    let (mut rules, mut place, churning) = dairy(1);
+    let milk = good(&rules, "cow_milk");
+    rules.goods[milk].spoil_ppm = 100_000;
+    rules.goods[milk].stack_spoil_ppm = Some(900_000);
+    rules.goods[milk].pop_limit_milli = 1;
+    let farms = def_mut(&mut rules, "farm");
+    farms.spoil_pm.goods.insert("cow_milk".into(), 1000);
+    let own = &mut farms.methods[churning].annual_output;
+    own.insert("cow_milk".into(), 1);
+    place.buildings[0].stock[milk] = 1000;
+    // The game keeps the churn's milk indoors. The year before the start has no such target for fresh food.
+    let caps = caps::CapTable::default();
+    let building = &place.buildings[0];
+    let live = crate::open_stack(&rules, building, milk, 0, &crate::LiveCaps).unwrap();
+    let replayed = crate::open_stack(&rules, building, milk, 0, &caps.at(0)).unwrap();
+    assert!(live.0 < replayed.0, "{live:?} {replayed:?}");
+
+    let mut make = MonthMake::new(&rules, &place).unwrap();
+    let mut ledger = PlaceLedger::new(&rules, &place).unwrap();
+    let foods = Foods::new(&rules.goods).unwrap();
+    let mut draw = DayDraw::new(&rules, &mut place, &mut make, &mut ledger, 768).unwrap();
+    let offers = draw.would_spoil(&foods).unwrap();
+    let mut hungry = Vec::new();
+    let nothing = vec![0; rules.goods.len()];
+    if_hungry(&mut hungry, 1, &nothing, 1_000_000_000, &[]).unwrap();
+    let opened = offers.serve(&rules, hungry).unwrap().opened;
+    let mut pantries = Pantries::default();
+    losses::spoil(
+        &rules,
+        &mut place,
+        &mut make,
+        &mut ledger,
+        &mut pantries,
+        &caps,
+    )
+    .unwrap();
+    assert_eq!(opened, [(0, milk, ledger.physical_loss[milk])]);
 }

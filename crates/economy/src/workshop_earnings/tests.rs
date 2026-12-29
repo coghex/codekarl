@@ -79,6 +79,7 @@ fn look_through_the_quarter(rules: &Rules, state: &mut EconomyState) {
                 date,
                 0,
                 None,
+                &ContractBook::default(),
             )
             .unwrap();
         }

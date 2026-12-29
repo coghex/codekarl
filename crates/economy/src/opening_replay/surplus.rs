@@ -1,6 +1,6 @@
 //! Historic payday receipts and their surplus route, with proportional ages.
 
-use super::{Receipts, error};
+use super::{Holding, Receipts, error};
 use crate::{
     BuildingState, DataError, PlaceState, PopState, Reach, ReceiptCaps, Route, Rules, Surplus,
     building_room, open_to_surplus, place_surplus, receive_building_with_caps, receive_pop,
@@ -42,6 +42,84 @@ impl Lot {
             remaining: units,
             age,
         })
+    }
+
+    /// Take units out of a home's own store, or out of its account at a storehouse.
+    pub(super) fn from_home(
+        rules: &Rules,
+        place: &mut PlaceState,
+        source: Holding,
+        good: usize,
+        units: u64,
+    ) -> Result<Self, DataError> {
+        let key = u32::try_from(good).map_err(|_| error("good index exceeds u32"))?;
+        let mut age = Ages::default();
+        let invalid = || error("invalid withdrawal from a home");
+        match source {
+            Holding::Pop(pop) => {
+                let pop = &mut place.pops[pop];
+                let ages = &mut pop.consumption.stock_spoilage;
+                ages.transfer(&mut age, key, pop.stock[good], units, 0, 1)
+                    .ok_or_else(invalid)?;
+                pop.stock[good] -= units;
+            }
+            Holding::PopAccount { building, pop } => {
+                let building = &mut place.buildings[building];
+                let accounts = building.storehouse_accounts.as_mut().ok_or_else(invalid)?;
+                let owner = u32::try_from(pop).map_err(|_| error("pop index exceeds u32"))?;
+                let all = &mut building.recipe_state.account_spoilage;
+                let ages = all.entry(owner).or_default();
+                ages.transfer(&mut age, key, accounts.pops[pop][good], units, 0, 1)
+                    .ok_or_else(invalid)?;
+                if ages.is_empty() {
+                    all.remove(&owner);
+                }
+                accounts.pops[pop][good] -= units;
+                building.stock = storehouse_physical_stock_checked(rules, accounts)?;
+            }
+            Holding::Building(_) | Holding::Communal(_) => return Err(invalid()),
+        }
+        Ok(Self {
+            good,
+            key,
+            remaining: units,
+            age,
+        })
+    }
+
+    /// Put all of it into a building's store, which has the room.
+    pub(super) fn deliver(
+        mut self,
+        rules: &Rules,
+        building: &mut BuildingState,
+        caps: &impl ReceiptCaps,
+    ) -> Result<(), DataError> {
+        self.receive_building(rules, building, self.remaining, caps)?;
+        self.arrived()
+    }
+
+    /// Put all of it where a home has the room: into its own store, or else into its account at a storehouse.
+    pub(super) fn hand_to(
+        mut self,
+        rules: &Rules,
+        place: &mut PlaceState,
+        pop: usize,
+        receipts: &Receipts,
+    ) -> Result<(), DataError> {
+        self.receive_pop(rules, &mut place.pops[pop])?;
+        for (index, building) in place.buildings.iter_mut().enumerate() {
+            if self.remaining > 0 && building.storehouse_accounts.is_some() {
+                self.receive_account(rules, building, pop, &receipts.caps.at(index))?;
+            }
+        }
+        self.arrived()
+    }
+
+    fn arrived(self) -> Result<(), DataError> {
+        if self.remaining > 0 {
+            return Err(error("a lot was sent where it has no room"));
+        }
+        Ok(())
     }
 
     fn transfer(&mut self, target: &mut Ages, before: u64, received: u64) -> Result<(), DataError> {

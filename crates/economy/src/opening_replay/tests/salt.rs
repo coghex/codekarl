@@ -147,12 +147,14 @@ fn mornings(rules: &Rules, place: &mut PlaceState, days: [u8; 2]) -> Mornings {
             production: &mut production,
             pantries: &mut pantries,
             receipts: &mut receipts,
+            credit: &mut Credit::default(),
             withdrawal: Withdrawal {
                 place: &mut *place,
                 monthly_make: &mut make,
                 protection: &mut protection,
                 ledger: &mut ledger,
             },
+            salting: None,
         }
         .run(day, Hour::Noon)
         .unwrap();
@@ -315,7 +317,7 @@ fn opened_at_the_store(held: u64, kept: u64, part: u64, lack: u64) -> (u64, u64)
         super::super::recipes::protection(&rules, &place, day, 0, &households).unwrap();
     let reserved = held - protection.free[&Holding::Building(1)][wood];
     protection.floors = pans::floors(&rules, &place, &protection, &make, 0, &households).unwrap();
-    let open = pans::open_to_pan(&rules, &place, &protection);
+    let open = pans::open_to_pan(&rules, &place, &protection, &make.firewood);
     (open[&Holding::Building(1)][wood], reserved)
 }
 
@@ -370,7 +372,7 @@ fn read_as_without(method: &str) {
                     caps.target(&rules, farm, good).unwrap(),
                     caps.own_make(&rules, farm, good).unwrap(),
                     crate::building_good_cap_with_caps(&rules, farm, good, &caps).unwrap(),
-                    crate::open_stack(&rules, farm, good, &caps).unwrap(),
+                    crate::open_stack(&rules, farm, good, 0, &caps).unwrap(),
                     protection.free[&Holding::Building(0)][good],
                     hearth[0][good],
                 )

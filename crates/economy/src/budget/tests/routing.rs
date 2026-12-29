@@ -244,10 +244,10 @@ fn funded_clothing_routes_one_shared_need_and_uses_cheapest_person_days() {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml");
     let rules = Rules::load(path).unwrap();
-    let wool = rules
+    let cloth = rules
         .goods
         .iter()
-        .position(|good| good.id == "wool")
+        .position(|good| good.id == "woollen_cloth")
         .unwrap();
     let linen = rules
         .goods
@@ -262,13 +262,13 @@ fn funded_clothing_routes_one_shared_need_and_uses_cheapest_person_days() {
     prices[linen] = 1;
     assert_eq!(
         price_clothing_order(&rules, &prices, 6000, 1_000_000).unwrap(),
-        Some((linen, 5))
+        Some((linen, 3))
     );
     prices[linen] = 500_000;
-    prices[wool] = 1;
+    prices[cloth] = 1;
     assert_eq!(
         price_clothing_order(&rules, &prices, 6000, 1_000_000).unwrap(),
-        Some((wool, 4))
+        Some((cloth, 2))
     );
 }
 

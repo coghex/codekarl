@@ -2,17 +2,24 @@
 
 use super::*;
 
+/// CK-840: the saves at 11:00 and 13:00 on the 1st straddle a first-of-month noon, when seasonal production and unpaid work are updated.
+/// Both are followed to 16:00: an exchange missed after the 11:00 load, or made twice after the 13:00 load, would differ there.
 #[test]
 fn ck622_connected_two_suppers_and_midday_reload() {
     let dir = crate::testing::Dir::new();
     let mut game = shipped_start_on_payday_morning(&dir.0, None);
+    assert!(
+        !game.simulation.state().economy.places.is_empty(),
+        "the start has populated the economy"
+    );
+    let mut after_payday = None;
     let mut saves = Vec::new();
     let mut preceding = None;
     for day in 1..=3 {
-        let hours: &[u8] = if day == 3 {
-            &[12, 13]
-        } else {
-            &[12, 13, 17, 18, 19]
+        let hours: &[u8] = match day {
+            1 => &[11, 12, 13, 16, 17, 18, 19],
+            2 => &[12, 13, 17, 18, 19],
+            _ => &[12, 13],
         };
         for &hour in hours {
             step_to(&mut game, 11, day, hour);
@@ -40,17 +47,28 @@ fn ck622_connected_two_suppers_and_midday_reload() {
                 assert_ne!(preceding.take().unwrap(), economy.supper);
                 assert!(eaten > 0);
             }
-            if day == 1 && matches!(hour, 13 | 17 | 18 | 19) {
+            if (day, hour) == (1, 16) {
+                after_payday = Some(game.simulation.digest().unwrap());
+            }
+            if day == 1 && matches!(hour, 11 | 13 | 17 | 18 | 19) {
                 let path = dir.0.join("saves").join(format!("supper-{hour}.cksave"));
                 let digest = save_with(&game, &path, game.simulation.state().stretches.clone());
-                saves.push((path, digest));
+                saves.push((hour, path, digest));
             }
         }
     }
-    for (path, digest) in saves {
+    for (hour, path, digest) in saves {
         let mut loaded = shipped_start_on_payday_morning(&dir.0, Some(&path));
         assert_eq!(loaded.simulation.digest().unwrap(), digest);
-        if path.file_name().unwrap() == "supper-18.cksave" {
+        if matches!(hour, 11 | 13) {
+            step_to(&mut loaded, 11, 1, 16);
+            let digest = loaded.simulation.digest().unwrap();
+            assert_eq!(Some(digest), after_payday, "saved at {hour}:00");
+            if hour == 11 {
+                continue;
+            }
+        }
+        if hour == 18 {
             let mut core = test_core_running(
                 shipped_start_on_payday_morning(&dir.0, Some(&path)),
                 dir.0.join("saves"),

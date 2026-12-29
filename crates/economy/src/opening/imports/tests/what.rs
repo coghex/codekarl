@@ -478,7 +478,7 @@ fn pooled_clothing_asks_the_dearest_per_person_day_first_and_stops_when_the_year
     let mut rules = rules();
     rules.expedition.opening.target_days = 365;
     rules.expedition.opening.goods_days = 365;
-    // Three adults wear 30 tenths a day: 10,950 a year. They hold 950 and one linen of 1,200: 8,800 short.
+    // Three adults wear 30 tenths a day: 10,950 a year. They hold 950 and one linen of 1,500: 8,500 short.
     let mut home = place(&rules, "home", 3, 0);
     home.pops[0].clothing_state.balance_tenths = 950;
     home.pops[0].stock[good(&rules, "linen")] = 1;
@@ -487,28 +487,36 @@ fn pooled_clothing_asks_the_dearest_per_person_day_first_and_stops_when_the_year
         place(&rules, "tanner", 6, 4),
         place(&rules, "weaver", 6, 4),
         place(&rules, "flaxen", 6, 4),
+        place(&rules, "herder", 6, 4),
+        place(&rules, "butcher", 6, 4),
+        place(&rules, "grower", 6, 4),
     ]);
     let handoff = handoff(
         &rules,
         &state,
         &[
-            ("tanner", "hides", 1, 1),
-            ("weaver", "wool", 1000, 1000),
+            ("tanner", "leather", 10, 10),
+            ("weaver", "woollen_cloth", 1000, 1000),
             ("flaxen", "linen", 1000, 1000),
+            ("herder", "wool", 1000, 1000),
+            ("butcher", "hides", 1000, 1000),
+            ("grower", "flax", 1000, 1000),
         ],
     );
     let table = &mut Table::new(&[
         ("home", "tanner", 0),
         ("home", "weaver", 0),
         ("home", "flaxen", 0),
+        ("home", "herder", 0),
+        ("home", "butcher", 0),
+        ("home", "grower", 0),
     ]);
     ok(&rules, &mut state, &handoff, table);
-    // Hides (8,000 a unit at price 200) rank before wool (1,500 at 40) before linen (1,200 at 120): the one hide leaves 800, one wool
-    // covers it, and no more linen is asked for.
+    // Leather (800 a unit at price 25) ranks before woollen cloth (2,250 at 210) before linen (1,500 at 275): the ten leather leave
+    // 500, one woollen cloth covers it, and no more linen is asked for. Nobody wears what the crafts work.
     let stock = &state.places[0].pops[0].stock;
-    assert_eq!(stock[good(&rules, "hides")], 1);
-    assert_eq!(stock[good(&rules, "wool")], 1);
-    assert_eq!(stock[good(&rules, "linen")], 1);
+    let held = ["leather", "woollen_cloth", "linen", "wool", "hides", "flax"];
+    assert_eq!(held.map(|id| stock[good(&rules, id)]), [10, 1, 1, 0, 0, 0]);
 }
 
 /// Rules with the shipped class diet and sheep's milk the cheapest food: then the pop's buttermilk and cow's cheese, both of the
@@ -734,4 +742,42 @@ fn ck802_bone_from_elsewhere_makes_up_the_handle_that_a_smithy_lacks() {
     assert_eq!(crate::fixtures::handles_needed(&rules, home, smithy), 0);
     let wants = crate::fixtures::building_wants(&rules, home, smithy).wants;
     assert_eq!((wants[bone], wants[good(&rules, "hardwood")]), (0, 0));
+}
+
+#[test]
+fn ck813_a_craft_is_brought_the_material_that_leaves_the_most_and_no_other() {
+    let mut rules = rules();
+    // There is room for whatever they lack.
+    for item in &mut rules.goods {
+        item.volume_ml = 1;
+    }
+    // A year is 183 hides or 38 pounds of wool, and 240 days of it are brought. Only the market goes on to the next material.
+    let skins = ["hides", "sheepskins"];
+    for (method, ids, offered, in_store, brought) in [
+        ("tanning", skins, 1000, 0, 120),
+        ("tanning", skins, 100, 0, 100),
+        // With 400 skins in store the year lacks 165 days, or 83 hides.
+        ("tanning", skins, 1000, 400, 54),
+        ("weaving", ["wool", "flax"], 1000, 0, 24),
+        ("weaving", ["wool", "flax"], 0, 0, 0),
+    ] {
+        let goods = ids.map(|id| good(&rules, id));
+        let mut home = place(&rules, "home", 6, 4);
+        home.supply_year = 769;
+        let farm = crate::swap_tests::add_building(&rules, &mut home, "farm", 1);
+        let mut kinds = rules.buildings.iter();
+        let kind = kinds.find(|kind| kind.id == "farm").unwrap();
+        let at = kind.methods.iter().position(|item| item.id == method);
+        home.buildings[farm].method_levels[at.unwrap()] = 1;
+        crate::tests::sync_levels(&rules, &mut home.buildings[farm]);
+        home.buildings[farm].stock[goods[1]] = in_store;
+        let mut state = state(vec![home, place(&rules, "maker", 6, 4)]);
+        let made = [(ids[0], offered), (ids[1], 1000)];
+        let made = made.map(|(id, units)| ("maker", id, units, units));
+        let handoff = handoff(&rules, &state, &made);
+        let mut near = Table::new(&[("home", "maker", 0)]);
+        ok(&rules, &mut state, &handoff, &mut near);
+        let got = goods.map(|good| state.places[0].buildings[farm].stock[good]);
+        assert_eq!(got, [brought, in_store], "{method} {offered}");
+    }
 }

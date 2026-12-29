@@ -19,7 +19,7 @@ use crate::ore_claims::free_ground::CutGround;
 
 #[path = "opening_free_ground/camps_first.rs"]
 mod camps_first;
-use camps_first::Camps;
+pub(crate) use camps_first::Camps;
 
 /// The forest and bog that nobody holds when a place's turn comes. A look ahead works on a copy.
 #[derive(Clone, Debug, Default)]

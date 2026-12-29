@@ -28,12 +28,14 @@ pub(super) struct PopHistory {
     pub(super) comfort: Vec<Q>,
 }
 
-/// What works in the evening between the homes' plates and their second helpings. It returns what it put into each building's store.
+/// What works in the evening between the homes' plates and their second helpings. It returns what it put into each building's store. The last
+/// figure is the salted meat on all the plates, in calories.
 pub(super) type Keeper<'a> = dyn FnMut(
         &Households,
         &mut PlaceState,
         &mut MonthMake,
         &mut PlaceLedger,
+        u128,
     ) -> Result<Vec<Vec<u64>>, DataError>
     + 'a;
 
@@ -121,7 +123,8 @@ impl Households {
     }
 
     /// The day's meal, over the households in the place's order (CK-793): each fills its plate, and salts it; then the keeper works on what
-    /// they left; then come the second helpings of what will not keep, and each eats its plate.
+    /// they left; then come the second helpings of what will not keep, and each eats its plate; and last the hungry eat what would spoil in
+    /// the buildings (CK-832).
     pub(super) fn meal(
         &mut self,
         draw: &mut DayDraw<'_>,
@@ -132,19 +135,24 @@ impl Households {
             .map(|pop| Ok(people(draw.place, pop)? > 0))
             .collect::<Result<Vec<_>, DataError>>()?;
         draw.begin_meal(self.kitchen.foods(), &eats)?;
-        let mut plates = Vec::with_capacity(self.pops.len());
+        let mut meals = Vec::with_capacity(self.pops.len());
         for (index, history) in self.pops.iter_mut().enumerate() {
             draw.begin_turn(index);
-            plates.push(food::begin(draw, &self.kitchen, index, history, sky)?);
+            meals.push(food::begin(draw, &self.kitchen, index, history, sky)?);
             food::salt(draw, index, history)?;
         }
-        let made = keeper(self, draw.place, draw.make, draw.ledger)?;
+        let salted = crate::salting::good(draw.rules).map_or(0, |good| {
+            let plates = meals.iter().flatten();
+            plates.map(|meal| u128::from(meal.on_plate(good))).sum()
+        });
+        let made = keeper(self, draw.place, draw.make, draw.ledger, salted)?;
         draw.resume_meal(&made, &eats)?;
-        for (index, (history, plate)) in self.pops.iter_mut().zip(plates).enumerate() {
-            if let Some(plate) = plate {
-                food::finish(draw, &self.kitchen, index, history, plate)?;
+        for (index, (history, meal)) in self.pops.iter_mut().zip(&mut meals).enumerate() {
+            if let Some(meal) = meal {
+                food::finish(draw, &self.kitchen, index, history, meal)?;
             }
         }
+        food::last_helping(draw, &self.kitchen, &meals)?;
         draw.end_meal();
         Ok(())
     }

@@ -104,6 +104,13 @@ fn keeps(rules: &Rules, building: &BuildingState, record: &LevelRecord) -> Optio
     Some(!building.abandoned && !record.paused && daily_recipe::keeping::has_keeping(rules, method))
 }
 
+/// Whether a method of a building salts meat.
+fn at_salting(rules: &Rules, building: &BuildingState, method: usize) -> bool {
+    let definition = rules.buildings.iter().find(|kind| kind.id == building.kind);
+    let method = definition.and_then(|kind| kind.methods.get(method));
+    method.is_some_and(crate::salting::salts)
+}
+
 pub(crate) fn valid_rows(rules: &Rules, place: &PlaceState, rows: &[EveningWork]) -> bool {
     read_rows(rules, place, rows).is_some()
 }
@@ -166,10 +173,15 @@ pub(crate) fn at_close(
 /// Works the keeping recipes of one place on what its buildings hold free now, with the work carried from noon.
 ///
 /// It asks nothing of the meal and changes nothing but `place`, so a caller that puts the place back takes this work back too. Its
-/// segment opens with `opening` and closes with what the place holds afterwards.
+/// segment opens with `opening` and closes with what the place holds afterwards. `on_plates` is what of the homes' open salted meat is on
+/// their plates already, in calories: all the salters share what the place wants beside it and all else that is there (CK-835).
 ///
 /// # Errors
 /// Returns an error for malformed rows, an invalid recipe or stock, or goods that do not reconcile.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The evening's work rests on the place, its contracts, its prices, the hour and what the meal has taken."
+)]
 pub(crate) fn work_place(
     rules: &Rules,
     place: &mut PlaceState,
@@ -178,6 +190,7 @@ pub(crate) fn work_place(
     date: Date,
     rows: &[EveningWork],
     opening: Vec<u64>,
+    on_plates: u128,
 ) -> Result<Kept, DataError> {
     let mut received = vec![vec![0; rules.goods.len()]; place.buildings.len()];
     if rows.is_empty() {
@@ -193,6 +206,7 @@ pub(crate) fn work_place(
     )
     .ok_or_else(fail)?;
     let mut buildings = std::collections::BTreeMap::new();
+    let mut salts = false;
     for (row, carried) in rows
         .iter()
         .zip(read_rows(rules, place, rows).ok_or_else(fail)?)
@@ -207,6 +221,7 @@ pub(crate) fn work_place(
         };
         let index = usize::try_from(row.building).map_err(|_| fail())?;
         let method = usize::try_from(record.method).map_err(|_| fail())?;
+        salts |= at_salting(rules, &place.buildings[index], method);
         buildings
             .entry(index)
             .or_insert_with(std::collections::BTreeMap::new)
@@ -216,6 +231,11 @@ pub(crate) fn work_place(
         return Ok(Kept { segment, received });
     }
     let holds = contracts::PlaceEstateLocks::before_parts(place, book).ok_or_else(fail)?;
+    let mut salting = if salts {
+        crate::salting::room(rules, place, place.salted_meat_orders, &holds, on_plates)?
+    } else {
+        None
+    };
     for (index, levels) in buildings {
         let building = &place.buildings[index];
         let definition = rules
@@ -243,7 +263,16 @@ pub(crate) fn work_place(
             .map(|building| store(building).to_vec())
             .collect();
         let made = daily_stage::work_evening(
-            rules, place, index, prices, date, &estate, &mut work, &factors, &tools,
+            rules,
+            place,
+            index,
+            prices,
+            date,
+            &estate,
+            &mut work,
+            &factors,
+            &tools,
+            salting.as_mut(),
         )?;
         for (at, (building, mut before)) in place.buildings.iter().zip(before).enumerate() {
             if at == index {

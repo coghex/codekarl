@@ -167,6 +167,7 @@ fn a_balanced_market_holds_base_price() {
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        salted_meat_orders: 0,
     };
     let mut state = EconomyState {
         supper: SupperState::default(),

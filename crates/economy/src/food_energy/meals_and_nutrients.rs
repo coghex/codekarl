@@ -335,6 +335,7 @@ pub(super) fn feed_at_prices_in_place(
         opened_units,
         pantry_before,
         salt,
+        early: Vec::new(),
     };
     let sky = (latitude_e4, month);
     settle_meal(
@@ -661,6 +662,8 @@ pub(super) struct Eaten {
     pub(super) pantry_before: Vec<u64>,
     /// Thousandths of a pound of table salt.
     pub(super) salt: u64,
+    /// The calories of each good that it ate of what would have spoiled in the buildings, if any. They pass through no pantry (CK-832).
+    pub(super) early: Vec<u64>,
 }
 
 /// What follows from a meal for the household's bodies and records. `sky` is the latitude and the month.
@@ -680,13 +683,17 @@ pub(super) fn settle_meal(
     immediate_health: bool,
 ) -> Option<NoonMeal> {
     let Eaten {
-        kcal: eaten,
+        kcal: mut eaten,
         opened_units,
         pantry_before,
         salt,
+        early,
     } = eaten;
     let burn = household.total;
     next_ledger.record_pantry_meal(rules, next, pop, pantry_before, opened_units, &eaten)?;
+    for (eaten, &early) in eaten.iter_mut().zip(&early) {
+        *eaten = eaten.checked_add(early.into())?;
+    }
     let realised_wide = eaten
         .iter()
         .try_fold(0_u128, |sum, &amount| sum.checked_add(amount))?;

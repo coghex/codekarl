@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use super::{DataError, error};
+use super::{DataError, error, salt_containers::makes_salt};
 use crate::{
-    Method, Recipe, Rules,
+    Method, Recipe, Rules, burns_only_fuel,
     recipe_batch::{self, Requirement},
     supply::Input,
 };
@@ -14,6 +14,8 @@ pub(super) struct Inputs {
     pub(super) requirements: Vec<Requirement>,
     /// Containers follow the primary and extra inputs in canonical order.
     pub(super) non_container: usize,
+    /// Whether the recipe boils salt, so that it may open the wood that lies there for the pans' fires (CK-836).
+    pub(super) boils: bool,
 }
 
 impl Inputs {
@@ -46,6 +48,7 @@ impl Inputs {
         Ok(Self {
             requirements,
             non_container,
+            boils: burns_only_fuel(method) && makes_salt(recipe),
         })
     }
 }

@@ -755,6 +755,12 @@ impl Rules {
                 return Err(refuse(name.to_owned(), "must be at most 1000".to_owned()));
             }
         }
+        if self.opening_food_before_clothing_pm < 1000 {
+            return Err(refuse(
+                "opening_food_before_clothing_pm".to_owned(),
+                "must be at least 1000".to_owned(),
+            ));
+        }
         for kind in &self.pop_types {
             match kind.opening_credit_pm {
                 Some([low, high]) if low <= high && high <= 1000 => {}

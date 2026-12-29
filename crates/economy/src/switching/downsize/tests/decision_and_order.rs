@@ -205,6 +205,7 @@ fn a_plan_that_a_change_would_rescue_is_judged_on_one_demand_snapshot() {
             month: 1,
             quality: &crate::FarmlandQuality::uniform(quality),
             owners: &owners,
+            salting: None,
         };
         total_of(&frame, state)
     };

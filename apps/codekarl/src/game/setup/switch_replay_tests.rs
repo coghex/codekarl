@@ -300,8 +300,7 @@ fn methods(state: &GameState) -> Vec<MethodSnapshot> {
     clippy::too_many_lines,
     reason = "One replay is saved at each named point, loaded both ways and compared tick by tick."
 )]
-fn app_long_five_years_of_switching_saved_at_the_named_points_follow_the_unbroken_game_by_both_load_paths()
- {
+fn five_years_of_switching_saved_at_the_named_points_follow_the_unbroken_game_by_both_load_paths() {
     let rules = Arc::new(rules());
     let make = scheduler_source(&rules);
     let mut unbroken = new_game(&rules, &make);

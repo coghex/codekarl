@@ -10,9 +10,10 @@ use super::{
     StartDemand, called, camp_kinds, fuel_hands, land_claims, missing_data,
 };
 use crate::{
-    Ground, KeptLevels, Opening, Placing, cheapest_pan, divide_place, has_salt_pans,
+    Clothing, Ground, KeptLevels, LaterCamps, Opening, Placing, cheapest_pan, divide_clothed,
+    divide_place, has_salt_pans,
     opening_hands::{FreeHands, LevelHands},
-    opening_output_of_herds,
+    opening_output_of_herds, stands_settled,
 };
 
 /// The camps of a place, each with who owns it.
@@ -83,7 +84,8 @@ impl Division {
         by_need: &CampsByNeed,
         openings: &[Opening],
         kept: Vec<KeptLevels>,
-    ) -> Result<(), DataError> {
+        clothing: Option<(&Clothing, Option<LaterCamps>)>,
+    ) -> Result<bool, DataError> {
         let mut ground = Ground {
             land: &mut self.land,
             sea: self.sea,
@@ -91,18 +93,62 @@ impl Division {
             free: Some(std::mem::take(&mut self.free)),
             hands: self.hands.take(),
         };
-        self.placings = divide_place(
-            by_need.rules,
-            openings,
-            kept,
-            &mut ground,
-            &mut self.demand,
-            by_need.quality_pm,
-        )?;
+        let (rules, quality_pm) = (by_need.rules, by_need.quality_pm);
+        let placings = if let Some(clothing) = clothing {
+            let demand = &mut self.demand;
+            divide_clothed(
+                rules,
+                openings,
+                kept,
+                &mut ground,
+                demand,
+                quality_pm,
+                clothing,
+            )?
+        } else {
+            let demand = &mut self.demand;
+            Some(divide_place(
+                rules,
+                openings,
+                kept,
+                &mut ground,
+                demand,
+                quality_pm,
+            )?)
+        };
         self.sea = ground.sea;
         self.free = ground.free.take().unwrap_or_default();
         self.hands = ground.hands.take();
-        Ok(())
+        let divided = placings.is_some();
+        self.placings = placings.unwrap_or_default();
+        Ok(divided)
+    }
+
+    /// Whether its clothing leaves the place its food and heat when all its levels are settled.
+    fn stands_clothed(
+        &mut self,
+        by_need: &CampsByNeed,
+        openings: &[Opening],
+        clothing: (&Clothing, Option<LaterCamps>),
+    ) -> Result<bool, DataError> {
+        let mut ground = Ground {
+            land: &mut self.land,
+            sea: self.sea,
+            budget: Some(&mut self.budget),
+            free: Some(self.free.clone()),
+            hands: self.hands.clone(),
+        };
+        let (rules, quality_pm) = (by_need.rules, by_need.quality_pm);
+        let (placings, demand) = (&self.placings, &self.demand);
+        stands_settled(
+            rules,
+            openings,
+            placings,
+            &mut ground,
+            demand,
+            quality_pm,
+            clothing,
+        )
     }
 
     /// Whether its kept levels have all the people at work that they have in the `first`.
@@ -123,12 +169,13 @@ impl Division {
 
 impl CampsByNeed<'_> {
     /// Divide a place's units among its buildings, twice where its camps come first. It gives the buildings' levels, the
-    /// place's camps, and whether those by need stand among them already. `camps` are those listed for the place, and the
+    /// place's camps, and whether those by need stand among them already. Its clothing goes before extra fields where the place keeps its
+    /// food and heat with it (CK-816). `camps` are those listed for the place, and the
     /// owner of its camps by need, if it can have any; `land` is its own as the map has it.
     pub(crate) fn divide(
         &self,
         openings: &[Opening],
-        kept: Vec<KeptLevels>,
+        (kept, clothing): (Vec<KeptLevels>, Option<&Clothing>),
         (camps, owner): (Camps, Option<&str>),
         land: &LandCounts,
         ground: &mut Ground,
@@ -138,16 +185,27 @@ impl CampsByNeed<'_> {
             && Self::come_first(openings, land)
         {
             let place = Division::before(ground, demand, camps.clone())?;
-            if let Some((first, second)) =
-                self.divide_twice(place, openings, kept.clone(), owner, land)?
-            {
-                let result = if second.is_the_result(openings) {
-                    second
-                } else {
-                    first
-                };
+            if let Some(first) = self.first(&place, openings, &kept, owner)? {
+                let result =
+                    self.second_or_first(place, first, openings, kept, (owner, land), clothing)?;
                 let (placings, camps) = result.stands(ground, demand);
                 return Ok((placings, camps, true));
+            }
+        }
+        if let Some(clothing) = clothing {
+            let later = owner.map(|owner| LaterCamps {
+                by_need: self,
+                owner,
+                camps: &camps,
+            });
+            let mut place = Division::before(ground, demand, camps.clone())?;
+            place.demand.allow_salt_pans();
+            let clothing = (clothing, later);
+            if place.divide(self, openings, kept.clone(), Some(clothing))?
+                && place.stands_clothed(self, openings, clothing)?
+            {
+                let (placings, camps) = place.stands(ground, demand);
+                return Ok((placings, camps, false));
             }
         }
         demand.allow_salt_pans();
@@ -163,8 +221,39 @@ impl CampsByNeed<'_> {
             .any(|opening| has_salt_pans(opening.building, land))
     }
 
+    /// The second division of a place whose camps come first, with its clothing where that leaves it its food and heat, and else without.
+    /// Where the second one does not hold, it is the `first`.
+    fn second_or_first(
+        &self,
+        place: Division,
+        first: Division,
+        openings: &[Opening],
+        kept: Vec<KeptLevels>,
+        (owner, land): (&str, &LandCounts),
+        clothing: Option<&Clothing>,
+    ) -> Result<Division, DataError> {
+        if let Some(clothing) = clothing {
+            let (place, kept) = (place.clone(), kept.clone());
+            let clothed = Some(clothing);
+            let second = self.second(place, &first, openings, kept, (owner, land), clothed)?;
+            if let Some(mut second) = second {
+                if !second.is_the_result(openings) {
+                    return Ok(first);
+                }
+                if second.stands_clothed(self, openings, (clothing, None))? {
+                    return Ok(second);
+                }
+            }
+        }
+        let second = self.second(place, &first, openings, kept, (owner, land), None)?;
+        Ok(second
+            .filter(|second| second.is_the_result(openings))
+            .unwrap_or(first))
+    }
+
     /// The two divisions of a place whose camps come first: without pans, and with pans beside the camps of the first. None
     /// where the first has no camp level by need.
+    #[cfg(test)]
     pub(super) fn divide_twice(
         &self,
         place: Division,
@@ -173,16 +262,32 @@ impl CampsByNeed<'_> {
         owner: &str,
         land: &LandCounts,
     ) -> Result<Option<(Division, Division)>, DataError> {
-        let first = self.first(place.clone(), openings, kept.clone(), owner)?;
-        let had = Self::levels_of(&place.camps, owner);
-        if Self::levels_of(&first.camps, owner) == had {
+        let Some(first) = self.first(&place, openings, &kept, owner)? else {
             return Ok(None);
-        }
+        };
+        let second = self.second(place, &first, openings, kept, (owner, land), None)?;
+        Ok(second.map(|second| (first, second)))
+    }
+
+    /// The division with the camps of the `first` standing. None where it was to have clothing and cannot.
+    fn second(
+        &self,
+        place: Division,
+        first: &Division,
+        openings: &[Opening],
+        kept: Vec<KeptLevels>,
+        (owner, land): (&str, &LandCounts),
+        clothing: Option<&Clothing>,
+    ) -> Result<Option<Division>, DataError> {
+        let had = Self::levels_of(&place.camps, owner);
         let mut second = self.stand(place, &first.camps, owner)?;
-        if let Some(level) = self.level_more(&first, openings, land)? {
+        if let Some(level) = self.level_more(first, openings, land)? {
             self.stand_more(&mut second, level, owner)?;
         }
-        second.divide(self, openings, kept)?;
+        let clothing = clothing.map(|clothing| (clothing, None));
+        if !second.divide(self, openings, kept, clothing)? {
+            return Ok(None);
+        }
         let [fuel, containers] = second.demand.held_shares(self.rules);
         if let Some((camp, _)) = second.camps.iter_mut().find(|(_, of)| of == owner)
             && camp.level_records.len() > had
@@ -192,11 +297,11 @@ impl CampsByNeed<'_> {
             })?;
         }
         let called = second.placings.clone();
-        second.refused = !second.keeps_the_hands_of(&first, openings)
+        second.refused = !second.keeps_the_hands_of(first, openings)
             || !self.call_from_the_picks(&mut second, openings)?;
         self.keep_with_fewer(&mut second, &called, openings)?;
         second.demand.credit_held(self.rules);
-        Ok(Some((first, second)))
+        Ok(Some(second))
     }
 
     /// Count the food work of `place` anew where its keeping levels stand and a level lost people to a camp since the levels were as
@@ -320,15 +425,17 @@ impl CampsByNeed<'_> {
         Ok(())
     }
 
-    /// The division as every other place has it, without pans.
+    /// The division as every other place has it, without pans and without clothing. None where it has no camp level by need.
     fn first(
         &self,
-        mut place: Division,
+        place: &Division,
         openings: &[Opening],
-        kept: Vec<KeptLevels>,
+        kept: &[KeptLevels],
         owner: &str,
-    ) -> Result<Division, DataError> {
-        place.divide(self, openings, kept)?;
+    ) -> Result<Option<Division>, DataError> {
+        let had = Self::levels_of(&place.camps, owner);
+        let mut place = place.clone();
+        place.divide(self, openings, kept.to_vec(), None)?;
         place.camps = self.place_for(
             owner,
             place.camps,
@@ -336,7 +443,7 @@ impl CampsByNeed<'_> {
             &mut place.budget,
             &mut place.demand,
         )?;
-        Ok(place)
+        Ok((Self::levels_of(&place.camps, owner) != had).then_some(place))
     }
 
     /// How many levels the camp of `owner` has among `camps`.

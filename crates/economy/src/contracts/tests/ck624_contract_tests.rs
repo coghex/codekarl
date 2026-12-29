@@ -102,11 +102,13 @@ fn ck624_public_matching_late_policy_failure_rolls_back_and_retries() {
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
     // CK-809 gives farms and three other kinds one more method, boiled bones.
+    // CK-812 adds three, flax, woollen cloth and leather.
     // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
     // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-778 adds `local_tools` to each building's state. Nothing else moves.
     // CK-820 adds a good, soap.
-    assert_eq!(digest, 15_372_695_967_294_983_542);
+    // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+    assert_eq!(digest, 7_790_717_261_278_481_861);
 }
 
 #[test]
@@ -148,13 +150,15 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
     // CK-809 gives farms and three other kinds one more method, boiled bones.
+    // CK-812 adds three, flax, woollen cloth and leather.
     // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
     // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-820 adds a good, soap.
     assert_eq!(
         f.digest(&segments, stages.as_deref()),
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
-        0x761e_d03e_5d7a_37b9
+        // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+        0x3c19_5a66_71ab_1ec6
     );
     assert_eq!(
         f.state.contracts.records[&2].directions[0].term[&f.resource()].arrears,
@@ -178,7 +182,8 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     assert_eq!(
         empty.digest(&segments, stages.as_deref()),
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
-        0x29c5_2a99_4155_deb3
+        // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+        0x466a_686d_e94f_e897
     );
 
     let mut estate = Fixture::new();
@@ -192,7 +197,8 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     assert_eq!(
         estate.digest(&segments, stages.as_deref()),
-        0x3e21_28f6_deee_6ce4
+        // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+        0x3426_d34e_df21_92bb
     );
 
     let mut forced = Fixture::new();
@@ -235,7 +241,8 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     assert_eq!(
         forced.digest(&segments, stages.as_deref()),
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
-        0xbba4_0b98_865f_b7ba
+        // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+        0x0854_e625_48e6_9cc3
     );
 }
 

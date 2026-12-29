@@ -304,7 +304,7 @@ fn a_route_with_no_crossing_is_cut_as_it_was_on_the_fixture() {
 
 /// The same for five homes spread over the shipped island and every place within 40 km of each.
 #[test]
-fn app_long_a_route_with_no_crossing_is_cut_as_it_was_on_the_shipped_scenario() {
+fn a_route_with_no_crossing_is_cut_as_it_was_on_the_shipped_scenario() {
     let world = load("assets/scenarios/ireland-768");
     let rows = lines("shipped", &record(&world, &shipped_homes(&world.0)));
     let compared = compare_no_crossing("shipped ", &rows);
@@ -314,7 +314,7 @@ fn app_long_a_route_with_no_crossing_is_cut_as_it_was_on_the_shipped_scenario() 
 /// A crossing in the middle of a route, more than a radius from both places, on a route that does not come within the destination's radius
 /// before it: the way is the accepted one. Any other crossing of the shipped record lies in a radius and is a way changed.
 #[test]
-fn app_long_a_crossing_in_the_middle_of_a_route_leaves_its_way_as_it_was() {
+fn a_crossing_in_the_middle_of_a_route_leaves_its_way_as_it_was() {
     let world = load("assets/scenarios/ireland-768");
     let rows = record(&world, &shipped_homes(&world.0));
     let (mut middle, mut changed) = (0, 0);

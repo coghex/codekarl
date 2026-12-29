@@ -96,6 +96,21 @@ fn fresh_by_good(rules: &Rules) -> Result<(Vec<Option<FreshGood>>, Vec<String>),
     Ok((goods, entries))
 }
 
+/// The pounds of salted meat that the homes order for a year beside what the builder expects the buildings to make of fresh food (CK-835).
+/// None are ordered where nobody lives.
+pub(crate) fn opening_salted_orders(rules: &Rules, place: &PlaceState) -> Result<u128, DataError> {
+    let Some(salted) = crate::salting::good(rules).filter(|_| !place.pops.is_empty()) else {
+        return Ok(0);
+    };
+    let made = |good: &crate::Good| {
+        let of_buildings = place.opening_food.iter();
+        let units = of_buildings.filter_map(|(_, foods)| foods.get(&good.id));
+        Fraction::integer(units.map(|&units| u128::from(units)).sum())
+    };
+    let produced = rules.goods.iter().map(made).collect::<Vec<_>>();
+    Ok(household_wants(rules, place, &produced, None)?.0[salted])
+}
+
 /// What the households order for a year of each good, and what they can eat of fresh food by the month, in a place whose levels
 /// and herds make `produced` a year as it stands.
 ///

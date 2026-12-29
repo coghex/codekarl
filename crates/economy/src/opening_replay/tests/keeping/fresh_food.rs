@@ -168,6 +168,8 @@ fn same_day(
     }
     place.pops[0].stock[good(rules, "oats")] = oats;
     place.buildings[0].units = 100;
+    // The place wants more salted meat than anyone can make.
+    place.salted_meat_orders = 1_000_000;
     stock(rules, &mut place, 0, &[("hardwood", wood), ("clay", 1)]);
     let mut production = Production::new(rules, &place, day()).unwrap();
     if let Some((animal, _, due)) = herd {
@@ -179,6 +181,7 @@ fn same_day(
     let mut ledger = PlaceLedger::new(rules, &place).unwrap();
     let mut food_made = FoodMade::new(rules, &place, date(770, 12, 31, 0)).unwrap();
     let mut receipts = Receipts::new(rules, &place);
+    let mut credit = Credit::default();
     let output = production.day(rules, &place.buildings[0], &land(1000), 0, day());
     for (g, units) in output.unwrap().into_iter().enumerate() {
         ledger.gross_raw[g] += units;
@@ -193,8 +196,10 @@ fn same_day(
         &mut production,
         &mut pantries,
         &mut receipts,
+        &mut credit,
         &mut make,
         &mut ledger,
+        None,
     )
     .unwrap();
     receipts.commit(rules, &mut place, &mut make).unwrap();
@@ -202,7 +207,8 @@ fn same_day(
     let mut keeper = |homes: &Households,
                       place: &mut PlaceState,
                       make: &mut MonthMake,
-                      ledger: &mut PlaceLedger| {
+                      ledger: &mut PlaceLedger,
+                      on_plates: u128| {
         first = ledger.household_opened[fresh];
         let receipts = Receipts::new(rules, place);
         keep_in_the_evening(
@@ -213,9 +219,11 @@ fn same_day(
             &mut production,
             &mut pantries,
             receipts,
+            &mut credit,
             make,
             ledger,
             &mut food_made,
+            on_plates,
         )
     };
     homes

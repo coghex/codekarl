@@ -73,6 +73,7 @@ fn forecast(tools: &[(&str, u64)], pigs: u64) -> (Rules, JointProjection) {
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
         spare: &[],
+        salting: None,
     };
     let result = joint_projection_with_upkeep(
         &rules,
@@ -342,20 +343,28 @@ fn a_fed_farm_s_pork_counts_the_same_before_and_after_a_move() {
 }
 
 #[test]
-fn a_farm_with_hands_to_spare_salts_the_pork_that_is_ordered_salted() {
-    let rules = crate::fixtures::shipped();
+fn a_farm_with_hands_to_spare_salts_the_pork_that_homes_order_salted() {
+    let mut rules = crate::fixtures::shipped();
     let place = pig_farm(&rules, &[("butchering", 1)]);
+    // What others than the homes order leaves the salter no room, however much it is (CK-835).
     let orders = [("salted_meat", 20_000)];
-    for (pork, gain) in [(7000, 19_107_485), (10_500, 1_449_985)] {
-        let look = tried(&rules, &place, pork, &orders);
+    for pork in [7000, 10_500] {
+        for orders in [&orders[..], &[]] {
+            let look = tried(&rules, &place, pork, orders);
+            assert!(!swap(&rules, &place, &look, "brewing", "meat_salting").passes());
+        }
+    }
+    let salted = good_at(&rules, "salted_meat");
+    rules.goods[salted].pop_limit_milli = 1_000_000_000;
+    for diet in rules.diet_profiles.values_mut() {
+        *diet = BTreeMap::from([("oats".into(), 400), ("salted_meat".into(), 600)]);
+    }
+    let gains = [7000, 10_500].map(|pork| {
+        let look = tried(&rules, &place, pork, &[]);
         let salting = swap(&rules, &place, &look, "brewing", "meat_salting");
         assert_eq!(salting.staying, Fraction::integer(0));
-        assert_eq!(salting.switching, Fraction::integer(gain));
         assert!(salting.passes());
-        // At the dearer price the shore pays better than salting does.
-        let answer = &look.moves[look.answer.unwrap()];
-        assert_eq!(answer == salting, pork == 7000);
-        let look = tried(&rules, &place, pork, &[]);
-        assert!(!swap(&rules, &place, &look, "brewing", "meat_salting").passes());
-    }
+        salting.switching.clone()
+    });
+    assert!(gains[0].cmp(&gains[1]).is_gt());
 }

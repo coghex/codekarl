@@ -385,8 +385,10 @@ fn checkpoint_discards_both_exact_pantry_remainders() {
     ledger.pantry_consumed_milli[g] = Ratio::from(1200_u64);
     ledger.pantry_spoiled_milli[g] = Ratio::from(100_u64);
     ledger.pantry_remaining_milli[g] = Ratio::from(700_u64);
-    ledger.opened_food_kcal[g] = 500;
+    ledger.opened_food_kcal[g] = 540;
     ledger.food_consumed_kcal[g] = 300;
+    // The hungry have left 40 of the last unit that was opened for them.
+    ledger.food_pantry_discarded_kcal[g] = 40;
     ledger.food_pantry_spoiled_kcal[g] = 50;
     ledger.food_pantry_remaining_kcal[g] = 150;
     ledger
@@ -394,7 +396,7 @@ fn checkpoint_discards_both_exact_pantry_remainders() {
         .unwrap();
     assert_eq!(ledger.pantry_discarded_milli[g], Ratio::from(700_u64));
     assert_eq!(ledger.pantry_remaining_milli[g], Ratio::ZERO);
-    assert_eq!(ledger.food_pantry_discarded_kcal[g], 150);
+    assert_eq!(ledger.food_pantry_discarded_kcal[g], 190);
     assert_eq!(ledger.food_pantry_remaining_kcal[g], 0);
     assert_eq!(ledger.end_stock[g], 0);
 }

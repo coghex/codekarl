@@ -7,6 +7,7 @@ use ck_sim::exact_ratio::ExactRatio as Q;
 mod comfort;
 mod food;
 mod heat_clothing;
+mod last_helping;
 mod plates;
 mod services;
 mod shared_store;
@@ -64,6 +65,7 @@ pub(super) fn no_keeper(
     place: &mut PlaceState,
     _: &mut MonthMake,
     _: &mut PlaceLedger,
+    _: u128,
 ) -> Result<Vec<Vec<u64>>, DataError> {
     Ok(place
         .buildings

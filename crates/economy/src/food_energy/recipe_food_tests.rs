@@ -87,8 +87,10 @@ fn sit(
         .unwrap();
     let (oats, barley) = (good(rules, "oats"), good(rules, "barley"));
     let mut ate = [[0; 2]; 2];
-    for (pop, meal) in meals {
-        let eaten = table.finish(place, &mut evening, pop, Some(meal), &mut ledger);
+    for (pop, mut meal) in meals {
+        let eaten = table.finish(place, &mut evening, pop, &mut meal, &mut ledger);
+        eaten.unwrap();
+        let eaten = table.settle(place, &evening, pop, Some(meal), None, &mut ledger);
         let eaten = eaten.unwrap().eaten_by_good;
         ate[pop] = [oats, barley].map(|good| u64::try_from(eaten[good]).unwrap());
     }
