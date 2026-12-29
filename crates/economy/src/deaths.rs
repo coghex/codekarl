@@ -216,6 +216,64 @@ pub struct Cause {
     pub hours: Vec<u32>,
 }
 
+/// Borrowed per-call index over [`Causes::work_risk`] preserving first-match semantics.
+///
+/// Built from an immutable `&Causes` for a single hourly pass so Rust's borrow checker prevents
+/// any mutation while indexed, without persistent cache state on [`crate::Rules`].
+pub(crate) struct WorkRiskIndex<'a> {
+    by_method: std::collections::HashMap<&'a str, Vec<(&'a str, &'a WorkRisk)>>,
+}
+
+impl<'a> WorkRiskIndex<'a> {
+    #[must_use]
+    pub(crate) fn new(causes: &'a Causes) -> Self {
+        let mut by_method: std::collections::HashMap<&'a str, Vec<(&'a str, &'a WorkRisk)>> =
+            std::collections::HashMap::new();
+        for row in &causes.work_risk {
+            let entries = by_method.entry(row.method.as_str()).or_default();
+            if !entries.iter().any(|(job, _)| *job == row.job.as_str()) {
+                entries.push((row.job.as_str(), row));
+            }
+        }
+        Self { by_method }
+    }
+
+    #[inline]
+    #[must_use]
+    pub(crate) fn get(&self, method: &str, job: &str) -> Option<&'a WorkRisk> {
+        let entries = self.by_method.get(method)?;
+        entries.iter().find(|(j, _)| *j == job).map(|&(_, row)| row)
+    }
+}
+
+/// Pooled standing work-risk numerators for `[Sex::Man, Sex::Woman]` over `places`.
+///
+/// Since `places = sum(count_i) <= u64::MAX` and each `*_ppm_year <= u32::MAX`, every weighted
+/// sum is bounded by `(2^64 - 1) * (2^32 - 1) < 2^96`, so `u128` accumulation is exact and
+/// cannot overflow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StandingWorkTotals {
+    pub(crate) places: u64,
+    pub(crate) death: [u128; 2],
+    pub(crate) injury: [u128; 2],
+}
+
+impl StandingWorkTotals {
+    pub(crate) fn into_rates(self) -> [(ExactRatio, ExactRatio); 2] {
+        let denom = u128::from(self.places);
+        [
+            (
+                ExactRatio::from_unsigned(self.death[0], denom),
+                ExactRatio::from_unsigned(self.injury[0], denom),
+            ),
+            (
+                ExactRatio::from_unsigned(self.death[1], denom),
+                ExactRatio::from_unsigned(self.injury[1], denom),
+            ),
+        ]
+    }
+}
+
 impl Causes {
     /// Parse and validate a cause table. Profiles are normalized when read.
     ///
@@ -283,6 +341,104 @@ impl Causes {
         };
         let idle = |method, places| crate::idle_places(state, method, places);
         self.pooled_rate(building, &levels, idle, job, sex)
+    }
+
+    /// Single-pass standing work-risk sums for both sexes without intermediate `Vec`/`BigInt`
+    /// allocations.
+    #[must_use]
+    pub(crate) fn standing_work_totals(
+        &self,
+        work_risk: Option<&WorkRiskIndex<'_>>,
+        building: &crate::BuildingType,
+        state: &crate::BuildingState,
+        job: &str,
+    ) -> Option<StandingWorkTotals> {
+        let has_boat_held = state
+            .level_records
+            .iter()
+            .any(|record| !record.paused && record.held_by_boat());
+        let mut places = 0_u64;
+        let mut death = [0_u128; 2];
+        let mut injury = [0_u128; 2];
+
+        let mut visit_method = |index: usize,
+                                method: &str,
+                                jobs: &[crate::ProductionJob],
+                                level_count: u64|
+         -> Option<()> {
+            if level_count == 0 {
+                return Some(());
+            }
+            for definition in jobs.iter().filter(|definition| definition.id == job) {
+                let idle = if has_boat_held {
+                    crate::idle_places(state, index, definition.places)
+                } else {
+                    0
+                };
+                let count = u64::from(definition.places)
+                    .checked_mul(level_count)?
+                    .checked_sub(idle)?;
+                if count == 0 {
+                    continue;
+                }
+                let risk = match work_risk {
+                    Some(index) => index.get(method, job)?,
+                    None => self
+                        .work_risk
+                        .iter()
+                        .find(|row| row.method == method && row.job == job)?,
+                };
+                places = places.checked_add(count)?;
+                let count128 = u128::from(count);
+                for sex in 0..2 {
+                    death[sex] += count128 * u128::from(risk.death_ppm_year[sex]);
+                    injury[sex] += count128 * u128::from(risk.injury_ppm_year[sex]);
+                }
+            }
+            Some(())
+        };
+
+        if building.methods.is_empty() {
+            visit_method(0, "", &building.jobs, u64::from(state.levels))?;
+        } else {
+            let levels = crate::working_method_levels_cow(state).ok()?;
+            if levels.len() != building.methods.len() {
+                return None;
+            }
+            for (index, (method, &level_count)) in
+                building.methods.iter().zip(levels.iter()).enumerate()
+            {
+                visit_method(
+                    index,
+                    method.id.as_str(),
+                    &method.jobs,
+                    u64::from(level_count),
+                )?;
+            }
+        }
+        if places == 0 {
+            return None;
+        }
+        Some(StandingWorkTotals {
+            places,
+            death,
+            injury,
+        })
+    }
+
+    /// Single-pass standing work rates for `[Sex::Man, Sex::Woman]`.
+    #[must_use]
+    pub(crate) fn standing_work_rate_both(
+        &self,
+        work_risk: Option<&WorkRiskIndex<'_>>,
+        building: &crate::BuildingType,
+        state: &crate::BuildingState,
+        job: &str,
+    ) -> Option<[(ExactRatio, ExactRatio); 2]> {
+        Some(
+            self.standing_work_totals(work_risk, building, state, job)?
+                .into_rates(),
+        )
     }
 
     fn pooled_rate(
@@ -656,6 +812,7 @@ impl DayPlan {
 
     /// Computes the scalar updates of a quiet [`Self::hour`] without cloning `expected`,
     /// `hourly_totals`, or the remaining cause credits.
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn preview_hour(
         &self,
@@ -663,10 +820,24 @@ impl DayPlan {
         cold_index: usize,
         cold: &ExactRatio,
     ) -> Option<(ExactRatio, Option<ExactRatio>, u8)> {
+        if cold_index >= causes.cause.len() || causes.cause[cold_index].id != "cold" {
+            return None;
+        }
+        self.preview_hour_validated(causes.cause.len(), cold_index, cold)
+    }
+
+    /// Computes the scalar updates of a quiet [`Self::hour`] when the caller has already verified
+    /// that `cold_index < causes_len` names `"cold"`.
+    #[must_use]
+    pub(crate) fn preview_hour_validated(
+        &self,
+        causes_len: usize,
+        cold_index: usize,
+        cold: &ExactRatio,
+    ) -> Option<(ExactRatio, Option<ExactRatio>, u8)> {
         if self.0.next_hour >= 24
-            || causes.cause.len() != self.0.expected.len()
+            || causes_len != self.0.expected.len()
             || cold_index >= self.0.expected.len()
-            || causes.cause[cold_index].id != "cold"
             || self.0.expected[cold_index] != ExactRatio::ZERO
             || cold < &ExactRatio::ZERO
         {

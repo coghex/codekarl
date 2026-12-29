@@ -3341,9 +3341,7 @@ mod tests {
     #[test]
     fn game_time_includes_the_saved_status_with_its_existing_fields() {
         let mut snapshot = crate::readout_tests::snapshot(3, 2, None);
-        snapshot
-            .weather
-            .insert("birr".into(), (108, Some((2, "SW".into()))));
+        Arc::make_mut(&mut snapshot.weather).insert("birr".into(), (108, Some((2, "SW".into()))));
         let value = time_table(&snapshot);
         let ConfigValue::Table(fields) = value else {
             panic!("game_time gets one table");

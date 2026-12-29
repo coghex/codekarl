@@ -80,7 +80,7 @@ enum QuietPoolCounts {
 struct QuietActivePool<'a> {
     building_index: usize,
     def: &'a crate::BuildingType,
-    job_id: String,
+    job_id: &'a str,
     counts: QuietPoolCounts,
 }
 
@@ -126,20 +126,28 @@ fn collect_quiet_active_pools<'a>(
     let has_away = !away.is_empty();
     let pop_count = place.pops.len();
     let mut active_pools = Vec::new();
+    let mut pools: Vec<crate::BorrowedJobPool<'a>> = Vec::new();
+    let mut pool_totals: Vec<Option<[u64; 2]>> = Vec::new();
     for (building_index, building) in place.buildings.iter().enumerate() {
         let building_id = u32::try_from(building_index).map_err(|_| fail())?;
         let def = rules.building_def(&building.kind).ok_or_else(fail)?;
-        let pools = crate::building_job_pools(def, building).map_err(|_| fail())?;
+        crate::borrowed_building_job_pools_into(def, building, &mut pools).map_err(|_| fail())?;
         if building.employment.len() < pop_count {
             return Err(fail());
         }
-        let mut pool_totals: Vec<Option<[u64; 2]>> = vec![Some([0_u64; 2]); pools.len()];
+        pool_totals.clear();
+        pool_totals.resize(pools.len(), Some([0_u64; 2]));
         for (pop_index, employment) in building.employment.iter().take(pop_count).enumerate() {
-            if !employment.sex_totals_valid()
-                || employment
-                    .jobs
-                    .keys()
-                    .any(|job| !pools.iter().any(|pool| pool.job.id == *job))
+            if !employment.sex_totals_valid() {
+                return Err(fail());
+            }
+            if !has_away && employment.sex_jobs.is_empty() {
+                continue;
+            }
+            if employment
+                .jobs
+                .keys()
+                .any(|job| !pools.iter().any(|pool| pool.job.id == *job))
             {
                 return Err(fail());
             }
@@ -173,26 +181,26 @@ fn collect_quiet_active_pools<'a>(
                 }
             }
         }
-        for (pool, totals) in pools.into_iter().zip(pool_totals) {
+        for (pool, &totals) in pools.iter().zip(&pool_totals) {
             match totals {
                 None => active_pools.push(QuietActivePool {
                     building_index,
                     def,
-                    job_id: pool.job.id,
+                    job_id: pool.job.id.as_str(),
                     counts: QuietPoolCounts::Overflow,
                 }),
                 Some(totals) => match totals[0].checked_add(totals[1]) {
                     None => active_pools.push(QuietActivePool {
                         building_index,
                         def,
-                        job_id: pool.job.id,
+                        job_id: pool.job.id.as_str(),
                         counts: QuietPoolCounts::Overflow,
                     }),
                     Some(0) => {}
                     Some(workers) => active_pools.push(QuietActivePool {
                         building_index,
                         def,
-                        job_id: pool.job.id,
+                        job_id: pool.job.id.as_str(),
                         counts: QuietPoolCounts::Active { totals, workers },
                     }),
                 },
@@ -202,9 +210,125 @@ fn collect_quiet_active_pools<'a>(
     Ok(active_pools)
 }
 
+fn quiet_roll_from_totals(
+    sum: crate::deaths::StandingWorkTotals,
+    totals: [u64; 2],
+    workers: u64,
+    draw_once: impl FnOnce() -> u64,
+    hour_denom: &ExactRatio,
+) -> Result<bool, DataError> {
+    let capped_mean_num = 800_u128
+        + 120 * u128::from(workers.min(2))
+        + 60 * u128::from(workers.min(4))
+        + 20 * u128::from(workers.min(12));
+    let men_sum = sum.death[0] + sum.injury[0];
+    let women_sum = sum.death[1] + sum.injury[1];
+    if let Some(men_weighted) = men_sum.checked_mul(u128::from(totals[0]))
+        && let Some(women_weighted) = women_sum.checked_mul(u128::from(totals[1]))
+        && let Some(weighted_num) = men_weighted.checked_add(women_weighted)
+    {
+        if weighted_num == 0 {
+            return Ok(false);
+        }
+        if let Some(den) = u128::from(sum.places)
+            .checked_mul(4_380_000_u128)
+            .and_then(|v| v.checked_mul(capped_mean_num))
+            && weighted_num < den
+        {
+            let draw = draw_once();
+            let hit = if weighted_num < (1_u128 << 64)
+                && let Some(lhs) = u128::from(draw).checked_mul(den)
+            {
+                lhs < (weighted_num << 64)
+            } else {
+                BigInt::from(draw) * BigInt::from(den)
+                    < BigInt::from(weighted_num) * (BigInt::from(1_u8) << 64)
+            };
+            return Ok(hit);
+        }
+    }
+    let [men, women] = sum.into_rates();
+    let mut weighted = ExactRatio::ZERO;
+    if totals[0] > 0 {
+        weighted += (&men.0 + &men.1) * ExactRatio::from(totals[0]);
+    }
+    if totals[1] > 0 {
+        weighted += (&women.0 + &women.1) * ExactRatio::from(totals[1]);
+    }
+    if weighted.is_zero() {
+        return Ok(false);
+    }
+    let expected = weighted / hour_denom;
+    let capped_mean = ExactRatio::from_signed(
+        i128::try_from(capped_mean_num).expect("capped mean fits"),
+        1000,
+    );
+    let accidents = accident_count_with_draw(draw_once, &(expected / capped_mean), workers)?;
+    Ok(accidents > 0)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Passes the pre-validated quiet pool inputs directly without allocating a temporary struct."
+)]
+fn quiet_pool_rolls_accident(
+    rules: &Rules,
+    work_risk: Option<&crate::deaths::WorkRiskIndex<'_>>,
+    place: &PlaceState,
+    pool: &QuietActivePool<'_>,
+    totals: [u64; 2],
+    workers: u64,
+    seed: u64,
+    when: ck_sim::GameTime,
+    hour_denom: &ExactRatio,
+    idx_buf: &mut [u8; 20],
+) -> Result<bool, DataError> {
+    let building = &place.buildings[pool.building_index];
+    let sum = rules
+        .causes
+        .standing_work_totals(work_risk, pool.def, building, pool.job_id)
+        .ok_or_else(fail)?;
+    let idx_bytes = ck_sim::u64_decimal(pool.building_index as u64, idx_buf);
+    quiet_roll_from_totals(
+        sum,
+        totals,
+        workers,
+        || {
+            ck_sim::draw_first_from_parts(
+                seed,
+                &[
+                    b"work.accident:",
+                    place.id.as_bytes(),
+                    b":",
+                    idx_bytes,
+                    b":",
+                    pool.job_id.as_bytes(),
+                ],
+                when,
+            )
+        },
+        hour_denom,
+    )
+}
+
 /// Validate the work-hour draws without changing the place. True means no accident is scheduled.
+#[cfg(test)]
 pub(crate) fn quiet(
     rules: &Rules,
+    place: &PlaceState,
+    named: &[Population],
+    seed: u64,
+    when: ck_sim::GameTime,
+) -> Result<bool, DataError> {
+    let work_risk = crate::deaths::WorkRiskIndex::new(&rules.causes);
+    quiet_with_index(rules, Some(&work_risk), place, named, seed, when)
+}
+
+/// Validate the work-hour draws without changing the place using a prebuilt per-hour work-risk
+/// index. True means no accident is scheduled.
+pub(crate) fn quiet_with_index(
+    rules: &Rules,
+    work_risk: Option<&crate::deaths::WorkRiskIndex<'_>>,
     place: &PlaceState,
     named: &[Population],
     seed: u64,
@@ -224,53 +348,21 @@ pub(crate) fn quiet(
     let hour_denom = ExactRatio::from(1_000_000_u64 * 365 * 12);
     let mut idx_buf = [0_u8; 20];
     for pool in active_pools {
-        let QuietPoolCounts::Active { totals, workers: n } = pool.counts else {
+        let QuietPoolCounts::Active { totals, workers } = pool.counts else {
             return Err(fail());
         };
-        let building = &place.buildings[pool.building_index];
-        let men = rules
-            .causes
-            .standing_work_rate(pool.def, building, &pool.job_id, Sex::Man)
-            .ok_or_else(fail)?;
-        let women = rules
-            .causes
-            .standing_work_rate(pool.def, building, &pool.job_id, Sex::Woman)
-            .ok_or_else(fail)?;
-        let mut weighted = ExactRatio::ZERO;
-        if totals[0] > 0 {
-            weighted += (&men.0 + &men.1) * ExactRatio::from(totals[0]);
-        }
-        if totals[1] > 0 {
-            weighted += (&women.0 + &women.1) * ExactRatio::from(totals[1]);
-        }
-        if weighted.is_zero() {
-            continue;
-        }
-        let expected = weighted / &hour_denom;
-        let capped_mean = ExactRatio::from_signed(
-            i128::from(800 + 120 * n.min(2) + 60 * n.min(4) + 20 * n.min(12)),
-            1000,
-        );
-        let idx_bytes = ck_sim::u64_decimal(pool.building_index as u64, &mut idx_buf);
-        let accidents = accident_count_with_draw(
-            || {
-                ck_sim::draw_first_from_parts(
-                    seed,
-                    &[
-                        b"work.accident:",
-                        place.id.as_bytes(),
-                        b":",
-                        idx_bytes,
-                        b":",
-                        pool.job_id.as_bytes(),
-                    ],
-                    when,
-                )
-            },
-            &(expected / capped_mean),
-            n,
-        )?;
-        if accidents > 0 {
+        if quiet_pool_rolls_accident(
+            rules,
+            work_risk,
+            place,
+            &pool,
+            totals,
+            workers,
+            seed,
+            when,
+            &hour_denom,
+            &mut idx_buf,
+        )? {
             return Ok(false);
         }
     }
@@ -321,11 +413,7 @@ pub(crate) fn hour_in_place(
         .ok_or_else(fail)?;
     for building_index in 0..next.buildings.len() {
         let building = &next.buildings[building_index];
-        let def = rules
-            .buildings
-            .iter()
-            .find(|row| row.id == building.kind)
-            .ok_or_else(fail)?;
+        let def = rules.building_def(&building.kind).ok_or_else(fail)?;
         let pools = crate::building_job_pools(def, building).map_err(|_| fail())?;
         for pool in pools {
             let mut roster = Vec::with_capacity(next.pops.len());
@@ -353,15 +441,10 @@ pub(crate) fn hour_in_place(
                 continue;
             }
             let building = &next.buildings[building_index];
-            let men = rules
+            let rates = rules
                 .causes
-                .standing_work_rate(def, building, &pool.job.id, Sex::Man)
+                .standing_work_rate_both(None, def, building, &pool.job.id)
                 .ok_or_else(fail)?;
-            let women = rules
-                .causes
-                .standing_work_rate(def, building, &pool.job.id, Sex::Woman)
-                .ok_or_else(fail)?;
-            let rates = [men, women];
             let expected = (0..2)
                 .map(|sex| (&rates[sex].0 + &rates[sex].1) * BigInt::from(totals[sex]))
                 .sum::<ExactRatio>()
@@ -868,5 +951,452 @@ mod tests {
             make_away_row(1, &job_id, 999, 0),
         ));
         assert!(!quiet(&high_rules, &ignored_oob, &named, 42, day_time).unwrap());
+    }
+
+    fn make_level_record(method: u32) -> crate::LevelRecord {
+        crate::LevelRecord {
+            ore_claim: None,
+            ore_factor_pm: 1000,
+            weight_pm: 1000,
+            boat: None,
+            boat_wear: crate::boat_wear::BoatWear::default(),
+            paused: false,
+            number: 0,
+            method,
+            ground: None,
+            paydays: crate::MATURE_PAYDAYS,
+            paydays_at_pause: None,
+            paused_month: None,
+            unpaid_work: std::collections::BTreeMap::new(),
+            unpaid_month: std::collections::BTreeMap::new(),
+            upkeep_year: std::collections::BTreeMap::new(),
+            shear_month: crate::upkeep::ShearMonth::default(),
+            last_switch: None,
+            byproduct_carries: std::collections::BTreeMap::new(),
+        }
+    }
+
+    fn assert_pools_match<'a>(
+        def: &'a crate::BuildingType,
+        b: &crate::BuildingState,
+        buf: &mut Vec<crate::BorrowedJobPool<'a>>,
+    ) {
+        let owned = crate::building_job_pools(def, b);
+        let res = crate::borrowed_building_job_pools_into(def, b, buf);
+        match (owned, res) {
+            (Ok(owned), Ok(())) => {
+                assert_eq!(buf.len(), owned.len());
+                for (b_pool, o_pool) in buf.iter().zip(&owned) {
+                    assert_eq!(*b_pool.job, o_pool.job);
+                    assert_eq!(b_pool.places, o_pool.places);
+                }
+            }
+            (Err(owned_err), Err(res_err)) => assert_eq!(owned_err, res_err),
+            (owned, res) => panic!("mismatched pool results: owned={owned:?}, borrowed={res:?}"),
+        }
+    }
+
+    #[test]
+    fn standing_work_totals_and_borrowed_pools_match_reference_paths() {
+        let mut rules = crate::fixtures::shipped();
+        let mut place = crate::fixtures::place(&rules, 1);
+        crate::fixtures::fishery(&rules, &mut place);
+        let building = &mut place.buildings[0];
+        let def = rules.building_def(&building.kind).unwrap().clone();
+        let active_method = building.method_levels.iter().position(|&n| n > 0).unwrap();
+        let active_method_u32 = u32::try_from(active_method).unwrap();
+        building.level_records = vec![make_level_record(active_method_u32)].into();
+
+        // 1. Borrowed pools match owned building_job_pools across active, paused, and boat-held states.
+        let mut borrowed = Vec::new();
+        assert_pools_match(&def, building, &mut borrowed);
+        let full_places = borrowed[0].places;
+        let job_id = borrowed[0].job.id.clone();
+        assert!(full_places > 0);
+
+        building.level_records[0].paused = true;
+        assert_pools_match(&def, building, &mut borrowed);
+        assert!(borrowed.is_empty() || borrowed[0].places < full_places);
+        building.level_records[0].paused = false;
+
+        // 2. Boat-held partial capacity (ore_factor_pm < weight_pm) and full pruning (ore_factor_pm == 0).
+        let mut boat_b = building.clone();
+        boat_b.level_records[0].boat = Some(0);
+        boat_b.level_records[0].weight_pm = 1000;
+        boat_b.level_records[0].ore_factor_pm = 400;
+        assert!(boat_b.level_records[0].held_by_boat());
+        assert_pools_match(&def, &boat_b, &mut borrowed);
+        assert!(borrowed[0].places > 0 && borrowed[0].places < full_places);
+        let boat_index = crate::deaths::WorkRiskIndex::new(&rules.causes);
+        let boat_both =
+            rules
+                .causes
+                .standing_work_rate_both(Some(&boat_index), &def, &boat_b, &job_id);
+        let boat_man = rules
+            .causes
+            .standing_work_rate(&def, &boat_b, &job_id, Sex::Man);
+        let boat_woman = rules
+            .causes
+            .standing_work_rate(&def, &boat_b, &job_id, Sex::Woman);
+        assert_eq!(boat_both, boat_man.zip(boat_woman).map(|(m, w)| [m, w]));
+
+        boat_b.level_records[0].ore_factor_pm = 0;
+        assert!(boat_b.level_records[0].held_by_boat());
+        assert_pools_match(&def, &boat_b, &mut borrowed);
+        assert!(borrowed.is_empty());
+
+        // 3. Single-pass standing_work_rate_both matches standing_work_rate after in-place rate mutation.
+        let assert_rates_match = |r: &Rules, b: &crate::BuildingState| {
+            let idx = crate::deaths::WorkRiskIndex::new(&r.causes);
+            let both_indexed = r
+                .causes
+                .standing_work_rate_both(Some(&idx), &def, b, &job_id);
+            let both_linear = r.causes.standing_work_rate_both(None, &def, b, &job_id);
+            let man = r.causes.standing_work_rate(&def, b, &job_id, Sex::Man);
+            let woman = r.causes.standing_work_rate(&def, b, &job_id, Sex::Woman);
+            let expected = man.zip(woman).map(|(m, w)| [m, w]);
+            assert_eq!(both_indexed, expected);
+            assert_eq!(both_linear, expected);
+        };
+        assert_rates_match(&rules, building);
+        for row in &mut rules.causes.work_risk {
+            if row.job == job_id {
+                row.death_ppm_year = [12_345, 6_789];
+                row.injury_ppm_year = [54_321, 9_876];
+            }
+        }
+        assert_rates_match(&rules, building);
+    }
+
+    #[test]
+    fn borrowed_pools_error_parity_methodless_paused_and_large_totals() {
+        let rules = crate::fixtures::shipped();
+        let mut place = crate::fixtures::place(&rules, 1);
+        crate::fixtures::fishery(&rules, &mut place);
+        let building = &mut place.buildings[0];
+        let def = rules.building_def(&building.kind).unwrap().clone();
+        let active_method =
+            u32::try_from(building.method_levels.iter().position(|&n| n > 0).unwrap()).unwrap();
+        let mut borrowed = Vec::new();
+        assert_pools_match(&def, building, &mut borrowed);
+        let job_id = borrowed[0].job.id.clone();
+        let mut j1 = borrowed[0].job.clone();
+
+        // 1. Mismatched method_levels and excessive paused records match exact DataError.
+        let mut bad_levels = building.clone();
+        bad_levels.method_levels.push(0);
+        assert!(crate::building_job_pools(&def, &bad_levels).is_err());
+        assert_pools_match(&def, &bad_levels, &mut borrowed);
+
+        let mut bad_paused = building.clone();
+        let mut paused_rec = make_level_record(active_method);
+        paused_rec.paused = true;
+        bad_paused.level_records = vec![paused_rec.clone()].into();
+        bad_paused.method_levels.fill(0);
+        assert!(crate::building_job_pools(&def, &bad_paused).is_err());
+        assert_pools_match(&def, &bad_paused, &mut borrowed);
+
+        // 2. Methodless building (granary) with valid state and with an invalid paused record
+        // matches building_job_pools error parity AND is rejected by quiet().
+        let granary_def = rules.building_def("granary").unwrap();
+        let mut granary = building.clone();
+        granary.kind = "granary".into();
+        granary.levels = 5;
+        granary.method_levels.clear();
+        granary.level_records.clear();
+        let mut granary_borrowed = Vec::new();
+        assert_pools_match(granary_def, &granary, &mut granary_borrowed);
+
+        let mut bad_granary = granary;
+        bad_granary.level_records = vec![paused_rec].into();
+        assert!(crate::building_job_pools(granary_def, &bad_granary).is_err());
+        assert_pools_match(granary_def, &bad_granary, &mut granary_borrowed);
+        let mut bad_place = crate::fixtures::place(&rules, 1);
+        bad_place.buildings.push(bad_granary);
+        let named = vec![Population::default()];
+        let day_time = ck_sim::GameTime::from_date(ck_sim::Date {
+            year: 1,
+            month: 1,
+            day: 1,
+            hour: 10,
+        })
+        .unwrap();
+        assert!(quiet(&rules, &bad_place, &named, 7, day_time).is_err());
+
+        // 3. Large counts and u32::MAX rates remain exact in StandingWorkTotals and match BigInt.
+        drop(borrowed);
+        let mut large_def = def;
+        large_def.methods.clear();
+        j1.places = u16::MAX;
+        large_def.jobs = vec![j1.clone(), j1];
+        let mut large_building = building.clone();
+        large_building.levels = u32::MAX;
+        large_building.method_levels.clear();
+        large_building.level_records.clear();
+        let mut large_rules = rules.clone();
+        large_rules.causes.work_risk.push(crate::deaths::WorkRisk {
+            method: String::new(),
+            job: job_id.clone(),
+            death_ppm_year: [u32::MAX, u32::MAX],
+            injury_ppm_year: [u32::MAX, u32::MAX],
+        });
+        let large_idx = crate::deaths::WorkRiskIndex::new(&large_rules.causes);
+        let sum = large_rules
+            .causes
+            .standing_work_totals(Some(&large_idx), &large_def, &large_building, &job_id)
+            .unwrap();
+        let expected_man = large_rules
+            .causes
+            .standing_work_rate(&large_def, &large_building, &job_id, Sex::Man)
+            .unwrap();
+        let expected_woman = large_rules
+            .causes
+            .standing_work_rate(&large_def, &large_building, &job_id, Sex::Woman)
+            .unwrap();
+        assert_eq!(sum.into_rates(), [expected_man, expected_woman]);
+    }
+
+    #[test]
+    fn quiet_empty_sex_jobs_rejects_invalid_totals_and_preview_hour_validated_matches() {
+        let rules = crate::fixtures::shipped();
+        let mut bad_place = crate::fixtures::place(&rules, 1);
+        crate::fixtures::fishery(&rules, &mut bad_place);
+        bad_place.buildings[0].employment[0].workers = 1;
+        bad_place.buildings[0].employment[0].jobs.clear();
+        bad_place.buildings[0].employment[0].sex_jobs.clear();
+        let named = vec![Population::default()];
+        let day_time = ck_sim::GameTime::from_date(ck_sim::Date {
+            year: 1,
+            month: 1,
+            day: 1,
+            hour: 10,
+        })
+        .unwrap();
+        assert!(quiet(&rules, &bad_place, &named, 7, day_time).is_err());
+
+        // preview_hour_validated matches preview_hour for zero, positive, and negative cold.
+        let cold_index = rules
+            .causes
+            .cause
+            .iter()
+            .position(|c| c.id == "cold")
+            .unwrap();
+        let causes_len = rules.causes.cause.len();
+        let expected = vec![ExactRatio::ZERO; causes_len];
+        let plan = crate::deaths::DayPlan::new(
+            crate::deaths::Ledger::new(causes_len),
+            expected,
+            &rules.causes,
+        )
+        .unwrap();
+        for cold in [
+            ExactRatio::ZERO,
+            ExactRatio::from_signed(250, 1),
+            ExactRatio::from_signed(-1, 1),
+        ] {
+            assert_eq!(
+                plan.preview_hour_validated(causes_len, cold_index, &cold),
+                plan.preview_hour(&rules.causes, cold_index, &cold)
+            );
+        }
+        assert!(
+            plan.preview_hour_validated(causes_len + 1, cold_index, &ExactRatio::ZERO)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn work_risk_index_preserves_first_match_after_in_place_duplicate_and_swap() {
+        let mut rules = crate::fixtures::shipped();
+        let mut place = crate::fixtures::place(&rules, 1);
+        crate::fixtures::fishery(&rules, &mut place);
+        let building = &place.buildings[0];
+        let def = rules.building_def(&building.kind).unwrap().clone();
+        let active_method = building.method_levels.iter().position(|&n| n > 0).unwrap();
+        let method_id = def.methods[active_method].id.clone();
+        let job_id = def.methods[active_method].jobs[0].id.clone();
+        let target_idx = rules
+            .causes
+            .work_risk
+            .iter()
+            .position(|r| r.method == method_id && r.job == job_id)
+            .unwrap();
+        // Ensure there is an earlier distinct row to mutate into a duplicate key.
+        let earlier_idx = if target_idx > 0 {
+            0
+        } else {
+            rules.causes.work_risk.swap(0, 1);
+            0
+        };
+        let target_idx = rules
+            .causes
+            .work_risk
+            .iter()
+            .position(|r| r.method == method_id && r.job == job_id)
+            .unwrap();
+        assert!(earlier_idx < target_idx);
+
+        // Warm via one call, then mutate the earlier row to share (method_id, job_id) with distinct rates.
+        let _before = crate::deaths::WorkRiskIndex::new(&rules.causes);
+        rules.causes.work_risk[earlier_idx].method = method_id.clone();
+        rules.causes.work_risk[earlier_idx].job = job_id.clone();
+        rules.causes.work_risk[earlier_idx].death_ppm_year = [99_999, 88_888];
+        rules.causes.work_risk[earlier_idx].injury_ppm_year = [77_777, 66_666];
+
+        let after_idx = crate::deaths::WorkRiskIndex::new(&rules.causes);
+        assert_eq!(
+            after_idx.get(&method_id, &job_id),
+            Some(&rules.causes.work_risk[earlier_idx])
+        );
+        let both_indexed =
+            rules
+                .causes
+                .standing_work_rate_both(Some(&after_idx), &def, building, &job_id);
+        let both_linear = rules
+            .causes
+            .standing_work_rate_both(None, &def, building, &job_id);
+        let man = rules
+            .causes
+            .standing_work_rate(&def, building, &job_id, Sex::Man);
+        let woman = rules
+            .causes
+            .standing_work_rate(&def, building, &job_id, Sex::Woman);
+        let expected = man.zip(woman).map(|(m, w)| [m, w]);
+        assert_eq!(both_indexed, expected);
+        assert_eq!(both_linear, expected);
+    }
+
+    fn reference_quiet_roll(
+        sum: crate::deaths::StandingWorkTotals,
+        totals: [u64; 2],
+        workers: u64,
+        draw: u64,
+        hour_denom: &ExactRatio,
+    ) -> Result<bool, DataError> {
+        let [men, women] = sum.into_rates();
+        let mut weighted = ExactRatio::ZERO;
+        if totals[0] > 0 {
+            weighted += (&men.0 + &men.1) * ExactRatio::from(totals[0]);
+        }
+        if totals[1] > 0 {
+            weighted += (&women.0 + &women.1) * ExactRatio::from(totals[1]);
+        }
+        if weighted.is_zero() {
+            return Ok(false);
+        }
+        let expected = weighted / hour_denom;
+        let capped_mean = ExactRatio::from_signed(
+            i128::from(800 + 120 * workers.min(2) + 60 * workers.min(4) + 20 * workers.min(12)),
+            1000,
+        );
+        Ok(accident_count_with_draw(|| draw, &(expected / capped_mean), workers)? > 0)
+    }
+
+    fn assert_quiet_roll_matches(
+        sum: crate::deaths::StandingWorkTotals,
+        totals: [u64; 2],
+        workers: u64,
+        draws: &[u64],
+        hour_denom: &ExactRatio,
+    ) {
+        for &draw in draws {
+            let got = quiet_roll_from_totals(sum, totals, workers, || draw, hour_denom).unwrap();
+            let exp = reference_quiet_roll(sum, totals, workers, draw, hour_denom).unwrap();
+            assert_eq!(got, exp, "mismatch workers={workers} draw={draw}");
+        }
+    }
+
+    #[test]
+    fn quiet_roll_from_totals_matches_exact_ratio_across_arithmetic_boundaries() {
+        let hour_denom = ExactRatio::from(1_000_000_u64 * 365 * 12);
+
+        // 1. Zero weighted rate skips the draw closure completely.
+        let zero_sum = crate::deaths::StandingWorkTotals {
+            places: 10,
+            death: [0, 0],
+            injury: [0, 0],
+        };
+        let res = quiet_roll_from_totals(
+            zero_sum,
+            [5, 5],
+            10,
+            || panic!("draw should not be invoked when weighted rate is zero"),
+            &hour_denom,
+        )
+        .unwrap();
+        assert!(!res);
+
+        // 2. Fractional u128 fast path (hit and miss).
+        let frac_sum = crate::deaths::StandingWorkTotals {
+            places: 1,
+            death: [1_000_000, 0],
+            injury: [1_000_000, 0],
+        };
+        assert_quiet_roll_matches(
+            frac_sum,
+            [100, 0],
+            100,
+            &[0, 1, 1_u64 << 40, u64::MAX],
+            &hour_denom,
+        );
+
+        // 3. Overflowing draw * den exercises the BigInt comparison branch (hit and miss).
+        let big_den_places = 1_000_000_000_000_000_u64;
+        let big_den = u128::from(big_den_places) * 4_380_000_u128 * 1000_u128;
+        assert!(u128::from(u64::MAX).checked_mul(big_den).is_none());
+        let big_den_sum = crate::deaths::StandingWorkTotals {
+            places: big_den_places,
+            death: [big_den / 2, 0],
+            injury: [0, 0],
+        };
+        assert_quiet_roll_matches(
+            big_den_sum,
+            [1, 0],
+            1,
+            &[0, (1_u64 << 63) - 1, 1_u64 << 63, u64::MAX],
+            &hour_denom,
+        );
+
+        // 4. Overflowing weighted product falls back to ExactRatio path.
+        let overflow_sum = crate::deaths::StandingWorkTotals {
+            places: u64::MAX,
+            death: [u128::from(u64::MAX) * u128::from(u32::MAX), 0],
+            injury: [u128::from(u64::MAX) * u128::from(u32::MAX), 0],
+        };
+        assert!(
+            (overflow_sum.death[0] + overflow_sum.injury[0])
+                .checked_mul(u128::from(u64::MAX))
+                .is_none()
+        );
+        assert_quiet_roll_matches(
+            overflow_sum,
+            [u64::MAX, 0],
+            u64::MAX,
+            &[0, u64::MAX / 2, u64::MAX],
+            &hour_denom,
+        );
+
+        // 5. Transition right around expected / capped_mean == 1 (den - 1, den, den + 1).
+        for workers in [1_u64, 5_u64] {
+            let capped_mean_num = 800_u128
+                + 120 * u128::from(workers.min(2))
+                + 60 * u128::from(workers.min(4))
+                + 20 * u128::from(workers.min(12));
+            let den = 4_380_000_u128 * capped_mean_num;
+            for weighted_num in [den - 1, den, den + 1] {
+                let sum = crate::deaths::StandingWorkTotals {
+                    places: 1,
+                    death: [weighted_num, 0],
+                    injury: [0, 0],
+                };
+                assert_quiet_roll_matches(
+                    sum,
+                    [1, 0],
+                    workers,
+                    &[0, u64::MAX / 2, u64::MAX],
+                    &hour_denom,
+                );
+            }
+        }
     }
 }

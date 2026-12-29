@@ -93,9 +93,23 @@ pub fn apply(
         Quiet(Vec<QuietPop>),
     }
     let date = inputs.when.date().map_err(|_| fail())?;
+    let cold_index = rules.causes.cause.iter().position(|c| c.id == "cold");
+    let eligibility_table = crate::place_death_plan::RulesEligibilityTable::new(rules);
+    let work_risk = (6..18)
+        .contains(&date.hour)
+        .then(|| crate::deaths::WorkRiskIndex::new(&rules.causes));
     // Keep one result per original position, including preparation errors.
     // Event processing may fail before a later preparation error is reached.
-    let prepare = |place: &crate::PlaceState| prepare_hour(rules, place, inputs);
+    let prepare = |place: &crate::PlaceState| {
+        prepare_hour(
+            rules,
+            place,
+            inputs,
+            cold_index,
+            &eligibility_table,
+            work_risk.as_ref(),
+        )
+    };
     let prepared: Vec<_> = if economy.places.len() <= 1 {
         economy.places.iter().map(prepare).collect()
     } else {
@@ -104,7 +118,6 @@ pub fn apply(
     let mut staged = Vec::with_capacity(economy.places.len());
     let mut contracts: Option<crate::contracts::ContractBook> = None;
     let mut supper = None;
-    let cold_index = rules.causes.cause.iter().position(|c| c.id == "cold");
     for (place, preparation) in economy.places.iter().zip(prepared) {
         match preparation? {
             Prepared::Quiet(pops) => staged.push(Staged::Quiet(pops)),
@@ -209,12 +222,27 @@ fn prepare_hour<'a>(
     rules: &Rules,
     place: &crate::PlaceState,
     inputs: &Inputs<'a>,
+    cold_index: Option<usize>,
+    eligibility_table: &crate::place_death_plan::RulesEligibilityTable<'_>,
+    work_risk: Option<&crate::deaths::WorkRiskIndex<'_>>,
 ) -> Result<Prepared<'a>, DataError> {
     let named = inputs.named.get(&place.id).ok_or_else(fail)?.as_slice();
     let temperature = *inputs.temperature.get(&place.id).ok_or_else(fail)?;
-    if crate::place_accidents::quiet(rules, place, named, inputs.seed, inputs.when)?
-        && let Some(pops) = quiet_populations(rules, place, named, temperature)?
-    {
+    if crate::place_accidents::quiet_with_index(
+        rules,
+        work_risk,
+        place,
+        named,
+        inputs.seed,
+        inputs.when,
+    )? && let Some(pops) = quiet_populations_with_table(
+        rules,
+        place,
+        named,
+        temperature,
+        cold_index,
+        eligibility_table,
+    )? {
         return Ok(Prepared::Quiet(pops));
     }
     Ok(Prepared::Events { named, temperature })
@@ -232,12 +260,80 @@ struct QuietPop {
     death_updates: [CellDeathUpdate; 10],
 }
 
-/// Prepare the small hourly changes. An event needs a full place transaction instead.
+#[cfg(test)]
 fn quiet_populations(
     rules: &Rules,
     place: &crate::PlaceState,
     named: &[Population],
     temperature: i64,
+) -> Result<Option<Vec<QuietPop>>, DataError> {
+    let cold_index = rules.causes.cause.iter().position(|c| c.id == "cold");
+    let eligibility_table = crate::place_death_plan::RulesEligibilityTable::new(rules);
+    quiet_populations_with_table(
+        rules,
+        place,
+        named,
+        temperature,
+        cold_index,
+        &eligibility_table,
+    )
+}
+
+fn collect_cold_amounts(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    homes: &[Population],
+    changes: &mut [QuietPop],
+    temperature: i64,
+    stages: [crate::population::Stage; 5],
+) -> Result<Option<Vec<[ck_sim::exact_ratio::ExactRatio; 10]>>, DataError> {
+    use crate::population::Sex;
+    let mut amounts: Option<Vec<[ck_sim::exact_ratio::ExactRatio; 10]>> = None;
+    let exposure = rules.cold.exposure_at(temperature);
+    for (index, home) in homes.iter().enumerate() {
+        let pop = &place.pops[index];
+        let pressure = changes[index]
+            .cold
+            .hour_with_exposure(
+                exposure
+                    .as_ref()
+                    .ok_or_else(crate::place_death_plan::fail)?,
+                pop.clothing_state.condition_pm,
+            )
+            .ok_or_else(crate::place_death_plan::fail)?;
+        if !pressure.is_zero() {
+            let table = amounts.get_or_insert_with(|| {
+                (0..homes.len())
+                    .map(|_| std::array::from_fn(|_| ck_sim::exact_ratio::ExactRatio::ZERO))
+                    .collect()
+            });
+            let values = &mut table[index];
+            for stage in stages {
+                for sex in [Sex::Man, Sex::Woman] {
+                    let cell = crate::deaths::DeathPlans::index(sex, stage);
+                    values[cell] = crate::cold::expected_deaths_millionths_validated(
+                        &rules.cold,
+                        home.cell_count(sex, stage),
+                        stage,
+                        &pressure,
+                        pop.clothing_state.condition_pm,
+                    )
+                    .ok_or_else(crate::place_death_plan::fail)?;
+                }
+            }
+        }
+    }
+    Ok(amounts)
+}
+
+/// Prepare the small hourly changes. An event needs a full place transaction instead.
+fn quiet_populations_with_table(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    named: &[Population],
+    temperature: i64,
+    cold_index: Option<usize>,
+    eligibility_table: &crate::place_death_plan::RulesEligibilityTable<'_>,
 ) -> Result<Option<Vec<QuietPop>>, DataError> {
     use crate::population::{Sex, Stage};
     const STAGES: [Stage; 5] = [
@@ -278,58 +374,25 @@ fn quiet_populations(
         });
         homes.push(home);
     }
-    let mut amounts = Vec::with_capacity(named.len());
-    let exposure = rules.cold.exposure_at(temperature);
-    for (index, home) in homes.iter().enumerate() {
-        let pop = &place.pops[index];
-        let pressure = changes[index]
-            .cold
-            .hour_with_exposure(
-                exposure
-                    .as_ref()
-                    .ok_or_else(crate::place_death_plan::fail)?,
-                pop.clothing_state.condition_pm,
-            )
-            .ok_or_else(crate::place_death_plan::fail)?;
-        let mut values: [ck_sim::exact_ratio::ExactRatio; 10] =
-            std::array::from_fn(|_| ck_sim::exact_ratio::ExactRatio::ZERO);
-        if !pressure.is_zero() {
-            for stage in STAGES {
-                for sex in [Sex::Man, Sex::Woman] {
-                    let cell = crate::deaths::DeathPlans::index(sex, stage);
-                    values[cell] = crate::cold::expected_deaths_millionths_validated(
-                        &rules.cold,
-                        home.cell_count(sex, stage),
-                        stage,
-                        &pressure,
-                        pop.clothing_state.condition_pm,
-                    )
-                    .ok_or_else(crate::place_death_plan::fail)?;
-                }
-            }
-        }
-        amounts.push(values);
-    }
-    let cold_index = rules
-        .causes
-        .cause
-        .iter()
-        .position(|c| c.id == "cold")
-        .ok_or_else(crate::place_death_plan::fail)?;
+    let amounts = collect_cold_amounts(rules, place, &homes, &mut changes, temperature, STAGES)?;
+    let cold_index = cold_index.ok_or_else(crate::place_death_plan::fail)?;
+    let causes_len = rules.causes.cause.len();
     let threshold = ck_sim::exact_ratio::ExactRatio::from(1_000_000);
-    let eligibility_table = crate::place_death_plan::RulesEligibilityTable::new(rules);
+    let mut eligibility = crate::place_death_plan::PopEligibilityPlan::new(eligibility_table);
     for (index, home) in homes.iter().enumerate() {
         let pop = &place.pops[index];
-        let eligibility =
-            crate::place_death_plan::PopEligibilityPlan::from_table(&eligibility_table, pop);
+        eligibility.populate(eligibility_table, pop);
+        let pop_amounts = amounts.as_deref().map(|table| &table[index]);
         for stage in STAGES {
             for sex in [Sex::Man, Sex::Woman] {
                 let cell = crate::deaths::DeathPlans::index(sex, stage);
                 let plan = pop.death_plans.cells[cell]
                     .as_ref()
                     .ok_or_else(crate::place_death_plan::fail)?;
+                let cold_amount =
+                    pop_amounts.map_or(&ck_sim::exact_ratio::ExactRatio::ZERO, |v| &v[cell]);
                 let (carry, cold_credit, next_hour) = plan
-                    .preview_hour(&rules.causes, cold_index, &amounts[index][cell])
+                    .preview_hour_validated(causes_len, cold_index, cold_amount)
                     .ok_or_else(crate::place_death_plan::fail)?;
                 if carry >= threshold {
                     return Ok(None);

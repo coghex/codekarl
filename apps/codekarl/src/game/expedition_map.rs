@@ -1,6 +1,13 @@
 //! Immutable hourly expedition positions and routes for the map layer (CK-435).
 
-use ck_economy::{EconomyState, Expedition, Hours, Leg, Phase, Rules};
+use ck_economy::{Expedition, Hours, Leg, Phase, Rules};
+
+/// Precomputed or deferred slowest moving vehicle kind for [`one_with_panel`].
+#[derive(Clone, Copy)]
+pub(crate) enum MapVehicle {
+    Known(Option<u32>),
+    Compute,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ExpeditionMap {
@@ -27,10 +34,18 @@ fn whole_paths(legs: &[Leg], target: &mut Vec<Vec<[i64; 2]>>) {
     );
 }
 
-fn one(trip: &Expedition, rules: &Rules) -> Option<ExpeditionMap> {
+pub(crate) fn one_with_panel(
+    trip: &Expedition,
+    rules: &Rules,
+    map_vehicle: MapVehicle,
+    panel: Option<super::expedition_panel::PanelView>,
+) -> Option<ExpeditionMap> {
     let position = trip.position().and_then(point).or(trip.plan.arrival)?;
-    let icon = trip
-        .map_vehicle(rules)
+    let vehicle_kind = match map_vehicle {
+        MapVehicle::Known(kind) => kind,
+        MapVehicle::Compute => trip.map_vehicle(rules),
+    };
+    let icon = vehicle_kind
         .and_then(|kind| rules.vehicles.get(kind as usize))
         .map_or("on_foot", |kind| kind.id.as_str())
         .to_owned();
@@ -47,7 +62,7 @@ fn one(trip: &Expedition, rules: &Rules) -> Option<ExpeditionMap> {
                 position,
                 past,
                 ahead,
-                panel: None,
+                panel,
             });
         }
         Phase::Homeward => {
@@ -79,25 +94,13 @@ fn one(trip: &Expedition, rules: &Rules) -> Option<ExpeditionMap> {
         position,
         past,
         ahead,
-        panel: None,
+        panel,
     })
 }
 
-pub(crate) fn build(state: &EconomyState, rules: &Rules, now: u64) -> Vec<ExpeditionMap> {
-    let mut trips: Vec<_> = state
-        .places
-        .iter()
-        .enumerate()
-        .flat_map(|(home, place)| {
-            place.trade.expeditions.iter().filter_map(move |trip| {
-                let mut view = one(trip, rules)?;
-                view.panel = super::expedition_panel::build(state, home, trip, rules, now);
-                Some(view)
-            })
-        })
-        .collect();
-    trips.sort_by_key(|trip| trip.number);
-    trips
+#[cfg(test)]
+fn one(trip: &Expedition, rules: &Rules) -> Option<ExpeditionMap> {
+    one_with_panel(trip, rules, MapVehicle::Compute, None)
 }
 
 #[cfg(test)]

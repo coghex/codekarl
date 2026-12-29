@@ -131,9 +131,16 @@ type FailureProbe<S> = Box<dyn FnMut(&S) -> Option<String> + Send>;
 /// How the core builds the immutable economy view of a state (design §6).
 pub(crate) type ViewBuilder<S> = Box<dyn Fn(&S, Date) -> EconomyView + Send>;
 pub(crate) type WeatherBuilder<S> = Box<dyn Fn(&S, Date) -> super::slot::HourlyWeather + Send>;
-type ExpeditionBuilder<S> =
-    Box<dyn Fn(&S, u64) -> Vec<super::expedition_map::ExpeditionMap> + Send>;
-type TradeBuilder<S> = Box<dyn Fn(&S, u64) -> Vec<super::trade_panel::PopTrade> + Send>;
+type TradeViewsBuilder<S> = Box<
+    dyn Fn(
+            &S,
+            u64,
+            bool,
+        ) -> (
+            Arc<Vec<super::expedition_map::ExpeditionMap>>,
+            Arc<Vec<super::trade_panel::PopTrade>>,
+        ) + Send,
+>;
 pub(super) type HistoryBuilder<S> = Box<dyn Fn(&S, u16, u8) -> super::history::MonthRecord + Send>;
 
 type ExternalStorage<S> = (
@@ -167,8 +174,8 @@ pub(crate) struct Core<S, C> {
     unrecoverable: &'static [&'static str],
     views: Option<ViewBuilder<S>>,
     weather: Option<WeatherBuilder<S>>,
-    expeditions: Option<ExpeditionBuilder<S>>,
-    pop_trade: Option<TradeBuilder<S>>,
+    empty_weather: Arc<super::slot::HourlyWeather>,
+    trade_views: Option<TradeViewsBuilder<S>>,
     history: Option<(super::history::Recorder, HistoryBuilder<S>)>,
     /// Where the graph viewer reads the history (CK-441), with the scenario's start date, and the revision of what it was last given.
     history_host: Option<(super::history_view::Host, ck_map::ScenarioStart)>,
@@ -343,8 +350,8 @@ where
             unrecoverable: &[],
             views,
             weather,
-            expeditions: None,
-            pop_trade: None,
+            empty_weather: Arc::new(super::slot::HourlyWeather::new()),
+            trade_views: None,
             history: None,
             history_host: None,
             history_revision: 0,
@@ -446,21 +453,20 @@ where
         &self.simulation
     }
 
-    /// Adds the inexpensive hourly expedition readback to snapshots.
-    pub(crate) fn with_expeditions(
+    /// Adds the combined hourly expedition-map and pop-trade readback to snapshots.
+    pub(crate) fn with_trade_views(
         mut self,
-        build: impl Fn(&S, u64) -> Vec<super::expedition_map::ExpeditionMap> + Send + 'static,
+        build: impl Fn(
+            &S,
+            u64,
+            bool,
+        ) -> (
+            Arc<Vec<super::expedition_map::ExpeditionMap>>,
+            Arc<Vec<super::trade_panel::PopTrade>>,
+        ) + Send
+        + 'static,
     ) -> Self {
-        self.expeditions = Some(Box::new(build));
-        self.publish_if_changed();
-        self
-    }
-
-    pub(crate) fn with_pop_trade(
-        mut self,
-        build: impl Fn(&S, u64) -> Vec<super::trade_panel::PopTrade> + Send + 'static,
-    ) -> Self {
-        self.pop_trade = Some(Box::new(build));
+        self.trade_views = Some(Box::new(build));
         self.publish_if_changed();
         self
     }
@@ -537,6 +543,21 @@ where
 
     /// What the UI shows now.
     pub(crate) fn snapshot(&self) -> SimSnapshot {
+        let now = self.simulation.time().hours();
+        let (expeditions, pop_trade) = if let Some(build) = &self.trade_views {
+            build(self.simulation.state(), now, self.layers.expeditions)
+        } else {
+            (Arc::new(Vec::new()), Arc::new(Vec::new()))
+        };
+        let weather = self.weather.as_ref().map_or_else(
+            || Arc::clone(&self.empty_weather),
+            |build| {
+                Arc::new(build(
+                    self.simulation.state(),
+                    self.simulation.date().unwrap_or(LAST_DATE),
+                ))
+            },
+        );
         SimSnapshot {
             tick: self.simulation.time(),
             date: self.simulation.date().unwrap_or(LAST_DATE),
@@ -548,27 +569,9 @@ where
             economy_revision: self.revision,
             history_revision: self.history_revision,
             economy: self.view.clone(),
-            expeditions: Arc::new(
-                self.expeditions
-                    .as_ref()
-                    .filter(|_| self.layers.expeditions)
-                    .map_or_else(Vec::new, |build| {
-                        build(self.simulation.state(), self.simulation.time().hours())
-                    }),
-            ),
-            pop_trade: Arc::new(self.pop_trade.as_ref().map_or_else(Vec::new, |build| {
-                build(self.simulation.state(), self.simulation.time().hours())
-            })),
-            weather: self
-                .weather
-                .as_ref()
-                .map(|build| {
-                    build(
-                        self.simulation.state(),
-                        self.simulation.date().unwrap_or(LAST_DATE),
-                    )
-                })
-                .unwrap_or_default(),
+            expeditions,
+            pop_trade,
+            weather,
             events: Arc::clone(&self.events),
             events_revision: self.events_revision,
             world: self.world,

@@ -54,6 +54,7 @@ pub(crate) use cargo_and_pace::room_for_more;
 pub(crate) use cargo_and_pace::species_of;
 pub(crate) use cargo_and_pace::unit_load;
 use cargo_and_pace::vehicle_pace;
+pub use state_and_encoding::PanelMetrics;
 
 pub(crate) use dispatch_and_returns::MOST_UNITS;
 pub(crate) use dispatch_and_returns::complete_return;

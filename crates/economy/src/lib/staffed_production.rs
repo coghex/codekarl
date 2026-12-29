@@ -1,5 +1,7 @@
 //! Staffed production.
 
+use std::borrow::Cow;
+
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, Employment, Method, ProductionJob,
     largest_remainder, missing_data,
@@ -12,6 +14,110 @@ pub struct JobPool {
     pub job: ProductionJob,
     /// Total places across all levels.
     pub places: u64,
+}
+
+/// Borrowed counterpart of [`JobPool`] for read-only inspection without cloning job definitions.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BorrowedJobPool<'a> {
+    /// Definition shared by the contributing methods.
+    pub(crate) job: &'a ProductionJob,
+    /// Total places across all levels.
+    pub(crate) places: u64,
+}
+
+/// Borrowed counterpart of [`building_job_pools`] writing into a reusable buffer without cloning
+/// `ProductionJob` definitions or allocating intermediate level vectors on the common unpaused path.
+///
+/// # Errors
+/// As [`building_job_pools`].
+pub(crate) fn borrowed_building_job_pools_into<'a>(
+    definition: &'a BuildingType,
+    building: &BuildingState,
+    out: &mut Vec<BorrowedJobPool<'a>>,
+) -> Result<(), DataError> {
+    out.clear();
+    let levels = working_method_levels_cow(building)?;
+    if definition.methods.is_empty() {
+        let total = u64::from(building.levels);
+        let count = if definition.id == "granary" {
+            total.div_ceil(4)
+        } else {
+            total
+        };
+        accumulate_borrowed_jobs(&definition.jobs, count, out)?;
+        out.retain(|pool| pool.places > 0);
+        out.sort_by_key(|pool| !pool.job.manager);
+        return Ok(());
+    }
+    if levels.len() != definition.methods.len() {
+        return Err(missing_data(
+            "employment.jobs".to_owned(),
+            "method levels do not match definition",
+        ));
+    }
+    for (method, &count) in definition.methods.iter().zip(levels.iter()) {
+        accumulate_borrowed_jobs(&method.jobs, u64::from(count), out)?;
+    }
+    out.retain(|pool| pool.places > 0);
+    out.sort_by_key(|pool| !pool.job.manager);
+    for record in &building.level_records {
+        if !record.held_by_boat() || record.paused {
+            continue;
+        }
+        let fail = || {
+            missing_data(
+                "employment.jobs".to_owned(),
+                "level names no counted method",
+            )
+        };
+        let method = definition
+            .methods
+            .get(record.method as usize)
+            .ok_or_else(fail)?;
+        for job in &method.jobs {
+            let idle = u64::from(job.places) - record.places_of(job.places);
+            if idle == 0 {
+                continue;
+            }
+            let pool = out.iter_mut().find(|pool| pool.job.id == job.id);
+            let pool = pool.ok_or_else(fail)?;
+            pool.places = pool.places.checked_sub(idle).ok_or_else(fail)?;
+        }
+    }
+    out.retain(|pool| pool.places > 0);
+    Ok(())
+}
+
+fn accumulate_borrowed_jobs<'a>(
+    jobs: &'a [ProductionJob],
+    count: u64,
+    out: &mut Vec<BorrowedJobPool<'a>>,
+) -> Result<(), DataError> {
+    for job in jobs {
+        let places = u64::from(job.places)
+            .checked_mul(count)
+            .ok_or_else(|| missing_data("employment.jobs".to_owned(), "places overflow"))?;
+        if let Some(pool) = out.iter_mut().find(|pool| pool.job.id == job.id) {
+            if pool.job.pop_types != job.pop_types
+                || pool.job.wage_weight_pm != job.wage_weight_pm
+                || pool.job.manager != job.manager
+                || pool.job.sex_max != job.sex_max
+                || pool.job.sex_target != job.sex_target
+            {
+                return Err(missing_data(
+                    format!("employment.jobs.{}", job.id),
+                    "job definitions disagree",
+                ));
+            }
+            pool.places = pool
+                .places
+                .checked_add(places)
+                .ok_or_else(|| missing_data("employment.jobs".to_owned(), "places overflow"))?;
+        } else {
+            out.push(BorrowedJobPool { job, places });
+        }
+    }
+    Ok(())
 }
 
 /// Pool the jobs of a building's working levels in method-table order, managers first: each level's places from its own record,
@@ -359,11 +465,17 @@ pub(super) fn good_staffing(
     Ok((filled, capacity))
 }
 
-/// Counts production levels that are currently working, in method order.
+/// Counts production levels that are currently working, in method order, borrowing
+/// `building.method_levels` directly when no level record is paused.
 ///
 /// # Errors
 /// Returns an error if paused records do not fit the standing counts.
-pub fn working_method_levels(building: &BuildingState) -> Result<Vec<u32>, DataError> {
+pub(crate) fn working_method_levels_cow(
+    building: &BuildingState,
+) -> Result<Cow<'_, [u32]>, DataError> {
+    if !building.level_records.iter().any(|record| record.paused) {
+        return Ok(Cow::Borrowed(&building.method_levels));
+    }
     let mut counts = building.method_levels.clone();
     for record in building.level_records.iter().filter(|record| record.paused) {
         let count = counts.get_mut(record.method as usize).ok_or_else(|| {
@@ -376,7 +488,15 @@ pub fn working_method_levels(building: &BuildingState) -> Result<Vec<u32>, DataE
             )
         })?;
     }
-    Ok(counts)
+    Ok(Cow::Owned(counts))
+}
+
+/// Counts production levels that are currently working, in method order.
+///
+/// # Errors
+/// Returns an error if paused records do not fit the standing counts.
+pub fn working_method_levels(building: &BuildingState) -> Result<Vec<u32>, DataError> {
+    Ok(working_method_levels_cow(building)?.into_owned())
 }
 
 pub(super) fn manager_factor(

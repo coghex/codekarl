@@ -399,11 +399,63 @@ impl Canonical for Expedition {
 /// The most hours a forecast walks, 30 days: a plan may be as long as the calendar, and each snapshot forecasts every trip.
 const MOST_FORECAST_STEPS: u64 = 720;
 
+/// Cached per-mode forecast paces (`Mode::Land` and `Mode::Water`) for one immutable expedition snapshot.
+#[derive(Default)]
+struct ModePaceCache([Option<u32>; 2]);
+
+impl ModePaceCache {
+    const fn slot(mode: Mode) -> usize {
+        match mode {
+            Mode::Land => 0,
+            Mode::Water => 1,
+        }
+    }
+
+    fn seed(&mut self, mode: Mode, pace: u32) {
+        self.0[Self::slot(mode)] = Some(pace);
+    }
+
+    fn pace_for(&mut self, trip: &Expedition, rules: &Rules, index: usize) -> Option<u32> {
+        if index == trip.leg as usize {
+            return Some(trip.pace_pm);
+        }
+        let mode = trip.way().get(index)?.mode;
+        let slot = Self::slot(mode);
+        if let Some(pace) = self.0[slot] {
+            return Some(pace);
+        }
+        let pace = trip.reckon(rules, mode)?.0;
+        self.0[slot] = Some(pace);
+        Some(pace)
+    }
+}
+
+/// Combined panel assignment, paces, map vehicle, and travel forecast computed from one shared
+/// assignment and mode-pace cache without redundant cargo packing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PanelMetrics {
+    /// Current leg assignment matching [`Expedition::assignment`].
+    pub assignment: Assigned,
+    /// Moving vehicle paces matching [`Expedition::vehicle_paces`].
+    pub vehicle_paces: Vec<u32>,
+    /// Slowest moving vehicle kind matching [`Expedition::map_vehicle`].
+    pub map_vehicle: Option<u32>,
+    /// Remaining steps matching [`Expedition::remaining_steps`].
+    pub remaining: u64,
+    /// Homeward hours behind matching [`Expedition::hours_behind`] (or `0` when not homeward).
+    pub behind: u64,
+}
+
 impl Expedition {
     /// Remaining travel time on the current way at the present load and supply state.
     /// Future consumption may change the pace, so this is a forecast rather than a promise.
     #[must_use]
     pub fn remaining_hours(&self, rules: &Rules) -> Option<Hours> {
+        let mut cache = ModePaceCache::default();
+        self.remaining_hours_cached(rules, &mut cache)
+    }
+
+    fn remaining_hours_cached(&self, rules: &Rules, cache: &mut ModePaceCache) -> Option<Hours> {
         if self.phase == Phase::Waiting {
             return Some(whole(0));
         }
@@ -416,7 +468,7 @@ impl Expedition {
             .enumerate()
             .skip(start)
             .try_fold(whole(0), |sum, (index, leg)| {
-                let pace = self.forecast_pace(rules, index)?;
+                let pace = cache.pace_for(self, rules, index)?;
                 Some(
                     sum + if index == start {
                         leg.hours_left(&self.done, pace)
@@ -427,14 +479,6 @@ impl Expedition {
             })
     }
 
-    /// The pace a forecast reckons leg `index` of the way at: the pace held on the current leg, the one its load gives now on any other.
-    fn forecast_pace(&self, rules: &Rules, index: usize) -> Option<u32> {
-        if index == self.leg as usize {
-            return Some(self.pace_pm);
-        }
-        Some(self.reckon(rules, self.way().get(index)?.mode)?.0)
-    }
-
     /// How many hourly steps still end its way, the first of them the step of the hour `first`, at the paces of [`Self::remaining_hours`].
     ///
     /// They are those hours rounded up, unless a tidal leg is still to be entered. Planning counts such a leg at the worst wait the tide
@@ -443,8 +487,22 @@ impl Expedition {
     /// given the hours planning counts.
     #[must_use]
     pub fn remaining_steps(&self, rules: &Rules, first: u64) -> Option<u64> {
-        let planned =
-            u64::try_from(self.remaining_hours(rules)?.ceil().to_integer()).unwrap_or(u64::MAX);
+        let mut cache = ModePaceCache::default();
+        self.remaining_steps_cached(rules, first, &mut cache)
+    }
+
+    fn remaining_steps_cached(
+        &self,
+        rules: &Rules,
+        first: u64,
+        cache: &mut ModePaceCache,
+    ) -> Option<u64> {
+        let planned = u64::try_from(
+            self.remaining_hours_cached(rules, cache)?
+                .ceil()
+                .to_integer(),
+        )
+        .unwrap_or(u64::MAX);
         let legs = self.way();
         let start = self.leg as usize;
         let mut done = self.done.clone();
@@ -455,7 +513,7 @@ impl Expedition {
             return Some(planned);
         }
         let paces = (start..legs.len())
-            .map(|index| self.forecast_pace(rules, index))
+            .map(|index| cache.pace_for(self, rules, index))
             .collect::<Option<Vec<_>>>()?;
         let most = planned
             .saturating_add(24 * gates as u64)
@@ -479,10 +537,15 @@ impl Expedition {
     /// up, and neither with the wait of a tidal leg.
     #[must_use]
     pub fn hours_behind(&self, rules: &Rules) -> Option<u64> {
+        let mut cache = ModePaceCache::default();
+        self.hours_behind_cached(rules, &mut cache)
+    }
+
+    fn hours_behind_cached(&self, rules: &Rules, cache: &mut ModePaceCache) -> Option<u64> {
         let current = self.leg as usize;
         let (mut way, mut ahead) = (whole(0), whole(0));
         for (index, leg) in self.way().iter().enumerate() {
-            let pace = self.forecast_pace(rules, index)?;
+            let pace = cache.pace_for(self, rules, index)?;
             // A tidal leg without its wait is what is left of it once it is entered.
             let entered = if leg.tide.is_some() {
                 leg.entry()
@@ -500,6 +563,68 @@ impl Expedition {
             }
         }
         u64::try_from((way.ceil() - ahead.ceil()).to_integer()).ok()
+    }
+
+    /// Compute the panel assignment, moving vehicle paces, map vehicle kind, and travel forecast in
+    /// one pass while sharing the current-mode assignment and per-mode forecast pace cache.
+    #[must_use]
+    pub fn panel_metrics(&self, rules: &Rules, now: u64) -> Option<PanelMetrics> {
+        let assignment = self.assignment(rules)?;
+        let vehicle_paces = assignment
+            .moving
+            .iter()
+            .map(|(index, crew, weight)| {
+                let kind = rules
+                    .vehicles
+                    .get(self.vehicles.get(*index)?.kind as usize)?;
+                Some(vehicle_pace(
+                    rules,
+                    kind,
+                    self.reckoned_mode,
+                    *crew,
+                    *weight,
+                ))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let mut mode_paces = ModePaceCache::default();
+        let current_mode_pace = pace_of(
+            rules,
+            &self.vehicles,
+            &assignment,
+            self.reckoned_mode,
+            self.gone,
+            self.vehicles.is_empty(),
+        )
+        .0;
+        mode_paces.seed(self.reckoned_mode, current_mode_pace);
+        let remaining =
+            self.remaining_steps_cached(rules, now + u64::from(self.left == now), &mut mode_paces)?;
+        let behind = if self.phase == Phase::Homeward {
+            self.hours_behind_cached(rules, &mut mode_paces)?
+        } else {
+            0
+        };
+        let map_vehicle = if self.reckoned_cargo == self.cargo && self.reckoned == self.supplies {
+            assignment
+                .moving
+                .iter()
+                .zip(&vehicle_paces)
+                .filter_map(|((index, _, _), &pace)| {
+                    let vehicle = self.vehicles.get(*index)?;
+                    Some((pace, vehicle.kind, vehicle.number))
+                })
+                .min()
+                .map(|(_, kind, _)| kind)
+        } else {
+            self.map_vehicle(rules)
+        };
+        Some(PanelMetrics {
+            assignment,
+            vehicle_paces,
+            map_vehicle,
+            remaining,
+            behind,
+        })
     }
 
     pub(super) fn packed_cargo(&self) -> &[u64] {
@@ -779,5 +904,488 @@ impl Expedition {
         self.done = whole(0);
         self.loaded.clone_from(&self.market_packed_supplies);
         self.set_pace(rules)
+    }
+}
+
+#[cfg(test)]
+mod panel_metrics_tests {
+    use super::*;
+    use crate::expedition::{Delays, Speed, Term, ratio};
+
+    fn make_leg(mode: Mode, tide: Option<[i32; 2]>, distance: u64) -> Leg {
+        Leg {
+            tide,
+            mode,
+            terms: vec![Term {
+                work: whole(distance),
+                speed: Speed::Plain(3000),
+            }],
+            fixed: if tide.is_some() { whole(6) } else { whole(0) },
+            delays: if tide.is_some() {
+                Delays::AtStart
+            } else {
+                Delays::Along
+            },
+            key: [0; 4],
+            path: vec![[0, 0], [100, 100]],
+            along: Vec::new(),
+        }
+    }
+
+    fn make_test_trip(
+        rules: &Rules,
+        oats: usize,
+        out_legs: Vec<Leg>,
+        back_legs: Vec<Leg>,
+        vehicle_kind: Option<u32>,
+        people: u64,
+    ) -> Expedition {
+        let goods = rules.goods.len();
+        let mut cargo = vec![0; goods];
+        let mut supplies = vec![0; goods];
+        cargo[oats] = 1;
+        supplies[oats] = 1;
+        let initial_mode = out_legs[0].mode;
+        let vehicles = vehicle_kind
+            .map(|kind| {
+                vec![ExpeditionVehicle {
+                    number: 1,
+                    kind,
+                    worn_hours: whole(0),
+                }]
+            })
+            .unwrap_or_default();
+        let plan_vehicles = if vehicles.is_empty() {
+            Vec::new()
+        } else {
+            vec![0]
+        };
+        let mut trip = Expedition {
+            number: 7,
+            trader: 0,
+            plan: Plan {
+                market_days: 1,
+                back_load: None,
+                destination: 1,
+                out: out_legs,
+                back: back_legs,
+                vehicles: plan_vehicles,
+                people: vec![(0, people)],
+                cargo: cargo.clone(),
+                wanted: vec![0; goods],
+                supplies: supplies.clone(),
+                arrival: Some([100, 100]),
+                planned_food_kcal: 0,
+                planning_food: crate::food_expedition::FoodRoster::default(),
+            },
+            groups: vec![Group {
+                pop: 0,
+                count: people,
+                by_building: Vec::new(),
+                rows: Vec::new(),
+                paid: Vec::new(),
+            }],
+            vehicles,
+            cargo: cargo.clone(),
+            fleece: BTreeMap::new(),
+            supplies: supplies.clone(),
+            food: crate::food_expedition::FoodRoster::default(),
+            gone: false,
+            fed: None,
+            phase: Phase::Outbound,
+            traded: false,
+            received: vec![0; goods],
+            received_live: vec![0; goods],
+            received_spoilage: crate::spoilage::Ages::default(),
+            sold: vec![0; goods],
+            homeward_load: cargo.clone(),
+            market_packed_cargo: cargo.clone(),
+            market_packed_supplies: supplies.clone(),
+            market_appended: vec![0; goods],
+            market_departure_bought: cargo.clone(),
+            market_departure_supplies: supplies.clone(),
+            received_fleece: BTreeMap::new(),
+            cargo_spoilage: crate::spoilage::Ages::default(),
+            leg: 0,
+            done: ratio(1, 3),
+            pace_pm: 1000,
+            limiter: Limiter::Walkers,
+            reckoned: supplies.clone(),
+            reckoned_cargo: cargo,
+            reckoned_mode: initial_mode,
+            left: 100,
+            arrived: None,
+            daily: false,
+            loaded: supplies,
+        };
+        trip.set_pace(rules).unwrap();
+        trip
+    }
+
+    #[test]
+    fn panel_metrics_matches_individual_expedition_queries_across_modes_and_phases() {
+        let rules = crate::fixtures::shipped();
+        let oats = rules.goods.iter().position(|g| g.id == "oats").unwrap();
+        let land_kind = u32::try_from(
+            rules
+                .vehicles
+                .iter()
+                .position(|v| v.land_pace_pm.is_some())
+                .unwrap(),
+        )
+        .unwrap();
+        let water_kind = u32::try_from(
+            rules
+                .vehicles
+                .iter()
+                .position(|v| v.water.is_some())
+                .unwrap(),
+        )
+        .unwrap();
+        let land_people = rules.vehicles[land_kind as usize].crew_full.max(4);
+        let water_people = rules.vehicles[water_kind as usize].crew_full.max(4);
+        let trips = [
+            make_test_trip(
+                &rules,
+                oats,
+                vec![
+                    make_leg(Mode::Land, None, 6000),
+                    make_leg(Mode::Land, None, 12_000),
+                ],
+                vec![
+                    make_leg(Mode::Land, None, 12_000),
+                    make_leg(Mode::Land, None, 6000),
+                ],
+                Some(land_kind),
+                land_people,
+            ),
+            make_test_trip(
+                &rules,
+                oats,
+                vec![
+                    make_leg(Mode::Water, Some([530_000, -60_000]), 9000),
+                    make_leg(Mode::Water, None, 6000),
+                ],
+                vec![
+                    make_leg(Mode::Water, None, 6000),
+                    make_leg(Mode::Water, Some([530_000, -60_000]), 9000),
+                ],
+                Some(water_kind),
+                water_people,
+            ),
+            make_test_trip(
+                &rules,
+                oats,
+                vec![
+                    make_leg(Mode::Land, None, 6000),
+                    make_leg(Mode::Land, None, 9000),
+                ],
+                vec![
+                    make_leg(Mode::Land, None, 9000),
+                    make_leg(Mode::Land, None, 6000),
+                ],
+                None,
+                4,
+            ),
+        ];
+
+        for trip in &trips {
+            for (phase, leg, now, mutate_reckoned) in [
+                (Phase::Outbound, 0, 100, false),
+                (Phase::Outbound, 1, 105, false),
+                (Phase::Waiting, 1, 110, false),
+                (Phase::Homeward, 0, 120, false),
+                (Phase::Homeward, 1, 120, true),
+            ] {
+                let mut case = trip.clone();
+                case.phase = phase;
+                case.leg = leg;
+                if mutate_reckoned {
+                    case.reckoned[oats] = case.supplies[oats].saturating_sub(1);
+                }
+                let metrics = case.panel_metrics(&rules, now).unwrap();
+                assert_eq!(metrics.assignment, case.assignment(&rules).unwrap());
+                assert_eq!(metrics.vehicle_paces, case.vehicle_paces(&rules).unwrap());
+                assert_eq!(metrics.map_vehicle, case.map_vehicle(&rules));
+                assert_eq!(
+                    metrics.remaining,
+                    case.remaining_steps(&rules, now + u64::from(case.left == now))
+                        .unwrap()
+                );
+                let expected_behind = if case.phase == Phase::Homeward {
+                    case.hours_behind(&rules).unwrap()
+                } else {
+                    0
+                };
+                assert_eq!(metrics.behind, expected_behind);
+            }
+        }
+    }
+
+    fn uncached_leg_pace(trip: &Expedition, rules: &Rules, index: usize) -> Option<u32> {
+        if index == trip.leg as usize {
+            return Some(trip.pace_pm);
+        }
+        let mode = trip.way().get(index)?.mode;
+        Some(trip.reckon(rules, mode)?.0)
+    }
+
+    fn uncached_remaining_hours(trip: &Expedition, rules: &Rules) -> Option<Hours> {
+        if trip.phase == Phase::Waiting {
+            return Some(whole(0));
+        }
+        if trip.way().is_empty() {
+            return Some(whole(1));
+        }
+        let start = trip.leg as usize;
+        trip.way()
+            .iter()
+            .enumerate()
+            .skip(start)
+            .try_fold(whole(0), |sum, (index, leg)| {
+                let pace = uncached_leg_pace(trip, rules, index)?;
+                Some(
+                    sum + if index == start {
+                        leg.hours_left(&trip.done, pace)
+                    } else {
+                        leg.hours(pace)
+                    },
+                )
+            })
+    }
+
+    fn uncached_remaining_steps(trip: &Expedition, rules: &Rules, first: u64) -> Option<u64> {
+        let planned = u64::try_from(uncached_remaining_hours(trip, rules)?.ceil().to_integer())
+            .unwrap_or(u64::MAX);
+        let legs = trip.way();
+        let start = trip.leg as usize;
+        let mut done = trip.done.clone();
+        let gates = (start..legs.len())
+            .filter(|&index| legs[index].tide.is_some() && (index > start || done == whole(0)))
+            .count();
+        if gates == 0 {
+            return Some(planned);
+        }
+        let paces = (start..legs.len())
+            .map(|index| uncached_leg_pace(trip, rules, index))
+            .collect::<Option<Vec<_>>>()?;
+        let most = planned
+            .saturating_add(24 * gates as u64)
+            .min(MOST_FORECAST_STEPS);
+        let mut leg = start;
+        let ended = (0..most).find(|step| {
+            advance(
+                legs,
+                &mut leg,
+                &mut done,
+                whole(1),
+                |index| paces[index - start],
+                |_, _| {},
+                |gated| gate_open(rules, gated, first.saturating_add(*step)),
+            )
+        });
+        Some(ended.map_or(planned, |step| step + 1))
+    }
+
+    fn uncached_hours_behind(trip: &Expedition, rules: &Rules) -> Option<u64> {
+        let current = trip.leg as usize;
+        let (mut way, mut ahead) = (whole(0), whole(0));
+        for (index, leg) in trip.way().iter().enumerate() {
+            let pace = uncached_leg_pace(trip, rules, index)?;
+            let entered = if leg.tide.is_some() {
+                leg.entry()
+            } else {
+                whole(0)
+            };
+            way += leg.hours_left(&entered, pace);
+            if index >= current {
+                let done = if index == current {
+                    trip.done.clone().max(entered)
+                } else {
+                    entered
+                };
+                ahead += leg.hours_left(&done, pace);
+            }
+        }
+        u64::try_from((way.ceil() - ahead.ceil()).to_integer()).ok()
+    }
+
+    fn make_mixed_mode_fixture() -> (Rules, usize, Expedition) {
+        let mut rules = crate::fixtures::shipped();
+        let oats = rules.goods.iter().position(|g| g.id == "oats").unwrap();
+        let ox_idx = rules
+            .vehicles
+            .iter()
+            .position(|v| v.id == "ox_cart")
+            .unwrap();
+        let currach_idx = rules
+            .vehicles
+            .iter()
+            .position(|v| v.id == "currach")
+            .unwrap();
+        // Allow ox_cart and currach to carry each other so one route traverses Land and Water
+        // with distinct mode paces.
+        rules.vehicles[ox_idx].carries_ml = 2_500_000;
+        rules.vehicles[ox_idx].carried_ml = Some(2_500_000);
+        let ox_kind = u32::try_from(ox_idx).unwrap();
+        let currach_kind = u32::try_from(currach_idx).unwrap();
+        let people = rules.vehicles[ox_idx]
+            .crew_full
+            .max(rules.vehicles[currach_idx].crew_full)
+            .max(6);
+
+        let mixed_out = vec![
+            make_leg(Mode::Land, None, 6000),
+            make_leg(Mode::Water, Some([530_000, -60_000]), 9000),
+            make_leg(Mode::Land, None, 12_000),
+        ];
+        let mixed_back = vec![
+            make_leg(Mode::Land, None, 12_000),
+            make_leg(Mode::Water, Some([530_000, -60_000]), 9000),
+            make_leg(Mode::Land, None, 6000),
+        ];
+        let mut mixed = make_test_trip(&rules, oats, mixed_out, mixed_back, Some(ox_kind), people);
+        mixed.vehicles.push(ExpeditionVehicle {
+            number: 2,
+            kind: currach_kind,
+            worn_hours: whole(0),
+        });
+        mixed.plan.vehicles = vec![0, 1];
+        mixed.set_pace(&rules).unwrap();
+        (rules, oats, mixed)
+    }
+
+    #[test]
+    fn mixed_mode_forecasts_match_uncached_per_leg_reckoning() {
+        let (rules, oats, mixed) = make_mixed_mode_fixture();
+
+        let land_pace = mixed.reckon(&rules, Mode::Land).unwrap().0;
+        let water_pace = mixed.reckon(&rules, Mode::Water).unwrap().0;
+        assert_ne!(land_pace, water_pace);
+
+        for (phase, leg, now, mutate_reckoned) in [
+            (Phase::Outbound, 0, 100, false),
+            (Phase::Outbound, 1, 105, false),
+            (Phase::Outbound, 2, 110, false),
+            (Phase::Waiting, 2, 115, false),
+            (Phase::Homeward, 0, 120, false),
+            (Phase::Homeward, 1, 125, true),
+            (Phase::Homeward, 2, 130, false),
+        ] {
+            let mut case = mixed.clone();
+            case.phase = phase;
+            case.leg = leg;
+            case.set_pace(&rules).unwrap();
+            if mutate_reckoned {
+                case.reckoned[oats] = case.supplies[oats].saturating_sub(1);
+            }
+            let first = now + u64::from(case.left == now);
+            assert_eq!(
+                case.remaining_hours(&rules),
+                uncached_remaining_hours(&case, &rules)
+            );
+            assert_eq!(
+                case.remaining_steps(&rules, first),
+                uncached_remaining_steps(&case, &rules, first)
+            );
+            assert_eq!(
+                case.hours_behind(&rules),
+                uncached_hours_behind(&case, &rules)
+            );
+            let metrics = case.panel_metrics(&rules, now).unwrap();
+            assert_eq!(
+                metrics.remaining,
+                uncached_remaining_steps(&case, &rules, first).unwrap()
+            );
+            let expected_behind = if case.phase == Phase::Homeward {
+                uncached_hours_behind(&case, &rules).unwrap()
+            } else {
+                0
+            };
+            assert_eq!(metrics.behind, expected_behind);
+        }
+    }
+
+    #[test]
+    fn consumed_supplies_preserve_held_current_leg_pace_in_forecasts_and_metrics() {
+        let (rules, oats, mixed) = make_mixed_mode_fixture();
+        // Consuming actual supplies after set_pace changes the fresh pace while keeping the
+        // held current-leg pace_pm and saved reckoning intact; forecasts and panel_metrics must
+        // keep using the held pace on the current leg and the lighter fresh pace on other legs.
+        let heavy_units = (200_000 / rules.goods[oats].weight_g.max(1))
+            .min(200_000 / rules.goods[oats].volume_ml.max(1))
+            .max(1);
+        for (phase, now) in [(Phase::Outbound, 105), (Phase::Homeward, 120)] {
+            let mut consumed = mixed.clone();
+            consumed.supplies[oats] = heavy_units;
+            consumed.loaded[oats] = heavy_units;
+            consumed.plan.supplies[oats] = heavy_units;
+            consumed.market_packed_supplies[oats] = heavy_units;
+            consumed.market_departure_supplies[oats] = heavy_units;
+            consumed.phase = phase;
+            consumed.leg = 0;
+            consumed.set_pace(&rules).unwrap();
+            let held_pace = consumed.pace_pm;
+            consumed.supplies[oats] = 0;
+            let fresh_pace = consumed.reckon(&rules, Mode::Land).unwrap().0;
+            assert_ne!(held_pace, fresh_pace);
+            let first = now + u64::from(consumed.left == now);
+            assert_eq!(
+                consumed.remaining_hours(&rules),
+                uncached_remaining_hours(&consumed, &rules)
+            );
+            assert_eq!(
+                consumed.remaining_steps(&rules, first),
+                uncached_remaining_steps(&consumed, &rules, first)
+            );
+            assert_eq!(
+                consumed.hours_behind(&rules),
+                uncached_hours_behind(&consumed, &rules)
+            );
+            let metrics = consumed.panel_metrics(&rules, now).unwrap();
+            assert_eq!(
+                metrics.remaining,
+                uncached_remaining_steps(&consumed, &rules, first).unwrap()
+            );
+            let expected_behind = if phase == Phase::Homeward {
+                uncached_hours_behind(&consumed, &rules).unwrap()
+            } else {
+                0
+            };
+            assert_eq!(metrics.behind, expected_behind);
+        }
+    }
+
+    #[test]
+    fn impossible_future_mode_returns_none_even_when_current_leg_assigns() {
+        let rules = crate::fixtures::shipped();
+        let oats = rules.goods.iter().position(|g| g.id == "oats").unwrap();
+        let ox_idx = rules
+            .vehicles
+            .iter()
+            .position(|v| v.id == "ox_cart")
+            .unwrap();
+        let ox_kind = u32::try_from(ox_idx).unwrap();
+        let people = rules.vehicles[ox_idx].crew_full.max(4);
+        // Valid current Land leg followed by an impossible Water leg (no boat) must return None.
+        let impossible = make_test_trip(
+            &rules,
+            oats,
+            vec![
+                make_leg(Mode::Land, None, 6000),
+                make_leg(Mode::Water, None, 9000),
+            ],
+            vec![
+                make_leg(Mode::Water, None, 9000),
+                make_leg(Mode::Land, None, 6000),
+            ],
+            Some(ox_kind),
+            people,
+        );
+        assert!(impossible.assignment(&rules).is_some());
+        assert_eq!(impossible.remaining_hours(&rules), None);
+        assert_eq!(impossible.remaining_steps(&rules, 101), None);
+        assert_eq!(impossible.hours_behind(&rules), None);
+        assert_eq!(impossible.panel_metrics(&rules, 100), None);
     }
 }

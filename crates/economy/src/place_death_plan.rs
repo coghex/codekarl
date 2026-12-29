@@ -189,16 +189,25 @@ pub(crate) struct PopEligibilityPlan<'a> {
 }
 
 impl<'a> PopEligibilityPlan<'a> {
-    pub(crate) fn from_table(table: &RulesEligibilityTable<'_>, pop: &'a crate::PopState) -> Self {
-        let mut diseases = Vec::new();
+    pub(crate) fn new(table: &RulesEligibilityTable<'_>) -> Self {
+        Self {
+            has_plague: table.has_plague,
+            diseases: Vec::new(),
+            conditions: Vec::new(),
+        }
+    }
+
+    pub(crate) fn populate(&mut self, table: &RulesEligibilityTable<'_>, pop: &'a crate::PopState) {
+        self.has_plague = table.has_plague;
+        self.diseases.clear();
         if !pop.disease_state.diseases.is_empty() {
             for &id in &table.disease_ids {
                 if let Some(track) = pop.disease_state.diseases.get(id) {
-                    diseases.push(track);
+                    self.diseases.push(track);
                 }
             }
         }
-        let mut conditions = Vec::new();
+        self.conditions.clear();
         if let Some(roster) = &pop.condition_states {
             let ids = roster.ids();
             for &(id, kind) in &table.condition_ids {
@@ -208,14 +217,9 @@ impl<'a> PopEligibilityPlan<'a> {
                         ConditionKind::Haemochromatosis => ConditionCheck::Haemochromatosis(pos),
                         ConditionKind::Standard => ConditionCheck::Standard(pos),
                     };
-                    conditions.push(check);
+                    self.conditions.push(check);
                 }
             }
-        }
-        Self {
-            has_plague: table.has_plague,
-            diseases,
-            conditions,
         }
     }
 

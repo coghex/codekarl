@@ -559,7 +559,7 @@ pub(super) fn snapshot_at(hour: u8, speed: u8, paused: Option<PauseReason>) -> S
         economy: None,
         expeditions: Arc::new(Vec::new()),
         pop_trade: Arc::new(Vec::new()),
-        weather: BTreeMap::new(),
+        weather: Arc::new(BTreeMap::new()),
         events: Arc::new(Vec::new()),
         events_revision: 0,
         world: 0,

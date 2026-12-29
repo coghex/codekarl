@@ -58,7 +58,7 @@ pub(crate) struct SimSnapshot {
     pub(crate) expeditions: Arc<Vec<super::expedition_map::ExpeditionMap>>,
     pub(crate) pop_trade: Arc<Vec<super::trade_panel::PopTrade>>,
     /// Weather computed from the state at this hour, independent of the economy revision.
-    pub(crate) weather: HourlyWeather,
+    pub(crate) weather: Arc<HourlyWeather>,
     /// Event rows at this revision.
     pub(crate) events: Arc<Vec<super::events::Event>>,
     pub(crate) events_revision: u64,
@@ -92,8 +92,10 @@ impl SimSnapshot {
             || self.log_choices != other.log_choices
             || self.economy_revision != other.economy_revision
             || self.history_revision != other.history_revision
-            || self.expeditions != other.expeditions
-            || self.pop_trade != other.pop_trade
+            || (!Arc::ptr_eq(&self.expeditions, &other.expeditions)
+                && self.expeditions != other.expeditions)
+            || (!Arc::ptr_eq(&self.pop_trade, &other.pop_trade)
+                && self.pop_trade != other.pop_trade)
             || self.events_revision != other.events_revision
             || self.world != other.world
     }

@@ -3,19 +3,25 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import ctypes
+import ctypes.util
+import fcntl
+import functools
 import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from environment import lock
-from gate import lease
+from gate import lease, owned
 from gate.records import (
     AcceptedPointer,
     DocsRestoreReceipt,
@@ -112,10 +118,177 @@ def fingerprint(repo: Path) -> Fingerprint:
     return {"hashes": sorted(hashes(repo)), "files": files(repo)}
 
 
+CLONE_NOFOLLOW = 0x1  # macOS clonefile(2): never follow a link
+
+
+class _NoFastCopy(Exception):  # a reason for the ordinary clone, not a failure
+    """This source cannot be copied file by file; Pijul's own clone may still work."""
+
+
+@functools.cache
+def _libc() -> ctypes.CDLL:
+    return ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+
+
+def _clonefile(source: Path, destination: Path) -> None:
+    """Make `destination` a copy-on-write copy of a regular file, or raise: never copy its bytes."""
+    if not stat.S_ISREG(source.lstat().st_mode):
+        raise _NoFastCopy(f"{source} is not a regular file")
+    if _libc().clonefile(os.fsencode(source), os.fsencode(destination), CLONE_NOFOLLOW) != 0:
+        number = ctypes.get_errno()
+        raise OSError(number, os.strerror(number), str(source))
+
+
+@contextlib.contextmanager
+def _no_writer(pristine: Path) -> Iterator[None]:
+    """Keep every Pijul write out of a repository's database, as a reader of Pijul's own does."""
+    descriptors: list[int] = []
+    deadline = time.monotonic() + lease.WAIT
+    try:
+        for name in ("db.lock0", "db.lock1"):
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK  # opening a pipe would wait
+            descriptors.append(os.open(pristine / name, flags))
+            if not stat.S_ISREG(os.fstat(descriptors[-1]).st_mode):
+                raise _NoFastCopy(f"{pristine / name} is not a regular file")
+            while True:
+                try:
+                    fcntl.flock(descriptors[-1], fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise _NoFastCopy(
+                            f"its database stayed locked for {lease.WAIT:g} s"
+                        ) from None
+                    time.sleep(lease.POLL)
+        yield
+    finally:
+        for descriptor in descriptors:
+            os.close(descriptor)
+
+
+def _copy_database(source: Path, copy: Path) -> None:
+    def identity() -> tuple[int, int, int]:
+        info = (source / "db").lstat()
+        return info.st_dev, info.st_ino, info.st_size
+
+    with _no_writer(source):
+        before = identity()
+        _clonefile(source / "db", copy / "db")
+        after = identity()
+    if before != after:
+        raise RuntimeError(f"{source / 'db'} changed while it was copied; rerun the command")
+
+
+def _copy_store(source: Path, copy: Path, recorded: set[str]) -> None:
+    """Copy what `.pijul` holds of the recorded changes. Its settings and approvals stay behind."""
+    identities = source / "identities"
+    needed = [source, source / "pristine", source / "changes"]
+    if identities.exists() or identities.is_symlink():
+        needed.append(identities)
+    for directory in needed:
+        if not stat.S_ISDIR(directory.lstat().st_mode):
+            raise _NoFastCopy(f"{directory} is not a directory")
+    for part in ("pristine", "changes", "identities"):
+        (copy / part).mkdir(parents=True)
+    _copy_database(source / "pristine", copy / "pristine")
+    for prefix in sorted({change[:2] for change in recorded}):
+        if not stat.S_ISDIR((source / "changes" / prefix).lstat().st_mode):
+            raise _NoFastCopy(f"{source / 'changes' / prefix} is not a directory")
+        (copy / "changes" / prefix).mkdir()
+    for change in sorted(recorded):
+        name = Path("changes", change[:2], f"{change[2:]}.change")
+        _clonefile(source / name, copy / name)
+    for identity in sorted(identities.iterdir()) if identities in needed else []:
+        _clonefile(identity, copy / "identities" / identity.name)
+
+
+def _toml_string(text: str) -> str:
+    return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def _fast_copy(source: Path, copy: Path, recorded: set[str]) -> None:
+    """Build in `copy` what a local `pijul clone` of `source` gives, out of copies of its files.
+
+    Pijul tells the repositories that it pulls from apart by the identity of their channel, so the
+    copy forks `main` for one of its own. `pijul reset` then writes the recorded files."""
+    if pijul(source, "channel").splitlines() != ["* main"]:
+        raise _NoFastCopy("it has another channel than main")
+    try:
+        _copy_store(source / ".pijul", copy / ".pijul", recorded)
+        (copy / ".pijul/config.toml").write_text(
+            f"default_remote = {_toml_string(str(source.resolve()))}\n"
+        )
+    except OSError as error:
+        raise _NoFastCopy(str(error)) from error
+    try:
+        pijul(copy, "fork", "ck-copy", "--channel", "main")
+        pijul(copy, "channel", "rename", "main", "ck-source")
+        pijul(copy, "channel", "rename", "ck-copy", "main")
+        pijul(copy, "channel", "delete", "ck-source")
+        pijul(copy, "reset")
+    except RuntimeError as error:
+        raise _NoFastCopy(str(error)) from error
+
+
+@contextlib.contextmanager
+def _leased(source: Path) -> Iterator[int]:
+    """The lease on `source` that this process holds already, or else one for this copy."""
+    for descriptor, _ in lease.held():
+        if _names(source, descriptor):
+            yield descriptor
+            return
+    with lease.leased(source) as descriptor:
+        yield descriptor
+
+
+def _names(path: Path, descriptor: int) -> bool:
+    """Whether the path still names the directory that is open."""
+    try:
+        return os.path.samestat(path.stat(), os.fstat(descriptor))
+    except OSError:
+        return False
+
+
+def _recorded(repo: Path) -> set[str]:
+    return set(pijul(repo, "log", "--channel", "main", "--hash-only").splitlines())
+
+
 def clone(source: Path, destination: Path, hub: Path) -> None:
+    """Make `destination` a new repository with what is recorded in `source`, and nothing else of it.
+
+    It is built and checked in a private container and gets its name last, so the name never shows
+    an unfinished copy. Where files cannot be cloned, Pijul's own clone does the work (CK-841)."""
     destination.parent.mkdir(parents=True, exist_ok=True)
-    pijul(source, "clone", source, destination)
-    (destination / ".ck-hub").write_text(str(hub) + "\n")
+    with _leased(source) as descriptor:
+        before = _recorded(source)
+        container = owned.Container(destination.parent, f".{destination.name}-copy-")
+        try:
+            copy = container.path / "fast"
+            try:
+                _fast_copy(source, copy, before)
+            except _NoFastCopy as reason:
+                print(f"ck: ordinary Pijul clone of {source}: {reason}", file=sys.stderr)
+                copy = container.path / "clone"
+                pijul(source, "clone", source, copy)
+            with (copy / ".ck-hub").open("x") as marker:
+                marker.write(f"{hub}\n")
+            if pijul(copy, "channel").splitlines() != ["* main"]:
+                raise RuntimeError(f"the copy of {source} is not on its one channel main")
+            clean(copy)
+            if _recorded(copy) != before:
+                raise RuntimeError(f"the copy of {source} has not the changes recorded there")
+            # Last of all, so that nothing runs between this look at the source and the name.
+            if _recorded(source) != before or not _names(source, descriptor):
+                raise RuntimeError(f"{source} changed while it was copied; rerun the command")
+            try:
+                container.promote(copy.name, destination.name)
+            except FileExistsError as error:
+                raise RuntimeError(f"{destination} exists already") from error
+        finally:
+            try:
+                container.discard()
+            finally:
+                container.close()
 
 
 def pull(repo: Path, source: Path, changes: Sequence[str]) -> list[object]:
