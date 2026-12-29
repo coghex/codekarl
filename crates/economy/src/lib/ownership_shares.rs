@@ -57,6 +57,12 @@ pub(super) fn is_craft_workshop(kind: &str) -> bool {
     )
 }
 
+/// Whether the start keeps peasants without work for the places of a building, to become labourers there: a craft workshop or a lumber
+/// camp (CK-821).
+pub(super) fn is_workshop_or_camp(kind: &str) -> bool {
+    kind == "lumber_camp" || is_craft_workshop(kind)
+}
+
 /// Whether a building's owners are the pops that work it, as a farm's are (the wright's workshop is one: CK-495).
 #[must_use]
 pub fn is_farm_like(kind: &str) -> bool {

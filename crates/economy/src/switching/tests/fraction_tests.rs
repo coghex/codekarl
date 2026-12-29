@@ -37,6 +37,8 @@ mod level_distance;
 mod level_output_cache;
 #[path = "material_moves.rs"]
 mod material_moves;
+#[path = "mixed_jobs.rs"]
+mod mixed_jobs;
 #[path = "ore_claims.rs"]
 mod ore_claims;
 #[path = "output_reuse.rs"]

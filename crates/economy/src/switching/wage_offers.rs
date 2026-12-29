@@ -298,12 +298,22 @@ pub(crate) fn commit_wage_offers_for_days(
             let weight = Fraction::ratio(u128::from(job.wage_weight_pm), 1000);
             let cap = p.mul(&weight);
             let share = cap.mul(&Fraction::ratio(u128::from(def.labour_share_pm), 1000));
-            let minimum = place
+            let living = place
                 .pops
                 .iter()
                 .filter(|pop| {
                     job.pop_types.contains(&pop.kind) && (pop.workers > 0 || pop.dependents > 0)
                 })
+                .collect::<Vec<_>>();
+            // Monks and nuns ask no wage: beside them a job of several kinds offers what its paid kinds need (CK-818).
+            let asks_a_wage = |pop: &PopState| {
+                let mut kinds = rules.pop_types.iter();
+                kinds.any(|kind| kind.id == pop.kind && kind.min_wage_pm > 0)
+            };
+            let paid_only = job.is_mixed() && living.iter().any(|pop| asks_a_wage(pop));
+            let minimum = living
+                .into_iter()
+                .filter(|pop| !paid_only || asks_a_wage(pop))
                 .map(|pop| {
                     crate::wages::pop_minimum_wage(rules, &place.prices_milli, pop, &pop.kind)
                         .ok_or_else(|| {
@@ -324,11 +334,11 @@ pub(crate) fn commit_wage_offers_for_days(
                     continue;
                 }
                 for candidate in building_job_pools(other_def, other)? {
-                    if !candidate
-                        .job
-                        .pop_types
-                        .iter()
-                        .any(|kind| job.pop_types.contains(kind))
+                    let kinds = &candidate.job.pop_types;
+                    let for_clergy_only =
+                        !kinds.is_empty() && kinds.iter().all(|kind| kind == "clergy");
+                    if !kinds.iter().any(|kind| job.pop_types.contains(kind))
+                        || (job.is_mixed() && for_clergy_only)
                     {
                         continue;
                     }

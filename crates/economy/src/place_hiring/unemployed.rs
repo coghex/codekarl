@@ -30,6 +30,11 @@ pub(crate) fn most_idle<'a>(asked: impl Iterator<Item = Idle<'a>>) -> Option<usi
         .map(|row| row.pop)
 }
 
+/// Whether among `people` is somebody of a sex the job has `room` for.
+pub(super) fn has_room(people: &SexCounts, room: &SexCounts) -> bool {
+    people.women.min(room.women) > 0 || people.men.min(room.men) > 0
+}
+
 /// Fill one job's turn from eligible unemployed adults; returns the hires made.
 /// Call only after quitter and movement sources are exhausted. The caller supplies
 /// the remaining budget and invokes targeted jobs in both passes and untargeted
@@ -130,16 +135,6 @@ pub fn unemployed_turn(
         if occupied.men.checked_add(occupied.women).ok_or_else(fail)? >= places {
             break;
         }
-        let available = |sex| {
-            order.iter().try_fold(0_u128, |sum, &index| {
-                let count = &free[index];
-                sum.checked_add(u128::from(if sex == Sex::Woman {
-                    count.women
-                } else {
-                    count.men
-                }))
-            })
-        };
         let women_max = job.sex_max.as_ref().map_or(1000, |v| v.women);
         let men_max = job.sex_max.as_ref().map_or(1000, |v| v.men);
         let room = SexCounts {
@@ -149,6 +144,20 @@ pub fn unemployed_turn(
             men: crate::population::sex_capacity(places, men_max)
                 .ok_or_else(fail)?
                 .saturating_sub(occupied.men),
+        };
+        // Without a target the sex is drawn among the first kind that has somebody for the job, not among all (CK-818).
+        let asked = order
+            .iter()
+            .find(|&&index| has_room(&free[index], &room))
+            .filter(|_| job.is_mixed() && job.sex_target.is_none())
+            .map(|&index| next.pops[index].kind.as_str());
+        let available = |sex| {
+            order
+                .iter()
+                .filter(|&&index| asked.is_none_or(|kind| next.pops[index].kind == kind))
+                .try_fold(0_u128, |sum, &index| {
+                    sum.checked_add(u128::from(free[index].of(sex)))
+                })
         };
         let pool = SexCounts {
             women: u64::try_from(available(Sex::Woman).ok_or_else(fail)?).unwrap_or(u64::MAX),

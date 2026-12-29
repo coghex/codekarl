@@ -436,6 +436,7 @@ fn monthly_storage_hiring_fills_all_keeper_places_without_intake_cap() {
             leave: &leave,
             eligible: &eligible,
             pass: 1,
+            pop_types: &[],
         },
     )
     .unwrap();

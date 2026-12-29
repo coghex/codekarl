@@ -147,6 +147,38 @@ impl Schedule {
         Ok(Self { used, credits })
     }
 
+    /// Where the day lies in the season of `good`, if the homes take their part of such a lot before the workshops.
+    fn place_in_season<'a>(
+        &self,
+        rules: &'a Rules,
+        day: &SurplusDay<'_>,
+        building: &BuildingState,
+        good: usize,
+    ) -> Result<Option<(&'a [u16], SeasonDay)>, DataError> {
+        if day.origin != Origin::Raw || !self.used.get(good).copied().unwrap_or(false) {
+            return Ok(None);
+        }
+        let Some(season) = seasons_of(rules, building, good)?
+            .into_iter()
+            .flatten()
+            .next()
+        else {
+            return Ok(None);
+        };
+        Ok(season_day(season, day.date)?.map(|place| (season, place)))
+    }
+
+    /// Whether a lot of `good` that `building` cut on this day goes by the schedule, even if that gives the homes nothing.
+    pub(crate) fn applies(
+        &self,
+        rules: &Rules,
+        day: &SurplusDay<'_>,
+        building: &BuildingState,
+        good: usize,
+    ) -> Result<bool, DataError> {
+        Ok(self.place_in_season(rules, day, building, good)?.is_some())
+    }
+
     /// How many of a lot of `good`, which `building` cut or dug and cannot keep, each home takes before the workshops of its place: by
     /// the rounds of `day`, up to what brings the home back on schedule.
     pub(crate) fn shares(
@@ -158,17 +190,8 @@ impl Schedule {
         (good, units): (usize, u64),
     ) -> Result<Vec<u64>, DataError> {
         let nothing = vec![0; homes.pops.len()];
-        if day.origin != Origin::Raw || !self.used.get(good).copied().unwrap_or(false) {
-            return Ok(nothing);
-        }
-        let Some(season) = seasons_of(rules, building, good)?
-            .into_iter()
-            .flatten()
-            .next()
+        let Some((season, place_in_season)) = self.place_in_season(rules, day, building, good)?
         else {
-            return Ok(nothing);
-        };
-        let Some(place_in_season) = season_day(season, day.date)? else {
             return Ok(nothing);
         };
         let span = days_to_cover(rules, building, good, day.origin, day.date)?;

@@ -232,6 +232,7 @@ fn fish_wanted_and_never_offered_climbs_to_one_and_a_half_times_base_and_stays()
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![inland_place(
             &rules,
             vec![inland_pop(&rules, "peasant", 100, &[("wool", 1_000_000)])],
@@ -269,6 +270,7 @@ fn eating_does_not_depend_on_the_fish_share() {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![inland_place(
             &rules,
             vec![inland_pop(&rules, "peasant", 100, &[("oats", 1000)])],

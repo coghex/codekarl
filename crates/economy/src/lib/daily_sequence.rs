@@ -90,6 +90,7 @@ fn stage_daily_state(state: &EconomyState) -> EconomyState {
         waters: state.waters.clone(),
         next_pop_serial: state.next_pop_serial,
         provisional_opening: state.provisional_opening,
+        opening_peasant_reservations: state.opening_peasant_reservations.clone(),
     }
 }
 

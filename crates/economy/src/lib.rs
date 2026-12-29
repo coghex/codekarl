@@ -390,6 +390,8 @@ pub use daily_requests::{run_daily_economy, run_noon_economy};
 use daily_sequence::run_daily_economy_impl;
 
 pub use economy_state::EconomyState;
+#[doc(hidden)]
+pub use economy_state::OpeningPeasantReservations;
 pub use economy_state::PlaceState;
 pub use economy_state::PlaceWaters;
 pub use economy_state::Waters;
@@ -585,6 +587,8 @@ pub use opening_buildings::craft_workshop;
 use opening_buildings::place_camp;
 pub use opening_buildings::wright_workshop;
 
+#[doc(hidden)]
+pub use opening_employment::HeldPeasant;
 use opening_employment::fill_starting_employment;
 pub use opening_employment::reconcile_named_staff;
 use opening_employment::select_provisional_release;
@@ -599,7 +603,7 @@ use opening_level_selection::assign_building_levels;
 use opening_level_selection::level_candidates;
 use opening_level_selection::{BuildingAssignment, Ground, KeptLevels, Opening};
 use opening_level_selection::{
-    PlaceNeed, cheapest_pan, divide_place, has_salt_pans, with_dairy_herds,
+    PlaceNeed, burns_only_fuel, cheapest_pan, divide_place, has_salt_pans, with_dairy_herds,
 };
 use opening_level_selection::{keeps_sheep, kept_levels};
 
@@ -618,6 +622,7 @@ use opening_shearing::{opening_output_for_records, opening_output_of_herds};
 
 use overflow_routes::alms_order;
 use overflow_routes::needs_draw_order;
+use overflow_routes::open_to_surplus;
 use overflow_routes::receive_storehouse_at;
 pub use overflow_routes::route_daily_raw;
 pub use overflow_routes::route_daily_recipe;
@@ -637,6 +642,7 @@ use owner_turn::TurnPool;
 use ownership_shares::ForgottenOwner;
 use ownership_shares::is_craft_workshop;
 pub use ownership_shares::is_farm_like;
+use ownership_shares::is_workshop_or_camp;
 use ownership_shares::opening_recipe_culture;
 use ownership_shares::record_workshop_owners;
 use ownership_shares::resolve_emptied_pop;

@@ -1056,6 +1056,11 @@ impl Rules {
                         .pop_types
                         .iter()
                         .any(|kind| !self.pop_types.iter().any(|pop| pop.id == *kind))
+                    || job
+                        .pop_types
+                        .iter()
+                        .enumerate()
+                        .any(|(at, kind)| job.pop_types[..at].contains(kind))
                 {
                     return Err(refuse(
                         format!("buildings[{index}].jobs.{}", job.id),

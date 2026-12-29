@@ -3,7 +3,8 @@
 use super::{
     BTreeMap, BuildingState, BuildingType, CounterBuckets, DataError, EconomyState, JobPool,
     PopConsumption, PopGenetics, PopState, Rules, births, building_job_pools, clothing, cold,
-    deaths, disease, fill_starting_employment, level_job_pools, missing_data, population, weight,
+    deaths, disease, fill_starting_employment, is_workshop_or_camp, level_job_pools, missing_data,
+    population, weight,
 };
 
 /// The heads (workers and dependents) of every culture with a pop, over all places.
@@ -128,7 +129,8 @@ impl<'a> EstateHousehold<'a> {
     }
 
     /// The place's pops with the smallest household that leaves no counted place empty when `buildings` hire as the
-    /// opening does. Beside a monastery or nunnery that house and its own labourers are left out of the trial.
+    /// opening does. Beside a monastery or nunnery that house and its own labourers are left out of the trial. So are the workshops and
+    /// camps, which hire labourers only after the demesne (CK-821).
     pub(super) fn fitted(&self, buildings: &[BuildingState]) -> Result<Vec<PopState>, DataError> {
         let religious =
             |building: &BuildingState| ["monastery", "nunnery"].contains(&building.kind.as_str());
@@ -142,7 +144,7 @@ impl<'a> EstateHousehold<'a> {
         }
         let mut hiring = buildings
             .iter()
-            .filter(|building| !religious(building))
+            .filter(|building| !religious(building) && !is_workshop_or_camp(&building.kind))
             .cloned()
             .collect::<Vec<_>>();
         let demesne = hiring

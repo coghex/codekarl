@@ -12,6 +12,7 @@ pub(super) fn accounting_state(workers: u64, dependents: u64) -> EconomyState {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![reserve_test_place(reserve_test_pop(workers), Vec::new())],
         trade: TradeCounters::default(),
     };

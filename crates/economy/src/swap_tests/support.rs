@@ -113,6 +113,16 @@ pub(crate) fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize
     }
 }
 
+/// Let a building's workers below its head be of these kinds, in this order: for tests of what does not turn on the shipped lists.
+pub(crate) fn hire_kinds(rules: &mut Rules, building: &str, kinds: &[&str]) {
+    let mut buildings = rules.buildings.iter_mut();
+    let building = buildings.find(|item| item.id == building).unwrap();
+    let jobs = building.methods.iter_mut().flat_map(|item| &mut item.jobs);
+    for job in jobs.filter(|job| !job.manager) {
+        job.pop_types = kinds.iter().map(|&kind| kind.to_owned()).collect();
+    }
+}
+
 pub(crate) fn add_building(
     rules: &Rules,
     place: &mut PlaceState,
@@ -182,6 +192,7 @@ pub(crate) fn exchange(rules: &Rules, place: &mut PlaceState) {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![place.clone()],
         trade: TradeCounters::default(),
     };

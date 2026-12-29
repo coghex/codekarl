@@ -110,8 +110,10 @@ pub(super) fn commit_hire_inner(
         HireSource::Movement {
             source_place,
             source_pop,
+            destination_kind: kind,
         } => {
-            if *source_place >= next.places.len()
+            if input.job.newcomers_become() != Some(kind.as_str())
+                || *source_place >= next.places.len()
                 || *source_pop >= next.places[*source_place].pops.len()
                 || next_leave
                     .get(*source_place)
@@ -140,12 +142,6 @@ pub(super) fn commit_hire_inner(
                 sex: input.selected.choice.sex,
                 employment,
             }];
-            let kind = input
-                .job
-                .pop_types
-                .iter()
-                .find(|kind| kind.as_str() == "clergy" || kind.as_str() == "labourer")
-                .ok_or_else(fail)?;
             if *source_place == destination {
                 let culture = next.places[destination].pops[*source_pop].culture.clone();
                 let religion = next.places[destination].pops[*source_pop].religion.clone();

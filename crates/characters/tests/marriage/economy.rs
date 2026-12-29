@@ -77,6 +77,7 @@ fn economy(source: PopState, destination: PopState) -> EconomyState {
         waters: ck_economy::Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: ck_economy::OpeningPeasantReservations::default(),
         places: vec![place("a", destination), place("b", source)],
         trade: TradeCounters::default(),
     }

@@ -28,6 +28,7 @@ mod hourly_world;
 mod household_movement;
 mod idle_households;
 mod job_animals;
+mod mixed_jobs;
 mod monthly_hiring;
 mod movement_recruitment;
 mod noon_hiring;

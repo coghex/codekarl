@@ -30,6 +30,39 @@ pub struct ProductionJob {
     pub manager: bool,
 }
 
+/// How a job that several kinds of people may hold asks them (CK-818).
+impl ProductionJob {
+    /// Whether several kinds of people may hold it.
+    pub(crate) const fn is_mixed(&self) -> bool {
+        self.pop_types.len() > 1
+    }
+
+    /// Whether it takes this kind before the month's ordinary hiring: of several kinds only the first.
+    pub(crate) fn takes_ahead(&self, kind: &str) -> bool {
+        if self.is_mixed() {
+            self.pop_types[0] == kind
+        } else {
+            self.pop_types.iter().any(|item| item == kind)
+        }
+    }
+
+    /// The kinds asked after the first.
+    pub(crate) fn later_kinds(&self) -> &[String] {
+        self.pop_types.get(1..).unwrap_or_default()
+    }
+
+    /// Whether the start asks its later kinds only once the peasants without work had their turn to become labourers (CK-707).
+    pub(crate) fn asks_peasants_second(&self) -> bool {
+        self.is_mixed() && self.pop_types[0] == "labourer"
+    }
+
+    /// The kind that people from other work or other places become when they take it.
+    pub(crate) fn newcomers_become(&self) -> Option<&str> {
+        let first = self.pop_types.first()?.as_str();
+        matches!(first, "clergy" | "labourer").then_some(first)
+    }
+}
+
 /// The input a recipe draws from a building's herd or goods.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]

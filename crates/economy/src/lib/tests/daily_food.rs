@@ -232,6 +232,7 @@ fn daily_eating_opens_only_whole_goods_and_drifts_needs() {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![PlaceState {
             month_food_reference: None,
             market: good_market::Market::default(),
@@ -377,6 +378,7 @@ fn zero_population_skips_food_and_ticking_divisions() {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![PlaceState {
             month_food_reference: None,
             market: good_market::Market::default(),

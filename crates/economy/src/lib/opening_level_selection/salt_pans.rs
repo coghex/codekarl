@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// Whether each recipe of `method` takes fuel and no other input, and there is no other work in it.
-fn burns_only_fuel(method: &Method) -> bool {
+pub(crate) fn burns_only_fuel(method: &Method) -> bool {
     !method.recipes.is_empty()
         && method.resource == "none"
         && method.herding.is_none()

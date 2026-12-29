@@ -18,12 +18,12 @@ mod protection;
 mod readiness;
 mod receipts;
 mod recipes;
+mod salt_containers;
 mod stage_a;
 mod surplus;
 
 use crate::{
-    DataError, Date, LandCounts, PlaceState, Rules, daily_recipe::keeping::Hour, fuel::Origin,
-    missing_data,
+    DataError, Date, LandCounts, PlaceState, Rules, daily_recipe::keeping::Hour, missing_data,
 };
 use ck_sim::{Canonical, exact_ratio::ExactRatio as Ratio};
 use consumption::Households;
@@ -42,10 +42,11 @@ pub use readiness::{
 };
 use receipts::{HomeDay, Receipts};
 use recipes::RecipeDay;
+use salt_containers::SaltContainers;
 pub use stage_a::{StageAInput, replay_world};
 
 /// Version of the historical opening rules.
-pub const OPENING_STOCKS_RULE_VERSION: u32 = 33;
+pub const OPENING_STOCKS_RULE_VERSION: u32 = 34;
 
 /// Historical provenance in scenario place order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -382,6 +383,7 @@ fn replay_place_inner(
     let mut households = Households::new(rules, place);
     let caps = std::rc::Rc::new(caps::CapTable::default());
     let homes = HomeDay::new(rules, place, land, window[0], start)?;
+    let mut boilers = SaltContainers::new(rules, place, &window)?;
     for (day, degree_hours) in window.into_iter().zip(climate) {
         // 1. Advance old physical holdings before any new units can arrive.
         losses::spoil(
@@ -411,7 +413,7 @@ fn replay_place_inner(
             {
                 add(&mut ledger.gross_produced[g], amount)?;
                 add(&mut ledger.gross_raw[g], amount)?;
-                let dropped = receipts.route_output(rules, place, b, Origin::Raw, (g, amount))?;
+                let dropped = receipts.route_cut(rules, place, b, (g, amount), &mut boilers)?;
                 add(&mut ledger.overflow_loss[g], dropped)?;
             }
         }

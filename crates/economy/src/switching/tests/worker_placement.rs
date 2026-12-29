@@ -7,6 +7,11 @@ fn released_sex_jobs_use_the_frozen_recipe_forecast_for_ranking() {
     use crate::population::Sex;
     let (rules, mut place, def) = ranked_transfer_fixture();
     place.pops[0].workers = 1;
+    let man = || Freed {
+        pop: 0,
+        sex: Sex::Man,
+        job: None,
+    };
     let prices = place.prices_milli.clone();
     let mut fresh = place.buildings.clone();
     let mut frozen = fresh.clone();
@@ -20,7 +25,7 @@ fn released_sex_jobs_use_the_frozen_recipe_forecast_for_ranking() {
         1,
         31,
         &crate::FarmlandQuality::uniform(1000),
-        vec![(0, Sex::Man)],
+        vec![man()],
         &[true, false],
         None,
         &place.waters,
@@ -41,7 +46,7 @@ fn released_sex_jobs_use_the_frozen_recipe_forecast_for_ranking() {
         1,
         31,
         &crate::FarmlandQuality::uniform(1000),
-        vec![(0, Sex::Man)],
+        vec![man()],
         &[true, false],
         Some(&forecast),
         &place.waters,
@@ -334,7 +339,8 @@ fn released_man(building: usize, job: &str) -> crate::away::AwayRow {
 /// An abandoned camp's place before and after a peasant whose place there was released comes back to an offer `below` their minimum.
 fn return_to_an_abandoned_camp(below: u64) -> (Rules, PlaceState, PlaceState) {
     use crate::swap_tests::PEASANT;
-    let rules = crate::fixtures::shipped();
+    let mut rules = crate::fixtures::shipped();
+    crate::swap_tests::hire_kinds(&mut rules, "lumber_camp", &["peasant", "labourer"]);
     let mut place = crate::fixtures::place(&rules, 3);
     let camp = add_abandoned_camp(&rules, &mut place, below);
     let before = place.clone();
@@ -501,6 +507,7 @@ fn completed_build_offers_its_flagged_hands_another_job() {
         waters: crate::Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: crate::OpeningPeasantReservations::default(),
         places: vec![place],
         trade: crate::TradeCounters::default(),
     };
@@ -611,7 +618,8 @@ fn a_worker_home_from_a_trip_is_asked_nothing_only_where_his_household_owns() {
     use crate::swap_tests::PEASANT;
     // The camp of the nobles offers 1 less than the peasants' least pay.
     for (heir, abandoned, taken) in [(None, true, 0), (Some(2), false, 0), (Some(0), false, 1)] {
-        let rules = crate::fixtures::shipped();
+        let mut rules = crate::fixtures::shipped();
+        crate::swap_tests::hire_kinds(&mut rules, "lumber_camp", &["peasant", "labourer"]);
         let mut place = crate::fixtures::place(&rules, 3);
         let camp = add_abandoned_camp(&rules, &mut place, 1);
         place.buildings[camp].abandoned = abandoned;

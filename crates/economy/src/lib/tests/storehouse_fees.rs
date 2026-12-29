@@ -168,6 +168,7 @@ fn fee_payday_settles_each_good_before_paying_the_next() {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![place.clone()],
         trade: TradeCounters::default(),
     };

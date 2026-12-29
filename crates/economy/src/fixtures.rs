@@ -600,6 +600,7 @@ pub fn world(places: Vec<PlaceState>) -> EconomyState {
         waters: crate::Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: crate::OpeningPeasantReservations::default(),
     };
     seed_planning_cells(&mut state);
     state

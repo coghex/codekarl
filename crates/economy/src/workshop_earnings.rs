@@ -138,25 +138,32 @@ fn keeps_record(building: &BuildingState) -> bool {
 
 /// Whether a craft workshop of this kind can make the good by any of its methods.
 pub(crate) fn is_product(rules: &Rules, kind: &str, good: usize) -> bool {
+    is_craft_workshop(kind) && makes(rules, kind, good)
+}
+
+/// Whether a building of this kind can make the good by any of its methods.
+pub(crate) fn makes(rules: &Rules, kind: &str, good: usize) -> bool {
     let Some(id) = rules.goods.get(good).map(|good| &good.id) else {
         return false;
     };
-    is_craft_workshop(kind)
-        && rules
-            .buildings
-            .iter()
-            .find(|definition| definition.id == kind)
-            .is_some_and(|definition| {
-                definition.methods.iter().any(|method| {
-                    method.annual_output.contains_key(id)
-                        || method.byproducts.contains_key(id)
-                        || method.weight_byproducts.iter().any(|item| item.good == *id)
-                        || method
-                            .recipes
-                            .iter()
-                            .any(|recipe| recipe.outputs_milli.contains_key(id))
-                })
+    rules
+        .buildings
+        .iter()
+        .find(|definition| definition.id == kind)
+        .is_some_and(|definition| {
+            definition.methods.iter().any(|method| {
+                method.annual_output.contains_key(id)
+                    || method.byproducts.contains_key(id)
+                    || method.weight_byproducts.iter().any(|item| item.good == *id)
+                    || method.recipes.iter().any(|recipe| {
+                        recipe.outputs_milli.contains_key(id)
+                            || recipe
+                                .physical_byproducts
+                                .iter()
+                                .any(|product| product.output_good == *id)
+                    })
             })
+        })
 }
 
 /// Food, drink, clothing, comforts and the fuels a hearth burns.

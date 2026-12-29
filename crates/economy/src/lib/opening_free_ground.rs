@@ -142,15 +142,23 @@ pub(super) fn own_level(rules: &Rules, land: &LandCounts, method: &Method) -> Op
 }
 
 /// Who would own a camp by need: the place's peasants, or without any its clergy, or else its nobles. None where
-/// nobody owns it or nobody could fell, with no peasant and no labourer of working age.
-pub(super) fn camp_owner(pops: &[PopState], nobles: u64) -> Option<&'static str> {
+/// nobody owns it or nobody could fell, with nobody of working age whom the camp's jobs name or who could become a labourer for them.
+pub(super) fn camp_owner(rules: &Rules, pops: &[PopState], nobles: u64) -> Option<&'static str> {
     let any = |kind: &str| {
         pops.iter()
             .any(|pop| pop.kind == kind && pop.workers + pop.dependents > 0)
     };
-    let fells = pops
+    let camp = rules
+        .buildings
         .iter()
-        .any(|pop| ["peasant", "labourer"].contains(&pop.kind.as_str()) && pop.workers > 0);
+        .find(|item| item.id == "lumber_camp")?;
+    let jobs = &camp.methods.first()?.jobs;
+    let fells = pops.iter().filter(|pop| pop.workers > 0).any(|pop| {
+        jobs.iter().any(|job| {
+            job.pop_types.contains(&pop.kind)
+                || (pop.kind == "peasant" && job.newcomers_become() == Some("labourer"))
+        })
+    });
     if !fells {
         None
     } else if any("peasant") {

@@ -367,6 +367,7 @@ fn switch_keeps_fixed_tick_carries_both_directions_across_save() {
         waters: crate::Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: crate::OpeningPeasantReservations::default(),
         places: vec![place],
         trade: crate::TradeCounters::default(),
     };

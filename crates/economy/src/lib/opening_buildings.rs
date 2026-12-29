@@ -341,7 +341,8 @@ pub(super) fn camp_building(
 }
 
 /// An authored workshop nobody was hired to at the opening is owned until its first hire by the place's largest peasant pop, or with
-/// no peasant pop its largest labourer pop, and with neither it is abandoned (CK-495). Ties go to the first pop.
+/// no peasant pop its largest labourer pop, and then its largest clergy pop, who may work there too (CK-821). With none of them it is
+/// abandoned (CK-495). Ties go to the first pop.
 pub(super) fn assign_opening_owners(pops: &[PopState], buildings: &mut [BuildingState]) {
     let largest = |kind: &str| {
         pops.iter()
@@ -360,7 +361,10 @@ pub(super) fn assign_opening_owners(pops: &[PopState], buildings: &mut [Building
             && building.employment.iter().all(|entry| entry.workers == 0)
     }) {
         // Ownership resolved while the workshop stood unstaffed may have left it with nobody: the opening owner is its owner.
-        match largest("peasant").or_else(|| largest("labourer")) {
+        match ["peasant", "labourer", "clergy"]
+            .into_iter()
+            .find_map(largest)
+        {
             Some(slot) => {
                 building.opening_owner = Some(slot);
                 building.abandoned = false;

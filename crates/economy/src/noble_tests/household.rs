@@ -74,6 +74,23 @@ fn a_seats_household_is_the_smallest_that_fills_its_work() {
 }
 
 #[test]
+fn ck821_workshops_and_camps_beside_a_seat_leave_its_household_as_it_is() {
+    let rules = rules();
+    let others = [pop(&rules, "noble", 40), pop(&rules, "peasant", 40)];
+    let demesne = with_levels(&rules, "demesne", &[("demesne_farming", 1)], 2);
+    let household = EstateHousehold::new(&rules, "fort", LABOURERS, &others, &demesne)
+        .unwrap()
+        .unwrap();
+    let alone = household.fitted(std::slice::from_ref(&demesne)).unwrap();
+    let [smithy, camp] = ["smithy", "lumber_camp"].map(|kind| {
+        let method = building(&rules, kind).methods[0].id.clone();
+        with_levels(&rules, kind, &[(&method, 1)], 2)
+    });
+    let beside = household.fitted(&[demesne, smithy, camp]).unwrap();
+    assert_eq!(beside, alone);
+}
+
+#[test]
 fn the_work_women_may_hold_least_is_filled_first() {
     let rules = rules();
     let demesne = with_levels(

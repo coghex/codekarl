@@ -26,7 +26,7 @@ fn add_wright(rules: &Rules, state: &mut EconomyState, levels: u32, wrights: u64
 }
 
 /// The job and the method of the wright's workshop (CK-495 section 4): 4 places a level, men first and women at most a tenth (CK-456),
-/// peasants and labourers, a workshop of 100 m² a level that houses nobody and keeps no herd.
+/// labourers and then clergy, a workshop of 100 m² a level that houses nobody and keeps no herd.
 #[test]
 fn the_wrights_workshop_is_a_footprint_and_a_job_and_a_recipe() {
     let rules = shipped();
@@ -39,7 +39,7 @@ fn the_wrights_workshop_is_a_footprint_and_a_job_and_a_recipe() {
         (job.id.as_str(), job.places, job.manager),
         ("wrights", 4, false)
     );
-    assert_eq!(job.pop_types, ["peasant", "labourer"]);
+    assert_eq!(job.pop_types, ["labourer", "clergy"]);
     assert_eq!(job.wage_weight_pm, 1000);
     let shares = |shares: &Option<SexShares>| shares.as_ref().map(|s| (s.women, s.men));
     assert_eq!(shares(&job.sex_target), Some((0, 1000)));
@@ -274,7 +274,7 @@ fn an_unstaffed_workshops_opening_owner_survives_a_reload_and_the_first_hire_cle
         resolve_owner_shares(place, workshop).unwrap(),
         [750, 0, 250]
     );
-    // With no peasant pop the largest labourer pop; with neither, the workshop is abandoned.
+    // With no peasant pop the largest labourer pop; with neither the clergy; with nobody, the workshop is abandoned.
     let (mut state, workshop) = unstaffed_workshop(&rules);
     let place = &mut state.places[0];
     place.pops[0].workers = 0;
@@ -290,6 +290,13 @@ fn an_unstaffed_workshops_opening_owner_survives_a_reload_and_the_first_hire_cle
     for index in [0, 2] {
         place.pops[index].workers = 0;
         place.pops[index].dependents = 0;
+    }
+    assign_opening_owners(&place.pops, &mut place.buildings);
+    assert_eq!(place.buildings[workshop].opening_owner, Some(1));
+    let (mut state, workshop) = unstaffed_workshop(&rules);
+    let place = &mut state.places[0];
+    for pop in &mut place.pops {
+        (pop.workers, pop.dependents) = (0, 0);
     }
     assign_opening_owners(&place.pops, &mut place.buildings);
     assert_eq!(place.buildings[workshop].opening_owner, None);

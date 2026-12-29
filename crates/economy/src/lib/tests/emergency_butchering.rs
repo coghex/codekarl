@@ -204,6 +204,7 @@ fn emergency_butchering_respects_and_can_waive_the_breeding_floor() {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![protected],
         trade: TradeCounters::default(),
     };
@@ -234,6 +235,7 @@ fn emergency_butchering_respects_and_can_waive_the_breeding_floor() {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![starving.clone()],
         trade: TradeCounters::default(),
     };

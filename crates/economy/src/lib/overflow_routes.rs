@@ -2,10 +2,13 @@
 
 use super::{
     BuildingState, DataError, PlaceProductionLedger, PlaceState, PopState, Rules, bigint,
-    food_credit,
+    building_target_cap, food_credit,
     fuel::{Origin, SurplusDay},
-    missing_data, receive_building, receive_pop, receive_storehouse, resolve_owner_shares_for,
-    settle_own_output, split_with_caps, spoilage, switching,
+    is_craft_workshop, missing_data, receive_building, receive_pop, receive_storehouse,
+    resolve_owner_shares_for, settle_own_output, split_with_caps, spoilage, store_capacity_ml,
+    switching,
+    workshop_earnings::makes,
+    workshop_store::made_room_ml,
 };
 
 /// A pop's held kcal over its daily burn, kept as the two whole numbers and compared by cross-multiplying.
@@ -364,6 +367,51 @@ fn storehouse_index(buildings: &[BuildingState], excluded: Option<usize>) -> Opt
         .find_map(|(i, b)| (Some(i) != excluded && b.storehouse_accounts.is_some()).then_some(i))
 }
 
+/// Whether surplus of this good may enter an ordinary building. A workshop or lumber camp takes only what it makes or uses, because
+/// other goods would take the room of its own products.
+fn has_use(rules: &Rules, building: &BuildingState, good: usize) -> Result<bool, DataError> {
+    if !is_craft_workshop(&building.kind) && building.kind != "lumber_camp" {
+        return Ok(true);
+    }
+    Ok(makes(rules, &building.kind, good) || building_target_cap(rules, building, good)? > 0)
+}
+
+/// How much of `offered` surplus may enter the building at all, before its caps. What a workshop only uses enters only the room that its
+/// own products do not need: its store without the room for two months of its make (CK-821). Goods outside take no room.
+pub(crate) fn open_to_surplus(
+    rules: &Rules,
+    building: &BuildingState,
+    good: usize,
+    offered: u64,
+) -> Result<u64, DataError> {
+    if !has_use(rules, building, good)? {
+        return Ok(0);
+    }
+    let item = &rules.goods[good];
+    if !is_craft_workshop(&building.kind)
+        || makes(rules, &building.kind, good)
+        || item.stacked_outside
+        || item.volume_ml == 0
+    {
+        return Ok(offered);
+    }
+    let materials = rules
+        .goods
+        .iter()
+        .zip(&building.stock)
+        .enumerate()
+        .filter(|(index, (item, _))| !item.stacked_outside && !makes(rules, &building.kind, *index))
+        .map(|(_, (item, units))| u128::from(item.volume_ml) * u128::from(*units))
+        .sum::<u128>();
+    let room = store_capacity_ml(rules, building)?
+        .saturating_sub(made_room_ml(rules, building)?)
+        .saturating_sub(materials);
+    Ok(
+        u64::try_from(room / u128::from(item.volume_ml))
+            .map_or(offered, |units| units.min(offered)),
+    )
+}
+
 /// The surplus route after the giver's own account. Nothing comes back to a giver with nobody left: it owns and works in no building,
 /// and alms pass it by.
 #[expect(
@@ -432,14 +480,15 @@ pub(super) fn route_past_account(
             }
             tried[index] = true;
             let mut copy = building.clone();
+            let offered = open_to_surplus(rules, building, good, remaining)?;
             let left = if copy.storehouse_accounts.is_some() {
-                receive_storehouse(rules, &mut copy, None, good, remaining)?
+                receive_storehouse(rules, &mut copy, None, good, offered)?
             } else {
-                receive_building(rules, &mut copy, good, remaining)?
+                receive_building(rules, &mut copy, good, offered)?
             };
             indexes.push(index);
             weights.push(weight);
-            caps.push(remaining - left);
+            caps.push(offered - left);
         }
         let shares = split_with_caps(remaining, &weights, &caps)
             .map_err(|error| missing_data("surplus.split".to_owned(), error))?;

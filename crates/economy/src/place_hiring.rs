@@ -94,6 +94,7 @@ mod monthly;
 mod movement;
 mod owners_back;
 mod quitters;
+mod tiers;
 mod turn;
 mod unemployed;
 pub(crate) use monthly::monthly_phase_traced;
@@ -102,6 +103,7 @@ pub use movement::{
     HireSource, MovementInputs, MovementPool, NextHire, NextInputs, movement_candidates, next_hire,
 };
 pub use quitters::{Quitter, QuitterInputs, move_quitter, quitter_surplus, quitters};
+use tiers::HireTiers;
 use turn::run_turn_inner;
 pub use turn::{CommitInputs, TurnInputs, TurnResult, commit_hire, run_turn};
 pub(crate) use unemployed::{Idle, most_idle};

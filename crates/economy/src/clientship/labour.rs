@@ -34,7 +34,7 @@ fn crop_producer_jobs(
             continue;
         }
         for job in &method.jobs {
-            if !job.manager && !job.pop_types.iter().all(|kind| kind == "clergy") {
+            if !job.manager && job.pop_types.first().map(String::as_str) != Some("clergy") {
                 crop_job_ids.insert(job.id.as_str());
             }
         }
@@ -385,4 +385,26 @@ fn release_matching_labour(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ck821_a_clients_harvest_days_go_to_the_field_hands_of_a_nunnery_and_not_to_its_nuns() {
+        let rules = crate::fixtures::shipped();
+        let mut place = crate::fixtures::place(&rules, 2);
+        let nunnery = crate::swap_tests::add_building(&rules, &mut place, "nunnery", 1);
+        let def = rules.buildings.iter().find(|def| def.id == "nunnery");
+        let building = &mut place.buildings[nunnery];
+        let methods = def.unwrap().methods.iter();
+        building.method_levels = methods
+            .map(|method| u32::from(method.id == "nunnery_farming"))
+            .collect();
+        crate::tests::sync_levels(&rules, building);
+        let jobs = crop_producer_jobs(&rules, building).unwrap();
+        let ids: Vec<_> = jobs.iter().map(|pool| pool.job.id.as_str()).collect();
+        assert_eq!(ids, ["field_hands"]);
+    }
 }

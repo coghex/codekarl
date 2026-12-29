@@ -157,6 +157,7 @@ fn shipped_production_fixture_unsynced(rules: &Rules) -> EconomyState {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![PlaceState {
             month_food_reference: None,
             market: good_market::Market::default(),
@@ -451,6 +452,11 @@ pub(crate) fn two_method_staffing_fixture(annual: u64) -> (Rules, EconomyState) 
         .find(|building| building.id == "monastery")
         .unwrap();
     // This staffing fixture isolates the original two pooled-job arrangements.
+    for job in monastery.methods.iter_mut().flat_map(|item| &mut item.jobs) {
+        if job.id == "monks" {
+            job.pop_types = vec!["clergy".into()];
+        }
+    }
     let prior = monastery.methods[0].jobs[0].clone();
     let mut monks = prior.clone();
     monks.id = "monks".into();

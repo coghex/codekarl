@@ -10,6 +10,11 @@ use crate::{
     tests::sync_levels,
 };
 
+#[path = "tests/later_kinds.rs"]
+mod later_kinds;
+#[path = "tests/workshops.rs"]
+mod workshops;
+
 const START: Date = Date {
     year: 768,
     month: 7,
@@ -59,6 +64,7 @@ impl Fort {
         for building in &mut place.buildings {
             building.hire_carries.clear();
         }
+        state.opening_peasant_reservations = crate::OpeningPeasantReservations::default();
         Self {
             rules,
             data,
@@ -239,6 +245,8 @@ fn six_field_places(peasants: Population) -> Fort {
     let mut fort = Fort::new(rules, None, |_| {});
     fort.methods("monastery", &["monastic_farming"]);
     fort.people("labourer", adults(2, 2));
+    // No monk is free for the fields.
+    fort.people("clergy", adults(0, 1));
     fort.staff("monastery", "field_hands", "labourer", 0, 2);
     fort.staff("monastery", "prior", "clergy", 0, 1);
     fort.people("peasant", peasants);
@@ -880,5 +888,5 @@ fn ck745_a_manager_comes_from_the_household_with_most_of_its_people_idle() {
 
 #[test]
 fn the_opening_rules_have_a_new_version() {
-    assert_eq!(OPENING_STOCKS_RULE_VERSION, 33);
+    assert_eq!(OPENING_STOCKS_RULE_VERSION, 34);
 }

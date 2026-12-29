@@ -69,9 +69,12 @@ pub struct QuitterInputs<'a> {
     pub eligible: &'a [bool],
     /// Monthly hiring pass, one or two.
     pub pass: u8,
+    /// The kinds the destination job asks, in its order.
+    pub pop_types: &'a [String],
 }
 
-/// Find live at-home quitters in existing pop, offer, building and job order.
+/// Find live at-home quitters in the order of the destination's kinds, then in existing pop, offer, building and job order.
+/// Monks and nuns never leave a place for better pay (CK-818).
 /// Count-only leave budgets permit every individually eligible worker to enter
 /// the next sex share while at least one slot remains.
 ///
@@ -164,7 +167,11 @@ pub fn quitters(
                 )
                 .ok_or_else(fail)?;
                 for (pop, jobs) in rosters.iter().enumerate() {
-                    if !inputs.eligible[pop] || inputs.leave[pop] == 0 || surplus == 0 {
+                    if !inputs.eligible[pop]
+                        || inputs.leave[pop] == 0
+                        || surplus == 0
+                        || place.pops[pop].kind == "clergy"
+                    {
                         continue;
                     }
                     let available = jobs[sex_index]
@@ -189,8 +196,15 @@ pub fn quitters(
             }
         }
     }
+    let rank = |pop: usize| {
+        let mut kinds = inputs.pop_types.iter();
+        kinds
+            .position(|kind| *kind == place.pops[pop].kind)
+            .unwrap_or(0)
+    };
     result.sort_by_key(|entry| {
         (
+            rank(entry.pop),
             entry.pop,
             entry.offer,
             entry.building,

@@ -2,8 +2,8 @@
 
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, ExactRatio, PlaceState, PopState, Rules,
-    building_job_pools, definition, give, missing_data, ranked_jobs, ranking_owners, resolve_alone,
-    resolve_alone_in_place,
+    building_job_pools, definition, give, had_as_later_kind, missing_data, ranked_jobs,
+    ranking_owners, resolve_alone, resolve_alone_in_place,
 };
 
 #[derive(Clone, Copy)]
@@ -103,7 +103,7 @@ pub(crate) fn settle_sex_jobs(
         .iter()
         .flat_map(|entry| entry.jobs.keys().cloned())
         .collect::<std::collections::BTreeSet<_>>();
-    let mut released = Vec::<(usize, Sex)>::new();
+    let mut released = Vec::new();
     for id in ids {
         let pool = pools.iter().find(|pool| pool.job.id == id);
         let places = pool.map_or(0, |pool| pool.places);
@@ -194,7 +194,11 @@ pub(crate) fn settle_sex_jobs(
                 return Err(failure());
             };
             if removed_labour == 0 {
-                released.push((pop, sex));
+                released.push(Freed {
+                    pop,
+                    sex,
+                    job: Some(id.clone()),
+                });
             }
         }
     }
@@ -223,8 +227,18 @@ pub(crate) fn settle_sex_jobs(
     Ok(())
 }
 
+/// One worker without a place who may take another in the same building, and the job they had there, where it is known.
+#[derive(Clone)]
+pub(super) struct Freed {
+    pub(super) pop: usize,
+    pub(super) sex: crate::population::Sex,
+    pub(super) job: Option<String>,
+}
+
 /// Offer freed workers the building's open jobs, best first. `owners` holds the households that owned the building before the
-/// workers were freed: theirs take a place whatever it pays (CK-700).
+/// workers were freed: theirs take a place whatever it pays (CK-700). Where the building has a job of several kinds, each job is
+/// offered to all of them before the next one: to its first kind, and then to those of its later kinds who had such a job here
+/// before. The others wait for the month's hiring (CK-818).
 #[expect(
     clippy::too_many_arguments,
     reason = "Returns and switches share the dated building context."
@@ -239,7 +253,7 @@ pub(super) fn offer_released(
     month: u8,
     month_days: u64,
     quality: &crate::FarmlandQuality,
-    released: Vec<(usize, crate::population::Sex)>,
+    released: Vec<Freed>,
     owners: &[bool],
     forecast: Option<&[ExactRatio]>,
     waters: &crate::PlaceWaters,
@@ -258,20 +272,19 @@ pub(super) fn offer_released(
         rules, pops, prices, building, definition, &ranked_by, month, month_days, quality,
         forecast, waters,
     )?;
-    for (pop, sex) in released {
-        for id in &order {
-            let pool = pools
-                .iter()
-                .find(|pool| pool.job.id == *id)
-                .ok_or_else(failure)?;
-            if !pool.job.pop_types.contains(&pops[pop].kind) {
-                continue;
-            }
+    let pool_of = |id: &String| {
+        pools
+            .iter()
+            .find(|pool| pool.job.id == *id)
+            .ok_or_else(failure)
+    };
+    let mut place_one =
+        |pop: usize, sex: Sex, id: &String, pool: &crate::JobPool| -> Result<bool, DataError> {
             let minimum =
                 crate::wages::pop_minimum_wage(rules, prices, &pops[pop], &pops[pop].kind)
                     .ok_or_else(failure)?;
             if !owners[pop] && building.wage_offers.get(id).copied().unwrap_or(0) < minimum {
-                continue;
+                return Ok(false);
             }
             let mut total = 0_u64;
             let mut same = 0_u64;
@@ -292,18 +305,59 @@ pub(super) fn offer_released(
                 Sex::Woman => max.women,
             });
             let cap = crate::population::sex_capacity(pool.places, maximum).ok_or_else(failure)?;
-            if total < pool.places && same < cap {
-                if !building.employment[pop].add_sex_job(id, sex, 1) {
-                    return Err(failure());
-                }
-                break;
+            if total >= pool.places || same >= cap {
+                return Ok(false);
             }
+            if !building.employment[pop].add_sex_job(id, sex, 1) {
+                return Err(failure());
+            }
+            Ok(true)
+        };
+    if !pools.iter().any(|pool| pool.job.is_mixed()) {
+        for Freed { pop, sex, .. } in released {
+            for id in &order {
+                let pool = pool_of(id)?;
+                if pool.job.pop_types.contains(&pops[pop].kind) && place_one(pop, sex, id, pool)? {
+                    break;
+                }
+            }
+        }
+        return Ok(());
+    }
+    let mut waiting = released
+        .into_iter()
+        .map(|freed| {
+            let job = freed.job.as_deref();
+            let kind = &pops[freed.pop].kind;
+            let had_it = job.is_some_and(|job| had_as_later_kind(definition, job, kind));
+            (freed, had_it)
+        })
+        .collect::<Vec<_>>();
+    // Those who could take no job of several kinds go first, so that the others keep their chance of one.
+    waiting.sort_by_key(|(_, had_it)| *had_it);
+    for id in &order {
+        let pool = pool_of(id)?;
+        for (rank, kind) in pool.job.pop_types.iter().enumerate() {
+            let mut left = Vec::with_capacity(waiting.len());
+            for (freed, had_it) in waiting {
+                let asked = pops[freed.pop].kind == *kind && (rank == 0 || had_it);
+                if !(asked && place_one(freed.pop, freed.sex, id, pool)?) {
+                    left.push((freed, had_it));
+                }
+            }
+            waiting = left;
         }
     }
     Ok(())
 }
 
-/// Offer each returning worker whose held place was released the current building's jobs.
+/// Whether any of the building's present jobs may be held by several kinds of people.
+fn has_a_mixed_job(definition: &BuildingType, building: &BuildingState) -> Result<bool, DataError> {
+    let pools = building_job_pools(definition, building)?;
+    Ok(pools.iter().any(|pool| pool.job.is_mixed()))
+}
+
+/// Offer the returning workers of one pop whose held places were released the current jobs of those buildings.
 pub(crate) fn offer_flagged_returns(
     rules: &Rules,
     place: &mut PlaceState,
@@ -312,6 +366,88 @@ pub(crate) fn offer_flagged_returns(
     month: u8,
     quality: &crate::FarmlandQuality,
     now: u64,
+) -> Result<(), DataError> {
+    let mut together = ReturnsTogether::default();
+    offer_each_return(
+        rules,
+        place,
+        pop_index,
+        rows,
+        month,
+        quality,
+        now,
+        &mut together,
+    )?;
+    together.offer(rules, place, month, quality, now)
+}
+
+/// Those who come home in one hour to buildings with a job of several kinds, by building. There the order among them counts, over all
+/// the pops of the party (CK-818).
+#[derive(Default)]
+pub(crate) struct ReturnsTogether(BTreeMap<usize, Vec<Freed>>);
+
+impl ReturnsTogether {
+    /// Offer them the jobs of their buildings.
+    pub(crate) fn offer(
+        self,
+        rules: &Rules,
+        place: &mut PlaceState,
+        month: u8,
+        quality: &crate::FarmlandQuality,
+        now: u64,
+    ) -> Result<(), DataError> {
+        for (index, freed) in self.0 {
+            // Who owns is read before the first of them is offered a place, which could make his household an owner.
+            let owners = crate::building_owners(&place.pops, &place.buildings, index)?;
+            let building = &place.buildings[index];
+            let definition = definition(rules, building)?;
+            let (abandoned, before) = (building.abandoned, building.employment.clone());
+            offer_released(
+                rules,
+                &place.prices_milli,
+                &place.pops,
+                &mut place.buildings,
+                index,
+                definition,
+                month,
+                days_of_return(now, month)?,
+                quality,
+                freed,
+                &owners,
+                None,
+                &place.waters,
+            )?;
+            let taken = place.buildings[index].employment != before;
+            settle_returns(place, index, abandoned, taken)?;
+        }
+        Ok(())
+    }
+}
+
+fn days_of_return(now: u64, month: u8) -> Result<u64, DataError> {
+    let failure = || missing_data("employment.return".into(), "invalid date of a return");
+    let date = ck_sim::GameTime::from_hours(now)
+        .date()
+        .map_err(|_| failure())?;
+    let days = ck_sim::days_in_month(date.year, month).map_err(|_| failure())?;
+    Ok(u64::from(days))
+}
+
+/// Offer each returning worker of one pop whose held place was released the current building's jobs, one after the other. Those whose
+/// building has a job of several kinds are put with `together` instead.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "A return is offered with the dated building context and the party's others."
+)]
+pub(crate) fn offer_each_return(
+    rules: &Rules,
+    place: &mut PlaceState,
+    pop_index: usize,
+    rows: &[crate::away::AwayRow],
+    month: u8,
+    quality: &crate::FarmlandQuality,
+    now: u64,
+    together: &mut ReturnsTogether,
 ) -> Result<(), DataError> {
     let failure = || {
         missing_data(
@@ -342,9 +478,18 @@ pub(crate) fn offer_flagged_returns(
         if pop_index >= place.pops.len() || building.employment.len() != place.pops.len() {
             return Err(failure());
         }
+        let freed = (0..row.flagged).map(|_| Freed {
+            pop: pop_index,
+            sex: row.sex,
+            job: row.job.clone(),
+        });
+        if has_a_mixed_job(definition, building)? {
+            together.0.entry(building_index).or_default().extend(freed);
+            continue;
+        }
         let abandoned = building.abandoned;
         let workers = building.employment[pop_index].workers;
-        for _ in 0..row.flagged {
+        for one in freed {
             offer_released(
                 rules,
                 &place.prices_milli,
@@ -353,38 +498,41 @@ pub(crate) fn offer_flagged_returns(
                 building_index,
                 definition,
                 month,
-                u64::from(
-                    ck_sim::days_in_month(
-                        ck_sim::GameTime::from_hours(now)
-                            .date()
-                            .map_err(|_| failure())?
-                            .year,
-                        month,
-                    )
-                    .map_err(|_| failure())?,
-                ),
+                days_of_return(now, month)?,
                 quality,
-                vec![(pop_index, row.sex)],
+                vec![one],
                 &owners[&building_index],
                 None,
                 &place.waters,
             )?;
         }
-        let building = &mut place.buildings[building_index];
-        if abandoned && building.employment[pop_index].workers == workers {
-            // Nobody took it up: even resolving it would drop its repair plan and reserve.
-            continue;
-        }
-        for (pop, entry) in place.pops.iter_mut().zip(&building.employment) {
-            pop.employment[building_index] = entry.clone();
-        }
-        if abandoned {
-            // The worker's pop takes the building up as a hire's does, and its own wage claims there lapse.
-            building.abandoned = false;
-            resolve_alone_in_place(place, building_index)?;
-        } else {
-            resolve_alone(&place.pops, &mut place.buildings, building_index)?;
-        }
+        let taken = place.buildings[building_index].employment[pop_index].workers != workers;
+        settle_returns(place, building_index, abandoned, taken)?;
+    }
+    Ok(())
+}
+
+/// Bring a building's lists and owners up to date once those who came back were offered its jobs.
+fn settle_returns(
+    place: &mut PlaceState,
+    building_index: usize,
+    abandoned: bool,
+    taken: bool,
+) -> Result<(), DataError> {
+    if abandoned && !taken {
+        // Nobody took it up: even resolving it would drop its repair plan and reserve.
+        return Ok(());
+    }
+    let building = &mut place.buildings[building_index];
+    for (pop, entry) in place.pops.iter_mut().zip(&building.employment) {
+        pop.employment[building_index] = entry.clone();
+    }
+    if abandoned {
+        // The worker's pop takes the building up as a hire's does, and its own wage claims there lapse.
+        building.abandoned = false;
+        resolve_alone_in_place(place, building_index)?;
+    } else {
+        resolve_alone(&place.pops, &mut place.buildings, building_index)?;
     }
     Ok(())
 }
@@ -567,7 +715,9 @@ pub(crate) fn place_internal_for_days(
                 .ok_or_else(|| missing_data("wages.offer".into(), "missing committed offer"))?;
             for source_id in order[dest_rank + 1..].iter().rev() {
                 for (pop_index, pop) in pops.iter().enumerate() {
-                    if !dest.job.pop_types.contains(&pop.kind)
+                    // Of a job of several kinds only the first: the others would take the place before anybody without work was
+                    // asked (CK-818).
+                    if !dest.job.takes_ahead(&pop.kind)
                         || building.employment[pop_index]
                             .jobs
                             .get(source_id)

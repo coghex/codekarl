@@ -404,6 +404,54 @@ fn returning_expedition_offers_a_flagged_worker_a_place() {
     );
 }
 
+/// The monk is of the party's first household. With a labourer in the party the only place goes to the labourer (CK-818).
+#[test]
+fn ck818_a_party_is_offered_its_old_work_once_everybody_is_home() {
+    for with_labourer in [false, true] {
+        let mut rules = herd_rules();
+        let mut state = two_places(&mut rules);
+        let mut buildings = rules.buildings.iter_mut();
+        let farm = buildings.find(|item| item.id == "farm").unwrap();
+        for job in farm.methods.iter_mut().flat_map(|method| &mut method.jobs) {
+            job.pop_types = vec!["labourer".into(), "clergy".into()];
+            job.places = 1;
+        }
+        let home = &mut state.places[0];
+        home.pops[THIRD].kind = "labourer".into();
+        let farm = add_building(&rules, home, "farm", 1);
+        let farm_slot = u32::try_from(farm).unwrap();
+        home.buildings[farm].method_levels[0] = 1;
+        tests::sync_levels(&rules, &mut home.buildings[farm]);
+        home.buildings[farm]
+            .wage_offers
+            .insert("peasant_labour".into(), 1_000_000);
+        let mut plan = first_noon_plan(&rules, 6, 5);
+        plan.people = [CLERGY, THIRD]
+            .map(|pop| (u32::try_from(pop).unwrap(), 1))
+            .to_vec();
+        state
+            .order_trade(&rules, 0, PEASANT, plan, hours(at(10, 5)))
+            .unwrap();
+        tick(&rules, &mut state, at(10, 5));
+        let groups = &mut state.places[0].trade.expeditions[0].groups;
+        assert_eq!(groups.len(), 2);
+        for group in groups.iter_mut().take(1 + usize::from(with_labourer)) {
+            let row = &mut group.rows[0];
+            row.building = Some(farm_slot);
+            row.job = Some("peasant_labour".into());
+            row.flagged = 1;
+            group.by_building = vec![(farm_slot, 1)];
+        }
+        for hour in 6..=16 {
+            tick(&rules, &mut state, at(10, hour));
+        }
+        let place = &state.places[0];
+        assert!(place.trade.expeditions.is_empty());
+        let hands = [CLERGY, THIRD].map(|pop| place.buildings[farm].employment[pop].workers);
+        assert_eq!(hands, if with_labourer { [0, 1] } else { [1, 0] });
+    }
+}
+
 #[test]
 fn one_that_arrives_at_12_waits_for_the_next_noon() {
     let mut rules = herd_rules();

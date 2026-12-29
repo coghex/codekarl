@@ -2,9 +2,9 @@
 
 use super::{Receipts, caps::CapTable, error};
 use crate::{
-    BuildingState, DataError, PlaceState, PopState, ReceiptCaps, Rules, receive_building_with_caps,
-    receive_pop, receive_storehouse_with_caps, split_with_caps, spoilage::Ages,
-    storehouse_physical_stock_checked,
+    BuildingState, DataError, PlaceState, PopState, ReceiptCaps, Rules, open_to_surplus,
+    receive_building_with_caps, receive_pop, receive_storehouse_with_caps, split_with_caps,
+    spoilage::Ages, storehouse_physical_stock_checked,
 };
 
 /// Stock withdrawn for one recipient, including the age that travels with it.
@@ -143,14 +143,15 @@ impl Lot {
             .iter()
             .map(|&(index, _)| {
                 let mut projected = buildings[index].clone();
+                let offered = open_to_surplus(rules, &projected, self.good, self.remaining)?;
                 let left = receive_building_with_caps(
                     rules,
                     &mut projected,
                     self.good,
-                    self.remaining,
+                    offered,
                     &table.at(index),
                 )?;
-                Ok(self.remaining - left)
+                Ok(offered - left)
             })
             .collect::<Result<Vec<_>, DataError>>()?;
         let shares = split_with_caps(self.remaining, &weights, &caps).map_err(error)?;

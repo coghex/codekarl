@@ -76,6 +76,7 @@ use herd_switches::natural_herd_value;
 use herd_switches::switching_heads;
 use herd_switches::switching_heads_for;
 
+use job_ranking::had_as_later_kind;
 use job_ranking::ranked_jobs;
 use job_ranking::ranking_owners;
 use job_ranking::resolve_alone;
@@ -209,6 +210,10 @@ pub(super) use wage_offers::commit_wage_offers;
 pub(super) use wage_offers::commit_wage_offers_for_days;
 pub(super) use wage_offers::paid_share;
 
+#[cfg(test)]
+use worker_settlement::Freed;
+pub(crate) use worker_settlement::ReturnsTogether;
+pub(crate) use worker_settlement::offer_each_return;
 pub(super) use worker_settlement::offer_flagged_returns;
 #[cfg(test)]
 use worker_settlement::offer_released;

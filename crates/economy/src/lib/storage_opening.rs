@@ -75,6 +75,25 @@ pub(super) struct OpeningTurn {
     pub(super) carry: population::HireCarry,
 }
 
+/// The three passes of the opening's hiring: the jobs that aim at a sex, then all jobs, then the places of a camp by need above its fuel
+/// hands, from the people still without work (CK-740).
+impl OpeningTurn {
+    pub(super) const fn sits_out(&self, pass: usize) -> bool {
+        match pass {
+            0 => self.job.sex_target.is_none(),
+            1 => false,
+            _ => self.fuel_hands.is_none(),
+        }
+    }
+
+    /// How many people may hold the job at the end of a pass.
+    pub(super) fn most(&self, pass: usize) -> u64 {
+        self.fuel_hands
+            .filter(|_| pass < 2)
+            .map_or(self.places, |hands| hands.min(self.places))
+    }
+}
+
 pub(super) fn starting_vacancies(
     rules: &Rules,
     buildings: &[BuildingState],

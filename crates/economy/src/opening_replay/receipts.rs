@@ -2,10 +2,12 @@
 
 use std::rc::Rc;
 
-use super::{Households, add, add_stock, caps::CapTable, make::MonthMake};
+use super::{
+    Households, add, add_stock, caps::CapTable, make::MonthMake, salt_containers::SaltContainers,
+};
 use crate::{
     BuildingState, DataError, Date, LandCounts, PlaceState, ReceiptCaps, Rules, alms_order,
-    fuel::{Homes, Origin, Schedule, SurplusDay, is_home_fuel},
+    fuel::{Homes, Origin, Rounds, Schedule, SurplusDay, is_home_fuel},
     is_craft_workshop, owner_shares_readonly, receive_pop,
     stock_receipts::{ProjectedStock, storehouse_stock_with_communal},
     storehouse_physical_stock_checked,
@@ -41,8 +43,8 @@ pub(super) struct HomeDay {
 enum Cover {
     /// Before the workshops: what keeps them on schedule for their year (CK-760).
     Schedule,
-    /// After the workshops: their need until the fuel is made again (CK-757).
-    Need,
+    /// After the workshops: their need until the fuel is made again (CK-757), in these rounds.
+    Need(Rounds),
 }
 
 impl HomeDay {
@@ -80,6 +82,17 @@ impl HomeDay {
         Self {
             day,
             ..self.clone()
+        }
+    }
+
+    /// The day of a lot, and the record by which the homes' need from it on is reckoned.
+    fn of_lot<'a>(&self, place: &'a PlaceState, origin: Origin) -> SurplusDay<'a> {
+        SurplusDay {
+            origin,
+            date: self.day,
+            anchor: self.start_month,
+            degree_hours: &place.dh_months,
+            days: &place.dh_month_days,
         }
     }
 }
@@ -505,13 +518,7 @@ impl Receipts {
             add_stock(&mut stock, waiting)?;
             stocks.push(stock);
         }
-        let day = SurplusDay {
-            origin,
-            date: homes.day,
-            anchor: homes.start_month,
-            degree_hours: &place.dh_months,
-            days: &place.dh_month_days,
-        };
+        let day = homes.of_lot(place, origin);
         let building = &place.buildings[source];
         let takers = Homes {
             pops: &place.pops,
@@ -521,7 +528,7 @@ impl Receipts {
         let lot = (good, units);
         let shares = match cover {
             Cover::Schedule => homes.schedule.shares(rules, &day, building, takers, lot)?,
-            Cover::Need => day.shares(rules, building, takers, lot, None)?,
+            Cover::Need(rounds) => day.shares_in(rounds, rules, building, takers, lot, None)?,
         };
         let mut left = units;
         for (waiting, share) in self.pop_other.iter_mut().zip(shares) {
@@ -540,7 +547,89 @@ impl Receipts {
         good: usize,
         amount: u64,
     ) -> Result<u64, DataError> {
-        self.route_from(rules, place, source, Origin::Raw, (good, amount))
+        self.route_from(rules, place, source, Origin::Raw, (good, amount), None)
+    }
+
+    /// What the workshops leave of a lot: for the homes' need, and for the containers of the salt pans if it is wood of a camp (CK-823).
+    /// The boilers are asked after today's fires where the homes have had their part on schedule, and else after all their need.
+    fn cover_homes_and_boilers(
+        &mut self,
+        rules: &Rules,
+        place: &PlaceState,
+        (source, origin): (usize, Origin),
+        (good, units): (usize, u64),
+        boilers: Option<&mut SaltContainers>,
+    ) -> Result<u64, DataError> {
+        let from = (source, origin);
+        let building = &place.buildings[source];
+        let (Some(homes), Some(boilers)) = (
+            &self.homes,
+            boilers.filter(|boilers| origin == Origin::Raw && boilers.take_from(building, good)),
+        ) else {
+            return self.cover_homes(rules, place, from, (good, units), Cover::Need(Rounds::All));
+        };
+        let today = homes.day;
+        let scheduled =
+            homes
+                .schedule
+                .applies(rules, &homes.of_lot(place, origin), building, good)?;
+        let (before, later) = if scheduled {
+            (Rounds::Today, Some(Rounds::Later))
+        } else {
+            (Rounds::All, None)
+        };
+        let mut left = self.cover_homes(rules, place, from, (good, units), Cover::Need(before))?;
+        left = self.supply_boilers(rules, place, today, (good, left), boilers)?;
+        if let Some(later) = later {
+            left = self.cover_homes(rules, place, from, (good, left), Cover::Need(later))?;
+        }
+        Ok(left)
+    }
+
+    /// Send the boilers what containers they still need of a lot, as far as their buildings have room, and return the rest.
+    fn supply_boilers(
+        &mut self,
+        rules: &Rules,
+        place: &PlaceState,
+        day: Date,
+        (good, units): (usize, u64),
+        boilers: &mut SaltContainers,
+    ) -> Result<u64, DataError> {
+        if units == 0 {
+            return Ok(0);
+        }
+        let offers = boilers.offers(day, |index| {
+            let ordinary = self
+                .caps
+                .at(index)
+                .target(rules, &place.buildings[index], good)?;
+            let held = self.projected_stock(rules, place, index)?.stock[good];
+            Ok(held.saturating_sub(ordinary))
+        })?;
+        let mut rooms = Vec::new();
+        for (index, offer) in offers {
+            let room = self
+                .projected_stock(rules, place, index)?
+                .building_accepts(
+                    rules,
+                    &place.buildings[index],
+                    good,
+                    offer,
+                    &self.caps.at(index),
+                )?;
+            if room > 0 {
+                rooms.push((index, room));
+            }
+        }
+        let before = rooms
+            .iter()
+            .map(|&(index, _)| (index, self.building_other[index][good]))
+            .collect::<Vec<_>>();
+        let left = self.share_out(good, rooms, units)?;
+        for (index, before) in before {
+            boilers.sent(index, self.building_other[index][good] - before)?;
+        }
+        Ok(left)
     }
 
     fn route_from(
@@ -550,11 +639,13 @@ impl Receipts {
         source: usize,
         origin: Origin,
         (good, amount): (usize, u64),
+        boilers: Option<&mut SaltContainers>,
     ) -> Result<u64, DataError> {
         add(&mut self.today_made[source][good], amount)?;
         let left = self.route_operational(rules, place, source, origin, (good, amount))?;
+        let lot = (good, left);
         let mut remaining =
-            self.cover_homes(rules, place, (source, origin), (good, left), Cover::Need)?;
+            self.cover_homes_and_boilers(rules, place, (source, origin), lot, boilers)?;
         if remaining > 0 {
             for index in self.historical_alms_order(rules, place)? {
                 if remaining == 0 {
@@ -597,9 +688,33 @@ impl Receipts {
         place: &PlaceState,
         source: usize,
         origin: Origin,
-        (good, amount): (usize, u64),
+        lot: (usize, u64),
     ) -> Result<u64, DataError> {
-        let left = self.route_from(rules, place, source, origin, (good, amount))?;
+        self.route_and_stack(rules, place, source, origin, lot, None)
+    }
+
+    /// The same for what a building cuts, digs or gathers, of which the boilers of the place are offered containers.
+    pub(super) fn route_cut(
+        &mut self,
+        rules: &Rules,
+        place: &PlaceState,
+        source: usize,
+        lot: (usize, u64),
+        boilers: &mut SaltContainers,
+    ) -> Result<u64, DataError> {
+        self.route_and_stack(rules, place, source, Origin::Raw, lot, Some(boilers))
+    }
+
+    fn route_and_stack(
+        &mut self,
+        rules: &Rules,
+        place: &PlaceState,
+        source: usize,
+        origin: Origin,
+        (good, amount): (usize, u64),
+        boilers: Option<&mut SaltContainers>,
+    ) -> Result<u64, DataError> {
+        let left = self.route_from(rules, place, source, origin, (good, amount), boilers)?;
         if left == 0
             || rules.goods[good].stack_spoil_ppm.is_none()
             || place.buildings[source].storehouse_accounts.is_some()
