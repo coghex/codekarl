@@ -418,7 +418,7 @@ impl ReturnsTogether {
                 None,
                 &place.waters,
             )?;
-            place.buildings[index].recipe_state.spare_fuel = None;
+            crate::fuel::after_homes::set_weighed(&mut place.buildings[index], None);
             let taken = place.buildings[index].employment != before;
             settle_returns(place, index, abandoned, taken)?;
         }
@@ -441,7 +441,7 @@ fn ask_for_spare_fuel(
         .map_err(|_| missing_data("employment.return".into(), "invalid date of a return"))?;
     let prices = &place.prices_milli;
     let spare = crate::fuel::after_homes::weighed(rules, place, index, date.year, prices)?;
-    place.buildings[index].recipe_state.spare_fuel = spare;
+    crate::fuel::after_homes::set_weighed(&mut place.buildings[index], spare);
     Ok(())
 }
 
@@ -528,7 +528,7 @@ pub(crate) fn offer_each_return(
                 &place.waters,
             )?;
         }
-        place.buildings[building_index].recipe_state.spare_fuel = None;
+        crate::fuel::after_homes::set_weighed(&mut place.buildings[building_index], None);
         let taken = place.buildings[building_index].employment[pop_index].workers != workers;
         settle_returns(place, building_index, abandoned, taken)?;
     }

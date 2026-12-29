@@ -591,7 +591,15 @@ pub(super) fn settle_batch_method(
             if let Some(spare) = &building.recipe_state.spare_fuel
                 && method.fuel_after_homes
             {
-                available = crate::fuel::after_homes::within_spare(rules, spare, &available);
+                available = crate::fuel::after_homes::within_spare_for(
+                    rules,
+                    spare,
+                    building.recipe_state.spare_tallow.as_ref(),
+                    method,
+                    item,
+                    prices,
+                    &available,
+                );
             }
             // A workshop stops when its own store is full of its main good (CK-657).
             let main = crate::workshop_store::main_good(rules, item);
@@ -625,12 +633,17 @@ pub(super) fn settle_batch_method(
                 .enumerate()
                 .filter(|(_, debit)| **debit > 0)
             {
-                let own =
-                    method.fuel_after_homes && rules.goods[index].category_supplied("fuel", 1) > 0;
+                let own = method.fuel_after_homes && crate::fuel::is_home_fuel(&rules.goods[index]);
                 let taken = debit;
                 if let Some(spare) = &mut building.recipe_state.spare_fuel {
                     crate::fuel::after_homes::spend(spare, index, debit, own);
                 }
+                crate::fuel::after_homes::spend_tallow(
+                    building.recipe_state.spare_tallow.as_mut(),
+                    index,
+                    debit,
+                    method.fuel_after_homes,
+                );
                 let id = &rules.goods[index].id;
                 let old = ExactRatio::from_integer(
                     building

@@ -535,8 +535,9 @@ fn ck480_waiting_and_away_daily_reference() {
         // CK-809 gives farms and three other kinds one more method, boiled bones.
         // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
         // CK-792 adds the evening's keeping row to the ledger. Nothing else moves.
-        assert_eq!(hash(&format!("{candidate:?}")), 5_679_458_429_750_840_569);
-        assert_eq!(hash(&format!("{ledger:?}")), 7_145_323_861_931_678_298);
+        // CK-820 adds a good, soap.
+        assert_eq!(hash(&format!("{candidate:?}")), 3_557_644_838_641_185_583);
+        assert_eq!(hash(&format!("{ledger:?}")), 11_993_712_500_999_313_128);
     }
 }
 

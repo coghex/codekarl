@@ -109,8 +109,8 @@ fn shipped_economy_and_ireland_start_data_are_strictly_valid() {
             && place.clergy_religion.as_deref() == Some("christianity")
     }));
     // CK-518 r27 §4.2 adds cured fish and salted meat, CK-724 tallow, CK-739 manure, CK-802 bone and
-    // sheepskins.
-    assert_eq!(rules.goods.len(), 61);
+    // sheepskins, and CK-820 soap.
+    assert_eq!(rules.goods.len(), 62);
     assert_eq!(rules.pop_types.len(), 4);
     assert_eq!(
         rules.curves.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -396,6 +396,7 @@ fn shipped_goods_have_the_owner_approved_tags() {
         ("shells", &["lime_source"][..]),
         ("iron_tools", &["tools"][..]),
         ("tallow", &["fuel", "light"][..]),
+        ("soap", &["washing"][..]),
         ("beeswax", &["light"][..]),
         ("manure", &["fuel"][..]),
     ]);
@@ -432,7 +433,16 @@ fn shipped_ticking_rate_matrix_matches_owner_signoff() {
             ("peasant".to_owned(), 0),
         ])
     );
-    assert_eq!(rules.ticking_rates_million.len(), 2);
+    assert_eq!(
+        rules.ticking_rates_million["washing"],
+        BTreeMap::from([
+            ("clergy".to_owned(), 5_500),
+            ("labourer".to_owned(), 0),
+            ("noble".to_owned(), 5_500),
+            ("peasant".to_owned(), 0),
+        ])
+    );
+    assert_eq!(rules.ticking_rates_million.len(), 3);
     let beeswax = rules
         .goods
         .iter()

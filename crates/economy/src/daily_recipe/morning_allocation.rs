@@ -31,6 +31,8 @@ pub struct MorningPlan {
     pub(crate) planned_milli: std::collections::BTreeMap<u32, u64>,
     /// The fuel left for a method that burns only what the homes leave, after this plan; none when it stands still (CK-809).
     pub(crate) spare_fuel: Option<crate::fuel::SpareFuel>,
+    /// The daily soap tallow allowance left after this plan; none if tallow does not exist or homes lacked heat (CK-820).
+    pub(crate) spare_tallow: Option<crate::fuel::SpareTallow>,
 }
 
 /// One opening allocation, before upkeep factors are known.
@@ -132,6 +134,7 @@ pub(crate) fn allocate_shared_morning(
     let mut totals = vec![0_u64; rules.goods.len()];
     let mut recipes = Vec::new();
     let mut spare_fuel = building.recipe_state.spare_fuel.clone();
+    let mut spare_tallow = building.recipe_state.spare_tallow;
     let mut work = level_work.to_vec();
     let mut preview = building.clone();
     let mut stock_nominal = std::collections::BTreeMap::new();
@@ -195,7 +198,15 @@ pub(crate) fn allocate_shared_morning(
                 // Evening work: it leaves its hands to the evening and binds nothing (CK-792).
                 _ if is_keeping(rules, item) => {}
                 crate::RecipeInput::Good(_) | crate::RecipeInput::Class(_) => {
-                    let allowed = allowed_stock(rules, method, spare_fuel.as_ref(), &available);
+                    let allowed = allowed_stock(
+                        rules,
+                        prices,
+                        method,
+                        item,
+                        spare_fuel.as_ref(),
+                        spare_tallow.as_ref(),
+                        &available,
+                    );
                     let (inputs, selected) = plan_recipe_prepaid(
                         rules,
                         prices,
@@ -220,7 +231,7 @@ pub(crate) fn allocate_shared_morning(
                             available[good].checked_sub(debits[good]).ok_or_else(fail)?;
                         totals[good] = totals[good].checked_add(debits[good]).ok_or_else(fail)?;
                     }
-                    spend_fuel(&mut spare_fuel, method, &debits);
+                    spend_fuel(&mut spare_fuel, &mut spare_tallow, method, &debits);
                     let spent = selected
                         .batches
                         .mul(&Fraction::ratio(u128::from(item.work_milli), 1000));
@@ -381,6 +392,7 @@ pub(crate) fn allocate_shared_morning(
             remaining_work,
             planned_milli: std::collections::BTreeMap::new(),
             spare_fuel,
+            spare_tallow,
         },
         stock_nominal,
         herd_nominal,

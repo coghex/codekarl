@@ -1164,24 +1164,36 @@ impl Rules {
                     ));
                 }
                 // A method on the homes' spare fuel has recipes from stock alone, each with fuel beside its main input, which is
-                // no fuel itself (CK-809).
+                // no home fuel itself (CK-809, relaxed in CK-820 so tallow can feed soap).
                 if method.fuel_after_homes {
-                    let is_fuel = |input: &RecipeInput| match input {
+                    let is_fuel_class = |input: &RecipeInput| matches!(input, RecipeInput::Class(id) if id == "fuel");
+                    let is_home_fuel_input = |input: &RecipeInput| match input {
                         RecipeInput::Good(id) => self
                             .goods
                             .iter()
-                            .any(|good| good.id == *id && good.category_supplied("fuel", 1) > 0),
+                            .any(|good| good.id == *id && crate::fuel::is_home_fuel(good)),
                         RecipeInput::Class(id) => id == "fuel",
                         _ => true,
                     };
                     let whole = |recipe: &crate::Recipe| {
-                        let burns = |extra: &&crate::RecipeIngredient| matches!(&extra.input, RecipeInput::Class(id) if id == "fuel");
-                        !is_fuel(&recipe.input)
-                            && recipe.extra_inputs.iter().filter(burns).count() == 1
+                        let is_any_fuel = |input: &RecipeInput| match input {
+                            RecipeInput::Good(id) => self.goods.iter().any(|good| {
+                                good.id == *id && good.category_supplied("fuel", 1) > 0
+                            }),
+                            RecipeInput::Class(id) => id == "fuel",
+                            _ => true,
+                        };
+                        !is_home_fuel_input(&recipe.input)
                             && recipe
                                 .extra_inputs
                                 .iter()
-                                .filter(|e| is_fuel(&e.input))
+                                .filter(|extra| is_fuel_class(&extra.input))
+                                .count()
+                                == 1
+                            && recipe
+                                .extra_inputs
+                                .iter()
+                                .filter(|extra| is_any_fuel(&extra.input))
                                 .count()
                                 == 1
                     };

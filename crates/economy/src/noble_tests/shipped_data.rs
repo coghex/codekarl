@@ -58,7 +58,8 @@ fn the_noble_pop_type_loads_at_exactly_the_approved_values() {
         rules.comfort_profiles["noble"]["niceties"],
         BTreeMap::from([
             ("light".to_owned(), 12),
-            ("ale".to_owned(), 588),
+            ("washing".to_owned(), 11),
+            ("ale".to_owned(), 577),
             ("mead".to_owned(), 200),
             ("honey".to_owned(), 100),
             ("apples".to_owned(), 100),

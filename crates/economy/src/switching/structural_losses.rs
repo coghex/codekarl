@@ -113,7 +113,7 @@ pub(super) fn settle_lost_units(
     // The jobs left are ranked by what each makes, a boiler's on the fuel spare today (CK-809).
     let spare =
         crate::fuel::after_homes::weighed(rules, &staged, building_index, date.year, prices)?;
-    staged.buildings[building_index].recipe_state.spare_fuel = spare;
+    crate::fuel::after_homes::set_weighed(&mut staged.buildings[building_index], spare);
     if staged
         .pops
         .iter()
@@ -151,7 +151,7 @@ pub(super) fn settle_lost_units(
         )?;
     }
     let building = &mut staged.buildings[building_index];
-    building.recipe_state.spare_fuel = None;
+    crate::fuel::after_homes::set_weighed(building, None);
     let (_, gone, founders, dead) =
         switching_heads_for(rules, building, def, &building.method_levels, false, None)?;
     let mut output = vec![0_u64; rules.goods.len()];

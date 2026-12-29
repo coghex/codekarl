@@ -259,14 +259,15 @@ fn place_market_snapshot_matches_accepted_base_with_locks_and_taste() {
     // CK-724 adds tallow, good 27: it is a fuel, so the place's want of fuel counts in pounds of it as in hardwood and peat. Later goods move up one.
     // CK-739 adds manure, good 58, a fuel too: the same want of fuel counts in bundles of it.
     // CK-802 adds bone, good 28, and sheepskins, good 30, which nobody here wants. Later goods move up.
+    // CK-820 adds soap, good 28; later goods move up one.
     let exp_want = vec![
         (0, 32),
         (10, 9),
         (23, 478),
         (27, 13),
-        (36, 41),
-        (37, 68),
-        (60, 410),
+        (37, 41),
+        (38, 68),
+        (61, 410),
     ];
     let exp_spare = vec![(barley, 510)];
     assert_eq!(nonzero_u128(snapshot.place_totals().0), exp_want);
@@ -281,11 +282,11 @@ fn place_market_snapshot_matches_accepted_base_with_locks_and_taste() {
             (23, 72985),
             (24, 12000),
             (27, 331_819),
-            (36, 7300),
-            (37, 10429),
+            (37, 7300),
+            (38, 10429),
             // A year of table salt for a thousand people (CK-696).
-            (43, 9125),
-            (60, 73_000)
+            (44, 9125),
+            (61, 73_000)
         ]
     );
     assert_eq!(
@@ -296,7 +297,7 @@ fn place_market_snapshot_matches_accepted_base_with_locks_and_taste() {
             (10, 1492),
             (23, 72985),
             (24, 12000),
-            (43, 9125)
+            (44, 9125)
         ]
     );
     assert_eq!(nonzero_u128(&tv0.spare), exp_spare);
@@ -312,9 +313,9 @@ fn place_market_snapshot_matches_accepted_base_with_locks_and_taste() {
             (23, 75603),
             (24, 12000),
             (27, 331_819),
-            (36, 7300),
-            (37, 10429),
-            (60, 73_000)
+            (37, 7300),
+            (38, 10429),
+            (61, 73_000)
         ]
     );
     assert_eq!(
@@ -361,8 +362,8 @@ fn expected_locked_funded_orders() -> crate::budget::FundedOrders {
             row(1, 66_928, 8_031_360_000, 0, 0, Destination::Household(23)),
             row(4, 1500, 150_000_000, 0, 0, Destination::Household(24)),
             row(5, 10_500, 1_050_000_000, 0, 0, Destination::Household(24)),
-            row(4, 1140, 17_100_000, 0, 0, Destination::Household(43)),
-            row(5, 7985, 119_775_000, 0, 0, Destination::Household(43)),
+            row(4, 1140, 17_100_000, 0, 0, Destination::Household(44)),
+            row(5, 7985, 119_775_000, 0, 0, Destination::Household(44)),
             row(0, 605_900, 5_193_429, 47_901, 410_580, Destination::Fuel),
             row(1, 6_694_100, 57_378_000, 0, 0, Destination::Fuel),
             row(
@@ -373,7 +374,7 @@ fn expected_locked_funded_orders() -> crate::budget::FundedOrders {
                 0,
                 Destination::BuildingInput {
                     building: 0,
-                    good: 44,
+                    good: 45,
                 },
             ),
             row(
@@ -384,7 +385,7 @@ fn expected_locked_funded_orders() -> crate::budget::FundedOrders {
                 0,
                 Destination::BuildingInput {
                     building: 0,
-                    good: 45,
+                    good: 46,
                 },
             ),
             row(
@@ -395,7 +396,7 @@ fn expected_locked_funded_orders() -> crate::budget::FundedOrders {
                 0,
                 Destination::BuildingInput {
                     building: 0,
-                    good: 46,
+                    good: 47,
                 },
             ),
             row(
@@ -406,7 +407,7 @@ fn expected_locked_funded_orders() -> crate::budget::FundedOrders {
                 0,
                 Destination::BuildingInput {
                     building: 0,
-                    good: 47,
+                    good: 48,
                 },
             ),
         ],

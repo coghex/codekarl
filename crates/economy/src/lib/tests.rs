@@ -110,6 +110,8 @@ mod shearing_opening;
 mod shipped_data;
 #[path = "tests/shipped_levels_witness.rs"]
 mod shipped_levels_witness;
+#[path = "tests/soap.rs"]
+mod soap;
 #[path = "tests/step_errors.rs"]
 mod step_errors;
 #[path = "tests/stock_capacity.rs"]

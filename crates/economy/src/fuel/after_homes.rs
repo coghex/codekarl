@@ -5,12 +5,13 @@
 
 use std::collections::BTreeMap;
 
+use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::BigInt;
 
 use super::{fuel_holding, fuel_year_target, is_home_fuel};
 use crate::{
-    BuildingState, DataError, Method, PlaceState, Rules, contracts::PlaceEstateLocks, missing_data,
-    supply,
+    BuildingState, DataError, Method, PlaceState, Recipe, RecipeInput, Rules,
+    contracts::PlaceEstateLocks, missing_data, supply,
 };
 
 /// A building's hold of one home fuel, in thousandths.
@@ -81,6 +82,26 @@ impl Reckoning {
     }
 }
 
+/// A building's daily tallow allowance for soap on spare fuel, in thousandths (CK-820).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SpareTallow {
+    /// Good index of tallow.
+    pub good: u32,
+    /// What other purposes at the building claimed at the first morning plan.
+    pub claimed: u64,
+    /// Personal + church light month reserve frozen at the first morning plan.
+    pub reserve: u64,
+    /// Remaining soap allowance for the day (or look ahead).
+    pub left: u64,
+}
+
+/// The home fuels and tallow allowance left by the morning's check of the homes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct MorningSpare {
+    pub fuels: SpareFuel,
+    pub tallow: Option<SpareTallow>,
+}
+
 /// What the homes' answer of the morning leaves for the looks of the same day.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum LookFuel {
@@ -89,16 +110,64 @@ pub(crate) enum LookFuel {
     NotAsked,
     /// A home lacked a month of heat this morning.
     Refused,
-    /// What the method may still burn.
-    Spare(SpareFuel),
+    /// What the method may still burn and boil.
+    Spare(MorningSpare),
 }
 
 /// The spare home fuels of a building, by good.
 pub(crate) type SpareFuel = BTreeMap<u32, Spare>;
 
+fn is_comfort_good(rules: &Rules, good: &crate::Good) -> bool {
+    rules
+        .comfort_profiles
+        .values()
+        .flat_map(|tiers| tiers.values())
+        .flat_map(|classes| classes.iter())
+        .any(|(class, &share)| share > 0 && good.category_supplied(class, 1) > 0)
+}
+
 /// Whether `input` is the fuel of a method that burns only what the homes leave.
 pub(crate) fn only_spare_fuel(method: &Method, input: &supply::Input) -> bool {
     method.fuel_after_homes && matches!(input, supply::Input::Class { id, .. } if id == "fuel")
+}
+
+/// Whether `input` on a `fuel_after_homes` method takes zero annual procurement or storage capacity (fuel or comfort goods).
+pub(crate) fn is_zero_procurement_input(
+    rules: &Rules,
+    method: &Method,
+    input: &supply::Input,
+) -> bool {
+    if !method.fuel_after_homes {
+        return false;
+    }
+    match input {
+        supply::Input::Class { id, .. } => id == "fuel",
+        supply::Input::Good(index) => rules
+            .goods
+            .get(*index)
+            .is_some_and(|good| is_comfort_good(rules, good)),
+        supply::Input::BuildingClass(_) => false,
+    }
+}
+
+/// Recipe-AST sibling of [`is_zero_procurement_input`].
+pub(crate) fn is_zero_procurement_recipe_input(
+    rules: &Rules,
+    method: &Method,
+    input: &RecipeInput,
+) -> bool {
+    if !method.fuel_after_homes {
+        return false;
+    }
+    match input {
+        RecipeInput::Class(id) => id == "fuel",
+        RecipeInput::Good(id) => rules
+            .goods
+            .iter()
+            .find(|good| &good.id == id)
+            .is_some_and(|good| is_comfort_good(rules, good)),
+        _ => false,
+    }
 }
 
 /// Whether `building` is of a kind that has such a method.
@@ -159,14 +228,23 @@ pub(crate) fn homes_have_a_month(
 ///
 /// # Errors
 /// Returns an error for invalid rules, records, prices or stock.
+#[cfg(test)]
 pub(crate) fn spare_fuel(
     rules: &Rules,
     building: &BuildingState,
     year: u16,
     prices: &[u64],
 ) -> Result<SpareFuel, DataError> {
-    let overflow = || missing_data("fuel.after_homes".into(), "invalid building fuel");
     let claims = supply::claimed_stock(rules, building, year, prices)?;
+    spare_fuel_with_claims(rules, building, &claims)
+}
+
+fn spare_fuel_with_claims(
+    rules: &Rules,
+    building: &BuildingState,
+    claims: &[ExactRatio],
+) -> Result<SpareFuel, DataError> {
+    let overflow = || missing_data("fuel.after_homes".into(), "invalid building fuel");
     let mut spare = SpareFuel::new();
     for (good, item) in rules.goods.iter().enumerate() {
         if !is_home_fuel(item) {
@@ -203,14 +281,184 @@ pub(crate) fn spare_fuel(
     Ok(spare)
 }
 
-/// What a method on spare fuel may take of each good that is `available`, in thousandths: of a home fuel what is left for it, of any
-/// other fuel nothing, and of everything else all.
-pub(crate) fn within_spare(rules: &Rules, spare: &SpareFuel, available: &[u64]) -> Vec<u64> {
+/// CK-801 church light reserve in tallow thousandths (zero until CK-801 lands).
+fn church_light_tallow_reserve_milli(_rules: &Rules, _place: &PlaceState, _index: usize) -> u64 {
+    0
+}
+
+fn spare_tallow_with_claims(
+    rules: &Rules,
+    place: &PlaceState,
+    index: usize,
+    building: &BuildingState,
+    prices: &[u64],
+    claims: &[ExactRatio],
+) -> Result<Option<SpareTallow>, DataError> {
+    let overflow = || missing_data("fuel.after_homes".into(), "invalid tallow reserve");
+    let Some((tallow_good, tallow_item)) = rules
+        .goods
+        .iter()
+        .enumerate()
+        .find(|(_, g)| g.id == "tallow")
+    else {
+        return Ok(None);
+    };
+    let opened = building
+        .recipe_state
+        .pantry_milli
+        .get(&tallow_item.id)
+        .copied()
+        .unwrap_or(0)
+        .checked_sub(
+            crate::building_condition::reserved_building_pantry(building, tallow_good)
+                .ok_or_else(overflow)?,
+        )
+        .ok_or_else(overflow)?;
+    let held = building.stock[tallow_good]
+        .checked_mul(1000)
+        .and_then(|whole| whole.checked_add(opened))
+        .ok_or_else(overflow)?;
+    let claimed = (&claims[tallow_good] * BigInt::from(1000)).ceil();
+    let claimed = u64::try_from(claimed.to_integer())
+        .map_err(|_| overflow())?
+        .min(held);
+    let free_tallow = held - claimed;
+
+    let (shares, _) = crate::resolved_owner_shares_readonly(place, index)?;
+    let mut personal_reserve = 0_u128;
+    for (owner, &share) in shares.iter().enumerate() {
+        if share == 0 {
+            continue;
+        }
+        let pop = place.pops.get(owner).ok_or_else(overflow)?;
+        let groups = crate::comfort_groups::comfort_groups(rules, pop, None, prices)?;
+        if let Some(group) = crate::comfort_groups::group_of(&groups, tallow_good)
+            && let Some(tallow_supply) = group.supply(tallow_good)
+        {
+            let near = group
+                .store
+                .checked_mul(u128::from(rules.comfort_near_pm))
+                .ok_or_else(overflow)?
+                .div_ceil(1000);
+            let pop_held = group.held(place, owner)?;
+            let gap = near.saturating_sub(pop_held).div_ceil(tallow_supply);
+            personal_reserve = personal_reserve
+                .checked_add(gap.checked_mul(1000).ok_or_else(overflow)?)
+                .ok_or_else(overflow)?;
+        }
+    }
+    let personal_reserve = u64::try_from(personal_reserve).map_err(|_| overflow())?;
+    let church_reserve = church_light_tallow_reserve_milli(rules, place, index);
+    let reserve = personal_reserve
+        .checked_add(church_reserve)
+        .ok_or_else(overflow)?;
+    Ok(Some(SpareTallow {
+        good: u32::try_from(tallow_good).map_err(|_| overflow())?,
+        claimed,
+        reserve,
+        left: free_tallow.saturating_sub(reserve),
+    }))
+}
+
+/// Strict per-fuel margin filter (CK-820 rule 10): true when either the rule does not apply or the fuel's heat cost is
+/// strictly below the recipe's margin over its primary input.
+pub(crate) fn fuel_margin_allows(
+    rules: &Rules,
+    prices: &[u64],
+    method: &Method,
+    recipe: &Recipe,
+    fuel_index: usize,
+) -> bool {
+    if !method.fuel_after_homes || !is_zero_procurement_recipe_input(rules, method, &recipe.input) {
+        return true;
+    }
+    let Some(fuel_good) = rules.goods.get(fuel_index) else {
+        return false;
+    };
+    if !is_home_fuel(fuel_good) {
+        return false;
+    }
+    let RecipeInput::Good(primary_id) = &recipe.input else {
+        return false;
+    };
+    let Some(primary_idx) = rules.goods.iter().position(|g| &g.id == primary_id) else {
+        return false;
+    };
+    let Some(fuel_extra) = recipe
+        .extra_inputs
+        .iter()
+        .find(|extra| matches!(&extra.input, RecipeInput::Class(id) if id == "fuel"))
+    else {
+        return false;
+    };
+    if recipe.input_denominator == 0 || fuel_extra.quantity.denominator == 0 {
+        return false;
+    }
+    let mut output_value = ExactRatio::ZERO;
+    for (out_id, &amount_milli) in &recipe.outputs_milli {
+        let Some(out_idx) = rules.goods.iter().position(|g| &g.id == out_id) else {
+            return false;
+        };
+        output_value +=
+            ExactRatio::from_signed(i128::from(amount_milli), 1000) * BigInt::from(prices[out_idx]);
+    }
+    let primary_cost = ExactRatio::from_signed(
+        i128::from(recipe.input_units),
+        i128::from(recipe.input_denominator),
+    ) * BigInt::from(prices[primary_idx]);
+    let gap = output_value - primary_cost;
+    if gap <= ExactRatio::ZERO {
+        return false;
+    }
+    let quality = method
+        .input_quality_pm
+        .get(&fuel_good.id)
+        .copied()
+        .unwrap_or(1000);
+    let heat_per_unit = ExactRatio::new(
+        BigInt::from(fuel_good.category_supplied("fuel", 1)) * BigInt::from(quality),
+        1_000_000.into(),
+    );
+    if heat_per_unit <= ExactRatio::ZERO {
+        return false;
+    }
+    let heat_needed = ExactRatio::new(
+        BigInt::from(fuel_extra.quantity.numerator),
+        BigInt::from(fuel_extra.quantity.denominator) * BigInt::from(1000),
+    );
+    let fuel_cost = (heat_needed / heat_per_unit) * BigInt::from(prices[fuel_index]);
+    fuel_cost < gap
+}
+
+/// What a method on spare fuel may take of each good that is `available`, in thousandths:
+/// of a home fuel what is left and profitable for the recipe, of tallow for soap's named input its allowance above reserve,
+/// of any other fuel nothing, and of everything else all.
+pub(crate) fn within_spare_for(
+    rules: &Rules,
+    spare: &SpareFuel,
+    tallow: Option<&SpareTallow>,
+    method: &Method,
+    recipe: &Recipe,
+    prices: &[u64],
+    available: &[u64],
+) -> Vec<u64> {
     let goods = available.iter().zip(&rules.goods).enumerate();
     goods
         .map(|(good, (&free, item))| {
             if item.category_supplied("fuel", 1) == 0 {
                 return free;
+            }
+            if let Some(tallow) = tallow
+                && usize::try_from(tallow.good).ok() == Some(good)
+                && matches!(&recipe.input, RecipeInput::Good(id) if id == &item.id)
+            {
+                return tallow.left.min(
+                    free.saturating_sub(tallow.claimed)
+                        .saturating_sub(tallow.reserve),
+                );
+            }
+            if !is_home_fuel(item) || !fuel_margin_allows(rules, prices, method, recipe, good) {
+                return 0;
             }
             let held = u32::try_from(good).ok().and_then(|good| spare.get(&good));
             held.map_or(0, |held| held.left.min(free.saturating_sub(held.claimed)))
@@ -230,7 +478,18 @@ pub(crate) fn spend(spare: &mut SpareFuel, good: usize, milli: u64, own: bool) {
     }
 }
 
-/// The answer for a building of `place`: none if a home lacks a month of heat, otherwise the fuel the method may burn.
+/// Take `milli` of tallow out of the soap tallow allowance, crediting non-spare claims first.
+pub(crate) fn spend_tallow(tallow: Option<&mut SpareTallow>, good: usize, milli: u64, own: bool) {
+    let Some(tallow) = tallow else { return };
+    if usize::try_from(tallow.good).ok() != Some(good) {
+        return;
+    }
+    let from_claim = if own { 0 } else { milli.min(tallow.claimed) };
+    tallow.claimed -= from_claim;
+    tallow.left = tallow.left.saturating_sub(milli - from_claim);
+}
+
+/// The answer for a building of `place`: none if a home lacks a month of heat, otherwise the fuel and tallow the method may use.
 ///
 /// # Errors
 /// Returns an error for invalid shares, stock, locks, rules or prices.
@@ -241,7 +500,7 @@ pub(crate) fn answer(
     locks: &PlaceEstateLocks,
     year: u16,
     prices: &[u64],
-) -> Result<Option<SpareFuel>, DataError> {
+) -> Result<Option<MorningSpare>, DataError> {
     if !homes_have_a_month(rules, place, index, locks)? {
         return Ok(None);
     }
@@ -252,7 +511,10 @@ pub(crate) fn answer(
         Some(view.ok_or_else(|| missing_data("fuel.after_homes".into(), "invalid estate view"))?)
     };
     let building = &view.as_ref().unwrap_or(place).buildings[index];
-    spare_fuel(rules, building, year, prices).map(Some)
+    let claims = supply::claimed_stock(rules, building, year, prices)?;
+    let fuels = spare_fuel_with_claims(rules, building, &claims)?;
+    let tallow = spare_tallow_with_claims(rules, place, index, building, prices, &claims)?;
+    Ok(Some(MorningSpare { fuels, tallow }))
 }
 
 /// The buildings whose homes are asked today: every one where such a method works, and of those `looked` at every one where it could.
@@ -304,24 +566,62 @@ pub(crate) fn keep_for_the_looks(
     year: u16,
     prices: &[u64],
 ) -> Result<(), DataError> {
+    let overflow = || missing_data("fuel.after_homes".into(), "invalid look fuel");
     for index in 0..place.buildings.len() {
         let LookFuel::Spare(morning) = &place.buildings[index].recipe_state.look_fuel else {
             continue;
         };
+        let morning = morning.clone();
         let view = if locks.is_empty() {
             None
         } else {
             let view = locks.supply_view(place, rules);
-            Some(
-                view.ok_or_else(|| missing_data("fuel.after_homes".into(), "invalid estate view"))?,
-            )
+            Some(view.ok_or_else(overflow)?)
         };
         let building = &view.as_ref().unwrap_or(place).buildings[index];
-        let mut now = spare_fuel(rules, building, year, prices)?;
-        for (good, held) in &mut now {
-            held.left = held.left.min(morning.get(good).map_or(0, |held| held.left));
+        let claims = supply::claimed_stock(rules, building, year, prices)?;
+        let mut fuels = spare_fuel_with_claims(rules, building, &claims)?;
+        for (good, held) in &mut fuels {
+            held.left = held
+                .left
+                .min(morning.fuels.get(good).map_or(0, |held| held.left));
         }
-        place.buildings[index].recipe_state.look_fuel = LookFuel::Spare(now);
+        let tallow = if let Some(morning_tallow) = morning.tallow {
+            let tallow_good = usize::try_from(morning_tallow.good).map_err(|_| overflow())?;
+            let tallow_item = rules.goods.get(tallow_good).ok_or_else(overflow)?;
+            let opened = building
+                .recipe_state
+                .pantry_milli
+                .get(&tallow_item.id)
+                .copied()
+                .unwrap_or(0)
+                .checked_sub(
+                    crate::building_condition::reserved_building_pantry(building, tallow_good)
+                        .ok_or_else(overflow)?,
+                )
+                .ok_or_else(overflow)?;
+            let held = building.stock[tallow_good]
+                .checked_mul(1000)
+                .and_then(|whole| whole.checked_add(opened))
+                .ok_or_else(overflow)?;
+            let claimed = (&claims[tallow_good] * BigInt::from(1000)).ceil();
+            let claimed = u64::try_from(claimed.to_integer())
+                .map_err(|_| overflow())?
+                .min(held);
+            let free_now = held - claimed;
+            Some(SpareTallow {
+                good: morning_tallow.good,
+                claimed,
+                reserve: morning_tallow.reserve,
+                left: free_now
+                    .saturating_sub(morning_tallow.reserve)
+                    .min(morning_tallow.left),
+            })
+        } else {
+            None
+        };
+        place.buildings[index].recipe_state.look_fuel =
+            LookFuel::Spare(MorningSpare { fuels, tallow });
     }
     Ok(())
 }
@@ -384,7 +684,7 @@ pub(crate) fn weighed(
     index: usize,
     year: u16,
     prices: &[u64],
-) -> Result<Option<SpareFuel>, DataError> {
+) -> Result<Option<MorningSpare>, DataError> {
     let building = &place.buildings[index];
     if !could_work_on_spare(rules, building) {
         return Ok(None);
@@ -392,7 +692,7 @@ pub(crate) fn weighed(
     match &building.recipe_state.look_fuel {
         LookFuel::Refused => return Ok(None),
         LookFuel::Spare(spare) => {
-            let some = spare.values().any(|held| held.left > 0);
+            let some = spare.fuels.values().any(|held| held.left > 0);
             return Ok(some.then(|| spare.clone()));
         }
         LookFuel::NotAsked => {}
@@ -413,13 +713,26 @@ pub(crate) fn weighed(
     if !holds {
         return Ok(None);
     }
-    let spare = spare_fuel(rules, building, year, prices)?;
-    if spare.values().all(|held| held.left == 0)
+    let claims = supply::claimed_stock(rules, building, year, prices)?;
+    let fuels = spare_fuel_with_claims(rules, building, &claims)?;
+    if fuels.values().all(|held| held.left == 0)
         || !homes_have_a_month(rules, place, index, &PlaceEstateLocks::default())?
     {
         return Ok(None);
     }
-    Ok(Some(spare))
+    let tallow = spare_tallow_with_claims(rules, place, index, building, prices, &claims)?;
+    Ok(Some(MorningSpare { fuels, tallow }))
+}
+
+/// Store a [`weighed`] answer on `building`'s recipe state.
+pub(crate) fn set_weighed(building: &mut BuildingState, spare: Option<MorningSpare>) {
+    if let Some(spare) = spare {
+        building.recipe_state.spare_fuel = Some(spare.fuels);
+        building.recipe_state.spare_tallow = spare.tallow;
+    } else {
+        building.recipe_state.spare_fuel = None;
+        building.recipe_state.spare_tallow = None;
+    }
 }
 
 /// `place`'s building with the answer in it, for a look ahead: every projection of the look starts from a copy of it, so that the
@@ -437,7 +750,7 @@ pub(crate) fn asked(
     let spare = weighed(rules, place, index, year, prices)?;
     Ok(spare.map(|spare| {
         let mut asked = place.buildings[index].clone();
-        asked.recipe_state.spare_fuel = Some(spare);
+        set_weighed(&mut asked, Some(spare));
         asked
     }))
 }

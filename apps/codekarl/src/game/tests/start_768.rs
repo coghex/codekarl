@@ -3944,14 +3944,15 @@ fn ck467_accepted_seed_768_reference() {
         // CK-818 and CK-821 let monks do labourers' work and labourers work in workshops, camps and farms, and CK-823 brings the salt boilers
         // wood for their barrels, all from before the start on. The archive and the logs are unchanged.
         // CK-809 adds the boiling of bones, which adds only its empty entries. CK-825 counts hardwood in walls and tools by its weight, from
-        // the year before the start on. The archive and the logs are unchanged.
+        // the year before the start on. CK-820 adds soap and its washing comfort class, shifting monks' and nobles' ale shares in the year
+        // before the start on and adding its empty boiling recipe entry. The archive and the logs are unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_608,
                 0x8d28_45be_d297_f93a,
-                0x2720_8c53_dec3_bb67,
+                2_545_848_938_513_706_824,
             )
         } else {
             (
@@ -3959,7 +3960,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_872,
                 0xe8ef_c2a9_a3c6_45ed,
-                0xf1d5_73bd_2421_a8b8,
+                11_494_191_704_862_092_810,
             )
         };
         actuals.push((

@@ -187,7 +187,9 @@ pub struct RecipeState {
     /// The fuel a method with `fuel_after_homes` may still burn, in thousandths by good (CK-809). None until the homes' heat has
     /// been looked at, and then such a method stands still. It lives within one day, or one look ahead, and is not saved.
     pub(crate) spare_fuel: Option<crate::fuel::SpareFuel>,
-    /// The morning's answer, kept for the looks of the same day (CK-809). It lives within that day and is not saved.
+    /// The building's daily free tallow allowance above owning homes' and church's light reserve, in thousandths (CK-820).
+    pub(crate) spare_tallow: Option<crate::fuel::SpareTallow>,
+    /// The morning's answer, kept for the looks of the same day (CK-809, CK-820). It lives within that day and is not saved.
     pub(crate) look_fuel: crate::fuel::LookFuel,
 }
 
@@ -215,6 +217,7 @@ impl std::fmt::Debug for RecipeState {
             drying,
             held_room,
             spare_fuel,
+            spare_tallow,
             look_fuel,
         } = self;
         let mut out = f.debug_struct("RecipeState");
@@ -243,6 +246,9 @@ impl std::fmt::Debug for RecipeState {
         }
         if let Some(fuel) = spare_fuel {
             out.field("spare_fuel", fuel);
+        }
+        if let Some(tallow) = spare_tallow {
+            out.field("spare_tallow", tallow);
         }
         if *look_fuel != crate::fuel::LookFuel::NotAsked {
             out.field("look_fuel", look_fuel);
@@ -295,6 +301,7 @@ impl Canonical for RecipeState {
             drying: crate::manure::Drying::decode(input)?,
             held_room: BTreeMap::new(),
             spare_fuel: None,
+            spare_tallow: None,
             look_fuel: crate::fuel::LookFuel::NotAsked,
         })
     }

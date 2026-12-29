@@ -223,16 +223,17 @@ fn ck621_linked_world_and_daily_plans_match_accepted() {
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
     // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
+    // CK-820 adds a good, soap.
     assert_eq!(
         one,
         [
-            0x8f16_e629_0dee_c867,
-            0x18f6_81c4_7c94_ea2d,
-            0x75d7_7596_6613_3885,
+            10_310_681_460_913_129_575,
+            15_645_897_527_838_301_059,
+            8_958_700_061_172_817_103,
             // B18 adds `pantry_left` to each place of the pending supper; the ledger is unchanged.
             // CK-792 adds `keeping` there; the ledger is unchanged.
-            0x1c36_5ddf_cd19_829e,
-            0x5a69_8b3e_8737_f698
+            15_940_035_861_038_627_107,
+            13_121_530_390_717_419_388
         ]
     );
 }

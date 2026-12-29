@@ -102,6 +102,7 @@ pub(crate) fn plan_after(
     let mut remaining_work = work_days.to_vec();
     let mut planned_milli = planned.clone();
     let mut spare_fuel = building.recipe_state.spare_fuel.clone();
+    let mut spare_tallow = building.recipe_state.spare_tallow;
     let mut recipes = Vec::new();
     let zero = Fraction::integer(0);
     for (method_index, method) in definition.methods.iter().enumerate() {
@@ -139,7 +140,15 @@ pub(crate) fn plan_after(
             {
                 work_limit = work_limit.min(&room);
             }
-            let allowed = allowed_stock(rules, method, spare_fuel.as_ref(), &available);
+            let allowed = allowed_stock(
+                rules,
+                prices,
+                method,
+                item,
+                spare_fuel.as_ref(),
+                spare_tallow.as_ref(),
+                &available,
+            );
             let (inputs, selected) = plan_recipe_prepaid(
                 rules,
                 prices,
@@ -161,7 +170,7 @@ pub(crate) fn plan_after(
                 available[good] = available[good].checked_sub(debits[good]).ok_or_else(fail)?;
                 totals[good] = totals[good].checked_add(debits[good]).ok_or_else(fail)?;
             }
-            spend_fuel(&mut spare_fuel, method, &debits);
+            spend_fuel(&mut spare_fuel, &mut spare_tallow, method, &debits);
             let work = selected
                 .batches
                 .mul(&Fraction::ratio(u128::from(item.work_milli), 1000));
@@ -190,34 +199,53 @@ pub(crate) fn plan_after(
         remaining_work,
         planned_milli,
         spare_fuel,
+        spare_tallow,
     })
 }
 
 /// What `method` may take of the building's free stock: all of it, or for one that burns only what the homes leave, no more fuel
-/// than is left for it (CK-809).
+/// than is left for it and pays, plus tallow within its daily soap allowance (CK-809, CK-820).
 pub(super) fn allowed_stock<'a>(
     rules: &Rules,
+    prices: &[u64],
     method: &crate::Method,
+    recipe: &crate::Recipe,
     spare: Option<&crate::fuel::SpareFuel>,
+    spare_tallow: Option<&crate::fuel::SpareTallow>,
     available: &'a [u64],
 ) -> std::borrow::Cow<'a, [u64]> {
     match spare {
-        Some(spare) if method.fuel_after_homes => {
-            crate::fuel::after_homes::within_spare(rules, spare, available).into()
-        }
+        Some(spare) if method.fuel_after_homes => crate::fuel::after_homes::within_spare_for(
+            rules,
+            spare,
+            spare_tallow,
+            method,
+            recipe,
+            prices,
+            available,
+        )
+        .into(),
         _ => available.into(),
     }
 }
 
-/// Take a recipe's debits, in thousandths by good, out of the account of spare fuel.
+/// Take a recipe's debits, in thousandths by good, out of the accounts of spare fuel and soap tallow.
 pub(super) fn spend_fuel(
     spare: &mut Option<crate::fuel::SpareFuel>,
+    spare_tallow: &mut Option<crate::fuel::SpareTallow>,
     method: &crate::Method,
     debits: &[u64],
 ) {
-    let Some(spare) = spare else { return };
     for (good, &milli) in debits.iter().enumerate().filter(|(_, milli)| **milli > 0) {
-        crate::fuel::after_homes::spend(spare, good, milli, method.fuel_after_homes);
+        if let Some(spare) = spare.as_mut() {
+            crate::fuel::after_homes::spend(spare, good, milli, method.fuel_after_homes);
+        }
+        crate::fuel::after_homes::spend_tallow(
+            spare_tallow.as_mut(),
+            good,
+            milli,
+            method.fuel_after_homes,
+        );
     }
 }
 
@@ -275,13 +303,17 @@ fn members(
     rules: &Rules,
     prices: &[u64],
     input: &Input,
+    home_fuels_only: bool,
 ) -> Result<Vec<(usize, Fraction)>, DataError> {
     let fail = || missing_data("production.recipe".into(), "invalid recipe members");
     match input {
         Input::Good(good) if *good < rules.goods.len() => Ok(vec![(*good, Fraction::integer(1))]),
         Input::Good(_) | Input::BuildingClass(_) => Err(fail()),
         Input::Class { id, quality } => {
-            let order = crate::fuel::class_ranking(rules, prices, id, quality, false)?;
+            let mut order = crate::fuel::class_ranking(rules, prices, id, quality, false)?;
+            if home_fuels_only && id == "fuel" {
+                order.retain(|&index| crate::fuel::is_home_fuel(&rules.goods[index]));
+            }
             Ok(order
                 .into_iter()
                 .map(|index| {
@@ -312,7 +344,18 @@ pub fn plan_recipe(
     }
     let inputs = requirements(rules, method, item)?;
     let limit = work_days.mul(&Fraction::ratio(1000, u128::from(item.work_milli)));
-    let result = plan(rules, prices, available_milli, &inputs, &limit)?;
+    let stock = available_milli
+        .iter()
+        .map(|&amount| Fraction::ratio(u128::from(amount), 1000))
+        .collect::<Vec<_>>();
+    let result = plan_with_stock_for(
+        rules,
+        prices,
+        &stock,
+        &inputs,
+        &limit,
+        method.fuel_after_homes,
+    )?;
     Ok((inputs, result))
 }
 
@@ -339,11 +382,16 @@ pub(super) fn plan_recipe_prepaid(
     let limit = work_days.mul(&Fraction::ratio(1000, u128::from(item.work_milli)));
     let mut stock = Vec::with_capacity(available_milli.len());
     for (good, &available) in available_milli.iter().enumerate() {
-        // A method on spare fuel burns home fuels alone, so what it once opened of another fuel stays where it is (CK-809).
-        let barred = method.fuel_after_homes
-            && rules.goods.get(good).is_some_and(|item| {
-                item.category_supplied("fuel", 1) > 0 && !crate::fuel::is_home_fuel(item)
-            });
+        // A method on spare fuel burns home fuels that pay alone; tallow keeps any credit for soap's named input (CK-809, CK-820).
+        let barred = method.fuel_after_homes && rules.goods.get(good).is_some_and(|good_item| {
+            if good_item.category_supplied("fuel", 1) == 0 {
+                return false;
+            }
+            if !crate::fuel::is_home_fuel(good_item) {
+                return !matches!(&item.input, crate::RecipeInput::Good(id) if id == &good_item.id);
+            }
+            !crate::fuel::after_homes::fuel_margin_allows(rules, prices, method, item, good)
+        });
         let credit = rounding
             .monthly_inputs
             .get(&method_id)
@@ -360,7 +408,14 @@ pub(super) fn plan_recipe_prepaid(
                 .div(&Fraction::integer(1000)),
         );
     }
-    let result = plan_with_stock(rules, prices, &stock, &inputs, &limit)?;
+    let result = plan_with_stock_for(
+        rules,
+        prices,
+        &stock,
+        &inputs,
+        &limit,
+        method.fuel_after_homes,
+    )?;
     Ok((inputs, result))
 }
 
@@ -381,15 +436,16 @@ pub fn plan(
         .iter()
         .map(|&amount| Fraction::ratio(u128::from(amount), 1000))
         .collect::<Vec<_>>();
-    plan_with_stock(rules, prices, &stock, inputs, work_limit)
+    plan_with_stock_for(rules, prices, &stock, inputs, work_limit, false)
 }
 
-fn plan_with_stock(
+fn plan_with_stock_for(
     rules: &Rules,
     prices: &[u64],
     stock: &[Fraction],
     inputs: &[Requirement],
     work_limit: &Fraction,
+    home_fuels_only: bool,
 ) -> Result<Plan, DataError> {
     let fail = || missing_data("production.recipe".into(), "invalid pooled recipe plan");
     let zero = Fraction::integer(0);
@@ -404,7 +460,7 @@ fn plan_with_stock(
     }
     let sources = inputs
         .iter()
-        .map(|input| members(rules, prices, &input.input))
+        .map(|input| members(rules, prices, &input.input, home_fuels_only))
         .collect::<Result<Vec<_>, _>>()?;
     // The general three-input shipped recipe has disjoint fish, salt and fuel.
     // Retain the existing joint solver for the two-input overlap case.

@@ -161,6 +161,13 @@ pub(super) fn spare_units(building: &BuildingState) -> BTreeMap<usize, R> {
         .collect()
 }
 
+/// What a building's spare soap boiling may take of tallow, in units (CK-820).
+fn spare_tallow_units(building: &BuildingState) -> Option<(usize, R)> {
+    let held = building.recipe_state.spare_tallow?;
+    let good = usize::try_from(held.good).ok()?;
+    Some((good, ratio(held.left, 1000)))
+}
+
 /// The spare fuels with their heat by unit, the cheapest by heat first, as the day's work ranks them.
 fn spare_members(
     rules: &Rules,
@@ -169,7 +176,9 @@ fn spare_members(
     quality: &BTreeMap<String, u64>,
 ) -> Vec<(usize, R)> {
     let mut members = class_members(rules, "fuel", quality);
-    members.retain(|(good, _)| spare.contains_key(good));
+    members.retain(|(good, _)| {
+        spare.contains_key(good) && crate::fuel::is_home_fuel(&rules.goods[*good])
+    });
     members.sort_by(|a, b| {
         let (left, right) = (price_of(prices, a.0) * &b.1, price_of(prices, b.0) * &a.1);
         left.cmp(&right).then(a.0.cmp(&b.0))
@@ -199,6 +208,11 @@ pub(super) fn less_other_use(
             *left = (&*left - beyond).max(zero());
         }
     }
+}
+
+struct BoilerTallow {
+    left: Option<(usize, R)>,
+    opening_used: Vec<R>,
 }
 
 /// The level figures of one state of a building (CK-541 §3.0).
@@ -474,18 +488,23 @@ pub(crate) fn earnings(
             .map(|(index, _)| index)
             .collect::<Vec<_>>()
     };
-    // The fuel that work on spare fuel may burn in the whole year, in units by good; without an answer none (CK-809).
+    // The fuel and soap tallow that work on spare fuel may take in the whole year (CK-809, CK-820).
     let mut free_fuel = spare_units(building);
+    let mut boiler_tallow = BoilerTallow {
+        left: spare_tallow_units(building),
+        opening_used: vec![zero(); working.len()],
+    };
     let batches_of = |at: usize,
                       index: usize,
                       batches: &R,
                       made: &mut Vec<BTreeMap<usize, R>>,
                       own_used: &mut Vec<BTreeMap<usize, R>>,
                       class_needs: &mut Vec<Vec<ClassNeed>>,
-                      free_fuel: &mut BTreeMap<usize, R>|
-     -> Result<(), DataError> {
+                      free_fuel: &mut BTreeMap<usize, R>,
+                      boiler_tallow: &mut BoilerTallow|
+     -> Result<R, DataError> {
         if !batches.is_pos() {
-            return Ok(());
+            return Ok(zero());
         }
         let method = &def.methods[working[at].method as usize];
         let recipe = &method.recipes[index];
@@ -496,14 +515,35 @@ pub(crate) fn earnings(
                 && requirement.per_batch.is_pos()
             {
                 let heat = spare_members(rules, prices, free_fuel, &method.input_quality_pm)
-                    .iter()
+                    .into_iter()
+                    .filter(|(good, _)| {
+                        crate::fuel::after_homes::fuel_margin_allows(
+                            rules, prices, method, recipe, *good,
+                        )
+                    })
                     .fold(zero(), |sum, (good, effective)| {
-                        sum + &free_fuel[good] * effective
+                        sum + &free_fuel[&good] * effective
                     });
                 batches = batches.min(heat / &requirement.per_batch);
+            } else if crate::fuel::is_zero_procurement_input(rules, method, &requirement.input)
+                && requirement.per_batch.is_pos()
+            {
+                let available = match (&requirement.input, boiler_tallow.left.as_ref()) {
+                    (crate::supply::Input::Good(good), Some((tallow_good, left)))
+                        if good == tallow_good =>
+                    {
+                        left.clone()
+                    }
+                    _ => zero(),
+                };
+                batches = batches.min(available / &requirement.per_batch);
             }
         }
-        let batches = &batches;
+        if !batches.is_pos() {
+            return Ok(zero());
+        }
+        let settled = batches.clone();
+        let batches = &settled;
         for (id, amount) in &recipe.outputs_milli {
             let good = good_index(rules, id)?;
             *made[at].entry(good).or_insert_with(zero) += batches * ratio(*amount, 1000);
@@ -513,7 +553,16 @@ pub(crate) fn earnings(
             let only_spare = crate::fuel::only_spare_fuel(method, &requirement.input);
             match requirement.input {
                 crate::supply::Input::Good(good) => {
-                    *own_used[at].entry(good).or_insert_with(zero) += amount;
+                    if method.fuel_after_homes
+                        && let Some((tallow_good, left)) = boiler_tallow.left.as_mut()
+                        && good == *tallow_good
+                    {
+                        *left = (&*left - &amount).max(zero());
+                        // Soap draws from opening tallow, kept separate so it never offsets newly boiled tallow.
+                        boiler_tallow.opening_used[at] += amount;
+                    } else {
+                        *own_used[at].entry(good).or_insert_with(zero) += amount;
+                    }
                 }
                 crate::supply::Input::Class { id, quality } => {
                     let byproducts = recipe
@@ -528,9 +577,14 @@ pub(crate) fn earnings(
                         })
                         .collect::<Result<Vec<_>, DataError>>()?;
                     if only_spare {
-                        // It burns and pays for what is spare, never what the building will make.
+                        // It burns and pays for what is spare and profitable, never what the building will make.
                         let mut heat = amount;
                         for (good, effective) in spare_members(rules, prices, free_fuel, &quality) {
+                            if !crate::fuel::after_homes::fuel_margin_allows(
+                                rules, prices, method, recipe, good,
+                            ) {
+                                continue;
+                            }
                             let left = free_fuel.get_mut(&good).expect("a member is spare");
                             let burnt = (&heat / &effective).min(left.clone());
                             heat -= &burnt * &effective;
@@ -552,7 +606,7 @@ pub(crate) fn earnings(
                 crate::supply::Input::BuildingClass(_) => {}
             }
         }
-        Ok(())
+        Ok(settled)
     };
     for (at, record) in working.iter().enumerate() {
         let goods_of = goods_recipes(record);
@@ -573,6 +627,7 @@ pub(crate) fn earnings(
             &mut own_used,
             &mut class_needs,
             &mut free_fuel,
+            &mut boiler_tallow,
         )?;
     }
     // The home quantity of a main input is what the levels that are not alternative goods recipes make of it.
@@ -584,10 +639,10 @@ pub(crate) fn earnings(
     }
     for (at, record) in working.iter().enumerate() {
         let goods_of = goods_recipes(record);
-        if goods_of.len() < 2 || !remainder[at].is_pos() {
+        let method = &def.methods[record.method as usize];
+        if method.fuel_after_homes || goods_of.len() < 2 || !remainder[at].is_pos() {
             continue;
         }
-        let method = &def.methods[record.method as usize];
         let siblings = working
             .iter()
             .filter(|other| other.method == record.method)
@@ -633,6 +688,7 @@ pub(crate) fn earnings(
                 &mut own_used,
                 &mut class_needs,
                 &mut free_fuel,
+                &mut boiler_tallow,
             )?;
         }
         // What work is still left goes to the first goods recipe in data order, which buys its main input.
@@ -649,35 +705,66 @@ pub(crate) fn earnings(
                     &mut own_used,
                     &mut class_needs,
                     &mut free_fuel,
+                    &mut boiler_tallow,
                 )?;
             }
         }
     }
 
     // Work on spare fuel comes last: what the other work burns beyond its claim is not spare.
-    if !free_fuel.is_empty() {
+    if !free_fuel.is_empty() || boiler_tallow.left.is_some() {
         let (mut makes, mut uses) = (made.clone(), own_used.clone());
         pick_class_needs(rules, prices, &class_needs, &mut makes, &mut uses);
         less_other_use(building, &makes, &uses, &mut free_fuel);
+        if let (Some(spare_tallow), Some((_, left))) = (
+            building.recipe_state.spare_tallow,
+            boiler_tallow.left.as_mut(),
+        ) {
+            let sum = |flows: &[BTreeMap<usize, R>], good: usize| {
+                flows
+                    .iter()
+                    .filter_map(|flow| flow.get(&good))
+                    .fold(zero(), |acc, amount| acc + amount)
+            };
+            let good = usize::try_from(spare_tallow.good).unwrap_or(usize::MAX);
+            if good < rules.goods.len() {
+                let beyond =
+                    sum(&uses, good) - sum(&makes, good) - ratio(spare_tallow.claimed, 1000);
+                if beyond.is_pos() {
+                    *left = (&*left - beyond).max(zero());
+                }
+            }
+        }
     }
     for (at, record) in working.iter().enumerate() {
         let method = &def.methods[record.method as usize];
         let goods_of = goods_recipes(record);
-        if !method.fuel_after_homes || goods_of.len() != 1 || !remainder[at].is_pos() {
+        if !method.fuel_after_homes || goods_of.is_empty() || !remainder[at].is_pos() {
             continue;
         }
-        let work = ratio(method.recipes[goods_of[0]].work_milli, 1000);
-        if work.is_pos() {
-            let batches = &remainder[at] / work;
-            batches_of(
+        let mut order = crate::daily_recipe::recipe_order(rules, prices, method)?;
+        order.retain(|index| goods_of.contains(index));
+        let mut left = remainder[at].clone();
+        for recipe_index in order {
+            if !left.is_pos() {
+                break;
+            }
+            let work = ratio(method.recipes[recipe_index].work_milli, 1000);
+            if !work.is_pos() {
+                continue;
+            }
+            let max_batches = &left / &work;
+            let settled = batches_of(
                 at,
-                goods_of[0],
-                &batches,
+                recipe_index,
+                &max_batches,
                 &mut made,
                 &mut own_used,
                 &mut class_needs,
                 &mut free_fuel,
+                &mut boiler_tallow,
             )?;
+            left -= settled * work;
         }
     }
 
@@ -756,7 +843,26 @@ pub(crate) fn earnings(
         .iter()
         .map(|record| record.number)
         .collect::<Vec<_>>();
-    let (credit, debit) = settle_values(rules, prices, frame.want, &made, &own_used, &numbers);
+    let (credit, mut debit) = settle_values(rules, prices, frame.want, &made, &own_used, &numbers);
+    if let Some((tallow_good, _)) = boiler_tallow.left {
+        let weights = boiler_tallow
+            .opening_used
+            .iter()
+            .enumerate()
+            .filter(|(_, amount)| amount.is_pos())
+            .map(|(at, amount)| (at, amount.clone()))
+            .collect::<Vec<_>>();
+        let total_opening = weights.iter().fold(zero(), |sum, (_, amount)| sum + amount);
+        if total_opening.is_pos() {
+            let direct = round_half_away(&(&total_opening * price_of(prices, tallow_good)));
+            for (at, part) in largest_remainder(&direct, &weights, &numbers) {
+                debit[at] += part;
+            }
+            for (at, amount) in weights {
+                *own_used[at].entry(tallow_good).or_insert_with(zero) += amount;
+            }
+        }
+    }
 
     let mut figures = Vec::with_capacity(working.len());
     let mut total = BigInt::from(0);

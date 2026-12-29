@@ -834,3 +834,130 @@ fn ck809_the_years_figure_leaves_the_boiler_no_fuel_that_other_work_uses() {
     assert_eq!(left(0, 700), ratio(2, 1));
     assert_eq!(left(9000, 0), zero());
 }
+
+fn assert_zero_tallow_demand_debit_and_credit(prices: &[u64], want: &Wanted, owners: &[u64]) {
+    let p = cow_farm(&["bone_boiling"], 1);
+    let good = |id: &str| crate::fixtures::good(&p.0, id);
+    let (hardwood, soap, tallow, bone) =
+        (good("hardwood"), good("soap"), good("tallow"), good("bone"));
+    let mut zb = p.1.buildings[p.2].clone();
+    zb.stock.fill(0);
+    zb.recipe_state.spare_fuel = Some(BTreeMap::from([(
+        u32::try_from(hardwood).unwrap(),
+        crate::fuel::after_homes::Spare {
+            claimed: 0,
+            left: 1000,
+            ..Default::default()
+        },
+    )]));
+    zb.recipe_state.spare_tallow = Some(crate::fuel::SpareTallow {
+        good: u32::try_from(tallow).unwrap(),
+        claimed: 0,
+        reserve: 0,
+        left: 1000,
+    });
+    let mut no_tallow_want = ample(&p.0);
+    no_tallow_want.goods[tallow] = Fraction::integer(0);
+    no_tallow_want.heat = Fraction::integer(0);
+    let quality = crate::FarmlandQuality::uniform(p.0.fertility_reference_pm);
+    let zf = framed(&p.0, &p.1, prices, &no_tallow_want, &quality, owners);
+    let mut nb = zb.clone();
+    nb.recipe_state.spare_fuel = None;
+    nb.recipe_state.spare_tallow = None;
+    let ne = earnings(&zf, &nb, &nb.herds).unwrap();
+    let nfig = boilers_figure(&p.0, &nb, &ne);
+    let ze = earnings(&zf, &zb, &zb.herds).unwrap();
+    let zfig = boilers_figure(&p.0, &zb, &ze);
+    assert_eq!(
+        zfig.made.get(&soap).cloned().unwrap_or_else(zero),
+        ratio(1, 1)
+    );
+    assert_eq!(
+        zfig.used.get(&tallow).cloned().unwrap_or_else(zero),
+        ratio(1, 1)
+    );
+    let made_tallow = zfig.made.get(&tallow).cloned().unwrap_or_else(zero);
+    assert!(made_tallow > ratio(1, 1));
+    let expected_zero_demand = BigInt::from(prices[soap])
+        - BigInt::from(prices[tallow])
+        - BigInt::from(prices[hardwood])
+        - round_half_away(&(zfig.used[&bone].clone() * BigInt::from(prices[bone])));
+    assert_eq!(&zfig.earnings - &nfig.earnings, expected_zero_demand);
+    assert_eq!(&ze.total - &ne.total, expected_zero_demand);
+
+    let wf = framed(&p.0, &p.1, prices, want, &quality, owners);
+    let wfig = boilers_figure(&p.0, &zb, &earnings(&wf, &zb, &zb.herds).unwrap());
+    assert_eq!(
+        &wfig.earnings - &zfig.earnings,
+        round_half_away(&(made_tallow * BigInt::from(prices[tallow])))
+    );
+}
+
+#[test]
+fn ck820_the_years_figure_values_both_boiling_recipes_after_other_work() {
+    let (rules, place, farm) = cow_farm(&["fish_curing", "bone_boiling"], 1);
+    let good = |id: &str| crate::fixtures::good(&rules, id);
+    let (mut want, mut prices, owners) = (ample(&rules), prices(&rules), [1000, 1000]);
+    want.heat = Fraction::integer(10_u128.pow(15));
+    // Prices so fish_curing picks hardwood first (2 * 5000 = 10000 milli > claimed 500) or compare cleanly:
+    let hardwood = good("hardwood");
+    let soap = good("soap");
+    let tallow = good("tallow");
+    prices[soap] = 40_000;
+    prices[tallow] = 30_000;
+    let quality = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+    let mut building = place.buildings[farm].clone();
+    building.stock.fill(0);
+    // Other work uses hardwood beyond claimed, so bone_boiling MUST run after less_other_use!
+    let hw_key = u32::try_from(hardwood).unwrap();
+    building.recipe_state.spare_fuel = Some(BTreeMap::from([(
+        hw_key,
+        crate::fuel::after_homes::Spare {
+            claimed: 0,
+            left: 20_000,
+            ..Default::default()
+        },
+    )]));
+    building.recipe_state.spare_tallow = Some(crate::fuel::SpareTallow {
+        good: u32::try_from(tallow).unwrap(),
+        claimed: 0,
+        reserve: 0,
+        left: 50_000,
+    });
+    let frame = framed(&rules, &place, &prices, &want, &quality, &owners);
+    let earned = earnings(&frame, &building, &building.herds).unwrap();
+    let boiler = boilers_figure(&rules, &building, &earned);
+    // With fish_curing consuming hardwood from the shared 20_000 milli, boiler settles soap (50 lb -> 1,350 hw, 5 work-days)
+    // and fills remaining work-days with bone -> tallow.
+    assert_eq!(
+        boiler.made.get(&soap).cloned().unwrap_or_else(zero),
+        ratio(50, 1)
+    );
+    assert!(
+        boiler
+            .made
+            .get(&tallow)
+            .cloned()
+            .unwrap_or_else(zero)
+            .is_pos()
+    );
+    // Without fish_curing's excess hardwood burn, verify standalone boiler earns strictly more/equal tallow:
+    let alone_place = {
+        let p = cow_farm(&["bone_boiling"], 1);
+        let mut b = p.1.buildings[p.2].clone();
+        b.recipe_state.spare_fuel = building.recipe_state.spare_fuel.clone();
+        b.recipe_state.spare_tallow = building.recipe_state.spare_tallow;
+        let f = framed(&p.0, &p.1, &prices, &want, &quality, &owners);
+        let e = earnings(&f, &b, &b.herds).unwrap();
+        boilers_figure(&p.0, &b, &e)
+    };
+    assert!(
+        boiler.used.get(&hardwood).cloned().unwrap_or_else(zero)
+            <= alone_place
+                .used
+                .get(&hardwood)
+                .cloned()
+                .unwrap_or_else(zero)
+    );
+    assert_zero_tallow_demand_debit_and_credit(&prices, &want, &owners);
+}

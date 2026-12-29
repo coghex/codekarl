@@ -159,7 +159,7 @@ fn checker_presentation_observer_is_test_support_only() {
 #[test]
 fn ledger_and_presenter_never_wait_for_native_completion() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for file in [
+    let mut files = vec![
         root.join("src/ledger.rs"),
         root.join("src/bindless.rs"),
         root.join("src/textures.rs"),
@@ -167,7 +167,13 @@ fn ledger_and_presenter_never_wait_for_native_completion() {
         root.join("src/scene.rs"),
         root.join("src/frame.rs"),
         root.join("src/batch.rs"),
-    ] {
+    ];
+    rust_files(&root.join("src/presenter"), &mut files);
+    assert!(
+        files.len() > 7,
+        "presenter submodules must be scanned: {files:?}"
+    );
+    for file in files {
         let text = fs::read_to_string(&file).expect("a readable implementation source");
         for forbidden in ["waitUntilCompleted", "waitUntilScheduled"] {
             assert!(

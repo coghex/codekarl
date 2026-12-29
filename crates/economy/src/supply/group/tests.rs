@@ -47,8 +47,9 @@ fn three_disjoint_requirements_are_limited_by_the_scarcest() {
     let method = curing(&rules);
     let requirements = recipe_batch::requirements(&rules, method, &method.recipes[0]).unwrap();
     assert_eq!(requirements.len(), 3);
+    let all = vec![true; requirements.len()];
     let batches = |balance: &[ExactRatio], maximum: ExactRatio| {
-        complete_batches(&rules, &prices, balance, &requirements, &maximum).unwrap()
+        complete_batches(&rules, &prices, balance, &requirements, &all, &maximum).unwrap()
     };
 
     let enough = held(
@@ -73,11 +74,19 @@ fn three_disjoint_requirements_are_limited_by_the_scarcest() {
         requirements[2].clone(),
     ];
     for balance in [&enough, &no_salt] {
-        let error = complete_batches(&rules, &prices, balance, &shared, &q(100, 1)).unwrap_err();
+        let error = complete_batches(
+            &rules,
+            &prices,
+            balance,
+            &shared,
+            &[true, true, true],
+            &q(100, 1),
+        )
+        .unwrap_err();
         assert_eq!(error.entry, "supply.group");
         assert_eq!(error.problem, "three or more requirements share a good");
     }
-    let error = complete_batches(&rules, &prices, &enough, &[], &q(100, 1)).unwrap_err();
+    let error = complete_batches(&rules, &prices, &enough, &[], &[], &q(100, 1)).unwrap_err();
     assert_eq!(error.problem, "unsupported requirements");
 }
 

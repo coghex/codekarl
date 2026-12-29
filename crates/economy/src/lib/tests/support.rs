@@ -309,6 +309,7 @@ pub(super) fn install_fixture_herds(rules: &mut Rules) {
         "wool",
         "hides",
         "tallow",
+        "soap",
         "bone",
         "sheepskins",
     ] {

@@ -426,7 +426,7 @@ pub(super) fn materials(
     let mut materials = BTreeSet::new();
     for purpose in recipes
         .iter()
-        .filter(|purpose| !is_container(&purpose.input))
+        .filter(|purpose| purpose.target > ExactRatio::ZERO && !is_container(&purpose.input))
     {
         let members = group::members(rules, prices, &purpose.input)?;
         materials.extend(members.into_iter().map(|(good, _)| good));

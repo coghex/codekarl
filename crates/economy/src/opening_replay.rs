@@ -46,7 +46,7 @@ use salt_containers::SaltContainers;
 pub use stage_a::{StageAInput, replay_world};
 
 /// Version of the historical opening rules.
-pub const OPENING_STOCKS_RULE_VERSION: u32 = 35;
+pub const OPENING_STOCKS_RULE_VERSION: u32 = 36;
 
 /// Historical provenance in scenario place order.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -145,8 +145,8 @@ fn ck809_the_boilers_job_is_ranked_by_todays_spare_fuel() {
     let month = |place: &PlaceState| {
         let prices = &place.prices_milli;
         let mut building = place.buildings[0].clone();
-        building.recipe_state.spare_fuel =
-            after_homes::weighed(&rules, place, 0, YEAR, prices).unwrap();
+        let spare = after_homes::weighed(&rules, place, 0, YEAR, prices).unwrap();
+        after_homes::set_weighed(&mut building, spare);
         crate::recipe::monthly_recipe_values(&rules, kind.unwrap(), &building, 9, 30, prices)
             .unwrap()
             .remove(0)
@@ -326,4 +326,167 @@ fn ck809_one_who_comes_back_is_offered_the_boiler_by_its_spare_fuel() {
     assert_eq!(job_taken(1_000_000_000), ["boiler", "peasant_labour"]);
     // A cold home's boiler stands still, so other work comes first.
     assert_eq!(job_taken(0), ["peasant_labour"]);
+}
+
+fn soap_look_farm(
+    rules: &Rules,
+    methods: &[&str],
+    wood: u64,
+    free_tallow: u64,
+    light_held: u64,
+) -> PlaceState {
+    let (_, mut place) = farm(methods, wood);
+    place.pops[0].kind = "clergy".into();
+    place.pops[0].stock[named(rules, "tallow")] = light_held;
+    let building = &mut place.buildings[0];
+    building.stock[named(rules, "bone")] = 0;
+    building.stock[named(rules, "tallow")] = free_tallow;
+    place
+}
+
+fn proj_soap_asked(rules: &Rules, place: &PlaceState) -> JointProjection {
+    let quality_1000 = crate::FarmlandQuality::uniform(1000);
+    let zero_reserved = vec![0; rules.goods.len()];
+    let asked = after_homes::asked(rules, place, 0, YEAR, &place.prices_milli).unwrap();
+    let building = asked.as_ref().unwrap_or(&place.buildings[0]);
+    let kind = rules.buildings.iter().find(|k| k.id == "farm").unwrap();
+    let ctx = LookUpkeep {
+        place,
+        quality: &quality_1000,
+        reserved: &zero_reserved,
+    };
+    current_joint_projection(rules, building, kind, YEAR, 9, &place.prices_milli, &ctx).unwrap()
+}
+
+fn proj_soap_building(rules: &Rules, place: &PlaceState) -> JointProjection {
+    let quality_1000 = crate::FarmlandQuality::uniform(1000);
+    let zero_reserved = vec![0; rules.goods.len()];
+    let kind = rules.buildings.iter().find(|k| k.id == "farm").unwrap();
+    let ctx = LookUpkeep {
+        place,
+        quality: &quality_1000,
+        reserved: &zero_reserved,
+    };
+    current_joint_projection(
+        rules,
+        &place.buildings[0],
+        kind,
+        YEAR,
+        9,
+        &place.prices_milli,
+        &ctx,
+    )
+    .unwrap()
+}
+
+#[test]
+fn ck820_soap_looks_snapshot_zero_tallow_want_and_zero_heat_credit() {
+    let rules = crate::tests::bone_boiling::rules_without_farm_upkeep();
+    let tallow = named(&rules, "tallow");
+    let soap = named(&rules, "soap");
+
+    let none_wood = soap_look_farm(&rules, &["mixed_farming", "bone_boiling"], 0, 50, 500);
+    assert_eq!(
+        proj_soap_asked(&rules, &none_wood).output[soap],
+        Fraction::integer(0)
+    );
+
+    let warm_wood = soap_look_farm(&rules, &["mixed_farming", "bone_boiling"], 1, 50, 500);
+    let first = proj_soap_asked(&rules, &warm_wood);
+    let second = proj_soap_asked(&rules, &warm_wood);
+    assert_eq!(first.output[soap], second.output[soap]);
+    assert!(first.output[soap].cmp(&Fraction::integer(37)).is_gt());
+    assert!(first.output[soap].cmp(&Fraction::ratio(1000, 27)).is_le());
+
+    // Short on personal light reserve (50 lb free tallow vs huge light shortfall) -> 0 soap.
+    let mut cold_light = soap_look_farm(&rules, &["mixed_farming", "bone_boiling"], 1, 50, 0);
+    cold_light.pops[0].workers = 100;
+    assert_eq!(
+        proj_soap_asked(&rules, &cold_light).output[soap],
+        Fraction::integer(0)
+    );
+
+    // No tallow want from bone_boiling for other buildings (`wanted_base`), even with fuel and no leave.
+    let mut cold_no_leave = soap_look_farm(&rules, &["mixed_farming", "bone_boiling"], 5, 50, 500);
+    cold_no_leave.pops[0].consumption.hearth_milli = 0;
+    let base = wanted_base(
+        &rules,
+        &cold_no_leave,
+        &BTreeMap::new(),
+        9,
+        &crate::FarmlandQuality::uniform(1000),
+        YEAR,
+        &cold_no_leave.prices_milli,
+    )
+    .unwrap();
+    assert_eq!(base.goods[tallow], Fraction::integer(0));
+}
+
+#[test]
+fn ck820_soap_look_charges_opened_tallow_with_zero_heat_credit_and_rule10_mix() {
+    let rules = crate::tests::bone_boiling::rules_without_farm_upkeep();
+    let tallow = named(&rules, "tallow");
+    let soap = named(&rules, "soap");
+    let hardwood = named(&rules, "hardwood");
+    let peat = named(&rules, "peat");
+    let bone = named(&rules, "bone");
+
+    let mut one_lb_case = farm(&["bone_boiling"], 0).1;
+    one_lb_case.buildings[0].stock[bone] = 0;
+    one_lb_case.buildings[0].stock[tallow] = 1;
+    one_lb_case.buildings[0]
+        .recipe_state
+        .pantry_milli
+        .insert("hardwood".to_owned(), 27);
+    let mut p_soap = one_lb_case.clone();
+    p_soap.buildings[0].recipe_state.spare_fuel = Some(BTreeMap::from([(
+        u32::try_from(hardwood).unwrap(),
+        after_homes::Spare {
+            left: 27,
+            ..Default::default()
+        },
+    )]));
+    p_soap.buildings[0].recipe_state.spare_tallow = Some(crate::fuel::SpareTallow {
+        good: u32::try_from(tallow).unwrap(),
+        claimed: 0,
+        reserve: 0,
+        left: 1000,
+    });
+    let mut p_zero = p_soap.clone();
+    p_zero.buildings[0].recipe_state.spare_fuel = Some(BTreeMap::new());
+    let year_soap = proj_soap_building(&rules, &p_soap);
+    let zero_soap = proj_soap_building(&rules, &p_zero);
+    assert_eq!(zero_soap.output[soap], Fraction::integer(0));
+    assert_eq!(zero_soap.burnt_heat, Fraction::integer(0));
+    assert_eq!(year_soap.output[soap], Fraction::integer(1));
+    assert_eq!(year_soap.burnt_heat, Fraction::ratio(27, 1000));
+    let expected_debit = Fraction::integer(u128::from(one_lb_case.prices_milli[tallow])).add(
+        &Fraction::ratio(27 * u128::from(one_lb_case.prices_milli[hardwood]), 1000),
+    );
+    assert_eq!(year_soap.debit.sub(&zero_soap.debit), Some(expected_debit));
+    let want_soap = Wanted {
+        goods: vec![Fraction::integer(0); rules.goods.len()],
+        jobs: vec![Fraction::integer(0); rules.goods.len()],
+        heat: Fraction::integer(0),
+        heat_over: Fraction::integer(0),
+    }
+    .burning(&year_soap.burnt_heat);
+    assert_eq!(want_soap.heat, Fraction::ratio(27, 1000));
+
+    // Mixed-fuel Rule 10 look case: soap 31, tallow 30, 10 lb tallow, 135/1000 hardwood at 10, plentiful peat at 42
+    // -> boils 5 lb soap on hardwood, leaving peat and 0.5 day/month to bone.
+    let (_, mut mixed) = farm(&["bone_boiling"], 0);
+    mixed.prices_milli[soap] = 31;
+    mixed.prices_milli[tallow] = 30;
+    mixed.prices_milli[hardwood] = 10;
+    mixed.prices_milli[peat] = 42;
+    mixed.buildings[0].stock[tallow] = 10;
+    mixed.buildings[0].stock[bone] = 1_000_000;
+    mixed.buildings[0].stock[peat] = 500;
+    mixed.buildings[0]
+        .recipe_state
+        .pantry_milli
+        .insert("hardwood".to_owned(), 135);
+    let mixed_proj = proj_soap_asked(&rules, &mixed);
+    assert_eq!(mixed_proj.output[soap], Fraction::integer(5));
 }
