@@ -27,8 +27,8 @@ Sources: `small-gaps-r3.md` §3, `rent-r1.md`, `p1-noble-economy-r1.toml`, `p1-n
     rounded down, then, while what is owed is at least the price of some good with stock left, units of the cheapest such good (ties in
     rules order) are taken, as many as fit in one step. What is left, less than the cheapest unit, is forgiven residue.
   - **Order in one building (building order):** snapshot every tenant's store, value and due; debit every payment in pop order; then
-    deliver the debited goods pop by pop through the overhead path into the building's store (what does not fit goes to alms, the
-    central store or is lost, as the overhead's does). Alms the pass itself produces therefore cannot fund a tenant's rent.
+    deliver the debited goods pop by pop through the overhead path into the building's store (what does not fit goes to the building's
+    owners by §3.6). Alms the pass itself produces therefore cannot fund a tenant's rent.
   - **Cannot pay:** a pop pays what it can; nothing is carried as a debt. It is flagged short when its store was worth less than the
     due; residue alone does not flag. The flag is saved on the pop, set or cleared at each month's rent, and read by the next month's
     housing fill (§3.8), which houses a short pop last in the spare step. Workers keep their workers-first place.
@@ -57,12 +57,24 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   Straw and hewn timber are in a new display category `building materials`; brushwood is in `fuel` with hardwood and peat. `hardwood`
   gains the class `roundwood` (hardwood now, softwood later, never brushwood). Every culture knows all three. A good may now be of a class
   it supplies none of (an authored supply of nothing), and a building may house nobody.
-- **Wood for walls and tools goes by weight (CK-825).** Walls and the wood of a stone tool count wood in faggots
+- **Wood for walls goes by weight (CK-825).** Walls count wood in faggots
   (`[building_class_values]`): a faggot of brushwood is one unit and a load of hardwood 3.334, as 50 kg to 15, rounded up. Both upkeep and
   repairs read this value, and so do the plans of what a building keeps. The cheaper good for its worth goes first: brushwood at base
   prices, hardwood where a load costs less than three and a third faggots. Everywhere else, for vehicles, the wright, fires and containers,
   a load counts as before. In the year before the start only whole goods are opened, so a farm that has hardwood alone and needs less than
   a load in that year opens none.
+- **Without iron, tools from the place's own ground (CK-778).** Work with iron tools goes at full speed. Without iron it goes at three quarters where the
+  place's own ground gives both a stone and a stick, and at half elsewhere.
+  - **One answer for the whole place:** some stone can be dug there, and some wood or brushwood grows there. No stock, level, season or right to dig counts. Nothing is taken,
+    ordered, stored or paid for, so the brushwood stays for the fires. The bought pair of stone and wood is gone.
+  - **Iron or not.** Where the ground gives both, a building compares full work less the cost of the iron with three quarters of the work for nothing, and takes the better.
+    Elsewhere it uses the iron it has. On days in June when somebody shears, iron is used first.
+  - **Upkeep and repairs** always use iron first. A building's condition recovers by 1 % a month with iron and 1 % a year with simple tools. Walls still take real wood and stone.
+  - The wool clip follows the tools too: a farm without iron clips three quarters, or half.
+  - As work without iron is worth more in the forecasts, the first wage offers of a game are higher at most farms and religious houses. That was accepted.
+  - The year before the start is as it was.
+- **Butchers short of tools (CK-783)** cut more slowly and waste nothing: they take fewer animals, and each gives all its meat, hide, tallow and bone. Ten days of one level's work
+  give 4 pigs with iron, 3 with stone and wood and 2 with bare hands. An animal half cut waits in hand, over the end of a month too.
 - **Straw** is made at 1.5 times the weight of the grain, at the grain's payday, from the **exact** grain yield of that harvest before it
   is rounded to whole bushels: the same staffing, land, suitability, fertility and maturity as the grain, with a carry of its own on each level (saved on the level's record as an exact fraction, which no staffing, pause or resume rounds or rescales: two levels that each yield one bushel of oats make 0.87 of a truss each, not a truss and 0.74 together). A mixed
   harvest adds the exact kilograms of its oats and barley, so 10.4 bushels of oats and 2.6 of barley make (10.4 × 14.5 + 2.6 × 21.8) × 1.5 =
@@ -75,7 +87,7 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   at base prices (8 for a thousand units, peat 8.57, hardwood 10), and keeps its small reserve through the pops' demand for fuel.
 - **The wright's workshop** (`wright`, footprint 100 m² a level, no land, housing or herds): one method, `hewing`, 5 units a level, 4
   `wrights` a level (labourers, then clergy, CK-821; men first, women at most a tenth), 2.5 loads of `hardwood` into 1 beam and 2.5 faggots (the
-  chips) for 0.4 work-days a beam: a level of four wrights makes 300 beams and 750 faggots in a month of thirty days from 750 loads, with its upkeep tools stocked beside the loads; one short of its tools makes four fifths of that (CK-454's shortage factor), 240 beams and 600 faggots. Its
+  chips) for 0.4 work-days a beam: a level of four wrights makes 300 beams and 750 faggots in a month of thirty days from 750 loads, with its upkeep tools stocked beside the loads; one without iron makes three quarters of that, or half where the ground gives no stone or no wood (CK-778). Its
   input is the good `hardwood` until CK-497 gives recipes class inputs, when it takes `roundwood`.
 - **Ownership:** the wright is a farm-like kind (owner resolution by employed workers, the pause writer, the saved-owner validator, the
   storage capacity). An authored workshop nobody was hired to at the opening saves an **opening owner**, the place's largest peasant pop (with

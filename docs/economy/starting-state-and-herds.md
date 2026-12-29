@@ -168,7 +168,8 @@ any building (Firm: no strict rules), and every value goes into the guesswork lo
 | crannog | 1 / 2 | 3 / 6 | – | 1 / 1 |
 
 - **Pops and levels do not have to agree.** A pop larger than its jobs has unemployed workers, and a building larger than its pop has
-  open positions. Both are legitimate starting states.
+  open positions. Both are legitimate starting states. But a level that nobody at the place
+  could work is not placed (CK-815, §3.4).
 - **Limits still bind.** Each method's levels must fit that method's own limit (§3.4): farming by usable land, and coastal and fishing
   levels by the shared sea budget. Authored levels that fit no method's limit are cut at load, and the load report lists them (owner,
   2026-11-09).
@@ -205,7 +206,8 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
      with the land's grazing suitability for that species (§3.21).
   2. **Deaths** are `portion(herd, death_pm_year, 12 000, carry)`, capped at the herd.
   3. **The surplus above the maximum** is slaughtered at once (Firm). Its meat and hides are output of the building, and are paid out as
-     wages in goods (§3.6). They follow the flow, so meat beyond full stores is lost (Firm).
+     wages in goods (§3.6). What does not fit goes on by the order of §3.6 and only
+     then is lost (CK-661).
      - **When a level switches method (CK-409, §3.4)** the maximum drops with the building's farming levels, and the animals above it
        are slaughtered that day and paid out by payday's split, with no second payday and no wage posted.
      - **Founders (owner, r118):** where a switch gives a building with no animals of a kind a method that keeps them, the herd starts
@@ -269,7 +271,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     counts, what it has set aside for comfort does not. If one is short, the boiler does nothing that day, even when fuel comes later. A building without owners passes.
   - **Only spare fuel.** It burns hardwood, brushwood, turf or dried manure that lie in its building in the morning and that no other purpose there claims; never tallow. Fuel that comes at noon
     waits for the next day. No fuel is ordered, reserved or given room for it. Bone is ordered as any input is.
-  - **When work is weighed,** the look of a day takes that morning's answer. Of the fuel spare in the morning, what is still there and free must do for the whole year looked at. If a home was
+  - **When work is weighed,** the look of a day takes that morning's answer. Of the fuel spare in the morning, what is still there and free must do for the whole year looked at, and counts once. If a home was
     short, no boiler is weighed. The look pays for the wood that is burnt, not for whole loads, and the place then wants that much more heat. A boiler where fuel gathers slowly is therefore worth more
     than the look says.
   - At the start no building has one. The year before the start treats a boiler as a pan (CK-697).
@@ -277,7 +279,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     and boiling alike, and peasants and then labourers on a farm.
 - **Boiling soap and washing (CK-820).** `bone_boiling` carries a second recipe: `1` pound of tallow, a tenth of a day's work and `27` thousandths of a load of hardwood heat of spare home fuel for `1` pound of soap (`1.3` niceties, `40` base price, no spoilage).
   - **Only what pays per fuel.** Each spare home fuel fires soap only when the fuel's heat cost is strictly below `price(soap) - price(tallow)`.
-  - **Light comes first.** From free whole and opened tallow left un-claimed by the building's other purposes in the morning, soap may use only what exceeds the owning homes' shortfall to one month of personal light (each owner's `near` light minus held light, converted at tallow's light supply) plus the building's church light reserve (`0` until CK-801 lands).
+  - **Light comes first.** From free whole and opened tallow left un-claimed by the building's other purposes in the morning, soap may use only what exceeds the owning homes' shortfall to one month of personal light (each owner's `near` light minus held light, converted at tallow's light supply) plus the month of light that a religious house keeps for its services (CK-801). Opened light, and goods that burn before tallow, count towards that month first, and tallow that other work claims is not taken off twice.
   - **Morning lock and zero procurement.** Neither tallow nor spare fuel is ordered, given storage room or reserved for soap in supply plans. Both passes of the day and the yearly look respect the morning's spare fuel and soap tallow allowances and leave no heat credit from soap's tallow in the look (`burnt_heat`), while valuing both boiling recipes together after other work in `switching/downsize/valuation.rs`.
   - **Washing at the start.** Monks and nobles burn `5,500` millionths of washing a person a day and keep `240` days of soap (`15`‰ and `11`‰ of niceties, taken from ale); labourers and peasants keep and burn none. At the start no building boils soap and no home holds any.
 - **Manure (CK-739).** Herders gather manure from the animals they tend. At full care a horse gives thirteen bundles in a year,
@@ -531,9 +533,15 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     The opening's hour is the hour before the first tick, so the engine's own rule that a job started in an hour first moves in the next
     gives a trip that has travelled `k` hours the departure hour `first tick - 1 - k`.
     **The shipped game has looks on.** Starting stock comes from the unified opening rule (CK-588). Structural construction
-    leaves non-herd holdings empty, then historical replay produces and distributes the previous year's goods using the starting
+    leaves non-herd holdings empty, then historical replay, run twice (below), produces and distributes the previous year's goods using the starting
     people, buildings, land, and climate. All goods may open at zero. The scenario has no authored stock tables and no unconditional
     fuel or annual upkeep grants. The rules of that replayed year:
+    - **The year is replayed twice (CK-788).** The first time begins with empty stores, so that until its harvest the homes have only the
+      day's fresh food. What it leaves of goods begins the second time, with their ages, where they lay: in the homes, in the buildings'
+      stores, and in a storehouse's common account and each home's account. Everything else of the first time is thrown away: pay owed,
+      opened units, what a hearth or the clothing still gives, manure still drying, the ground dug, and every record. The herds are as the
+      opening placed them, both times. The game takes over the second time alone: its make, its spare goods, its records of food eaten and
+      paid. The two years have the same people, levels, land and weather. Two is where it stops; a third would differ a little again.
     - **Last summer's digging (CK-681).** Farms, demesnes, monasteries and nunneries dig clay, stone and ore in the replayed year by the limits of play (§3.16),
       so a bloomery can start with ore although a game starts in October. There is no money in that year: a building's order is its room up to a
       year's target. The days dug come off the digging building's work the same day. What is left of the allowance, and what was dug from each
@@ -547,6 +555,8 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     - **Wood and turf nobody has room for** stay stacked at the building that made them (CK-686, §3.15).
     - **Pay (CK-700).** Workers of households without a share in the building get 40% of what a workshop or lumber camp made in the month, as at farms.
       In the shipped start that changes only the fellers' pay: every household that works in a workshop there holds a share of it.
+    - **The workers' part of the food (CK-796).** Food is the workers' from the day it is made, 40% of it, and their homes eat from it daily where they work
+      (`economy-design.md`, section 3.6). At payday they get what is left of it, and on the last day of the year too. So the game starts with no such part.
     - **Monastery labourers (CK-707).** Just before the replayed year, the empty labourers' places of monasteries and nunneries, and of a noble
       seat beside one, are offered to adults without work in the place's peasant households. A manager's place is not offered. The jobs' aims
       and limits for women and men hold. Those hired leave with their part of the family and join the labourers of their culture and religion,
@@ -565,13 +575,16 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     - **What a month's pay is reckoned on (CK-689).** The workers' share is taken of what the building made in the month, not of what is left on
       payday. What the building's own work and upkeep used of it is taken off first. What cannot be paid waits for a later payday of that
       year; what is still owed when the game starts is dropped.
-    - **Pay with no room (CK-709).** Pay that fits neither the worker's home nor their storehouse account goes to buildings the household owns
-      or, if it owns none, works at. The building that paid it takes part like the others, as far as it has room. What comes back does not
+    - **Pay with no room (CK-709, CK-661).** Pay that does not fit the worker's home goes on by play's one order (`economy-design.md`, section 3.6): the household's own
+      buildings and accounts, its workplaces if it owns none, the religious houses, alms. The building that paid it takes part like the others, as far as it has room. What comes back does not
       count as made, so no new pay is due on it. A craft workshop or lumber camp takes only goods it makes or uses, and what a workshop
       only uses leaves its own products the room of two months, as in play (CK-821). The historical imports are not held to that room.
-    - **Food pay to expect (CK-685, CK-717).** A household that works for pay starts the game with all the food its work earned in the replayed
-      year in its record of food coming in, wherever that food went, a twelfth in each month. The owners of the buildings that paid have the
-      same in their record of food paid out. Pay that came back (CK-709) is nobody's income.
+    - **A building's own make with no room (CK-661)** goes first to the homes' wood on schedule (CK-760), the workshops of the place that lack it and the homes' need of
+      fuel, and then to the building's owners and on, as in play.
+    - **Food pay to expect (CK-685, CK-717, CK-786).** A household that works for pay starts the game with all the food its work earned in the replayed
+      year in its record of food coming in, wherever that food went: what it ate of the workers' part on the days it ate it, the rest on the first of the month of each
+      payday. The owners of the buildings that paid have the same in their record of food paid out. Pay that came back (CK-709) is nobody's income. What a household's own
+      buildings are forecast to make in a year stands on the days they made food in the replayed year, the first of each month apart from its other days.
     - **Comfort by set-aside (CK-757).** In the replayed year a home burns for comfort only from a set-aside, by play's own rule: what it
       holds beyond a year's need, up to a year's comfort. The set-aside ends with that year and is not handed to the start.
     - **Homes before workshops (CK-760).** A lot of raw wood that a craft workshop of the place can use passes the homes once, whole,
@@ -586,6 +599,12 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
       homes have eaten and the day's make is in the stores, as in play (`economy-design.md`, section 3.9). So the catch and the milk of a day are
       kept on that day. The fresh food the homes left is then no reserve of theirs. All their other reserves hold, and so does the salt that another
       method of the building waits for.
+    - **Fresh food for the keepers (CK-775).** In the replayed year no recipe has a target for food that keeps under thirty days: no room is made for it and none is reserved in the
+      morning. A keeper takes it from its own building's store alone. It makes no more than finds room (CK-822), as in play.
+    - **The meal of the replayed year is the same mix (CK-793).** A home eats by its
+      diet's shares, takes helpings for a need it falls short of, leaves the rest to the keeper, and then takes second helpings, as in play
+      (`economy-design.md`, section 3.9). One reckoning serves both (`food_energy/plate.rs`). In the year before, the plate takes food that keeps
+      from the stores too. What a second helping puts aside stays in the home's pantry and is eaten first the next day.
     - **Salt from up to three days inland (CK-787).** The places by the sea that boil salt also boil for others near them, and at the start those
       homes have had salt brought.
       - **The start is built twice.** The first build has nothing asked and shows which places boil table salt. Then every other place asks for a
@@ -600,7 +619,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
       - **Everything else is as before:** other goods keep each household's own limit and thirty days' stock, and so does a building's salt.
       - The routes of a new game are begun before the places are built, also when the start is read from a prepared one. A change of routes that
         moves a salt level gives another prepared start.
-    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792, 32 with CK-787, 33 with CK-802, 34 with CK-818, CK-821 and CK-823, 35 with CK-809, 36 with CK-820).
+    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792, 32 with CK-787, 33 with CK-802, 34 with CK-818, CK-821 and CK-823, 35 with CK-809, 36 with CK-820, 42 with batch 35, the hunger rules).
     1. **Historical imports.** With looks on, the opening imports goods demanded by households and buildings from reachable places.
        The replay handoff records each place's gross production and unreserved export surplus, which bound the estimated imports.
        Import quantities also depend on distance, the seeded share, survival in transit and receipt room. Cold coverage and fuel

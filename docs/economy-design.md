@@ -82,20 +82,36 @@ with sources, and **Open** what is still to decide.
   blight can deplete them, which does not kill at once: it slowly drains the needs values, and the death rate starts rising once they
   fall far enough.
 - **Building stores** are larger than a pop's on a normal farm. A subsistence farm's can be low, and a monastery's holds a lot more.
-- **The flow:**
+- **The flow** (owner r108 to r110, r196, r202 and CR of 2026-12-27; CK-661):
   1. wages go into the pops' stores;
-  2. overflow goes into the building's store;
-  3. when the building is full, the overflow goes to the pops: owner pops first, then the other workers;
-  4. what still does not fit is lost, except wood and turf, which stay stacked at the building that made them (CK-686, §3.15). Production keeps going; it is capped at what can be held.
-- **Surplus wood, turf and manure first cover what the homes need** (owner CB, CK-757). When a building cannot keep what it made
-  that day, the homes take it, month by month: first every home up to its need of today, then up to the end of this month, then of
-  the next, until that good is made again: wood to the end of October, turf to the end of July, manure and what a recipe makes for
-  365 days. In each round the owners come first, by their shares, and then the home that holds the smallest part of its need. The
-  rest is alms as before. Food is not touched, nor are wages, rent and salvage.
-- **In the year before the start the homes' year of fuel comes before the workshops' wood** (owner CD and CF, CK-760). Of each
-  day's wood the homes take what keeps them on schedule for their year. Then the camp fills its own store, the craft workshops
-  take, and what is left goes to the homes by the point above. In play the workshops are not served from this surplus. Some places
-  start with fewer tools for it, which the owner accepted (CF).
+  2. what a building makes goes into its own store;
+  3. what it cannot keep belongs to its owners, by their shares. Each owner's part goes to that owner's own
+     stores and then by points 4.1 to 4.3. What the owners could not place is then put together and goes
+     once by points 4.5 to 4.7, the building that made it left out;
+  4. goods that come to a home and do not fit its own stores go on in this order:
+     1. to the buildings the home owns: the ordinary ones, split by its shares (a craft workshop or a lumber
+        camp only for a good it makes or uses), then its granaries, then its barns;
+     2. to its account at each storehouse it owns a share of;
+     3. on a voucher, to its account at another storehouse of the place;
+     4. only for a home that owns no building: to the buildings it works at;
+     5. to the religious buildings of the place;
+     6. as alms to the labourers, then to the homes under sixty days of food, the hungriest first;
+     7. and only then they are lost, except wood and turf that a building made itself, which stay stacked
+        there (CK-686, §3.15).
+
+  Production keeps going; it is capped at what can be held. A building nobody owns gives what it cannot keep
+  as alms and then to the storehouse's common stock. A home with nobody left puts nothing on its own account.
+- **Surplus wood, turf and manure first cover what the homes need** (owner CB, CK-757). When a building cannot
+  keep what it made that day, the homes take it, month by month: first every home up to its need of today,
+  then up to the end of this month, then of the next, until that good is made again: wood to the end of
+  October, turf to the end of July, manure and what a recipe makes for 365 days. In each round the owners come
+  first, by their shares, and then the home that holds the smallest part of its need. The rest goes to the
+  owners and on by the flow above. Food is not touched, nor are wages, rent and salvage.
+- **In the year before the start the homes' year of fuel comes before the workshops' wood** (owner CD and CF,
+  CK-760). Of each day's wood the homes take what keeps them on schedule for their year. Then the camp fills
+  its own store, the craft workshops take, what is left goes to the homes by the point above, and the rest
+  to the owners by the flow. In play the workshops are not served from this surplus. Some places start with
+  fewer tools for it, which the owner accepted (CF).
 
 **Buildings, land and fishing (owner, 2026-11-08, answering review r7)**
 - **Fish** is added (with seabirds).
@@ -149,7 +165,7 @@ with sources, and **Open** what is still to decide.
   **Superseded (owner, r17):** barter is deferred to the merchants milestone.
 
 **Eating, wages, payday and barter (owner, 2026-11-08, answering review r13)**
-- **Eating:** a pop eats an equal share of all the food available in its stockpile.
+- **Eating:** a pop eats an equal share of all the food available in its stockpile. (Until CK-793, §3.7.)
 - **Zero-hunger goods** (herbs, wool, beeswax) have a **ticking consumption** that benefits the pop's needs while depleting the good.
   **Since (owner, 2026-11-09; light since 2026-12-25, CK-728):** only herbs and light (tallow or beeswax) tick, at a rate per pop type. Wool, hides and linen are consumed by a later
   clothing need (§3.7 step 6).
@@ -169,14 +185,14 @@ with sources, and **Open** what is still to decide.
   shows filled. **Moot since r17,** because barter is deferred.
 
 **Eating and storage limits (owner, 2026-11-08, answering review r14)**
-- **Eating is an exact equal share** of what remains, scaled by the pop's stockpile of each good (the designer's option B, chosen by the
+- **Eating is an exact equal share** (until CK-793, §3.7) of what remains, scaled by the pop's stockpile of each good (the designer's option B, chosen by the
   owner). It is not the "most plentiful first" approximation.
 - **Storage differs by good:** a pop can store a lot of grain but not much fruit, so it draws on grain more.
 
 **After the fresh review (owner, 2026-11-08)**
 - **C1, eating and herds.**
   - Consumption is set by the food a pop holds, not by forecasting. Pops predicting the harvest "would be cool", but it is not a
-    requirement.
+    requirement. Since CK-786 a home does count on the food that its last year's months promise (§3.7).
   - About 80% of needs supplied is the ideal. In famine it can safely fall to 50%, which slows growth a lot and raises deaths only a
     little. Below 50% the real penalties apply. A surplus pushes towards 100%, which gives the most growth.
   - At the minimum, people eat what is left ("people gotta eat"), and then the needs drop precipitously.
@@ -190,7 +206,7 @@ with sources, and **Open** what is still to decide.
   - Owners, the monks in the owner pool (the earlier word "priest" was only the owner's shorthand), **collect no wages**. They live
     communally on what the pop and the building hold, and the farms' surplus replenishes it.
   - Buildings only **predict** an owner's wage, so that they can hire.
-  - **Excess:** the later general rule in §3.6 routes a pop's surplus before alms; a building's own surplus keeps the alms route.
+  - **Excess:** §3.6 gives one order for all goods that do not fit. A building's own surplus belongs to its owners and follows it too (CK-661).
 - **C3, positions and movement.**
   - Each building defines how it fills its positions. The monastery has 5 monks and 5 labourers per level.
   - Open monk positions fill as needed, and labourers prefer to become monks when there is room.
@@ -204,7 +220,8 @@ with sources, and **Open** what is still to decide.
 - **Storehouses** (owner idea, adjusted by research; see §2):
   - simple local buildings at farms and monasteries, owned by the pops they serve;
   - depositors are tracked;
-  - The later rule in §3.6 tries the pop's own account first; a building's own excess still goes to alms, then the communal account.
+  - A home's account is tried after its own buildings, granaries and barns (§3.6). Only a building without owners still gives alms and then to
+    the common stock.
   - Public granaries come later.
 - **C6:** barter is **deferred** to the merchants milestone.
 - **C7, the location panel and map modes.**
@@ -217,7 +234,7 @@ with sources, and **Open** what is still to decide.
     Places are points, so the map is blended. Maps that include consumption come later.
 
 **Storehouse accounts (owner, 2026-11-08, answering review r17)**
-- **Labourers' surplus:** the later rule in §3.6 tries their own account before passing on the rest.
+- **Labourers' surplus:** the later rule in §3.6 tries their account at any storehouse of the place before it gives the rest away.
 - **Movers' accounts:** movers **take their share of their old pop's account with them, as goods**, up to what their new store can
   hold. What does not fit stays with the old pop.
 
@@ -473,13 +490,25 @@ monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are autho
     no field with room adds anything by the count above, and what the place's people would eat in a year is less than the building's part
     of one year. Then the fresh food past its usual count is counted too, in each month up to that month's part of the year's hunger and
     never past the month's need. Fuel keeps its turn: if it is the less covered need, it goes first. The extra food is counted for this choice only.
-  - **The order:** places in file order; within a place, the kept levels, then the demesne, the monastery and the subsistence farm; levels one
+  - **Levels that keep fresh food (CK-775, CK-780).** A level whose work turns fresh food into food that keeps may be chosen for food: a
+    curer where the building has a fishery, and a dairy or a salter where its herds leave milk or meat over.
+    - **What it can make** is reckoned from the standing levels, month by month of the replayed year. It works only on what is left in its own
+      building's store: the make that finds room there, less the whole share of all the people who may draw on that store, less what the hungry
+      eat. That is the careful side: fish that two farms leave between them may count at neither.
+    - **What it needs** must be there too: hands, wood to spare for its fire and barrels, and salt made at the place, of which the homes' tables
+      take theirs first. So only places by the sea have such levels, and none inland.
+    - **What is tried:** the keeper alone where the place has salt to spare, otherwise with a salt pan, and a new fishery with either. Where no butcher
+      stands, butcher, salter and pan are one try. The levels of a try are placed together or not at all. They are picked in the food step
+      only, and only if the place's food gains by them.
+    - Buttermilk counts once, for the building that churned. The trials that fix the herds know no such level.
+  - **The order:** places in file order; within a place, the hands of the standing camps, the kept levels, then the demesne, the monastery and the subsistence farm; levels one
     at a time.
 - **Places by the sea boil salt for their tables (CK-697).** The start's yearly orders hold a year of table salt for each household:
   1/40 lb a person a day (CK-696), rounded up for the household. A food building at a place with sea may be given a level whose
   recipes burn fuel and take no other input: today salt boiling. What a level makes, burns and fills is worked out from its recipe at
   full supply over its season: 6,120 lb of salt, about 389 units of fuel and 3.06 containers.
-  It is only ever chosen in step 2 below, the empty orders, by its value like any other, and only when all of this holds:
+  Together with a curer, dairy or salter it comes in the food step (above). By itself it is only ever chosen in step 2, the empty orders, by its
+  value like any other, and only when all of this holds:
   the building works for the whole place, or the place's food, counted with one year's stores, covers its year; the levels already
   placed provide the fuel need with this level's fuel and the wood of its containers added; and they provide enough container goods
   for this salt level and those before it. The wood of camps by need that stand before the pick
@@ -487,6 +516,11 @@ monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are autho
   placed, its fuel and container wood are added to the place's fuel need. Its salt fills the order and is no food. The trial that
   fixes the herds and shearers knows no salt level, and the year more of step 3 does not raise the salt order.
   In play the order for salt is what it was.
+- **People for the levels (CK-815).** A place counts its adults by kind before anything is placed, and each level takes its people from
+  them. A level that nobody would work is not placed, and a level with part of its people counts for that part of its yield. Herds have
+  their people first, then shearers, then the other work. Standing camps have theirs before the buildings pick: peasants first, who become
+  labourers for it, then labourers, then clergy. A place short of people starts with fewer levels, and the report of the start says "no
+  eligible hands".
 - **The result (CK-406)** keeps each producing level in placement order, with its method, ground and completed paydays on that method.
   The method counts, the suitability sums (each level's own suitability for each good on its own ground, added up) and the grazing
   sums (each level's ground, added up) are kept equal to those records: they are saved with the building, and a load refuses a save
@@ -501,10 +535,29 @@ monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are autho
   and cannot become negative. Mature starting levels open with twelve months of this calculation. Both save-load paths require
   exactly the accounts the method needs, with nonnegative balances of any size.
 - **Choosing a method (CK-451, CK-483).** On its decision day the building compares the value of staying with the value of each
-  eligible change over the next twelve paydays under those alternatives. It values goods up to the place's remaining demand.
-  A switch must cover unpaid work, the new method's slow start, any herd costs and a margin over the value of staying
-  (`method_switch_margin_pm`, 200‰ in the shipped rules). The building saves the move with the largest positive surplus.
-  If none passes, it keeps its current method.
+  eligible change over the next twelve paydays under those alternatives. It values goods up to the place's remaining demand, and food
+  also past it where people are hungry (below). A switch must cover unpaid work, the new method's slow start, any herd costs and the margin.
+  The building saves the move with the largest positive surplus. If none passes, it keeps its current method.
+- **The margin rests on the work given up (CK-784).** It is 200‰ (`method_switch_margin_pm`) of what the building would lose in the coming year if
+  it stopped that work and left the space empty: the levels' own goods, and what the rest of the building makes less without them. So herds,
+  butchers, milkers and shearers have a margin too. It is the same whatever takes their place, and a move into free space has none.
+- **A chain of work is judged as one (CK-776).** Work that lacks an input is tried together with the work that makes it, such as cheese with a
+  salt pan and turf for the pan: at most three kinds of work in a set, and at most twelve sets for one start. The set is one move. On the 1st all
+  its levels are placed, or none.
+  - **What other work uses is a want.** The yearly inputs of the other buildings' standing work count as wanted, if that work could run. The building's own
+    inputs count as far as its forecast uses them. What lies open in a store counts as held.
+  - **What others can spare** counts in the forecast, month by month: what the place's other buildings make beyond the homes' orders and their own work.
+    A boiler of bones burns only home fuel of its own building, and soap makes no want for tallow.
+  - **Fresh food counts in the month it comes,** as far as people eat it then. Milk and fresh meat keep their yearly orders.
+  - **No move leaves the place less food** that its people can eat in a year, whatever it earns. And a move must make more of something that its new
+    work makes; only taking up a herd is not asked this.
+- **More food where people are hungry (CK-781).** Food past the orders is worth its price as far as hungry people can eat it: fresh food in its month, food that
+  keeps as far as they may hold it, never past the year's need. What the building's other work would give without the change is eaten first, by a forecast year of its
+  own. If a change uses up food that would have been eaten, that comes off again.
+- **Butchers count the whole carcass (CK-783).** Meat, hide, tallow and bone that a butcher cuts count at their price up to what is cut or what is ordered,
+  whichever is more, in the look and when a building thinks of giving up a level.
+- **What homes lack in their food** changes what makers expect to sell: a home short of a nutrient is reckoned to buy the food that mends it first
+  (CK-799, `economy/markets-storage-and-diets.md`).
 - **What the building knows.** The forecast uses the building's staffing, levels, stock, herds and work in hand on the decision
   day, after the day's exchange and consumption. It values goods at the place's saved opening prices for that month. In a
   partial first month it uses the starting prices. Wage offers are those in force. A price change since the start of the
@@ -698,6 +751,34 @@ monks die").
     the month's entry becomes `⌊W / P⌋`. A month with workers and no output records 0. **With no paid heads the entry is kept** (r19's
     "kept even when nothing is paid");
   - `posted = ⌊Σ wage_history / 12⌋`.
+  - **A building keeps the inputs of its next thirty days at payday (CK-795).** On the first of the month each standing building with
+    levels, paused ones included, counts what thirty days of full work need of its own store: the inputs of its recipes, its upkeep,
+    gear, tools and outstanding repairs, and the wear of its boats. It is the month that the year before the start reserves
+    (`thirty_day_reserve`), so containers and fresh food are no part of it, and old stock counts for it before the month's make.
+    - Hired homes are paid from everything else first: the clip, the free make, the free old stock. Food is never kept from them.
+      They get the kept goods only for what no more whole units of the rest can pay. If any home would then be owed more than it
+      is under the plain order, by over a hundredth of its claim, the building pays in the plain order.
+    - Working owners leave the whole month in the store, food included, and take the clip and what is past the month of the make.
+      What they miss is not owed to them.
+    - When a hungry home has opened grain kept for ale, the building makes its stock up again from its free grain, so what an owner takes home can depend
+      on who ate first. Nobody goes hungry by it.
+    - A monastery or nunnery keeps thirty days of light for its services too, after all of these (CK-801, §Light for services).
+    - Nothing of this is saved. After payday the kept goods are ordinary stock, for the homes' food and fuel as for anything else.
+    - **A hungry family eats before the brewer.** The food that keeps which a building's plan for the year sets aside for its recipes is
+      divided once at supper among all its owners' homes that eat, by their shares. Fresh food, estate and repair holds and the workers'
+      part are not in it, and what a home leaves of its share goes to nobody else.
+      - A home that would ask for less than its day's burn counts its share as food that it holds, and asks for a day's burn at most.
+      - A home with less than half a day's food fetches from its share, up to that half, before it kills an animal.
+      - What its plate still lacks of its calories after the first helping is opened from its share. A full plate that is short of a
+        nutrient opens nothing. The year before the start does this last step too.
+  - **The workers' part of the food (CK-796).** Of all food that a building makes, 400 thousandths (`labour_share_pm`) are its hired workers' from that day.
+    - **They eat from it where they work,** every evening, in all passes of the meal (§3.9), and only what the plate needs. Homes that own a share of
+      the building have no part in it.
+    - **It comes off their pay.** What a home ate comes off its wage, at the price of the day; food it cannot pay for it leaves. In play the part is never more than the
+      building owes. In the year before the start it comes off the food they are paid at the end of the month.
+    - **Nobody else takes it:** not owners, traders, contracts or other buildings, nor a dead owner's estate. It spoils like the rest. A recipe takes from the
+      part and the rest as they stand, and what it makes is divided likewise, so butter from the workers' milk is the workers'.
+    - What the store has no room for is the owners' first. Only when the part itself does not fit does some go to the workers' homes, as pay.
   - **The paid heads and the year of each payday are kept beside it** (CK-276; the owner's wage tooltip: **"The 12 months"**, shown
     to them as "One line per month, newest first: 'Oct 768: 3.2 per head (18 paid)'; then 'average 2.9'",
     `.pipeline/coordination/ui-polish-design/owner-direction-tooltips-designer-r8.md`). Each building also saves `paid_history` and
@@ -717,25 +798,29 @@ monks die").
     Real months replace these entries as paydays happen;
   - monthly wages are paid from it.
 - **Store capacities are volumes** (§3.15). A receipt fits only whole units and checks both volume and the good's cap.
-- **A pop's surplus** (CK-403; owner r108–r110) is goods it is given or holds beyond its store and its own storehouse account.
-  After trying its store, then its account, it passes the rest in order:
-  1. to its owned buildings, split by its owner positions; only if it owns none, to its workplaces, split by its workers. A craft
-     workshop or lumber camp takes only goods it makes or uses. What a workshop only uses enters only the room that two months of its
-     own products do not need, less the other materials that lie there; goods stacked outside need no room (CK-821);
-  2. to the place's church buildings, split by level; monasteries are marked as church buildings in the data. A building already tried
-     in the first step is not tried twice. A storehouse receives into its communal account;
-  3. as alms into other pops' stores: labourers in pop order, then other pops under 60 days of food, fewest whole days first and ties
-     in pop order. Food in an account counts in that ordering, but alms go into the store only. The giver is skipped;
-  4. whatever remains is lost. (A building's own wood and turf is stacked instead, CK-686, §3.15.) A pop's lost units count for that pop and for the place, including its per-good loss.
+- **Goods that do not fit** (CK-661; owner r108 to r110, r129, r196 and r202) go on in one order. After a home's own store:
+  1. the ordinary buildings it owns, split by its shares; then its granaries, then its barns, the larger share first. A craft workshop or a lumber camp takes only a
+     good it makes or uses, here and in point 4. What a workshop only uses enters only the room that two months of its own products do not need, less the other
+     materials that lie there; goods stacked outside need no room (CK-821);
+  2. its account at each storehouse it owns a share of, the larger share first;
+  3. its account at any other storehouse of the place, in building order;
+  4. only if it owns no building: its workplaces, split by its workers;
+  5. the place's church buildings, split by level. A building already tried is not tried twice;
+  6. alms into other homes' stores: labourers first, then other homes under 60 days of food, the hungriest first. Food in every storehouse account counts in that
+     order. The giver is skipped;
+  7. what remains is lost, and counts for the home and the place, by good. (A building's own wood and turf is stacked instead, CK-686, §3.15.)
+
+  A building's own output and rent belong to its owners. What the building cannot hold, and the homes' need of fuel does not take, is divided by their shares. Each part
+  goes through that owner's own store and points 1 to 3. What is left of all the parts goes once through points 5 and 6. A building without owners uses its own store,
+  alms, the common stock, then loss. A home with nobody left skips points 2 and 3.
 
   A building step divides by largest remainder, ties in building order. When a building fills, its unaccepted share is divided again
   among the buildings in that step with room. Wages, fee wages, each head's butchering yields, and the daily look below use this rule.
 - **Production payday** first fills all workers' stores for every building and good. It then handles extras in building order, good
   order, overhead before worker extras, and worker pop order. Each worker's account is tried when that worker's extra is handled.
-  A building's own overhead or rent uses its separate, unchanged route: its stockpile, alms, communal account, then loss (wood and turf: its own stack, CK-686); it does
-  not pass through church buildings. At fee payday, one good's stores are filled and its extras handled before the next good.
+  At fee payday, one good's stores are filled and its extras handled before the next good.
   A building's own output of a good of the fuel category that heats a home (hardwood, brushwood, turf, manure; not tallow or charcoal)
-  has one step more, after its own store and before alms (CK-757). Each home's measure is its need of fuel from that day to the eve of
+  has one step more, after its own store and before its owners' turn (CK-757). Each home's measure is its need of fuel from that day to the eve of
   the month in which the good's season opens again, read from the place's record of its last twelve completed months. A home lacks its
   measure less the heat of all the fuel in its own store; accounts and the hearth do not count. The lot is shared in rounds: the need
   of today, then to the end of each month in turn, to the end of the span. In each round the owners share by the day's shares, each up
@@ -746,16 +831,18 @@ monks die").
   of volume first, with ties in goods order, until within volume. Goods stacked outside are shed only for their own limit. Each pop's
   shed goods pass on in that order before the next pop is examined. A head lost before the economy step counts that noon; a head lost
   in the monthly deaths is reflected at the next noon.
-- **Drawing (E1):** when a pop's own food (store plus pantries) falls below 60 days, it moves real goods into its store, until it is
-  back at 60 days or nothing is left, in this order:
-  1. its own storehouse account;
-  2. if it has owners at a building, that building's stockpile and the building's communal account.
-
-  Labourers draw only from their own account.
+- **Fetching food (E1, CK-797):** a home that holds less than 60 days of food fetches as many calories as it lacks, or all there is. It takes them from
+  its accounts at every storehouse, then from the buildings it has owners at and the common stock there.
+  - **Only food that keeps** comes home ahead. The home plans once, over all its stores, for what its diet still lacks (§3.17), and then takes other food that keeps.
+    It plans only what finds room at the start.
+  - **Fresh food** comes home for the plate alone (§3.9). A home with less than half a day's food is the exception: it fetches fresh food before it kills an animal.
+  - Homes that own no share in a building draw on their own accounts, and hired workers eat from the workers' part where they work (above).
+  - The year before the start keeps its own older order of fetching.
 - **A store with several owners is taken by shares (CK-744).** Where more than one household of the place owns a building, each may
   take of a good, on its turn, at most what is there for it × its share ÷ the shares of the owner households whose turn has not come
   yet, itself included, to the nearest whole unit. This holds for food, fuel, light and clothing, for animals killed in hunger, and in
   the year before the start. What it takes in one turn counts together, also when tallow is taken once to burn and once for light.
+  Fresh food is divided among all of them as the meal begins (CK-793, §3.9).
   Nothing of this is saved. Who comes later may take what an earlier household did not want, so the order of the households still
   matters where one wants less than its share. Of a single unit the larger owner gets it. A lord fed by his clients counts as one
   whose turn has not come. Payments, wages, trade and a building's own upkeep do not follow this rule, and the common store's
@@ -779,35 +866,24 @@ the monthly death step, which clears them. The variable temperature-related need
   - Store capacities are volumes (§3.15), not person-days.
 - **Units and benefits are separate.** Stores, volumes, prices, wages and the goods ledger count **whole units** of each good. Benefits
   exist only in the four balances, and enter them only when a whole unit is opened.
-- **Eating, each day at noon (Firm, r15: an exact equal share of what remains, scaled by each good's stockpile):**
-  0. **If `size = 0`,** the pop skips eating entirely, and nothing is divided.
-  1. **What is held and what is owed (E1):**
-     - `H_g = units_g × hunger_g + pantry_hunger[g]` is the food physically in the pop's store, after today's drawing (§3.6), and
-       `H = Σ H_g`;
-     - `A` is the food left in its storehouse account, a claim it can draw later;
-     - today's need is `need = 100 × size`.
-  2. **Emergency butchering** runs when `H < ⌊need × 500 / 1000⌋`, the 500‰ intake, and the pop has herd access (below). It stops when
-     `H` reaches that threshold, or at the breeding floor. Then `H` is recomputed.
-  3. **Today's total, scaled by days of food held (Firm, r17):**
-     - `days = (H + A) / need`, the days of full eating it owns, with `need > 0` by step 0;
-     - the intake `c` is read from a curve: ≥ 240 days → 1000‰, 120 → 800‰, ≤ 30 → 500‰, linear between (data);
-     - `T = min(⌊need × c / 1000⌋, H)`. It is eaten only from what is held. At the 500‰ floor the pop keeps eating 500‰ until the food
-       is gone ("people gotta eat"), then eats what is left;
-     - if `T = 0` (no people, or no food even after butchering), nothing is eaten and nothing is divided.
-     - So stores fall through the year, intake eases to about 80% before harvest, tightens towards 50% in a bad year, and recovers when
-       the September harvest arrives. There is no forecasting.
-  4. **One joint apportionment (R15-F1)**, exact in `u128`. With `T ≤ H` it never overdraws:
-     - each good first gets `f_g = ⌊T × H_g / H⌋`. Since `T ≤ H`, `f_g ≤ H_g`;
-     - the leftover `R = T − Σ f_g` is fewer than the number of goods. It is given one hundredth at a time to the goods with a non-zero
-       remainder `T × H_g mod H`, largest remainder first, ties in table order;
-     - such a good has `f_g < T × H_g / H ≤ H_g`, so `f_g + 1 ≤ H_g`, and no good is overdrawn;
-     - `eat_g` is the result: exactly `T` in all, each within one hundredth of its exact proportional share. When `T = H`, every
-       `eat_g = H_g`, and everything held is eaten;
-     - there is no carry and no saved state for the split.
-  5. **Opening and eating:** for each `g`, open `⌈(eat_g − pantry_hunger[g]) / hunger_g⌉` units at once (one division, r17; C9),
-     when that is positive. The result is the same as opening one at a time. Its hunger goes to
-     `pantry_hunger[g]`, and its tier values to the tier balances. Then eat `eat_g` from `pantry_hunger[g]`. Because `eat_g ≤ H_g`, the
-     units always suffice.
+- **Eating, once a day at supper** (CK-786, CK-793, CK-797; they replace r15's equal share of all that is held and r17's curve by the days of food held):
+  1. **How much a home eats (CK-786).** For the end of this month and of each of the twelve after it, and for the day before each cargo whose day is known, the home counts
+     the food it holds, what this month's other days still bring, what each later month brings to that day, and cargo home by then, less what it pays out. Last year's months
+     stand for the coming ones. That food over the burn of the days until then is the point's figure. The leanest point counts: below 1 the home eats that share of its
+     burn, never under half; above 1 it eats its burn and half of what is over, never more than twice. A trip that brings no food sets no point.
+     - **The store it keeps** is what it needs today to reach every one of those points at its full burn, at least 60 and at most 365 days of burn. What it holds of a good
+       above that good's part of it is offered for sale (CK-391).
+     - Births, the lords' winter meal and the figure on the screen read the same leanest point. The two food records hold each month's first day, which is payday, apart
+       from its other days.
+     - A home that expects less than it burns wants about a month's shortfall more when a month turns, because the last month in view moves on. The step falls
+       back day by day.
+  2. **Emergency butchering** runs when the home has less than half a day's burn at hand, after it has fetched fresh food (CK-797) and its share of the
+     recipe stock (CK-795, §3.6), and has herd access (below).
+  3. **The plate** is filled by the shares of the home's diet, with helpings of fresh food for the hungry and second helpings later in the evening (CK-793, §3.9).
+  4. **A gap on the plate (CK-797).** What the entries of the diet cannot fill goes first to the food at home that gives most, for a calorie, of what the plate lacks of the five
+     needs, as far as the need. Then the other food at home fills it in proportion to what there is, and fresh food still in the stores comes last. The lords' winter meal
+     and the year before the start fill the whole gap in proportion.
+  5. **Whole units are opened.** What is opened and not eaten lies in the pantry for the next day. When food runs out a home eats what is left ("people gotta eat").
   6. **Ticking goods (Firm, owner-signed 2026-11-09):** herbs, and light as a class (below). Each is used at a fixed rate **per person per day, by pop
      type** (data, in millionths of a unit), `portion(size, rate_g,type, 10⁶, carry_g)` whole units, while it lasts. Its tier values enter
      the balances.
@@ -820,7 +896,19 @@ the monthly death step, which clears them. The variable temperature-related need
      a year. A pound of tallow gives 1 of light and a pound of beeswax 5. The good cheapest for its light burns first. Peasants and
      labourers burn neither as light: the hearth is their light, and tallow is the last fuel on it.
      **They keep a store of it (CK-729):** 240 days, held in tallow or wax together. They order, buy and sell against that store, and
-     fetch light each day from their own account and buildings.
+     fetch light each day from their accounts at every storehouse and from their buildings.
+
+     **Light for services (CK-801).** Every standing monastery and nunnery, paused levels included, lights lamps for its services each day,
+     after the homes have drawn theirs. The place's clergy, dependents among them, are divided equally among these houses: 1 lamp, and one
+     more for each 25 people or part of them. A lamp takes 24 light units a day from April to September and 36 in the other months; a pound
+     of tallow gives 1,000. What the last pound leaves over is saved with the building and burns on the next days. Where light is missing
+     the service goes on in the dark, with no effect and nothing owed. The year before the start does the same.
+     - The house keeps 30 days of it out of its own store, after what its work keeps: it offers none of it for sale, and at payday it
+       belongs to the month above. A home that owns the house may take from it only what it lacks to its near need of heat (`fuel_near_pm`)
+       or of its own light (`comfort_near_pm`).
+     - What the 30 days lack is one order in the last step of the noon market, after the repairs. The owner who pays gives only what it has
+       over in the ordinary market. The morning's demand does not count the order, and the opening market has none.
+
      **Washing (CK-820).** Clergy (`15`‰ of niceties) and nobles (`11`‰, taken from ale) burn `5,500` millionths of washing (soap) a person a day and keep a `240`-day store in soap. Labourers and peasants keep and burn none.
 
      - "A monk would use more beeswax than a peasant" (owner): altar and liturgical candles for monks; herbs for the kitchen and
@@ -835,18 +923,15 @@ the monthly death step, which clears them. The variable temperature-related need
        lowers satisfaction.
   7. **Tiers:** for each tier, take up to `need` from its balance. `taken × 1000 / need` ‰ is today's fulfilment, and 1000 when `size` is
      0.
-- **Example:** a pop holding 300 bu of oats and 100 bu of barley (with oats 18 and barley 28 person-days a bushel) eats about 66% of
-  its hunger from oats and 34% from barley today. As the barley runs down, its share falls.
-- **Why grain dominates (Firm):** per-good storage limits (§3.15) let a pop keep many bushels of grain but little fruit, so most of
-  every day's share comes from grain.
-- **What eating no longer does:** the cheapest-first rule and the 60-day gate on niceties are withdrawn (r14). A pop eats what it has,
-  in proportion. What it has comes from its wages, alms, drawing and movement (§3.5, §3.6).
+- **Why grain fills most plates:** the diets give cereals the largest shares (§3.17), and per-good storage limits (§3.15) let a pop keep many bushels of grain but
+  little fruit.
+- **What eating does not look at:** the cheapest food first, and a 60-day gate on niceties, were withdrawn in r14. What a pop has comes from its own stores, wages, alms,
+  drawing and movement (§3.5, §3.6).
 - **Example:** a gallon of mead adds 1.5 hunger, 4 niceties and 4 luxuries. Whatever is not eaten today stays for tomorrow.
-- **Emergency butchering (Firm; r17 floor; E1 threshold).** It runs only when the pop cannot keep up even the 500‰ intake, as in step
+- **Emergency butchering (Firm; r17 floor; E1 threshold).** It runs only when the pop cannot keep up even half a day's burn, as in step
   2. It never takes a species
-  below its **breeding floor** of 2 head per level (data), unless the pop's necessities are below 300‰ (real starvation). When a pop's
-  hunger balance and stored food cannot cover that intake, it butchers livestock. It uses
-  the herds of the buildings where it has owners, one head at a time, until `H` reaches `⌊need × 500 / 1000⌋`, the breeding floor
+  below its **breeding floor** of 2 head per level (data), unless the pop's necessities are below 300‰ (real starvation). It uses
+  the herds of the buildings where it has owners, one head at a time, until the food at hand reaches that half day, the breeding floor
   stops it, or the herds are empty:
   - **the order** (Proposal): pigs, then sheep, then cattle. The cows that give dairy go last;
   - **each head** yields all goods named by the species, in data order. They enter the pop's store and any excess passes on at once
@@ -999,7 +1084,26 @@ deaths_d = dependents × dep_death_base[type] × g_hunger(N) × g_comfort(W, L) 
     pending supper. No goods are set aside for it: what is traded away before supper, or held for a contract, it cannot use.
   - **After the meal** the levels work what is free then, by the planner of noon. Several recipes of a building share its salt, wood and
     containers. The meal and the keeping work are one step: if one fails, neither has happened.
-  - **The day's ledger** has three rows a place for the evening: the hours since noon, the meal and the keeping work.
+  - **Only what finds room (CK-822).** In play and in the year before the start a keeper makes no more than finds room: first in its own store, where the fresh food it takes
+    leaves room, then in one count along the way of goods that do not fit (§3.6). For what finds no room it opens nothing: the salt and the fuel stay shut,
+    and the fresh food is left for second helpings. After the first plan it plans at most four times more, then once without the room its own fish leaves, so a
+    batch may come out a little smaller than would fit.
+- **A meal is a mix, and what will not keep has second helpings (CK-793).** Supper goes in three passes over the homes of a place.
+  - **The plate.** Every home fills its plate by its diet's shares. An entry is filled with its own foods, the one that keeps fewest days
+    first. What an entry cannot fill comes from the other food (§3.7, step 4). From the stores the plate takes fresh food
+    only (food that keeps under thirty days); a hired worker's plate also takes food that keeps from the workers' part (§3.6).
+  - **The hungry come before the keeper.** A home that would fall short of a need takes helpings of fresh food at once, the food that
+    gives most of what it lacks for a calorie first. The needs are the body's five: vitamin C, vitamin A, iron, iodine, and one that calcium
+    or vitamin D with the sun fills. No food is named: milk comes first where it is worth most.
+  - **Then the keeper works** (CK-792). At the meal a building keeps back no fresh food for it.
+  - **Second helpings.** Of the fresh food that is left, each home takes one part in as many as the food keeps days: all of the milk, half
+    of the fish, a fifth of the meat. They take the place of the food on the plate that keeps longest, grain first, and stop where a need
+    would fall below what it had. They are the largest that fit to within the rounding to whole calories, not always the very largest.
+  - **Rights.** As the meal begins, the fresh food free in a store is divided among the homes that share the store and eat there. No home
+    takes more than its right in any pass, nor more than its allowance where it has one.
+  - **The lords' winter meal** at their clients' comes after all three passes and by its own rule.
+  - **The day's ledger** has four rows a place for the evening: the hours since noon, the first pass, the keeping work, and the second
+    helpings with the lords' meal.
 - **The gameplay callbacks** register as daily systems at 12:00 **after** the economy: `on_month` (it fires only on the 1st), then
   `on_day`. Lua therefore always sees the day's finished state.
 

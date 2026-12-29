@@ -36,12 +36,12 @@ Extracted verbatim from [docs/economy-design.md](../economy-design.md) (§3.15�
     - **a building:** `cap_g = ⌊limit_m × employees × days_b / (450 × 1000)⌋`, with the **exact** ratio `days_b / 450`: 60 for a farm
       and 730 for the monastery. r15's 0.15 and 1.6 were rounded wrongly;
     - computed in `u128` and checked, with limits at most 10⁹ milli-units.
-  - **Every receipt checks both the good's cap and the store's volume.** That covers wages, overhead, payday overflow, alms, the
+  - **Every receipt checks both the good's cap and the store's volume.** That covers wages, a building's own make, goods that do not fit, alms, the
     storehouse, drawing, movement, and butchering.
   - **What a refusal does:**
     - **drawing and movement** only shrink to what fits, or are skipped. They never destroy goods: what cannot be received stays where
       it was;
-    - **pop surplus** from wages, butchering, fees or the daily look passes through §3.6 and only the remainder is lost (wood and turf stay with the building that made them, CK-686). A swap is
+    - **surplus** of a pop (wages, butchering, fees or the daily look) or of a building's own make (CK-661) passes through §3.6 and only the remainder is lost (wood and turf stay with the building that made them, CK-686). A swap is
       sized to what the receiving store can hold and passes nothing on.
 - **Weight** has no use in M9. It is there for carts, merchants and ships later.
 
@@ -51,7 +51,7 @@ Extracted verbatim from [docs/economy-design.md](../economy-design.md) (§3.15�
 
 **Fuel orders (CK-398):** a pop targets 240 days of fuel, counting its hearth and all fuel loads. Its shortfall is ordered in the
 cheapest fuel per unit at the day's opening prices, rounded up to whole loads. Spare whole loads are offered dearest per fuel unit
-first only when their removal leaves the target covered. A building retains 60 days for its owner people using the same spare rule.
+first only when their removal leaves the target covered.
 **Fuel in the noon market (CK-411, CK-473):** a pop's fuel shortfall and surplus are counted against its funded fuel orders (CK-445) in whole loads, with each load's heat and value spent in tier order so alternative fuels share one heat order and a payment basket counts only loads the seller's remaining orders can take. A hungry pop (under 20 days of food, CK-677) bids only on food. Fuel stacked outside still counts its volume and weight against the seller's place's market pool. The ordinary price orders above remain unchanged.
 
 **A home sells fuel to a home with less (CK-762, owner CE, CG and CM).** Homes still aim at a year of fuel, and what a home holds above its
@@ -131,11 +131,20 @@ or later; the five methods stay in the rules as the figures for digging (`dug_by
 
 **Orders (derived each day, never saved):**
 - **Buy orders, per pop** (Firm r14: from diet profiles):
-  - **food (E6: one basis, the 240-day target):** `buy_g = max(0, ⌈share_g × need × 240 / (1000 × hunger_g)⌉ − holding_g)` units, where
-    `holding_g` counts the store and the pop's account. `share_g` is the pop type's profile (§3.17), and `need`
-    and `hunger_g` are in hundredths. r14's 30-day rule is removed;
+  - **food (CK-786, CK-810; they replace E6's 240 days):** `buy_g = max(0, target_g − holding_g)` units. The home's one food target is the store it needs today to reach
+    each month's end of the coming year at its full burn, 60 to 365 days (`economy-design.md`, section 3.7), shared over the goods by its diet (§3.17).
+    `holding_g` counts what is opened, the home's own store, its accounts and its own part of the food in the buildings it owns.
+    Food that spoils is counted, wherever it lies, only for the days it keeps. r14's 30-day rule is removed;
+  - **what the body lacks comes first (CK-799).** A home whose body is short of vitamin C, vitamin A, iron, iodine, or of the one need that vitamin D and calcium fill,
+    looks whether the food it holds covers that for the days of its plan. If not, it orders the food that mends most for its price at the place, then the next. The diet
+    orders the calories that are left.
+    - A food counts for this only if a calorie of it has at least as much of the nutrient as the home needs for each calorie it burns. So nobody buys oats for their iodine.
+    - These units come on top of what the home holds, and that day it offers none of that food. They are paid after the near needs of food, fuel and clothing and before
+      the rest. Among wants of the same step the home bids for them first.
+    - A home with less than 20 days of food orders as before: calories come first. The opening market, the year before the start and wages in goods are as before.
+    - Makers read the same wish: their forecasts reckon each short home with a year's plan and nothing held, at base prices, among food that keeps 30 days or more.
   - **niceties and luxuries** (Firm, owner 2026-11-09, `owner-direction-tier-orders-r1.md`): the tier profile's goods, up to the
-    type's expectation over the same 240 days, minus holdings. Exactly, for each tier `T` and each good `g` in the type's tier profile:
+    type's expectation over 240 days, minus holdings. Exactly, for each tier `T` and each good `g` in the type's tier profile:
     - `G_T = ⌊exp_T × need × 240 / 1000⌋`, with `exp_T` the expectation in ‰ (§3.12);
     - `u_T,g = ⌈s_T,g × G_T / (1000 × v_T,g)⌉` units, with `s_T,g` the good's tier share in ‰ (§3.17) and `v_T,g` its tier value
       (×100); 0 when any factor is 0;
@@ -147,15 +156,15 @@ or later; the five methods stay in the rules as the figures for digging (`dug_by
     `T_g = max(food target, comfort target)`, the same target its buy order uses. So a pop never buys and sells one good on the same day,
     and a pop short of food overall still offers a food it holds more of than its diet wants. **CK-391:** a pop's holding above its target is offered for every good, with a hunger value or without (wool, hides, herbs and
     beeswax included), because the exchange below swaps the same spare. (r17's "above a 240-day total, in proportion" is replaced.);
-  - **a building:** its stockpile plus its communal account, above its owner pops' 60-day draw. **The draw covers each owner pop's whole
-    size** (Firm, owner 2026-11-09), apportioned by largest remainder across the buildings where it holds owner positions, by those
-    positions.
+  - **a building (CK-810, owner DG):** its stockpile, or a storehouse's common stock, is divided among its owners in whole units, once a day, by their shares. An owner's home
+    counts its own part towards its food up to the leanest month end, after its opened food and before its own store. The building keeps what the home counted and offers the
+    rest. So a barn keeps its owners' food until the harvest. Loading, the owners' own supply and the noon market all take from that one count. Alms still go by 60 days.
 - **Each good is counted once (r19):**
   - the participants are **pops**, counting their store plus their own account, and **buildings**, counting their stockpile plus
     their communal account;
   - **the storehouse's physical stock is not a participant**: it is exactly the sum of the accounts, which are already counted by
     their owners.
-- **One basis (r17):** buy orders are the shortfall below the same 240-day target, by diet profile. A place in balance sits near base,
+- **One basis (r17):** a good is bought and sold against one target, for food the home's food target (CK-786) and for comforts 240 days. A place in balance sits near base,
   and the seasonal swing is real but bounded.
 - **`k` starts at 500‰** (data, C5), so a fully one-sided market moves the target to 50% or 150% of base, well inside the clamps.
 - **The day's orders are saved per pop for display** (CK-272, CK-473; owner r202, design §4.4):
@@ -271,8 +280,8 @@ labourers more meat.
   debited from both the account and the physical stock, then credited once to the storehouse workers. For each good in order, their
   stores are filled before that good's surplus follows §3.6; only then is the next good paid. Physical stock always equals the sum of
   the accounts.
-- **Accounts:** owner pops, the building's communal account, and **labourer pops** (Firm, r18) each have an account per good. Excess is
-  credited to the pop whose excess it was, before passing on what does not fit (§3.6). A pop draws its own
-  goods back when its food falls below 60 days, and its account counts towards its days of food (§3.7).
+- **Accounts:** owner pops, the building's communal account, and **labourer pops** (Firm, r18) each have an account per good. What does not fit a home goes to its account
+  at the storehouses it owns a share of, and on a voucher to its account at another storehouse of the place, by the one order of §3.6 (CK-661). A home eats, fetches food and
+  burns light from its accounts at every storehouse, in play and in the year before the start, and all of them count towards its days of food (§3.7).
 - **Public granaries,** owned by labourers and taking deposits from anyone, come later (owner).
 
