@@ -22,78 +22,8 @@ pub(super) fn trim_jobs(
             "employment dimensions do not match",
         ));
     }
-    let mut released = vec![0_u64; pops.len()];
-    let ids = building
-        .employment
-        .iter()
-        .flat_map(|entry| entry.jobs.keys().cloned())
-        .collect::<std::collections::BTreeSet<_>>();
-    for id in ids {
-        let counts = building
-            .employment
-            .iter()
-            .map(|entry| entry.jobs.get(&id).copied().unwrap_or(0))
-            .collect::<Vec<_>>();
-        let total = counts
-            .iter()
-            .try_fold(0_u64, |sum, count| sum.checked_add(*count))
-            .ok_or_else(|| missing_data("employment.jobs".into(), "job worker total overflow"))?;
-        let places = pools
-            .iter()
-            .find(|pool| pool.job.id == id)
-            .map_or(0, |pool| pool.places);
-        let excess = give(total.saturating_sub(places), &counts)?;
-        for (i, entry) in building.employment.iter_mut().enumerate() {
-            let labour_released = drop_labour_for_job(entry, &id, excess[i]);
-            released[i] = released[i]
-                .checked_add(excess[i] - labour_released)
-                .ok_or_else(|| missing_data("employment.jobs".into(), "release overflow"))?;
-            let remaining = counts[i] - excess[i];
-            if remaining == 0 {
-                entry.jobs.remove(&id);
-                entry.labour.remove(&id);
-            } else {
-                entry.jobs.insert(id.clone(), remaining);
-            }
-        }
-    }
-    for pool in &pools {
-        let occupied = building
-            .employment
-            .iter()
-            .map(|entry| entry.jobs.get(&pool.job.id).copied().unwrap_or(0))
-            .try_fold(0_u64, u64::checked_add)
-            .ok_or_else(|| missing_data("employment.jobs".into(), "job worker total overflow"))?;
-        let eligible = released
-            .iter()
-            .zip(pops.iter())
-            .zip(&owned)
-            .map(|((&count, pop), &owner)| {
-                let minimum = crate::wages::pop_minimum_wage(rules, prices, pop, &pop.kind)
-                    .ok_or_else(|| {
-                        missing_data("wages.minimum".into(), "minimum wage cannot be computed")
-                    })?;
-                let offer = building.wage_offers.get(&pool.job.id).copied().unwrap_or(0);
-                Ok(
-                    if pool.job.pop_types.contains(&pop.kind) && (owner || offer >= minimum) {
-                        count
-                    } else {
-                        0
-                    },
-                )
-            })
-            .collect::<Result<Vec<_>, DataError>>()?;
-        let awards = give(pool.places.saturating_sub(occupied), &eligible)?;
-        for (i, award) in awards.into_iter().enumerate() {
-            if award > 0 {
-                *building.employment[i]
-                    .jobs
-                    .entry(pool.job.id.clone())
-                    .or_default() += award;
-                released[i] -= award;
-            }
-        }
-    }
+    let mut released = Released::from_excess(pops, building, definition, &pools)?;
+    released.take_jobs(rules, prices, pops, building, &pools, &owned)?;
     for (pop, entry) in pops.iter_mut().zip(&mut building.employment) {
         entry
             .jobs
@@ -302,9 +232,149 @@ fn drop_labour_for_job(entry: &mut crate::Employment, job: &str, max_drop: u64) 
     released
 }
 
+/// Whether a worker of `kind` freed from `job` had it as one of its later kinds. The job is sought in all that the building's
+/// definition has, for its last level may just have closed (CK-818).
+pub(super) fn had_as_later_kind(definition: &BuildingType, job: &str, kind: &str) -> bool {
+    let of_methods = definition.methods.iter().flat_map(|method| &method.jobs);
+    let mut jobs = definition.jobs.iter().chain(of_methods);
+    jobs.any(|item| item.id == job && item.later_kinds().iter().any(|later| later == kind))
+}
+
+/// The freed workers of a building by pop: those who held a job as one of its later kinds, and the others.
+struct Released {
+    later: Vec<u64>,
+    others: Vec<u64>,
+}
+
+impl Released {
+    /// Free the workers above each job's places, in proportion to the pops that hold it.
+    fn from_excess(
+        pops: &[PopState],
+        building: &mut BuildingState,
+        definition: &BuildingType,
+        pools: &[crate::JobPool],
+    ) -> Result<Self, DataError> {
+        let mut released = Self {
+            later: vec![0; pops.len()],
+            others: vec![0; pops.len()],
+        };
+        let ids = building
+            .employment
+            .iter()
+            .flat_map(|entry| entry.jobs.keys().cloned())
+            .collect::<std::collections::BTreeSet<_>>();
+        for id in ids {
+            let counts = building
+                .employment
+                .iter()
+                .map(|entry| entry.jobs.get(&id).copied().unwrap_or(0))
+                .collect::<Vec<_>>();
+            let total = counts
+                .iter()
+                .try_fold(0_u64, |sum, count| sum.checked_add(*count))
+                .ok_or_else(|| {
+                    missing_data("employment.jobs".into(), "job worker total overflow")
+                })?;
+            let places = pools
+                .iter()
+                .find(|pool| pool.job.id == id)
+                .map_or(0, |pool| pool.places);
+            let excess = give(total.saturating_sub(places), &counts)?;
+            for (i, entry) in building.employment.iter_mut().enumerate() {
+                let labour_released = drop_labour_for_job(entry, &id, excess[i]);
+                let freed = if had_as_later_kind(definition, &id, &pops[i].kind) {
+                    &mut released.later[i]
+                } else {
+                    &mut released.others[i]
+                };
+                *freed = freed
+                    .checked_add(excess[i] - labour_released)
+                    .ok_or_else(|| missing_data("employment.jobs".into(), "release overflow"))?;
+                let remaining = counts[i] - excess[i];
+                if remaining == 0 {
+                    entry.jobs.remove(&id);
+                    entry.labour.remove(&id);
+                } else {
+                    entry.jobs.insert(id.clone(), remaining);
+                }
+            }
+        }
+        Ok(released)
+    }
+
+    /// Let them take the open places of `pools`, in that order. A job of several kinds takes those of its first kind, and after them
+    /// only those of its later kinds who held such a job here before: the others wait for the month's hiring (CK-818).
+    fn take_jobs(
+        &mut self,
+        rules: &Rules,
+        prices: &[u64],
+        pops: &[PopState],
+        building: &mut BuildingState,
+        pools: &[crate::JobPool],
+        owned: &[bool],
+    ) -> Result<(), DataError> {
+        for pool in pools {
+            let occupied = building
+                .employment
+                .iter()
+                .map(|entry| entry.jobs.get(&pool.job.id).copied().unwrap_or(0))
+                .try_fold(0_u64, u64::checked_add)
+                .ok_or_else(|| {
+                    missing_data("employment.jobs".into(), "job worker total overflow")
+                })?;
+            let mut open = pool.places.saturating_sub(occupied);
+            let offer = building.wage_offers.get(&pool.job.id).copied().unwrap_or(0);
+            let later = pool.job.later_kinds();
+            let ahead = &pool.job.pop_types[..pool.job.pop_types.len() - later.len()];
+            let rounds = std::iter::once((ahead, false))
+                .chain(later.iter().map(|kind| (std::slice::from_ref(kind), true)));
+            for (kinds, had_it_only) in rounds {
+                let eligible = pops
+                    .iter()
+                    .enumerate()
+                    .map(|(i, pop)| {
+                        let minimum = crate::wages::pop_minimum_wage(rules, prices, pop, &pop.kind)
+                            .ok_or_else(|| {
+                                missing_data(
+                                    "wages.minimum".into(),
+                                    "minimum wage cannot be computed",
+                                )
+                            })?;
+                        if !kinds.contains(&pop.kind) || !(owned[i] || offer >= minimum) {
+                            return Ok(0);
+                        }
+                        let others = if had_it_only { 0 } else { self.others[i] };
+                        self.later[i].checked_add(others).ok_or_else(|| {
+                            missing_data("employment.jobs".into(), "release overflow")
+                        })
+                    })
+                    .collect::<Result<Vec<_>, DataError>>()?;
+                let awards = give(open, &eligible)?;
+                for (i, award) in awards.into_iter().enumerate() {
+                    if award > 0 {
+                        *building.employment[i]
+                            .jobs
+                            .entry(pool.job.id.clone())
+                            .or_default() += award;
+                        // Those who could take no job of several kinds go first, so that the others keep their chance of one.
+                        let others = if had_it_only {
+                            0
+                        } else {
+                            award.min(self.others[i])
+                        };
+                        self.others[i] -= others;
+                        self.later[i] -= award - others;
+                        open -= award;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "One transfer releases excess, freezes ranks and places the released workers."
 )]
 pub(super) fn trim_and_rank_jobs_for_days(
@@ -330,41 +400,7 @@ pub(super) fn trim_and_rank_jobs_for_days(
             "employment dimensions do not match",
         ));
     }
-    let mut released = vec![0_u64; pops.len()];
-    let ids = building
-        .employment
-        .iter()
-        .flat_map(|entry| entry.jobs.keys().cloned())
-        .collect::<std::collections::BTreeSet<_>>();
-    for id in ids {
-        let counts = building
-            .employment
-            .iter()
-            .map(|entry| entry.jobs.get(&id).copied().unwrap_or(0))
-            .collect::<Vec<_>>();
-        let total = counts
-            .iter()
-            .try_fold(0_u64, |sum, count| sum.checked_add(*count))
-            .ok_or_else(|| missing_data("employment.jobs".into(), "job worker total overflow"))?;
-        let places = pools
-            .iter()
-            .find(|pool| pool.job.id == id)
-            .map_or(0, |pool| pool.places);
-        let excess = give(total.saturating_sub(places), &counts)?;
-        for (i, entry) in building.employment.iter_mut().enumerate() {
-            let labour_released = drop_labour_for_job(entry, &id, excess[i]);
-            released[i] = released[i]
-                .checked_add(excess[i] - labour_released)
-                .ok_or_else(|| missing_data("employment.jobs".into(), "release overflow"))?;
-            let remaining = counts[i] - excess[i];
-            if remaining == 0 {
-                entry.jobs.remove(&id);
-                entry.labour.remove(&id);
-            } else {
-                entry.jobs.insert(id.clone(), remaining);
-            }
-        }
-    }
+    let mut released = Released::from_excess(pops, building, definition, &pools)?;
     for entry in &mut building.employment {
         entry.workers = entry
             .jobs
@@ -384,43 +420,7 @@ pub(super) fn trim_and_rank_jobs_for_days(
             .position(|id| *id == pool.job.id)
             .unwrap_or(usize::MAX)
     });
-    for pool in &pools {
-        let occupied = building
-            .employment
-            .iter()
-            .map(|entry| entry.jobs.get(&pool.job.id).copied().unwrap_or(0))
-            .try_fold(0_u64, u64::checked_add)
-            .ok_or_else(|| missing_data("employment.jobs".into(), "job worker total overflow"))?;
-        let eligible = released
-            .iter()
-            .zip(pops.iter())
-            .zip(&owned)
-            .map(|((&count, pop), &owner)| {
-                let minimum = crate::wages::pop_minimum_wage(rules, prices, pop, &pop.kind)
-                    .ok_or_else(|| {
-                        missing_data("wages.minimum".into(), "minimum wage cannot be computed")
-                    })?;
-                let offer = building.wage_offers.get(&pool.job.id).copied().unwrap_or(0);
-                Ok(
-                    if pool.job.pop_types.contains(&pop.kind) && (owner || offer >= minimum) {
-                        count
-                    } else {
-                        0
-                    },
-                )
-            })
-            .collect::<Result<Vec<_>, DataError>>()?;
-        let awards = give(pool.places.saturating_sub(occupied), &eligible)?;
-        for (i, award) in awards.into_iter().enumerate() {
-            if award > 0 {
-                *building.employment[i]
-                    .jobs
-                    .entry(pool.job.id.clone())
-                    .or_default() += award;
-                released[i] -= award;
-            }
-        }
-    }
+    released.take_jobs(rules, prices, pops, building, &pools, &owned)?;
     for (pop, entry) in pops.iter_mut().zip(&mut building.employment) {
         entry
             .jobs

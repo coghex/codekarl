@@ -271,6 +271,7 @@ fn movement_gives_a_new_pop_the_movers_genetics_and_blends_into_an_existing_one(
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places,
         trade: TradeCounters::default(),
     }

@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     BuildingState, Employment, LevelRecord,
     fixtures::{good, place, shipped},
+    fuel::Origin,
     swap_tests::{add_building, building_state, storehouse},
     tests::sync_levels,
 };
@@ -23,6 +24,7 @@ mod protection;
 mod recipes;
 mod room_proof;
 mod salt;
+mod salt_containers;
 mod sea_catch;
 mod sharing;
 mod spoilage;

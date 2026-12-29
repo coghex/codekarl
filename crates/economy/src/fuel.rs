@@ -11,7 +11,7 @@ mod schedule;
 pub(crate) mod surplus;
 
 pub(crate) use schedule::Schedule;
-pub(crate) use surplus::{Homes, Origin, SurplusDay, is_home_fuel};
+pub(crate) use surplus::{Homes, Origin, Rounds, SurplusDay, is_home_fuel};
 
 /// Rank class members by price per effective class unit, preserving good order on ties.
 pub(super) fn class_ranking(

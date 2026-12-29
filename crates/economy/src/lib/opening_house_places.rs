@@ -1,16 +1,19 @@
 //! The opening's last turn of hiring, once, just before the replayed year. Every empty manager's place is offered again (CK-722), then
-//! peasants without work take the empty labourers' places of a monastery or nunnery (CK-707).
+//! the peasants kept for workshops and camps move to them (CK-821), and peasants without work take the empty labourers' places of
+//! monasteries, nunneries, camps and workshops (CK-707). Last, in every building, the later kinds
+//! of a job that asks labourers first take the places still empty (CK-818).
 
 use super::{
     BTreeMap, BuildingState, DataError, Date, EconomyState, JobPool, OpeningTurn, PlaceState,
     PopState, Rules, ScenarioEconomy, SexCounts, StartLocation, allocate_pop_id,
-    building_job_pools, first_payday_for_start, labourer_household_heads, make_pop, missing_data,
-    opening_employment::{call_next, opening_space},
+    assign_opening_owners, building_job_pools, first_payday_for_start, is_craft_workshop,
+    labourer_household_heads, make_pop, missing_data,
+    opening_employment::{HeldPeasant, call_next, opening_space, women_share},
     opening_output_for_records,
     place_hiring::{Idle, most_idle},
     population::{PersonCell, Population, Sex, Stage},
     population_moves::append_pop,
-    report_unstaffed_shearers, seed_unpaid_work,
+    report_unstaffed_shearers, resolve_owner_shares, seed_unpaid_work,
     starting_state_builder::{grant_opening_credit, seed_owners_food, settled_month},
     starting_vacancies,
 };
@@ -108,6 +111,13 @@ impl Giver {
         })
     }
 
+    /// Choose one without work for a job.
+    fn take(&mut self, turn: &OpeningTurn, sex: Sex) {
+        *of_mut(&mut self.free, sex) -= 1;
+        let job = (turn.building, turn.job.id.clone());
+        *of_mut(self.hired.entry(job).or_default(), sex) += 1;
+    }
+
     /// The hired and the family that goes with them, by cell, reckoned once for all of them by play's own arithmetic.
     fn leaving(&self) -> Option<[u64; 10]> {
         let mut hired = SexCounts::default();
@@ -174,20 +184,24 @@ fn turn_for(index: usize, building: &BuildingState, pool: JobPool) -> OpeningTur
             .get(&pool.job.id)
             .cloned()
             .unwrap_or_default(),
+        fuel_hands: building.fuel_hands.get(&pool.job.id).copied(),
         job: pool.job,
         places: pool.places,
-        fuel_hands: None,
     }
+}
+
+/// How many people hold a job.
+fn filled_places(building: &BuildingState, turn: &OpeningTurn) -> u64 {
+    building
+        .employment
+        .iter()
+        .map(|entry| entry.jobs.get(&turn.job.id).copied().unwrap_or(0))
+        .sum()
 }
 
 /// How many places of a job nobody holds.
 fn empty_places(building: &BuildingState, turn: &OpeningTurn) -> u64 {
-    let held = building
-        .employment
-        .iter()
-        .map(|entry| entry.jobs.get(&turn.job.id).copied().unwrap_or(0))
-        .sum();
-    turn.places.saturating_sub(held)
+    turn.places.saturating_sub(filled_places(building, turn))
 }
 
 /// Give a household's people a job, in both records of employment.
@@ -318,26 +332,33 @@ fn grow_for_managers(
     Ok(true)
 }
 
-/// The labourers' places offered: those of the place's monastery and nunnery, and of a noble seat beside one. A manager's place is not
-/// a labourer's. The seats come first, and within a building the jobs that may hold the fewest women (CK-704).
+/// The labourers' places offered: those of a noble seat beside a monastery or nunnery, of these houses, of the camps and of the craft
+/// workshops, in this order. A manager's place is not a labourer's. Within a building the jobs that may hold the fewest women come first
+/// (CK-704).
 fn offered(rules: &Rules, buildings: &[BuildingState]) -> Result<Vec<OpeningTurn>, DataError> {
     let is_house = |kind: &str| matches!(kind, "monastery" | "nunnery");
-    if !buildings.iter().any(|building| is_house(&building.kind)) {
-        return Ok(Vec::new());
-    }
-    let of_kind = |wanted: fn(&str) -> bool| {
-        buildings
-            .iter()
-            .enumerate()
-            .filter(move |(_, building)| wanted(&building.kind))
-    };
+    let beside_a_house = buildings.iter().any(|building| is_house(&building.kind));
+    let mut order: Vec<_> = buildings
+        .iter()
+        .enumerate()
+        .filter_map(|(index, building)| {
+            let group = match building.kind.as_str() {
+                "demesne" if beside_a_house => 0,
+                kind if is_house(kind) => 1,
+                "lumber_camp" => 2,
+                kind if is_craft_workshop(kind) => 3,
+                _ => return None,
+            };
+            Some((group, index))
+        })
+        .collect();
+    order.sort_unstable();
     let mut turns = Vec::new();
-    for (index, building) in of_kind(|kind| kind == "demesne")
-        .chain(of_kind(|kind| matches!(kind, "monastery" | "nunnery")))
-    {
+    for (_, index) in order {
+        let building = &buildings[index];
         let mut pools = job_pools(rules, building)?;
         pools.retain(|pool| {
-            !pool.job.manager && pool.job.pop_types.iter().any(|kind| kind == "labourer")
+            !pool.job.manager && pool.job.pop_types.first().map(String::as_str) == Some("labourer")
         });
         pools.sort_by_key(|pool| pool.job.sex_max.as_ref().map_or(1000, |max| max.women));
         turns.extend(
@@ -349,33 +370,73 @@ fn offered(rules: &Rules, buildings: &[BuildingState]) -> Result<Vec<OpeningTurn
     Ok(turns)
 }
 
-/// Choose all the hired, in the two passes of the opening's hiring. Nobody moves yet; the carries of the jobs that hired are saved.
-fn choose(place: &mut PlaceState, mut turns: Vec<OpeningTurn>, givers: &mut [Giver]) {
+/// The people without work in all these households, women and men.
+fn without_work(givers: &[Giver]) -> [u128; 2] {
+    [Sex::Woman, Sex::Man].map(|sex| {
+        givers
+            .iter()
+            .map(|giver| u128::from(of(&giver.free, sex)))
+            .sum()
+    })
+}
+
+/// Choose all the hired. The peasants kept for a place at the start come first, in the order they were chosen, but for those whose place
+/// or whose own time is gone since (CK-821). Then follow the three passes of the opening's hiring. Nobody moves yet; the carries of the
+/// jobs that hired are saved.
+fn choose(
+    place: &mut PlaceState,
+    mut turns: Vec<OpeningTurn>,
+    held: &[HeldPeasant],
+    givers: &mut [Giver],
+) {
     let mut taken = vec![SexCounts::default(); turns.len()];
-    for pass in 0..2 {
+    let room = |turn: &OpeningTurn, taken: &SexCounts, most: u64| {
+        let filled = filled_places(&place.buildings[turn.building], turn);
+        most > filled + taken.women + taken.men
+    };
+    let space = |turn: &OpeningTurn, taken: &SexCounts| {
+        [Sex::Woman, Sex::Man].map(|sex| {
+            opening_space(&place.buildings[turn.building], turn, sex).saturating_sub(of(taken, sex))
+        })
+    };
+    for kept in held {
+        let sex = kept.sex;
+        let raw = without_work(givers);
+        let offer = turns
+            .iter_mut()
+            .zip(&mut taken)
+            .find(|(turn, _)| turn.building == kept.building && turn.job.id == kept.job);
+        let giver = givers
+            .iter_mut()
+            .find(|giver| giver.slot == kept.giver_slot);
+        let (Some((turn, taken)), Some(giver)) = (offer, giver) else {
+            continue;
+        };
+        if of(&giver.free, sex) == 0
+            || !room(turn, taken, turn.places)
+            || space(turn, taken)[usize::from(sex == Sex::Man)] == 0
+        {
+            continue;
+        }
+        let target = turn.job.sex_target.as_ref().map(|target| target.women);
+        let share = target.or_else(|| women_share(raw));
+        turn.carry
+            .hired(share.expect("the giver has somebody"), sex);
+        giver.take(turn, sex);
+        *of_mut(taken, sex) += 1;
+    }
+    for pass in 0..3 {
         for (turn, taken) in turns.iter_mut().zip(&mut taken) {
-            if pass == 0 && turn.job.sex_target.is_none() {
+            if turn.sits_out(pass) {
                 continue;
             }
-            let building = &place.buildings[turn.building];
-            let empty = empty_places(building, turn);
-            while empty > taken.women + taken.men {
-                let raw = [Sex::Woman, Sex::Man].map(|sex| {
-                    givers
-                        .iter()
-                        .map(|giver| u128::from(of(&giver.free, sex)))
-                        .sum()
-                });
-                let space = [Sex::Woman, Sex::Man]
-                    .map(|sex| opening_space(building, turn, sex).saturating_sub(of(taken, sex)));
-                let Some(sex) = call_next(turn, pass, raw, space) else {
+            while room(turn, taken, turn.most(pass)) {
+                let (raw, space) = (without_work(givers), space(turn, taken));
+                let Some(sex) = call_next(turn, pass.min(1), raw, space) else {
                     break;
                 };
-                let giver = next_giver(givers, &place.pops, "peasant", sex);
-                *of_mut(&mut giver.free, sex) -= 1;
+                next_giver(givers, &place.pops, "peasant", sex).take(turn, sex);
                 *of_mut(taken, sex) += 1;
-                let job = (turn.building, turn.job.id.clone());
-                *of_mut(giver.hired.entry(job).or_default(), sex) += 1;
             }
         }
     }
@@ -542,9 +603,38 @@ fn reckon_owners_food(
     seed_owners_food(rules, &mut place.pops, &mut place.buildings, forecasts)
 }
 
+/// Settle who owns what once everybody has moved (CK-821). A workshop nobody works in gets another opening owner where its own household is
+/// empty now, one that hired belongs to those who work there, and a peasants' camp without peasants to its workers.
+fn settle_owners(place: &mut PlaceState, changed: &BTreeSet<usize>) -> Result<(), DataError> {
+    let owner = |building: &BuildingState| building.opening_owner;
+    let before: Vec<_> = place.buildings.iter().map(owner).collect();
+    for building in &mut place.buildings {
+        let gone = building.opening_owner.is_some_and(|slot| {
+            let household = place.pops.get(slot as usize);
+            household.is_none_or(|pop| pop.workers == 0 && pop.dependents == 0)
+        });
+        if gone {
+            building.opening_owner = None;
+        }
+    }
+    assign_opening_owners(&place.pops, &mut place.buildings);
+    for (index, before) in before.into_iter().enumerate() {
+        let building = &place.buildings[index];
+        if changed.contains(&index)
+            || building.opening_owner != before
+            || building.owner_type.as_deref() == Some("peasant")
+        {
+            resolve_owner_shares(place, index)?;
+        }
+    }
+    Ok(())
+}
+
 /// The one more turn of hiring. In a start with named people the empty managers' places come first (CK-722): without one the opening's
-/// own hiring has filled them. Of the peasants all the hired are chosen first; then each family goes once. Then what the opening
-/// reckoned from the hands is reckoned again from the final ones.
+/// own hiring has filled them. Of the peasants all the hired are chosen first, those kept for workshops and camps before the others; then
+/// each family goes once. Then the later kinds of the jobs that ask labourers first take what is still empty (CK-818). Then the owners
+/// are settled, and what the opening reckoned from the hands is reckoned again
+/// from the final ones.
 pub(super) fn fill_house_places(
     rules: &Rules,
     data: &ScenarioEconomy,
@@ -559,6 +649,7 @@ pub(super) fn fill_house_places(
         .values()
         .flatten()
         .any(|named| *named != Population::default());
+    let reservations = std::mem::take(&mut state.opening_peasant_reservations).0;
     for (index, location) in locations.iter().enumerate().take(state.places.len()) {
         let place = &mut state.places[index];
         let named = people.named.get(&place.id).map_or(&[][..], Vec::as_slice);
@@ -575,19 +666,23 @@ pub(super) fn fill_house_places(
             }
         }
         let turns = offered(rules, &place.buildings)?;
-        if turns.is_empty() && changed.is_empty() {
+        let mixed = later_kinds::offered(rules, &place.buildings)?;
+        if turns.is_empty() && changed.is_empty() && mixed.is_empty() {
             continue;
         }
         let mut givers = (0..place.pops.len())
             .filter(|&slot| place.pops[slot].kind == "peasant")
             .map(|slot| Giver::new(place, slot, named.get(slot)))
             .collect::<Result<Vec<_>, _>>()?;
-        choose(place, turns, &mut givers);
+        let held = reservations.get(index).map_or(&[][..], Vec::as_slice);
+        choose(place, turns, held, &mut givers);
         for giver in givers.iter().filter(|giver| !giver.hired.is_empty()) {
             changed.extend(giver.hired.keys().map(|(building, _)| *building));
             settle(rules, state, index, giver, people.seed)?;
         }
         let place = &mut state.places[index];
+        changed.extend(later_kinds::hire(rules, place, named)?);
+        settle_owners(place, &changed)?;
         let quality = crate::FarmlandQuality::of(&location.land)?;
         for building in changed {
             let building = &mut place.buildings[building];
@@ -647,6 +742,9 @@ pub(super) fn place_staffing_report(
     report_unstaffed_shearers(rules, place, buildings, &mut report);
     Ok(report)
 }
+
+#[path = "opening_house_places/later_kinds.rs"]
+mod later_kinds;
 
 #[cfg(test)]
 #[path = "opening_house_places/tests.rs"]

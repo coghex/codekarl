@@ -90,7 +90,7 @@ fn manager_rank_precedes_a_more_profitable_job() {
 fn released_workers_fill_higher_ranked_jobs_before_lower_ones() {
     let (rules, mut place, mut def) = ranked_transfer_fixture();
     place.pops[1].kind = "labourer".into();
-    def.methods[2].jobs[0].pop_types.push("labourer".into());
+    def.methods[2].jobs[0].pop_types = vec!["labourer".into()];
     def.methods[1].jobs[0].places = 0;
     for i in 0..2 {
         place.buildings[0].employment[i]

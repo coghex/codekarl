@@ -334,7 +334,7 @@ pub(super) fn starting_state_with_payday(
             quality_pm: &quality_pm,
             calendar: (start_year, start_month),
         };
-        let camp_owner = camp_owner(&pops, noble.map_or(0, |noble| noble.people));
+        let camp_owner = camp_owner(rules, &pops, noble.map_or(0, |noble| noble.people));
         if shares_budget && camp_owner.is_some() {
             free.wood_in_reach =
                 by_need.wood_in_reach(&free, &land_budget, demand.fuel_lacking())?;
@@ -857,7 +857,7 @@ pub(super) fn starting_state_with_payday(
         if let Some(estate) = estate {
             pops = estate.fitted(&buildings)?;
         }
-        fill_starting_employment(rules, &mut pops, &mut buildings);
+        let held = fill_starting_employment(rules, &mut pops, &mut buildings);
         assign_opening_owners(&pops, &mut buildings);
         seed_owners_food(rules, &mut pops, &mut buildings, food_forecasts)?;
         report.extend(place_staffing_report(rules, &location.id, &buildings)?);
@@ -893,6 +893,7 @@ pub(super) fn starting_state_with_payday(
             pop.id = allocate_pop_id(&mut state.next_pop_serial)?;
             grant_opening_credit(rules, &mut state.contracts, seed, &location.id, pop)?;
         }
+        state.opening_peasant_reservations.0.push(held);
         state.places.push(PlaceState {
             month_food_reference: contracts::month_food_reference(rules, &prices_milli),
             market: good_market::Market::default(),

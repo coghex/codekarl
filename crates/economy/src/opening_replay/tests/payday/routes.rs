@@ -174,6 +174,79 @@ fn workers_without_ownership_route_to_employers_before_alms() {
 }
 
 #[test]
+fn ck821_pay_without_room_enters_a_workshop_or_camp_only_if_it_has_use_for_it() {
+    // The labourer owns the smithy he works in, and owns nothing where he works in the camp.
+    for (kind, job, pay, enters) in [
+        ("smithy", "smiths", "oats", 0),
+        ("smithy", "smiths", "wrought_iron", 4),
+        ("lumber_camp", "fellers", "oats", 0),
+    ] {
+        let rules = route_rules();
+        let mut place = fixture(&rules, "farm", 0, 2);
+        place.pops[0].kind = "labourer".into();
+        one_person_pops(&mut place);
+        place.pops[0].stock[good(&rules, "barley")] = 720_000;
+        building_room(&rules, &mut place, 0, 0);
+        let workplace = working_building(&rules, &mut place, kind, 0, 1);
+        place.buildings[workplace].heir = (kind == "lumber_camp").then_some(1);
+        staffed(&mut place, workplace, 0, job, 1);
+        let owns = crate::owner_shares_readonly(&place, workplace).unwrap().0[0] > 0;
+        assert_eq!(owns, kind == "smithy");
+        let mut payday = Payday::new(&rules, &place);
+        let g = good(&rules, pay);
+        make_and_pay(&rules, &mut place, &mut payday, g, 4);
+        assert_eq!(place.buildings[workplace].stock[g], enters, "{kind} {pay}");
+        if enters == 4 {
+            // Beside 500 pounds of iron only 100 of the 200 litres that the tools do not need are open: room for 166 pounds of bone.
+            place.buildings[workplace].stock[g] = 500;
+            let bone = good(&rules, "bone");
+            make_and_pay(&rules, &mut place, &mut payday, bone, 200);
+            assert_eq!(place.buildings[workplace].stock[bone], 166);
+        }
+    }
+}
+
+#[test]
+fn ck821_pay_a_smithy_refuses_goes_on_with_its_age_or_is_lost_once() {
+    let mut rules = shipped();
+    def_mut(&mut rules, "farm").labour_share_pm = 1000;
+    for (id, ready) in [
+        ("oats", true),
+        ("oats", false),
+        ("brushwood", true),
+        ("brushwood", false),
+    ] {
+        let g = good(&rules, id);
+        let key = u32::try_from(g).unwrap();
+        // The labourer works on the neighbour's farm and owns the smithy.
+        let mut place = fixture(&rules, "farm", 0, 2);
+        place.pops[0].kind = "labourer".into();
+        one_person_pops(&mut place);
+        for (slot, pop) in place.pops.iter_mut().enumerate() {
+            pop.stock.fill(0);
+            if slot == 0 || !ready {
+                crate::receive_pop(&rules, pop, g, 1_000_000).unwrap();
+            }
+        }
+        let smithy = working_building(&rules, &mut place, "smithy", 0, 1);
+        // Walls of wattle would use brushwood, and the farm would keep it for them instead of paying.
+        for building in &mut place.buildings {
+            building.form = crate::BuildingForm::Timber;
+        }
+        staffed(&mut place, smithy, 0, "smiths", 1);
+        place.buildings[0].recipe_state.stock_spoilage.set(key, 500);
+        let before = place.pops[1].stock[g];
+        let mut payday = Payday::new(&rules, &place);
+        let ledger = make_and_pay(&rules, &mut place, &mut payday, g, 1);
+        assert_eq!(place.buildings[smithy].stock[g], 0, "{id}");
+        assert_eq!(place.pops[1].stock[g] - before, u64::from(ready), "{id}");
+        assert_eq!(ledger.overflow_loss[g], u64::from(!ready), "{id}");
+        let moved = place.pops[1].consumption.stock_spoilage.get(key);
+        assert_eq!(moved, if ready { 500 } else { 0 }, "{id}");
+    }
+}
+
+#[test]
 fn owned_church_is_tried_at_hop_two_and_other_churches_share_by_levels() {
     let rules = route_rules();
     let g = good(&rules, "oats");

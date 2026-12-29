@@ -17,7 +17,7 @@ mod months_food;
 #[path = "opening_level_selection/salt_pans.rs"]
 mod salt_pans;
 pub(super) use dairy_herds::{PlaceNeed, with_dairy_herds};
-pub(super) use salt_pans::{cheapest_pan, has_salt_pans};
+pub(super) use salt_pans::{burns_only_fuel, cheapest_pan, has_salt_pans};
 
 #[derive(Clone)]
 pub(super) struct BuildingAssignment {

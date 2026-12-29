@@ -27,6 +27,12 @@ fn resumed(rules: &Rules, place: &mut PlaceState, kind: &str, owners: &[(u32, u6
     index
 }
 
+/// Make a household peasants beside the first one's.
+fn norse_peasants(place: &mut PlaceState, pop: usize) {
+    place.pops[pop].kind = "peasant".into();
+    place.pops[pop].culture = "norse".into();
+}
+
 /// `men` of a household at work in a job.
 fn employ(place: &mut PlaceState, building: usize, pop: usize, job: &str, men: u64) {
     let entry = Employment {
@@ -37,6 +43,13 @@ fn employ(place: &mut PlaceState, building: usize, pop: usize, job: &str, men: u
     };
     place.buildings[building].employment[pop] = entry.clone();
     place.pops[pop].employment[building] = entry;
+}
+
+/// The charcoal pile's job is for peasants alone: owners of a job's later kinds wait for the month's hiring (CK-818).
+fn pile_rules() -> Rules {
+    let mut rules = demography_fixture_rules();
+    job(&mut rules, "charcoal_pile").pop_types = vec!["peasant".into()];
+    rules
 }
 
 /// The place after the month's hiring.
@@ -75,6 +88,9 @@ fn job<'a>(rules: &'a mut Rules, kind: &str) -> &'a mut ProductionJob {
 #[test]
 fn ck713_the_owners_are_back_on_the_first_and_burn_from_the_second() {
     let mut rules = fixtures::shipped();
+    for kind in ["charcoal_pile", "wright"] {
+        swap_tests::hire_kinds(&mut rules, kind, &["peasant", "labourer"]);
+    }
     tests::flatten_pasture(&mut rules);
     let mut state = tests::shipped_production_fixture(&rules);
     let place = &mut state.places[0];
@@ -134,7 +150,7 @@ fn ck713_the_owners_are_back_on_the_first_and_burn_from_the_second() {
 /// Test 2: only the owner's people without work come: not the named one, not the one on a trip, not those in another job.
 #[test]
 fn ck713_only_the_owners_free_people_come() {
-    let mut rules = demography_fixture_rules();
+    let mut rules = pile_rules();
     rules.leave_pm = 0;
     let mut place = village(&rules, [(6, 0), (0, 0), (0, 0)]);
     let pile = resumed(&rules, &mut place, "charcoal_pile", &[(0, 1000)]);
@@ -184,7 +200,7 @@ fn ck713_only_the_owners_free_people_come() {
 /// Test 3: a demesne that resumes gets its hired labourers a tenth a month, as one that did not.
 #[test]
 fn ck713_hired_labourers_do_not_come_back_at_once() {
-    let rules = demography_fixture_rules();
+    let rules = pile_rules();
     let mut place = village(&rules, [(0, 0), (1, 0), (9, 0)]);
     place.pops[1].kind = "noble".into();
     let demesne = resumed(&rules, &mut place, "demesne", &[(1, 1000)]);
@@ -205,7 +221,7 @@ fn ck713_hired_labourers_do_not_come_back_at_once() {
 /// anybody came hold for the building's second job too.
 #[test]
 fn ck713_owners_are_dealt_the_places_by_the_shares_they_had() {
-    let mut rules = demography_fixture_rules();
+    let mut rules = pile_rules();
     let mut second = job(&mut rules, "charcoal_pile").clone();
     second.id = "carriers".into();
     second.sex_target = None;
@@ -217,6 +233,7 @@ fn ck713_owners_are_dealt_the_places_by_the_shares_they_had() {
     pile.unwrap().methods[0].jobs.push(second);
     let owners = [(0, 750), (2, 250)];
     let mut place = village(&rules, [(1, 3), (0, 0), (4, 0)]);
+    norse_peasants(&mut place, THIRD);
     let pile = resumed(&rules, &mut place, "charcoal_pile", &owners);
     let after = hired(&rules, place, nobody());
     assert_eq!(workers(&after, pile, "colliers"), [1, 0, 3]);
@@ -224,6 +241,7 @@ fn ck713_owners_are_dealt_the_places_by_the_shares_they_had() {
     // The first job's one place goes to the first owner; the second owner still has its part of the next job.
     job(&mut rules, "charcoal_pile").places = 1;
     let mut place = village(&rules, [(8, 0), (0, 0), (8, 0)]);
+    norse_peasants(&mut place, THIRD);
     let pile = resumed(&rules, &mut place, "charcoal_pile", &owners);
     let after = hired(&rules, place, nobody());
     assert_eq!(workers(&after, pile, "colliers"), [1, 0, 0]);
@@ -235,7 +253,7 @@ fn ck713_owners_are_dealt_the_places_by_the_shares_they_had() {
 /// Test 7: the mark goes with its building when that is removed, and without a mark nobody comes.
 #[test]
 fn ck713_places_go_on_to_whoever_has_somebody_free() {
-    let mut rules = demography_fixture_rules();
+    let mut rules = pile_rules();
     job(&mut rules, "charcoal_pile").places = 2;
     let mut place = village(&rules, [(3, 0), (0, 0), (0, 0)]);
     let earlier = resumed(&rules, &mut place, "charcoal_pile", &[(0, 1000)]);
@@ -256,8 +274,9 @@ fn ck713_places_go_on_to_whoever_has_somebody_free() {
     // All may hold it, so that no woman or man is shut out of a single place.
     job(&mut rules, "charcoal_pile").sex_max = None;
     let mut place = village(&rules, [(0, 0), (0, 0), (1, 0)]);
-    place.pops[1].kind = "peasant".into();
-    place.pops[1].culture = "norse".into();
+    norse_peasants(&mut place, 1);
+    norse_peasants(&mut place, THIRD);
+    place.pops[THIRD].religion = "paganism".into();
     let pile = resumed(
         &rules,
         &mut place,
@@ -278,8 +297,9 @@ fn ck713_places_go_on_to_whoever_has_somebody_free() {
 /// Test 6: a job that pays may take one of the returned people the same day, within its own cap and the household's leave.
 #[test]
 fn ck713_a_better_job_may_take_one_the_same_day() {
-    let mut rules = demography_fixture_rules();
+    let mut rules = pile_rules();
     rules.leave_pm = 250;
+    swap_tests::hire_kinds(&mut rules, "bloomery", &["peasant", "labourer"]);
     let mut place = village(&rules, [(4, 0), (0, 0), (3, 0)]);
     let pile = resumed(&rules, &mut place, "charcoal_pile", &[(0, 1000)]);
     let bloomery = resumed(&rules, &mut place, "bloomery", &[(2, 1000)]);

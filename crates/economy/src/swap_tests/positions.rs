@@ -424,6 +424,7 @@ fn the_price_step_sees_a_pops_spare_wool_as_a_sell_order() {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![place],
         trade: TradeCounters::default(),
     };

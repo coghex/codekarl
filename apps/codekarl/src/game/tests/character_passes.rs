@@ -83,6 +83,7 @@ fn economy(broken: bool) -> EconomyState {
         waters: ck_economy::Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: ck_economy::OpeningPeasantReservations::default(),
         places: if broken {
             vec![PlaceState {
                 month_food_reference: None,

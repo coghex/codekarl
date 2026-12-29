@@ -310,7 +310,8 @@ fn batch19_staged_supper_matches_unoptimized_for_orders_splits_unused_skipped_lo
 
 #[test]
 fn batch19_changed_staffing_rebuilds_ownership_and_preserves_p4_p5_parity() {
-    let rules = roomy_rules(20, 80);
+    let mut rules = roomy_rules(20, 80);
+    swap_tests::hire_kinds(&mut rules, "lumber_camp", &["peasant", "labourer"]);
     let oats = fixtures::good(&rules, "oats");
     let mut place = fixtures::place(&rules, 2);
     place.id = "zeta".to_owned();

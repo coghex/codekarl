@@ -88,6 +88,7 @@ fn motion(source: usize) -> place_hiring::NextHire {
         source: place_hiring::HireSource::Movement {
             source_place: source,
             source_pop: 0,
+            destination_kind: "labourer".into(),
         },
     }
 }
@@ -402,7 +403,7 @@ fn ck617_full_fill_rolls_back_after_first_fresh_destination() {
         error,
         missing_data(
             "pop.id".into(),
-            "population serial exhausted; destination second building 0 job field_hands, selected Movement { source_place: 2, source_pop: 0 }; ordinary turn at second job field_hands",
+            "population serial exhausted; destination second building 0 job field_hands, selected Movement { source_place: 2, source_pop: 0, destination_kind: \"labourer\" }; ordinary turn at second job field_hands",
         )
     );
     assert_eq!(format!("{economy:?}"), before);
@@ -576,6 +577,7 @@ fn ck619_second_pair_salt_failure_rolls_back_entire_settlement() {
 /// without work, and the next place a labourer without work.
 fn camp_turn(idle: u64, held: u64) -> (u64, [u64; 2], u64) {
     let mut rules = fixtures::shipped();
+    swap_tests::hire_kinds(&mut rules, "lumber_camp", &["peasant", "labourer"]);
     rules.hire_pm = 1000;
     rules.leave_pm = 1000;
     let mut local = adults(&rules, "local", held + 3 + idle, 0);

@@ -37,7 +37,7 @@ fn the_lumber_camp_is_the_moved_woodcutting_and_no_farm_offers_it() {
     assert_eq!(method.jobs.len(), 1);
     let job = &method.jobs[0];
     assert_eq!((job.id.as_str(), job.places), ("fellers", 10));
-    assert_eq!(job.pop_types, ["peasant", "labourer"]);
+    assert_eq!(job.pop_types, ["labourer", "clergy"]);
     assert_eq!(job.wage_weight_pm, 1000);
     assert!(!job.manager);
     // CK-456: men only by target, women at most a tenth.

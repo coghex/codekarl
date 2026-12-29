@@ -385,11 +385,15 @@ fn the_camp_keeps_the_hands_that_cut_the_wood_of_the_salts_containers() {
         let employed = place.buildings[camp].employment.iter();
         employed.map(|entry| entry.workers).sum::<u64>()
     };
-    assert_eq!(hired(place), 1);
+    // The camp's one peasant is kept for it, and works there after the opening's last turn of hiring (CK-821).
+    let kept = &state.opening_peasant_reservations.0[0];
+    assert!(kept.len() == 1 && kept[0].building == camp);
+    assert_eq!(hired(place), 0);
     // Nobody is left over for a camp that calls nobody.
     let mut idle = place.clone();
     idle.buildings[camp].fuel_hands = fellers(0);
-    fill_starting_employment(&rules, &mut idle.pops, &mut idle.buildings);
+    let kept = fill_starting_employment(&rules, &mut idle.pops, &mut idle.buildings);
+    assert!(kept.is_empty());
     assert_eq!(hired(&idle), 0);
 
     let first = Date {
@@ -398,6 +402,23 @@ fn the_camp_keeps_the_hands_that_cut_the_wood_of_the_salts_containers() {
         day: 9,
         hour: 0,
     };
+    let location = StartLocation {
+        id: "fort".to_owned(),
+        kind: "ringfort".to_owned(),
+        size: 1,
+        latitude_e4: 530_000,
+        land: land.clone(),
+    };
+    opening_house_places::fill_house_places(
+        &rules,
+        &start_data(None, 0, 0, 0),
+        &[location],
+        first,
+        &OpeningPeople::unnamed(0),
+        &mut state,
+    )
+    .unwrap();
+    assert_eq!(hired(&state.places[0]), 1);
     let input = opening_replay::StageAInput {
         place_id: "fort",
         land: &land,

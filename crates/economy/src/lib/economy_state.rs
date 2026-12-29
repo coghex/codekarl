@@ -145,6 +145,20 @@ impl Canonical for Waters {
     }
 }
 
+/// The peasants whom the start keeps for the places of workshops and camps, by place, until the opening's last turn of hiring (CK-821).
+/// Never saved, and no part of what makes two states equal.
+#[doc(hidden)]
+#[derive(Clone, Debug, Default)]
+pub struct OpeningPeasantReservations(pub(crate) Vec<Vec<crate::HeldPeasant>>);
+
+impl PartialEq for OpeningPeasantReservations {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for OpeningPeasantReservations {}
+
 /// Canonical saved economy state; all lookup maps are represented in stable vectors.
 #[derive(Clone, PartialEq, Eq)]
 pub struct EconomyState {
@@ -167,12 +181,15 @@ pub struct EconomyState {
     /// True only while the opening builder is working with unsplit totals; never saved.
     #[doc(hidden)]
     pub provisional_opening: bool,
+    /// Held only between the building of the start and the opening's last turn of hiring; never saved.
+    #[doc(hidden)]
+    pub opening_peasant_reservations: OpeningPeasantReservations,
 }
 
-// Keep the transient builder flag out of the canonical-state diagnostic form.
+// Keep the transient builder flag and reservations out of the canonical-state diagnostic form.
 #[expect(
     clippy::missing_fields_in_debug,
-    reason = "The unsaved builder flag is not canonical state."
+    reason = "The unsaved builder flag and reservations are not canonical state."
 )]
 impl fmt::Debug for EconomyState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -200,6 +217,7 @@ impl Default for EconomyState {
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
+            opening_peasant_reservations: OpeningPeasantReservations::default(),
         }
     }
 }

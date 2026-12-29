@@ -239,6 +239,7 @@ fn the_want_for_an_animal_is_a_buy_order_that_moves_the_places_price() {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![place],
         trade: TradeCounters::default(),
     };

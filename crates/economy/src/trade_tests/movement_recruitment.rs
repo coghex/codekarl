@@ -91,6 +91,7 @@ fn movement_candidates_follow_local_then_nearby_range_and_leave_limits() {
 fn chosen_hires_commit_source_leave_and_carry_only_after_success() {
     use population::{Population, Sex};
     let mut rules = demography_fixture_rules();
+    swap_tests::hire_kinds(&mut rules, "farm", &["peasant"]);
     let farm = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
     for method in &mut farm.methods {
         for job in &mut method.jobs {
@@ -132,6 +133,9 @@ fn chosen_hires_commit_source_leave_and_carry_only_after_success() {
         source_place: 1,
         source_pop: 0,
         people: SexCounts { men: 0, women: 3 },
+        destination_kind: "labourer".into(),
+        local: false,
+        idle: SexCounts::default(),
     }];
     let carry = population::HireCarry::default();
     let input = place_hiring::NextInputs {
@@ -284,6 +288,7 @@ fn chosen_movement_creates_a_local_destination_and_settles_it() {
         source: place_hiring::HireSource::Movement {
             source_place: 0,
             source_pop: 0,
+            destination_kind: "labourer".into(),
         },
     };
     let input = place_hiring::CommitInputs {

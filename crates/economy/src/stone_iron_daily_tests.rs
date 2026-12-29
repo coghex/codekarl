@@ -77,11 +77,9 @@ fn opening_smithy_keeps_its_first_days_tools_with_two_smiths() {
         .recipe_state
         .pantry_milli
         .insert("iron_tools".into(), 1000);
-    let pop = place
-        .pops
-        .iter()
-        .position(|pop| pop.kind == "peasant")
-        .unwrap();
+    let mut hands = place.buildings[index].employment.iter();
+    let pop = hands.position(|entry| entry.workers == 2).unwrap();
+    assert_eq!(place.pops[pop].kind, "labourer");
     let today = BTreeMap::from([(
         (
             u32::try_from(index).unwrap(),

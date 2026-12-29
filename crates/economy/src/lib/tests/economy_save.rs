@@ -154,6 +154,7 @@ fn canonical_economy_round_trip_is_byte_stable() {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![PlaceState {
             month_food_reference: None,
             market: good_market::Market(BTreeMap::from([(

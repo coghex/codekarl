@@ -36,6 +36,16 @@ pub(crate) struct SurplusDay<'a> {
     pub(crate) days: &'a [u8],
 }
 
+/// The rounds in which a lot is shared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Rounds {
+    All,
+    /// This day's, which on the last day of a month closes the month too.
+    Today,
+    /// All but this day's.
+    Later,
+}
+
 /// The homes that share a lot.
 pub(crate) struct Homes<'a> {
     pub(crate) pops: &'a [PopState],
@@ -149,6 +159,19 @@ impl SurplusDay<'_> {
         &self,
         rules: &Rules,
         building: &BuildingState,
+        homes: Homes<'_>,
+        lot: (usize, u64),
+        allowance: Option<&mut [u64]>,
+    ) -> Result<Vec<u64>, DataError> {
+        self.shares_in(Rounds::All, rules, building, homes, lot, allowance)
+    }
+
+    /// The same in some of the rounds only.
+    pub(crate) fn shares_in(
+        &self,
+        rounds: Rounds,
+        rules: &Rules,
+        building: &BuildingState,
         mut homes: Homes<'_>,
         (good, units): (usize, u64),
         mut allowance: Option<&mut [u64]>,
@@ -159,7 +182,13 @@ impl SurplusDay<'_> {
         }
         let days = days_to_cover(rules, building, good, self.origin, self.date)?;
         let mut left = units;
-        for needs in self.rounds(rules, homes.pops, days)? {
+        let (skipped, most) = match rounds {
+            Rounds::All => (0, usize::MAX),
+            Rounds::Today => (0, 1),
+            Rounds::Later => (1, usize::MAX),
+        };
+        let all = self.rounds(rules, homes.pops, days)?;
+        for needs in all.into_iter().skip(skipped).take(most) {
             let lot = (good, left);
             let shares = share_round(rules, &mut homes, &needs, lot, allowance.as_deref())?;
             for (index, share) in shares.into_iter().enumerate() {

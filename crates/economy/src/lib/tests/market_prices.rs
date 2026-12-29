@@ -174,6 +174,7 @@ fn a_balanced_market_holds_base_price() {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![place],
         trade: TradeCounters::default(),
     };

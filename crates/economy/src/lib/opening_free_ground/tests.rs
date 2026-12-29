@@ -334,18 +334,28 @@ fn the_camp_goes_to_who_is_there_and_needs_somebody_to_fell() {
     let clergy = start(people(0, 60, 40));
     assert_eq!(camp_owners(&clergy), ["religious"]);
     assert_eq!(held(&cuts(&rules, &clergy).0), [(4, 833)]);
-    assert!(camp_owners(&start(people(0, 100, 0))).is_empty());
+    assert_eq!(camp_owners(&start(people(0, 100, 0))), ["religious"]);
 
     let pop = |kind: &str, workers: u64| PopState {
         workers,
         dependents: 5,
         ..make_pop(&rules, kind, "ulaid", "christianity", 10).unwrap()
     };
-    assert_eq!(camp_owner(&[pop("peasant", 0)], 0), None);
-    assert_eq!(camp_owner(&[pop("labourer", 5)], 0), None);
-    assert_eq!(camp_owner(&[pop("labourer", 5)], 4), Some("noble"));
+    assert_eq!(camp_owner(&rules, &[pop("peasant", 0)], 0), None);
+    assert_eq!(camp_owner(&rules, &[pop("labourer", 5)], 0), None);
+    // Whom the camp's jobs name can fell (CK-818).
     assert_eq!(
-        camp_owner(&[pop("clergy", 5), pop("labourer", 5)], 4),
+        camp_owner(&rules, &[pop("clergy", 5)], 0),
+        Some("religious")
+    );
+    let mut others = rules.clone();
+    let mut camps = others.buildings.iter_mut();
+    let camp = camps.find(|item| item.id == "lumber_camp").unwrap();
+    camp.methods[0].jobs[0].pop_types = vec!["labourer".into()];
+    assert_eq!(camp_owner(&others, &[pop("clergy", 5)], 0), None);
+    assert_eq!(camp_owner(&rules, &[pop("labourer", 5)], 4), Some("noble"));
+    assert_eq!(
+        camp_owner(&rules, &[pop("clergy", 5), pop("labourer", 5)], 4),
         Some("religious")
     );
 }
@@ -549,7 +559,8 @@ fn a_camp_by_need_calls_its_fuel_hands_and_then_only_people_without_work() {
     let place = &state.places[0];
     let of = |kind: &str| place.buildings.iter().find(|b| b.kind == kind).unwrap();
     let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
-    // How many the camp and a farm with one job of so many places hold after the start's hiring, and how many are left.
+    // How many the camp and a farm with one job of so many places hold after the start's hiring, or have peasants kept for them
+    // (CK-821), and how many are left.
     let hired = |method: &str, levels: u32| {
         let mut farm = of("farm").clone();
         farm.method_levels = definition
@@ -560,13 +571,11 @@ fn a_camp_by_need_calls_its_fuel_hands_and_then_only_people_without_work() {
         crate::tests::sync_levels(&rules, &mut farm);
         let mut buildings = [of("lumber_camp").clone(), farm];
         let mut pops = place.pops.clone();
-        fill_starting_employment(&rules, &mut pops, &mut buildings);
-        let held = buildings.each_ref().map(|building| {
-            building
-                .employment
-                .iter()
-                .map(|entry| entry.workers)
-                .sum::<u64>()
+        let kept = fill_starting_employment(&rules, &mut pops, &mut buildings);
+        let held = [0, 1].map(|index| {
+            let kept = kept.iter().map(|one| u64::from(one.building == index));
+            let rows = buildings[index].employment.iter();
+            rows.map(|entry| entry.workers).chain(kept).sum::<u64>()
         });
         let adults = pops
             .iter()
@@ -577,7 +586,8 @@ fn a_camp_by_need_calls_its_fuel_hands_and_then_only_people_without_work() {
     assert_eq!((camp, left), (8, 0));
     assert!(farm > 8);
     let (held, left) = hired("sea_fishing", 1);
-    assert_eq!(held, [9, 6]);
+    // The camp's other places wait for the opening's last turn of hiring.
+    assert_eq!(held, [8, 6]);
     assert!(left > 0);
 }
 

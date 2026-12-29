@@ -3060,6 +3060,7 @@ pub(crate) mod tests {
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
+            opening_peasant_reservations: ck_economy::OpeningPeasantReservations::default(),
             places: vec![place],
             trade: TradeCounters::default(),
         };
@@ -3107,6 +3108,7 @@ pub(crate) mod tests {
                 waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,
                 provisional_opening: false,
+                opening_peasant_reservations: ck_economy::OpeningPeasantReservations::default(),
                 places: vec![place],
                 trade: TradeCounters::default(),
             },
@@ -3415,6 +3417,7 @@ pub(crate) mod tests {
                 waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,
                 provisional_opening: false,
+                opening_peasant_reservations: ck_economy::OpeningPeasantReservations::default(),
                 places: vec![place.clone()],
                 trade: TradeCounters::default(),
             };
@@ -3604,6 +3607,7 @@ pub(crate) mod tests {
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
+            opening_peasant_reservations: ck_economy::OpeningPeasantReservations::default(),
             places: vec![dying, source, destination],
             trade: TradeCounters::default(),
         };
@@ -3878,6 +3882,7 @@ pub(crate) mod tests {
                 waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,
                 provisional_opening: false,
+                opening_peasant_reservations: ck_economy::OpeningPeasantReservations::default(),
                 places: vec![place],
                 trade: TradeCounters::default(),
             },
@@ -3963,6 +3968,7 @@ pub(crate) mod tests {
                     waters: ck_economy::Waters::default(),
                     next_pop_serial: 1,
                     provisional_opening: false,
+                    opening_peasant_reservations: ck_economy::OpeningPeasantReservations::default(),
                     places: vec![place.clone()],
                     trade: TradeCounters::default(),
                 },
@@ -4083,6 +4089,7 @@ pub(crate) mod tests {
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
+            opening_peasant_reservations: ck_economy::OpeningPeasantReservations::default(),
             places: vec![fixture(&rules)],
             trade: TradeCounters::default(),
         };
@@ -4407,6 +4414,7 @@ pub(crate) mod tests {
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
+            opening_peasant_reservations: ck_economy::OpeningPeasantReservations::default(),
             places: vec![empty],
             trade: TradeCounters::default(),
         };
@@ -4555,6 +4563,7 @@ pub(crate) mod tests {
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
+            opening_peasant_reservations: ck_economy::OpeningPeasantReservations::default(),
             places: vec![place],
             trade: TradeCounters::default(),
         };
@@ -4570,6 +4579,7 @@ pub(crate) mod tests {
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
+            opening_peasant_reservations: ck_economy::OpeningPeasantReservations::default(),
             places: vec![place],
             trade: TradeCounters::default(),
         };
@@ -4842,6 +4852,7 @@ pub(crate) mod tests {
                 waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,
                 provisional_opening: false,
+                opening_peasant_reservations: ck_economy::OpeningPeasantReservations::default(),
                 places: vec![rich, poor],
                 trade: TradeCounters::default(),
             },

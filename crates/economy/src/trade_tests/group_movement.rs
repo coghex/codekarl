@@ -457,6 +457,8 @@ fn monthly_arrival_memberships_cannot_be_selected_as_outgoing_people() {
     use population::{EmploymentChoice, Population, Sex, Stage};
     let rules = demography_fixture_rules();
     let mut place = place(&rules, 3);
+    // Monks never leave for better pay (CK-818).
+    place.pops[1].kind = "labourer".into();
     for pop in &mut place.pops {
         pop.cells = Population::default();
         pop.workers = 0;
@@ -533,6 +535,7 @@ fn monthly_arrival_memberships_cannot_be_selected_as_outgoing_people() {
     let named_all = vec![Population::default(); 3];
     let leave_all = [0, 2, 0];
     let eligibility = [false, true, false];
+    let kinds = [local.places[0].pops[1].kind.clone()];
     let input = place_hiring::QuitterInputs {
         named: &named_all,
         destination_building: second,
@@ -540,6 +543,7 @@ fn monthly_arrival_memberships_cannot_be_selected_as_outgoing_people() {
         leave: &leave_all,
         eligible: &eligibility,
         pass: 1,
+        pop_types: &kinds,
     };
     let quitter = place_hiring::quitters(&rules, &local.places[0], &input)
         .unwrap()

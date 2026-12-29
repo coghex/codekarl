@@ -925,7 +925,9 @@ impl PlaceAssetStage {
             let building = &mut next.buildings[index];
             let before = *building.stock.get(good)?;
             let from = remaining;
-            remaining = crate::receive_building(rules, building, good, remaining).ok()?;
+            // A workshop of the receiver takes only what other surplus may bring into it (CK-821).
+            let offer = crate::open_to_surplus(rules, building, good, remaining).ok()?;
+            remaining -= offer - crate::receive_building(rules, building, good, offer).ok()?;
             age_next.transfer(
                 &mut building.recipe_state.stock_spoilage,
                 key,

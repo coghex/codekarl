@@ -541,6 +541,7 @@ fn rule_20_the_price_after_the_first_noon_is_the_literal_the_formula_gives_for_t
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![place],
         trade: TradeCounters::default(),
     };
@@ -583,6 +584,7 @@ fn nothing_to_swap() -> (Rules, EconomyState) {
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
+            opening_peasant_reservations: OpeningPeasantReservations::default(),
             places: vec![place],
             trade: TradeCounters::default(),
         },

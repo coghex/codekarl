@@ -622,6 +622,7 @@ pub(super) fn daily_accounting_fixture() -> (Rules, EconomyState) {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![PlaceState {
             month_food_reference: None,
             market: good_market::Market::default(),
@@ -982,6 +983,7 @@ pub(super) fn employed_place(workers: u64, jobs: &[u64]) -> EconomyState {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: true,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![reserve_test_place(pop, buildings)],
         trade: TradeCounters::default(),
     }

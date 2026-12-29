@@ -463,6 +463,7 @@ fn a_month_without_fuel_offers_preserves_the_nonfuel_day() {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![place],
         trade: TradeCounters::default(),
     };

@@ -2047,7 +2047,8 @@ fn a_new_game_of_the_768_scenario_starts_with_its_real_figures_and_families() {
     // At six seats nobody was free for a steward's post: a worker and a dependent join at each of Rathcroghan, Uisneach, Lyons Hill,
     // Rathangan, Lagore and Locha Léin (CK-722). With the cattle and the butchers of CK-715 and CK-724 Rathcroghan has one worker free
     // for its two posts, and Gowran's demesne tills no fields and so has no steward's post: twelve people for fourteen.
-    let stewards_and_families = 12;
+    // With CK-821 the free labourers of Dunseverick and the seats of Cairpre and Uí Echach work in the workshops, so a worker joins there too.
+    let stewards_and_families = 15;
     assert_eq!(
         heads(&state.economy),
         heads(&before) + raised_total + stage_raises + stewards_and_families,
@@ -3940,13 +3941,15 @@ fn ck467_accepted_seed_768_reference() {
         // its salt pan. Both change levels at the start, and with them the opening's economy only.
         // CK-802 has every butchered animal give bone, and a sheep its skin, and a tool take a handle, from the year before the start on. The
         // archive and the logs are unchanged.
+        // CK-818 and CK-821 let monks do labourers' work and labourers work in workshops, camps and farms, and CK-823 brings the salt boilers
+        // wood for their barrels, all from before the start on. The archive and the logs are unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_608,
                 0x8d28_45be_d297_f93a,
-                0x06df_a180_d8e5_9330,
+                0xe22f_8bfd_77bc_1f20,
             )
         } else {
             (
@@ -3954,7 +3957,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_872,
                 0xe8ef_c2a9_a3c6_45ed,
-                0xaa77_4c20_009e_db1e,
+                0xd9b4_af79_82c8_49cb,
             )
         };
         actuals.push((

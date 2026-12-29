@@ -503,6 +503,7 @@ fn the_rent_counters_roll_with_the_existing_counters_on_the_first_and_are_saved(
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![place.clone()],
         trade: TradeCounters::default(),
     };

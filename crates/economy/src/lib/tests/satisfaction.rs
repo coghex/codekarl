@@ -175,6 +175,7 @@ fn monthly_satisfaction_drift_runs_on_day_one_only() {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![PlaceState {
             month_food_reference: None,
             market: good_market::Market::default(),
@@ -323,6 +324,7 @@ fn missing_ticking_rate_is_refused_by_good_name() {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![PlaceState {
             month_food_reference: None,
             market: good_market::Market::default(),
@@ -411,6 +413,7 @@ fn zero_hunger_tick_spends_goods_and_contributes_tier_benefits() {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![PlaceState {
             month_food_reference: None,
             market: good_market::Market::default(),
@@ -572,6 +575,7 @@ fn wool_and_hides_are_held_without_ticking_or_niceties() {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![PlaceState {
             month_food_reference: None,
             market: good_market::Market::default(),

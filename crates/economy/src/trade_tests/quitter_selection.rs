@@ -52,6 +52,7 @@ fn quitter_pools_keep_targeted_workers_and_count_both_sexes_with_one_leave_slot(
         leave: &leave,
         eligible: &eligible,
         pass: 1,
+        pop_types: &[],
     };
     let first = place_hiring::quitters(&rules, &place, &input).unwrap();
     assert_eq!(first.iter().find(|c| c.sex == Sex::Man).unwrap().count, 5);
@@ -171,6 +172,7 @@ fn one_target_surplus_counts_eligible_workers_from_each_pop_until_taken() {
         leave: &leave,
         eligible: &eligible,
         pass: 2,
+        pop_types: &[],
     };
     let available = place_hiring::quitters(&rules, &place, &input).unwrap();
     assert_eq!(
@@ -268,7 +270,8 @@ fn selected_unemployed_hire_uses_the_home_pool_without_changing_the_carry() {
 #[test]
 fn next_hire_chooses_once_across_quitters_unemployment_and_movement() {
     use population::{Population, Sex};
-    let rules = demography_fixture_rules();
+    let mut rules = demography_fixture_rules();
+    swap_tests::hire_kinds(&mut rules, "farm", &["peasant"]);
     let mut place = place(&rules, 1);
     place.pops[0].cells = Population::default();
     place.pops[0].cells.men.adults = 1;
@@ -302,6 +305,9 @@ fn next_hire_chooses_once_across_quitters_unemployment_and_movement() {
         source_place: 1,
         source_pop: 0,
         people: SexCounts { men: 0, women: 3 },
+        destination_kind: "labourer".into(),
+        local: false,
+        idle: SexCounts::default(),
     }];
     let carry = population::HireCarry::default();
     let input = place_hiring::NextInputs {

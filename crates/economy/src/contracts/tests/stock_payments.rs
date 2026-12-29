@@ -300,6 +300,40 @@ fn ck517_contract_receipt_in_shared_building_splits_kcal_not_units() {
 }
 
 #[test]
+fn ck821_a_contract_payment_never_fills_the_receivers_smithy() {
+    let rules = crate::fixtures::rules();
+    let oats = crate::fixtures::good(&rules, "oats");
+    // The home is full and owns an empty smithy. A neighbour has room for the bushel, or has none.
+    for ready in [true, false] {
+        let mut place = crate::fixtures::place(&rules, 2);
+        place.pops[0].id = 22;
+        place.pops[1].id = 33;
+        for (slot, pop) in place.pops.iter_mut().enumerate() {
+            pop.stock.fill(0);
+            if slot == 0 || !ready {
+                crate::receive_pop(&rules, pop, oats, 1_000_000).unwrap();
+            }
+        }
+        let smithy = crate::swap_tests::add_building(&rules, &mut place, "smithy", 1);
+        place.buildings[smithy].method_levels[0] = 1;
+        crate::swap_tests::own(&mut place, smithy, 0, 1);
+        let before = place.pops[1].stock[oats];
+        let state = crate::fixtures::world(vec![place]);
+        let now = GameTime::from_date(date(768, 11, 1)).unwrap().hours();
+        let mut assets = WorldAssets::new(&rules, &state, &ContractBook::default(), now).unwrap();
+        // Refused beforehand as a first payment. One that is due goes to the neighbour, or is lost once.
+        assert_eq!(assets.can_receive_good(22, oats, 1), Some(false));
+        assets
+            .receive_good_payment(22, oats, 1, &mut crate::spoilage::Ages::default())
+            .unwrap();
+        let place = &assets.state.places[0];
+        assert_eq!(place.buildings[smithy].stock[oats], 0);
+        assert_eq!(place.pops[1].stock[oats] - before, u64::from(ready));
+        assert_eq!(place.counters.current.losses, u64::from(!ready));
+    }
+}
+
+#[test]
 fn contract_storehouse_debit_and_receipt_keep_accounts_equal_to_stock() {
     let rules = crate::fixtures::rules();
     let oats = crate::fixtures::good(&rules, "oats");

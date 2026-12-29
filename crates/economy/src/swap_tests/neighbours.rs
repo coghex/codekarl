@@ -34,6 +34,7 @@ fn neighbour_exchange_uses_each_sellers_price_and_does_not_cross_a_chain() {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![a, b, c],
         trade: TradeCounters::default(),
     };
@@ -103,6 +104,7 @@ fn neighbour_herd_sale_pays_its_building_and_delivers_the_head() {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![seller, buyer],
         trade: TradeCounters::default(),
     };
@@ -198,6 +200,7 @@ fn neighbour_relation_is_strict_and_not_transitive() {
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
+            opening_peasant_reservations: OpeningPeasantReservations::default(),
             places: vec![a, b, c],
             trade: TradeCounters::default(),
         };

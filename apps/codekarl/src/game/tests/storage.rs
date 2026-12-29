@@ -536,6 +536,7 @@ fn same_build_saves_and_digests_ignore_derived_daily_market_orders() {
         waters: ck_economy::Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: ck_economy::OpeningPeasantReservations::default(),
         places: vec![ck_economy::PlaceState {
             month_food_reference: None,
             market: ck_economy::good_market::Market::default(),

@@ -33,6 +33,13 @@ pub(super) fn fill_resumed(
             .find(|item| item.id == state.kind)
             .ok_or_else(fail)?;
         for pool in crate::building_job_pools(definition, state)? {
+            // The owners of a job's later kinds wait for the ordinary turns of the same noon (CK-818).
+            let mut shares = shares.clone();
+            for (share, pop) in shares.iter_mut().zip(&next.places[destination].pops) {
+                if pool.job.is_mixed() && !pool.job.takes_ahead(&pop.kind) {
+                    *share = 0;
+                }
+            }
             let mut turn = OwnersTurn {
                 rules,
                 next,
@@ -43,7 +50,7 @@ pub(super) fn fill_resumed(
                 building,
                 pool: &pool,
             };
-            turn.deal(shares.clone())?;
+            turn.deal(shares)?;
         }
     }
     Ok(())

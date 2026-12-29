@@ -11,7 +11,7 @@ const START: (u16, u8, u8) = (770, 10, 9);
 
 /// A home of 90 peasants, who own a camp without room for another load, and one of 10 labourers, with an empty wright's workshop.
 /// Neither home holds fuel. Their years are 657 and 73 loads.
-fn camp_and_wright(rules: &Rules) -> (PlaceState, usize, usize) {
+pub(super) fn camp_and_wright(rules: &Rules) -> (PlaceState, usize, usize) {
     let (mut place, camp) = four_homes(rules, "lumber_camp", "woodcutting");
     place.pops.remove(3);
     place.pops.remove(1);

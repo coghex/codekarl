@@ -11,6 +11,7 @@ const FARM: (&str, &str) = ("farm", "peasant_labour");
 /// either sex.
 fn rules(camp: u16, farm: u16) -> Rules {
     let mut rules = fixtures::shipped();
+    swap_tests::hire_kinds(&mut rules, CAMP.0, &["peasant", "labourer"]);
     rules.hire_pm = 1000;
     rules.leave_pm = 0;
     for ((kind, job), places) in [(CAMP, camp), (FARM, farm)] {

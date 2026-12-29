@@ -1,8 +1,8 @@
 //! Live source selection and recruitment movement candidates.
 
 use super::{
-    Choice, DataError, Idle, PlaceState, Population, ProductionJob, Quitter, QuitterInputs, Rules,
-    Sex, SexCounts, choose, fail, most_idle, quitters, unemployed_pools,
+    Choice, DataError, HireTiers, PlaceState, Population, ProductionJob, Quitter, QuitterInputs,
+    Rules, SexCounts, fail, quitters, unemployed_pools,
 };
 
 /// A movement source already filtered for range, leave, offer and destination eligibility.
@@ -14,6 +14,12 @@ pub struct MovementPool {
     pub source_pop: usize,
     /// All individually eligible original adults by sex.
     pub people: SexCounts,
+    /// The kind they become.
+    pub destination_kind: String,
+    /// Whether they live at the job's place already.
+    pub local: bool,
+    /// Those of them who live there and have no work, counted only for a job of several kinds.
+    pub idle: SexCounts,
 }
 
 /// The exact source selected for one hire.
@@ -29,6 +35,8 @@ pub enum HireSource {
         source_place: usize,
         /// Source population slot.
         source_pop: usize,
+        /// The kind the mover becomes.
+        destination_kind: String,
     },
 }
 
@@ -79,15 +87,12 @@ fn has_its_fuel_hands(building: &crate::BuildingState, job: &str) -> Result<bool
     Ok(held >= hands)
 }
 
-/// Select the sex across all sources, then select that sex in source order.
+/// Select the sex across all sources, then select that sex in source order. A job of several kinds does so among the first
+/// group of people that has somebody for it (CK-818).
 /// No carry or population changes until the caller commits the returned hire.
 ///
 /// # Errors
 /// Rejects inconsistent input, home rosters or job limits.
-#[expect(
-    clippy::too_many_lines,
-    reason = "The choice combines all source pools, job limits and source order."
-)]
 pub fn next_hire(
     rules: &Rules,
     place: &PlaceState,
@@ -108,6 +113,7 @@ pub fn next_hire(
         leave: input.leave,
         eligible: input.eligible,
         pass: input.pass,
+        pop_types: &input.job.pop_types,
     };
     let special = place.buildings[input.building].kind == "storehouse"
         || place.buildings[input.building].storage.is_some()
@@ -120,27 +126,6 @@ pub fn next_hire(
             quitters(rules, place, &quitter_input)?
         };
     let unemployed = unemployed_pools(rules, place, input.named, input.job, input.eligible)?;
-    let mut pools = [
-        SexCounts::default(),
-        SexCounts::default(),
-        SexCounts::default(),
-    ];
-    for row in &quitters {
-        let value = if row.sex == Sex::Man {
-            &mut pools[0].men
-        } else {
-            &mut pools[0].women
-        };
-        *value = value.saturating_add(row.count);
-    }
-    for row in &unemployed {
-        pools[1].men = pools[1].men.saturating_add(row.people.men);
-        pools[1].women = pools[1].women.saturating_add(row.people.women);
-    }
-    for row in input.movement {
-        pools[2].men = pools[2].men.saturating_add(row.people.men);
-        pools[2].women = pools[2].women.saturating_add(row.people.women);
-    }
     let mut occupied = SexCounts::default();
     for entry in &place.buildings[input.building].employment {
         let count = entry
@@ -168,46 +153,7 @@ pub fn next_hire(
         .ok_or_else(fail)?
         .saturating_sub(occupied.women),
     };
-    let Some(choice) = choose(
-        input.carry,
-        input.job.sex_target.as_ref().map(|target| target.women),
-        input.pass,
-        &pools,
-        &room,
-    ) else {
-        return Ok(None);
-    };
-    let has = |people: &SexCounts| people.of(choice.sex) > 0;
-    let source = match choice.source {
-        0 => HireSource::Quitter(
-            quitters
-                .into_iter()
-                .find(|entry| entry.sex == choice.sex)
-                .ok_or_else(fail)?,
-        ),
-        1 => HireSource::Unemployed(
-            most_idle(unemployed.iter().map(|entry| Idle {
-                pop: entry.pop,
-                kind: &place.pops[entry.pop].kind,
-                free: entry.people.of(choice.sex),
-                adults: entry.adults.of(choice.sex),
-            }))
-            .ok_or_else(fail)?,
-        ),
-        2 => {
-            let row = input
-                .movement
-                .iter()
-                .find(|entry| has(&entry.people))
-                .ok_or_else(fail)?;
-            HireSource::Movement {
-                source_place: row.source_place,
-                source_pop: row.source_pop,
-            }
-        }
-        _ => return Err(fail()),
-    };
-    Ok(Some(NextHire { choice, source }))
+    HireTiers::new(place, input, &quitters, &unemployed).next_hire(place, input, &room)
 }
 
 /// Inputs for the movement sources available to a job's next hire.
@@ -257,12 +203,7 @@ pub fn movement_candidates(
         .iter()
         .find(|item| item.id == building.kind)
         .ok_or_else(fail)?;
-    let Some(kind) = input
-        .job
-        .pop_types
-        .iter()
-        .find(|kind| kind.as_str() == "clergy" || kind.as_str() == "labourer")
-    else {
+    let Some(kind) = input.job.newcomers_become() else {
         return Ok(Vec::new());
     };
     let range = definition.recruit_range_m.ok_or_else(fail)?;
@@ -313,10 +254,27 @@ pub fn movement_candidates(
                 only_idle,
             )?;
             if people.men > 0 || people.women > 0 {
+                let local = source_place == input.destination_place;
+                let idle = if local && input.job.is_mixed() {
+                    crate::place_movement::movement_pool(
+                        rules,
+                        place,
+                        source_place,
+                        source_pop,
+                        &input.named[source_place][source_pop],
+                        input.ledger,
+                        true,
+                    )?
+                } else {
+                    SexCounts::default()
+                };
                 result.push(MovementPool {
                     source_place,
                     source_pop,
                     people,
+                    destination_kind: kind.to_owned(),
+                    local,
+                    idle,
                 });
             }
         }

@@ -1488,7 +1488,7 @@ market_capacity_g_per_unit=60000
 size_units=5
 id="mixed_farming"
 grows=true
-jobs=[{ id="peasant_labour", activity=3, places=10, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=3, places=10, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 resource="usable_land"
 suitability="crops"
 annual_output={ oats=900, barley=150, peas_beans=18, vegetables=96, linen=30, hemp=30 }
@@ -1501,14 +1501,14 @@ gear_annual_milli={tools=3000, cordage=20000}
 size_units=2
 resource="none"
 suitability="none"
-jobs=[{ id="peasant_labour", activity=4, places=6, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=4, places=6, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 made_by={ white_fish="peasant_labour", oily_fish="peasant_labour" }
 annual_output={ white_fish=37458, oily_fish=6189 }
 score_share_pm={ white_fish=700, oily_fish=300 }
 [[buildings.methods]]
 size_units=5
 id="turf_cutting"
-jobs=[{ id="peasant_labour", activity=4, places=10, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=4, places=10, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 serves="fuel"
 resource="bog"
 cells_per_level=2
@@ -1525,7 +1525,7 @@ resource="clay"
 cells_per_level=2
 suitability="none"
 serves="materials"
-jobs=[{ id="peasant_labour", activity=4, places=10, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=4, places=10, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 made_by={ clay="peasant_labour", brushwood="peasant_labour" }
 annual_output={ clay=36500, brushwood=35 }
 score_share_pm={ clay=1000 }
@@ -1538,7 +1538,7 @@ resource="fieldstone"
 cells_per_level=4
 suitability="none"
 serves="materials"
-jobs=[{ id="peasant_labour", activity=4, places=10, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=4, places=10, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 made_by={ stone="peasant_labour", brushwood="peasant_labour" }
 annual_output={ stone=36500, brushwood=35 }
 score_share_pm={ stone=1000 }
@@ -1551,7 +1551,7 @@ resource="quality_stone"
 cells_per_level=2
 suitability="none"
 serves="materials"
-jobs=[{ id="peasant_labour", activity=4, places=10, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=4, places=10, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 made_by={ quarry_stone="peasant_labour", brushwood="peasant_labour" }
 annual_output={ quarry_stone=18250, brushwood=35 }
 score_share_pm={ quarry_stone=1000 }
@@ -1564,7 +1564,7 @@ resource="limestone"
 cells_per_level=2
 suitability="none"
 serves="materials"
-jobs=[{ id="peasant_labour", activity=4, places=10, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=4, places=10, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 made_by={ limestone="peasant_labour", brushwood="peasant_labour" }
 annual_output={ limestone=29200, brushwood=35 }
 score_share_pm={ limestone=1000 }
@@ -1577,7 +1577,7 @@ resource="iron_ore"
 cells_per_level=4
 suitability="none"
 serves="materials"
-jobs=[{ id="peasant_labour", activity=4, places=10, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=4, places=10, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 made_by={ bog_ore="peasant_labour", brushwood="peasant_labour" }
 annual_output={ bog_ore=10950, brushwood=35 }
 score_share_pm={ bog_ore=1000 }
@@ -1590,7 +1590,7 @@ herding="cattle"
 herding_terrain=["pasture", "marsh", "bog"]
 herding_land_size=2
 producer="peasant_labour"
-jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 [[buildings.methods]]
 id="sheep_herding"
 size_units=1
@@ -1600,7 +1600,7 @@ herding="sheep"
 herding_terrain=["pasture", "mountain"]
 herding_land_size=2
 producer="peasant_labour"
-jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 [[buildings.methods]]
 id="pig_keeping"
 size_units=1
@@ -1610,14 +1610,14 @@ herding="pigs"
 herding_terrain=["forest"]
 herding_land_size=2
 producer="peasant_labour"
-jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 [[buildings.methods]]
 id="butchering"
 size_units=1
 resource="none"
 suitability="none"
 producer="peasant_labour"
-jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000,tallow=12000,bone=100000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=117333,bone=15000}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=34320,tallow=2000,bone=12000,sheepskins=1000}}]
 [[buildings.methods]]
 id="milking"
@@ -1625,7 +1625,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="peasant_labour"
-jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="milk",id="cattle"}, work_milli=2400, outputs_milli={cow_milk=120000}, season="cow_milk"}, {input={kind="milk",id="sheep"}, work_milli=750, outputs_milli={sheep_milk=12000}, season="sheep_milk"}]
 [[buildings.methods]]
 id="shearing"
@@ -1633,7 +1633,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="peasant_labour"
-jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="shear",id="sheep"}, work_milli=50, outputs_milli={wool=1500}}]
 [[buildings.methods]]
 id="beekeeping"
@@ -1641,7 +1641,7 @@ size_units=1
 grows=true
 resource="none"
 suitability="none"
-jobs=[{ id="peasant_labour", activity=2, places=1, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=2, places=1, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 made_by={ honey="peasant_labour", beeswax="peasant_labour" }
 annual_output={ honey=120, beeswax=30 }
 score_share_pm={ honey=800, beeswax=200 }
@@ -1652,7 +1652,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="peasant_labour"
-jobs=[{ id="peasant_labour", activity=3, places=1, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=3, places=1, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="good",id="barley"}, work_milli=800, outputs_milli={ale=8000}}]
 [[buildings.methods]]
 id="mead_making"
@@ -1661,7 +1661,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="peasant_labour"
-jobs=[{ id="peasant_labour", activity=3, places=1, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=3, places=1, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="good",id="honey"}, input_units=3, work_milli=50, outputs_milli={mead=1000}}]
 [[buildings.methods]]
 id="river_fishing"
@@ -1669,7 +1669,7 @@ gear_annual_milli={tools=2000, cordage=5000}
 size_units=1
 resource="none"
 suitability="none"
-jobs=[{ id="peasant_labour", activity=4, places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=4, places=2, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 made_by={ salmon="peasant_labour", eels="peasant_labour", freshwater_fish="peasant_labour" }
 annual_output={ salmon=1152, eels=2169, freshwater_fish=2721 }
 score_share_pm={ salmon=300, eels=400, freshwater_fish=300 }
@@ -1678,7 +1678,7 @@ id="pond_fishing"
 size_units=1
 resource="none"
 suitability="none"
-jobs=[{ id="peasant_labour", activity=4, places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=4, places=2, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 made_by={ freshwater_fish="peasant_labour" }
 annual_output={ freshwater_fish=3627 }
 score_share_pm={ freshwater_fish=1000 }
@@ -1687,7 +1687,7 @@ id="shore_gathering"
 size_units=1
 resource="none"
 suitability="none"
-jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 made_by={ shellfish="peasant_labour", seaweed="peasant_labour", brushwood="peasant_labour", shells="peasant_labour" }
 byproducts={ brushwood=70 }
 annual_output={ shellfish=2400, seaweed=3000, shells=108 }
@@ -1697,7 +1697,7 @@ id="seabird_fowling"
 size_units=1
 resource="none"
 suitability="none"
-jobs=[{ id="peasant_labour", activity=4, places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=4, places=2, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 made_by={ bird_game="peasant_labour", seabird_eggs="peasant_labour", feathers="peasant_labour" }
 annual_output={ bird_game=900, seabird_eggs=4500, feathers=60 }
 score_share_pm={ bird_game=165, seabird_eggs=824, feathers=11 }
@@ -1708,7 +1708,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="peasant_labour"
-jobs=[{ id="peasant_labour", activity=3, places=1, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=3, places=1, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 input_quality_pm={sheep_milk=1700}
 containers_per_output={butter={numerator=1, denominator=1000}}
 recipes=[{input={kind="class",id="milk"}, input_units=2500, work_milli=80, outputs_milli={butter=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=125,denominator=2}}], physical_byproducts=[{input_class="milk", output_good="buttermilk", quantity={numerator=4,denominator=5}}]}]
@@ -1718,7 +1718,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="peasant_labour"
-jobs=[{ id="peasant_labour", activity=3, places=1, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=3, places=1, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 containers_per_output={cow_cheese={numerator=1,denominator=2000}, sheep_cheese={numerator=1,denominator=2000}}
 recipes=[{input={kind="good",id="cow_milk"}, work_milli=100, outputs_milli={cow_cheese=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=125,denominator=4}}]}, {input={kind="good",id="sheep_milk"}, work_milli=100, outputs_milli={sheep_cheese=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=125,denominator=4}}]}]
 [[buildings.methods]]
@@ -1727,7 +1727,7 @@ size_units=2
 resource="none"
 suitability="none"
 producer="peasant_labour"
-jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 containers_per_output={sea_salt={numerator=1,denominator=2000}}
 recipes=[{input={kind="class",id="fuel"}, input_units=127, input_denominator=2, work_milli=50, outputs_milli={sea_salt=1000}, season="sea_salt"}]
 
@@ -1737,7 +1737,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="peasant_labour"
-jobs=[{id="peasant_labour", activity=3, places=1, pop_types=["peasant"], wage_weight_pm=1000, manager=false}]
+jobs=[{id="peasant_labour", activity=3, places=1, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false}]
 containers_per_output={cured_fish={numerator=1,denominator=1000}}
 recipes=[{input={kind="class",id="fresh_fish"}, input_units=1000, work_milli=30, outputs_milli={cured_fish=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=250,denominator=1}}, {input={kind="class",id="fuel"}, quantity={numerator=5,denominator=1}}]}]
 
@@ -1747,7 +1747,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="peasant_labour"
-jobs=[{id="peasant_labour", activity=3, places=1, pop_types=["peasant"], wage_weight_pm=1000, manager=false}]
+jobs=[{id="peasant_labour", activity=3, places=1, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false}]
 containers_per_output={salted_meat={numerator=1,denominator=1000}}
 recipes=[{input={kind="class",id="fresh_meat"}, input_units=1500, work_milli=20, outputs_milli={salted_meat=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=200,denominator=1}}]}]
 [[buildings]]
@@ -1766,7 +1766,7 @@ market_capacity_g_per_unit=120000
 size_units=5
 id="monastic_farming"
 grows=true
-jobs=[{ id="prior", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["clergy"], wage_weight_pm=1500, manager=true }, { id="field_hands", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=5, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="prior", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["clergy"], wage_weight_pm=1500, manager=true }, { id="field_hands", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=5, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 made_by={ apples="field_hands", oats="field_hands", barley="field_hands", peas_beans="field_hands", brushwood="field_hands" }
 resource="usable_land"
 suitability="crops"
@@ -1780,7 +1780,7 @@ gear_annual_milli={tools=3000, cordage=20000}
 size_units=2
 resource="none"
 suitability="none"
-jobs=[{ id="fishers", activity=4, sex_target={ women=100, men=900 }, sex_max={ women=100, men=1000 }, places=6, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="fishers", activity=4, sex_target={ women=100, men=900 }, sex_max={ women=100, men=1000 }, places=6, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 made_by={ white_fish="fishers", oily_fish="fishers" }
 annual_output={ white_fish=37458, oily_fish=6189 }
 score_share_pm={ white_fish=700, oily_fish=300 }
@@ -1788,7 +1788,7 @@ score_share_pm={ white_fish=700, oily_fish=300 }
 id="monastic_garden"
 size_units=1
 grows=true
-jobs=[{ id="monks", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["clergy"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="monks", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["clergy", "labourer"], wage_weight_pm=1000, manager=false }]
 resource="none"
 suitability="none"
 made_by={ vegetables="monks", herbs="monks" }
@@ -1803,7 +1803,7 @@ herding="cattle"
 herding_terrain=["pasture", "marsh", "bog"]
 herding_land_size=2
 producer="herders"
-jobs=[{ id="herders", activity=3, sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="herders", activity=3, sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 [[buildings.methods]]
 id="sheep_herding"
 size_units=1
@@ -1813,7 +1813,7 @@ herding="sheep"
 herding_terrain=["pasture", "mountain"]
 herding_land_size=2
 producer="herders"
-jobs=[{ id="herders", activity=3, sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="herders", activity=3, sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 [[buildings.methods]]
 id="pig_keeping"
 size_units=1
@@ -1823,14 +1823,14 @@ herding="pigs"
 herding_terrain=["forest"]
 herding_land_size=2
 producer="herders"
-jobs=[{ id="herders", activity=3, sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="herders", activity=3, sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 [[buildings.methods]]
 id="butchering"
 size_units=1
 resource="none"
 suitability="none"
 producer="butcher"
-jobs=[{ id="butcher", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="butcher", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000,tallow=12000,bone=100000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=117333,bone=15000}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=34320,tallow=2000,bone=12000,sheepskins=1000}}]
 [[buildings.methods]]
 id="milking"
@@ -1838,7 +1838,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="milkers"
-jobs=[{ id="milkers", activity=2, sex_target={ women=1000, men=0 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="milkers", activity=2, sex_target={ women=1000, men=0 }, places=2, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="milk",id="cattle"}, work_milli=2400, outputs_milli={cow_milk=120000}, season="cow_milk"}, {input={kind="milk",id="sheep"}, work_milli=750, outputs_milli={sheep_milk=12000}, season="sheep_milk"}]
 [[buildings.methods]]
 id="shearing"
@@ -1846,7 +1846,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="shearers"
-jobs=[{ id="shearers", activity=3, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="shearers", activity=3, places=2, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="shear",id="sheep"}, work_milli=50, outputs_milli={wool=1500}}]
 [[buildings.methods]]
 id="beekeeping"
@@ -1854,7 +1854,7 @@ size_units=1
 grows=true
 resource="none"
 suitability="none"
-jobs=[{ id="monks", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["clergy"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="monks", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["clergy", "labourer"], wage_weight_pm=1000, manager=false }]
 made_by={ honey="monks", beeswax="monks" }
 annual_output={ honey=120, beeswax=30 }
 score_share_pm={ honey=800, beeswax=200 }
@@ -1865,7 +1865,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="monks"
-jobs=[{ id="monks", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["clergy"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="monks", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["clergy", "labourer"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="good",id="barley"}, work_milli=800, outputs_milli={ale=8000}}]
 [[buildings.methods]]
 id="mead_making"
@@ -1874,7 +1874,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="monks"
-jobs=[{ id="monks", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["clergy"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="monks", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["clergy", "labourer"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="good",id="honey"}, input_units=3, work_milli=50, outputs_milli={mead=1000}}]
 [[buildings.methods]]
 id="river_fishing"
@@ -1882,7 +1882,7 @@ gear_annual_milli={tools=2000, cordage=5000}
 size_units=1
 resource="none"
 suitability="none"
-jobs=[{ id="fishers", activity=4, sex_target={ women=100, men=900 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="fishers", activity=4, sex_target={ women=100, men=900 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 made_by={ salmon="fishers", eels="fishers", freshwater_fish="fishers" }
 annual_output={ salmon=1152, eels=2169, freshwater_fish=2721 }
 score_share_pm={ salmon=300, eels=400, freshwater_fish=300 }
@@ -1891,7 +1891,7 @@ id="pond_fishing"
 size_units=1
 resource="none"
 suitability="none"
-jobs=[{ id="fishers", activity=4, sex_target={ women=100, men=900 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="fishers", activity=4, sex_target={ women=100, men=900 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 made_by={ freshwater_fish="fishers" }
 annual_output={ freshwater_fish=3627 }
 score_share_pm={ freshwater_fish=1000 }
@@ -1900,7 +1900,7 @@ id="shore_gathering"
 size_units=1
 resource="none"
 suitability="none"
-jobs=[{ id="gatherers", activity=3, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="gatherers", activity=3, places=2, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 made_by={ shellfish="gatherers", seaweed="gatherers", brushwood="gatherers", shells="gatherers" }
 byproducts={ brushwood=70 }
 annual_output={ shellfish=2400, seaweed=3000, shells=108 }
@@ -1910,7 +1910,7 @@ id="seabird_fowling"
 size_units=1
 resource="none"
 suitability="none"
-jobs=[{ id="gatherers", activity=4, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="gatherers", activity=4, places=2, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 made_by={ bird_game="gatherers", seabird_eggs="gatherers", feathers="gatherers" }
 annual_output={ bird_game=900, seabird_eggs=4500, feathers=60 }
 score_share_pm={ bird_game=165, seabird_eggs=824, feathers=11 }
@@ -1921,7 +1921,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="dairy_maid"
-jobs=[{ id="dairy_maid", activity=2, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="dairy_maid", activity=2, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 input_quality_pm={sheep_milk=1700}
 containers_per_output={butter={numerator=1, denominator=1000}}
 recipes=[{input={kind="class",id="milk"}, input_units=2500, work_milli=80, outputs_milli={butter=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=125,denominator=2}}], physical_byproducts=[{input_class="milk", output_good="buttermilk", quantity={numerator=4,denominator=5}}]}]
@@ -1931,7 +1931,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="dairy_maid"
-jobs=[{ id="dairy_maid", activity=2, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="dairy_maid", activity=2, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 containers_per_output={cow_cheese={numerator=1,denominator=2000}, sheep_cheese={numerator=1,denominator=2000}}
 recipes=[{input={kind="good",id="cow_milk"}, work_milli=100, outputs_milli={cow_cheese=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=125,denominator=4}}]}, {input={kind="good",id="sheep_milk"}, work_milli=100, outputs_milli={sheep_cheese=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=125,denominator=4}}]}]
 [[buildings.methods]]
@@ -1940,7 +1940,7 @@ size_units=2
 resource="none"
 suitability="none"
 producer="salt_boilers"
-jobs=[{ id="salt_boilers", activity=3, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="salt_boilers", activity=3, places=2, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 containers_per_output={sea_salt={numerator=1,denominator=2000}}
 recipes=[{input={kind="class",id="fuel"}, input_units=127, input_denominator=2, work_milli=50, outputs_milli={sea_salt=1000}, season="sea_salt"}]
 
@@ -1950,7 +1950,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="curers"
-jobs=[{id="curers", activity=3, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false}]
+jobs=[{id="curers", activity=3, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false}]
 containers_per_output={cured_fish={numerator=1,denominator=1000}}
 recipes=[{input={kind="class",id="fresh_fish"}, input_units=1000, work_milli=30, outputs_milli={cured_fish=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=250,denominator=1}}, {input={kind="class",id="fuel"}, quantity={numerator=5,denominator=1}}]}]
 
@@ -1960,7 +1960,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="butcher"
-jobs=[{id="butcher", activity=4, sex_target={women=0,men=1000}, sex_max={women=100,men=1000}, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false}]
+jobs=[{id="butcher", activity=4, sex_target={women=0,men=1000}, sex_max={women=100,men=1000}, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false}]
 containers_per_output={salted_meat={numerator=1,denominator=1000}}
 recipes=[{input={kind="class",id="fresh_meat"}, input_units=1500, work_milli=20, outputs_milli={salted_meat=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=200,denominator=1}}]}]
 [[buildings]]
@@ -1978,7 +1978,7 @@ market_capacity_g_per_unit=120000
 size_units=5
 id="nunnery_farming"
 grows=true
-jobs=[{ id="abbess", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["clergy"], wage_weight_pm=1500, manager=true }, { id="nuns", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=2, pop_types=["clergy"], wage_weight_pm=1000, manager=false }, { id="field_hands", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=5, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="abbess", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["clergy"], wage_weight_pm=1500, manager=true }, { id="nuns", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=2, pop_types=["clergy", "labourer"], wage_weight_pm=1000, manager=false }, { id="field_hands", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=5, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 made_by={ oats="field_hands", barley="field_hands", peas_beans="field_hands", apples="field_hands", linen="nuns", brushwood="field_hands" }
 resource="usable_land"
 suitability="crops"
@@ -1995,7 +1995,7 @@ herding="cattle"
 herding_terrain=["pasture", "marsh", "bog"]
 herding_land_size=2
 producer="herders"
-jobs=[{ id="herders", activity=3, sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="herders", activity=3, sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 [[buildings.methods]]
 id="sheep_herding"
 size_units=1
@@ -2005,7 +2005,7 @@ herding="sheep"
 herding_terrain=["pasture", "mountain"]
 herding_land_size=2
 producer="herders"
-jobs=[{ id="herders", activity=3, sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="herders", activity=3, sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 [[buildings.methods]]
 id="pig_keeping"
 size_units=1
@@ -2015,14 +2015,14 @@ herding="pigs"
 herding_terrain=["forest"]
 herding_land_size=2
 producer="herders"
-jobs=[{ id="herders", activity=3, sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="herders", activity=3, sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 [[buildings.methods]]
 id="butchering"
 size_units=1
 resource="none"
 suitability="none"
 producer="butcher"
-jobs=[{ id="butcher", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="butcher", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000,tallow=12000,bone=100000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=117333,bone=15000}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=34320,tallow=2000,bone=12000,sheepskins=1000}}]
 [[buildings.methods]]
 id="milking"
@@ -2030,7 +2030,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="milkers"
-jobs=[{ id="milkers", activity=2, sex_target={ women=1000, men=0 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="milkers", activity=2, sex_target={ women=1000, men=0 }, places=2, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="milk",id="cattle"}, work_milli=2400, outputs_milli={cow_milk=120000}, season="cow_milk"}, {input={kind="milk",id="sheep"}, work_milli=750, outputs_milli={sheep_milk=12000}, season="sheep_milk"}]
 [[buildings.methods]]
 id="shearing"
@@ -2038,13 +2038,13 @@ size_units=1
 resource="none"
 suitability="none"
 producer="shearers"
-jobs=[{ id="shearers", activity=3, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="shearers", activity=3, places=2, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="shear",id="sheep"}, work_milli=50, outputs_milli={wool=1500}}]
 [[buildings.methods]]
 id="monastic_garden"
 size_units=1
 grows=true
-jobs=[{ id="nuns", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["clergy"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="nuns", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["clergy", "labourer"], wage_weight_pm=1000, manager=false }]
 resource="none"
 suitability="none"
 made_by={ vegetables="nuns", herbs="nuns" }
@@ -2056,7 +2056,7 @@ size_units=1
 grows=true
 resource="none"
 suitability="none"
-jobs=[{ id="nuns", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["clergy"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="nuns", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["clergy", "labourer"], wage_weight_pm=1000, manager=false }]
 made_by={ honey="nuns", beeswax="nuns" }
 annual_output={ honey=120, beeswax=30 }
 score_share_pm={ honey=800, beeswax=200 }
@@ -2067,7 +2067,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="nuns"
-jobs=[{ id="nuns", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["clergy"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="nuns", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["clergy", "labourer"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="good",id="barley"}, work_milli=800, outputs_milli={ale=8000}}]
 [[buildings.methods]]
 id="mead_making"
@@ -2076,7 +2076,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="nuns"
-jobs=[{ id="nuns", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["clergy"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="nuns", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["clergy", "labourer"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="good",id="honey"}, input_units=3, work_milli=50, outputs_milli={mead=1000}}]
 
 [[buildings.methods]]
@@ -2085,7 +2085,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="curers"
-jobs=[{id="curers", activity=3, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false}]
+jobs=[{id="curers", activity=3, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false}]
 containers_per_output={cured_fish={numerator=1,denominator=1000}}
 recipes=[{input={kind="class",id="fresh_fish"}, input_units=1000, work_milli=30, outputs_milli={cured_fish=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=250,denominator=1}}, {input={kind="class",id="fuel"}, quantity={numerator=5,denominator=1}}]}]
 
@@ -2095,7 +2095,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="butcher"
-jobs=[{id="butcher", activity=4, sex_target={women=0,men=1000}, sex_max={women=100,men=1000}, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false}]
+jobs=[{id="butcher", activity=4, sex_target={women=0,men=1000}, sex_max={women=100,men=1000}, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false}]
 containers_per_output={salted_meat={numerator=1,denominator=1000}}
 recipes=[{input={kind="class",id="fresh_meat"}, input_units=1500, work_milli=20, outputs_milli={salted_meat=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=200,denominator=1}}]}]
 [[buildings]]
@@ -2323,7 +2323,7 @@ size_units=5
 resource="none"
 suitability="none"
 producer="wrights"
-jobs=[{ id="wrights", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=4, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="wrights", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=4, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="class",id="roundwood"}, input_units=2500, work_milli=400, outputs_milli={hewn_timber_hard=1000, brushwood=2500}}]
 [[buildings]]
 id="masons_yard"
@@ -2337,7 +2337,7 @@ size_units=5
 resource="none"
 suitability="none"
 producer="masons"
-jobs=[{ id="masons", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=4, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="masons", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=4, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="class",id="freestone"}, input_units=1200, work_milli=333, outputs_milli={cut_stone=1000}}]
 [[buildings]]
 id="lime_kiln"
@@ -2351,7 +2351,7 @@ size_units=5
 resource="none"
 suitability="none"
 producer="lime_burners"
-jobs=[{ id="lime_burners", activity=3, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="lime_burners", activity=3, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="class",id="lime_source"}, input_units=2000, work_milli=200, outputs_milli={lime=1000}, extra_inputs=[{input={kind="class",id="fuel"}, quantity={numerator=750,denominator=1}}]}]
 [[buildings]]
 id="charcoal_pile"
@@ -2365,7 +2365,7 @@ size_units=5
 resource="none"
 suitability="none"
 producer="colliers"
-jobs=[{ id="colliers", activity=3, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=4, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="colliers", activity=3, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=4, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="class",id="roundwood"}, input_units=1330, work_milli=250, outputs_milli={charcoal=1000}}]
 [[buildings]]
 id="lumber_camp"
@@ -2380,7 +2380,7 @@ serves="fuel"
 resource="forest"
 cells_per_level=4
 suitability="hardwood"
-jobs=[{ id="fellers", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=10, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="fellers", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=10, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 annual_output={ hardwood=12000 }
 score_share_pm={ hardwood=1000 }
 byproducts={ brushwood=3000 }
@@ -2396,7 +2396,7 @@ size_units=5
 resource="none"
 suitability="none"
 producer="smelters"
-jobs=[{ id="smelters", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=4, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="smelters", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=4, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="class",id="iron_ore"}, input_units=300, work_milli=4000, outputs_milli={wrought_iron=1000}, extra_inputs=[{input={kind="good",id="charcoal"}, quantity={numerator=6,denominator=1}}]}]
 [[buildings]]
 id="smithy"
@@ -2410,7 +2410,7 @@ size_units=5
 resource="none"
 suitability="none"
 producer="smiths"
-jobs=[{ id="smiths", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="smiths", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="good",id="wrought_iron"}, input_units=6, input_denominator=5, work_milli=600, outputs_milli={iron_tools=1000}, extra_inputs=[{input={kind="good",id="charcoal"}, quantity={numerator=1,denominator=1}}, {input={kind="class",id="handle"}, quantity={numerator=1000,denominator=1}}]}]
 [[buildings]]
 id="storehouse"

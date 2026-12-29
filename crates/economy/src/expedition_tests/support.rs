@@ -140,6 +140,7 @@ pub(crate) fn two_places(rules: &mut Rules) -> EconomyState {
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
         places: vec![home, dest],
         trade: TradeCounters {
             vehicles: 1,

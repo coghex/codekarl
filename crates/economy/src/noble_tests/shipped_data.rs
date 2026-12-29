@@ -151,6 +151,62 @@ fn a_job_must_name_a_known_population_type() {
     );
 }
 
+#[test]
+fn ck818_a_job_names_no_kind_twice() {
+    let mut rules = rules();
+    let job = |rules: &mut Rules, kinds: [&str; 2]| {
+        let demesne = rules.buildings.iter_mut().find(|item| item.id == "demesne");
+        demesne.unwrap().methods[0].jobs[0].pop_types = kinds.map(str::to_owned).to_vec();
+    };
+    job(&mut rules, ["labourer", "noble"]);
+    rules.validate("fixture/economy.toml").unwrap();
+    job(&mut rules, ["labourer", "labourer"]);
+    let error = rules.validate("fixture/economy.toml").unwrap_err();
+    assert!(error.entry.ends_with(".jobs.steward"));
+}
+
+#[test]
+fn ck818_monks_and_nuns_may_do_the_labourers_work_of_their_house() {
+    let rules =
+        Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"))
+            .unwrap();
+    let mut mixed = BTreeMap::new();
+    for house in ["monastery", "nunnery"] {
+        for method in &building(&rules, house).methods {
+            for job in &method.jobs {
+                if ["prior", "abbess"].contains(&job.id.as_str()) {
+                    assert_eq!(job.pop_types, ["clergy"], "{house} {}", job.id);
+                } else if ["monks", "nuns"].contains(&job.id.as_str()) {
+                    assert_eq!(job.pop_types, ["clergy", "labourer"], "{house} {}", job.id);
+                } else {
+                    assert_eq!(job.pop_types, ["labourer", "clergy"], "{house} {}", job.id);
+                    *mixed.entry(house).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(mixed, BTreeMap::from([("monastery", 17), ("nunnery", 9)]));
+}
+
+#[test]
+fn ck821_farms_and_workshops_name_who_works_there_after_whom() {
+    let rules =
+        Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"))
+            .unwrap();
+    for kind in &rules.buildings {
+        for job in kind.methods.iter().flat_map(|method| &method.jobs) {
+            let expected: &[&str] = match kind.id.as_str() {
+                "farm" => &["peasant", "labourer"],
+                id if is_workshop_or_camp(id) => &["labourer", "clergy"],
+                "demesne" if job.manager => &["noble", "labourer"],
+                "demesne" => &["labourer"],
+                _ => continue,
+            };
+            assert_eq!(job.pop_types, expected, "{} {}", kind.id, job.id);
+        }
+    }
+}
+
 // ---------------------------------------------------------------- the 768 start data
 
 #[test]

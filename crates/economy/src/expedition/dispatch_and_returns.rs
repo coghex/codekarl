@@ -449,6 +449,7 @@ pub(crate) fn complete_return(
     locks: &crate::contracts::PlaceEstateLocks,
     released: &mut BTreeMap<(u32, u32), u64>,
 ) -> Result<(Vec<u64>, Vec<u64>), DataError> {
+    let mut together = crate::switching::ReturnsTogether::default();
     for group in &expedition.groups {
         let pop_index = group.pop as usize;
         // The people at home: the pop's people less every party away, this one included (CK-538 rule 11).
@@ -493,7 +494,7 @@ pub(crate) fn complete_return(
                 "cannot restore disease memberships",
             ));
         }
-        crate::switching::offer_flagged_returns(
+        crate::switching::offer_each_return(
             rules,
             place,
             group.pop as usize,
@@ -501,11 +502,13 @@ pub(crate) fn complete_return(
             month,
             quality,
             now,
+            &mut together,
         )?;
         for (building, count) in &group.by_building {
             let held: &mut u64 = released.entry((*building, group.pop)).or_insert(0);
             *held = held.saturating_add(*count);
         }
     }
+    together.offer(rules, place, month, quality, now)?;
     unload(rules, place, counters, expedition, now, locks)
 }

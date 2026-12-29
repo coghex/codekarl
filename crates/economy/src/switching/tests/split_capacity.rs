@@ -383,6 +383,7 @@ fn a_five_unit_level_splits_into_five_resource_free_levels() {
         waters: crate::Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
+        opening_peasant_reservations: crate::OpeningPeasantReservations::default(),
     };
     crate::tests::prepare_test_people(&mut state.places[0]);
     crate::rehydrate_market_prices(&rules, &mut state).unwrap();

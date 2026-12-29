@@ -68,19 +68,20 @@ pub(super) fn shipped_place(rules: &Rules) -> (PlaceState, LandCounts) {
         sea: 300,
         ..LandCounts::default()
     };
-    let (mut state, _) = build_structural_state(
-        rules,
-        &data,
-        &[StartLocation {
-            id: "fort".into(),
-            kind: "ringfort".into(),
-            size: 1,
-            latitude_e4: 530_000,
-            land: land.clone(),
-        }],
-        date(768, 10, 9, 0),
-        0,
-        &BTreeMap::new(),
+    let locations = [StartLocation {
+        id: "fort".into(),
+        kind: "ringfort".into(),
+        size: 1,
+        latitude_e4: 530_000,
+        land: land.clone(),
+    }];
+    let start = date(768, 10, 9, 0);
+    let (mut state, _) =
+        build_structural_state(rules, &data, &locations, start, 0, &BTreeMap::new()).unwrap();
+    // The workshops and the camp have their hands only after the last turn of the start's hiring (CK-821).
+    let people = crate::opening_house_places::OpeningPeople::unnamed(0);
+    crate::opening_house_places::fill_house_places(
+        rules, &data, &locations, start, &people, &mut state,
     )
     .unwrap();
     let mut place = state.places.remove(0);

@@ -330,6 +330,21 @@ fn complete_stage_a_refuses_dirty_or_mismatched_inputs_and_late_contract_error()
         "{error}"
     );
     assert_eq!(state, before);
+    // The peasants kept for workshops are still there after a failure, and gone after the start is done (CK-821).
+    data.opening_contracts.clear();
+    let kept = vec![vec![crate::HeldPeasant {
+        building: 0,
+        job: "smiths".into(),
+        giver_slot: 0,
+        sex: crate::population::Sex::Man,
+    }]];
+    state.opening_peasant_reservations.0.clone_from(&kept);
+    let people = OpeningPeople::unnamed(4);
+    let short = complete_stage_a(&rules, &data, &starts[..1], start, &people, &mut state);
+    assert!(short.is_err());
+    assert_eq!(state.opening_peasant_reservations.0, kept);
+    complete_stage_a(&rules, &data, &starts, start, &people, &mut state).unwrap();
+    assert!(state.opening_peasant_reservations.0.is_empty());
 }
 
 #[test]

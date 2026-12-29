@@ -343,6 +343,7 @@ impl Canonical for EconomyState {
             culture_goods: BTreeMap::decode(input)?,
             culture_samples: BTreeMap::decode(input)?,
             provisional_opening: false,
+            opening_peasant_reservations: crate::OpeningPeasantReservations::default(),
             waters: Waters::decode(input)?,
             contracts: contracts::ContractBook::decode(input)?,
             supper: crate::SupperState::decode(input)?,

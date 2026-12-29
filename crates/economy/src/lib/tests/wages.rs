@@ -564,6 +564,53 @@ fn committed_offer_uses_household_minimum_as_a_floor() {
     assert_eq!(place.buildings[1].wage_offers["peasant_labour"], 6_000);
 }
 
+/// Monks ask no wage, and what their own work pays draws nobody from a job they share with labourers (CK-818).
+#[test]
+fn ck818_a_job_shared_with_monks_offers_what_its_paid_kinds_need() {
+    let (mut rules, mut state) = daily_accounting_fixture();
+    stock_daily_fixture_upkeep(&mut rules, &mut state);
+    let mut clergy = rules.pop_types[0].clone();
+    clergy.id = "clergy".into();
+    rules.pop_types[0].min_wage_pm = 250;
+    rules.pop_types.push(clergy);
+    let def = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
+    def.herds.clear();
+    def.methods[0].grows = true;
+    def.methods[0].annual_output = BTreeMap::from([("food".into(), 1200)]);
+    let mut house = def.clone();
+    house.id = "house".into();
+    house.methods[0].jobs[0].pop_types = vec!["clergy".into()];
+    def.methods[0].jobs[0].pop_types = vec!["peasant".into(), "clergy".into()];
+    rules.buildings.push(house);
+    let place = &mut state.places[0];
+    let mut house = place.buildings[1].clone();
+    house.kind = "house".into();
+    house.wage_offers.insert("peasant_labour".into(), 9_000);
+    place.buildings.push(house);
+    for pop in &mut place.pops {
+        pop.employment.push(Employment::default());
+        pop.consumption.necessities_pm = 1000;
+        pop.consumption.food_part_pm = 1000;
+    }
+    place.pops[1].kind = "clergy".into();
+    let offer = |place: &mut PlaceState| {
+        let quality = FarmlandQuality::uniform(rules.fertility_reference_pm);
+        // The other building's offer stays as it is.
+        let house = place.buildings[2].clone();
+        switching::commit_wage_offers(&rules, place, None, 1, &quality).unwrap();
+        place.buildings[2] = house;
+        place.buildings[1].wage_offers["peasant_labour"]
+    };
+    assert_eq!(offer(place), 6_000);
+    // A household that starves asks for nothing, as before.
+    place.pops[0].consumption.food_part_pm = 0;
+    assert_eq!(offer(place), 4_000);
+    // Beside monks alone the job offers its share.
+    place.pops[0].consumption.food_part_pm = 1000;
+    (place.pops[0].workers, place.pops[0].dependents) = (0, 0);
+    assert_eq!(offer(place), 4_000);
+}
+
 #[test]
 fn no_working_level_prices_the_best_available_method() {
     let (mut rules, mut state) = daily_accounting_fixture();
