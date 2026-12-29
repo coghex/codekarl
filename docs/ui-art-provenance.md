@@ -177,6 +177,13 @@ author's record, moved here from the design round's notes; the files, hashes and
   ck-worker-11 (Claude), 2026-12-27, entered them as they stand there. No other game's or icon set's artwork was viewed, copied or traced.
 - **Review:** the owner judges their appearance in the running game; the generator's `--check` verifies the images.
 
+## Flax, woollen cloth and leather goods icons, weaving and tanning method icons (CK-812)
+
+- **What:** `flax.png`, `woollen_cloth.png` and `leather.png` in `assets/ui/goods/`, 9 × 9, and `icon_method_weaving.png` and `icon_method_tanning.png` in `assets/ui/location/`, 9 × 11.
+- **Who and how:** ck-designer-15 (Codex) set the three goods grids in the spec from plain shapes with the existing palette: a tied sheaf, a folded cloth and a rolled skin.
+  ck-worker-12 (Claude, Opus 5.6) drew the two method icons on 2026-12-28 in `make_location.py`: an upright loom with a half-woven cloth, and a skin laced in a frame.
+- No picture and no other game was looked at or copied. The owner judges the icons in play.
+
 ## Straw, brushwood and hewn timber goods icons (CK-495)
 
 - **What:** 9 × 9 pixel icons of a tied truss of straw, a tied faggot of brushwood and a squared beam, in `assets/ui/goods/make_goods.py` and generated PNGs.

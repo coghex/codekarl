@@ -82,10 +82,32 @@ is more, and only to homes that hold less than the bar, each up to the bar.
 market, wishes for goods that no seller in the group of places offers are set aside, and their money goes to the household's other wishes in the usual order of steps.
 The orders shown and the prices stay those of the first list.
 
+**A home pays for the input of a food nobody sells (CK-789):** money set aside for a food that nobody in reach sells pays first for what the household's own
+building makes it from. A farm with a dairy and no salt so buys salt with the money for cheese.
+
+- The input must be on offer in reach and keep for a year in the building's store, and the plan must order it for work that makes that very food, a by-product too.
+- Each part of an order is paid only by the foods its own work makes. What the foods do not pay, the order's usual step may.
+- What is left of the money goes to the household's other needs as before.
+- The bid stands at the market like any other. Who bids more, or has the higher status at the same bid, is served first.
+
+**A farm counts on what its market has for sale (CK-790):** when a farm or a demesne looks for better work in winter, it may count on buying what that day's noon left
+for sale in its place and the places joined to it.
+
+- Of each good it counts the smaller of what is still for sale and what its paying household had money for. What lies in its own store is not for sale to it.
+- The good must keep for a year in its store. Per good, the larger of this and what the place's other buildings have to spare counts, never the sum.
+- It is a forecast only. Nothing is bought or kept back, and another may buy it first. Then the new work stands idle, and the next winter's look can give it up.
+- Boiling bones never counts on fuel from outside: it burns only what the building itself has to spare.
+
 **One need that several goods serve (CK-802):** a smithy's handles may be of hardwood or bone (the class `handle`, marked `alternatives` in the rules).
 The first list asks for the whole need in the cheaper good. Before the noon market that order is set against what others in reach offer: the cheaper good as far
 as it is on offer, the rest of the need in the next. The last unit is rounded up. The household's money is then shared once more.
 No other class of goods is ordered in this way.
+
+**One day's work that several materials serve (CK-813):** a weaver's wool, flax and hemp and a tanner's hides and skins are one need too, counted in days of work.
+The first list asks for the material that leaves the most for a day's work. Before the noon market the order goes to that one as far as it is on offer in reach, and the days
+left over to the next. If a tanner lacks three days' work and one hide is offered, it asks for that hide (two days) and two skins (half a day each). This holds where every recipe of
+the method takes one good and nothing else, needs no containers, runs all year, and its material keeps for a year. Owners who supply their own workshops, and the imports before the
+start, still bring only the first material.
 
 **Table salt (CK-696):** a household that is not short of food wishes to hold a year of table salt, 1/40 lb a person a day, after its needs and together with its comforts.
 A household under 20 days of food has no such wish and may give away all the salt it holds.
@@ -109,6 +131,18 @@ goods that spoil come only for as many days as they keep. Dug goods are the exce
   for the household's own trade jobs. Today that is charcoal for a bloomery or smithy and iron bars for a smithy. A paused workshop still counts.
   Each unit is kept once, for one workshop; what is left over is on offer. The workshop's own order falls by what is kept for it, so
   such goods neither lower nor raise the price. Dug goods and wood are never kept.
+
+**A family buys its buildings' tools after the shopping (CK-833):** each noon, after the ordinary market and the repairs and before the light of the
+churches, a building with work for iron tools and no whole one left asks for a month's worth of them. One of its owners pays with what the family can spare.
+
+- **How many:** the tools that 30 days of its work wear out at full staffing, less what lies opened, rounded up. Never more than its plan still wants or its room
+  holds. Upkeep of the walls is not in it. One whole tool there, even at a large farm, and it asks for none.
+- **Who pays:** the owner who can offer the most at base prices, one for each building. The bid keeps to the repairs' rule for the price.
+- **What a family keeps:** food for every day up to the end of the first month from now on that brings grain, at least 183 days and at most twelve months. Only what is above that is
+  offered. A hungry family offers no food at all, but it may still pay with wood, wool or whatever else it has over. The heat and clothing that it keeps for repairs
+  it keeps here too, and a family short of either buys nothing.
+- **The seller must want the goods.** Tools come from sellers in the place and the places joined to it, with the transport that the day has left.
+- The morning's orders and prices do not count these tools. The start of a game has no such orders.
 
 **Digging to order (CK-680):** clay, stone, quarry stone, limestone and bog ore are dug by the day and only to order. No building gets a level for them, at the opening
 or later; the five methods stay in the rules as the figures for digging (`dug_by_the_day`).
@@ -283,5 +317,7 @@ labourers more meat.
 - **Accounts:** owner pops, the building's communal account, and **labourer pops** (Firm, r18) each have an account per good. What does not fit a home goes to its account
   at the storehouses it owns a share of, and on a voucher to its account at another storehouse of the place, by the one order of §3.6 (CK-661). A home eats, fetches food and
   burns light from its accounts at every storehouse, in play and in the year before the start, and all of them count towards its days of food (§3.7).
+  It also pays, trades and loads its trips out of all of them, first from its own store and then from each account in the order of the buildings (CK-831). Its own workshops it still
+  supplies out of its own store only.
 - **Public granaries,** owned by labourers and taking deposits from anyone, come later (owner).
 

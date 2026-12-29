@@ -328,6 +328,8 @@ Answers to ck-guide's three questions of 12:39Z (at 12:49Z), its three follow-up
   simulated.
   - Cattle can be sold as cattle, or processed at a butcher into leather, meat, tallow and milk (the owner's abstraction, with milk among the
     butcher's outputs). Butchering also gives bone and horn, one good, and a sheep its skin (owner, 2026-12-27, CK-802).
+  - **Weavers and tanners (CK-812).** Farms, demesnes and religious houses make woollen cloth of wool, linen of flax or hemp, and leather of hides and skins. People wear these three; raw
+    wool and hides are not clothing.
   - **Boiling house (CK-809).** Farms, monasteries, nunneries and demesnes can boil old bones for tallow: 20 pounds of bone and horn give one pound. The fire costs more than twelve
     times the heat in the fat, so the boiler burns only fuel that is left over, and waits while the home of any owner has less than a month of heat.
   - **Soap (CK-820).** The same boiling house also boils tallow with wood ash lye into soap (`1` lb tallow, `27` thousandths of a load of hardwood of spare fuel heat and a tenth of a day's work per pound of soap), when soap pays strictly more than the tallow and fuel burnt. It uses only free tallow above what its owners' homes still lack for a month of personal light and the month of light that religious houses keep for their services (CK-801), and is a washing comfort (`15`‰ of clergy niceties and `11`‰ of noble niceties, taken from ale; labourers and peasants use none).
@@ -338,6 +340,8 @@ Answers to ck-guide's three questions of 12:39Z (at 12:49Z), its three follow-up
   without rotting. (This does not add a salt input or a preservation industry now.)
   - **As built:** food spoils by its kind. Butter, cheese, cured fish and salted meat are made in the evening from what the homes left, as much as finds room (CK-792, CK-822), and
     places by the sea may start with such work (CK-775, CK-780).
+  - **As built (CK-832, CK-835):** what would spoil overnight in a place's buildings first feeds the homes that are still hungry at supper, whoever owns it. A place salts
+    no more meat than its own homes want for a year.
 - **Firm (owner, 04:02Z). Wages.** Since farmers are paid in grain, at least early in the game, they are paid all at once. Each farmer pop
   then either exchanges the grain for what it needs or keeps it all in its own personal storage. The owner is "not sure how to represent
   that yet".
@@ -351,6 +355,7 @@ Answers to ck-guide's three questions of 12:39Z (at 12:49Z), its three follow-up
   future some sort of early severance system can be worked out. No accrual or entitlement for earlier work is added now.
 - **Firm. Seed is not tracked,** at least not yet.
 - **Firm. Farm inputs are tools and fertiliser.** Fertiliser can also be produced by cattle.
+  - **As built (CK-833):** when a building runs out of whole iron tools, its family buys up to a month's worth after the day's shopping, if a seller wants what it can spare.
   - The inputs need to be available every simulation tick. A shortage of goods slows the growth of the yield, leading to a partial yield
     at harvest.
 - **Firm. Yield grows through the season.** After harvest a farm starts at 0% yield, and the figure increases every month, based on
