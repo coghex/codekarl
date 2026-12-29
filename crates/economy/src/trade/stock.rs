@@ -256,20 +256,16 @@ pub(crate) fn take(
         }
         let status = crate::status::herd_plan_with_locks(rules, place, locks, true)
             .ok_or_else(|| missing_data("trade.take".into(), "invalid status herd plan"))?;
-        let live_view = if locks.is_empty() {
-            None
+        let herd_view = if locks.is_empty() {
+            std::borrow::Cow::Borrowed(&place.buildings[b])
         } else {
-            Some(
-                locks
-                    .supply_view(place, rules)
-                    .ok_or_else(|| missing_data("trade.take".into(), "invalid estate locks"))?,
-            )
+            locks
+                .building_supply_view(place, b, rules)
+                .ok_or_else(|| missing_data("trade.take".into(), "invalid estate locks"))?
         };
-        let herd_view = live_view
-            .as_ref()
-            .map_or(&place.buildings[b], |view| &view.buildings[b]);
-        let offers = herd_levels(rules, herd_view)?;
+        let offers = herd_levels(rules, &herd_view)?;
         let available_heads = herd_view.herds.clone();
+        drop(herd_view);
         let building = &mut place.buildings[b];
         for (good, lack) in goods.iter().enumerate() {
             let wanted = *lack - got[good];

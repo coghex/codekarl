@@ -289,3 +289,35 @@ fn a_duplicate_stream_name_is_refused_and_adds_nothing() {
     simulation.step().unwrap();
     assert_eq!(*simulation.state(), 11);
 }
+
+#[test]
+fn u64_decimal_and_draw_first_from_parts_match_stream() {
+    let mut buf = [0_u8; 20];
+    for value in [0, 1, 9, 10, 42, 123_456_789, u64::MAX - 1, u64::MAX] {
+        let formatted = value.to_string();
+        assert_eq!(crate::u64_decimal(value, &mut buf), formatted.as_bytes());
+    }
+    for (seed, t) in [(0, 0), (42, TICK), (u64::MAX, TICK + 99)] {
+        let time = GameTime::from_hours(t);
+        for parts in [
+            &[b"test.weather".as_slice()][..],
+            &[b"work.accident:", b"dublin", b":", b"17", b":", b"smith"],
+            &[
+                b"character:",
+                b"18446744073709551615",
+                b":",
+                b"hourly.death",
+            ],
+            &[b"", b"a", b"", b"b", b""],
+        ] {
+            let joined: String = parts
+                .iter()
+                .map(|p| std::str::from_utf8(p).unwrap())
+                .collect();
+            assert_eq!(
+                crate::draw_first_from_parts(seed, parts, time),
+                Stream::new(seed, joined, time).draw()
+            );
+        }
+    }
+}

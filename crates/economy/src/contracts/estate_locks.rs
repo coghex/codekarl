@@ -270,6 +270,190 @@ impl PlaceEstateLocks {
         })
     }
 
+    /// Validate every lock in `self` against `place` and `rules` without cloning `place`.
+    /// Matches the validation semantics of [`Self::supply_view`] identically.
+    #[must_use]
+    pub(crate) fn validate_against(
+        &self,
+        place: &crate::PlaceState,
+        rules: &crate::Rules,
+    ) -> Option<()> {
+        for (&(pop, good), &units) in &self.personal {
+            place.pops.get(pop)?.stock.get(good)?.checked_sub(units)?;
+        }
+        let mut storehouse_stock_debits = std::collections::BTreeMap::<(usize, usize), u64>::new();
+        for (&(building_index, pop, good), &units) in &self.accounts {
+            let building = place.buildings.get(building_index)?;
+            let accounts = building.storehouse_accounts.as_ref()?;
+            accounts.pops.get(pop)?.get(good)?.checked_sub(units)?;
+            let total = storehouse_stock_debits
+                .entry((building_index, good))
+                .or_insert(0);
+            *total = total.checked_add(units)?;
+            building.stock.get(good)?.checked_sub(*total)?;
+        }
+        for (&(building_index, resource), &units) in &self.buildings {
+            let building = place.buildings.get(building_index)?;
+            match resource {
+                Resource::Good(good) => {
+                    let locked_make = self
+                        .building_made
+                        .get(&(building_index, good))
+                        .copied()
+                        .unwrap_or(0);
+                    if locked_make > 0 {
+                        building.monthly_make.get(&good)?.checked_sub(locked_make)?;
+                    }
+                    let good_index = usize::try_from(good).ok()?;
+                    if let Some(accounts) = &building.storehouse_accounts {
+                        accounts.communal.get(good_index)?.checked_sub(units)?;
+                        let prev = storehouse_stock_debits
+                            .get(&(building_index, good_index))
+                            .copied()
+                            .unwrap_or(0);
+                        let total = prev.checked_add(units)?;
+                        building.stock.get(good_index)?.checked_sub(total)?;
+                    } else {
+                        building.stock.get(good_index)?.checked_sub(units)?;
+                    }
+                }
+                Resource::Herd(species) => {
+                    building
+                        .herds
+                        .get(usize::try_from(species).ok()?)?
+                        .checked_sub(units)?;
+                }
+            }
+        }
+        if self.building_pantry.len() <= 1 {
+            for (&(building_index, good), &held) in &self.building_pantry {
+                let id = &rules.goods.get(usize::try_from(good).ok()?)?.id;
+                place
+                    .buildings
+                    .get(building_index)?
+                    .recipe_state
+                    .pantry_milli
+                    .get(id)?
+                    .checked_sub(held)?;
+            }
+        } else {
+            let mut pantry_debits = std::collections::BTreeMap::<(usize, &str), u64>::new();
+            for (&(building_index, good), &held) in &self.building_pantry {
+                let id = rules.goods.get(usize::try_from(good).ok()?)?.id.as_str();
+                let pantry = &place
+                    .buildings
+                    .get(building_index)?
+                    .recipe_state
+                    .pantry_milli;
+                let balance = *pantry.get(id)?;
+                let total = pantry_debits.entry((building_index, id)).or_insert(0);
+                *total = total.checked_add(held)?;
+                balance.checked_sub(*total)?;
+            }
+        }
+        Some(())
+    }
+
+    /// Build a single building's supply view assuming [`Self::validate_against`] has already passed.
+    /// Borrows `place.buildings[building_index]` directly whenever that building has no locks or
+    /// repair reserves, otherwise clones only that single [`crate::BuildingState`].
+    #[must_use]
+    pub(crate) fn building_supply_view_unchecked<'a>(
+        &self,
+        place: &'a crate::PlaceState,
+        building_index: usize,
+        rules: &crate::Rules,
+    ) -> Option<std::borrow::Cow<'a, crate::BuildingState>> {
+        let building = place.buildings.get(building_index)?;
+        let has_accounts = self
+            .accounts
+            .range((building_index, 0, 0)..=(building_index, usize::MAX, usize::MAX))
+            .next()
+            .is_some();
+        let has_buildings = self
+            .buildings
+            .range((building_index, Resource::Good(0))..=(building_index, Resource::Herd(u32::MAX)))
+            .next()
+            .is_some();
+        let has_pantry = self
+            .building_pantry
+            .range((building_index, 0)..=(building_index, u32::MAX))
+            .next()
+            .is_some();
+        if !has_accounts
+            && !has_buildings
+            && !has_pantry
+            && building.condition.repair_reserve.is_empty()
+        {
+            return Some(std::borrow::Cow::Borrowed(building));
+        }
+        let mut view = building.clone();
+        for (&(_, pop, good), &units) in self
+            .accounts
+            .range((building_index, 0, 0)..=(building_index, usize::MAX, usize::MAX))
+        {
+            crate::debit_storehouse(&mut view, Some(pop), good, units).ok()?;
+        }
+        for (&(_, resource), &units) in self
+            .buildings
+            .range((building_index, Resource::Good(0))..=(building_index, Resource::Herd(u32::MAX)))
+        {
+            match resource {
+                Resource::Good(good) => {
+                    let locked_make = self
+                        .building_made
+                        .get(&(building_index, good))
+                        .copied()
+                        .unwrap_or(0);
+                    if locked_make > 0 {
+                        let make = view.monthly_make.get_mut(&good)?;
+                        *make = make.checked_sub(locked_make)?;
+                        if *make == 0 {
+                            view.monthly_make.remove(&good);
+                        }
+                    }
+                    let good_index = usize::try_from(good).ok()?;
+                    if view.storehouse_accounts.is_some() {
+                        crate::debit_storehouse(&mut view, None, good_index, units).ok()?;
+                    } else {
+                        let stock = view.stock.get_mut(good_index)?;
+                        *stock = stock.checked_sub(units)?;
+                    }
+                }
+                Resource::Herd(species) => {
+                    let herd = view.herds.get_mut(usize::try_from(species).ok()?)?;
+                    *herd = herd.checked_sub(units)?;
+                }
+            }
+        }
+        for (&(_, good), &held) in self
+            .building_pantry
+            .range((building_index, 0)..=(building_index, u32::MAX))
+        {
+            let id = &rules.goods.get(usize::try_from(good).ok()?)?.id;
+            let balance = view.recipe_state.pantry_milli.get_mut(id)?;
+            *balance = balance.checked_sub(held)?;
+            if *balance == 0 {
+                view.recipe_state.pantry_milli.remove(id);
+            }
+        }
+        view.condition.repair_reserve.clear();
+        Some(std::borrow::Cow::Owned(view))
+    }
+
+    /// Validate all place locks and return a supply view for a single building without cloning
+    /// [`crate::PlaceState`]. Matches `self.supply_view(place, rules).map(|v| v.buildings[building_index])`.
+    #[must_use]
+    pub(crate) fn building_supply_view<'a>(
+        &self,
+        place: &'a crate::PlaceState,
+        building_index: usize,
+        rules: &crate::Rules,
+    ) -> Option<std::borrow::Cow<'a, crate::BuildingState>> {
+        self.validate_against(place, rules)?;
+        self.building_supply_view_unchecked(place, building_index, rules)
+    }
+
     /// Make a supply view with repair pantry balances excluded as well as whole holds.
     #[must_use]
     pub fn supply_view(
@@ -729,5 +913,130 @@ impl Canonical for EstateHold {
             building_made,
             accounts: std::collections::BTreeMap::decode(input)?,
         })
+    }
+}
+
+#[cfg(test)]
+mod building_view_tests {
+    use std::borrow::Cow;
+    use std::collections::BTreeMap;
+
+    use super::{PlaceEstateLocks, Resource};
+
+    #[test]
+    fn building_supply_view_matches_full_supply_view_and_borrows_unlocked_buildings() {
+        let rules = crate::fixtures::rules();
+        let mut place = crate::swap_tests::place(&rules, 2);
+        let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+        let store = crate::swap_tests::storehouse(&rules, &mut place);
+        let good = 0_usize;
+        let good_u32 = u32::try_from(good).unwrap();
+        let good_id = rules.goods[good].id.clone();
+
+        place.buildings[farm].stock[good] = 10;
+        place.buildings[farm].monthly_make.insert(good_u32, 4);
+        place.buildings[farm]
+            .recipe_state
+            .pantry_milli
+            .insert(good_id.clone(), 1_500);
+        place.buildings[farm].condition.repair_reserve.insert(
+            crate::building_condition::RepairSource::Building,
+            BTreeMap::from([(
+                good_u32,
+                crate::building_condition::RepairReserveLot {
+                    pantry_milli: 500,
+                    earmarked_units: 3,
+                    reserved_milli: 3_500,
+                },
+            )]),
+        );
+        place.buildings[store].stock[good] = 12;
+        let accounts = place.buildings[store]
+            .storehouse_accounts
+            .as_mut()
+            .expect("storehouse fixture has accounts");
+        accounts.communal[good] = 5;
+        accounts.pops[0][good] = 4;
+        accounts.pops[1][good] = 3;
+
+        let mut locks = PlaceEstateLocks::default();
+        locks.buildings.insert((farm, Resource::Good(good_u32)), 3);
+        locks.building_made.insert((farm, good_u32), 2);
+        locks.building_pantry.insert((farm, good_u32), 500);
+
+        let full = locks.supply_view(&place, &rules).unwrap();
+        // Locked farm returns Cow::Owned matching full.buildings[farm].
+        let farm_view = locks.building_supply_view(&place, farm, &rules).unwrap();
+        assert!(matches!(farm_view, Cow::Owned(_)));
+        assert_eq!(farm_view.as_ref(), &full.buildings[farm]);
+        // Unlocked storehouse returns Cow::Borrowed matching full.buildings[store].
+        let store_view = locks.building_supply_view(&place, store, &rules).unwrap();
+        assert!(matches!(store_view, Cow::Borrowed(_)));
+        assert_eq!(store_view.as_ref(), &full.buildings[store]);
+
+        // An invalid lock on a different building or pop must fail validation identically to supply_view.
+        let mut bad_pop = locks.clone();
+        bad_pop
+            .personal
+            .insert((0, good), place.pops[0].stock[good] + 1);
+        assert!(bad_pop.supply_view(&place, &rules).is_none());
+        assert!(
+            bad_pop
+                .building_supply_view(&place, store, &rules)
+                .is_none()
+        );
+
+        // Cumulative storehouse account + communal locks exceeding physical stock must fail identically.
+        place.buildings[store].stock[good] = 6;
+        let mut over_store = locks;
+        over_store.accounts.insert((store, 0, good), 4);
+        over_store
+            .buildings
+            .insert((store, Resource::Good(good_u32)), 3);
+        assert!(over_store.supply_view(&place, &rules).is_none());
+        assert!(
+            over_store
+                .building_supply_view(&place, farm, &rules)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn building_supply_view_validates_cumulative_pantry_locks_sharing_good_id() {
+        let mut rules = crate::fixtures::rules();
+        let dup_index = rules.goods.len();
+        let mut dup = rules.goods[0].clone();
+        let shared_id = dup.id.clone();
+        dup.id = shared_id.clone();
+        rules.goods.push(dup);
+        rules.invalidate_derived_caches();
+
+        let mut place = crate::swap_tests::place(&rules, 1);
+        let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+        let other = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+        place.buildings[farm]
+            .recipe_state
+            .pantry_milli
+            .insert(shared_id, 1_000);
+
+        // Exactly matching combined pantry balance succeeds identically for both views.
+        let mut exact = PlaceEstateLocks::default();
+        exact.building_pantry.insert((farm, 0), 600);
+        exact
+            .building_pantry
+            .insert((farm, u32::try_from(dup_index).unwrap()), 400);
+        let full = exact.supply_view(&place, &rules).unwrap();
+        let farm_view = exact.building_supply_view(&place, farm, &rules).unwrap();
+        let other_view = exact.building_supply_view(&place, other, &rules).unwrap();
+        assert_eq!(farm_view.as_ref(), &full.buildings[farm]);
+        assert_eq!(other_view.as_ref(), &full.buildings[other]);
+
+        // Combined pantry locks exceeding balance reject both full and unrelated building views.
+        let mut over = exact;
+        over.building_pantry
+            .insert((farm, u32::try_from(dup_index).unwrap()), 401);
+        assert!(over.supply_view(&place, &rules).is_none());
+        assert!(over.building_supply_view(&place, farm, &rules).is_none());
+        assert!(over.building_supply_view(&place, other, &rules).is_none());
     }
 }

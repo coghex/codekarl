@@ -19,7 +19,11 @@ pub fn building_class_supply(rules: &crate::Rules, good: &crate::Good, class: &s
 /// Compare two `(good_index, supply)` candidates by `price / supply` without heap allocation
 /// unless the 128-bit cross-product overflows.
 #[inline]
-fn compare_class_rate(prices: &[u64], a: (usize, u128), b: (usize, u128)) -> std::cmp::Ordering {
+pub(crate) fn compare_class_rate(
+    prices: &[u64],
+    a: (usize, u128),
+    b: (usize, u128),
+) -> std::cmp::Ordering {
     match (
         u128::from(prices[a.0]).checked_mul(b.1),
         u128::from(prices[b.0]).checked_mul(a.1),
@@ -28,6 +32,27 @@ fn compare_class_rate(prices: &[u64], a: (usize, u128), b: (usize, u128)) -> std
         _ => (num_bigint::BigUint::from(prices[a.0]) * num_bigint::BigUint::from(b.1))
             .cmp(&(num_bigint::BigUint::from(prices[b.0]) * num_bigint::BigUint::from(a.1))),
     }
+}
+
+/// Rank maintenance goods with their effective supplies by opening price per effective unit.
+pub(crate) fn building_class_ranking_with_supply(
+    rules: &crate::Rules,
+    prices: &[u64],
+    class: &str,
+) -> Result<Vec<(usize, u128)>, crate::DataError> {
+    if prices.len() != rules.goods.len() {
+        return Err(crate::missing_data(
+            "building.class".into(),
+            "price dimensions",
+        ));
+    }
+    let mut members = Vec::new();
+    let _ = rules.for_each_building_class_member::<()>(class, |index, supply| {
+        members.push((index, supply));
+        Ok(())
+    });
+    members.sort_by(|&a, &b| compare_class_rate(prices, a, b));
+    Ok(members)
 }
 
 /// Rank maintenance goods by opening price per effective unit.
@@ -39,30 +64,14 @@ pub fn building_class_ranking(
     prices: &[u64],
     class: &str,
 ) -> Result<Vec<usize>, crate::DataError> {
-    if prices.len() != rules.goods.len() {
-        return Err(crate::missing_data(
-            "building.class".into(),
-            "price dimensions",
-        ));
-    }
-    let overrides = rules.building_class_values.get(class);
-    let mut members = rules
-        .goods
-        .iter()
-        .enumerate()
-        .filter_map(|(index, good)| {
-            let supply = overrides
-                .and_then(|values| values.get(&good.id))
-                .map_or_else(|| good.category_supplied(class, 1), |&v| u128::from(v));
-            (supply != 0).then_some((index, supply))
-        })
-        .collect::<Vec<_>>();
-    members.sort_by(|&a, &b| compare_class_rate(prices, a, b));
-    Ok(members.into_iter().map(|(index, _)| index).collect())
+    Ok(building_class_ranking_with_supply(rules, prices, class)?
+        .into_iter()
+        .map(|(index, _)| index)
+        .collect())
 }
 
 /// Cheapest maintenance good in `class`, matching `building_class_ranking(...).first()` without allocating.
-fn cheapest_building_class_member(
+pub(crate) fn cheapest_building_class_member(
     rules: &crate::Rules,
     prices: &[u64],
     class: &str,
@@ -73,20 +82,14 @@ fn cheapest_building_class_member(
             "price dimensions",
         ));
     }
-    let overrides = rules.building_class_values.get(class);
     let mut best: Option<(usize, u128)> = None;
-    for (index, good) in rules.goods.iter().enumerate() {
-        let supply = overrides
-            .and_then(|values| values.get(&good.id))
-            .map_or_else(|| good.category_supplied(class, 1), |&v| u128::from(v));
-        if supply == 0 {
-            continue;
-        }
+    let _ = rules.for_each_building_class_member::<()>(class, |index, supply| {
         let candidate = (index, supply);
         if best.is_none_or(|cur| compare_class_rate(prices, candidate, cur).is_lt()) {
             best = Some(candidate);
         }
-    }
+        Ok(())
+    });
     Ok(best)
 }
 

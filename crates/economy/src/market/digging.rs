@@ -187,12 +187,16 @@ impl<'a> PlaceDigging<'a> {
         if possible.is_empty() {
             return Ok(());
         }
-        let mut view = locks
-            .supply_view(place, rules)
+        locks
+            .validate_against(place, rules)
             .ok_or_else(|| missing_data("digging.own".into(), "invalid estate locks"))?;
         for receiver in 0..place.buildings.len() {
-            let Some(plan) =
-                crate::budget::building_plan(rules, place, &mut view, receiver, prices)?
+            let bview = locks
+                .building_supply_view_unchecked(place, receiver, rules)
+                .ok_or_else(|| missing_data("digging.own".into(), "invalid estate locks"))?;
+            let Some(plan) = crate::budget::building_plan_for_view(
+                rules, place, place, bview, receiver, prices,
+            )?
             else {
                 continue;
             };

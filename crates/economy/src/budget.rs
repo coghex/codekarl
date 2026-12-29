@@ -632,11 +632,29 @@ pub(crate) fn building_plan_readonly(
     index: usize,
     prices: &[u64],
 ) -> Result<Option<std::sync::Arc<crate::supply::StockPlan>>, DataError> {
+    building_plan_for_view(
+        rules,
+        place,
+        supply,
+        std::borrow::Cow::Borrowed(&supply.buildings[index]),
+        index,
+        prices,
+    )
+}
+
+/// Plan one building from an explicit lock-masked building view (`Cow::Borrowed` or `Cow::Owned`)
+/// using `cache_place`'s `supply_cache` and `supply_year` without cloning [`PlaceState`].
+pub(crate) fn building_plan_for_view(
+    rules: &Rules,
+    place: &PlaceState,
+    cache_place: &PlaceState,
+    building_view: std::borrow::Cow<'_, crate::BuildingState>,
+    index: usize,
+    prices: &[u64],
+) -> Result<Option<std::sync::Arc<crate::supply::StockPlan>>, DataError> {
     let building = &place.buildings[index];
     let definition = rules
-        .buildings
-        .iter()
-        .find(|item| item.id == building.kind)
+        .building_def(&building.kind)
         .ok_or_else(|| missing_data("supply.orders".into(), "unknown building"))?;
     if crate::building_condition::standing_units(definition, building)
         .map_err(|problem| missing_data("supply.orders".into(), problem))?
@@ -648,11 +666,18 @@ pub(crate) fn building_plan_readonly(
         .condition
         .repair_reserve
         .contains_key(&crate::building_condition::RepairSource::Building);
-    if supply.buildings[index].storehouse_accounts.is_none() && !has_building_reserve {
-        return crate::supply::cached_plan_arc(rules, supply, index, prices, "supply.orders")
-            .map(Some);
+    if building_view.storehouse_accounts.is_none() && !has_building_reserve {
+        return crate::supply::cached_plan_arc_for_building(
+            rules,
+            cache_place,
+            &building_view,
+            index,
+            prices,
+            "supply.orders",
+        )
+        .map(Some);
     }
-    let mut bview = supply.buildings[index].clone();
+    let mut bview = building_view.into_owned();
     if let Some(communal) = bview
         .storehouse_accounts
         .as_ref()
@@ -665,7 +690,7 @@ pub(crate) fn building_plan_readonly(
         rules,
         &bview,
         building,
-        supply.supply_year,
+        cache_place.supply_year,
         prices,
     )?;
     Ok(Some(std::sync::Arc::new(plan)))
@@ -674,6 +699,7 @@ pub(crate) fn building_plan_readonly(
 /// What a building sets aside and wants to buy, before anyone's budget or its own room limits it, or nothing for one that does not
 /// stand.
 /// The building's `view` is left as the stock those wants were planned from.
+#[cfg(test)]
 pub(crate) fn building_plan(
     rules: &Rules,
     place: &PlaceState,

@@ -416,18 +416,15 @@ impl Exchange<'_> {
         let locks = self.estate_locks.unwrap_or(&empty);
         let plan = crate::status::herd_plan_with_locks(self.rules, place, locks, true)
             .ok_or_else(|| missing_data("swap.status".into(), "invalid herd plan"))?;
-        let view = if locks.is_empty() {
-            None
+        let herd = if locks.is_empty() {
+            std::borrow::Cow::Borrowed(&place.buildings[building])
         } else {
-            Some(
-                locks
-                    .supply_view(place, self.rules)
-                    .ok_or_else(|| missing_data("swap.status".into(), "invalid estate locks"))?,
-            )
+            locks
+                .building_supply_view(place, building, self.rules)
+                .ok_or_else(|| missing_data("swap.status".into(), "invalid estate locks"))?
         };
-        let herd = &view.as_ref().unwrap_or(place).buildings[building];
         let heads = herd.herds.get(species).copied().unwrap_or(0);
-        let ordinary = crate::herd_levels(self.rules, herd)?[species].0;
+        let ordinary = crate::herd_levels(self.rules, &herd)?[species].0;
         let free = heads.saturating_sub(plan.reserve[building][species]);
         Ok(nominal.min(u128::from(ordinary.min(free))))
     }

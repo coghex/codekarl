@@ -126,6 +126,60 @@ enum ConditionCheck {
     PkuMark(usize),
 }
 
+/// Pre-resolved cause-table breakdown reused across all pops in a place during an hour.
+pub(crate) struct RulesEligibilityTable<'a> {
+    has_plague: bool,
+    disease_ids: Vec<&'a str>,
+    condition_ids: Vec<(&'a str, ConditionKind)>,
+}
+
+#[derive(Clone, Copy)]
+enum ConditionKind {
+    Standard,
+    Haemochromatosis,
+    PkuMark,
+}
+
+impl<'a> RulesEligibilityTable<'a> {
+    pub(crate) fn new(rules: &'a Rules) -> Self {
+        let mut has_plague = false;
+        let mut disease_ids = Vec::new();
+        let mut condition_ids = Vec::new();
+        for cause in &rules.causes.cause {
+            match cause.category.as_str() {
+                "infectious" => {
+                    if cause.id == "plague_bubonic" || cause.id == "plague_pneumonic" {
+                        has_plague = true;
+                    } else {
+                        disease_ids.push(cause.id.as_str());
+                    }
+                }
+                "genetic" | "environmental" => {
+                    let id = match cause.id.as_str() {
+                        "haemophilia" => "bleeder",
+                        "phenylketonuria" => "pku_mark",
+                        id => id,
+                    };
+                    let kind = if id == "pku_mark" {
+                        ConditionKind::PkuMark
+                    } else if id == "haemochromatosis" {
+                        ConditionKind::Haemochromatosis
+                    } else {
+                        ConditionKind::Standard
+                    };
+                    condition_ids.push((id, kind));
+                }
+                _ => {}
+            }
+        }
+        Self {
+            has_plague,
+            disease_ids,
+            condition_ids,
+        }
+    }
+}
+
 /// Pre-resolved per-pop disease and condition pool handles for validating all 10 cells of a
 /// quiet pop without repeating `BTreeMap` lookups and binary searches on every cell.
 pub(crate) struct PopEligibilityPlan<'a> {
@@ -135,48 +189,31 @@ pub(crate) struct PopEligibilityPlan<'a> {
 }
 
 impl<'a> PopEligibilityPlan<'a> {
-    pub(crate) fn new(rules: &Rules, pop: &'a crate::PopState) -> Self {
-        let mut has_plague = false;
+    pub(crate) fn from_table(table: &RulesEligibilityTable<'_>, pop: &'a crate::PopState) -> Self {
         let mut diseases = Vec::new();
-        let mut conditions = Vec::new();
-        let has_diseases = !pop.disease_state.diseases.is_empty();
-        for cause in &rules.causes.cause {
-            match cause.category.as_str() {
-                "infectious" => {
-                    if cause.id == "plague_bubonic" || cause.id == "plague_pneumonic" {
-                        has_plague = true;
-                    } else if has_diseases
-                        && let Some(track) = pop.disease_state.diseases.get(&cause.id)
-                    {
-                        diseases.push(track);
-                    }
+        if !pop.disease_state.diseases.is_empty() {
+            for &id in &table.disease_ids {
+                if let Some(track) = pop.disease_state.diseases.get(id) {
+                    diseases.push(track);
                 }
-                "genetic" | "environmental" => {
-                    let Some(roster) = &pop.condition_states else {
-                        continue;
-                    };
-                    let id = match cause.id.as_str() {
-                        "haemophilia" => "bleeder",
-                        "phenylketonuria" => "pku_mark",
-                        id => id,
-                    };
-                    let Ok(pos) = roster.ids().binary_search_by(|s| s.as_str().cmp(id)) else {
-                        continue;
-                    };
-                    let check = if id == "pku_mark" {
-                        ConditionCheck::PkuMark(pos)
-                    } else if id == "haemochromatosis" {
-                        ConditionCheck::Haemochromatosis(pos)
-                    } else {
-                        ConditionCheck::Standard(pos)
+            }
+        }
+        let mut conditions = Vec::new();
+        if let Some(roster) = &pop.condition_states {
+            let ids = roster.ids();
+            for &(id, kind) in &table.condition_ids {
+                if let Ok(pos) = ids.binary_search_by(|s| s.as_str().cmp(id)) {
+                    let check = match kind {
+                        ConditionKind::PkuMark => ConditionCheck::PkuMark(pos),
+                        ConditionKind::Haemochromatosis => ConditionCheck::Haemochromatosis(pos),
+                        ConditionKind::Standard => ConditionCheck::Standard(pos),
                     };
                     conditions.push(check);
                 }
-                _ => {}
             }
         }
         Self {
-            has_plague,
+            has_plague: table.has_plague,
             diseases,
             conditions,
         }

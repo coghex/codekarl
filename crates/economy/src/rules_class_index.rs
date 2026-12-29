@@ -1,0 +1,762 @@
+//! Derived category, good-id, and building-definition lookup index for an immutable [`Rules`].
+
+use std::collections::{BTreeSet, HashMap};
+
+use crate::{BuildingType, Rules};
+
+/// Derived lookup tables cached lazily on [`crate::supply::RulesIdentity`].
+///
+/// Shares the immutability contract of [`crate::supply::RulesIdentity`]: `goods` and `buildings`
+/// are treated as immutable once indexed, and cloning [`Rules`] or calling
+/// [`Rules::invalidate_derived_caches`] resets both this index and `supply::Cache`.
+/// Building-class overrides (`rules.building_class_values`) are always merged live without
+/// heap allocation on the common path so in-place overrides remain immediately visible.
+#[derive(Debug)]
+pub(crate) struct RulesClassIndex {
+    goods_len: usize,
+    buildings_len: usize,
+    category_members: HashMap<String, Vec<(usize, u128)>>,
+    good_indices_by_id: HashMap<String, Vec<usize>>,
+    fuel_members: Vec<(usize, u128)>,
+    fuel_supply: Vec<u128>,
+    tools_supply: Vec<u128>,
+    building_by_id: HashMap<String, usize>,
+}
+
+impl RulesClassIndex {
+    /// Build the exact lookup index from `rules`.
+    #[must_use]
+    pub(crate) fn build(rules: &Rules) -> Self {
+        let mut categories = BTreeSet::new();
+        let mut good_indices_by_id: HashMap<String, Vec<usize>> =
+            HashMap::with_capacity(rules.goods.len());
+        for (index, good) in rules.goods.iter().enumerate() {
+            good_indices_by_id
+                .entry(good.id.clone())
+                .or_default()
+                .push(index);
+            for tag in &good.tags {
+                categories.insert(tag.as_str());
+            }
+        }
+
+        let mut category_members = HashMap::with_capacity(categories.len());
+        for &category in &categories {
+            let mut members = Vec::new();
+            for (index, good) in rules.goods.iter().enumerate() {
+                let supply = good.category_supplied(category, 1);
+                if supply != 0 {
+                    members.push((index, supply));
+                }
+            }
+            if !members.is_empty() {
+                category_members.insert(category.to_owned(), members);
+            }
+        }
+
+        let fuel_members = category_members.get("fuel").cloned().unwrap_or_default();
+        let mut fuel_supply = vec![0_u128; rules.goods.len()];
+        for &(index, supply) in &fuel_members {
+            fuel_supply[index] = supply;
+        }
+        let mut tools_supply = vec![0_u128; rules.goods.len()];
+        if let Some(members) = category_members.get("tools") {
+            for &(index, supply) in members {
+                tools_supply[index] = supply;
+            }
+        }
+
+        let mut building_by_id = HashMap::with_capacity(rules.buildings.len());
+        for (index, def) in rules.buildings.iter().enumerate() {
+            building_by_id.entry(def.id.clone()).or_insert(index);
+        }
+
+        Self {
+            goods_len: rules.goods.len(),
+            buildings_len: rules.buildings.len(),
+            category_members,
+            good_indices_by_id,
+            fuel_members,
+            fuel_supply,
+            tools_supply,
+            building_by_id,
+        }
+    }
+
+    #[inline]
+    fn matches_goods(&self, rules: &Rules) -> bool {
+        self.goods_len == rules.goods.len()
+    }
+
+    #[inline]
+    fn matches_buildings(&self, rules: &Rules) -> bool {
+        self.buildings_len == rules.buildings.len()
+    }
+}
+
+/// Merge sorted `base` members (with live `overrides` applied) and sorted `extras`
+/// in canonical `good_index` order without allocating.
+fn visit_merged_members<E>(
+    rules: &Rules,
+    base: &[(usize, u128)],
+    overrides: &std::collections::BTreeMap<String, u64>,
+    extras: &[(usize, u128)],
+    mut f: impl FnMut(usize, u128) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut bi = 0;
+    let mut ei = 0;
+    while bi < base.len() || ei < extras.len() {
+        let take_base = match (base.get(bi), extras.get(ei)) {
+            (Some(&(b_idx, _)), Some(&(e_idx, _))) => b_idx < e_idx,
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => break,
+        };
+        if take_base {
+            let (good_index, base_supply) = base[bi];
+            bi += 1;
+            let supply = overrides
+                .get(&rules.goods[good_index].id)
+                .map_or(base_supply, |&v| u128::from(v));
+            if supply != 0 {
+                f(good_index, supply)?;
+            }
+        } else {
+            let (good_index, supply) = extras[ei];
+            ei += 1;
+            f(good_index, supply)?;
+        }
+    }
+    Ok(())
+}
+
+impl Rules {
+    /// Reset derived runtime caches (class lookup index and supply-cache identity)
+    /// after mutating `goods` or `buildings` in place.
+    pub fn invalidate_derived_caches(&mut self) {
+        self.supply_rules_identity = crate::supply::RulesIdentity::default();
+    }
+
+    #[inline]
+    pub(crate) fn class_index(&self) -> &RulesClassIndex {
+        self.supply_rules_identity.class_index(self)
+    }
+
+    /// Invoke `f` for each `(good_index, supply)` member of `class` in canonical goods order.
+    pub(crate) fn for_each_category_member<E>(
+        &self,
+        class: &str,
+        mut f: impl FnMut(usize, u128) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let index = self.class_index();
+        if index.matches_goods(self) {
+            if let Some(members) = index.category_members.get(class) {
+                for &(good_index, supply) in members {
+                    f(good_index, supply)?;
+                }
+            }
+            return Ok(());
+        }
+        for (good_index, good) in self.goods.iter().enumerate() {
+            let supply = good.category_supplied(class, 1);
+            if supply != 0 {
+                f(good_index, supply)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Invoke `f` for each `(good_index, supply)` member of building maintenance `class`
+    /// in canonical goods order, merging live `building_class_values` overrides without
+    /// heap allocation whenever at most 16 untagged override members exist.
+    pub(crate) fn for_each_building_class_member<E>(
+        &self,
+        class: &str,
+        mut f: impl FnMut(usize, u128) -> Result<(), E>,
+    ) -> Result<(), E> {
+        const STACK_EXTRAS: usize = 16;
+        let overrides = self.building_class_values.get(class);
+        let index = self.class_index();
+        if index.matches_goods(self) {
+            let base = index
+                .category_members
+                .get(class)
+                .map_or(&[][..], Vec::as_slice);
+            let Some(overrides) = overrides else {
+                for &(good_index, supply) in base {
+                    f(good_index, supply)?;
+                }
+                return Ok(());
+            };
+            let mut stack_extras = [(0_usize, 0_u128); STACK_EXTRAS];
+            let mut stack_len = 0_usize;
+            let mut spill_extras: Option<Vec<(usize, u128)>> = None;
+            for (good_id, &override_value) in overrides {
+                if override_value == 0 {
+                    continue;
+                }
+                if let Some(indices) = index.good_indices_by_id.get(good_id) {
+                    for &good_index in indices {
+                        if base.binary_search_by_key(&good_index, |&(i, _)| i).is_err() {
+                            let entry = (good_index, u128::from(override_value));
+                            if let Some(vec) = &mut spill_extras {
+                                vec.push(entry);
+                            } else if stack_len < STACK_EXTRAS {
+                                stack_extras[stack_len] = entry;
+                                stack_len += 1;
+                            } else {
+                                let mut vec = Vec::with_capacity(STACK_EXTRAS + 4);
+                                vec.extend_from_slice(&stack_extras);
+                                vec.push(entry);
+                                spill_extras = Some(vec);
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(mut extras) = spill_extras {
+                extras.sort_unstable_by_key(|&(good_index, _)| good_index);
+                return visit_merged_members(self, base, overrides, &extras, f);
+            }
+            if stack_len > 1 {
+                stack_extras[..stack_len].sort_unstable_by_key(|&(good_index, _)| good_index);
+            }
+            return visit_merged_members(self, base, overrides, &stack_extras[..stack_len], f);
+        }
+        for (good_index, good) in self.goods.iter().enumerate() {
+            let supply = overrides
+                .and_then(|values| values.get(&good.id))
+                .map_or_else(|| good.category_supplied(class, 1), |&v| u128::from(v));
+            if supply != 0 {
+                f(good_index, supply)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[inline]
+    pub(crate) fn for_each_fuel_member<E>(
+        &self,
+        mut f: impl FnMut(usize, u128) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let index = self.class_index();
+        if index.matches_goods(self) {
+            for &(good_index, supply) in &index.fuel_members {
+                f(good_index, supply)?;
+            }
+            return Ok(());
+        }
+        for (good_index, good) in self.goods.iter().enumerate() {
+            let supply = good.category_supplied("fuel", 1);
+            if supply != 0 {
+                f(good_index, supply)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[inline]
+    pub(crate) fn fuel_supply(&self, good_index: usize) -> u128 {
+        let index = self.class_index();
+        if index.matches_goods(self) {
+            return index.fuel_supply.get(good_index).copied().unwrap_or(0);
+        }
+        self.goods
+            .get(good_index)
+            .map_or(0, |good| good.category_supplied("fuel", 1))
+    }
+
+    #[inline]
+    pub(crate) fn is_home_fuel(&self, good_index: usize) -> bool {
+        self.fuel_supply(good_index) > 0
+            && self
+                .goods
+                .get(good_index)
+                .is_some_and(|good| good.category == "fuel")
+    }
+
+    #[inline]
+    pub(crate) fn tools_supply(&self, good_index: usize) -> u128 {
+        let index = self.class_index();
+        if index.matches_goods(self) {
+            return index.tools_supply.get(good_index).copied().unwrap_or(0);
+        }
+        self.goods
+            .get(good_index)
+            .map_or(0, |good| good.category_supplied("tools", 1))
+    }
+
+    #[inline]
+    pub(crate) fn building_def(&self, kind: &str) -> Option<&BuildingType> {
+        let index = self.class_index();
+        if index.matches_buildings(self) {
+            return index
+                .building_by_id
+                .get(kind)
+                .and_then(|&idx| self.buildings.get(idx));
+        }
+        self.buildings.iter().find(|item| item.id == kind)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use ck_sim::exact_ratio::ExactRatio;
+
+    use crate::{
+        building_condition, fuel,
+        supply::{Input, Purpose, target_cap_bounded},
+    };
+
+    fn collect_category(rules: &crate::Rules, class: &str) -> Vec<(usize, u128)> {
+        let mut out = Vec::new();
+        let _ = rules.for_each_category_member::<()>(class, |i, s| {
+            out.push((i, s));
+            Ok(())
+        });
+        out
+    }
+
+    fn collect_building_class(rules: &crate::Rules, class: &str) -> Vec<(usize, u128)> {
+        let mut out = Vec::new();
+        let _ = rules.for_each_building_class_member::<()>(class, |i, s| {
+            out.push((i, s));
+            Ok(())
+        });
+        out
+    }
+
+    #[test]
+    fn clone_resets_class_index_and_in_place_building_overrides_stay_live() {
+        let mut rules = crate::fixtures::rules();
+        let before = collect_category(&rules, "fuel");
+        assert!(!before.is_empty());
+
+        let mut cloned = rules.clone();
+        let extra_index = cloned.goods.len();
+        let mut extra = cloned.goods[0].clone();
+        extra.id = "test_clone_fuel".into();
+        extra.tags = vec!["fuel".into()];
+        extra.supplies = BTreeMap::from([("fuel".into(), 2500)]);
+        cloned.goods.push(extra);
+        assert_eq!(cloned.fuel_supply(extra_index), 2500);
+        assert!(collect_category(&cloned, "fuel").contains(&(extra_index, 2500)));
+
+        // Mutating building_class_values IN PLACE on already-indexed rules must take effect immediately.
+        let fuel_id = cloned.goods[extra_index].id.clone();
+        assert!(
+            collect_building_class(&cloned, "fuel")
+                .iter()
+                .any(|&(idx, _)| idx == extra_index)
+        );
+        cloned
+            .building_class_values
+            .entry("fuel".into())
+            .or_default()
+            .insert(fuel_id, 0);
+        assert!(
+            !collect_building_class(&cloned, "fuel")
+                .iter()
+                .any(|&(idx, _)| idx == extra_index)
+        );
+        // Adding overrides for untagged goods also takes effect immediately in canonical order.
+        let first_id = rules.goods[0].id.clone();
+        let third_id = rules.goods[2].id.clone();
+        let synthetic = rules
+            .building_class_values
+            .entry("synthetic_override_class".into())
+            .or_default();
+        synthetic.insert(third_id, 500);
+        synthetic.insert(first_id, 750);
+        assert_eq!(
+            collect_building_class(&rules, "synthetic_override_class"),
+            vec![(0, 750), (2, 500)]
+        );
+        assert_eq!(collect_category(&rules, "fuel"), before);
+    }
+
+    #[test]
+    fn invalidate_derived_caches_reflects_pop_and_push_replacement() {
+        let mut rules = crate::fixtures::rules();
+        let last_index = rules.goods.len() - 1;
+        // Warm both goods and buildings indices before replacing the last entries.
+        let _ = rules.fuel_supply(last_index);
+        let last_building_id = rules.buildings.last().unwrap().id.clone();
+        assert!(rules.building_def(&last_building_id).is_some());
+
+        let popped = rules.goods.pop().unwrap();
+        let mut replacement = popped;
+        replacement.id = "replacement_nonfuel".into();
+        replacement.tags.clear();
+        replacement.supplies.clear();
+        rules.goods.push(replacement);
+
+        let mut popped_building = rules.buildings.pop().unwrap();
+        popped_building.id = "replacement_building".into();
+        rules.buildings.push(popped_building);
+
+        rules.invalidate_derived_caches();
+
+        let expected_fuel: Vec<(usize, u128)> = rules
+            .goods
+            .iter()
+            .enumerate()
+            .filter_map(|(i, g)| {
+                let s = g.category_supplied("fuel", 1);
+                (s != 0).then_some((i, s))
+            })
+            .collect();
+        assert_eq!(collect_category(&rules, "fuel"), expected_fuel);
+        assert_eq!(rules.fuel_supply(last_index), 0);
+        let mut stock = vec![0_u64; rules.goods.len()];
+        stock[last_index] = 10;
+        assert_eq!(fuel::fuel_holding(&rules, &stock, 0).unwrap(), 0);
+        assert!(rules.building_def(&last_building_id).is_none());
+        assert!(rules.building_def("replacement_building").is_some());
+    }
+
+    #[test]
+    fn class_index_matches_direct_scan_for_all_categories_and_building_classes() {
+        let rules = crate::fixtures::rules();
+        let prices: Vec<u64> = rules.goods.iter().map(|g| g.base_price).collect();
+        let mut classes = BTreeSet::from([
+            "fuel".to_owned(),
+            "tools".to_owned(),
+            "wood".to_owned(),
+            "stone".to_owned(),
+            "cordage".to_owned(),
+            "container".to_owned(),
+            "nonexistent_class".to_owned(),
+        ]);
+        for class in rules.building_class_values.keys() {
+            classes.insert(class.clone());
+        }
+        for class in &classes {
+            let expected_cat: Vec<(usize, u128)> = rules
+                .goods
+                .iter()
+                .enumerate()
+                .filter_map(|(i, g)| {
+                    let s = g.category_supplied(class, 1);
+                    (s != 0).then_some((i, s))
+                })
+                .collect();
+            assert_eq!(collect_category(&rules, class), expected_cat);
+
+            let expected_bldg: Vec<(usize, u128)> = rules
+                .goods
+                .iter()
+                .enumerate()
+                .filter_map(|(i, g)| {
+                    let s = building_condition::building_class_supply(&rules, g, class);
+                    (s != 0).then_some((i, s))
+                })
+                .collect();
+            assert_eq!(collect_building_class(&rules, class), expected_bldg);
+
+            let ranked =
+                fuel::class_ranking(&rules, &prices, class, &BTreeMap::new(), false).unwrap();
+            let cheapest =
+                fuel::cheapest_class_member(&rules, &prices, class, &BTreeMap::new()).unwrap();
+            assert_eq!(cheapest.map(|(i, _)| i), ranked.first().copied());
+
+            let bldg_ranked =
+                building_condition::building_class_ranking(&rules, &prices, class).unwrap();
+            let bldg_cheapest =
+                building_condition::cheapest_building_class_member(&rules, &prices, class).unwrap();
+            assert_eq!(bldg_cheapest.map(|(i, _)| i), bldg_ranked.first().copied());
+        }
+    }
+
+    #[test]
+    fn cheapest_and_target_cap_bounded_validate_quality_and_prices() {
+        let rules = crate::fixtures::rules();
+        let fuel_members = collect_category(&rules, "fuel");
+        assert!(fuel_members.len() >= 2);
+        let (first_idx, _) = fuel_members[0];
+        let (second_idx, _) = fuel_members[1];
+        let first_id = rules.goods[first_idx].id.clone();
+        let second_id = rules.goods[second_idx].id.clone();
+
+        let mut prices: Vec<u64> = rules.goods.iter().map(|g| g.base_price).collect();
+        prices[first_idx] = 100_000;
+        prices[second_idx] = 1;
+
+        for bad_id in [first_id, second_id] {
+            let bad_quality = BTreeMap::from([(bad_id, 0_u64)]);
+            assert_eq!(
+                fuel::cheapest_class_member(&rules, &prices, "fuel", &bad_quality),
+                Err(crate::missing_data(
+                    "class.quality".to_owned(),
+                    "quality must be positive",
+                ))
+            );
+            let mut place = crate::swap_tests::place(&rules, 1);
+            let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+            let purpose = Purpose {
+                input: Input::Class {
+                    id: "fuel".into(),
+                    quality: bad_quality,
+                },
+                target: ExactRatio::from(10_u64),
+                daily_use: None,
+                backed: BTreeMap::new(),
+            };
+            assert_eq!(
+                target_cap_bounded(
+                    &rules,
+                    &place.buildings[farm],
+                    &prices,
+                    second_idx,
+                    std::slice::from_ref(&purpose),
+                ),
+                Err(crate::missing_data(
+                    "class.quality".to_owned(),
+                    "quality must be positive",
+                ))
+            );
+        }
+
+        // Also test a later non-winning zero-quality member after a valid cheaper first member.
+        prices[first_idx] = 1;
+        prices[second_idx] = 100_000;
+        let later_bad = BTreeMap::from([(rules.goods[second_idx].id.clone(), 0_u64)]);
+        assert_eq!(
+            fuel::cheapest_class_member(&rules, &prices, "fuel", &later_bad),
+            Err(crate::missing_data(
+                "class.quality".to_owned(),
+                "quality must be positive",
+            ))
+        );
+
+        let mut place = crate::swap_tests::place(&rules, 1);
+        let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+        let short_prices = &prices[..prices.len() - 1];
+        assert_eq!(
+            fuel::cheapest_class_member(&rules, short_prices, "fuel", &BTreeMap::new()),
+            Err(crate::missing_data(
+                "class.prices".to_owned(),
+                "price dimensions do not match goods",
+            ))
+        );
+        assert_eq!(
+            target_cap_bounded(
+                &rules,
+                &place.buildings[farm],
+                short_prices,
+                second_idx,
+                &[Purpose {
+                    input: Input::Class {
+                        id: "fuel".into(),
+                        quality: BTreeMap::new(),
+                    },
+                    target: ExactRatio::from(10_u64),
+                    daily_use: None,
+                    backed: BTreeMap::new(),
+                }],
+            ),
+            Err(crate::missing_data(
+                "class.prices".to_owned(),
+                "price dimensions do not match goods",
+            ))
+        );
+    }
+
+    #[test]
+    fn target_cap_bounded_preserves_ranked_spoilage_error_precedence() {
+        let mut rules = crate::fixtures::rules();
+        let fuel_members = collect_category(&rules, "fuel");
+        assert!(fuel_members.len() >= 2);
+        let (first_idx, _) = fuel_members[0];
+        let (second_idx, _) = fuel_members[1];
+        let first_id = rules.goods[first_idx].id.clone();
+        let second_id = rules.goods[second_idx].id.clone();
+
+        let mut prices: Vec<u64> = rules.goods.iter().map(|g| g.base_price).collect();
+        prices[first_idx] = 100_000;
+        prices[second_idx] = 1;
+
+        let mut place = crate::swap_tests::place(&rules, 1);
+        let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+        let farm_def = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
+        rules.goods[first_idx].tags.push("test_conflict_a".into());
+        rules.goods[first_idx].tags.push("test_conflict_b".into());
+        rules.goods[second_idx].tags.push("test_conflict_a".into());
+        rules.goods[second_idx].tags.push("test_conflict_b".into());
+        farm_def
+            .spoil_pm
+            .classes
+            .insert("test_conflict_a".into(), 900);
+        farm_def
+            .spoil_pm
+            .classes
+            .insert("test_conflict_b".into(), 1100);
+        rules.invalidate_derived_caches();
+
+        // Quality validation must still precede spoilage validation.
+        let bad_quality_purpose = Purpose {
+            input: Input::Class {
+                id: "fuel".into(),
+                quality: BTreeMap::from([(first_id.clone(), 0_u64)]),
+            },
+            target: ExactRatio::from(10_u64),
+            daily_use: None,
+            backed: BTreeMap::new(),
+        };
+        assert_eq!(
+            target_cap_bounded(
+                &rules,
+                &place.buildings[farm],
+                &prices,
+                second_idx,
+                &[bad_quality_purpose],
+            ),
+            Err(crate::missing_data(
+                "class.quality".to_owned(),
+                "quality must be positive",
+            ))
+        );
+
+        // With valid quality, ranked order checks cheaper second_idx before first_idx.
+        let valid_purpose = Purpose {
+            input: Input::Class {
+                id: "fuel".into(),
+                quality: BTreeMap::new(),
+            },
+            target: ExactRatio::from(10_u64),
+            daily_use: None,
+            backed: BTreeMap::new(),
+        };
+        let err = target_cap_bounded(
+            &rules,
+            &place.buildings[farm],
+            &prices,
+            second_idx,
+            &[valid_purpose],
+        )
+        .unwrap_err();
+        assert!(
+            err.problem.contains(&second_id),
+            "expected cheaper member {second_id} error first, got: {err}"
+        );
+        assert!(!err.problem.contains(&first_id));
+    }
+
+    #[test]
+    fn target_cap_bounded_building_class_preserves_ranked_and_tie_error_precedence_with_live_override()
+     {
+        let mut rules = crate::fixtures::rules();
+        let fuel_members = collect_category(&rules, "fuel");
+        assert!(fuel_members.len() >= 2);
+        let (first_idx, _) = fuel_members[0];
+        let (second_idx, _) = fuel_members[1];
+        let first_id = rules.goods[first_idx].id.clone();
+        let second_id = rules.goods[second_idx].id.clone();
+
+        // Warm index first, then add an untagged live override member into a synthetic building class.
+        let _ = rules.fuel_supply(first_idx);
+        let class_name = "synthetic_bldg_err";
+        let overrides = rules
+            .building_class_values
+            .entry(class_name.into())
+            .or_default();
+        overrides.insert(first_id.clone(), 1000);
+        overrides.insert(second_id.clone(), 1000);
+
+        let mut place = crate::swap_tests::place(&rules, 1);
+        let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+        let farm_def = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
+        rules.goods[first_idx].tags.push("bldg_conflict_a".into());
+        rules.goods[first_idx].tags.push("bldg_conflict_b".into());
+        rules.goods[second_idx].tags.push("bldg_conflict_a".into());
+        rules.goods[second_idx].tags.push("bldg_conflict_b".into());
+        farm_def
+            .spoil_pm
+            .classes
+            .insert("bldg_conflict_a".into(), 900);
+        farm_def
+            .spoil_pm
+            .classes
+            .insert("bldg_conflict_b".into(), 1100);
+
+        let purpose = Purpose {
+            input: Input::BuildingClass(class_name.into()),
+            target: ExactRatio::from(10_u64),
+            daily_use: None,
+            backed: BTreeMap::new(),
+        };
+
+        // Reversed effective-price order: cheaper second_idx reports first.
+        let mut prices: Vec<u64> = rules.goods.iter().map(|g| g.base_price).collect();
+        prices[first_idx] = 500;
+        prices[second_idx] = 100;
+        let err = target_cap_bounded(
+            &rules,
+            &place.buildings[farm],
+            &prices,
+            second_idx,
+            std::slice::from_ref(&purpose),
+        )
+        .unwrap_err();
+        assert!(
+            err.problem.contains(&second_id),
+            "expected cheaper override {second_id} error first, got: {err}"
+        );
+
+        // Equal effective-price tie: earlier canonical index first_idx reports first.
+        prices[first_idx] = 200;
+        prices[second_idx] = 200;
+        let tie_err = target_cap_bounded(
+            &rules,
+            &place.buildings[farm],
+            &prices,
+            second_idx,
+            &[purpose],
+        )
+        .unwrap_err();
+        assert!(
+            tie_err.problem.contains(&first_id),
+            "expected canonical tie winner {first_id} error first, got: {tie_err}"
+        );
+    }
+
+    #[test]
+    fn fuel_holding_overflow_returns_exact_data_error_and_single_member_succeeds() {
+        let mut rules = crate::fixtures::rules();
+        let fuel_indices: Vec<usize> = rules
+            .goods
+            .iter()
+            .enumerate()
+            .filter_map(|(i, g)| g.supplies.contains_key("fuel").then_some(i))
+            .collect();
+        assert!(fuel_indices.len() >= 2);
+        let (first, second) = (fuel_indices[0], fuel_indices[1]);
+        rules.goods[first].supplies.insert("fuel".into(), u64::MAX);
+        rules.goods[second].supplies.insert("fuel".into(), u64::MAX);
+        rules.invalidate_derived_caches();
+
+        let single_expected = u128::from(u64::MAX) * u128::from(u64::MAX);
+        let mut stock_first = vec![0_u64; rules.goods.len()];
+        stock_first[first] = u64::MAX;
+        assert_eq!(
+            fuel::fuel_holding(&rules, &stock_first, 0).unwrap(),
+            single_expected
+        );
+
+        let mut stock_second = vec![0_u64; rules.goods.len()];
+        stock_second[second] = u64::MAX;
+        assert_eq!(
+            fuel::fuel_holding(&rules, &stock_second, 0).unwrap(),
+            single_expected
+        );
+
+        let mut stock_both = vec![0_u64; rules.goods.len()];
+        stock_both[first] = u64::MAX;
+        stock_both[second] = u64::MAX;
+        let err = fuel::fuel_holding(&rules, &stock_both, 0).unwrap_err();
+        assert_eq!(err.entry, "fuel.holding");
+        assert_eq!(err.problem, "holding overflow");
+    }
+}

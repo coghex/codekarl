@@ -145,25 +145,23 @@ pub(super) fn building_market_sells(
                 accounts.communal.as_slice()
             });
         let spare = fuel::fuel_spare(rules, available, 0, 0, prices)?;
-        let survival: Vec<_> = rules
-            .goods
-            .iter()
-            .enumerate()
-            .map(|(index, good)| {
-                if good.category_supplied("fuel", 1) > 0 {
-                    available[index] - spare[index]
-                } else {
-                    0
-                }
-            })
-            .collect();
         let cached_plan_guard;
+        let survival: Vec<u64>;
         let protected: &[u64] =
             if building.storehouse_accounts.is_none() && !building.level_records.is_empty() {
                 cached_plan_guard =
                     supply::cached_plan_arc(rules, place, building_index, prices, "supply.offers")?;
                 &cached_plan_guard.protected
             } else {
+                survival = (0..rules.goods.len())
+                    .map(|index| {
+                        if rules.fuel_supply(index) > 0 {
+                            available[index] - spare[index]
+                        } else {
+                            0
+                        }
+                    })
+                    .collect();
                 &survival
             };
         for (index, units) in spare.into_iter().enumerate() {
@@ -184,9 +182,7 @@ pub(super) fn building_market_sells(
             let pop = &place.pops[pop_index];
             let targets = owner_food_targets(rules, &pop.kind, people)?;
             for (good_index, good) in rules.goods.iter().enumerate() {
-                if good.kcal == 0
-                    || good.category_supplied("fuel", 1) > 0
-                    || live[good_index].is_some()
+                if good.kcal == 0 || rules.fuel_supply(good_index) > 0 || live[good_index].is_some()
                 {
                     continue;
                 }
@@ -199,7 +195,7 @@ pub(super) fn building_market_sells(
             }
         }
         for (good_index, good) in rules.goods.iter().enumerate() {
-            if good.category_supplied("fuel", 1) > 0 {
+            if rules.fuel_supply(good_index) > 0 {
                 continue;
             }
             if let Some(species) = live[good_index] {

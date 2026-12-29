@@ -485,7 +485,7 @@ pub struct Ledger {
 
 /// Saved noon-to-noon expectations and lazy cause-credit progress for one cell.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DayPlan {
+struct DayPlanInner {
     ledger: Ledger,
     expected: Vec<ExactRatio>,
     /// The combined steady and disease accrual at each hour of the plan.
@@ -494,6 +494,23 @@ pub struct DayPlan {
     next_hour: u8,
     /// Number of hours already accrued to individual steady credits.
     credited_hours: u8,
+}
+
+/// Saved plan for one sex-and-stage cell, backed by copy-on-write [`std::sync::Arc`]
+/// storage so read-only [`crate::PlaceState`] clones share the plan in O(1).
+#[derive(Clone, PartialEq, Eq)]
+pub struct DayPlan(std::sync::Arc<DayPlanInner>);
+
+impl std::fmt::Debug for DayPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DayPlan")
+            .field("ledger", &self.0.ledger)
+            .field("expected", &self.0.expected)
+            .field("hourly_totals", &self.0.hourly_totals)
+            .field("next_hour", &self.0.next_hour)
+            .field("credited_hours", &self.0.credited_hours)
+            .finish()
+    }
 }
 
 /// Saved plans for the ten sex-and-stage cells in stable population order.
@@ -551,7 +568,7 @@ impl DayPlan {
     /// Named characters read infectious odds from these values without debiting them.
     #[must_use]
     pub fn expected(&self) -> &[ExactRatio] {
-        &self.expected
+        &self.0.expected
     }
 
     /// Start a plan using cause expectations in millionths and stable table order.
@@ -562,13 +579,13 @@ impl DayPlan {
             return None;
         }
         let hourly_totals = Self::hourly_totals(&expected, causes)?;
-        Some(Self {
+        Some(Self(std::sync::Arc::new(DayPlanInner {
             ledger,
             expected,
             hourly_totals,
             next_hour: 0,
             credited_hours: 0,
-        })
+        })))
     }
 
     fn hourly_totals(expected: &[ExactRatio], causes: &Causes) -> Option<Vec<ExactRatio>> {
@@ -613,26 +630,27 @@ impl DayPlan {
     /// Verify the saved hourly totals against the current cause table.
     #[must_use]
     pub fn valid_for(&self, causes: &Causes) -> bool {
-        Self::hourly_totals(&self.expected, causes)
-            .is_some_and(|totals| totals == self.hourly_totals)
+        Self::hourly_totals(&self.0.expected, causes)
+            .is_some_and(|totals| totals == self.0.hourly_totals)
     }
 
     /// Accrue the next plan hour and any separately computed cold expectation.
     /// Returns false without mutation for a mismatched table or invalid input.
     pub fn hour(&mut self, causes: &Causes, cold_index: usize, cold: &ExactRatio) -> bool {
-        if self.next_hour >= 24
-            || causes.cause.len() != self.expected.len()
-            || cold_index >= self.expected.len()
+        if self.0.next_hour >= 24
+            || causes.cause.len() != self.0.expected.len()
+            || cold_index >= self.0.expected.len()
             || causes.cause[cold_index].id != "cold"
-            || self.expected[cold_index] != ExactRatio::ZERO
+            || self.0.expected[cold_index] != ExactRatio::ZERO
             || cold < &ExactRatio::ZERO
         {
             return false;
         }
-        self.ledger.carry += &self.hourly_totals[usize::from(self.next_hour)];
-        self.ledger.carry += cold;
-        self.ledger.credits[cold_index] += cold;
-        self.next_hour += 1;
+        let inner = std::sync::Arc::make_mut(&mut self.0);
+        inner.ledger.carry += &inner.hourly_totals[usize::from(inner.next_hour)];
+        inner.ledger.carry += cold;
+        inner.ledger.credits[cold_index] += cold;
+        inner.next_hour += 1;
         true
     }
 
@@ -645,28 +663,28 @@ impl DayPlan {
         cold_index: usize,
         cold: &ExactRatio,
     ) -> Option<(ExactRatio, Option<ExactRatio>, u8)> {
-        if self.next_hour >= 24
-            || causes.cause.len() != self.expected.len()
-            || cold_index >= self.expected.len()
+        if self.0.next_hour >= 24
+            || causes.cause.len() != self.0.expected.len()
+            || cold_index >= self.0.expected.len()
             || causes.cause[cold_index].id != "cold"
-            || self.expected[cold_index] != ExactRatio::ZERO
+            || self.0.expected[cold_index] != ExactRatio::ZERO
             || cold < &ExactRatio::ZERO
         {
             return None;
         }
-        let hourly = &self.hourly_totals[usize::from(self.next_hour)];
+        let hourly = &self.0.hourly_totals[usize::from(self.0.next_hour)];
         let mut carry = if hourly.is_zero() {
-            self.ledger.carry.clone()
+            self.0.ledger.carry.clone()
         } else {
-            &self.ledger.carry + hourly
+            &self.0.ledger.carry + hourly
         };
         let cold_credit = if cold.is_zero() {
             None
         } else {
             carry += cold;
-            Some(&self.ledger.credits[cold_index] + cold)
+            Some(&self.0.ledger.credits[cold_index] + cold)
         };
-        Some((carry, cold_credit, self.next_hour + 1))
+        Some((carry, cold_credit, self.0.next_hour + 1))
     }
 
     /// Applies the scalar updates produced by [`Self::preview_hour`].
@@ -677,92 +695,129 @@ impl DayPlan {
         cold_credit: Option<ExactRatio>,
         next_hour: u8,
     ) {
-        self.ledger.carry = carry;
+        let inner = std::sync::Arc::make_mut(&mut self.0);
+        inner.ledger.carry = carry;
         if let Some(cold_credit) = cold_credit {
-            self.ledger.credits[cold_index] = cold_credit;
+            inner.ledger.credits[cold_index] = cold_credit;
         }
-        self.next_hour = next_hour;
+        inner.next_hour = next_hour;
     }
 
-    fn bring_credits_current(&mut self, causes: &Causes) -> bool {
-        if causes.cause.len() != self.expected.len() {
-            return false;
+    fn compute_credit_additions(inner: &DayPlanInner, causes: &Causes) -> Option<CreditAdditions> {
+        if causes.cause.len() != inner.expected.len() {
+            return None;
         }
         // A complete, normalized day credits each cause by its exact daily
         // expectation. This also avoids repeatedly reducing 24 fractions.
-        if self.credited_hours == 0
-            && self.next_hour == 24
+        if inner.credited_hours == 0
+            && inner.next_hour == 24
             && causes
                 .cause
                 .iter()
                 .all(|c| c.hours.len() == 24 && c.hours.iter().any(|&v| v != 0))
         {
-            for (credit, amount) in self.ledger.credits.iter_mut().zip(&self.expected) {
-                *credit += amount;
-            }
-            self.credited_hours = self.next_hour;
-            return true;
+            return Some(CreditAdditions::FullExpected);
         }
-        let mut additions = vec![ExactRatio::ZERO; self.expected.len()];
-        for k in self.credited_hours..self.next_hour {
+        let mut additions = vec![ExactRatio::ZERO; inner.expected.len()];
+        for k in inner.credited_hours..inner.next_hour {
             let clock_hour = (usize::from(k) + 12) % 24;
             for (i, cause) in causes.cause.iter().enumerate() {
-                if self.expected[i].is_zero() {
+                if inner.expected[i].is_zero() {
                     if cause.hours.get(clock_hour).is_none() || cause.hours.iter().all(|&v| v == 0)
                     {
-                        return false;
+                        return None;
                     }
                     continue;
                 }
-                let Some(share) = cause.share(clock_hour) else {
-                    return false;
-                };
-                additions[i] += &self.expected[i] * share;
+                let share = cause.share(clock_hour)?;
+                additions[i] += &inner.expected[i] * share;
             }
         }
-        for (credit, addition) in self.ledger.credits.iter_mut().zip(additions) {
-            *credit += addition;
+        Some(CreditAdditions::Delta(additions))
+    }
+
+    fn apply_credit_additions(inner: &mut DayPlanInner, update: CreditAdditions) {
+        match update {
+            CreditAdditions::FullExpected => {
+                for (credit, amount) in inner.ledger.credits.iter_mut().zip(&inner.expected) {
+                    *credit += amount;
+                }
+            }
+            CreditAdditions::Delta(additions) => {
+                for (credit, addition) in inner.ledger.credits.iter_mut().zip(additions) {
+                    *credit += addition;
+                }
+            }
         }
-        self.credited_hours = self.next_hour;
+        inner.credited_hours = inner.next_hour;
+    }
+
+    #[cfg(test)]
+    fn bring_credits_current(&mut self, causes: &Causes) -> bool {
+        let Some(update) = Self::compute_credit_additions(&self.0, causes) else {
+            return false;
+        };
+        Self::apply_credit_additions(std::sync::Arc::make_mut(&mut self.0), update);
         true
     }
 
     /// Take one due death after updating its cause credits, or leave it due.
     pub fn take(&mut self, causes: &Causes, eligible: &[bool]) -> Option<usize> {
-        if self.ledger.carry < ExactRatio::from(1_000_000)
-            || eligible.len() != self.expected.len()
-            || !self.bring_credits_current(causes)
+        if self.0.ledger.carry < ExactRatio::from(1_000_000)
+            || eligible.len() != self.0.expected.len()
         {
             return None;
         }
-        self.ledger.take(eligible)
+        let update = Self::compute_credit_additions(&self.0, causes)?;
+        if self.0.credited_hours == self.0.next_hour
+            && !self
+                .0
+                .ledger
+                .credits
+                .iter()
+                .zip(eligible)
+                .any(|(credit, &ok)| ok && credit > &ExactRatio::ZERO)
+        {
+            return None;
+        }
+        let inner = std::sync::Arc::make_mut(&mut self.0);
+        Self::apply_credit_additions(inner, update);
+        inner.ledger.take(eligible)
     }
 
     /// Close all 24 hours and cap credits to live pools at noon.
     #[must_use]
-    pub fn finish(mut self, causes: &Causes, eligible_counts: &[u64]) -> Option<Ledger> {
-        if self.next_hour != 24
-            || !self.bring_credits_current(causes)
-            || !self.ledger.cap_at_noon(eligible_counts)
-        {
+    pub fn finish(self, causes: &Causes, eligible_counts: &[u64]) -> Option<Ledger> {
+        if self.0.next_hour != 24 || eligible_counts.len() != self.0.ledger.credits.len() {
             return None;
         }
-        Some(self.ledger)
+        let update = Self::compute_credit_additions(&self.0, causes)?;
+        let mut inner = std::sync::Arc::unwrap_or_clone(self.0);
+        Self::apply_credit_additions(&mut inner, update);
+        if !inner.ledger.cap_at_noon(eligible_counts) {
+            return None;
+        }
+        Some(inner.ledger)
     }
+}
+
+enum CreditAdditions {
+    FullExpected,
+    Delta(Vec<ExactRatio>),
 }
 
 impl Canonical for DayPlan {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        self.ledger.encode(out)?;
-        encode_length(self.expected.len(), out)?;
-        for amount in &self.expected {
+        self.0.ledger.encode(out)?;
+        encode_length(self.0.expected.len(), out)?;
+        for amount in &self.0.expected {
             crate::population::encode_signed(amount, out)?;
         }
-        for total in &self.hourly_totals {
+        for total in &self.0.hourly_totals {
             crate::population::encode_signed(total, out)?;
         }
-        self.next_hour.encode(out)?;
-        self.credited_hours.encode(out)
+        self.0.next_hour.encode(out)?;
+        self.0.credited_hours.encode(out)
     }
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
         let ledger = Ledger::decode(input)?;
@@ -788,13 +843,13 @@ impl Canonical for DayPlan {
                 tag: next_hour,
             });
         }
-        Ok(Self {
+        Ok(Self(std::sync::Arc::new(DayPlanInner {
             ledger,
             expected,
             hourly_totals,
             next_hour,
             credited_hours,
-        })
+        })))
     }
 }
 

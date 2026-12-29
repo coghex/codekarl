@@ -407,3 +407,40 @@ fn ck636_odds_error_keeps_counters_and_reaches_no_events_or_storage() {
             });
     }
 }
+
+#[test]
+fn named_census_rows_matches_store_and_ignores_unknown_locators() {
+    let rules = ck_economy::fixtures::shipped();
+    let state = crate::game::GameState {
+        economy: ck_economy::EconomyState {
+            places: vec![place(&rules, "zeta", &[5, 5]), place(&rules, "alpha", &[5])],
+            ..ck_economy::EconomyState::default()
+        },
+        characters: store_of(vec![
+            person(1, "zeta", 0),
+            person(2, "zeta", 0),
+            person(3, "zeta", 1),
+            person(4, "alpha", 0),
+            person(5, "ghost", 0),
+            person(6, "alpha", 9),
+        ]),
+        ..crate::game::GameState::default()
+    };
+    let rows = super::super::named_census_rows(&state, day(12)).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows["zeta"].len(), 2);
+    assert_eq!(rows["zeta"][0].men.adults, 2);
+    assert_eq!(rows["zeta"][1].men.adults, 1);
+    assert_eq!(rows["alpha"].len(), 1);
+    assert_eq!(rows["alpha"][0].men.adults, 1);
+    assert!(!rows.contains_key("ghost"));
+    // Empty store returns zeroed rows per place without failing on population_census.
+    let empty_state = crate::game::GameState {
+        economy: state.economy,
+        characters: CharacterStore::default(),
+        ..crate::game::GameState::default()
+    };
+    let empty_rows = super::super::named_census_rows(&empty_state, day(12)).unwrap();
+    assert_eq!(empty_rows["zeta"], vec![Population::default(); 2]);
+    assert_eq!(empty_rows["alpha"], vec![Population::default(); 1]);
+}

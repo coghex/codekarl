@@ -379,7 +379,8 @@ impl Book {
             fuel_data: rules
                 .goods
                 .iter()
-                .map(|g| (g.category_supplied("fuel", 1), g.base_price))
+                .enumerate()
+                .map(|(i, g)| (rules.fuel_supply(i), g.base_price))
                 .collect(),
             comfort_data: rules
                 .goods
@@ -420,9 +421,9 @@ impl Book {
             book.comfort_store.push(store);
             let mut target = Vec::with_capacity(rules.goods.len());
             let mut holding = Vec::with_capacity(rules.goods.len());
-            for (good_index, good) in rules.goods.iter().enumerate() {
+            for (good_index, &live_species) in live.iter().enumerate() {
                 let held = pop_market_holding(supply, pop_index, good_index)?;
-                if good.category_supplied("fuel", 1) > 0 {
+                if rules.fuel_supply(good_index) > 0 {
                     target.push(if comfort_groups::group_of(&groups, good_index).is_some() {
                         prep.targets[good_index]
                     } else {
@@ -432,7 +433,7 @@ impl Book {
                 } else if comfort_groups::group_of(&groups, good_index).is_some() {
                     target.push(prep.targets[good_index]);
                     holding.push(held);
-                } else if let Some(species) = live[good_index] {
+                } else if let Some(species) = live_species {
                     // The want is what the pop's herds lack of their standard levels and its jobs lack of the animal; the pop holds
                     // no animal itself but the ones its given-up jobs have on offer (11b.1).
                     target.push(
@@ -503,12 +504,11 @@ impl Book {
         )?;
         // The pop has one fuel shortfall, which each fuel states as a load count. The heat it was paid into a seller's building for an
         // animal (CK-430) spends that shortfall, whichever fuel it was paid in; it is no part of the pop's own holding.
-        let paid_heat = rules
-            .goods
-            .iter()
-            .enumerate()
-            .map(|(i, good)| self.communal[pop_index][i] * good.category_supplied("fuel", 1))
-            .sum::<u128>();
+        let mut paid_heat = 0_u128;
+        let _ = rules.for_each_fuel_member::<()>(|i, supply| {
+            paid_heat += self.communal[pop_index][i] * supply;
+            Ok(())
+        });
         let held_for_need = holding.saturating_sub(u128::from(pop.consumption.comfort_milli));
         self.need_heat[pop_index] = under_year::NeedHeat {
             held: held_for_need,
@@ -519,12 +519,9 @@ impl Book {
             .saturating_sub(paid_heat);
         let whole_target = self.fuel_target_heat[pop_index];
         self.heat_lack[pop_index] = (short, holding.saturating_add(paid_heat) < whole_target);
-        self.fuel[pop_index] = rules
-            .goods
-            .iter()
-            .enumerate()
-            .map(|(i, good)| {
-                let supply = good.category_supplied("fuel", 1);
+        self.fuel[pop_index] = (0..rules.goods.len())
+            .map(|i| {
+                let supply = rules.fuel_supply(i);
                 if supply == 0 {
                     return Ok(None);
                 }
