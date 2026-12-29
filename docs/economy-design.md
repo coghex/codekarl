@@ -570,7 +570,7 @@ monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are autho
 
 **The positions.** Each building type defines its positions per level, in data (Firm):
 - **subsistence farm:** 10 workers per level (peasants);
-- **monastery:** **5 monks and 5 labourers** per level;
+- **monastery:** **5 monks and 5 labourers** per level; where labourers are missing, monks do their work too (CK-818);
 - **storehouse:** 2 workers per level, from its owner pops (§3.18);
 - **owners on top, by coverage:**
   - 1 per 10 farm workers;
@@ -604,6 +604,18 @@ monks die").
      from the one with the largest part of its grown people of that sex without work, and of equals from the earlier in the list
      (CK-745). Named characters do not count;
   3. then **movement** (below).
+- **a job of several kinds (CK-818, CK-821)** names them in order, and each kind is asked only for the places the ones before it leave:
+
+  | Work | Asked in this order |
+  |---|---|
+  | farms | peasants, labourers |
+  | workshops and lumber camps | labourers, clergy |
+  | labourers' work of a monastery or nunnery | labourers, clergy |
+  | the monks' and nuns' own work | clergy, labourers |
+
+  Where a job seeks women or men first, it seeks them in every kind before it asks the other sex. Anybody who changes kind for a job
+  becomes its first kind. Pay is offered for the kinds that are paid; clergy never leave a place for better pay, and they are not asked
+  for harvest work. Owners who return to a level that works again, and moves inside a building, go only to a job's first kind;
 - **at the start (CK-704)** the places are filled at once. Within a building managers come first, and then the jobs that may hold the
   fewest women, so that the men are not all taken by jobs that women could do. Between households of one
   kind the start chooses as play does (CK-745), also for managers' places and for the peasants who fill an estate's empty places. Its
@@ -705,7 +717,9 @@ monks die").
 - **Store capacities are volumes** (§3.15). A receipt fits only whole units and checks both volume and the good's cap.
 - **A pop's surplus** (CK-403; owner r108–r110) is goods it is given or holds beyond its store and its own storehouse account.
   After trying its store, then its account, it passes the rest in order:
-  1. to its owned buildings, split by its owner positions; only if it owns none, to its workplaces, split by its workers;
+  1. to its owned buildings, split by its owner positions; only if it owns none, to its workplaces, split by its workers. A craft
+     workshop or lumber camp takes only goods it makes or uses. What a workshop only uses enters only the room that two months of its
+     own products do not need, less the other materials that lie there; goods stacked outside need no room (CK-821);
   2. to the place's church buildings, split by level; monasteries are marked as church buildings in the data. A building already tried
      in the first step is not tried twice. A storehouse receives into its communal account;
   3. as alms into other pops' stores: labourers in pop order, then other pops under 60 days of food, fewest whole days first and ties

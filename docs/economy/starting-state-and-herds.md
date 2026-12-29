@@ -533,6 +533,14 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
       seat beside one, are offered to adults without work in the place's peasant households. A manager's place is not offered. The jobs' aims
       and limits for women and men hold. Those hired leave with their part of the family and join the labourers of their culture and religion,
       or start such a household. Named people do not move, nobody leaves a job for this, and nobody comes from another place.
+    - **Jobs of several kinds (CK-818, CK-821).** The order of kinds is that of play (`economy-design.md`, section 3.5). At the start it runs
+      in turns:
+      - Peasants are kept for the workshops and camps, without a place yet. Labourers come to the places left there, and only then to the
+        farms and to the monks' and nuns' own work.
+      - Just before the replayed year the kept peasants take their places and become labourers with their families. The places still empty
+        are filled in passes: monasteries, nunneries and seats, then camps up to the hands that cut fuel, then workshops, and last the
+        rest of the camps. In each building labourers come first, then peasants without work, who become labourers, and then monks and nuns.
+      - Every building that hired in this turn then finds its owners again. A storehouse without a keeper asks for one once more.
     - **Managers' places (CK-722).** In the same turn, before the peasants are asked and at every place, every empty manager's place is offered
       once more to grown people without a name and without work who may hold it, in the job's order of kinds. If a demesne then still has empty
       stewards' posts, its labourer household gets that many more workers, who take them.
@@ -541,7 +549,8 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
       year; what is still owed when the game starts is dropped.
     - **Pay with no room (CK-709).** Pay that fits neither the worker's home nor their storehouse account goes to buildings the household owns
       or, if it owns none, works at. The building that paid it takes part like the others, as far as it has room. What comes back does not
-      count as made, so no new pay is due on it.
+      count as made, so no new pay is due on it. A craft workshop or lumber camp takes only goods it makes or uses, and what a workshop
+      only uses leaves its own products the room of two months, as in play (CK-821). The historical imports are not held to that room.
     - **Food pay to expect (CK-685, CK-717).** A household that works for pay starts the game with all the food its work earned in the replayed
       year in its record of food coming in, wherever that food went, a twelfth in each month. The owners of the buildings that paid have the
       same in their record of food paid out. Pay that came back (CK-709) is nobody's income.
@@ -573,7 +582,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
       - **Everything else is as before:** other goods keep each household's own limit and thirty days' stock, and so does a building's salt.
       - The routes of a new game are begun before the places are built, also when the start is read from a prepared one. A change of routes that
         moves a salt level gives another prepared start.
-    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792, 32 with CK-787, 33 with CK-802).
+    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792, 32 with CK-787, 33 with CK-802, 34 with CK-818, CK-821 and CK-823).
     1. **Historical imports.** With looks on, the opening imports goods demanded by households and buildings from reachable places.
        The replay handoff records each place's gross production and unreserved export surplus, which bound the estimated imports.
        Import quantities also depend on distance, the seeded share, survival in transit and receipt room. Cold coverage and fuel
@@ -611,6 +620,12 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
   pay, and with it what is reserved or planned for others. The second is the heat at which every home's own share of the store covers
   what that home lacks for thirty days, after its hearth and its own store. The floor holds on the morning the pan burns; the pay may
   come up to a month later. Nothing of this is saved, and play has no such rule.
+- **Hardwood for the salt barrels (CK-823).** When a lumber camp of the place cuts hardwood in the replayed year, the homes' share on
+  schedule (CK-760) and the usual receivers, the workshops among them, come first, and then every home's need for that day. After them
+  each building with salt pans is offered whole loads for the barrels of the salt that its hands can still boil that season, less the
+  hardwood it holds above its own needs. The homes' later needs come after that. A lot without a schedule serves all the homes' needs
+  before the pans. A building gets no more in the whole replay than one season's barrels, even when others have used the wood. It is a
+  delivery and not the building's make, so no payday hands it out. Others may use it before the pans boil, and the floor above holds.
 - **Later:** butchers turn live cattle into more meat than slaughter does, and buildings with room in their herds buy animals (Firm
   direction; out of scope).
 
