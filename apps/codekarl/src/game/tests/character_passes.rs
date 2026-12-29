@@ -87,6 +87,7 @@ fn economy(broken: bool) -> EconomyState {
         places: if broken {
             vec![PlaceState {
                 month_food_reference: None,
+                salted_meat_orders: 0,
                 market: ck_economy::good_market::Market(BTreeMap::from([(
                     u32::MAX,
                     ck_economy::good_market::Entry {

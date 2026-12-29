@@ -26,8 +26,8 @@ fn add_level_outputs(
     }
 }
 
-/// Finish a pass of the recipes: containers, factors, rounding and routing. `cuts` is what the levels cut from carcasses, apart
-/// from their other `nominal` output: a want of tools has slowed the cutting itself, so it takes nothing from it (CK-783).
+/// Finish a pass of the recipes: containers, factors, rounding and routing. `cuts` is what the levels cut from carcasses or
+/// salt, apart from their other `nominal` output: a want of tools has slowed that work itself, so it takes nothing from it (CK-783).
 #[expect(
     clippy::too_many_arguments,
     reason = "Finishing a recipe uses its frozen inputs, factors, locks and ledger."

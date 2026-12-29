@@ -4,7 +4,9 @@ use super::{
     DataError, Date, Household, Households, PlaceLedger, PlaceState, Protection, Receipts, Rules,
     add,
     allocation::{Assignment, Inputs, Problem, contribution},
-    compute_protection, error,
+    compute_protection,
+    credit::Credit,
+    error,
     pantry::{Pantries, Withdrawal},
     production::Production,
     stock_rows,
@@ -12,11 +14,13 @@ use super::{
 };
 use crate::{
     Method, Recipe, RecipeInput,
+    contracts::{ContractBook, PlaceEstateLocks},
     daily_recipe::{
         self,
         keeping::{Hour, has_keeping, is_keeping, keeping_main_good, plan_to_fit},
     },
     fuel::Origin,
+    salting::{self, salts},
     switching::Fraction,
 };
 use ck_sim::exact_ratio::ExactRatio as Q;
@@ -103,13 +107,63 @@ pub(super) fn evening_due(
     Ok(false)
 }
 
+/// What the place still wants of salted meat this evening, in pounds, beside what it has in its stores, on its way there and open at home. Of
+/// that `on_plates` calories are on plates already (CK-835). None where nobody has salting left to do.
+pub(super) fn salting_room(
+    rules: &Rules,
+    place: &PlaceState,
+    production: &Production,
+    receipts: &Receipts,
+    households: &Households,
+    on_plates: u128,
+) -> Result<Option<Q>, DataError> {
+    let salting = place
+        .buildings
+        .iter()
+        .zip(&production.work)
+        .any(|(building, work)| {
+            let definition = rules.buildings.iter().find(|def| def.id == building.kind);
+            let methods = definition
+                .into_iter()
+                .flat_map(|def| &def.methods)
+                .zip(work);
+            !building.abandoned
+                && methods
+                    .filter(|(_, work)| !work.is_zero())
+                    .any(|(method, _)| salts(method))
+        });
+    let Some(good) = salting::good(rules).filter(|_| salting) else {
+        return Ok(None);
+    };
+    let locks = PlaceEstateLocks::before_parts(place, &ContractBook::default())
+        .ok_or_else(|| error("invalid historical holds"))?;
+    let stored = salting::stored(place, good, &locks)? + receipts.pending(good)?;
+    let open = households
+        .pops
+        .iter()
+        .map(|pop| u128::from(pop.food[good].kcal));
+    let open = open
+        .sum::<u128>()
+        .checked_sub(on_plates)
+        .ok_or_else(|| error("historical plates exceed the pantries"))?;
+    let carries = production.carry.iter().flatten();
+    let there = carries.fold(
+        Q::from(stored) + salting::pounds_open(rules, good, open),
+        |sum, carry| sum + &carry[good],
+    );
+    Ok(Some(salting::left_of(place.salted_meat_orders, &there)))
+}
+
 /// All recipes share the day's receipt buffers and reservation ledger.
 pub(super) struct RecipeDay<'a> {
     pub(super) rules: &'a Rules,
     pub(super) production: &'a mut Production,
     pub(super) pantries: &'a mut Pantries,
     pub(super) receipts: &'a mut Receipts,
+    pub(super) credit: &'a mut Credit,
     pub(super) withdrawal: Withdrawal<'a>,
+    /// The pounds of salted meat that the place still wants (CK-835). `None` where nothing is salted.
+    pub(super) salting: Option<Q>,
 }
 
 impl RecipeDay<'_> {
@@ -163,6 +217,22 @@ impl RecipeDay<'_> {
         Ok(())
     }
 
+    /// So many batches, but no more salted meat than the place still wants (CK-835).
+    fn wanted_batches(&self, method: &Method, recipe: &Recipe, batches: Q) -> Q {
+        let room = self.salting.as_ref().filter(|_| salts(method));
+        match room.and_then(|room| salting::batches_for(recipe, room)) {
+            Some(most) => batches.min(most),
+            None => batches,
+        }
+    }
+
+    /// Takes the salted meat of settled batches off what the place still wants.
+    fn spend_room(&mut self, method: &Method, recipe: &Recipe, batches: &Q) {
+        if let Some(room) = self.salting.as_mut().filter(|_| salts(method)) {
+            *room = salting::less_batches(recipe, room, batches);
+        }
+    }
+
     /// The complete T1/T2/T3 transaction at the work- and stock-limited batch count.
     pub(super) fn execute(
         &mut self,
@@ -176,28 +246,7 @@ impl RecipeDay<'_> {
         }
         let inputs = Inputs::new(self.rules, method, recipe)?;
         let keeps = is_keeping(self.rules, recipe);
-        let kind = &self.withdrawal.place.buildings[b].kind;
-        let pan = !self.withdrawal.protection.floors.is_empty()
-            && super::pans::is_pan(self.rules, kind, method)?;
-        self.withdrawal.protection.for_pan = pan.then(|| {
-            super::pans::open_to_pan(
-                self.rules,
-                self.withdrawal.place,
-                self.withdrawal.protection,
-            )
-        });
-        let (mut free, mut reserved) = self.pantries.availability(
-            self.withdrawal.place,
-            self.withdrawal.protection,
-            self.withdrawal.monthly_make,
-            (b, mi),
-            self.rules,
-            keeps,
-        );
-        if pan {
-            super::pans::only_home_fuels(self.rules, &mut free);
-            super::pans::only_home_fuels(self.rules, &mut reserved);
-        }
+        let (free, reserved) = self.open_to((b, mi), method, keeps, inputs.boils)?;
         let work_per_batch = Q::from_unsigned(recipe.work_milli.into(), 1000);
         let mut batches = &self.production.work[b][mi] / &work_per_batch;
         let main = (!keeps && crate::is_craft_workshop(&self.withdrawal.place.buildings[b].kind))
@@ -206,18 +255,21 @@ impl RecipeDay<'_> {
         if let Some((good, milli)) = main {
             batches = self.workshop_batches((b, mi), good, milli, batches)?;
         }
-        let Some(problem) = Problem::new(self.rules, &inputs, &free, &reserved)? else {
+        let batches = self.wanted_batches(method, recipe, batches);
+        let problem = if batches.is_zero() {
+            None
+        } else {
+            Problem::new(self.rules, &inputs, &free, &reserved)?
+        };
+        let Some(problem) = problem else {
             return Ok(Assignment::zero(
                 self.rules.goods.len(),
                 inputs.requirements.len(),
             ));
         };
         // Keeping work makes no more than finds room (CK-822).
-        let kept = if keeps {
-            keeping_main_good(self.rules, recipe)
-        } else {
-            None
-        };
+        let kept = keeps.then(|| keeping_main_good(self.rules, recipe));
+        let kept = kept.flatten();
         let mut assignment = problem.at(&batches)?;
         if let Some(kept) = kept {
             assignment = self.fit_room((b, mi), kept, &inputs, &problem, assignment)?;
@@ -228,6 +280,10 @@ impl RecipeDay<'_> {
         let main_input = self
             .withdrawal
             .commit(self.pantries, b, mi, &inputs, &assignment)?;
+        self.spend_room(method, recipe, &assignment.batches);
+        if inputs.boils {
+            self.receipts.see(&self.withdrawal.monthly_make.firewood);
+        }
         let mut worked = Worked::default();
         for (good, input) in &main_input {
             let measure = contribution(&inputs.requirements[0].input, self.rules, *good)?;
@@ -246,8 +302,12 @@ impl RecipeDay<'_> {
             let part = &mut self.withdrawal.monthly_make.part;
             part.grow_worked(b, g, &accrued, &worked)?;
             let units = accrue_output(&mut self.production.carry[b][mi][g], ledger, g, accrued)?;
+            let place = &*self.withdrawal.place;
+            // The homes that the building owes for its materials come before every store (CK-816).
+            let units = self
+                .credit
+                .pay_new(self.rules, place, self.receipts, (b, g), units)?;
             if units > 0 {
-                let place = &*self.withdrawal.place;
                 let dropped = if main.is_some_and(|(good, _)| good == g) {
                     self.receipts
                         .route_main_good(self.rules, place, b, g, units)?
@@ -266,6 +326,51 @@ impl RecipeDay<'_> {
         }
         self.production.work[b][mi] -= &assignment.batches * work_per_batch;
         Ok(assignment)
+    }
+
+    /// What of each good is free to a method's recipe, and what is reserved for it. A pan has the wood for its fires as well.
+    fn open_to(
+        &mut self,
+        (b, mi): (usize, usize),
+        method: &Method,
+        keeps: bool,
+        boils: bool,
+    ) -> Result<(Vec<Q>, Vec<Q>), DataError> {
+        let kind = &self.withdrawal.place.buildings[b].kind;
+        let pan = !self.withdrawal.protection.floors.is_empty()
+            && super::pans::is_pan(self.rules, kind, method)?;
+        self.withdrawal.protection.for_pan = pan.then(|| {
+            super::pans::open_to_pan(
+                self.rules,
+                self.withdrawal.place,
+                self.withdrawal.protection,
+                &self.withdrawal.monthly_make.firewood,
+            )
+        });
+        let (mut free, mut reserved) = self.pantries.availability(
+            self.withdrawal.place,
+            self.withdrawal.protection,
+            self.withdrawal.monthly_make,
+            (b, mi),
+            self.rules,
+            keeps,
+        );
+        if pan {
+            super::pans::only_home_fuels(self.rules, &mut free);
+            super::pans::only_home_fuels(self.rules, &mut reserved);
+        }
+        if boils {
+            self.add_firewood(b, &mut free);
+        }
+        Ok((free, reserved))
+    }
+
+    /// The wood for the fires of a building's pans comes on top of what else is free to them, once for all that a load can be: fuel, a
+    /// container or some of both (CK-836).
+    fn add_firewood(&self, b: usize, free: &mut [Q]) {
+        if let Some((wood, loads)) = self.withdrawal.monthly_make.firewood.lying(b) {
+            free[wood] += Q::from(loads);
+        }
     }
 
     /// A workshop stops when its own store is full of its main good, as it does in the game (CK-657), and the workshops beside it have their

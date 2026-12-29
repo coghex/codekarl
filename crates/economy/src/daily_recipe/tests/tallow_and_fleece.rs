@@ -327,6 +327,7 @@ fn a_forecast_cuts_the_same_with_and_without_the_account_of_the_cuts() {
                     with_account.then_some(crate::recipe::Cutting {
                         speeds: None,
                         made: &mut cuts,
+                        salting: None,
                     }),
                 )
                 .unwrap();

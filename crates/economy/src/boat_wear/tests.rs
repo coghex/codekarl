@@ -78,6 +78,10 @@ impl Camp {
         camp
     }
 
+    pub(crate) fn land(&self) -> &LandCounts {
+        &self.lands[&self.state.places[0].id]
+    }
+
     fn definition(rules: &Rules) -> &crate::BuildingType {
         rules
             .buildings

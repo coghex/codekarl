@@ -7,7 +7,7 @@ use super::{BuildingState, BuildingType, DataError, ExactRatio, JobPool, Rules, 
 pub struct ToolUse {
     /// The working levels whose work wears tools, also where the wear of a day or a month rounds to nothing.
     pub working: Vec<bool>,
-    /// The working levels that cut carcasses and wear tools (CK-783). Empty if there are none.
+    /// The working levels that cut carcasses or salt meat and wear tools (CK-783). Empty if there are none.
     pub cutters: Vec<bool>,
     /// The months in which a working level shears, a bit for each.
     shearing: u16,

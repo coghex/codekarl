@@ -1,6 +1,7 @@
 //! Exchange settlement, inventory movement and funded receipts.
 
 use super::{Book, HerdWants, RoutedReceipt};
+use crate::home_goods::HomeParts;
 use crate::{
     DataError, PlaceState, Rules, missing_data, pop_store_limits, receive_building, receive_pop,
     trade, volume_used,
@@ -9,8 +10,8 @@ use crate::{
 pub(crate) struct Exchange<'a> {
     pub(crate) rules: &'a Rules,
     pub(crate) estate_locks: Option<&'a crate::contracts::PlaceEstateLocks>,
-    /// The place's storehouse, where it has one: a pop's goods given leave its account there after its store.
-    pub(crate) house: Option<usize>,
+    /// Whether what a home gives may come out of its accounts in the storehouses too, after its own store.
+    pub(crate) accounts: bool,
 }
 
 impl Exchange<'_> {
@@ -340,49 +341,6 @@ impl Exchange<'_> {
             .position(|species| species.animal == *id)
     }
 
-    /// Takes `units` of a good from a pop: its store first, then its storehouse account (rule 13).
-    pub(super) fn pay(
-        &self,
-        place: &mut PlaceState,
-        pop: usize,
-        good_index: usize,
-        units: u64,
-    ) -> Result<(), DataError> {
-        let stock = place.pops[pop].stock[good_index];
-        let available = self
-            .estate_locks
-            .map_or(Some(stock), |locks| {
-                locks.personal_available(pop, good_index, stock)
-            })
-            .ok_or_else(|| missing_data("swap.estate".into(), "invalid personal lock"))?;
-        let from_store = available.min(units);
-        let from_account = units - from_store;
-        if from_account > 0 {
-            let short = || missing_data("swap.pair".to_owned(), "a pop gives more than it holds");
-            let house = self.house.ok_or_else(short)?;
-            let building = &mut place.buildings[house];
-            let held = building
-                .storehouse_accounts
-                .as_mut()
-                .and_then(|accounts| accounts.pops.get_mut(pop))
-                .and_then(|account| account.get_mut(good_index))
-                .ok_or_else(short)?;
-            let available = self
-                .estate_locks
-                .map_or(Some(*held), |locks| {
-                    locks.account_available(house, pop, good_index, *held)
-                })
-                .ok_or_else(|| missing_data("swap.estate".into(), "invalid account lock"))?;
-            if available < from_account {
-                return Err(short());
-            }
-            *held -= from_account;
-            building.stock[good_index] -= from_account;
-        }
-        place.pops[pop].stock[good_index] -= from_store;
-        Ok(())
-    }
-
     /// Limit a saved market allocation by the herd and reserve as they stand now.
     pub(crate) fn live_source_spare(
         &self,
@@ -516,58 +474,16 @@ impl Exchange<'_> {
             return Ok((fleece, crate::spoilage::Ages::default()));
         }
         if source == 0 {
-            let key = u32::try_from(good)
-                .map_err(|_| missing_data("swap.spoilage".into(), "good index overflow"))?;
-            let held = place.pops[pop].stock[good];
-            let available = self
-                .estate_locks
-                .map_or(Some(held), |locks| {
-                    locks.personal_available(pop, good, held)
-                })
-                .ok_or_else(|| missing_data("swap.estate".into(), "invalid personal lock"))?;
-            let personal = available.min(units);
-            let account = units - personal;
+            // Its store first, then its accounts (rule 13).
+            let parts = HomeParts::of(place, self.estate_locks, pop, good, units)?;
+            if parts.units() < units || !(self.accounts || parts.accounts.is_empty()) {
+                return Err(missing_data(
+                    "swap.pair".into(),
+                    "a pop gives more than it holds",
+                ));
+            }
             let mut age = crate::spoilage::Ages::default();
-            let mut personal_age = place.pops[pop].consumption.stock_spoilage.clone();
-            personal_age
-                .transfer(&mut age, key, held, personal, 0, 1)
-                .ok_or_else(|| missing_data("swap.spoilage".into(), "invalid personal age"))?;
-            let mut account_update = None;
-            if account > 0 {
-                let house = self
-                    .house
-                    .ok_or_else(|| missing_data("swap.pair".into(), "missing account"))?;
-                let building = &place.buildings[house];
-                let held = building
-                    .storehouse_accounts
-                    .as_ref()
-                    .and_then(|accounts| accounts.pops.get(pop))
-                    .and_then(|stock| stock.get(good))
-                    .copied()
-                    .ok_or_else(|| missing_data("swap.pair".into(), "missing account stock"))?;
-                let owner = u32::try_from(pop)
-                    .map_err(|_| missing_data("swap.spoilage".into(), "pop index overflow"))?;
-                let mut account_age = building
-                    .recipe_state
-                    .account_spoilage
-                    .get(&owner)
-                    .cloned()
-                    .unwrap_or_default();
-                account_age
-                    .transfer(&mut age, key, held, account, personal, 1)
-                    .ok_or_else(|| missing_data("swap.spoilage".into(), "invalid account age"))?;
-                account_update = Some((house, owner, account_age));
-            }
-            self.pay(place, pop, good, units)?;
-            place.pops[pop].consumption.stock_spoilage = personal_age;
-            if let Some((house, owner, account_age)) = account_update {
-                let ages = &mut place.buildings[house].recipe_state.account_spoilage;
-                if account_age.is_empty() {
-                    ages.remove(&owner);
-                } else {
-                    ages.insert(owner, account_age);
-                }
-            }
+            parts.take(place, pop, good, 0, &mut age)?;
             return Ok((0, age));
         }
         let building = &mut place.buildings[source - 1];

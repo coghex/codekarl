@@ -640,8 +640,30 @@ fn the_filed_milking_case_runs_through_the_saved_plan_and_the_first() {
     assert_ne!(ordinary.id, overridden.id);
     let (first, second) = (&mut overridden, &mut ordinary);
     std::thread::scope(|scope| {
-        let a = scope.spawn(|| plan_place_switches(&rules, first, &land, day, 0, None).unwrap());
-        let b = scope.spawn(|| plan_place_switches(&rules, second, &land, day, 0, None).unwrap());
+        let a = scope.spawn(|| {
+            plan_place_switches(
+                &rules,
+                first,
+                &land,
+                day,
+                0,
+                None,
+                &crate::contracts::ContractBook::default(),
+            )
+            .unwrap();
+        });
+        let b = scope.spawn(|| {
+            plan_place_switches(
+                &rules,
+                second,
+                &land,
+                day,
+                0,
+                None,
+                &crate::contracts::ContractBook::default(),
+            )
+            .unwrap();
+        });
         a.join().unwrap();
         b.join().unwrap();
     });
@@ -676,6 +698,7 @@ fn the_filed_milking_case_runs_through_the_saved_plan_and_the_first() {
         },
         0,
         None,
+        &crate::contracts::ContractBook::default(),
     )
     .unwrap();
     let plan = place.buildings[0].planned_move.clone().expect("a plan");

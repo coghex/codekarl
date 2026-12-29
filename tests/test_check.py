@@ -51,7 +51,6 @@ OWNER_ONLY_STEPS = ("travel.scale", "methods.year")
 RUST_STEPS = (
     "rust.core",
     "rust.app",
-    "app.long",
     "rust.app-default",
     "metal.isolation",
     "metal.gpu",
@@ -91,7 +90,6 @@ VULKAN_OPTIONAL_STEPS = (
 FULL_SPEC_STEPS = {
     "rust.core",
     "rust.app",
-    "app.long",
     "metal.gpu",
     "app.metal-gpu",
     "native.window",
@@ -490,9 +488,6 @@ class Levels(CheckFixture):
                     "--test",
                     "ui_pointer_streams",
                     *flags,
-                    "--",
-                    "--skip",
-                    "app_long_",
                 ],
                 [
                     "cargo",

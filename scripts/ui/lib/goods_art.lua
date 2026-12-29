@@ -6,7 +6,7 @@ local goods_art = {}
 local GOODS_WITH_ICONS = {
   "oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "beef", "pork", "mutton",
   "fish", "seabirds", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "hides", "bone", "sheepskins",
-  "linen", "hemp",
+  "linen", "hemp", "flax", "woollen_cloth", "leather",
   "hardwood", "peat", "cattle", "pigs", "sheep", "horses", "straw", "brushwood", "hewn_timber_hard",
   "white_fish", "oily_fish", "salmon", "freshwater_fish", "cured_fish", "eels",
   "shellfish", "seaweed", "seabird_eggs", "feathers", "sea_salt",

@@ -16,6 +16,7 @@ use super::{
     bigint::product, diet_classes, food_energy, missing_data, production_season, spoilage,
 };
 
+pub(crate) mod clothing;
 pub(crate) mod keeping;
 use keeping::Keeping;
 
@@ -697,7 +698,7 @@ impl StartDemand {
     }
 
     /// The calories counted of the food provided, with one year's stores.
-    fn year_kcal(&self, rules: &Rules) -> u128 {
+    pub(super) fn year_kcal(&self, rules: &Rules) -> u128 {
         self.nourishment
             .as_ref()
             .map_or(self.provided_need[FOOD], |nourishment| {
@@ -891,6 +892,13 @@ impl StartDemand {
         demand.target_order = demand.order.clone();
         demand.homes_order = demand.order.clone();
         demand
+    }
+
+    /// Order so many more units of a good for the year.
+    #[cfg(test)]
+    pub(super) fn order_more(&mut self, good: usize, units: u128) {
+        self.order[good] += units;
+        self.target_order[good] += units;
     }
 
     /// One year's food need, in kcal.
@@ -1129,6 +1137,18 @@ impl StartDemand {
         candidates: &[Candidate],
         levels: &[u32],
     ) -> Option<usize> {
+        self.by_need(rules, building, candidates, levels)
+            .or_else(|| Some(self.by_order(rules, building, candidates)?.1))
+    }
+
+    /// Step one: the candidate for an unmet need.
+    fn by_need(
+        &self,
+        rules: &Rules,
+        building: &BuildingType,
+        candidates: &[Candidate],
+        levels: &[u32],
+    ) -> Option<usize> {
         let unmet = self.unmet_needs();
         let mut fuel_waits = unmet.contains(&FUEL);
         for need in unmet {
@@ -1157,6 +1177,16 @@ impl StartDemand {
                 return chosen;
             }
         }
+        None
+    }
+
+    /// Step two: the candidate that fills most of the empty orders, after the value of what it fills.
+    fn by_order(
+        &self,
+        rules: &Rules,
+        building: &BuildingType,
+        candidates: &[Candidate],
+    ) -> Option<(u128, usize)> {
         let mut best: Option<(u128, usize)> = None;
         for (position, candidate) in candidates.iter().enumerate() {
             if need_index(&building.methods[candidate.index].serves) != Some(FOOD)
@@ -1172,7 +1202,7 @@ impl StartDemand {
                 best = Some((value, position));
             }
         }
-        best.map(|(_, position)| position)
+        best
     }
 
     /// The candidate that serves `need` and adds to it, on the method with the fewest levels.
@@ -1359,6 +1389,25 @@ impl StartDemand {
         }
         self.recount(rules);
         before
+    }
+
+    /// The next level where neither a need nor an order gives one: by one more year of both, else the first food method. A raise that
+    /// gives none is undone.
+    pub(super) fn choose_with_a_raise(
+        &mut self,
+        rules: &Rules,
+        building: &BuildingType,
+        candidates: &[Candidate],
+        levels: &[u32],
+    ) -> Option<usize> {
+        let before = self.raise(rules);
+        let chosen = self
+            .choose(rules, building, candidates, levels)
+            .or_else(|| Self::fallback(rules, building, candidates));
+        if chosen.is_none() {
+            self.undo(rules, before);
+        }
+        chosen
     }
 
     /// Undo a raise that ended in a cut.

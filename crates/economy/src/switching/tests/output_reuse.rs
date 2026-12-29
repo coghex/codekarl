@@ -119,6 +119,7 @@ fn projected(rules: &Rules, place: &PlaceState) -> Result<JointProjection, DataE
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
         spare: &[],
+        salting: None,
     };
     joint_projection_with_upkeep(
         rules,
@@ -165,9 +166,10 @@ fn ck620_mixed_maturity_matches_accepted_projection() {
     assert_ne!(short.lost_mature_by_level[1], short.lost_ramped_by_level[1]);
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
+    // CK-812 adds three, flax, woollen cloth and leather.
     // CK-773 spreads the garden's season; the developing level's vegetables move.
     // CK-820 adds a good, soap.
-    assert_eq!(projection_digest(&short), 8_417_924_585_640_566_223);
+    assert_eq!(projection_digest(&short), 0x1bcf_dbf0_c3ce_0145);
 
     for id in ["hardwood", "hemp", "iron_tools"] {
         place.buildings[0].stock[crate::tests::good_at(&rules, id)] = 10_000;
@@ -183,7 +185,7 @@ fn ck620_mixed_maturity_matches_accepted_projection() {
             .iter()
             .all(|amount| amount.numerator.is_zero())
     );
-    assert_eq!(projection_digest(&full), 16_323_175_956_983_902_142);
+    assert_eq!(projection_digest(&full), 0xae42_2413_9fec_0c26);
 
     // A real monthly supply opening leaves all level records, including
     // the fields used to compute the output, in their original order.
@@ -360,6 +362,7 @@ fn ck620_mixed_capacity_look_matches_accepted_order_and_after() {
     assert_eq!(one, eight);
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
+    // CK-812 adds three, flax, woollen cloth and leather.
     // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
     // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-776 marks every move that makes something, as all of these do, and lists the feeders of a set, of which these have none.
@@ -369,5 +372,5 @@ fn ck620_mixed_capacity_look_matches_accepted_order_and_after() {
         .replace(", makes_more: true", "")
         .replace(", keeps_food: true", "")
         .replace(", feeders: []", "");
-    assert_eq!(ck_sim::fnv1a(listed.as_bytes()), 0x1bab_3a3a_a2f9_44e5);
+    assert_eq!(ck_sim::fnv1a(listed.as_bytes()), 0x080f_6fa0_5dfc_07c1);
 }

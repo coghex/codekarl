@@ -392,3 +392,53 @@ fn ck802_owners_give_their_smithy_the_two_pounds_of_bone_that_it_is_a_handle_sho
     let after = crate::fixtures::handles_needed(&rules, &place, smithy);
     assert_eq!(needed - after, 1000);
 }
+
+#[test]
+fn ck813_an_owner_brings_its_craft_the_material_that_leaves_the_most_and_no_other() {
+    let mut rules = crate::fixtures::rules();
+    // There is room for whatever they lack.
+    for item in &mut rules.goods {
+        item.volume_ml = 1;
+    }
+    // A month is 15 hides or 3.1 pounds of wool. Only the market goes on to the next material.
+    let skins = ["hides", "sheepskins"];
+    for (method, ids, home, in_store, brought) in [
+        ("tanning", skins, [40, 100], 0, 15),
+        ("tanning", skins, [5, 100], 0, 5),
+        ("tanning", skins, [0, 100], 0, 0),
+        // Four skins in store are two days of the month.
+        ("tanning", skins, [40, 100], 4, 14),
+        ("weaving", ["wool", "flax"], [20, 20], 0, 4),
+        ("weaving", ["wool", "flax"], [0, 20], 0, 0),
+    ] {
+        let mut place = place_of(&rules, 1);
+        crate::fixtures::warm_by_turf(&rules, &mut place);
+        let farm = maker(&rules, &mut place, "farm", method, PEASANT);
+        let goods = ids.map(|id| good(&rules, id));
+        for (good, units) in goods.into_iter().zip(home) {
+            place.pops[PEASANT].stock[good] = units;
+        }
+        place.buildings[farm].stock[goods[1]] = in_store;
+        step(&rules, &mut place);
+        let got = goods.map(|good| held(&place, farm, good));
+        assert_eq!(got, [brought, in_store], "{home:?}");
+        let left = goods.map(|good| place.pops[PEASANT].stock[good]);
+        assert_eq!(left, [home[0] - brought, home[1]]);
+    }
+}
+
+#[test]
+fn ck790_a_dairy_is_brought_what_its_owner_has_beyond_its_year_of_salt() {
+    let rules = crate::fixtures::rules();
+    let salt = good(&rules, "sea_salt");
+    for (pounds, sent) in [(365, 0), (368, 3)] {
+        let mut place = place_of(&rules, 1);
+        forty(&rules, &mut place);
+        let dairy = maker(&rules, &mut place, "farm", "cheese_making", PEASANT);
+        assert!(room(&rules, &place, dairy, salt) >= 3);
+        place.pops[PEASANT].stock[salt] = pounds;
+        step(&rules, &mut place);
+        assert_eq!(held(&place, dairy, salt), sent);
+        assert_eq!(place.pops[PEASANT].stock[salt], pounds - sent);
+    }
+}

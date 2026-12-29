@@ -36,6 +36,7 @@ pub(super) fn year(rules: &Rules, place: &PlaceState, spare: &[Fraction]) -> Joi
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &vec![0; rules.goods.len()],
         spare,
+        salting: None,
     };
     current_joint_projection(rules, building, kind.unwrap(), YEAR, 9, prices, &context).unwrap()
 }

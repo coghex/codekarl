@@ -74,8 +74,6 @@ def full_units(targets: dict[str, list[tuple[str, str, bool]]]) -> set[Unit]:
                 units.add((package, "doc", name, ALL_FEATURES, "*"))
             if package == "codekarl" and kind == "test" and name == "cli_spec":
                 units.add((package, kind, name, DEFAULT_FEATURES, "*"))
-    units.remove(("codekarl", "lib", "codekarl", ALL_FEATURES, "*"))
-    units |= {("codekarl", "lib", "codekarl", ALL_FEATURES, case) for case in ("short", "long")}
     units |= {
         ("codekarl", "selected", name, DEFAULT_FEATURES, "filter")
         for name in check.APP_DEFAULT_TESTS
@@ -264,14 +262,7 @@ def group_units(step: check.Step, targets: dict[str, list[tuple[str, str, bool]]
     for command in step.commands() if step.action is None else []:
         if command[:2] != ["cargo", "test"] or "--no-run" in command:
             continue
-        if step.name == "rust.app" and command[-3:] == ["--", "--skip", "app_long_"]:
-            selected = units_of(command[:-3], targets)
-            selected.remove(("codekarl", "lib", "codekarl", ALL_FEATURES, "*"))
-            units |= selected | {("codekarl", "lib", "codekarl", ALL_FEATURES, "short")}
-        elif step.name == "app.long":
-            assert command[-2:] == ["--", "app_long_"]
-            units.add(("codekarl", "lib", "codekarl", ALL_FEATURES, "long"))
-        elif step.name == "rust.app-default" and "--lib" in command:
+        if step.name == "rust.app-default" and "--lib" in command:
             assert tuple(command[command.index("--") + 1 :]) == check.APP_DEFAULT_TESTS
             units |= {
                 ("codekarl", "selected", name, DEFAULT_FEATURES, "filter")

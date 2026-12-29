@@ -44,7 +44,16 @@ fn a_building_that_loses_and_could_not_do_better_plans_a_downsize() {
     });
     let place = &mut state.places[0];
     assert!(look_on_day(LookCadence::Winter, "place19", 0, decision_day()).unwrap());
-    plan_place_switches(&rules, place, &land, decision_day(), 0, None).unwrap();
+    plan_place_switches(
+        &rules,
+        place,
+        &land,
+        decision_day(),
+        0,
+        None,
+        &crate::contracts::ContractBook::default(),
+    )
+    .unwrap();
     let plan = place.buildings[0].planned_move.clone().expect("a plan");
     assert_eq!(plan.downsize, Some(vec![0]));
     assert!(plan.sources.is_empty() && plan.grounds.is_empty());
@@ -61,13 +70,26 @@ fn a_building_that_loses_and_could_not_do_better_plans_a_downsize() {
 fn a_building_that_earns_its_upkeep_keeps_its_ordinary_move() {
     let (rules, mut state, land) = winter_march(|_| {});
     let place = &mut state.places[0];
-    plan_place_switches(&rules, place, &land, decision_day(), 0, None).unwrap();
+    plan_place_switches(
+        &rules,
+        place,
+        &land,
+        decision_day(),
+        0,
+        None,
+        &crate::contracts::ContractBook::default(),
+    )
+    .unwrap();
     let plan = place.buildings[0].planned_move.clone().expect("a plan");
     assert_eq!(plan.downsize, None);
     assert_eq!(plan.target, 2);
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One case sets the demand, the yield and the price in turn."
+)]
 fn an_opening_the_look_built_rescues_the_building_on_the_same_demand_snapshot() {
     let unscaled = crate::FarmlandQuality::uniform(1000);
     let (mut rules, mut state, land) = winter_march(|rules| {
@@ -154,7 +176,16 @@ fn an_opening_the_look_built_rescues_the_building_on_the_same_demand_snapshot() 
         place.month_opening_prices_milli[oats] = price;
         let (_, standing, prices) = snapshot(&rules, &place);
         if standing.loses() {
-            plan_place_switches(&rules, &mut place, &land, decision_day(), 0, None).unwrap();
+            plan_place_switches(
+                &rules,
+                &mut place,
+                &land,
+                decision_day(),
+                0,
+                None,
+                &crate::contracts::ContractBook::default(),
+            )
+            .unwrap();
             let alone = standing
                 .plan(&rules, &place, 0, &unscaled, &prices, &[])
                 .unwrap();
@@ -199,7 +230,16 @@ fn the_saved_order_survives_a_reload_and_a_pause_to_the_first() {
     }
     let _ = &mut rules;
     let place = &mut state.places[0];
-    plan_place_switches(&rules, place, &land, decision_day(), 0, None).unwrap();
+    plan_place_switches(
+        &rules,
+        place,
+        &land,
+        decision_day(),
+        0,
+        None,
+        &crate::contracts::ContractBook::default(),
+    )
+    .unwrap();
     let plan = place.buildings[0].planned_move.clone().expect("a plan");
     // Equal earners go highest-numbered first: the 3 unused units, then records 5 and 4.
     assert_eq!(plan.downsize, Some(vec![5, 4]));
@@ -244,7 +284,16 @@ fn a_planned_downsize_is_dropped_when_the_building_is_abandoned() {
         }
     });
     let place = &mut state.places[0];
-    plan_place_switches(&rules, place, &land, decision_day(), 0, None).unwrap();
+    plan_place_switches(
+        &rules,
+        place,
+        &land,
+        decision_day(),
+        0,
+        None,
+        &crate::contracts::ContractBook::default(),
+    )
+    .unwrap();
     assert!(place.buildings[0].planned_move.is_some());
     place.buildings[0].abandoned = true;
     apply_plans(&rules, &mut state, &land, on(12, YEAR), 1);
@@ -284,7 +333,16 @@ fn a_kind_with_no_look_and_a_storehouse_never_plan_a_downsize() {
                 day,
                 hour: 12,
             };
-            plan_place_switches(&rules, &mut place, &land, date, 0, None).unwrap();
+            plan_place_switches(
+                &rules,
+                &mut place,
+                &land,
+                date,
+                0,
+                None,
+                &crate::contracts::ContractBook::default(),
+            )
+            .unwrap();
             assert!(place.buildings[monastery].planned_move.is_none());
             assert!(place.buildings[house].planned_move.is_none());
         }
@@ -306,7 +364,16 @@ fn a_planned_downsize_is_dropped_when_the_records_changed() {
         }
     });
     let place = &mut state.places[0];
-    plan_place_switches(&rules, place, &land, decision_day(), 0, None).unwrap();
+    plan_place_switches(
+        &rules,
+        place,
+        &land,
+        decision_day(),
+        0,
+        None,
+        &crate::contracts::ContractBook::default(),
+    )
+    .unwrap();
     assert!(place.buildings[0].planned_move.is_some());
     place.buildings[0].records_version += 1;
     apply_plans(&rules, &mut state, &land, on(12, YEAR), 1);

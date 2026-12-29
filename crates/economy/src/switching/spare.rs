@@ -1,4 +1,5 @@
-//! What the other buildings of a place have to spare for the work of the one that is judged (CK-776 slice 3).
+//! What the work of the building that is judged may count on from outside: what the other buildings of its place have to spare
+//! (CK-776 slice 3), or what the day's market had left for sale (CK-790).
 
 use super::monthly_forecasts::receive_forecast;
 use super::{
@@ -40,6 +41,17 @@ pub(super) fn to_spare(
         }
     }
     Ok(spare)
+}
+
+/// Of each good the larger of what is to `spare` and what the building's owners could have bought at that day's noon.
+pub(super) fn with_lots(mut spare: Vec<Fraction>, building: &BuildingState) -> Vec<Fraction> {
+    for (&good, &units) in &building.recipe_state.look_lots {
+        let lot = Fraction::integer(u128::from(units));
+        if lot.cmp(&spare[good]).is_gt() {
+            spare[good] = lot;
+        }
+    }
+    spare
 }
 
 /// What a forecast year may receive for one input of its recipes.

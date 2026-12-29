@@ -9,6 +9,7 @@ use super::{
     pop_store_limits, receipt_capacity_ml, volume_used, willing_price,
 };
 
+mod closing_lots;
 mod fuel_under_year;
 mod repair_step;
 mod second_sharing;
@@ -91,7 +92,6 @@ pub(super) struct GroupMarket<'a> {
     pub(super) rules: &'a Rules,
     live: Vec<Option<usize>>,
     good_supplies: Vec<crate::budget::Supplies>,
-    storehouses: Vec<Option<usize>>,
     group_first_place: usize,
     global_places: &'a [usize],
     pub(super) places: Vec<PlaceState>,
@@ -225,15 +225,6 @@ impl<'a> GroupMarket<'a> {
             .iter()
             .map(crate::budget::Supplies::of)
             .collect();
-        let storehouses = places
-            .iter()
-            .map(|place| {
-                place
-                    .buildings
-                    .iter()
-                    .position(|b| b.storehouse_accounts.is_some())
-            })
-            .collect();
         let beside = vec![Vec::new(); places.len()];
         let pop_buildings: Vec<Vec<Vec<usize>>> = places
             .iter()
@@ -257,7 +248,6 @@ impl<'a> GroupMarket<'a> {
             rules,
             live: live_species(rules),
             good_supplies,
-            storehouses,
             group_first_place,
             global_places,
             places,
@@ -279,7 +269,7 @@ impl<'a> GroupMarket<'a> {
         Exchange {
             rules: self.rules,
             estate_locks: Some(&self.days[lp].estate_locks),
-            house: self.storehouses[lp],
+            accounts: true,
         }
     }
 
@@ -324,6 +314,16 @@ impl<'a> GroupMarket<'a> {
     /// Total spare of `good` (personal + building parts respecting status reserves; for a caravan,
     /// only the cargo it brought).
     pub(super) fn participant_spare(&self, part: usize, good: usize) -> Result<u128, DataError> {
+        self.spare_outside(part, good, None)
+    }
+
+    /// The same without what lies in one building of its place.
+    fn spare_outside(
+        &self,
+        part: usize,
+        good: usize,
+        outside: Option<usize>,
+    ) -> Result<u128, DataError> {
         let p = self.participants[part];
         match p.kind {
             ParticipantKind::Pop(pop) => {
@@ -333,7 +333,7 @@ impl<'a> GroupMarket<'a> {
                 let exchange = self.exchange_for(lp);
                 for &b in &self.pop_buildings[lp][pop] {
                     let nominal = day.parts.spare[b][pop][good];
-                    if nominal > 0 {
+                    if nominal > 0 && outside != Some(b) {
                         let avail =
                             exchange.live_source_spare(&self.places[lp], b + 1, good, nominal)?;
                         total = total.saturating_add(avail);
@@ -2285,10 +2285,7 @@ impl<'a> GroupMarket<'a> {
                 let exchange = Exchange {
                     rules: self.rules,
                     estate_locks: Some(&locks),
-                    house: self.places[seller_lp]
-                        .buildings
-                        .iter()
-                        .position(|b| b.storehouse_accounts.is_some()),
+                    accounts: true,
                 };
                 for (leg, (total_fleece, mut age)) in plan.payments.into_iter().zip(payment_fleece)
                 {
@@ -2550,10 +2547,7 @@ impl<'a> GroupMarket<'a> {
                 let exchange = Exchange {
                     rules: self.rules,
                     estate_locks: Some(&locks),
-                    house: self.places[lp]
-                        .buildings
-                        .iter()
-                        .position(|b| b.storehouse_accounts.is_some()),
+                    accounts: true,
                 };
                 let mut total_fleece = 0_u64;
                 let mut age = crate::spoilage::Ages::default();
@@ -2645,10 +2639,7 @@ impl<'a> GroupMarket<'a> {
                 let exchange = Exchange {
                     rules: self.rules,
                     estate_locks: Some(&locks),
-                    house: self.places[lp]
-                        .buildings
-                        .iter()
-                        .position(|b| b.storehouse_accounts.is_some()),
+                    accounts: true,
                 };
                 let mut rem_heads = q;
                 let mut age_units = q;

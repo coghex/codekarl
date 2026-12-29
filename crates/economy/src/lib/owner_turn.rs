@@ -18,6 +18,8 @@ pub(crate) enum TurnPool {
     WorkshopMonth(usize),
     /// A good's stock that backs a repair.
     Repairs(usize),
+    /// The wood that lies in a building for the fires of its salt pans.
+    Firewood(usize),
     /// The heads of a species that the household may kill.
     Herd(usize),
 }

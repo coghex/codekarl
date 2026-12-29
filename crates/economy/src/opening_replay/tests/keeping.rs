@@ -8,6 +8,7 @@ use crate::{RecipeIngredient, RecipeInput};
 
 mod fresh_food;
 mod room;
+mod salted_orders;
 
 const DAY: (u16, u8, u8) = (770, 8, 1);
 
@@ -24,7 +25,7 @@ fn method(rules: &Rules, id: &str) -> usize {
 /// What is spoken for as the case stands, and with `evening` the fresh food of the homes set free.
 fn reckon(rules: &Rules, case: &mut Case, evening: bool) {
     let homes = Households::new(rules, &case.place).unwrap();
-    case.protection = protection_now(rules, &case.place, day(), 0, &homes, &case.make).unwrap();
+    case.protection = protection_now(rules, &mut case.place, day(), 0, &homes, &case.make).unwrap();
     if evening {
         case.protection.open_fresh_food(rules).unwrap();
     }
@@ -138,9 +139,11 @@ fn what_the_keeper_makes_counts_as_the_days_food() {
         &mut case.production,
         &mut case.pantries,
         receipts,
+        &mut case.credit,
         &mut case.make,
         &mut case.ledger,
         &mut food_made,
+        0,
     )
     .unwrap();
     assert!(case.ledger.gross_recipe[good(&rules, "cured_fish")] > 0);

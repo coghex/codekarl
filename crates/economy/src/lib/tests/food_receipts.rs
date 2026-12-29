@@ -520,6 +520,7 @@ fn drawing_uses_the_pop_account_before_owner_stock_and_communal_account() {
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        salted_meat_orders: 0,
     };
     let (owners, mut allowances) = daily_ownership(&mut place, goods).unwrap();
     food_energy::draw_kcal(&rules, &mut place, 0, &owners, &mut allowances, 60 * 2400).unwrap();

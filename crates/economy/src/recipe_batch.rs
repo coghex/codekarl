@@ -34,6 +34,27 @@ pub struct RecipePlan {
     pub outputs: std::collections::BTreeMap<String, ExactRatio>,
 }
 
+/// The goods that a recipe makes, by-products too, in data order.
+///
+/// # Errors
+/// Returns an error for an unknown good.
+pub(crate) fn makes(rules: &Rules, recipe: &crate::Recipe) -> Result<Vec<usize>, DataError> {
+    let outputs = recipe.outputs_milli.keys();
+    let products = &recipe.physical_byproducts;
+    let mut goods = outputs
+        .chain(products.iter().map(|product| &product.output_good))
+        .map(|id| {
+            let mut goods = rules.goods.iter();
+            goods
+                .position(|good| &good.id == id)
+                .ok_or_else(|| missing_data("recipe.batch".into(), "unknown output"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    goods.sort_unstable();
+    goods.dedup();
+    Ok(goods)
+}
+
 /// Convert authored stock inputs to exact normalized requirements.
 ///
 /// # Errors

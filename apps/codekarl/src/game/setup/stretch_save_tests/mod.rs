@@ -219,7 +219,7 @@ fn shipped_start(dir: &Path, load: Option<&Path>) -> Prepared {
         events_fixture: None,
     };
     if load.is_none() {
-        crate::testing::seed_shared_prepared(&game, (768, 10, 9, 0), 42);
+        crate::testing::seed_shared_prepared(&game, (768, 10, 9, 0));
     }
     prepare(
         &Request {
@@ -290,7 +290,7 @@ fn shipped_start_from(
         events_fixture: None,
     };
     if load.is_none() && freshly_copied {
-        crate::testing::seed_shared_prepared(&game, (768, month, day, hour), 42);
+        crate::testing::seed_shared_prepared(&game, (768, month, day, hour));
     }
     prepare(
         &Request {

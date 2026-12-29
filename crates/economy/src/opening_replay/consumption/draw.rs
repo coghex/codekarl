@@ -1,12 +1,13 @@
 //! Common household withdrawal order, age movement and old-stock-first make.
 use super::super::{
-    Holding, PlaceLedger, add, make::MonthMake, pans, workers_part::stock as own_stock,
+    Holding, PlaceLedger, add, caps::CapTable, make::MonthMake, pans,
+    workers_part::stock as own_stock,
 };
 use super::{error, people};
 use crate::{
     BuildingState, DataError, FreshRights, OwnerTurn, PlaceState, Rules, TurnPool,
     debit_storehouse,
-    food_energy::plate::Foods,
+    food_energy::{last_helping::Offers, plate::Foods},
     largest_remainder, needs_draw_order, owner_shares_readonly, pop_store_accepts,
     spoilage::{self, Ages},
     supply,
@@ -170,6 +171,42 @@ impl<'a> DayDraw<'a> {
         Ok(())
     }
 
+    /// The fresh food that would spoil in the buildings until the next morning, as far as it is free (CK-832).
+    pub(in crate::opening_replay) fn would_spoil(
+        &mut self,
+        foods: &Foods,
+    ) -> Result<Offers, DataError> {
+        self.refresh_protection()?;
+        let caps = CapTable::default();
+        let caps = |building| caps.at(building);
+        let free = |building, good| Some(self.free(building, good));
+        Offers::of(self.rules, self.place, foods, caps, free)
+            .ok_or_else(|| error("invalid historical food about to spoil"))
+    }
+
+    /// Opens units of that food for the hungry. The building keeps count of them until its next pass of spoilage.
+    pub(in crate::opening_replay) fn open_early(
+        &mut self,
+        building: usize,
+        g: usize,
+        units: u64,
+    ) -> Result<(), DataError> {
+        let storehouse = self.place.buildings[building].storehouse_accounts.is_some();
+        let source = if storehouse {
+            Holding::Communal(building)
+        } else {
+            Holding::Building(building)
+        };
+        let age = self.withdraw(source, g, units)?;
+        let key = u32::try_from(g).map_err(|_| error("historical good index overflow"))?;
+        self.place.buildings[building]
+            .recipe_state
+            .eaten_early
+            .add(key, units, age)
+            .ok_or_else(|| error("historical early eating overflow"))?;
+        add(&mut self.ledger.household_opened[g], units)
+    }
+
     pub(in crate::opening_replay) fn end_meal(&mut self) {
         self.meal = None;
         self.recipes = None;
@@ -241,9 +278,15 @@ impl<'a> DayDraw<'a> {
         Ok(age)
     }
 
+    /// The units of a good in a building's own store, without the wood for its pans' fires (CK-836).
+    pub(in crate::opening_replay) fn in_store(&self, building: usize, good: usize) -> u64 {
+        own_stock(&self.place.buildings[building], good)
+            .saturating_sub(self.make.firewood.of(building, good))
+    }
+
     /// The units of a good that a building holds past the workers' part.
     fn owned(&self, building: usize, good: usize) -> u64 {
-        own_stock(&self.place.buildings[building], good)
+        self.in_store(building, good)
             .saturating_sub(self.make.part.held(building, good))
     }
 
@@ -265,7 +308,7 @@ impl<'a> DayDraw<'a> {
 
     /// [`Self::free`] with the month of light that a church keeps.
     fn free_with_services(&self, building: usize, good: usize) -> u64 {
-        own_stock(&self.place.buildings[building], good)
+        self.in_store(building, good)
             .saturating_sub(self.protected[building][good])
             .saturating_sub(self.make.part.held(building, good))
     }
@@ -287,18 +330,20 @@ impl<'a> DayDraw<'a> {
     /// its pans (CK-697).
     fn refresh_protection(&mut self) -> Result<(), DataError> {
         if self.dirty {
-            self.protected =
-                pans::kept_from_hearth(self.rules, self.place, &self.prices, &self.bare)?;
-            for (index, protected) in self.protected.iter_mut().enumerate() {
-                crate::keep_no_fresh_food_for_keeping(
-                    self.rules,
-                    self.place,
-                    &self.place.buildings[index],
-                    index,
-                    &self.prices,
-                    protected,
-                )?;
-            }
+            self.protected = self.make.firewood.without(self.place, |place| {
+                let mut kept = pans::kept_from_hearth(self.rules, place, &self.prices, &self.bare)?;
+                for (index, protected) in kept.iter_mut().enumerate() {
+                    crate::keep_no_fresh_food_for_keeping(
+                        self.rules,
+                        place,
+                        &place.buildings[index],
+                        index,
+                        &self.prices,
+                        protected,
+                    )?;
+                }
+                Ok(kept)
+            })?;
             self.services = crate::church_light::kept_by_building(
                 self.rules,
                 self.place,
@@ -566,6 +611,45 @@ impl<'a> DayDraw<'a> {
             }
         }
         Ok(supplied)
+    }
+
+    /// Opens for a home that has nothing else left what today's fire still lacks, out of the wood that lies for the fires of the pans in the
+    /// buildings it owns: of each at most its share, once in its turn, and no more than warms it (CK-836).
+    pub(in crate::opening_replay) fn open_firewood(
+        &mut self,
+        pop: usize,
+        hearth: &mut u128,
+        target: u128,
+    ) -> Result<(), DataError> {
+        for position in 0..self.buildings.len() {
+            let b = self.buildings[position];
+            if *hearth >= target {
+                break;
+            }
+            let Some((g, there)) = self.make.firewood.lying(b) else {
+                continue;
+            };
+            let heat = self.rules.goods[g].category_supplied("fuel", 1);
+            if heat == 0 || self.owners[b][pop] == 0 {
+                continue;
+            }
+            let pool = TurnPool::Firewood(g);
+            let due = u64::try_from((target - *hearth).div_ceil(heat)).unwrap_or(u64::MAX);
+            let units = due.min(self.turn.most(&self.owners[b], b, pool, there));
+            if units == 0 {
+                continue;
+            }
+            self.turn.took(b, pool, units);
+            self.make.firewood.take(b, units)?;
+            self.withdraw(Holding::Building(b), g, units)?;
+            add(&mut self.ledger.household_opened[g], units)?;
+            add(&mut self.consumed[pop][g], units)?;
+            *hearth = heat
+                .checked_mul(units.into())
+                .and_then(|heat| hearth.checked_add(heat))
+                .ok_or_else(|| error("historical hearth overflow"))?;
+        }
+        Ok(())
     }
 
     /// Lights the lamps of every church for the day out of the light it has opened, and then out of its own store, its month included. What it

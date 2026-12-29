@@ -49,6 +49,8 @@ mod joint_upkeep_transaction;
 mod level_distance;
 #[path = "level_output_cache.rs"]
 mod level_output_cache;
+#[path = "lots.rs"]
+mod lots;
 #[path = "makes_more.rs"]
 mod makes_more;
 #[path = "material_moves.rs"]
@@ -69,6 +71,8 @@ mod pause_transitions;
 mod place_food;
 #[path = "raw_priming_reuse.rs"]
 mod raw_priming_reuse;
+#[path = "salting.rs"]
+mod salting;
 #[path = "settlement_staffing.rs"]
 mod settlement_staffing;
 #[path = "shore_and_stone.rs"]

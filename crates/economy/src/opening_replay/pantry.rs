@@ -127,6 +127,25 @@ impl Pantries {
         remaining
     }
 
+    /// What a building has of each good for one of its methods alone, in units: opened, and kept in its store.
+    pub(super) fn kept_for(
+        &self,
+        protection: &Protection,
+        (building, method): (usize, usize),
+        goods: usize,
+    ) -> Vec<Q> {
+        let row = protection.reserved_recipe.get(&(building, method));
+        (0..goods)
+            .map(|good| {
+                let free = self.free.get(&(building, good));
+                let reserved = self.reserved.get(&(building, method, good));
+                let opened = free.into_iter().chain(reserved).map(Bucket::total);
+                let opened = opened.fold(Q::ZERO, |all, part| all + part);
+                opened / Q::from(1000_u64) + Q::from(row.map_or(0, |row| row[good]))
+            })
+            .collect()
+    }
+
     /// What a recipe of the building may use of each good, free and reserved for it. One that `keeps` food finds its fresh food in its own
     /// building alone, as in play. It opens its own store first, so what it opens never comes from another either.
     pub(super) fn availability(
@@ -254,6 +273,22 @@ impl Withdrawal<'_> {
         Ok(())
     }
 
+    /// Open the wood that lies in the building for its pans' fires, up to `most` units, and return how many. It was in nobody's free stock
+    /// and is nobody's make (CK-836).
+    fn open_firewood(
+        &mut self,
+        bucket: &mut Bucket,
+        building: usize,
+        good: usize,
+        most: u64,
+    ) -> Result<u64, DataError> {
+        let taken = most.min(self.monthly_make.firewood.of(building, good));
+        self.monthly_make.firewood.take(building, taken)?;
+        bucket.open(&mut self.place.buildings[building], good, taken)?;
+        add(&mut self.ledger.recipe_opened[good], taken)?;
+        Ok(taken)
+    }
+
     fn open_reserved(
         &mut self,
         bucket: &mut Bucket,
@@ -356,7 +391,12 @@ impl Withdrawal<'_> {
             let free = pantries.free.entry((building, g)).or_default();
             let reserved = pantries.reserved.entry((building, method, g)).or_default();
             let container_openings = whole_to_open(&(&container - free.total()).max(Q::ZERO))?;
-            self.open_free(free, building, g, container_openings)?;
+            let from_firewood = if inputs.boils {
+                self.open_firewood(free, building, g, container_openings)?
+            } else {
+                0
+            };
+            self.open_free(free, building, g, container_openings - from_firewood)?;
             free.debit(&container)?;
             let from_reserved_pantry = other.clone().min(reserved.total());
             reserved.debit(&from_reserved_pantry)?;
@@ -369,6 +409,12 @@ impl Withdrawal<'_> {
             let from_free_pantry = remaining.clone().min(free.total());
             free.debit(&from_free_pantry)?;
             remaining -= from_free_pantry;
+            if inputs.boils {
+                self.open_firewood(free, building, g, whole_to_open(&remaining)?)?;
+                let burnt = remaining.clone().min(free.total());
+                free.debit(&burnt)?;
+                remaining -= burnt;
+            }
             if !remaining.is_zero() {
                 let remaining_openings = whole_to_open(&remaining)?;
                 let (own, gave) = self.open_part((building, method), g, remaining_openings)?;

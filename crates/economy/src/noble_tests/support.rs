@@ -161,6 +161,10 @@ pub(super) fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize
 }
 
 /// A place of the given buildings (kind, levels) and tenants, priced as given in milli-units a good.
+#[expect(
+    clippy::too_many_lines,
+    reason = "The fixture lists every field of a place and its homes."
+)]
 pub(super) fn place_of(
     rules: &Rules,
     buildings: &[(&str, u32)],
@@ -200,6 +204,7 @@ pub(super) fn place_of(
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        salted_meat_orders: 0,
     };
     for (id, price) in prices {
         place.prices_milli[good(rules, id)] = *price;

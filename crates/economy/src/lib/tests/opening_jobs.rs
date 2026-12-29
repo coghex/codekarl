@@ -20,8 +20,8 @@ fn nunnery_and_monastery_share_a_religious_pop_with_separate_sex_specific_jobs()
         .find(|kind| kind.id == "monastery")
         .unwrap();
     assert!(nunnery.church);
-    // CK-518 r27 §4.5 adds fish curing and meat salting to both houses, CK-809 the boiling of bones.
-    assert_eq!(nunnery.methods.len(), 14);
+    // CK-518 r27 §4.5 adds fish curing and meat salting to both houses, CK-809 the boiling of bones, CK-812 weaving and tanning.
+    assert_eq!(nunnery.methods.len(), 16);
     assert_eq!(nunnery.herds, monastery.herds);
     for method in &nunnery.methods[1..7] {
         assert_eq!(
@@ -40,7 +40,7 @@ fn nunnery_and_monastery_share_a_religious_pop_with_separate_sex_specific_jobs()
         ("barley", 129),
         ("peas_beans", 15),
         ("apples", 78),
-        ("linen", 300),
+        ("flax", 300),
     ] {
         assert_eq!(farming.annual_output[good], amount, "{good}");
     }
@@ -500,6 +500,7 @@ fn starting_state_fills_jobs_without_monthly_limits() {
             trade: PlaceTrade::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            salted_meat_orders: 0,
             security: security::PlaceRecord {
                 violence: security::ViolenceRecord::for_month(1, 10),
                 snapshot_people: Some(20),

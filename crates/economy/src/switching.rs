@@ -137,6 +137,7 @@ pub(super) use look_dispatch::look_in_year_with_test_offers;
 use look_dispatch::look_on_day;
 #[cfg(test)]
 pub(super) use look_dispatch::look_with_test_offers;
+pub(super) use look_dispatch::looks_today;
 #[cfg(test)]
 use look_dispatch::own_look_place_id;
 pub(super) use look_dispatch::plan_place_switches;
@@ -159,7 +160,9 @@ use market_wants::value_by_good;
 use market_wants::value_with_cuts;
 #[cfg(test)]
 use market_wants::wanted;
+#[cfg(test)]
 use market_wants::wanted_base;
+use market_wants::wanted_base_under;
 use market_wants::wanted_without;
 use market_wants::wants_of_others;
 
@@ -199,6 +202,7 @@ use projected_staffing::staffing;
 
 use fresh_food::FreshWants;
 use fresh_food::household_wants;
+pub(crate) use fresh_food::opening_salted_orders;
 
 use free_ground::claims_after;
 use free_ground::cutting_reach;
@@ -228,6 +232,7 @@ use place_food::{Eaters, FoodBefore, NewOutput, RecipeYield, Standing, less, los
 
 use spare::Allocations;
 use spare::to_spare;
+use spare::with_lots;
 
 use structural_losses::HerdSwitch;
 pub use structural_losses::StructuralUpkeepOutcome;
@@ -256,6 +261,7 @@ use work_given_up::vacant_year;
 use work_made::goods_made;
 use work_made::makes_more;
 
+use work_wants::SaltingWants;
 use work_wants::WorkWants;
 use work_wants::goods_at_hand;
 use work_wants::has_some;

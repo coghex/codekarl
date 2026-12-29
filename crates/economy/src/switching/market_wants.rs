@@ -1,10 +1,10 @@
 //! Projected demand, own output and place-specific demand fixtures.
 
 use super::{
-    BTreeMap, BuildingState, BuildingType, DataError, Eaters, Fraction, FreshWants,
-    JointProjection, LevelRecord, LookUpkeep, PlaceState, Rules, SignedFraction, WorkWants,
-    add_quantities, amount, current_joint_projection, definition, goods_at_hand, herd_output,
-    household_wants, output, work_wants,
+    BTreeMap, BuildingState, BuildingType, DataError, Eaters, ExactRatio, Fraction, FreshWants,
+    JointProjection, LevelRecord, LookUpkeep, PlaceState, Rules, SaltingWants, SignedFraction,
+    WorkWants, add_quantities, amount, current_joint_projection, definition, goods_at_hand,
+    herd_output, household_wants, missing_data, output, work_wants,
 };
 
 pub(super) fn positive_difference(left: &SignedFraction, right: &SignedFraction) -> Fraction {
@@ -210,9 +210,21 @@ pub(super) struct WantedBase {
     pub(super) work_by_building: Vec<WorkWants>,
     pub(super) survival_reserves: Vec<Vec<u64>>,
     pub(super) eaters: Eaters,
+    /// The pounds of salted meat that the households order for the year, before any salting is limited by them (CK-835).
+    pub(super) salted_orders: u128,
+    /// The pounds that all the standing salters leave of the place's room, and what each building's salters use of it. `None` if the
+    /// rules have no salted meat.
+    salting: Option<(ExactRatio, Vec<ExactRatio>)>,
 }
 
 impl WantedBase {
+    /// The salted meat that a building may make in the year if it is judged: what all the salters leave, and what its own use now
+    /// (CK-835).
+    pub(super) fn salting_room(&self, building_index: usize) -> Option<ExactRatio> {
+        let (left, used) = self.salting.as_ref()?;
+        Some(left + &used[building_index])
+    }
+
     /// The heat that work on spare fuel burns at the other buildings (CK-809).
     pub(super) fn burnt_elsewhere(&self, building_index: usize) -> Fraction {
         let others = self.joint_by_building.iter().enumerate();
@@ -225,6 +237,8 @@ impl WantedBase {
     }
 }
 
+/// The wants of a place where no contract holds anything.
+#[cfg(test)]
 #[expect(
     clippy::too_many_arguments,
     reason = "The wants rest on the place, its ground, its day and its sky."
@@ -238,6 +252,120 @@ pub(super) fn wanted_base(
     year: u16,
     prices: &[u64],
     latitude_e4: Option<i32>,
+) -> Result<WantedBase, DataError> {
+    wanted_base_under(
+        rules,
+        place,
+        jobs,
+        month,
+        quality,
+        year,
+        prices,
+        latitude_e4,
+        &crate::contracts::ContractBook::default(),
+    )
+}
+
+/// What the levels and the herd of a building make in the year as they stand.
+struct StandingYear {
+    /// The output of the levels by themselves, without what they lose for want of upkeep.
+    by_levels: Vec<Fraction>,
+    joint: Option<JointProjection>,
+}
+
+/// The place, the ground, the day and the prices of a look at every building as it stands.
+struct StandingLook<'a> {
+    rules: &'a Rules,
+    place: &'a PlaceState,
+    month: u8,
+    quality: &'a crate::FarmlandQuality,
+    year: u16,
+    prices: &'a [u64],
+    reserves: &'a [Vec<u64>],
+}
+
+impl StandingLook<'_> {
+    /// The year of a building whose levels make `by_levels` with all their upkeep, and which may salt so many pounds of meat.
+    fn year(
+        &self,
+        building_index: usize,
+        building: &BuildingState,
+        def: &BuildingType,
+        mut by_levels: Vec<Fraction>,
+        salting: Option<&ExactRatio>,
+    ) -> Result<StandingYear, DataError> {
+        if building.level_records.iter().all(|record| record.paused) {
+            return Ok(StandingYear {
+                by_levels,
+                joint: None,
+            });
+        }
+        let upkeep = LookUpkeep {
+            place: self.place,
+            quality: self.quality,
+            reserved: &self.reserves[building_index],
+            spare: &[],
+            salting,
+        };
+        let recipe = current_joint_projection(
+            self.rules,
+            building,
+            def,
+            self.year,
+            self.month,
+            self.prices,
+            &upkeep,
+        )?;
+        for (total, loss) in by_levels.iter_mut().zip(&recipe.lost_ramped) {
+            *total = total.saturating_sub(loss);
+        }
+        Ok(StandingYear {
+            by_levels,
+            joint: Some(recipe),
+        })
+    }
+
+    /// The inputs that the building's work would use in the year. Its salting goes no further than its hands, its tools and so many
+    /// pounds allow.
+    fn work(
+        &self,
+        building_index: usize,
+        building: &BuildingState,
+        def: &BuildingType,
+        standing: &StandingYear,
+        salting: Option<&ExactRatio>,
+    ) -> Result<WorkWants, DataError> {
+        let at_hand = goods_at_hand(
+            self.rules,
+            building,
+            &self.reserves[building_index],
+            &standing.by_levels,
+            standing.joint.as_ref(),
+        )?;
+        let salting = SaltingWants {
+            room: salting,
+            year: standing.joint.as_ref().map(|joint| &joint.salting),
+        };
+        work_wants(self.rules, building, def, self.year, &at_hand, &salting)
+    }
+}
+
+/// The wants of a place whose estates and repairs hold what `book` and its buildings say.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "The wants rest on the place, its ground, its day and its sky, and on one walk over its buildings."
+)]
+pub(super) fn wanted_base_under(
+    rules: &Rules,
+    place: &PlaceState,
+    jobs: &BTreeMap<String, u64>,
+    month: u8,
+    quality: &crate::FarmlandQuality,
+    year: u16,
+    prices: &[u64],
+    latitude_e4: Option<i32>,
+    book: &crate::contracts::ContractBook,
 ) -> Result<WantedBase, DataError> {
     let zero = Fraction::integer(0);
     let mut goods = vec![zero.clone(); rules.goods.len()];
@@ -260,6 +388,17 @@ pub(super) fn wanted_base(
     let mut joint_by_building = Vec::with_capacity(place.buildings.len());
     let mut work_by_building = Vec::with_capacity(place.buildings.len());
     let reserves = crate::no_building_fuel_reserves(rules, place, prices);
+    let look = StandingLook {
+        rules,
+        place,
+        month,
+        quality,
+        year,
+        prices,
+        reserves: &reserves,
+    };
+    // The buildings with salters, and what their levels make with all their upkeep.
+    let mut salters = Vec::new();
     for (building_index, building) in place.buildings.iter().enumerate() {
         // The look starts from this same projection, so it is asked for its spare fuel in the same way (CK-809).
         let asked = crate::fuel::after_homes::asked(rules, place, building_index, year, prices)?;
@@ -290,36 +429,66 @@ pub(super) fn wanted_base(
         }
         let herd = herd_output(rules, place, building, def, &building.herds, None)?;
         add_quantities(&mut produced, &herd);
-        let standing = if building.level_records.iter().any(|record| !record.paused) {
-            let upkeep = LookUpkeep {
-                place,
-                quality,
-                reserved: &reserves[building_index],
-                spare: &[],
-            };
-            let recipe =
-                current_joint_projection(rules, building, def, year, month, prices, &upkeep)?;
+        let salts = building
+            .level_records
+            .iter()
+            .any(|record| crate::salting::salts(&def.methods[record.method as usize]));
+        if salts {
+            salters.push((building_index, by_levels.clone()));
+        }
+        let standing = look.year(building_index, building, def, by_levels, None)?;
+        if let Some(recipe) = &standing.joint {
             add_quantities(&mut produced, &recipe.output);
-            for (total, loss) in by_levels.iter_mut().zip(&recipe.lost_ramped) {
-                *total = total.saturating_sub(loss);
-            }
-            Some(recipe)
+        }
+        add_quantities(&mut produced, &standing.by_levels);
+        work_by_building.push(if salts {
+            WorkWants::default()
         } else {
-            None
-        };
-        add_quantities(&mut produced, &by_levels);
-        let at_hand = goods_at_hand(
-            rules,
-            building,
-            &reserves[building_index],
-            &by_levels,
-            standing.as_ref(),
-        )?;
-        work_by_building.push(work_wants(rules, building, def, year, &at_hand)?);
-        levels_by_building.push(by_levels);
-        joint_by_building.push(standing);
+            look.work(building_index, building, def, &standing, None)?
+        });
+        levels_by_building.push(standing.by_levels);
+        joint_by_building.push(standing.joint);
     }
     let (orders, fresh) = household_wants(rules, place, &produced, latitude_e4)?;
+    // The orders come from the salting that nothing limits. The salters then share the room, each building what those before it leave
+    // (CK-835).
+    let salted_orders = crate::salting::good(rules).map_or(0, |good| orders[good]);
+    let locks = crate::contracts::PlaceEstateLocks::before_parts(place, book)
+        .ok_or_else(|| missing_data("switch.estate".into(), "invalid estate locks"))?;
+    let mut room = crate::salting::room(rules, place, salted_orders, &locks, 0)?;
+    let mut salted = vec![ExactRatio::ZERO; place.buildings.len()];
+    for (building_index, gross_levels) in salters {
+        let asked = crate::fuel::after_homes::asked(rules, place, building_index, year, prices)?;
+        let building = asked.as_ref().unwrap_or(&place.buildings[building_index]);
+        let def = definition(rules, building)?;
+        let mut standing = StandingYear {
+            by_levels: std::mem::take(&mut levels_by_building[building_index]),
+            joint: joint_by_building[building_index].take(),
+        };
+        if let (Some(room), Some(joint)) = (&room, &standing.joint)
+            && !joint.salting.fits(room)
+        {
+            for (total, made) in produced.iter_mut().zip(&joint.output) {
+                *total = total.saturating_sub(made);
+            }
+            for (total, made) in produced.iter_mut().zip(&standing.by_levels) {
+                *total = total.saturating_sub(made);
+            }
+            standing = look.year(building_index, building, def, gross_levels, Some(room))?;
+            if let Some(joint) = &standing.joint {
+                add_quantities(&mut produced, &joint.output);
+            }
+            add_quantities(&mut produced, &standing.by_levels);
+        }
+        work_by_building[building_index] =
+            look.work(building_index, building, def, &standing, room.as_ref())?;
+        if let (Some(room), Some(joint)) = (&mut room, &standing.joint) {
+            salted[building_index] = joint.salting.made().clone();
+            *room -= &salted[building_index];
+        }
+        levels_by_building[building_index] = standing.by_levels;
+        joint_by_building[building_index] = standing.joint;
+    }
     for ((index, good), order) in rules.goods.iter().enumerate().zip(orders) {
         // A fuel ordered as a comfort is taken out of the place's output before the rest counts as heat (CK-729).
         let into = if good.category_supplied("fuel", 1) == 0 {
@@ -340,6 +509,8 @@ pub(super) fn wanted_base(
         work_by_building,
         survival_reserves: reserves,
         eaters: Eaters::new(rules, place)?,
+        salted_orders,
+        salting: room.map(|left| (left, salted)),
     })
 }
 

@@ -90,8 +90,8 @@ fn the_demesne_loads_crop_and_animal_methods_at_the_approved_values() {
     assert_eq!(rules.footprint_m2_per_unit["demesne"], 800);
     assert_eq!(rules.housing_milli_per_unit["demesne"], 7400);
     assert_eq!(rules.housing_class["demesne"], "basic");
-    // CK-518 r27 §4.5 adds fish curing and meat salting, CK-809 the boiling of bones.
-    assert_eq!(demesne.methods.len(), 22);
+    // CK-518 r27 §4.5 adds fish curing and meat salting, CK-809 the boiling of bones, CK-812 weaving and tanning.
+    assert_eq!(demesne.methods.len(), 24);
     let method = &demesne.methods[0];
     assert_eq!(method.id, "demesne_farming");
     assert_eq!(method.resource, "usable_land");
@@ -186,8 +186,8 @@ fn ck818_monks_and_nuns_may_do_the_labourers_work_of_their_house() {
             }
         }
     }
-    // CK-809 adds the boiling of bones to each.
-    assert_eq!(mixed, BTreeMap::from([("monastery", 18), ("nunnery", 10)]));
+    // CK-809 adds the boiling of bones to each, CK-812 weaving and tanning.
+    assert_eq!(mixed, BTreeMap::from([("monastery", 20), ("nunnery", 12)]));
 }
 
 #[test]

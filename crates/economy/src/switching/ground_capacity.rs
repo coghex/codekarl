@@ -4,7 +4,7 @@ use super::{
     BTreeMap, BuildingState, BuildingType, DataError, LandCounts, LevelRecord, Method, PlaceState,
     Rules, WantedBase, choose_terrain, cutting_reach, definition, joint_budget, missing_data,
     own_cells, own_ground_across, own_ground_fits, planned_cuts, planned_ore_claims,
-    release_saved_sources, wanted_base,
+    release_saved_sources, wanted_base_under,
 };
 use crate::ore_claims::free_ground::{CutGround, OutsideReach};
 use crate::ore_claims::{OreReach, OutsideCell};
@@ -118,8 +118,38 @@ impl PlaceLookContext {
         prices: &[u64],
         latitude_e4: Option<i32>,
     ) -> Result<Self, DataError> {
+        let book = crate::contracts::ContractBook::default();
+        Self::under(
+            rules,
+            place,
+            land,
+            jobs,
+            month,
+            year,
+            prices,
+            latitude_e4,
+            &book,
+        )
+    }
+
+    /// The same for a place whose estates hold what `book` says.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The wants rest on the place, its ground, its day and its sky."
+    )]
+    pub(super) fn under(
+        rules: &Rules,
+        place: &PlaceState,
+        land: &LandCounts,
+        jobs: &BTreeMap<String, u64>,
+        month: u8,
+        year: Option<u16>,
+        prices: &[u64],
+        latitude_e4: Option<i32>,
+        book: &crate::contracts::ContractBook,
+    ) -> Result<Self, DataError> {
         let quality = crate::FarmlandQuality::of(land)?;
-        let base = wanted_base(
+        let base = wanted_base_under(
             rules,
             place,
             jobs,
@@ -128,6 +158,7 @@ impl PlaceLookContext {
             year.unwrap_or(1).max(1),
             prices,
             latitude_e4,
+            book,
         )?;
         let usage = Usage::new(rules, place)?;
         Ok(Self {

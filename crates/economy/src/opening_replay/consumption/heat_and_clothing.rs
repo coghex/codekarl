@@ -105,6 +105,8 @@ pub(in crate::opening_replay) fn burn(
         .ok_or_else(|| error("historical near need overflow"))?;
         let due = survival - history.hearth;
         history.hearth += draw.open_services(pop, ranking, due, near.saturating_sub(held), true)?;
+        // Homes come before salt: whoever is still cold opens the firewood of a pan that is partly theirs, for today's fire (CK-836).
+        draw.open_firewood(pop, &mut history.hearth, survival)?;
     }
     let used = history.hearth.min(survival);
     history.hearth -= used;

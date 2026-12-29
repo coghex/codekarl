@@ -198,6 +198,7 @@ fn emergency_butchering_respects_and_can_waive_the_breeding_floor() {
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            salted_meat_orders: 0,
         }
     };
     let protected = make(400);
@@ -563,6 +564,7 @@ fn emergency_butchering_skips_owned_buildings_without_herds() {
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        salted_meat_orders: 0,
     };
     let mut ledger = DailyConsumptionLedger {
         butchered: vec![0],

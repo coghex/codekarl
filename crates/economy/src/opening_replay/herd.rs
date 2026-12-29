@@ -1,7 +1,9 @@
 //! Private historical herd quantities and exact recipe work.
 use super::{calendar, error};
 use crate::{
-    BuildingState, BuildingType, DataError, Date, JobPool, Method, Recipe, RecipeInput, Rules,
+    BuildingState, BuildingType, DataError, Date, JobPool, LevelRecord, Method, Recipe,
+    RecipeInput, Rules,
+    opening_hands::{LevelHands, crew},
 };
 use ck_sim::exact_ratio::ExactRatio;
 
@@ -47,14 +49,24 @@ impl HerdState {
         building: &BuildingState,
         first_day: Date,
     ) -> Result<Self, DataError> {
+        Self::of(
+            rules,
+            &building.herds,
+            building.method_levels.len(),
+            first_day.month,
+        )
+    }
+
+    /// The `animals` of each species as they stand at the start of `month`, in a building with so many `methods`.
+    fn of(rules: &Rules, animals: &[u64], methods: usize, month: u8) -> Result<Self, DataError> {
         let heads = (0..rules.herd_species.len())
-            .map(|s| building.herds.get(s).copied().unwrap_or(0))
+            .map(|s| animals.get(s).copied().unwrap_or(0))
             .collect::<Vec<_>>();
         let fleece = heads
             .iter()
             .zip(&rules.herd_species)
             .map(|(&heads, species)| {
-                crate::herd::opening_fleece(heads, first_day.month, &species.shearing_months)
+                crate::herd::opening_fleece(heads, month, &species.shearing_months)
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
@@ -62,7 +74,7 @@ impl HerdState {
             offtake: vec![ExactRatio::ZERO; heads.len()],
             milk_heads: vec![ExactRatio::ZERO; heads.len()],
             heads,
-            carcasses: (0..building.method_levels.len()).map(|_| None).collect(),
+            carcasses: (0..methods).map(|_| None).collect(),
         })
     }
 
@@ -201,6 +213,64 @@ impl HerdState {
             }
         }
     }
+}
+
+/// The whole pounds of wool that the shearers among these levels take from the flocks of `heads` in the year from `calendar`, by good: the
+/// year before the start works it out in the same way (CK-816).
+pub(crate) fn year_clip(
+    rules: &Rules,
+    definition: &BuildingType,
+    (records, hands): (&[LevelRecord], Option<&[LevelHands]>),
+    heads: &[u64],
+    culture: Option<&str>,
+    (year, month): (u16, u8),
+) -> Result<Vec<u64>, DataError> {
+    let mut output = vec![ExactRatio::ZERO; rules.goods.len()];
+    let mut workers = vec![0_u64; definition.methods.len()];
+    for (number, record) in records.iter().enumerate() {
+        let index = record.method as usize;
+        let method = &definition.methods[index];
+        let shears = |recipe: &Recipe| matches!(recipe.input, RecipeInput::Shear(_));
+        if method.recipes.is_empty() || !method.recipes.iter().all(shears) {
+            continue;
+        }
+        let hands = hands.and_then(|hands| hands.get(number)).cloned();
+        let hands = hands.unwrap_or_else(|| crew(&mut None, method, Some(record)));
+        workers[index] += hands.producing(method).0;
+    }
+    if workers.iter().all(|workers| *workers == 0) {
+        return Ok(vec![0; rules.goods.len()]);
+    }
+    let mut herd = HerdState::of(rules, heads, definition.methods.len(), month)?;
+    for offset in 0..12_u16 {
+        let of_all = u16::from(month - 1) + offset;
+        let date = Date {
+            year: year
+                .checked_add(of_all / 12)
+                .ok_or_else(|| error("historical calendar overflow"))?,
+            month: u8::try_from(of_all % 12 + 1).expect("a month fits"),
+            day: 1,
+            hour: 0,
+        };
+        let days = u64::from(calendar::month_days(date.year, date.month));
+        for (index, method) in definition.methods.iter().enumerate() {
+            let context = HerdMethod {
+                rules,
+                method,
+                culture,
+                date,
+            };
+            let mut work = ExactRatio::from(workers[index] * days);
+            herd.run(&context, index, &mut work, &mut output)?;
+        }
+        herd.close_month(rules, date.month)?;
+    }
+    output
+        .into_iter()
+        .map(|units| {
+            u64::try_from(units.to_integer()).map_err(|_| error("historical clip exceeds u64"))
+        })
+        .collect()
 }
 
 pub(super) struct HerdMethod<'a> {

@@ -1,8 +1,8 @@
 //! Daily place and travelling spoilage and reconciliation of claims.
 
 use super::{
-    PlaceLoss, StoreHolding, daily_loss, daily_loss_with_stack, effective_rate, forecast_survivors,
-    multiplier, spoil_pantry, spoil_pop, stock_loss_order,
+    PlaceLoss, StoreHolding, daily_loss, eaten_early::night_loss, effective_rate,
+    forecast_survivors, multiplier, spoil_pantry, spoil_pop, stock_loss_order,
 };
 
 /// Apply a place's spoilage pass and reconcile its estate and repair claims.
@@ -112,6 +112,8 @@ pub(crate) fn spoil_place(
         {
             return Err(fail());
         }
+        // What was eaten early counts for this pass alone.
+        let eaten_early = std::mem::take(&mut building.recipe_state.eaten_early);
         for (index, good) in rules.goods.iter().enumerate() {
             let key = u32::try_from(index).map_err(|_| fail())?;
             let building_key = u32::try_from(slot).map_err(|_| fail())?;
@@ -145,21 +147,25 @@ pub(crate) fn spoil_place(
             } else {
                 building.recipe_state.stock_spoilage.get(key)
             };
-            let stack = crate::open_stack(rules, building, index, &crate::LiveCaps)?;
-            let (loss, new_age) =
-                daily_loss_with_stack(physical, stack, age, rate).ok_or_else(fail)?;
+            let early = eaten_early.get(key);
+            let stack = crate::open_stack(rules, building, index, early.units, &crate::LiveCaps)?;
+            let night = night_loss(physical, stack, age, rate, early).ok_or_else(fail)?;
+            let loss = night.lost;
             if building.storehouse_accounts.is_some() {
-                building.recipe_state.communal_spoilage.set(key, new_age);
+                building.recipe_state.communal_spoilage.set(key, night.age);
             } else {
-                building.recipe_state.stock_spoilage.set(key, new_age);
+                building.recipe_state.stock_spoilage.set(key, night.age);
             }
-            if loss != 0 {
+            // The workers' part loses its share of the whole loss, though all of that was eaten.
+            if night.reckoned != 0 {
                 let holding = if building.storehouse_accounts.is_some() {
                     StoreHolding::Communal(slot)
                 } else {
                     StoreHolding::Building(slot)
                 };
-                result.stores.push((holding, key, loss));
+                if loss != 0 {
+                    result.stores.push((holding, key, loss));
+                }
                 let all = locks.building_good_split(slot, key).ok_or_else(fail)?;
                 let earmarked = locks.repair_good_split(slot, key);
                 let locked = HoldSplit {
@@ -210,7 +216,7 @@ pub(crate) fn spoil_place(
                     .ok_or_else(fail)?;
                 building
                     .workers_part
-                    .spoil(key, physical, loss, free)
+                    .spoil(key, night.whole, night.reckoned, free)
                     .ok_or_else(fail)?;
                 building.stock[index] = building.stock[index].checked_sub(loss).ok_or_else(fail)?;
                 if let Some(accounts) = &mut building.storehouse_accounts {

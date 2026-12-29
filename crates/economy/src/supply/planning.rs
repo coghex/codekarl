@@ -1,8 +1,9 @@
 //! Annual supply plans, repair reservations, and spoilage-aware orders.
 
 use super::{
-    Alternative, Assignment, BigInt, Choice, DataError, ExactRatio, Input, Purpose, Rules,
-    StockPlan, annual_targets_parts, assign, boat_purposes, group, missing_data, order, recipe,
+    Alternative, Assignment, BigInt, Choice, DataError, ExactRatio, Input, Purpose, RecipeLot,
+    Rules, StockPlan, annual_targets_parts, annual_work_tools, assign, boat_purposes, group,
+    missing_data, order, recipe,
 };
 
 pub(super) fn building_members(
@@ -106,6 +107,71 @@ pub(crate) fn repairs_first(
     plan_stock(rules, view, prices, &purposes)
 }
 
+/// The class of goods that its work wears out as tools.
+const TOOLS: &str = "tools";
+
+/// The tools that work wears out, as the input that its plan buys them for.
+fn tools() -> Input {
+    Input::Class {
+        id: TOOLS.into(),
+        quality: std::collections::BTreeMap::new(),
+    }
+}
+
+/// The good that a building's plan would buy as a tool at these prices, and how many tools a unit of it is.
+pub(crate) fn work_tool(
+    rules: &Rules,
+    prices: &[u64],
+) -> Result<Option<(usize, ExactRatio)>, DataError> {
+    let members = group::members(rules, prices, &tools())?;
+    Ok(members.into_iter().next())
+}
+
+/// The whole units of the `tool` that the building lacks for thirty days of work at full staffing, or none while it has a whole one
+/// (CK-833). What it has opened counts, after the needs that come before its tools. The `view` is what repairs may use of its stock.
+///
+/// # Errors
+/// Returns an error for invalid rules, records, prices or dimensions.
+pub(crate) fn month_of_work_tools(
+    rules: &Rules,
+    view: &crate::BuildingState,
+    physical: &crate::BuildingState,
+    year: u16,
+    prices: &[u64],
+    (tool, supply): (usize, &ExactRatio),
+) -> Result<u64, DataError> {
+    if view.stock[tool] > 0 {
+        return Ok(0);
+    }
+    let definition = rules
+        .building_def(&view.kind)
+        .ok_or_else(|| missing_data("supply.tools".into(), "unknown building"))?;
+    let days = if ck_sim::is_leap_year(year.max(1)) {
+        366
+    } else {
+        365
+    };
+    let month = annual_work_tools(definition, view)? * ExactRatio::from_signed(30, days);
+    if month == ExactRatio::ZERO {
+        return Ok(0);
+    }
+    let mut opened = opened_goods(rules, view)?;
+    if opened[tool] > ExactRatio::ZERO {
+        let (purposes, recipes) = order_purposes(rules, definition, view, physical, year, prices)?;
+        let before = purposes
+            .iter()
+            .skip(recipes)
+            .take_while(|purpose| !matches!(&purpose.input, Input::Class { id, .. } if id == TOOLS))
+            .count();
+        let mut stock = view.stock.clone();
+        let earlier = &purposes[..recipes + before];
+        assign(rules, prices, &mut stock, &mut opened, earlier)?;
+    }
+    let missing = (month - &opened[tool] * supply).max(ExactRatio::ZERO);
+    u64::try_from((missing / supply).ceil().to_integer())
+        .map_err(|_| missing_data("supply.tools".into(), "quantity overflow"))
+}
+
 /// The purposes an order view buys for, recipes first, and how many of them are recipes.
 fn order_purposes(
     rules: &Rules,
@@ -170,6 +236,76 @@ pub(super) fn opened_goods(
     opened.collect()
 }
 
+/// What a plan orders as it is formed.
+struct Ordered {
+    wants: Vec<u64>,
+    choices: Vec<Choice>,
+    lots: Vec<RecipeLot>,
+}
+
+impl Ordered {
+    fn new(rules: &Rules) -> Self {
+        Self {
+            wants: vec![0; rules.goods.len()],
+            choices: Vec::new(),
+            lots: Vec::new(),
+        }
+    }
+
+    fn want(&mut self, good: usize, units: u64) -> Result<(), DataError> {
+        self.wants[good] = self.wants[good]
+            .checked_add(units)
+            .ok_or_else(|| missing_data("supply.plan".into(), "want overflow"))?;
+        Ok(())
+    }
+
+    /// Orders what a purpose lacks and keeps what it is for.
+    fn add(
+        &mut self,
+        rules: &Rules,
+        building: &crate::BuildingState,
+        prices: &[u64],
+        purpose: &Purpose,
+        assignment: Assignment,
+    ) -> Result<(), DataError> {
+        let lots = order_lots(rules, building, prices, purpose, &assignment)?;
+        let choice = choice(rules, prices, purpose, assignment, &lots)?;
+        for &(good, units) in &lots {
+            self.want(good, units)?;
+        }
+        if choice.is_none() && !purpose.makes.is_empty() {
+            self.lots
+                .extend(lots.into_iter().map(|(good, units)| RecipeLot {
+                    good,
+                    units,
+                    makes: purpose.makes.clone(),
+                }));
+        }
+        self.choices.extend(choice);
+        Ok(())
+    }
+
+    /// Leaves out a choice between a group's recipes that has a good in common with any other choice of the building (CK-813). Its lots
+    /// are then ordinary ones.
+    fn keep_apart(&mut self, of_groups: Vec<(usize, Vec<RecipeLot>)>) {
+        let choices = &self.choices;
+        let overlap = |a: &Choice, b: &Choice| {
+            let mut goods = a.members.iter().map(|member| member.good);
+            goods.any(|good| b.members.iter().any(|member| member.good == good))
+        };
+        let mut left_out = vec![false; choices.len()];
+        for (at, lots) in of_groups {
+            let mut others = (0..choices.len()).filter(|&other| other != at);
+            if others.any(|other| overlap(&choices[at], &choices[other])) {
+                left_out[at] = true;
+                self.lots.extend(lots);
+            }
+        }
+        let mut left_out = left_out.into_iter();
+        self.choices.retain(|_| !left_out.next().unwrap_or(false));
+    }
+}
+
 /// Assign annual purposes once, then form whole wants.
 ///
 /// # Errors
@@ -189,16 +325,9 @@ pub fn plan_stock(
     let mut stock = building.stock.clone();
     let mut pantry = opened_goods(rules, building)?;
     let assigned = assign(rules, prices, &mut stock, &mut pantry, purposes)?;
-    let mut wants = vec![0_u64; rules.goods.len()];
-    let mut choices = Vec::new();
+    let mut ordered = Ordered::new(rules);
     for (purpose, assignment) in purposes.iter().zip(assigned) {
-        let lots = order_lots(rules, building, prices, purpose, &assignment)?;
-        choices.extend(choice(rules, prices, purpose, assignment, &lots)?);
-        for (good, units) in lots {
-            wants[good] = wants[good]
-                .checked_add(units)
-                .ok_or_else(|| missing_data("supply.plan".into(), "want overflow"))?;
-        }
+        ordered.add(rules, building, prices, purpose, assignment)?;
     }
     let protected = building
         .stock
@@ -208,8 +337,9 @@ pub fn plan_stock(
         .collect();
     Ok(StockPlan {
         protected,
-        wants,
-        choices,
+        wants: ordered.wants,
+        choices: ordered.choices,
+        lots: ordered.lots,
     })
 }
 
@@ -232,17 +362,24 @@ pub(super) fn grouped_plan(
     }
     let mut stock = building.stock.clone();
     let mut pantry = opened_goods(rules, building)?;
-    let mut wants = vec![0_u64; rules.goods.len()];
-    let mut choices = Vec::new();
+    let mut ordered = Ordered::new(rules);
+    // Which of the choices are between a group's recipes, with the lots that stand for each.
+    let mut of_groups = Vec::new();
     let mut adjustment = ExactRatio::ZERO;
     let mut index = 0;
     while index < purposes.len() {
         if let Some(group) = groups.iter().find(|group| group.start == index) {
             let result = group::plan(rules, building, prices, &mut stock, &mut pantry, group)?;
-            for (want, extra) in wants.iter_mut().zip(result.wants) {
-                *want = want
-                    .checked_add(extra)
-                    .ok_or_else(|| missing_data("supply.plan".into(), "want overflow"))?;
+            for lot in &result.lots {
+                ordered.want(lot.good, lot.units)?;
+            }
+            if let Some(found) = group.choice(&result)
+                && all_keep(rules, building, &found)?
+            {
+                of_groups.push((ordered.choices.len(), result.lots));
+                ordered.choices.push(found);
+            } else {
+                ordered.lots.extend(result.lots);
             }
             adjustment += result.container_delta;
             index = group.end;
@@ -262,15 +399,10 @@ pub(super) fn grouped_plan(
             std::slice::from_ref(&purpose),
         )?
         .remove(0);
-        let lots = order_lots(rules, building, prices, &purpose, &assignment)?;
-        choices.extend(choice(rules, prices, &purpose, assignment, &lots)?);
-        for (good, units) in lots {
-            wants[good] = wants[good]
-                .checked_add(units)
-                .ok_or_else(|| missing_data("supply.plan".into(), "want overflow"))?;
-        }
+        ordered.add(rules, building, prices, &purpose, assignment)?;
         index += 1;
     }
+    ordered.keep_apart(of_groups);
     let protected = building
         .stock
         .iter()
@@ -279,9 +411,29 @@ pub(super) fn grouped_plan(
         .collect();
     Ok(StockPlan {
         protected,
-        wants,
-        choices,
+        wants: ordered.wants,
+        choices: ordered.choices,
+        lots: ordered.lots,
     })
+}
+
+/// Whether every good of a choice keeps for a year in the building.
+fn all_keep(
+    rules: &Rules,
+    building: &crate::BuildingState,
+    choice: &Choice,
+) -> Result<bool, DataError> {
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == building.kind)
+        .ok_or_else(|| missing_data("supply.spoilage".into(), "unknown building"))?;
+    for member in &choice.members {
+        if keeping(rules, definition, building, member.good)?.1 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The rate at which a good spoils in a building, and whether it keeps for less than a year there.
@@ -298,6 +450,18 @@ pub(super) fn keeping(
         .ok_or_else(|| missing_data("supply.spoilage".into(), "invalid effective rate"))?;
     let perishable = matches!(crate::spoilage::keep_days(rate), Some(Some(days)) if days < 366);
     Ok((rate, perishable))
+}
+
+/// Whether a good keeps for a year in a building, so that the plan orders it for the year.
+pub(crate) fn keeps_a_year(
+    rules: &Rules,
+    building: &crate::BuildingState,
+    good: usize,
+) -> Result<bool, DataError> {
+    let definition = rules
+        .building_def(&building.kind)
+        .ok_or_else(|| missing_data("supply.spoilage".into(), "unknown building"))?;
+    Ok(!keeping(rules, definition, building, good)?.1)
 }
 
 /// What a purpose still lacks of a class whose members may each fill it, with the `lots` the plan's wants have for it (CK-802).
@@ -321,6 +485,7 @@ fn choice(
                 .filter(|&&(lot, _)| lot == good)
                 .map(|&(_, units)| units)
                 .sum(),
+            makes: purpose.makes.clone(),
         })
         .collect();
     Ok(Some(Choice {

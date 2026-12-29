@@ -249,24 +249,27 @@ fn ck617_ordered_hiring_matches_accepted_transaction() {
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
     // CK-809 gives farms and three other kinds one more method, boiled bones.
+    // CK-812 adds three, flax, woollen cloth and leather.
     // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
     // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-778 adds `local_tools` to each building's state. Nothing else moves.
     // CK-820 adds a good, soap.
-    assert_eq!(f.economy_digest(), 0x1c6d_9f93_8021_e0d4);
-    assert_eq!(f.ledger_digest(), 0x887f_82dd_e057_6bcb);
+    // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+    assert_eq!(f.economy_digest(), 0xf71e_9e62_020e_9870);
+    assert_eq!(f.ledger_digest(), 0x344c_b2d1_9b22_afb3);
     let movement = f
         .ledger
         .settle_with_movement(&f.rules, &mut f.economy, &f.named)
         .unwrap();
     // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
     // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
-    assert_eq!(f.economy_digest(), 0x124d_e450_56c0_4408);
-    assert_eq!(f.ledger_digest(), 0x1066_992e_9c7a_49a4);
+    // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+    assert_eq!(f.economy_digest(), 0x2496_3144_0e0f_457a);
+    assert_eq!(f.ledger_digest(), 0xa321_7426_d860_7794);
     let flows = f.ledger.stock_flows();
     assert_eq!(
         ck_sim::fnv1a(format!("{movement:?}\n{flows:?}").as_bytes()),
-        7_424_744_526_187_298_922
+        0x8f4c_a0f3_5dad_18f6
     );
     assert_eq!(movement, vec![vec![0, 4], vec![3]]);
     let oats = good(&f.rules, "oats");
@@ -528,6 +531,7 @@ fn ck619_second_pair_salt_failure_rolls_back_entire_settlement() {
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
     // CK-809 gives farms and three other kinds one more method, boiled bones.
+    // CK-812 adds three, flax, woollen cloth and leather.
     // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
     // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-820 adds a good, soap.
@@ -536,7 +540,8 @@ fn ck619_second_pair_salt_failure_rolls_back_entire_settlement() {
             format!("{clean:?}\n{movement:?}\n{:?}", clean_ledger.stock_flows()).as_bytes()
         ),
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
-        0xbcfd_757c_db31_8070
+        // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+        0x8b15_d21d_6be7_4818
     );
 
     let salt = f.economy.places[1].pops[0].consumption.salt_pantry_milli;

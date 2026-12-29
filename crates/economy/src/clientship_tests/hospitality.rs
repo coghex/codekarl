@@ -594,9 +594,12 @@ fn ck612_hospitality_without_personal_ticking_goods_matches_accepted_state() {
     // CK-680 saves what a building has dug and may dig.
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
+    // CK-812 adds three, flax, woollen cloth and leather.
     // CK-786 saves the two parts of each month's food and the hour the place is at, here that of the meal.
     // CK-820 adds a good, soap.
-    assert_eq!(digest, 0xd37c_8a32_1f41_0c32);
+    // CK-832 saves for each building what was eaten early out of it, here nothing.
+    // CK-835 saves for each place how much salted meat its homes order, here nothing.
+    assert_eq!(digest, 0x38fb_dc70_fc0a_2be0);
 }
 
 #[test]

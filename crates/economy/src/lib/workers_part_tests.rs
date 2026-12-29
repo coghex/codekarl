@@ -240,14 +240,14 @@ impl Farm {
             .unwrap();
         seen(&evening);
         for (pop, meal) in meals.into_iter().enumerate() {
-            let eaten = table.finish(
-                &mut self.place,
-                &mut evening,
-                pop,
-                meal.unwrap(),
-                &mut ledger,
-            );
-            eaten.unwrap();
+            let place = &mut self.place;
+            let mut meal = meal.unwrap();
+            if let Some(meal) = &mut meal {
+                let eaten = table.finish(place, &mut evening, pop, meal, &mut ledger);
+                eaten.unwrap();
+            }
+            let day = table.settle(place, &evening, pop, meal, None, &mut ledger);
+            day.unwrap();
         }
     }
 
@@ -269,6 +269,7 @@ impl Farm {
             at(6, 6, 18),
             &rows,
             opening,
+            0,
         );
         kept.unwrap().received
     }

@@ -212,11 +212,11 @@ fn fuel_is_thirty_days_less_the_hearth_taken_cheapest_per_heat_first() {
 fn clothing_is_thirty_days_less_the_balance_taken_cheapest_per_person_day_first() {
     let rules = shipped();
     let (mut place, ..) = village(&rules);
-    for (id, held) in [("linen", 5), ("wool", 5), ("hides", 2)] {
+    for (id, held) in [("linen", 5), ("woollen_cloth", 6), ("leather", 10)] {
         place.pops[0].stock[good(&rules, id)] = held;
     }
-    // 21,000 tenths less a 2,000 balance is 19,000: the two hides (8,000 each) are all there are, then two wool (1,500 each). The
-    // three cost 1/4, 4/15 and 1 a person-day.
+    // 21,000 tenths less a 2,000 balance is 19,000: the ten leather (800 each) are all there is, then five woollen cloth
+    // (2,250 each). The three cost 5/16, 14/15 and 11/6 a person-day.
     let household = Household {
         daily_wear_tenths: 700,
         clothing_tenths: 2_000,
@@ -224,12 +224,18 @@ fn clothing_is_thirty_days_less_the_balance_taken_cheapest_per_person_day_first(
     };
     let protection = compute(&rules, &place, YEAR, Some(&household));
     assert_eq!(
-        row(&protection, reserved, Holding::Pop(0), &rules, "hides"),
-        2
+        row(&protection, reserved, Holding::Pop(0), &rules, "leather"),
+        10
     );
     assert_eq!(
-        row(&protection, reserved, Holding::Pop(0), &rules, "wool"),
-        2
+        row(
+            &protection,
+            reserved,
+            Holding::Pop(0),
+            &rules,
+            "woollen_cloth"
+        ),
+        5
     );
     assert_eq!(
         row(&protection, reserved, Holding::Pop(0), &rules, "linen"),
@@ -274,14 +280,14 @@ fn a_unit_step_r1_reserved_is_not_available_to_step_r2() {
 
 #[test]
 fn the_three_families_share_one_running_count_of_what_is_free() {
-    // Hides here are both food and clothing, and a unit taken for one family is not taken again for the next.
+    // Leather here is both food and clothing, and a unit taken for one family is not taken again for the next.
     let rules = shipped();
     let (mut place, ..) = village(&rules);
-    let hides = good(&rules, "hides");
-    place.pops[0].stock[hides] = 3;
+    let leather = good(&rules, "leather");
+    place.pops[0].stock[leather] = 3;
     let mut hungry = rules.clone();
-    hungry.goods[hides].kcal = 1_000;
-    // Food takes two of the three hides (2,000 kcal), leaving one for clothing, which wants three (24,000 tenths).
+    hungry.goods[leather].kcal = 1_000;
+    // Food takes two of the three leather (2,000 kcal), leaving one for clothing, which wants thirty (24,000 tenths).
     let household = Household {
         daily_kcal: 2_000 / 30 + 1,
         daily_wear_tenths: 800,
@@ -289,8 +295,11 @@ fn the_three_families_share_one_running_count_of_what_is_free() {
     };
     let protection = compute(&hungry, &place, YEAR, Some(&household));
     assert_eq!(
-        row(&protection, reserved, Holding::Pop(0), &hungry, "hides"),
+        row(&protection, reserved, Holding::Pop(0), &hungry, "leather"),
         3
     );
-    assert_eq!(row(&protection, free, Holding::Pop(0), &hungry, "hides"), 0);
+    assert_eq!(
+        row(&protection, free, Holding::Pop(0), &hungry, "leather"),
+        0
+    );
 }

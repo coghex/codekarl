@@ -272,6 +272,7 @@ pub(crate) fn tiny_rules() -> Rules {
         clothing_near_pm: 83,
         fuel_heat_base_tenths: 0,
         comfort_heat_pm: 0,
+        opening_food_before_clothing_pm: 1250,
         price_k_pm: 500,
         swap_loss_limit_pm: 100,
         job_giveup_hours: 720,
@@ -655,6 +656,7 @@ pub(super) fn daily_accounting_fixture() -> (Rules, EconomyState) {
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            salted_meat_orders: 0,
         }],
         trade: TradeCounters::default(),
     };
@@ -891,6 +893,7 @@ pub(super) fn reserve_test_place(pop: PopState, buildings: Vec<BuildingState>) -
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        salted_meat_orders: 0,
     }
 }
 

@@ -85,6 +85,7 @@ pub(super) fn framed<'a>(
         month: 1,
         quality,
         owners,
+        salting: None,
     }
 }
 

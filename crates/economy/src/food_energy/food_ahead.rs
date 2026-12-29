@@ -12,6 +12,29 @@ const MONTH_ENDS: usize = 13;
 /// The months a year's forecast reads: the one in progress, and all that its twelfth row looks ahead to.
 const FORECAST_MONTHS: usize = 12 + MONTH_ENDS;
 
+/// The fewest days of food that a family keeps when it pays with food for its buildings' tools (CK-833).
+const LEAST_DAYS_TO_HARVEST: u64 = 183;
+
+/// The days from `date`, itself included, to the end of the first month from this one on in which grain comes in. They are never fewer
+/// than half a year and never more than the coming twelve months, which stand also where no month brings grain (CK-833).
+pub(crate) fn days_to_harvest(rules: &crate::Rules, date: Date) -> Option<u64> {
+    let grain = rules.seasons.get("grain");
+    let mut month = CalendarDay::of(date);
+    let (mut days, mut year, mut harvest) = (0, 0, None);
+    for _ in 0..12 {
+        let length = u64::from(month.month_days()?);
+        // The first month counts from today, and every other from its first day.
+        days += length + 1 - u64::from(month.day);
+        year += length;
+        let share = grain.and_then(|shares| shares.get(usize::from(month.month - 1)));
+        if harvest.is_none() && share.is_some_and(|&share| share > 0) {
+            harvest = Some(days);
+        }
+        month = month.next_month()?;
+    }
+    Some(harvest.unwrap_or(year).clamp(LEAST_DAYS_TO_HARVEST, year))
+}
+
 /// Food coming in and food paid out, in whole kcal.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Flow {

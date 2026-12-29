@@ -3,9 +3,7 @@
 use super::*;
 
 #[test]
-// Long run: selected by app.long.
-fn app_long_a_shipped_game_saved_at_a_move_with_founders_loads_both_ways_and_follows_the_unbroken_game()
- {
+fn a_shipped_game_saved_at_a_move_with_founders_loads_both_ways_and_follows_the_unbroken_game() {
     let dir = crate::testing::Dir::new();
     let game = GameConfig {
         scenario: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/scenarios/ireland-768"),
@@ -99,9 +97,7 @@ fn app_long_a_shipped_game_saved_at_a_move_with_founders_loads_both_ways_and_fol
 /// and the monthly look), and each save is loaded by a start from it and by a load during play, then followed three hours past the
 /// payday noon. This is the year-end half of the founders test that CK-514 first dropped.
 #[test]
-// Long run: selected by app.long.
-fn app_long_a_shipped_game_saved_across_the_year_end_loads_both_ways_and_follows_the_unbroken_game()
-{
+fn a_shipped_game_saved_across_the_year_end_loads_both_ways_and_follows_the_unbroken_game() {
     let dir = crate::testing::Dir::new();
     let game = GameConfig {
         scenario: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/scenarios/ireland-768"),

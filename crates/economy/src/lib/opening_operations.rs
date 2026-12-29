@@ -98,6 +98,8 @@ pub fn complete_stage_a(
     let mut next = state.clone();
     fill_house_places(rules, data, locations, start, people, &mut next)?;
     for place in &mut next.places {
+        // Salting goes by this order through the year before the start, and in play until the place's first look (CK-835).
+        place.salted_meat_orders = switching::opening_salted_orders(rules, place)?;
         place.opening_food.clear();
     }
     let mut result = replay_world(rules, &mut next, start, &inputs)?;

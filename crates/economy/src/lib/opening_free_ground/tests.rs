@@ -100,6 +100,15 @@ fn listed(levels: u32) -> StartOverride {
     }
 }
 
+/// The same rules without weavers and tanners, who work only where the place has its heat (CK-816).
+fn without_crafts(mut rules: Rules) -> Rules {
+    for kind in &mut rules.buildings {
+        kind.methods
+            .retain(|method| !["weaving", "tanning"].contains(&&*method.id));
+    }
+    rules
+}
+
 /// The start of these places, in this order, each with a farm of so many levels.
 fn begin(
     rules: &Rules,
@@ -201,7 +210,7 @@ use CutGround::{Bog, Forest};
 #[test]
 fn a_cold_place_gets_camp_levels_on_the_nearest_free_forest_until_its_year_is_met() {
     // 100 people at 685 a day need 25,002,500 a year.
-    let rules = rules(685);
+    let rules = without_crafts(rules(685));
     let with = land(0, 0, &[(2_000, Forest, 12), (2_500, Forest, 6)]);
     let (state, _) = begin(&rules, 4, &[("fort", people(100, 0, 0), &with)]);
     let place = &state.places[0];
@@ -230,7 +239,7 @@ fn a_cold_place_gets_camp_levels_on_the_nearest_free_forest_until_its_year_is_me
 #[test]
 fn a_raise_opens_no_claim_and_leaves_the_cells_to_a_later_place() {
     // The first place needs 10,001,000 and its listed level gives 12,000,000; the second needs 9,000,900.
-    let rules = rules(274);
+    let rules = without_crafts(rules(274));
     let forest = land(4, 0, &[(2_000, Forest, 4)]);
     let mut later = forest.clone();
     later.land_cells.insert("forest".into(), 0);

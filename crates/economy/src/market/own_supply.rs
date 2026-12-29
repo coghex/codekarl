@@ -894,7 +894,8 @@ fn deliver(
     let exchange = Exchange {
         rules,
         estate_locks: Some(locks),
-        house: None,
+        // A home supplies its workshops out of its own store only.
+        accounts: false,
     };
     let (_, mut age) = exchange.pay_source(place, from, pop, good, moved)?;
     let building = &mut place.buildings[receiver];

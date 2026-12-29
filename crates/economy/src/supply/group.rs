@@ -11,6 +11,14 @@ pub(super) struct Alternative {
     pub procured: Vec<bool>,
     pub batches: ExactRatio,
     pub container_per_batch: ExactRatio,
+    /// The work of a batch, in thousandths of a day.
+    pub work_milli: u64,
+    /// Whether the recipe runs on every day of the year.
+    pub all_year: bool,
+    /// Its place in the order in which the group's materials are bought (CK-813), from 0.
+    pub rank: usize,
+    /// The goods that the recipe makes, by-products too.
+    pub makes: Vec<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -41,6 +49,33 @@ fn price(rules: &Rules, prices: &[u64], input: &Input) -> Result<ExactRatio, Dat
         .get(index)
         .ok_or_else(|| missing_data("supply.group".into(), "price missing"))?;
     Ok(ExactRatio::from(*cost) / contribution)
+}
+
+/// The days of the months in which a recipe is worked, and whether that is the whole year.
+fn working_days(
+    rules: &Rules,
+    recipe: &crate::Recipe,
+    year: u16,
+) -> Result<(u64, bool), DataError> {
+    let mut days = 0_u64;
+    let mut all_year = true;
+    for month in 1..=12 {
+        let active = recipe.season.as_ref().is_none_or(|season| {
+            rules
+                .seasons
+                .get(season)
+                .and_then(|months| months.get(usize::from(month - 1)))
+                .is_some_and(|share| *share > 0)
+        });
+        all_year &= active;
+        if active {
+            days += u64::from(
+                ck_sim::days_in_month(year, month)
+                    .map_err(|_| missing_data("supply.group".into(), "invalid year"))?,
+            );
+        }
+    }
+    Ok((days, all_year))
 }
 
 /// Locate groups in the unchanged full-year purposes used for holding caps.
@@ -111,23 +146,9 @@ fn method_group(
     });
     let start = *offset;
     let mut alternatives = Vec::new();
-    for (recipe, _) in ranked {
-        let mut days = 0_u64;
-        for month in 1..=12 {
-            let active = recipe.season.as_ref().is_none_or(|season| {
-                rules
-                    .seasons
-                    .get(season)
-                    .and_then(|months| months.get(usize::from(month - 1)))
-                    .is_some_and(|share| *share > 0)
-            });
-            if active {
-                days += u64::from(
-                    ck_sim::days_in_month(year, month)
-                        .map_err(|_| missing_data("supply.group".into(), "invalid year"))?,
-                );
-            }
-        }
+    let mut values = Vec::new();
+    for (recipe, value) in ranked {
+        let (days, all_year) = working_days(rules, recipe, year)?;
         if recipe.work_milli == 0 {
             return Err(missing_data("supply.group".into(), "zero work"));
         }
@@ -158,39 +179,50 @@ fn method_group(
             procured,
             batches,
             container_per_batch: containers,
+            work_milli: recipe.work_milli,
+            all_year,
+            rank: 0,
+            makes: recipe_batch::makes(rules, recipe)?,
         });
+        values.push(ExactRatio::new(value, 1000.into()));
     }
     if alternatives.len() < 2 {
         return Ok(None);
     }
-    make_group(rules, prices, start, *offset, alternatives).map(Some)
+    make_group(rules, prices, start, *offset, alternatives, &values).map(Some)
 }
 
+/// The group prefers to buy for the recipe that leaves the most for a day's work: what a batch is worth, `values`, less what its
+/// materials cost (CK-813). Of equals the one with the cheaper materials for a day comes first, then the earlier in the working order,
+/// which stays as it is.
 fn make_group(
     rules: &Rules,
     prices: &[u64],
     start: usize,
     end: usize,
-    recipes: Vec<Alternative>,
+    mut recipes: Vec<Alternative>,
+    values: &[ExactRatio],
 ) -> Result<Group, DataError> {
-    let mut preferred = 0;
-    let mut best = None;
     let mut full_containers = ExactRatio::ZERO;
-    for (index, alternative) in recipes.iter().enumerate() {
+    let mut order = Vec::with_capacity(recipes.len());
+    for (index, (alternative, value)) in recipes.iter().zip(values).enumerate() {
         full_containers += &alternative.container_per_batch * &alternative.batches;
         let mut cost = ExactRatio::ZERO;
         for (requirement, &procured) in alternative.requirements.iter().zip(&alternative.procured) {
             if !procured {
                 continue;
             }
-            cost += price(rules, prices, &requirement.input)?
-                * &requirement.per_batch
-                * &alternative.batches;
+            cost += price(rules, prices, &requirement.input)? * &requirement.per_batch;
         }
-        if best.as_ref().is_none_or(|prior| cost < *prior) {
-            best = Some(cost);
-            preferred = index;
-        }
+        let work = BigInt::from(alternative.work_milli);
+        order.push(((value - &cost) / work.clone(), cost / work, index));
+    }
+    order.sort_by(|(left, left_cost, _), (right, right_cost, _)| {
+        right.cmp(left).then_with(|| left_cost.cmp(right_cost))
+    });
+    let preferred = order.first().map_or(0, |&(_, _, index)| index);
+    for (rank, (_, _, index)) in order.into_iter().enumerate() {
+        recipes[index].rank = rank;
     }
     Ok(Group {
         start,
@@ -321,8 +353,50 @@ fn draw(
     Ok(left)
 }
 
+impl Group {
+    /// What the preferred recipe still lacks as an order that any of the group's materials may fill (CK-813): each alternative takes
+    /// one good of its own, no containers, and runs all year. Need and supplies are in days of work.
+    pub(super) fn choice(&self, plan: &GroupPlan) -> Option<super::Choice> {
+        let [(_, assignment)] = plan.purposes.as_slice() else {
+            return None;
+        };
+        let mut ranked: Vec<&Alternative> = self.recipes.iter().collect();
+        ranked.sort_by_key(|recipe| recipe.rank);
+        let mut members: Vec<super::Alternative> = Vec::with_capacity(ranked.len());
+        for recipe in ranked {
+            let [requirement] = recipe.requirements.as_slice() else {
+                return None;
+            };
+            let Input::Good(good) = requirement.input else {
+                return None;
+            };
+            if !recipe.all_year
+                || recipe.container_per_batch != ExactRatio::ZERO
+                || members.iter().any(|member| member.good == good)
+            {
+                return None;
+            }
+            let day = ExactRatio::from_unsigned(u128::from(recipe.work_milli), 1000);
+            members.push(super::Alternative {
+                good,
+                supply: day / &requirement.per_batch,
+                wanted: 0,
+                makes: recipe.makes.clone(),
+            });
+        }
+        let first = members.first_mut()?;
+        let lots = plan.lots.iter().filter(|lot| lot.good == first.good);
+        first.wanted = lots.map(|lot| lot.units).sum();
+        if first.wanted == 0 {
+            return None;
+        }
+        let need = &assignment.shortfall * &first.supply;
+        Some(super::Choice { need, members })
+    }
+}
+
 pub(super) struct GroupPlan {
-    pub wants: Vec<u64>,
+    pub lots: Vec<super::RecipeLot>,
     pub container_delta: ExactRatio,
     /// The preferred recipe's purposes, one for each requirement, with what was assigned to each.
     pub purposes: Vec<(super::Purpose, super::Assignment)>,
@@ -383,7 +457,6 @@ pub(super) fn plan(
     containers += &batches * &preferred.container_per_batch;
     let preferred_plan =
         preferred_purposes(rules, building, prices, &mut balance, preferred, &batches)?;
-    let (wants, purposes) = (preferred_plan.wants, preferred_plan.purposes);
     for index in 0..stock.len() {
         let used = &initial[index] - &balance[index];
         let opened = pantry[index].clone().min(used.clone());
@@ -395,14 +468,14 @@ pub(super) fn plan(
             .ok_or_else(|| missing_data("supply.group".into(), "stock underflow"))?;
     }
     Ok(GroupPlan {
-        wants,
+        lots: preferred_plan.lots,
         container_delta: containers - &group.full_containers,
-        purposes,
+        purposes: preferred_plan.purposes,
     })
 }
 
 struct PreferredPurposes {
-    wants: Vec<u64>,
+    lots: Vec<super::RecipeLot>,
     purposes: Vec<(super::Purpose, super::Assignment)>,
 }
 
@@ -416,7 +489,7 @@ fn preferred_purposes(
 ) -> Result<PreferredPurposes, DataError> {
     let zero = ExactRatio::ZERO;
     let goods = rules.goods.len();
-    let mut wants = vec![0_u64; goods];
+    let mut lots = Vec::new();
     let mut purposes = Vec::new();
     for (requirement, &procured) in preferred.requirements.iter().zip(&preferred.procured) {
         if !procured {
@@ -426,6 +499,7 @@ fn preferred_purposes(
                     target: zero.clone(),
                     daily_use: None,
                     backed: std::collections::BTreeMap::new(),
+                    makes: preferred.makes.clone(),
                 },
                 super::Assignment {
                     stock: vec![0; goods],
@@ -448,20 +522,22 @@ fn preferred_purposes(
             target: residual,
             daily_use: Some(&requirement.per_batch * &preferred.batches / BigInt::from(365)),
             backed: std::collections::BTreeMap::new(),
+            makes: preferred.makes.clone(),
         };
         let assignment = super::Assignment {
             stock: vec![0; goods],
             pantry: assigned,
             shortfall,
         };
-        for (index, units) in super::order_lots(rules, building, prices, &purpose, &assignment)? {
-            wants[index] = wants[index]
-                .checked_add(units)
-                .ok_or_else(|| missing_data("supply.group".into(), "want overflow"))?;
-        }
+        let ordered = super::order_lots(rules, building, prices, &purpose, &assignment)?;
+        lots.extend(ordered.into_iter().map(|(good, units)| super::RecipeLot {
+            good,
+            units,
+            makes: preferred.makes.clone(),
+        }));
         purposes.push((purpose, assignment));
     }
-    Ok(PreferredPurposes { wants, purposes })
+    Ok(PreferredPurposes { lots, purposes })
 }
 #[cfg(test)]
 mod tests;

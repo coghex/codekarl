@@ -217,13 +217,15 @@ fn ck480_eight_place_payday_reference() {
                 // B18 adds `pantry_left` to each place of the pending supper; the ledgers are unchanged.
                 // CK-724 adds a good, tallow, to every list kept by good.
                 // CK-802 adds two more, bone and sheepskins.
+                // CK-812 adds three, flax, woollen cloth and leather.
                 // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
                 // CK-792 adds `keeping` to each place of the pending supper; the ledgers are unchanged.
                 // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
                 // CK-778 adds `local_tools` to each building's state. Nothing else moves.
                 // CK-820 adds a good, soap.
-                (6_918_508_506_226_499_648, 13_089_680_762_090_479_370),
-                (9_250_416_227_835_888_481, 11_260_065_519_015_073_931),
+                // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+                (2_641_660_635_376_748_880, 10_021_387_482_100_906_484),
+                (3_483_575_981_929_564_435, 3_647_042_675_345_594_925),
             ]
         );
     }

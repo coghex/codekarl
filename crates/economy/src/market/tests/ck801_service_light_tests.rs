@@ -10,7 +10,7 @@ const WAX: &str = "beeswax";
 
 /// Monks with a monastery and this much oats over, and labourers who sell five of tallow, and this much straw, for oats. The peasants own
 /// nothing and trade nothing. Returns the monastery too.
-fn church(oats: u64, straw: u64) -> (Rules, PlaceState, usize) {
+pub(super) fn church(oats: u64, straw: u64) -> (Rules, PlaceState, usize) {
     let mut rules = crate::fixtures::rules();
     let prices = [
         ("oats", 2),

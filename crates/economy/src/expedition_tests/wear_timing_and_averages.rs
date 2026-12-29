@@ -533,6 +533,7 @@ fn ck480_waiting_and_away_daily_reference() {
         // CK-724 adds a good, tallow, to every list kept by good.
         // CK-802 adds two more, bone and sheepskins.
         // CK-809 gives farms and three other kinds one more method, boiled bones.
+        // CK-812 adds three, flax, woollen cloth and leather.
         // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
         // CK-793: the homes eat more of the fish, which spoils, and so much less honey. Nothing else moves.
         // CK-786 keeps each month's first day apart in the two food records and gives a place its hour, here that of supper. The food
@@ -543,8 +544,9 @@ fn ck480_waiting_and_away_daily_reference() {
         // CK-797 has more of the one and less of the other.
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-820 adds a good, soap.
-        assert_eq!(hash(&format!("{candidate:?}")), 1_537_062_904_622_872_115);
-        assert_eq!(hash(&format!("{ledger:?}")), 4_211_919_499_404_941_075);
+        // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+        assert_eq!(hash(&format!("{candidate:?}")), 3_248_190_498_479_640_157);
+        assert_eq!(hash(&format!("{ledger:?}")), 18_234_812_265_663_544_944);
     }
 }
 

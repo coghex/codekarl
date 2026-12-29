@@ -9,7 +9,7 @@ use super::{
     current_joint_projection, definition, earned, gain, herd_loss, herd_output,
     joint_projection_with_upkeep, joint_value, keep_heads, less, lost_by, makes_more, margin,
     missing_data, output, own_output, positive_difference, single_sources, source_evaluation,
-    to_spare, unpaid_value, vacant_year, value, wanted_without,
+    to_spare, unpaid_value, vacant_year, value, wanted_without, with_lots,
 };
 
 /// One candidate's results at the stages of a look, as they stand once the projections are back (CK-543). A failure of
@@ -235,12 +235,15 @@ pub(super) fn look_capacity(
     let base = &context.base;
     let usage = &context.usage;
     let old_herd_made = herd_output(rules, place, building, def, &building.herds, None)?;
-    let spare = to_spare(rules, base, building_index)?;
+    let spare = with_lots(to_spare(rules, base, building_index)?, building);
+    // What stands and every proposal have the same room for salted meat, each for itself (CK-835).
+    let salting = base.salting_room(building_index);
     let look_upkeep = LookUpkeep {
         place,
         quality,
         reserved: &base.survival_reserves[building_index],
         spare: &spare,
+        salting: salting.as_ref(),
     };
     let joint_before = if def.methods.is_empty() {
         None
@@ -249,6 +252,9 @@ pub(super) fn look_capacity(
             // The standing forecast that the wants rest on received nothing to spare.
             if let Some(cached) = &base.joint_by_building[building_index]
                 && spare.iter().all(|units| !units.positive())
+                && salting
+                    .as_ref()
+                    .is_none_or(|room| cached.salting.fits(room))
             {
                 cached.clone()
             } else {

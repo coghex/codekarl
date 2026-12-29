@@ -67,6 +67,7 @@ fn place(id: &str, pop: PopState) -> PlaceState {
         security: ck_economy::security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        salted_meat_orders: 0,
     }
 }
 

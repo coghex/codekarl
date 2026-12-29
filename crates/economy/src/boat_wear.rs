@@ -219,21 +219,28 @@ pub fn set_ways(
     for place in &mut state.places {
         let land = land_by_place.get(&place.id);
         for building in &mut place.buildings {
-            let kind = &building.kind;
-            for record in &mut building.level_records {
-                record.boat_wear.way = if record.boat.is_some() {
-                    let way = way_of(rules, land, kind, record).map_err(|reason| {
-                        format!(
-                            "place {} building {kind} level {}: {reason}",
-                            place.id, record.number
-                        )
-                    })?;
-                    Some(way)
-                } else {
-                    None
-                };
-            }
+            set_ways_of(rules, land, building)
+                .map_err(|reason| format!("place {} {reason}", place.id))?;
         }
+    }
+    Ok(())
+}
+
+/// Works out the way of every boat of one building.
+pub(crate) fn set_ways_of(
+    rules: &Rules,
+    land: Option<&LandCounts>,
+    building: &mut BuildingState,
+) -> Result<(), String> {
+    let kind = &building.kind;
+    for record in &mut building.level_records {
+        record.boat_wear.way = if record.boat.is_some() {
+            let way = way_of(rules, land, kind, record)
+                .map_err(|reason| format!("building {kind} level {}: {reason}", record.number))?;
+            Some(way)
+        } else {
+            None
+        };
     }
     Ok(())
 }

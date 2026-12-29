@@ -173,7 +173,7 @@ fn wood_at_its_maker_covers_the_need_and_no_comfort() {
 }
 
 #[test]
-fn clothing_stage_weights_and_one_hide_opening() {
+fn clothing_stage_weights_and_one_leather_opening() {
     let rules = shipped();
     let mut place = fixture(&rules, 1);
     place.pops[0].cells.women.infants = 1;
@@ -184,7 +184,7 @@ fn clothing_stage_weights_and_one_hide_opening() {
     assert_eq!(crate::clothing::daily_need(&place.pops[0].cells), Some(39));
     people(&mut place, 0, 1, 0);
     place.pops[0].cells.women.adults = 1;
-    let g = good(&rules, "hides");
+    let g = good(&rules, "leather");
     place.pops[0].stock[g] = 1;
     place.pops[0].clothing_state.balance_tenths = 0;
     let mut case = Case::new(&rules, place);
@@ -196,7 +196,7 @@ fn clothing_stage_weights_and_one_hide_opening() {
         &clothing_ranking(&rules),
     )
     .unwrap();
-    assert_eq!(history.pops[0].clothing, 7990);
+    assert_eq!(history.pops[0].clothing, 790);
     assert_eq!(draw.ledger.household_opened[g], 1);
     assert_eq!(draw.place.pops[0].clothing_state.balance_tenths, 0);
     case.finish(&rules);
@@ -205,19 +205,19 @@ fn clothing_stage_weights_and_one_hide_opening() {
 #[test]
 fn clothing_redraw_uses_cheapest_members_and_sixty_day_threshold() {
     let mut rules = shipped();
-    let (wool, hide) = (good(&rules, "wool"), good(&rules, "hides"));
-    for g in [wool, hide] {
+    let (wool, leather) = (good(&rules, "woollen_cloth"), good(&rules, "leather"));
+    for g in [wool, leather] {
         rules.goods[g].clothing_person_days = 100;
         rules.goods[g].pop_limit_milli = 10_000;
     }
     rules.goods[wool].base_price = 1;
-    rules.goods[hide].base_price = 2;
+    rules.goods[leather].base_price = 2;
     for needs_redraw in [false, true] {
         let mut place = fixture(&rules, 1);
         place.pops[0].cells.women.adults = 1;
         let b = owned(&rules, &mut place, "farm", 0);
         place.buildings[b].stock[wool] = 2;
-        place.buildings[b].stock[hide] = 3;
+        place.buildings[b].stock[leather] = 3;
         if !needs_redraw {
             place.pops[0].stock[wool] = 1;
         }
@@ -236,11 +236,11 @@ fn clothing_redraw_uses_cheapest_members_and_sixty_day_threshold() {
             if needs_redraw { 0 } else { 2 }
         );
         assert_eq!(
-            draw.place.buildings[b].stock[hide],
+            draw.place.buildings[b].stock[leather],
             if needs_redraw { 1 } else { 3 }
         );
         assert_eq!(
-            draw.place.pops[0].stock[hide],
+            draw.place.pops[0].stock[leather],
             if needs_redraw { 2 } else { 0 }
         );
         assert_eq!(draw.ledger.household_opened[wool], 1);
@@ -254,13 +254,13 @@ fn next_day_reservation_offsets_use_historical_hearth_and_clothing() {
     let mut place = fixture(&rules, 1);
     place.dh_months.fill(0);
     place.pops[0].cells.women.adults = 1;
-    let (hide, wood) = (good(&rules, "hides"), good(&rules, "hardwood"));
-    place.pops[0].stock[hide] = 1;
+    let (leather, wood) = (good(&rules, "leather"), good(&rules, "hardwood"));
+    place.pops[0].stock[leather] = 1;
     place.pops[0].stock[wood] = 1;
     place.pops[0].clothing_state.balance_tenths = 0;
     place.pops[0].consumption.hearth_milli = 0;
     let b = owned(&rules, &mut place, "farm", 0);
-    place.buildings[b].stock[hide] = 1;
+    place.buildings[b].stock[leather] = 1;
     place.buildings[b].stock[wood] = 1;
     let mut case = Case::new(&rules, place);
     let (mut draw, history) = case.draw(&rules);
@@ -280,7 +280,7 @@ fn next_day_reservation_offsets_use_historical_hearth_and_clothing() {
         &fuel_ranking(&rules),
     )
     .unwrap();
-    assert_eq!(case.history.pops[0].clothing, 7990);
+    assert_eq!(case.history.pops[0].clothing, 790);
     assert_eq!(case.history.pops[0].hearth, 980);
     let day = date(769, 1, 3, 12);
     let empty = Households::new(&rules, &case.place).unwrap();
@@ -290,14 +290,14 @@ fn next_day_reservation_offsets_use_historical_hearth_and_clothing() {
         .unwrap();
     assert_eq!(
         (
-            without.reserved_household[&Holding::Building(b)][hide],
+            without.reserved_household[&Holding::Building(b)][leather],
             without.reserved_household[&Holding::Building(b)][wood]
         ),
         (1, 1)
     );
     assert_eq!(
         (
-            with.reserved_household[&Holding::Building(b)][hide],
+            with.reserved_household[&Holding::Building(b)][leather],
             with.reserved_household[&Holding::Building(b)][wood]
         ),
         (0, 0)

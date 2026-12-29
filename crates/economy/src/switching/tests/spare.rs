@@ -7,7 +7,7 @@ use crate::tests::good_at;
 
 const YEAR: u16 = 769;
 
-const PAN: FarmOf<'static> = FarmOf {
+pub(super) const PAN: FarmOf<'static> = FarmOf {
     levels: &[("salt_boiling", 1)],
     units: 2,
     // A level without tools makes less.
@@ -21,17 +21,25 @@ const TURF: FarmOf<'static> = FarmOf {
 };
 
 /// What is to spare for the farm at `index`, and its forecast with it.
-fn forecast(rules: &Rules, place: &PlaceState, index: usize) -> (Vec<Fraction>, JointProjection) {
+pub(super) fn forecast(
+    rules: &Rules,
+    place: &PlaceState,
+    index: usize,
+) -> (Vec<Fraction>, JointProjection) {
     let quality = crate::FarmlandQuality::uniform(1000);
     let prices = vec![7; rules.goods.len()];
     let jobs = BTreeMap::new();
     let base = wanted_base(rules, place, &jobs, 1, &quality, YEAR, &prices, None).unwrap();
-    let spare = to_spare(rules, &base, index).unwrap();
+    let spare = with_lots(
+        to_spare(rules, &base, index).unwrap(),
+        &place.buildings[index],
+    );
     let context = LookUpkeep {
         place,
         quality: &quality,
         reserved: &base.survival_reserves[index],
         spare: &spare,
+        salting: None,
     };
     let building = &place.buildings[index];
     let def = definition(rules, building).unwrap();
@@ -39,7 +47,7 @@ fn forecast(rules: &Rules, place: &PlaceState, index: usize) -> (Vec<Fraction>, 
     (spare, year)
 }
 
-fn whole(amount: &Fraction) -> u128 {
+pub(super) fn whole(amount: &Fraction) -> u128 {
     let (whole, _) = amount.numerator.divmod(&amount.denominator);
     whole.to_u128().unwrap()
 }

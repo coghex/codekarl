@@ -435,6 +435,7 @@ fn shipped_production_fixture_unsynced(rules: &Rules) -> EconomyState {
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            salted_meat_orders: 0,
         }],
         trade: TradeCounters::default(),
     }

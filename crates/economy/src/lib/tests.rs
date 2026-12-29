@@ -18,6 +18,8 @@ mod character_departure;
 mod character_moves;
 #[path = "tests/church_light.rs"]
 mod church_light;
+#[path = "tests/cloth_and_leather.rs"]
+mod cloth_and_leather;
 #[path = "tests/clothing.rs"]
 mod clothing_tests;
 #[path = "tests/comfort_orders.rs"]

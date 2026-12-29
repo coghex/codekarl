@@ -212,6 +212,21 @@ impl Production {
     }
 }
 
+/// The days of work that a building's present hands bring to each of its methods in a day.
+pub(super) fn days_of_work(
+    def: &BuildingType,
+    building: &BuildingState,
+) -> Result<Vec<ExactRatio>, DataError> {
+    if building.abandoned || building.level_records.is_empty() {
+        return Ok(vec![ExactRatio::ZERO; def.methods.len()]);
+    }
+    let pools = crate::building_job_pools(def, building)?;
+    let away = vec![0; building.employment.len()];
+    let staffed = crate::pool_staffing(&pools, &building.employment, &away, 1)?;
+    let manager_pm = crate::manager_factor(def, building, &away, 1)?;
+    work_budgets(def, building, &pools, &staffed, manager_pm)
+}
+
 struct MethodFactors<'a> {
     rules: &'a Rules,
     def: &'a BuildingType,

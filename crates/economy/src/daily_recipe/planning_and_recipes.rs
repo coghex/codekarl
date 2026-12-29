@@ -140,6 +140,13 @@ pub(crate) fn plan_after(
             {
                 work_limit = work_limit.min(&room);
             }
+            // The place salts no more meat than it wants, and pays for nothing past that (CK-835).
+            if let Some(wanted) = keeper.as_ref().and_then(|k| k.wanted_work(method, item)) {
+                work_limit = work_limit.min(&wanted);
+                if work_limit == zero {
+                    continue;
+                }
+            }
             let method_id = u32::try_from(method_index).map_err(|_| fail())?;
             let allowed = allowed_stock(
                 rules,
@@ -179,7 +186,7 @@ pub(crate) fn plan_after(
                     continue;
                 };
                 (inputs, selected) = cut;
-                keeper.plan(item, &selected.batches);
+                keeper.plan(method, item, &selected.batches);
             }
             let debits = selected
                 .post_debits(&mut rounding, method_id)

@@ -2,7 +2,7 @@
 //! works and the hours read, and that a load builds anew from its saved stretches before any hour runs.
 //!
 //! The cases run the real `open_trade` and `register_trade_hourly` in a real `Simulation` with looks on, over the shipped network and
-//! the seven places of the look trace (they work the routes of every place, so they are `app_long_` cases), and read what the routes did
+//! the seven places of the look trace (they work the routes of every place, so they take long), and read what the routes did
 //! from the tally the game's routes keep (never from timing).
 
 use std::{collections::BTreeMap, sync::Arc};
@@ -98,8 +98,7 @@ fn counts(watch: &SearchWatch) -> crate::game::trade_ways::SearchCounts {
 }
 
 #[test]
-fn app_long_the_opening_works_the_game_s_routes_and_the_hours_read_them_without_working_them_again()
-{
+fn the_opening_works_the_game_s_routes_and_the_hours_read_them_without_working_them_again() {
     let (network, scenario, rules) = world();
     let watch = SearchWatch::default();
     let routes = TradeRoutes::watched(Arc::clone(&network), Arc::clone(&watch));
@@ -151,7 +150,7 @@ fn app_long_the_opening_works_the_game_s_routes_and_the_hours_read_them_without_
 }
 
 #[test]
-fn app_long_a_load_builds_its_routes_from_the_saved_stretches_before_an_hour_runs_and_continues_the_unbroken_game()
+fn a_load_builds_its_routes_from_the_saved_stretches_before_an_hour_runs_and_continues_the_unbroken_game()
  {
     let (network, scenario, rules) = world();
     let rules = Arc::new(rules);
@@ -489,8 +488,7 @@ fn assets_with_looks(into: &std::path::Path) -> GameConfig {
 /// the save holds before it is built, which are not the starting stretches' when the roads have worn; the game that wrote the save keeps
 /// its own routes.
 #[test]
-fn app_long_a_game_started_from_a_save_holds_the_routes_of_its_saved_stretches_before_an_hour_runs()
-{
+fn a_game_started_from_a_save_holds_the_routes_of_its_saved_stretches_before_an_hour_runs() {
     let dir = crate::testing::Dir::new();
     let _looks = LooksOn::new();
     let game = assets_with_looks(&dir.0);
@@ -507,6 +505,7 @@ fn app_long_a_game_started_from_a_save_holds_the_routes_of_its_saved_stretches_b
         )
         .unwrap()
     };
+    crate::testing::seed_shared_prepared(&game, (768, 10, 9, 0));
     let started = prepare_game(None);
     let first = started
         .trade_routes

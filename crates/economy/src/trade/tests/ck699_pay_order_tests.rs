@@ -156,3 +156,33 @@ fn ck699_the_line_counts_stores_accounts_and_opened_food() {
         );
     }
 }
+
+/// The trader's only goods lie in the second of two storehouses (CK-831).
+#[test]
+fn a_trips_hands_are_paid_out_of_a_second_account() {
+    let mut rules = herd_rules();
+    let oats = good(&rules, "oats");
+    let mut state = two_places(&mut rules);
+    let mut plan = the_plan(&rules, 6, 5);
+    plan.people = [PEASANT, CLERGY]
+        .map(|pop| (u32::try_from(pop).unwrap(), 1))
+        .to_vec();
+    state
+        .order_trade(&rules, 0, PEASANT, plan, hours(at(10, 5)))
+        .unwrap();
+    let home = &mut state.places[0];
+    let houses = [0, 1].map(|_| storehouse(&rules, home));
+    home.pops[PEASANT].stock.fill(0);
+    home.pops[CLERGY].stock.fill(0);
+    account(home, houses[1], PEASANT, oats, 5);
+    tick(&rules, &mut state, at(10, 5));
+    let home = &state.places[0];
+    let trip = home.trade.expeditions.first().expect("the trip leaves");
+    let [(paid, units)] = trip.groups[1].paid[..] else {
+        panic!("one wage");
+    };
+    assert_eq!(paid as usize, oats);
+    let left = home.buildings[houses[1]].storehouse_accounts.as_ref();
+    assert_eq!(left.unwrap().pops[PEASANT][oats], 5 - units);
+    assert_eq!(home.buildings[houses[1]].stock[oats], 5 - units);
+}

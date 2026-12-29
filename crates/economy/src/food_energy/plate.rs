@@ -183,7 +183,7 @@ pub(crate) fn usual_plate(kcal: u64, diet: &[DietShare], stores: &[Vec<u64>]) ->
 /// An entry of a diet: its part of the plate, and its foods in the order in which they fill it.
 #[derive(Clone, Debug)]
 pub(crate) struct DietShare {
-    pub(crate) weight: u16,
+    pub(crate) weight: u32,
     pub(crate) foods: Vec<usize>,
 }
 

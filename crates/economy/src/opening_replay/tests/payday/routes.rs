@@ -33,7 +33,12 @@ pub(super) fn storage_building(rules: &Rules, place: &mut PlaceState, kind: &str
     index
 }
 
-pub(super) fn building_room(rules: &Rules, place: &mut PlaceState, b: usize, room: u64) {
+pub(in crate::opening_replay::tests) fn building_room(
+    rules: &Rules,
+    place: &mut PlaceState,
+    b: usize,
+    room: u64,
+) {
     let filler = good(rules, "barley");
     let capacity = u64::try_from(receipt_capacity_ml(rules, &place.buildings[b]).unwrap()).unwrap();
     place.buildings[b].stock[filler] = capacity - room;

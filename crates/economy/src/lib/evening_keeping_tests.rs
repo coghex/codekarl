@@ -15,6 +15,8 @@ use std::collections::BTreeMap;
 
 #[path = "evening_keeping_tests/room.rs"]
 pub(crate) mod room;
+#[path = "evening_keeping_tests/salted_orders.rs"]
+mod salted_orders;
 
 fn at(day: u8, hour: u8) -> Date {
     Date {
@@ -136,9 +138,12 @@ fn butter_is_churned_after_supper_from_the_milk_of_the_same_day() {
     assert_eq!(farm.current_made[fixtures::good(&rules, "butter")], butter);
     assert!(state.supper.pending.is_none());
 
-    // The next noon spoils the buttermilk, and churns nothing.
+    // The hungry drank in the evening what would have spoiled of the buttermilk, so the next noon takes no more of it, and it churns
+    // nothing.
+    let early = &evening[3].left["eaten before spoilage"];
+    assert!(early[fixtures::good(&rules, "buttermilk")] > 0);
     until_supper(&rules, &mut state, 7);
-    assert!(held(&rules, &state, "buttermilk") < buttermilk);
+    assert_eq!(held(&rules, &state, "buttermilk"), buttermilk);
     assert!(held(&rules, &state, "butter") <= butter);
 }
 
@@ -199,7 +204,7 @@ fn keep(
 ) -> daily_ledger::Segment {
     let prices = place.prices_milli.clone();
     let opening = total_stored_goods(rules, place).unwrap();
-    let kept = work_place(rules, place, book, &prices, at(6, 18), rows, opening);
+    let kept = work_place(rules, place, book, &prices, at(6, 18), rows, opening, 0);
     kept.unwrap().segment
 }
 
@@ -311,6 +316,7 @@ fn a_curer_and_a_salter_share_one_unit_of_salt() {
             ("beef", 100),
         ];
         let mut place = farm(&rules, levels, 2, &store);
+        place.salted_meat_orders = 1000;
         let days = place.buildings[0]
             .level_records
             .iter()

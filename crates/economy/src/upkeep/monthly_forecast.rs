@@ -82,7 +82,7 @@ pub(crate) struct ForecastMonthUpkeep {
     pub(crate) tools: Vec<ExactRatio>,
     /// Each factor without the tools' part.
     pub(crate) others: Vec<ExactRatio>,
-    /// The part of its work that each level gets through when it cuts carcasses (CK-783).
+    /// The part of its work that each level gets through when it cuts carcasses or salts (CK-783).
     pub(crate) cutting: Vec<ExactRatio>,
     pub(crate) costs: Vec<ExactRatio>,
 }
@@ -96,13 +96,14 @@ impl ForecastMonthUpkeep {
         self.factors.clone_from(&self.others);
     }
 
-    /// Whether a level that made some of the `cuts` cuts more slowly for want of tools (CK-783).
+    /// Whether a level that made some of the `cuts` cuts or salts more slowly for want of tools (CK-783).
     pub(crate) fn slows(&self, cuts: &[BTreeMap<String, ExactRatio>]) -> bool {
-        cuts.iter().any(|cuts| !cuts.is_empty())
-            && self.cutting.iter().any(|speed| *speed != ExactRatio::ONE)
+        cuts.iter()
+            .zip(&self.cutting)
+            .any(|(cuts, speed)| !cuts.is_empty() && *speed != ExactRatio::ONE)
     }
 
-    /// The thousandths of each good that the levels get, and the part of them that comes from cutting carcasses. `cuts` is what
+    /// The thousandths of each good that the levels get, and the part of them that comes from cutting and salting. `cuts` is what
     /// `nominal` holds of them. A want of tools has slowed the cutting itself, so it takes nothing from the `cuts` (CK-783).
     pub(crate) fn reduce(
         &self,

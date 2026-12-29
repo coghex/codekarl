@@ -1,6 +1,6 @@
 //! What each building made in the month so far, what it still keeps of that, and what of the food in its store is its workers'.
 
-use super::{add_stock, error, workers_part::WorkersPart};
+use super::{add_stock, error, firewood::Firewood, workers_part::WorkersPart};
 use crate::{DataError, PlaceState, Rules};
 
 /// The counts are by building and good, and are cleared at payday.
@@ -13,6 +13,8 @@ pub(super) struct MonthMake {
     pub(super) made: Vec<Vec<u64>>,
     /// The food that is the workers' from the day it is made (CK-796).
     pub(super) part: WorkersPart,
+    /// The wood that lies in each store for the fires of its salt pans. It is no make, and no payday clears it (CK-836).
+    pub(super) firewood: Firewood,
 }
 
 impl MonthMake {
@@ -22,17 +24,21 @@ impl MonthMake {
             kept: empty.clone(),
             made: empty,
             part: WorkersPart::new(rules, place)?,
+            firewood: Firewood::new(rules, place.buildings.len()),
         })
     }
 
     /// Something left a building's own store, which holds `stock` units of the good now. Older stock leaves first, and both counts are
-    /// never more than the store.
+    /// never more than the store without the wood for its pans' fires.
     pub(super) fn left(
         &mut self,
         building: usize,
         good: usize,
         stock: u64,
     ) -> Result<(), DataError> {
+        let stock = stock
+            .checked_sub(self.firewood.of(building, good))
+            .ok_or_else(|| error("more firewood than the store holds"))?;
         let kept = &mut self.kept[building][good];
         *kept = (*kept).min(stock);
         self.part.clip(building, good, stock)

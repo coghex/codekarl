@@ -335,11 +335,14 @@ fn a_job_that_takes_the_homes_beef_leaves_the_pork_in_the_barn() {
     (place.prices_milli[beef], place.prices_milli[pork]) = (1_000, 2_000);
     place.pops[0].stock[beef] = 3;
     let barn = farm(&rules, &mut place, &[(0, 1)], pork, 1);
-    let food = read(&rules, &place);
-    assert_eq!(food.spare(barn, 0, pork), 1);
-
     let locks = PlaceEstateLocks::default();
     let prices = place.prices_milli.clone();
+    let none = vec![0; rules.herd_species.len()];
+    let harness: Vec<Vec<u64>> = (0..none.len())
+        .map(|species| crate::trade::in_harness(&place, species))
+        .collect();
+    // The beef may lie in the home's store, or in its accounts in two storehouses (CK-831).
+    let houses = [0, 1].map(|_| storehouse(&rules, &mut place));
     let owners = vec![vec![1000]; place.buildings.len()];
     let sells = crate::building_market_sells(&rules, &place, &prices).unwrap();
     let herds: Vec<Vec<u64>> = place
@@ -347,11 +350,20 @@ fn a_job_that_takes_the_homes_beef_leaves_the_pork_in_the_barn() {
         .iter()
         .map(|item| item.herds.clone())
         .collect();
-    let none = vec![0; rules.herd_species.len()];
-    let harness: Vec<Vec<u64>> = (0..none.len())
-        .map(|species| crate::trade::in_harness(&place, species))
-        .collect();
-    for (wanted, had) in [([0, 1], [0, 1]), ([1, 1], [1, 0]), ([3, 1], [3, 0])] {
+    let without_beef = place.clone();
+    let lies = [[3, 0, 0], [0, 0, 3], [1, 1, 1]];
+    let wants = [([0, 1], [0, 1]), ([1, 1], [1, 0]), ([3, 1], [3, 0])];
+    for ([own, first, second], (wanted, had)) in lies
+        .into_iter()
+        .flat_map(|lie| wants.map(|want| (lie, want)))
+    {
+        let mut place = without_beef.clone();
+        place.pops[0].stock[beef] = own;
+        for (house, units) in houses.into_iter().zip([first, second]) {
+            account(&mut place, house, 0, beef, units);
+        }
+        let food = read(&rules, &place);
+        assert_eq!(food.spare(barn, 0, pork), 1);
         let mut want = vec![0; rules.goods.len()];
         (want[beef], want[pork]) = (wanted[0], wanted[1]);
         let (preview, _) = crate::trade::preview_take_for_vehicle(

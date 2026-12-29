@@ -234,6 +234,7 @@ pub(super) fn monastery_movement_fixture() -> (Rules, PlaceState) {
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        salted_meat_orders: 0,
     };
     (rules, place)
 }
@@ -462,6 +463,7 @@ fn one_source_leave_budget_is_shared_across_two_destinations() {
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        salted_meat_orders: 0,
     };
     let mut places = vec![
         empty_destination("first"),

@@ -84,6 +84,8 @@ fn fixture(goods: usize) -> Book {
         funded: None,
         budgets: Vec::new(),
         class_orders: Vec::new(),
+        plans: Vec::new(),
+        handed_on: Vec::new(),
         fuel_data: vec![
             (0, 5),
             (3, 1),

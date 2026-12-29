@@ -271,17 +271,17 @@ fn ck499_estate_displaces_repair_backing_before_both_order_books() {
 fn fuel_and_clothing_open_only_unreserved_personal_units() {
     let rules = crate::fixtures::rules();
     let peat = crate::fixtures::good(&rules, "peat");
-    let wool = crate::fixtures::good(&rules, "wool");
+    let cloth = crate::fixtures::good(&rules, "woollen_cloth");
     let mut place = crate::fixtures::place(&rules, 1);
     place.pops[0].id = 42;
     place.pops[0].stock[peat] = 10;
-    place.pops[0].stock[wool] = 4;
+    place.pops[0].stock[cloth] = 4;
     place.pops[0].consumption.hearth_milli = 0;
     place.pops[0].clothing_state.balance_tenths = 0;
     let mut book = ContractBook::default();
     book.capture_estate(&place, 0).unwrap();
     place.pops[0].stock[peat] += 2;
-    place.pops[0].stock[wool] += 2;
+    place.pops[0].stock[cloth] += 2;
     let mut locks = PlaceEstateLocks::snapshot(&place, &book).unwrap();
     let prices = place.prices_milli.clone();
     let mut ledger = crate::DailyConsumptionLedger {
@@ -311,15 +311,15 @@ fn fuel_and_clothing_open_only_unreserved_personal_units() {
     )
     .unwrap();
     assert_eq!(place.pops[0].stock[peat], 10);
-    assert_eq!(place.pops[0].stock[wool], 4);
-    assert_eq!((ledger.opened[peat], ledger.opened[wool]), (2, 2));
+    assert_eq!(place.pops[0].stock[cloth], 4);
+    assert_eq!((ledger.opened[peat], ledger.opened[cloth]), (2, 2));
 }
 
 #[test]
 fn fuel_and_clothing_draw_only_unreserved_building_stock() {
     let rules = crate::fixtures::rules();
     let peat = crate::fixtures::good(&rules, "peat");
-    let wool = crate::fixtures::good(&rules, "wool");
+    let cloth = crate::fixtures::good(&rules, "woollen_cloth");
     let mut place = crate::fixtures::place(&rules, 2);
     place.pops[0].id = 42;
     place.pops[1].id = 99;
@@ -327,7 +327,7 @@ fn fuel_and_clothing_draw_only_unreserved_building_stock() {
     crate::swap_tests::own(&mut place, farm, 0, 1);
     crate::swap_tests::own(&mut place, farm, 1, 1);
     place.buildings[farm].stock[peat] = 100;
-    place.buildings[farm].stock[wool] = 100;
+    place.buildings[farm].stock[cloth] = 100;
     place.dh_months = vec![2400; 12];
     place.dh_month_days = vec![30; 12];
     place.pops[1].clothing_state.balance_tenths = 0;
@@ -366,7 +366,7 @@ fn fuel_and_clothing_draw_only_unreserved_building_stock() {
     )
     .unwrap();
     assert_eq!(place.buildings[farm].stock[peat], 50);
-    assert_eq!(place.buildings[farm].stock[wool], 50);
+    assert_eq!(place.buildings[farm].stock[cloth], 50);
 }
 
 #[test]

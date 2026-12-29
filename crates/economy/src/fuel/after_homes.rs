@@ -653,10 +653,11 @@ pub(crate) fn keep_for_the_looks(
     Ok(())
 }
 
-/// The day is over: its answer holds no longer.
+/// The day is over: its answer and what its noon had for sale hold no longer.
 pub(crate) fn forget(place: &mut PlaceState) {
     for building in &mut place.buildings {
         building.recipe_state.look_fuel = LookFuel::NotAsked;
+        building.recipe_state.look_lots.clear();
     }
 }
 

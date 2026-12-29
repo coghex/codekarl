@@ -183,6 +183,8 @@ pub struct RecipeState {
     pub(crate) drying: crate::manure::Drying,
     /// Light that a church has opened and its lamps have not burned (CK-801).
     pub(crate) church_light: u64,
+    /// The fresh food that the hungry ate out of the building's own store since the last pass of spoilage (CK-832).
+    pub(crate) eaten_early: spoilage::eaten_early::EatenEarly,
     /// Room a workshop holds for the main goods of the morning's plan, in whole units by good, until they are delivered
     /// (CK-657). It lives within one day and is not saved.
     pub(crate) held_room: BTreeMap<u32, u64>,
@@ -193,6 +195,8 @@ pub struct RecipeState {
     pub(crate) spare_tallow: Option<crate::fuel::SpareTallow>,
     /// The morning's answer, kept for the looks of the same day (CK-809, CK-820). It lives within that day and is not saved.
     pub(crate) look_fuel: crate::fuel::LookFuel,
+    /// Units by good that a look of this day may count on buying (CK-790). They live within that day and are not saved.
+    pub(crate) look_lots: BTreeMap<usize, u64>,
 }
 
 // Held room is no part of the saved state, so it shows only while a day holds some.
@@ -218,10 +222,12 @@ impl std::fmt::Debug for RecipeState {
             culture,
             drying,
             church_light,
+            eaten_early,
             held_room,
             spare_fuel,
             spare_tallow,
             look_fuel,
+            look_lots,
         } = self;
         let mut out = f.debug_struct("RecipeState");
         out.field("monthly_inputs", monthly_inputs)
@@ -247,6 +253,9 @@ impl std::fmt::Debug for RecipeState {
         if *church_light != 0 {
             out.field("church_light", church_light);
         }
+        if !eaten_early.is_empty() {
+            out.field("eaten_early", eaten_early);
+        }
         if !held_room.is_empty() {
             out.field("held_room", held_room);
         }
@@ -258,6 +267,9 @@ impl std::fmt::Debug for RecipeState {
         }
         if *look_fuel != crate::fuel::LookFuel::NotAsked {
             out.field("look_fuel", look_fuel);
+        }
+        if !look_lots.is_empty() {
+            out.field("look_lots", look_lots);
         }
         out.finish()
     }
@@ -283,7 +295,8 @@ impl Canonical for RecipeState {
         self.fleece.encode(out)?;
         self.culture.encode(out)?;
         self.drying.encode(out)?;
-        self.church_light.encode(out)
+        self.church_light.encode(out)?;
+        self.eaten_early.encode(out)
     }
 
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
@@ -307,10 +320,12 @@ impl Canonical for RecipeState {
             culture: Option::<String>::decode(input)?,
             drying: crate::manure::Drying::decode(input)?,
             church_light: u64::decode(input)?,
+            eaten_early: spoilage::eaten_early::EatenEarly::decode(input)?,
             held_room: BTreeMap::new(),
             spare_fuel: None,
             spare_tallow: None,
             look_fuel: crate::fuel::LookFuel::NotAsked,
+            look_lots: BTreeMap::new(),
         })
     }
 }

@@ -291,6 +291,7 @@ fn daily_eating_opens_only_whole_goods_and_drifts_needs() {
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            salted_meat_orders: 0,
         }],
         trade: TradeCounters::default(),
     };
@@ -439,6 +440,7 @@ fn zero_population_skips_food_and_ticking_divisions() {
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            salted_meat_orders: 0,
         }],
         trade: TradeCounters::default(),
     };

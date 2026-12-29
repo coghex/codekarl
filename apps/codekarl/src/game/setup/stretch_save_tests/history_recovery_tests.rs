@@ -3,8 +3,7 @@
 use super::*;
 
 #[test]
-// Long run: selected by app.long.
-fn app_long_recovered_history_preserves_opening_month_seed_warning() {
+fn recovered_history_preserves_opening_month_seed_warning() {
     let dir = crate::testing::Dir::new();
     let game = GameConfig {
         scenario: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/scenarios/ireland-768"),
@@ -29,6 +28,7 @@ fn app_long_recovered_history_preserves_opening_month_seed_warning() {
         publish: Box::new(|_| {}),
         fail: Box::new(|e| panic!("{e}")),
     };
+    crate::testing::seed_shared_prepared(&game, (768, 10, 9, 0));
     let source = new_game();
     assert_eq!(
         (source.scenario.start.year, source.scenario.start.month),

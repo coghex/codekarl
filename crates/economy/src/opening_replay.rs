@@ -5,12 +5,16 @@ mod calendar;
 pub(crate) use calendar::window as year_before;
 mod caps;
 mod consumption;
+mod credit;
 mod digging;
+mod firewood;
 mod food_made;
 mod food_pay;
 mod herd;
+pub(crate) use herd::year_clip;
 mod losses;
 mod make;
+mod material;
 mod pans;
 pub(crate) use pans::{seen_by, unclaimed, without_pans};
 mod pantry;
@@ -30,6 +34,7 @@ use crate::{
 };
 use ck_sim::{Canonical, exact_ratio::ExactRatio as Ratio};
 use consumption::Households;
+use credit::Credit;
 use digging::DiggingYear;
 use food_made::FoodMade;
 use food_pay::FoodPay;
@@ -52,7 +57,7 @@ pub use stage_a::{StageAInput, replay_world};
 use workers_part::WorkersPart;
 
 /// Version of the historical opening rules.
-pub const OPENING_STOCKS_RULE_VERSION: u32 = 42;
+pub const OPENING_STOCKS_RULE_VERSION: u32 = 44;
 
 /// Historical provenance in scenario place order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -260,10 +265,14 @@ impl PlaceLedger {
             &mut self.pantry_remaining_milli,
             vec![Ratio::ZERO; rules.goods.len()],
         );
-        self.food_pantry_discarded_kcal = std::mem::replace(
-            &mut self.food_pantry_remaining_kcal,
-            vec![0; rules.goods.len()],
-        );
+        // What was left of the units opened for the hungry has been thrown away already (CK-832).
+        for (discarded, remaining) in self
+            .food_pantry_discarded_kcal
+            .iter_mut()
+            .zip(&mut self.food_pantry_remaining_kcal)
+        {
+            consumption::add_kcal(discarded, std::mem::take(remaining))?;
+        }
         self.check(rules, place)
     }
 
@@ -413,6 +422,32 @@ fn last_day(window: &[Date], climate: &[u64]) -> Result<(Date, u64), DataError> 
     Ok((day, cold.ok_or_else(|| error("empty historical climate"))?))
 }
 
+/// A night's spoilage in the stores and in what the homes have open.
+fn spoil(
+    rules: &Rules,
+    place: &mut PlaceState,
+    (monthly_make, households, pantries): (&mut MonthMake, &mut Households, &mut Pantries),
+    ledger: &mut PlaceLedger,
+    caps: &caps::CapTable,
+) -> Result<(), DataError> {
+    losses::spoil(rules, place, monthly_make, ledger, pantries, caps)?;
+    households.spoil_food(rules, ledger)
+}
+
+/// The year's book, with what is left in the pantries, closed.
+fn finished(
+    mut ledger: PlaceLedger,
+    rules: &Rules,
+    place: &PlaceState,
+    pantries: &Pantries,
+    households: &Households,
+) -> Result<PlaceLedger, DataError> {
+    ledger.pantry_remaining_milli = pantries.remaining(rules.goods.len());
+    ledger.food_pantry_remaining_kcal = households.remaining_food(rules.goods.len())?;
+    ledger.finish(rules, place)?;
+    Ok(ledger)
+}
+
 fn replay_place_inner(
     rules: &Rules,
     place: &mut PlaceState,
@@ -436,21 +471,18 @@ fn replay_place_inner(
     for (day, degree_hours) in window.into_iter().zip(climate) {
         monthly_make.part.begin_day(day);
         // 1. Advance old physical holdings before any new units can arrive.
-        losses::spoil(
-            rules,
-            place,
-            &mut monthly_make,
-            &mut ledger,
-            &mut pantries,
-            &caps,
-        )?;
-        households.spoil_food(rules, &mut ledger)?;
+        let stores = (&mut monthly_make, &mut households, &mut pantries);
+        spoil(rules, place, stores, &mut ledger, &caps)?;
         let mut receipts = Receipts::with_food_and_caps(rules, place, &households, caps.clone())
-            .covering_homes(homes.on(day));
+            .covering_homes(homes.on(day))
+            .beside(&monthly_make.firewood);
         // 2. Close the previous month's fleece, pay the share of what was made from what is kept, then clear both.
         if day.day == 1 {
             production.advance_month(rules, day)?;
             payday.pay(rules, place, day, &mut monthly_make, &mut ledger, &receipts)?;
+            let books = (&households, &pantries, &receipts);
+            let credit = &mut payday.credit;
+            material::fetch(rules, place, land, (day, degree_hours), books, credit)?;
         }
         // 3. Dig to order, then produce and route in building and good order.
         production.work_left = digging.day(rules, place, land, day, &mut receipts, &mut ledger)?;
@@ -465,8 +497,10 @@ fn replay_place_inner(
             &mut production,
             &mut pantries,
             &mut receipts,
+            &mut payday.credit,
             &mut monthly_make,
             &mut ledger,
+            None,
         )?;
         food_made.day(day, &receipts.today_made)?;
         // 5. Age-zero receipts are committed as physical holdings.
@@ -476,12 +510,14 @@ fn replay_place_inner(
         let mut keeper = |households: &Households,
                           place: &mut PlaceState,
                           make: &mut MonthMake,
-                          ledger: &mut PlaceLedger| {
+                          ledger: &mut PlaceLedger,
+                          on_plates: u128| {
             if !recipes::evening_due(rules, place, &production)? {
                 return Ok(Vec::new());
             }
             let receipts = Receipts::with_food_and_caps(rules, place, households, caps.clone())
-                .covering_homes(homes.on(day));
+                .covering_homes(homes.on(day))
+                .beside(&make.firewood);
             keep_in_the_evening(
                 rules,
                 place,
@@ -490,9 +526,11 @@ fn replay_place_inner(
                 &mut production,
                 &mut pantries,
                 receipts,
+                &mut payday.credit,
                 make,
                 ledger,
                 &mut food_made,
+                on_plates,
             )
         };
         households.day(
@@ -503,14 +541,13 @@ fn replay_place_inner(
             (day, latitude_e4, degree_hours),
             &mut keeper,
         )?;
+        monthly_make.firewood.release_all(boilers.done_on(day));
         if day == date {
             let receipts = Receipts::with_food_and_caps(rules, place, &households, caps.clone());
-            payday::pay_the_rest(rules, place, &mut monthly_make, &mut ledger, &receipts)?;
+            payday.close(rules, place, day, &mut monthly_make, &mut ledger, &receipts)?;
         }
     }
-    ledger.pantry_remaining_milli = pantries.remaining(rules.goods.len());
-    ledger.food_pantry_remaining_kcal = households.remaining_food(rules.goods.len())?;
-    ledger.finish(rules, place)?;
+    let ledger = finished(ledger, rules, place, &pantries, &households)?;
     digging.hand_over(place);
     production.hand_over(place);
     Ok(ReplayEnd {
@@ -536,29 +573,36 @@ fn work_recipes(
     production: &mut Production,
     pantries: &mut Pantries,
     receipts: &mut Receipts,
+    credit: &mut Credit,
     monthly_make: &mut MonthMake,
     ledger: &mut PlaceLedger,
+    salting: Option<ck_sim::exact_ratio::ExactRatio>,
 ) -> Result<(), DataError> {
     let mut protection = protection_now(rules, place, day, degree_hours, households, monthly_make)?;
     if matches!(hour, Hour::Evening) {
         protection.open_fresh_food(rules)?;
+    } else {
+        credit.offer_clothes(rules, place, monthly_make, receipts, &mut protection)?;
     }
     RecipeDay {
         rules,
         production,
         pantries,
         receipts,
+        credit,
         withdrawal: Withdrawal {
             place,
             monthly_make,
             protection: &mut protection,
             ledger,
         },
+        salting,
     }
     .run(day, hour)
 }
 
-/// Work the keeping recipes on what the homes left, and put what they made in the stores. Returns what each building received.
+/// Work the keeping recipes on what the homes left, and put what they made in the stores. Returns what each building received. `on_plates` is
+/// the salted meat that the homes have on their plates, in calories.
 #[expect(
     clippy::too_many_arguments,
     reason = "The evening works on the day's own place, work, pantries and accounts."
@@ -571,10 +615,14 @@ fn keep_in_the_evening(
     production: &mut Production,
     pantries: &mut Pantries,
     mut receipts: Receipts,
+    credit: &mut Credit,
     monthly_make: &mut MonthMake,
     ledger: &mut PlaceLedger,
     food_made: &mut FoodMade,
+    on_plates: u128,
 ) -> Result<Vec<Vec<u64>>, DataError> {
+    let salting =
+        recipes::salting_room(rules, place, production, &receipts, households, on_plates)?;
     work_recipes(
         rules,
         place,
@@ -583,8 +631,10 @@ fn keep_in_the_evening(
         production,
         pantries,
         &mut receipts,
+        credit,
         monthly_make,
         ledger,
+        salting,
     )?;
     food_made.day(day, &receipts.today_made)?;
     // What the homes that own a building may share of it is what lies past the workers' part.
@@ -598,18 +648,22 @@ fn keep_in_the_evening(
     Ok(received)
 }
 
-/// What is spoken for in the place as it stands, and what its pans leave of the homes' fuel.
+/// What is spoken for in the place as it stands, and what its pans leave of the homes' fuel. The wood for the pans' own fires is no part
+/// of either.
 fn protection_now(
     rules: &Rules,
-    place: &PlaceState,
+    place: &mut PlaceState,
     day: Date,
     degree_hours: u64,
     households: &Households,
     make: &MonthMake,
 ) -> Result<Protection, DataError> {
-    let mut protection = recipes::protection(rules, place, day, degree_hours, households)?;
-    protection.floors = pans::floors(rules, place, &protection, make, degree_hours, households)?;
-    Ok(protection)
+    make.firewood.without(place, |place| {
+        let mut protection = recipes::protection(rules, place, day, degree_hours, households)?;
+        protection.floors =
+            pans::floors(rules, place, &protection, make, degree_hours, households)?;
+        Ok(protection)
+    })
 }
 
 #[cfg(test)]

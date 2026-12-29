@@ -9,7 +9,7 @@ fn fabric_categories_choose_a_whole_affordable_substitute() {
     let hide = rules.goods.iter().find(|g| g.id == "hides").unwrap();
     assert_eq!(hide.units_for_category("fabric", 10), Some(2));
     assert_eq!(hide.units_for_category("food", 10), None);
-    assert_eq!(hide.units_for_category("clothing", 10), Some(10));
+    assert_eq!(hide.units_for_category("clothing", 10), None);
     let hemp = rules.goods.iter().find(|g| g.id == "hemp").unwrap();
     assert_eq!(hemp.units_for_category("fabric", 10), Some(10));
     let herbs = rules.goods.iter().find(|g| g.id == "herbs").unwrap();
@@ -59,15 +59,12 @@ fn fabric_categories_choose_a_whole_affordable_substitute() {
     clippy::too_many_lines,
     reason = "The shipped farm and nunnery outputs share one seasonal witness."
 )]
-fn linen_and_hemp_are_fixed_seasonal_farm_outputs() {
+fn flax_and_hemp_are_fixed_seasonal_farm_outputs() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml");
     let mut rules = Rules::load(path).unwrap();
     flatten_pasture(&mut rules);
     let index = |id: &str| rules.goods.iter().position(|g| g.id == id).unwrap();
-    for (id, volume, price, unit) in [
-        ("linen", 2000, 120, "pound of cloth"),
-        ("hemp", 4000, 30, "pound of fibre"),
-    ] {
+    for (id, price, amount, share) in [("flax", 30, 57, 9), ("hemp", 50, 3, 1)] {
         let good = &rules.goods[index(id)];
         assert_eq!(
             (
@@ -77,7 +74,7 @@ fn linen_and_hemp_are_fixed_seasonal_farm_outputs() {
                 good.base_price,
                 good.pop_limit_milli
             ),
-            (unit, 450, volume, price, 5000)
+            ("pound of fibre", 450, 4000, price, 5000)
         );
         assert_eq!(
             (
@@ -96,11 +93,11 @@ fn linen_and_hemp_are_fixed_seasonal_farm_outputs() {
             for method in &building.methods {
                 let expected = building.id == "farm" && method.id == "mixed_farming";
                 let nunnery =
-                    building.id == "nunnery" && method.id == "nunnery_farming" && id == "linen";
+                    building.id == "nunnery" && method.id == "nunnery_farming" && id == "flax";
                 assert_eq!(
                     method.annual_output.get(id).copied(),
                     if expected {
-                        Some(30)
+                        Some(amount)
                     } else if nunnery {
                         Some(300)
                     } else {
@@ -111,7 +108,7 @@ fn linen_and_hemp_are_fixed_seasonal_farm_outputs() {
                     method.id
                 );
                 if expected {
-                    assert_eq!(method.score_share_pm[id], 5);
+                    assert_eq!(method.score_share_pm[id], share);
                     assert_eq!(
                         method
                             .score_share_pm
@@ -151,12 +148,12 @@ fn linen_and_hemp_are_fixed_seasonal_farm_outputs() {
                 hour: 12,
             };
             let ledger = run_daily_economy(&rules, &mut day_state, date).unwrap();
-            for good in ["hemp", "linen"] {
+            for (good, amount) in [("hemp", 3), ("flax", 57)] {
                 let index = index(good);
                 let ticks = u128::from(ledger.produced[index]) * daily_production::TICKS_PER_UNIT
                     + day_state.places[0].buildings[0].production_carries[0][index];
                 let days = u128::from(days_in_month(768, month).unwrap());
-                let expected = 30
+                let expected = amount
                     * u128::from(rules.seasons[good][usize::from(month - 1)])
                     * u128::from(workers)
                     * daily_production::TICKS_PER_UNIT
@@ -193,7 +190,7 @@ fn clothing_orders_share_one_year_target_across_goods_and_tiers() {
     assert_eq!((clothing[1].tier, clothing[1].units), (1, 334_705));
     assert_eq!(
         clothing.iter().map(|row| row.value).sum::<u128>(),
-        9_125_000
+        11_406_251
     );
 }
 
@@ -211,8 +208,8 @@ fn clothing_draws_owned_stock_only_below_sixty_days() {
     place.pops[0].cells = population::Population::default();
     place.pops[0].cells.men.adults = 100;
     place.pops[0].stock.fill(0);
-    let wool = good_at(&rules, "wool");
-    place.buildings[0].stock[wool] = 1000;
+    let cloth = good_at(&rules, "woollen_cloth");
+    place.buildings[0].stock[cloth] = 1000;
     let prices: Vec<_> = rules
         .goods
         .iter()
@@ -220,14 +217,14 @@ fn clothing_draws_owned_stock_only_below_sixty_days() {
         .collect();
     let (owners, mut allowances) = daily_ownership(place, rules.goods.len()).unwrap();
     clothing::draw(&rules, place, 0, &prices, &owners, &mut allowances).unwrap();
-    assert_eq!(place.pops[0].stock[wool], 244);
-    assert_eq!(place.buildings[0].stock[wool], 756);
-    place.pops[0].stock[wool] = 40;
+    assert_eq!(place.pops[0].stock[cloth], 163);
+    assert_eq!(place.buildings[0].stock[cloth], 837);
+    place.pops[0].stock[cloth] = 27;
     clothing::draw(&rules, place, 0, &prices, &owners, &mut allowances).unwrap();
-    assert_eq!(place.pops[0].stock[wool], 40);
-    place.pops[0].stock[wool] = 39;
+    assert_eq!(place.pops[0].stock[cloth], 27);
+    place.pops[0].stock[cloth] = 26;
     clothing::draw(&rules, place, 0, &prices, &owners, &mut allowances).unwrap();
-    assert_eq!(place.pops[0].stock[wool], 244);
+    assert_eq!(place.pops[0].stock[cloth], 163);
 }
 
 #[test]
@@ -236,11 +233,11 @@ fn ck462_clothing_use_is_recorded_on_opening_not_later_wear() {
     flatten_pasture(&mut rules);
     let mut state = shipped_production_fixture(&rules);
     let pop = &mut state.places[0].pops[0];
-    let wool = good_at(&rules, "wool");
+    let cloth = good_at(&rules, "woollen_cloth");
     pop.cells = population::Population::default();
     pop.cells.men.adults = 1;
     pop.stock.fill(0);
-    pop.stock[wool] = 1;
+    pop.stock[cloth] = 1;
     pop.clothing_state = clothing::ClothingState::default();
     let culture = pop.culture.clone();
     let prices = rules
@@ -254,12 +251,12 @@ fn ck462_clothing_use_is_recorded_on_opening_not_later_wear() {
     };
     clothing::consume(&rules, pop, &prices, &mut ledger).unwrap();
     assert_eq!(
-        ledger.culture_used.get(&(culture.clone(), wool)),
+        ledger.culture_used.get(&(culture.clone(), cloth)),
         Some(&1000)
     );
     clothing::consume(&rules, pop, &prices, &mut ledger).unwrap();
-    assert_eq!(ledger.culture_used.get(&(culture, wool)), Some(&1000));
-    assert_eq!(ledger.opened[wool], 1);
+    assert_eq!(ledger.culture_used.get(&(culture, cloth)), Some(&1000));
+    assert_eq!(ledger.opened[cloth], 1);
 }
 
 #[test]
@@ -276,8 +273,8 @@ fn daily_clothing_opens_whole_goods_and_preserves_the_balance() {
     place.pops[0].cells = population::Population::default();
     place.pops[0].cells.men.adults = 1;
     place.pops[0].stock.fill(0);
-    let wool = good_at(&rules, "wool");
-    place.pops[0].stock[wool] = 1;
+    let cloth = good_at(&rules, "woollen_cloth");
+    place.pops[0].stock[cloth] = 1;
     place.pops[0].consumption.pantry_hunger_centi = vec![0; rules.goods.len()];
     place.pops[0].consumption.ticking_carries = vec![0; rules.goods.len()];
     place.prices_milli = rules
@@ -297,8 +294,8 @@ fn daily_clothing_opens_whole_goods_and_preserves_the_balance() {
         },
     )
     .unwrap();
-    assert_eq!(ledger.daily_consumption.unwrap().opened[wool], 1);
-    assert_eq!(state.places[0].pops[0].stock[wool], 0);
-    assert_eq!(state.places[0].pops[0].clothing_state.balance_tenths, 1490);
+    assert_eq!(ledger.daily_consumption.unwrap().opened[cloth], 1);
+    assert_eq!(state.places[0].pops[0].stock[cloth], 0);
+    assert_eq!(state.places[0].pops[0].clothing_state.balance_tenths, 2240);
     assert_eq!(state.places[0].pops[0].clothing_state.condition_pm, 1000);
 }

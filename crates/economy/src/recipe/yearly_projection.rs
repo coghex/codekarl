@@ -400,6 +400,7 @@ impl BusinessMonth<'_> {
             upkeep.map(|_| super::Cutting {
                 speeds: slowed.map(|(speeds, _)| speeds),
                 made: &mut cuts,
+                salting: None,
             }),
         )?;
         let mut kept = upkeep

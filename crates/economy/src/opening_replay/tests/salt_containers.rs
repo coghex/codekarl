@@ -1,5 +1,7 @@
-//! CK-823: in the year before the start the salt boilers are offered hardwood for their containers from the day's own cut.
+//! CK-823, CK-836: in the year before the start the salt boilers are offered hardwood for their containers and their fires from the day's
+//! own cut.
 
+use super::super::salt_containers::Lying;
 use super::homes_before_workshops::camp_and_wright;
 use super::recipes::Case;
 use super::salt::{turf_rules, two_homes};
@@ -19,6 +21,69 @@ fn window() -> Vec<Date> {
 /// The boilers of the place and what they may be sent on a day, where they hold no spare wood.
 fn offers(boilers: &SaltContainers, day: Date) -> Vec<(usize, u64)> {
     boilers.offers(day, |_| Ok(0)).unwrap()
+}
+
+/// What the boilers may be sent for their fires on a day, with this much spare wood and firewood in each of their buildings.
+fn fires(boilers: &mut SaltContainers, day: Date, spare: u64, firewood: u64) -> Vec<(usize, u64)> {
+    boilers
+        .fires(day, |_| Ok(Lying { spare, firewood }))
+        .unwrap()
+}
+
+/// The boilers of a farm with these levels, in the year before a start.
+fn boilers_of(rules: &Rules, levels: &[(&str, u32)], hands: u64, start: Date) -> SaltContainers {
+    let mut place = empty_fixture(rules, farm(rules, levels, "pasture"));
+    let employment = &mut place.buildings[0].employment[0];
+    employment.workers = hands;
+    for places in employment.jobs.values_mut() {
+        *places = hands;
+    }
+    SaltContainers::new(rules, &place, &calendar::window(start).unwrap()).unwrap()
+}
+
+#[test]
+fn a_season_of_fires_is_counted_once_and_not_filled_again() {
+    let rules = shipped();
+    let (start, winter) = (date(770, 10, 9, 12), date(769, 11, 15, 0));
+    let pan = |levels, hands| boilers_of(&rules, &[("salt_boiling", levels)], hands, start);
+    // Two hands boil 40 lb a day at 0.0635 loads a pound on 153 days, which is 388.62 loads. One hand burns 194.31.
+    for (levels, hands, all, last) in [(1, 2, 389, 3), (2, 4, 778, 6), (1, 1, 195, 2)] {
+        let mut boilers = pan(levels, hands);
+        assert_eq!(fires(&mut boilers, winter, 0, 0), [(0, all)]);
+        // One day is left, and then none.
+        assert_eq!(fires(&mut boilers, date(770, 9, 29, 0), 0, 0), [(0, last)]);
+        assert_eq!(fires(&mut boilers, date(770, 9, 30, 0), 0, 0), [(0, 0)]);
+    }
+    assert_eq!(offers(&pan(2, 4), winter), [(0, 7)]);
+    // Four spare loads are for the containers. The 24 beyond them are so much less to send in the whole year.
+    let mut boilers = pan(1, 2);
+    assert_eq!(fires(&mut boilers, winter, 28, 0), [(0, 365)]);
+    boilers.fired(0, 100).unwrap();
+    // The hundred lie there, or are gone with all the rest.
+    for (spare, firewood) in [(28, 100), (4, 100), (4, 0), (0, 0)] {
+        let open = fires(&mut boilers, winter, spare, firewood);
+        assert_eq!(open, [(0, 265)], "{spare} {firewood}");
+    }
+    // Curing fish is no boiling, though it burns fuel.
+    let mut curer = boilers_of(&rules, &[("fish_curing", 1)], 1, start);
+    assert_eq!(fires(&mut curer, winter, 0, 0), []);
+}
+
+#[test]
+fn a_season_that_the_start_divides_has_one_ceiling() {
+    let rules = shipped();
+    // The year from 1 July to 30 June boils in its first summer and in May and June.
+    let mut boilers = boilers_of(&rules, &[("salt_boiling", 1)], 2, date(770, 7, 1, 0));
+    assert_eq!(fires(&mut boilers, date(769, 7, 1, 0), 0, 0), [(0, 387)]);
+    boilers.fired(0, 300).unwrap();
+    // The 61 days that are left need 155 loads, and 20 lie there. No more than 89 may still come.
+    assert_eq!(fires(&mut boilers, date(769, 9, 30, 0), 0, 0), [(0, 89)]);
+    let winter = date(769, 12, 10, 0);
+    assert_eq!(fires(&mut boilers, winter, 0, 20), [(0, 89)]);
+    assert_eq!(fires(&mut boilers, winter, 0, 100), [(0, 55)]);
+    let done = |day| boilers.done_on(day).collect::<Vec<_>>();
+    assert_eq!(done(date(769, 9, 30, 0)), []);
+    assert_eq!(done(date(770, 6, 30, 0)), [0]);
 }
 
 #[test]
@@ -84,17 +149,15 @@ struct Cut<'a> {
 }
 
 impl Cut<'_> {
-    /// What the cold home and each farm receive of a lot.
+    /// What the cold home and each farm receive of a lot, without what comes to the farms for their fires.
     fn lot(&mut self, boilers: &mut SaltContainers, units: u64) -> Vec<u64> {
         let wood = good(self.rules, "hardwood");
         let held = |receipts: &Receipts| {
             let farms = self.place.buildings.iter().enumerate();
             let farms = farms.filter(|(_, building)| building.kind == "farm");
             let farms = farms.map(|(index, _)| {
-                receipts
-                    .building_projection(self.rules, self.place, index)
-                    .unwrap()
-                    .stock[wood]
+                let farm = receipts.building_projection(self.rules, self.place, index);
+                farm.unwrap().stock[wood] - receipts.coming.of(index, wood)
             });
             std::iter::once(receipts.pop_other[1][wood])
                 .chain(farms)
@@ -115,6 +178,15 @@ impl Cut<'_> {
         assert_eq!(self.receipts.today_own_make[self.camp][wood], camp);
         let after = held(&self.receipts);
         after.iter().zip(before).map(|(a, b)| a - b).collect()
+    }
+
+    /// What has come to each farm today for its fires.
+    fn fires(&self) -> Vec<u64> {
+        let farms = self.place.buildings.iter().enumerate();
+        let farms = farms.filter(|(_, building)| building.kind == "farm");
+        let wood = good(self.rules, "hardwood");
+        let loads = farms.map(|(index, _)| self.receipts.coming.of(index, wood));
+        loads.collect()
     }
 }
 
@@ -157,12 +229,19 @@ fn todays_fires_come_before_the_containers_and_later_needs_after_them() {
         let mut scheduled = cut(day, true);
         assert_eq!(scheduled.lot(&mut boilers, 1), [1, 0], "{day:?}");
         assert_eq!(scheduled.lot(&mut boilers, 1), [0, 1], "{day:?}");
+        // The fires come after the homes' later rounds too.
+        assert_eq!(scheduled.lot(&mut boilers, 10), [7, 3], "{day:?}");
+        assert_eq!(scheduled.fires(), [0], "{day:?}");
         // Without a schedule the homes' whole need comes first.
         let mut boilers = SaltContainers::new(&rules, &place, &window()).unwrap();
         let mut unscheduled = cut(day, false);
         assert_eq!(unscheduled.lot(&mut boilers, 1), [1, 0], "{day:?}");
         assert_eq!(unscheduled.lot(&mut boilers, 1), [1, 0], "{day:?}");
-        assert_eq!(unscheduled.lot(&mut boilers, 200)[1], 4, "{day:?}");
+        assert_eq!(unscheduled.fires(), [0], "{day:?}");
+        let got = unscheduled.lot(&mut boilers, 200);
+        assert_eq!(got[1], 4, "{day:?}");
+        assert_eq!(unscheduled.fires(), [200 - 4 - got[0]], "{day:?}");
+        assert!(unscheduled.fires()[0] > 0);
     }
 }
 
@@ -180,10 +259,11 @@ fn a_short_lot_is_split_and_a_used_allowance_is_not_filled_again() {
     }
     let mut boilers = SaltContainers::new(&rules, &place, &window()).unwrap();
     let mut make = MonthMake::new(&rules, &place).unwrap();
-    for (day, camp, units, farms) in [
-        (15, camp, 3, [2, 1]),
-        (16, second, 100, [2, 3]),
-        (17, camp, 100, [0, 0]),
+    // What the containers leave goes to the fires of both alike, the odd load to the first.
+    for (day, camp, units, farms, burnt) in [
+        (15, camp, 3, [2, 1], [0, 0]),
+        (16, second, 100, [2, 3], [48, 47]),
+        (17, camp, 101, [0, 0], [51, 50]),
     ] {
         let day = date(769, 11, day, 0);
         let mut cut = Cut {
@@ -193,16 +273,19 @@ fn a_short_lot_is_split_and_a_used_allowance_is_not_filled_again() {
             receipts: Receipts::new(&rules, &place).covering_homes(homes(&rules, &place, day)),
         };
         assert_eq!(cut.lot(&mut boilers, units)[1..], farms, "{day:?}");
+        assert_eq!(cut.fires(), burnt, "{day:?}");
         let receipts = cut.receipts;
         receipts.commit(&rules, &mut place, &mut make).unwrap();
         // Before the last day another workshop has used up the wood.
         if day.day == 16 {
             let farm = second - 2;
             let own = ordinary(&rules, &place, farm);
-            assert_eq!(place.buildings[farm].stock[wood], own + 4);
-            place.buildings[farm].stock[wood] = own;
+            let lying = make.firewood.of(farm, wood);
+            assert_eq!(place.buildings[farm].stock[wood], own + 4 + lying);
+            place.buildings[farm].stock[wood] = own + lying;
         }
     }
+    assert_eq!(make.firewood.of(camp + 2, wood), 48 + 51);
     // It is nobody's make, so no payday hands it out.
     assert_eq!(make.kept[camp + 3][wood], 0);
     assert_eq!(make.made[camp + 3][wood], 0);
@@ -222,6 +305,88 @@ fn a_short_lot_is_split_and_a_used_allowance_is_not_filled_again() {
             )),
         };
         assert_eq!(cut.lot(&mut boilers, 100)[1..], [0, 0], "{held}");
+        // Nor does a full store take any for its fires, and the other farm gets it all.
+        let fires = if held == 4 { [50, 50] } else { [0, 100] };
+        assert_eq!(cut.fires(), fires, "{held}");
+    }
+}
+
+/// A camp of two homes of 75 and 25, a farm with a pan that belongs to a third home, and a fourth home. No home has room for a load.
+/// All have their fuel to the next felling, in turf what they have no room for in wood, but the one that is `short`. Of the camp's owners
+/// the small one then lacks two loads, and the other 3.2. Returns what of ten loads goes to the fires and what is stacked at the camp.
+fn ten_loads(short: usize, scheduled: bool) -> (u64, u64) {
+    let mut rules = flat_rules();
+    let [wood, peat] = ["hardwood", "peat"].map(|id| good(&rules, id));
+    // From 14 November to the end of October are 352 days, at a load for fifty people a day: 7.04 loads each.
+    rules.goods[wood].pop_limit_milli = 6960;
+    let rules = rules;
+    let (mut place, camp, wright) = camp_and_wright(&rules);
+    place.buildings[wright].stock[wood] = 1_000_000;
+    let mut farm = farm(&rules, &[("salt_boiling", 1), ("turf_cutting", 20)], "bog");
+    farm.heir = Some(2);
+    place.buildings.push(farm);
+    let hands = place.buildings[wright + 1].employment[0].clone();
+    place.pops[1].kind = "peasant".into();
+    for _ in 2..4 {
+        let mut home = place.pops[1].clone();
+        home.kind = "labourer".into();
+        place.pops.push(home);
+    }
+    for (index, building) in place.buildings.iter_mut().enumerate() {
+        building.employment.resize(4, Employment::default());
+        if index == wright + 1 {
+            building.employment[0] = Employment::default();
+            building.employment[2] = hands.clone();
+        }
+    }
+    for (index, (pop, people)) in place.pops.iter_mut().zip([75, 25, 25, 25]).enumerate() {
+        pop.workers = people;
+        pop.employment = vec![Employment::default(); wright + 2];
+        if index == 2 {
+            pop.employment[wright + 1] = hands.clone();
+        }
+        pop.stock[wood] = people * 6960 / 1000;
+        pop.stock[peat] = if index != short {
+            100
+        } else if index == 0 {
+            4
+        } else {
+            0
+        };
+    }
+    place.buildings[wright + 1].stock[wood] = ordinary(&rules, &place, wright + 1);
+    let shares = crate::owner_shares_readonly(&place, camp).unwrap().0;
+    assert_eq!(shares[0], 3 * shares[1]);
+    assert_eq!(shares[2..], [0, 0]);
+
+    let mut homes = homes(&rules, &place, date(769, 11, 14, 0));
+    if !scheduled {
+        homes = homes.with_schedule(Schedule::default());
+    }
+    let mut boilers = SaltContainers::new(&rules, &place, &window()).unwrap();
+    boilers.sent(wright + 1, 4).unwrap();
+    let mut receipts = Receipts::new(&rules, &place).covering_homes(homes);
+    let mut part = WorkersPart::new(&rules, &place).unwrap();
+    let lost = receipts
+        .route_cut(&rules, &place, &mut part, camp, (wood, 10), &mut boilers)
+        .unwrap();
+    assert_eq!(lost, 0);
+    let received = receipts.received().unwrap();
+    let fires = receipts.coming.of(wright + 1, wood);
+    assert_eq!(received[wright + 1][wood], fires);
+    assert!(receipts.pop_other.iter().all(|home| home[wood] == 0));
+    (fires, received[camp][wood])
+}
+
+#[test]
+fn a_short_owner_of_the_camp_finds_its_share_on_the_stack() {
+    for scheduled in [true, false] {
+        // Of eight stacked loads a home that owns a quarter can draw the two it lacks. The other owns three quarters and needs five there.
+        assert_eq!(ten_loads(1, scheduled), (2, 8));
+        assert_eq!(ten_loads(0, scheduled), (5, 5));
+        // The farm's own home and the fourth have no right to the stack.
+        assert_eq!(ten_loads(2, scheduled), (10, 0));
+        assert_eq!(ten_loads(3, scheduled), (10, 0));
     }
 }
 

@@ -70,7 +70,16 @@ fn a_decision_day_saves_a_move_until_the_next_first() {
         hour: 12,
     };
     assert!(look_on_day(LookCadence::Winter, "place19", 0, decision).unwrap());
-    plan_place_switches(&rules, place, &land, decision, 0, None).unwrap();
+    plan_place_switches(
+        &rules,
+        place,
+        &land,
+        decision,
+        0,
+        None,
+        &crate::contracts::ContractBook::default(),
+    )
+    .unwrap();
     assert_eq!(place.buildings[0].level_records[0].method, 0);
     assert!(place.buildings[0].planned_move.is_some());
     apply_plans(&rules, &mut state, &land, on(12, YEAR), 1);

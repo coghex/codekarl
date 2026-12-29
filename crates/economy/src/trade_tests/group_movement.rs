@@ -747,13 +747,15 @@ fn ck619_shared_source_live_cap_and_remainder_match_accepted() {
     assert_eq!(first[fish], 2);
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
+    // CK-812 adds three, flax, woollen cloth and leather.
     // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
     // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-820 adds a good, soap.
     assert_eq!(
         transfer_digest(&economy, &snapshot, &first),
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
-        0xeae2_1064_208d_9f01
+        // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+        0x0a03_35e5_1857_1774
     );
 
     // The final pair can take only the four remaining opening oats, even
@@ -772,7 +774,8 @@ fn ck619_shared_source_live_cap_and_remainder_match_accepted() {
     // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     assert_eq!(
         transfer_digest(&economy, &snapshot, &second),
-        0xccc3_0c1d_3195_1bb1
+        // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+        0x0180_9021_6b2e_0910
     );
 }
 
@@ -783,13 +786,15 @@ fn ck619_standalone_salt_overflow_preserves_first_pair_and_retries() {
         staged_assets::transfer(&rules, &mut economy, (0, 0), (0, 1), &mut snapshot, 2).unwrap();
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
+    // CK-812 adds three, flax, woollen cloth and leather.
     // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
     // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-820 adds a good, soap.
     assert_eq!(
         transfer_digest(&economy, &snapshot, &first),
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
-        0x8fb2_8617_923b_675b
+        // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+        0x9de2_579b_49c4_355c
     );
 
     let mut clean = economy.clone();
@@ -802,7 +807,8 @@ fn ck619_standalone_salt_overflow_preserves_first_pair_and_retries() {
     // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     assert_eq!(
         transfer_digest(&clean, &clean_snapshot, &expected_goods),
-        0xb298_d22a_5fb4_4fc0
+        // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+        0xf530_eafd_7fb6_d1e3
     );
 
     let saved_salt = economy.places[0].pops[2].consumption.salt_pantry_milli;

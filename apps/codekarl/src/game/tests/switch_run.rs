@@ -430,7 +430,7 @@ pub(super) fn table(run: &Run) -> String {
 
 #[test]
 #[ignore = "year-scale: steps ten shipped years; it runs only in the methods.year group, and only when the owner asks for it"]
-fn app_long_the_shipped_economy_runs_ten_years_with_levels_that_switch_without_an_error() {
+fn the_shipped_economy_runs_ten_years_with_levels_that_switch_without_an_error() {
     let run = run_shipped(10);
     let text = table(&run);
     if let Ok(path) = std::env::var("CK_SWITCH_TABLE") {

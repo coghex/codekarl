@@ -84,6 +84,32 @@ pub(crate) fn monthly_batches(
         .collect()
 }
 
+/// The tools that a year of work wears out at full staffing, standing paused levels included: each level's own places at its own
+/// factor, and the gear of its method. The upkeep of the walls is not in it.
+///
+/// # Errors
+/// Returns an error for a level of an unknown method or an overflow.
+pub(super) fn annual_work_tools(
+    definition: &crate::BuildingType,
+    building: &crate::BuildingState,
+) -> Result<ExactRatio, DataError> {
+    let mut worked = 0_u128;
+    let mut gear = 0_u128;
+    for record in &building.level_records {
+        let method = definition
+            .methods
+            .get(record.method as usize)
+            .ok_or_else(|| missing_data("supply.targets".into(), "unknown method"))?;
+        let places = record
+            .all_places(method)
+            .ok_or_else(|| missing_data("supply.targets".into(), "workers overflow"))?;
+        worked += u128::from(places) * u128::from(record.ore_factor_pm);
+        gear += u128::from(method.gear_annual_milli.get("tools").copied().unwrap_or(0));
+    }
+    Ok(ExactRatio::new(BigInt::from(worked), 10_000.into())
+        + ExactRatio::new(BigInt::from(gear), 1000.into()))
+}
+
 /// Full-staffing annual input targets, including standing paused levels.
 ///
 /// Recipe inputs are in method and recipe rank order; tools, containers and
@@ -119,31 +145,13 @@ pub(super) fn annual_targets_parts(
     }
     let zero = ExactRatio::ZERO;
     let mut result = Vec::new();
-    let mut tools = zero.clone();
+    let mut tools = annual_work_tools(definition, building)?;
     let mut containers = zero.clone();
     let mut cordage = zero.clone();
-    for (method_index, (method, count)) in definition.methods.iter().zip(counts).enumerate() {
+    for (method, count) in definition.methods.iter().zip(counts) {
         if count == 0 {
             continue;
         }
-        // Each level's own places at its own factor.
-        let worked: u64 = building
-            .level_records
-            .iter()
-            .filter(|record| record.method as usize == method_index)
-            .map(|record| {
-                record
-                    .all_places(method)?
-                    .checked_mul(u64::from(record.ore_factor_pm))
-            })
-            .try_fold(0_u64, |sum, places| sum.checked_add(places?))
-            .ok_or_else(|| missing_data("supply.targets".into(), "workers overflow"))?;
-        tools += ExactRatio::new(BigInt::from(worked), 10_000.into());
-        tools += ExactRatio::new(
-            BigInt::from(count)
-                * BigInt::from(method.gear_annual_milli.get("tools").copied().unwrap_or(0)),
-            1000.into(),
-        );
         cordage += ExactRatio::new(
             BigInt::from(count)
                 * BigInt::from(
@@ -182,6 +190,7 @@ pub(super) fn annual_targets_parts(
         });
         for (item, _) in recipes {
             let batches = yearly_batches(rules, method, item, count, year)?;
+            let makes = crate::recipe_batch::makes(rules, item)?;
             for requirement in crate::recipe_batch::requirements(rules, method, item)? {
                 // Fuel and comfort-profile ingredients (soap's tallow) for a method on spare fuel keep their slot and ask for none (CK-809, CK-820).
                 let target =
@@ -195,6 +204,7 @@ pub(super) fn annual_targets_parts(
                     target,
                     daily_use: None,
                     backed: BTreeMap::new(),
+                    makes: makes.clone(),
                 });
             }
             for (good, output_milli) in &item.outputs_milli {
@@ -228,6 +238,7 @@ pub(super) fn annual_targets_parts(
                         target: yearly,
                         daily_use: None,
                         backed: BTreeMap::new(),
+                        makes: Vec::new(),
                     });
                 }
             }
@@ -247,6 +258,7 @@ pub(super) fn annual_targets_parts(
                 target,
                 daily_use: None,
                 backed: BTreeMap::new(),
+                makes: Vec::new(),
             });
         }
     }
@@ -261,6 +273,7 @@ pub(super) fn annual_targets_parts(
                     target: amount.0.clone(),
                     daily_use: repair_daily_use(&amount.0, &building.condition, intent),
                     backed: BTreeMap::new(),
+                    makes: Vec::new(),
                 }),
         );
     }
@@ -306,6 +319,7 @@ pub(super) fn boat_purposes(
             target,
             daily_use: None,
             backed: BTreeMap::new(),
+            makes: Vec::new(),
         })
         .collect())
 }

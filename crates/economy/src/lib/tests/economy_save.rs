@@ -425,6 +425,7 @@ fn canonical_economy_round_trip_is_byte_stable() {
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            salted_meat_orders: 0,
         }],
         trade: TradeCounters::default(),
     };

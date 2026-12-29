@@ -2085,8 +2085,7 @@ mod tests {
         let weather = crate::game::setup::WeatherData::load(assets, &map).unwrap();
         let tables = crate::game::setup::DayTables::build(&map, Some(&rules)).unwrap();
         let maps = crate::game::setup::JointMaps::new(&map);
-        let (mut state, _) =
-            crate::game::economy::starting_economy_seeded(assets, &scenario, &map, 768).unwrap();
+        let (mut state, _) = crate::testing::shared_shipped_economy(768);
         let date = Date {
             year: 768,
             month: 11,

@@ -14,6 +14,10 @@ use crate::{
     ore_claims::across_water::CutLevel,
 };
 
+#[path = "opening_level_selection/clothing_first.rs"]
+mod clothing_first;
+#[path = "opening_level_selection/crafts.rs"]
+mod crafts;
 #[path = "opening_level_selection/dairy_herds.rs"]
 mod dairy_herds;
 #[path = "opening_level_selection/keeping_levels.rs"]
@@ -24,6 +28,8 @@ mod kept_hands;
 mod months_food;
 #[path = "opening_level_selection/salt_pans.rs"]
 mod salt_pans;
+pub(super) use clothing_first::{Clothing, LaterCamps, divide_clothed, stands_settled};
+pub(super) use crafts::{empty_crafts, makes_clothing, year_of_wear};
 pub(super) use dairy_herds::{PlaceNeed, with_dairy_herds};
 use kept_hands::{KeptHands, staff_kept};
 pub(crate) use months_food::{Food, FoodYear, Room, YEAR_KCAL, foods};
@@ -90,7 +96,7 @@ impl Ground<'_> {
 }
 
 /// Whether the levels of `building` take the place's people. A demesne's do not: its household is found afterwards (CK-704).
-fn counts_hands(building: &BuildingType) -> bool {
+pub(super) fn counts_hands(building: &BuildingType) -> bool {
     building.id != "demesne"
 }
 
@@ -767,6 +773,15 @@ impl Opening<'_> {
         }
     }
 
+    /// The species its methods keep: when its other units are divided, no further herd goes in.
+    fn herding(&self) -> BTreeSet<String> {
+        self.building
+            .methods
+            .iter()
+            .filter_map(|method| method.herding.clone())
+            .collect()
+    }
+
     /// Whether its levels take the place's people.
     pub(super) fn counts_hands(&self) -> bool {
         counts_hands(self.building)
@@ -933,6 +948,33 @@ pub(super) fn divide_place(
     demand: &mut StartDemand,
     quality_pm: &crate::FarmlandQuality,
 ) -> Result<Vec<Placing>, DataError> {
+    let mut placings = place_all_kept(rules, openings, kept, ground, demand, quality_pm)?;
+    let mut units_left = openings
+        .iter()
+        .zip(&placings)
+        .map(|(opening, placing)| placing.free_units(opening))
+        .sum::<u64>();
+    for (index, (opening, placing)) in openings.iter().zip(&mut placings).enumerate() {
+        demand.turn_to(index);
+        let site = opening.site(rules, quality_pm);
+        let free = placing.free_units(opening);
+        demand.begin_building(rules, free, units_left);
+        units_left -= free;
+        let herding = opening.herding();
+        placing.fill(&site, opening.units, ground, demand, Some(&herding))?;
+    }
+    Ok(placings)
+}
+
+/// Begin a place's buildings with their kept levels.
+fn place_all_kept(
+    rules: &Rules,
+    openings: &[Opening],
+    kept: Vec<KeptLevels>,
+    ground: &mut Ground,
+    demand: &mut StartDemand,
+    quality_pm: &crate::FarmlandQuality,
+) -> Result<Vec<Placing>, DataError> {
     let mut placings = Vec::with_capacity(openings.len());
     let hands = staff_kept(openings, &kept, ground.hands.as_ref());
     demand.begin_place(rules, openings.iter().map(|opening| opening.building));
@@ -945,25 +987,6 @@ pub(super) fn divide_place(
         placing.no_herders = no_herders;
         demand.has_levels(rules, opening.building, &placing.levels);
         placings.push(placing);
-    }
-    let mut units_left = openings
-        .iter()
-        .zip(&placings)
-        .map(|(opening, placing)| placing.free_units(opening))
-        .sum::<u64>();
-    for (index, (opening, placing)) in openings.iter().zip(&mut placings).enumerate() {
-        demand.turn_to(index);
-        let site = opening.site(rules, quality_pm);
-        let free = placing.free_units(opening);
-        demand.begin_building(rules, free, units_left);
-        units_left -= free;
-        let herding = opening
-            .building
-            .methods
-            .iter()
-            .filter_map(|method| method.herding.clone())
-            .collect();
-        placing.fill(&site, opening.units, ground, demand, Some(&herding))?;
     }
     Ok(placings)
 }
@@ -1261,6 +1284,33 @@ impl Placing {
         excluded_species: Option<&BTreeSet<String>>,
     ) -> Result<Offers, DataError> {
         let (rules, building) = (site.rules, site.building);
+        let (candidates, shares) =
+            self.options(site, unit_capacity, ground, demand, excluded_species)?;
+        let mut chosen = demand.choose(rules, building, &candidates, &shares);
+        // Its own part gives no level: the building goes on to the whole place (CK-669).
+        if chosen.is_none() && demand.go_to_whole() {
+            chosen = demand.choose(rules, building, &candidates, &shares);
+        }
+        if chosen.is_none() {
+            chosen = demand.choose_with_a_raise(rules, building, &candidates, &shares);
+        }
+        Ok(Offers {
+            candidates,
+            shares,
+            chosen,
+        })
+    }
+
+    /// Every level that has room, woodcutting beyond the place's land, pans and keeping levels with it, and the units of each method.
+    fn options(
+        &self,
+        site: &Site,
+        unit_capacity: u32,
+        ground: &Ground,
+        demand: &StartDemand,
+        excluded_species: Option<&BTreeSet<String>>,
+    ) -> Result<(Vec<Candidate>, Vec<u32>), DataError> {
+        let (rules, building) = (site.rules, site.building);
         let (mut candidates, shares) =
             self.candidates(site, unit_capacity, ground, excluded_species)?;
         let (units_left, hands) = (unit_capacity - self.used_units, ground.hands_for(site));
@@ -1290,25 +1340,7 @@ impl Placing {
             )?;
             candidates.extend(keepers);
         }
-        let mut chosen = demand.choose(rules, building, &candidates, &shares);
-        // Its own part gives no level: the building goes on to the whole place (CK-669).
-        if chosen.is_none() && demand.go_to_whole() {
-            chosen = demand.choose(rules, building, &candidates, &shares);
-        }
-        if chosen.is_none() {
-            let before = demand.raise(rules);
-            chosen = demand
-                .choose(rules, building, &candidates, &shares)
-                .or_else(|| StartDemand::fallback(rules, building, &candidates));
-            if chosen.is_none() {
-                demand.undo(rules, before);
-            }
-        }
-        Ok(Offers {
-            candidates,
-            shares,
-            chosen,
-        })
+        Ok((candidates, shares))
     }
 
     /// What may be the next level of a building of `unit_capacity`, and the units (without a land budget

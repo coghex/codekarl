@@ -109,8 +109,8 @@ fn shipped_economy_and_ireland_start_data_are_strictly_valid() {
             && place.clergy_religion.as_deref() == Some("christianity")
     }));
     // CK-518 r27 §4.2 adds cured fish and salted meat, CK-724 tallow, CK-739 manure, CK-802 bone and
-    // sheepskins, and CK-820 soap.
-    assert_eq!(rules.goods.len(), 62);
+    // sheepskins, CK-820 soap, and CK-812 flax, woollen cloth and leather.
+    assert_eq!(rules.goods.len(), 65);
     assert_eq!(rules.pop_types.len(), 4);
     assert_eq!(
         rules.curves.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -365,10 +365,10 @@ fn shipped_goods_have_the_owner_approved_tags() {
         ("mead", &["food"][..]),
         ("wine", &["food"][..]),
         ("honey", &["food"][..]),
-        ("wool", &["clothing"][..]),
-        ("hides", &["clothing", "fabric"][..]),
+        ("woollen_cloth", &["clothing"][..]),
+        ("leather", &["clothing"][..]),
+        ("hides", &["fabric"][..]),
         ("bone", &["handle"][..]),
-        ("sheepskins", &["clothing"][..]),
         ("linen", &["clothing", "fabric", "cordage"][..]),
         ("hemp", &["fabric", "cordage"][..]),
         (

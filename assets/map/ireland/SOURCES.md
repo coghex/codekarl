@@ -1047,6 +1047,30 @@ terrain and fertility of the 15 cells changed; every other layer kept its bytes.
 | `edits.toml` | `78fd59e3db8aaf37a820fac3f4617e8a911db614a0fe016dd60597db8ee60c46` |
 | `edits.applied` | `604f8a465c0713fa3acaabb025e4416c13eb049ad5a296c381328aac42e5a0bf` |
 
+### CK-839 The shore wood at Lagore, 29 December 2026
+
+The `lagore-shore-wood` edit paints four pasture cells as forest on the west and south shore of the former Loch Gabhair, about 100 ha,
+all on Lagore's land: (579, 466), (579, 467), (580, 467) and (581, 467). The owner approved four cells in record EN.
+
+**Source.** Jones et al. (2024), [doi:10.1016/j.jas.2024.106105](https://doi.org/10.1016/j.jas.2024.106105), Fig. 1 and pollen zone 5:
+alder and willow by the lake around 700 to 1030.
+
+**Selection.** The bend from the west bank round to the south, away from the crannog and from the path to the northeast. The number of
+cells is a design allowance: four are what one level of cutting needs. The pollen gives neither an area nor a yearly cut.
+
+**Confidence.** High for wet woodland, low for its extent and its edge in 768.
+
+**Procedure.** As for CK-733, this one edit was applied to the accepted finished layers and the derived layers were made again. Only the
+terrain and fertility of the four cells changed; every other layer kept its bytes. No approved course touches the four cells, and in
+`roads.toml` only the terrain hash changed.
+
+| File | SHA-256 |
+|---|---|
+| `terrain.png` | `b254e4de4757d2a7bd6ab8dafaa03c4377e44ddbbf3910702e520e3a61200102` |
+| `fertility.png` | `bb16007cbe07e32ddc6bb8d0f92be8732f2dd674b808fd319e04dd01d09f037b` |
+| `edits.toml` | `4e99adf821383d360ba31bb29cc8a1cf4a1ba1a7740065d32527f51bd158b2f5` |
+| `edits.applied` | `eeb7d065eb1169b0aa3f47755330fa1a9e32af4dc369a64f0abc1bbd4d210ccc` |
+
 ## CK-496 material layers
 
 The material layers use the source extracts, their exact releases, checksums and

@@ -11,6 +11,7 @@ fn purpose(input: Input) -> Purpose {
         target: Q::ONE,
         daily_use: None,
         backed: BTreeMap::new(),
+        makes: Vec::new(),
     }
 }
 

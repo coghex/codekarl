@@ -174,6 +174,18 @@ impl Fort {
 
     /// The place as the start leaves it, and whether its camps by need stand in it.
     fn result(&self) -> (Division, bool) {
+        self.result_with(None)
+    }
+
+    /// As `result`, where the place makes clothing once it has these calories.
+    fn result_with(&self, food: Option<u128>) -> (Division, bool) {
+        let species = self.rules.herd_species.len();
+        let no_herds = |_: &Opening, _: &BuildingAssignment| Ok(vec![0; species]);
+        let clothing = food.map(|food| Clothing {
+            wear: u128::MAX,
+            food,
+            herds: &no_herds,
+        });
         self.read(|by_need, place, openings| {
             let (mut land, mut budget) = (self.land.clone(), place.budget);
             let mut ground = Ground {
@@ -187,7 +199,14 @@ impl Fort {
             let kept = vec![KeptLevels::default()];
             let listed = (place.camps, Some("peasant"));
             let (placings, camps, stand) = by_need
-                .divide(openings, kept, listed, &self.land, &mut ground, &mut demand)
+                .divide(
+                    openings,
+                    (kept, clothing.as_ref()),
+                    listed,
+                    &self.land,
+                    &mut ground,
+                    &mut demand,
+                )
                 .unwrap();
             let sea = ground.sea;
             let free = ground.free.take().unwrap();
@@ -308,7 +327,7 @@ fn the_camps_stand_and_hold_their_cells_before_the_farm_picks() {
             let own = &fort.land;
             let camps = (Camps::new(), Some("peasant"));
             let (_, camps, stand) = by_need
-                .divide(openings, kept, camps, own, &mut ground, &mut demand)
+                .divide(openings, (kept, None), camps, own, &mut ground, &mut demand)
                 .unwrap();
             assert_eq!((camps.len(), stand), (usize::from(twice), twice));
         });
@@ -945,7 +964,7 @@ fn short_of(people: &[(&str, u64)], herd: bool) -> (Fort, Division, Division, Di
         let (placings, camps, _) = by_need
             .divide(
                 openings,
-                kept.clone(),
+                (kept.clone(), None),
                 listed,
                 &fort.land,
                 &mut ground,
@@ -1451,3 +1470,6 @@ fn a_salter_beside_shearers_takes_his_meat_off_the_last_make_once() {
         assert_eq!(of(&raw, id), of(&forecast, id), "{id}");
     }
 }
+
+#[path = "clothing.rs"]
+mod clothing;

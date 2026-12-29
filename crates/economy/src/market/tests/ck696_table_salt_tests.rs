@@ -172,13 +172,13 @@ fn ck696_salt_takes_nothing_from_a_need() {
     place.pops[CLERGY].stock[good(&rules, SALT)] = 1000;
     monks_build_with(&rules, &mut place, "iron_tools", 200);
     let day = group(&rules, &place);
-    assert_eq!(wishes(&rules, &day, "oats"), [(1, 60, 28)]);
-    assert_eq!(wishes(&rules, &day, "barley"), [(0, 5, 5), (1, 63, 30)]);
+    assert_eq!(wishes(&rules, &day, "oats"), [(1, 60, 25)]);
+    assert_eq!(wishes(&rules, &day, "barley"), [(0, 5, 5), (1, 63, 27)]);
     assert_eq!(wishes(&rules, &day, SALT), [(4, 45, 0), (5, 320, 0)]);
     let rows = &day.days[0].book.funded.as_ref().unwrap()[PEASANT];
     let paid = |to: &Destination| rows.iter().find(|row| row.destination == *to);
-    assert_eq!(paid(&Destination::Clothing).unwrap().funded, 34_801);
-    assert_eq!(paid(&Destination::Fuel).unwrap().funded, 69_602);
+    assert_eq!(paid(&Destination::Clothing).unwrap().funded, 31_467);
+    assert_eq!(paid(&Destination::Fuel).unwrap().funded, 62_934);
     assert_eq!(
         peasants_get(&rules, &place),
         moved(&[("oats", 60), ("barley", 22), ("iron_tools", -200)])

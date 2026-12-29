@@ -5,8 +5,8 @@
 A year-scale test (CK-509) steps at least 365 simulated days of the shipped
 game, a shipped scenario, the economy soak or a fixture it builds. Twelve
 tests of the `codekarl` library and six of the `ck-economy` crate (CK-668,
-CK-676) belong to `methods.year`. They are ignored in `rust.app`, `app.long`
-and `economy.core`.
+CK-676) belong to `methods.year`. They are ignored in `rust.app` and
+`economy.core`.
 
 **`methods.year` and `travel.scale` are owner-only** (CK-513). No level,
 planned check or batch runs them. An agent may run one only if the owner
@@ -25,13 +25,13 @@ doctor claims docs and editor files.
   ShellCheck, the file size check, the doctor, Clippy, rustdoc and mypy.
 - **Affected** groups run for matching paths. These include backend-neutral
   Rust tests (`rust.core`), application tests without a real window
-  (`rust.app`, `app.long`, `rust.app-default`), Metal GPU tests without a window
+  (`rust.app`, `rust.app-default`), Metal GPU tests without a window
   (`metal.gpu`, `app.metal-gpu`), Python test groups and chat CI. Native
   window groups open real windows and ignore keyboard and mouse input
   (`native.window` for Cocoa, `app.native-window` and the presenter's
   `metal.window-*`). The shipped places-list and time-bar cases
   (`app.ui-witness`) are covered by `app.native-window` when selected.
-  Economy changes also run `rust.app`, `app.long` and `rust.app-default`.
+  Economy changes also run `rust.app` and `rust.app-default`.
   Rust source changes also run `unittest-catalog` to inventory those sources.
 - **Optional** groups run only when named. These include the owner-only
   groups, the scale runs, GLFW focus cases (`glfw.window-focus`) and the

@@ -218,8 +218,7 @@ fn the_fixture_network_trimmed_in_whole_numbers_is_the_exact_clippers_way_with_r
 }
 
 #[test]
-fn app_long_the_shipped_scenario_trimmed_in_whole_numbers_is_the_exact_clippers_way_with_rounded_works()
- {
+fn the_shipped_scenario_trimmed_in_whole_numbers_is_the_exact_clippers_way_with_rounded_works() {
     let world = load("assets/scenarios/ireland-768");
     let around = crate::game::setup::nearby_places(&world.0, 40_000);
     let homes: Vec<(String, Vec<String>)> = HOMES
@@ -304,7 +303,7 @@ fn the_cuts_are_the_exact_clippers_at_every_radius_of_a_sweep() {
 
 /// The same on the shipped scenario for two homes and visiting radii that put cuts all along the routes.
 #[test]
-fn app_long_the_shipped_cuts_are_the_exact_clippers_at_radii_of_a_sweep() {
+fn the_shipped_cuts_are_the_exact_clippers_at_radii_of_a_sweep() {
     let (scenario, rules, states) = load("assets/scenarios/ireland-768");
     let around = crate::game::setup::nearby_places(&scenario, 25_000);
     let tables = StretchTables::default();

@@ -169,7 +169,16 @@ fn fifteen_decision(
         .best_after(&rules, &place, &context.quality, &prices, &look.after)
         .unwrap();
     let mut scheduled = state.places[0].clone();
-    plan_place_switches(&rules, &mut scheduled, &land, decision_day(), 0, None).unwrap();
+    plan_place_switches(
+        &rules,
+        &mut scheduled,
+        &land,
+        decision_day(),
+        0,
+        None,
+        &crate::contracts::ContractBook::default(),
+    )
+    .unwrap();
     let plan = scheduled.buildings[0].planned_move.clone();
     state.places[0].buildings[0].planned_move = plan.clone();
     (

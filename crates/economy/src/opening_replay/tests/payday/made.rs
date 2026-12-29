@@ -335,7 +335,7 @@ fn open_to_pan(case: &Demesne, g: usize) -> u64 {
     let mut protection =
         super::super::super::recipes::protection(rules, place, day, 0, &homes).unwrap();
     protection.floors = pans::floors(rules, place, &protection, &case.make, 0, &homes).unwrap();
-    pans::open_to_pan(rules, place, &protection)[&Holding::Building(0)][g]
+    pans::open_to_pan(rules, place, &protection, &case.make.firewood)[&Holding::Building(0)][g]
 }
 
 /// CK-697: a pan takes none of the month's make, and nothing is withheld for it, be it turf or the butcher's tallow.

@@ -74,6 +74,8 @@ pub(crate) struct Frame<'a> {
     pub quality: &'a crate::FarmlandQuality,
     /// The owners' shares (CK-450 §2.2), for the paid share of each job.
     pub owners: &'a [u64],
+    /// The pounds of salted meat that the building may make in the year, in each of its states (CK-835).
+    pub salting: Option<&'a R>,
 }
 
 /// The demand snapshot of one look (CK-541 §3.0): the place's remaining yearly wants with this building's whole contribution removed
@@ -136,6 +138,7 @@ pub(super) fn demand_snapshot(
 pub(crate) struct Standing {
     pub(super) want: Wanted,
     pub(super) owners: Vec<u64>,
+    salting: Option<R>,
     month: u8,
     pub(super) earned: Earnings,
 }
@@ -162,6 +165,7 @@ impl Standing {
         let year = place.supply_year.max(1);
         let asked = crate::fuel::after_homes::asked(rules, place, building_index, year, prices)?;
         let building = asked.as_ref().unwrap_or(&place.buildings[building_index]);
+        let salting = base.salting_room(building_index);
         let earned = earnings(
             &Frame {
                 rules,
@@ -171,6 +175,7 @@ impl Standing {
                 month,
                 quality,
                 owners: &owners,
+                salting: salting.as_ref(),
             },
             building,
             &building.herds,
@@ -178,6 +183,7 @@ impl Standing {
         Ok(Self {
             want,
             owners,
+            salting,
             month,
             earned,
         })
@@ -214,6 +220,7 @@ impl Standing {
             month: self.month,
             quality,
             owners: &self.owners,
+            salting: self.salting.as_ref(),
         };
         let mut best: Option<BigInt> = None;
         for after in afters {
@@ -246,6 +253,7 @@ impl Standing {
             month: self.month,
             quality,
             owners: &self.owners,
+            salting: self.salting.as_ref(),
         };
         afters
             .iter()

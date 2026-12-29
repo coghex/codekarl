@@ -102,28 +102,28 @@ fn ck802_an_emergency_slaughter_at_home_gives_bone_and_a_skin() {
 }
 
 #[test]
-fn ck802_a_home_wears_skins_seventy_days_each() {
+fn a_home_wears_a_pound_of_leather_eighty_days() {
     let mut rules = shipped_rules();
     flatten_pasture(&mut rules);
     let mut state = shipped_production_fixture(&rules);
-    let skins = good_at(&rules, "sheepskins");
+    let leather = good_at(&rules, "leather");
     let pop = &mut state.places[0].pops[0];
     pop.cells = population::Population::default();
-    pop.cells.men.adults = 7;
+    pop.cells.men.adults = 8;
     pop.stock.fill(0);
-    pop.stock[skins] = 3;
+    pop.stock[leather] = 3;
     pop.clothing_state = clothing::ClothingState::default();
     let mut ledger = DailyConsumptionLedger {
         opened: vec![0; rules.goods.len()],
         ..Default::default()
     };
-    // Seven people wear a skin out in ten days.
+    // Eight people wear a pound out in ten days.
     for day in 0..30 {
         clothing::consume(&rules, pop, &prices(&rules), &mut ledger).unwrap();
-        assert_eq!(ledger.opened[skins], day / 10 + 1, "{day}");
+        assert_eq!(ledger.opened[leather], day / 10 + 1, "{day}");
     }
     assert_eq!(
-        (pop.stock[skins], pop.clothing_state.balance_tenths),
+        (pop.stock[leather], pop.clothing_state.balance_tenths),
         (0, 0)
     );
 }

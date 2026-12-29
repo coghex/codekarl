@@ -32,6 +32,9 @@ pub(super) fn check_recipe_state(
     if !crate::church_light::valid(rules, building) {
         return Err(format!("{name}: invalid opened light"));
     }
+    if !building.recipe_state.eaten_early.valid(&rules.goods) {
+        return Err(format!("{name}: invalid food eaten before it spoiled"));
+    }
     let known_good = |id: &str| rules.goods.iter().any(|good| good.id == id);
     // A reservation can hold opened input while upkeep opens another unit.
     // Those inputs remain opened, so their combined pantry can exceed one unit.

@@ -18,6 +18,7 @@ fn wages_are_charged_by_paid_share_and_decide_the_sign() {
             month: 1,
             quality: &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
             owners,
+            salting: None,
         };
         earnings(&frame, building, &building.herds).unwrap().figures[0]
             .earnings
@@ -83,6 +84,7 @@ fn herd_increase_is_shared_by_grazing_room_and_the_poorer_ground_earns_less() {
         month: 1,
         quality: &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
         owners: &[1000, 1000],
+        salting: None,
     };
     let building = &place.buildings[farm];
     let earned = earnings(&frame, building, &building.herds).unwrap();
@@ -655,6 +657,7 @@ fn the_scheduled_look_downsizes_the_cattle_farm_that_only_two_changes_together_w
             month: 12,
             quality: &context.quality,
             owners: &standing.owners,
+            salting: None,
         };
         let both = earnings(&frame, &together, &together.herds).unwrap().total;
         if both.is_pos() && plan.is_some() {

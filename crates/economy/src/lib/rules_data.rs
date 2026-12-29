@@ -219,6 +219,8 @@ pub struct Rules {
     /// Near-term share of the annual clothing target, in per-mille.
     #[serde(default = "default_clothing_near_pm")]
     pub clothing_near_pm: u16,
+    /// How much food a place has of its first year's need before the start gives it clothing work, in thousandths: at least 1000 (CK-816).
+    pub opening_food_before_clothing_pm: u16,
     /// Target-price response in per-mille.
     pub price_k_pm: u32,
     /// The most a swap's starter may lose to rounding, as a share of what it gives, in per-mille (CK-391).

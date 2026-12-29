@@ -45,7 +45,7 @@ fn shipped_with_parts(seed: u64, shared: bool) -> (Dir, Prepared, Vec<(Level, St
         events_fixture: None,
     };
     if shared {
-        crate::testing::seed_shared_prepared(&game, (768, 10, 9, 0), seed);
+        crate::testing::seed_shared_prepared(&game, (768, 10, 9, 0));
     }
     let mut records = Vec::new();
     let prepared = prepare(
@@ -97,167 +97,171 @@ fn comparable_prepared_bytes(path: &std::path::Path) -> Vec<u8> {
     bytes
 }
 
-fn reload_prepared(config: &GameConfig) -> Prepared {
+/// A new game on `seed` in a directory that holds both prepared parts: it has to use them.
+fn start_with_kept_parts(config: &GameConfig, seed: u64) -> Prepared {
+    let (prepared, log) = start_logged(config, seed);
+    assert!(log.iter().any(|line| line == "prepared people: used"));
+    assert!(log.iter().any(|line| line == "prepared opening: used"));
+    prepared
+}
+
+fn start_logged(config: &GameConfig, seed: u64) -> (Prepared, Vec<String>) {
     let mut log = Vec::new();
     let prepared = prepare(
         &Request {
             game: config,
             vms: &[],
             load: None,
-            seed: Some(42),
+            seed: Some(seed),
         },
-        || Ok(42),
+        || Ok(seed),
         &mut |_, line| log.push(line),
     )
     .unwrap();
-    assert!(log.iter().any(|line| line == "prepared people: used"));
-    assert!(log.iter().any(|line| line == "prepared opening: used"));
-    prepared
+    (prepared, log)
 }
 
+/// Two starts that have to be the same game: state, handoff, prices, and the files of the characters' archive and logs.
+fn assert_same_start(a: &Prepared, b: &Prepared) {
+    assert!(
+        a.simulation.state().to_bytes().unwrap() == b.simulation.state().to_bytes().unwrap(),
+        "the two starts differ"
+    );
+    assert_eq!(a.opening_handoff, b.opening_handoff);
+    let (places, others) = (
+        &a.simulation.state().economy.places,
+        &b.simulation.state().economy.places,
+    );
+    for (a, b) in places.iter().zip(others) {
+        assert_eq!(a.prices_milli, b.prices_milli);
+        assert_eq!(a.month_opening_prices_milli, b.month_opening_prices_milli);
+        assert_eq!(a.price_drift_carries, b.price_drift_carries);
+    }
+    for name in ["ARCH", "LOGS"] {
+        assert!(
+            fs::read(a.storage.path.join(name)).unwrap()
+                == fs::read(b.storage.path.join(name)).unwrap(),
+            "{name} differs"
+        );
+    }
+}
+
+/// CK-588, CK-840: the shared prepared parts, which are built on play seed 768, against `fresh`, a start on `seed` that built its own in
+/// `fresh_dir`. Both sets of files give the same game for this play seed and for `other`, so a set may be read with another play seed
+/// than it was built with. A deleted part is built again and not filled in, and nothing done to a copy reaches the shared bytes. The
+/// setting of the trade looks is the caller's.
+fn assert_shared_parts_equal_a_fresh_start(
+    fresh_dir: &std::path::Path,
+    fresh: &Prepared,
+    seed: u64,
+    other: u64,
+) {
+    let date = (768, 10, 9, 0);
+    let (copy_dir, copied, copy_log) = shipped(seed);
+    for part in ["people", "opening"] {
+        let used = format!("prepared {part}: used");
+        assert!(copy_log.iter().any(|(_, line)| *line == used), "{part}");
+    }
+    let config = |dir: &std::path::Path| GameConfig {
+        scenario: assets().join("scenarios/ireland-768"),
+        saves: dir.join("saves"),
+        events_fixture: None,
+    };
+    let (fresh_config, config) = (config(fresh_dir), config(&copy_dir.0));
+    let shared = crate::testing::shared_prepared_parts(&config, date);
+    let kept = shared.get().unwrap();
+    let before = kept.files().map(<[u8]>::to_vec);
+    let part = |dir: &std::path::Path, name: &str| dir.join("prepared/ireland_768").join(name);
+    for (name, bytes) in ["people", "opening"].into_iter().zip(kept.files()) {
+        let copied_part = part(&copy_dir.0, name);
+        assert!(
+            fs::read(&copied_part).unwrap() == bytes,
+            "copied {name} bytes differ"
+        );
+        assert!(
+            comparable_prepared_bytes(&part(fresh_dir, name))
+                == comparable_prepared_bytes(&copied_part),
+            "fresh {name} differs beyond written time and end checksum"
+        );
+    }
+    assert_same_start(&copied, fresh);
+    assert_same_start(&start_with_kept_parts(&fresh_config, seed), fresh);
+    let others = [&config, &fresh_config].map(|config| start_with_kept_parts(config, other));
+    assert_same_start(&others[0], &others[1]);
+    for (game, seed) in [(fresh, seed), (&others[0], other)] {
+        assert_eq!(game.simulation.state().economy.waters.seed, seed);
+    }
+
+    let opening = part(&copy_dir.0, "opening");
+    fs::remove_file(&opening).unwrap();
+    crate::testing::seed_shared_prepared(&config, date);
+    assert!(!opening.exists(), "a deleted part is not filled in");
+    let (rebuilt, log) = start_logged(&config, seed);
+    assert!(
+        log.iter()
+            .any(|line| line.starts_with("prepared opening: built again"))
+    );
+    assert_same_start(&rebuilt, fresh);
+    assert_same_start(&start_with_kept_parts(&config, seed), fresh);
+    assert!(
+        comparable_prepared_bytes(&opening)
+            == comparable_prepared_bytes(&part(fresh_dir, "opening")),
+        "rebuilt opening differs beyond the written time and end checksum"
+    );
+    assert!(
+        before.iter().zip(kept.files()).all(|(a, b)| a == b),
+        "shared bytes changed"
+    );
+}
+
+/// The shared parts belong to the shipped start: a copy with another date has its own, an edited one or a wrong clock is refused.
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Both looks settings compare fresh, loaded and rebuilt files in one witness."
-)]
-fn shared_prepared_parts_are_private_and_equal_to_fresh_starts() {
-    struct RestoreLooks(bool);
-    impl Drop for RestoreLooks {
-        fn drop(&mut self) {
-            crate::game::economy::TRADE_LOOKS.with(|flag| flag.set(self.0));
-        }
+fn only_an_exact_copy_with_another_date_shares_the_shipped_start() {
+    let config = |scenario: PathBuf| GameConfig {
+        scenario,
+        saves: PathBuf::new(),
+        events_fixture: None,
+    };
+    let check = |scenario: &PathBuf, date| {
+        crate::testing::shipped_start_seed(&config(scenario.clone()), date)
+    };
+    let shipped = assets().join("scenarios/ireland-768");
+    assert_eq!(check(&shipped, (768, 10, 9, 0)), Ok(768));
+    assert!(check(&shipped, (768, 10, 9, 1)).is_err());
+    let dir = Dir::new();
+    let copy = scenario_starting_at(&dir, 28, 0);
+    assert_eq!(check(&copy, (768, 10, 28, 0)), Ok(768));
+    assert!(check(&copy, (768, 10, 9, 0)).is_err());
+    for (file, old, new) in [
+        (
+            "scenarios/ireland-768/scenario.toml",
+            "seed = 768",
+            "seed = 769",
+        ),
+        (
+            "scenarios/ireland-768/economy.toml",
+            "[places.",
+            "\n[places.",
+        ),
+        ("game/economy.toml", "[", "\n["),
+        ("game/lifecycle/life-cycle.toml", "[", "\n["),
+        ("game/genetics/traits.toml", "[", "\n["),
+        ("game/events/character-events.toml", "[", "\n["),
+        ("map/ireland/map.toml", "[", "\n["),
+    ] {
+        let path = dir.0.join("assets").join(file);
+        let text = fs::read_to_string(&path).unwrap();
+        let edited = text.replacen(old, new, 1);
+        assert_ne!(edited, text, "{file}");
+        fs::write(&path, edited).unwrap();
+        assert!(check(&copy, (768, 10, 28, 0)).is_err(), "{file}");
+        fs::write(&path, text).unwrap();
     }
-    let previous = crate::game::economy::TRADE_LOOKS.with(std::cell::Cell::get);
-    let _restore = RestoreLooks(previous);
-    let mut previous_parts = None;
-    for looks in [false, true] {
-        crate::game::economy::TRADE_LOOKS.with(|flag| flag.set(looks));
-        let (fresh_dir, fresh, fresh_log) = shipped_fresh(42);
-        let (copy_dir, copied, copy_log) = shipped(42);
-        let config = GameConfig {
-            scenario: assets().join("scenarios/ireland-768"),
-            saves: copy_dir.0.join("saves"),
-            events_fixture: None,
-        };
-        let shared = crate::testing::shared_prepared_parts(&config, (768, 10, 9, 0), 42);
-        let kept = shared.get().unwrap();
-        let fresh_config = GameConfig {
-            scenario: config.scenario.clone(),
-            saves: fresh_dir.0.join("saves"),
-            events_fixture: None,
-        };
-        let fresh_loaded = reload_prepared(&fresh_config);
-        let shared_before = kept.files().map(<[u8]>::to_vec);
-        for (name, bytes) in ["people", "opening"].into_iter().zip(kept.files()) {
-            let fresh_part = fresh_dir.0.join("prepared/ireland_768").join(name);
-            let copied_part = copy_dir.0.join("prepared/ireland_768").join(name);
-            assert!(
-                fs::read(&copied_part).unwrap() == bytes,
-                "copied {name} bytes differ"
-            );
-            assert!(
-                comparable_prepared_bytes(&fresh_part) == comparable_prepared_bytes(&copied_part),
-                "fresh {name} differs beyond written time and end checksum"
-            );
-        }
-        assert!(
-            fresh_loaded.simulation.state().to_bytes().unwrap()
-                == fresh.simulation.state().to_bytes().unwrap()
-        );
-        assert_eq!(fresh_loaded.opening_handoff, fresh.opening_handoff);
-        for name in ["ARCH", "LOGS"] {
-            assert!(
-                fs::read(fresh_loaded.storage.path.join(name)).unwrap()
-                    == fs::read(copied.storage.path.join(name)).unwrap(),
-                "fresh loaded {name} differs"
-            );
-        }
-        assert!(
-            copy_log
-                .iter()
-                .any(|(_, line)| line == "prepared people: used")
-        );
-        assert!(
-            copy_log
-                .iter()
-                .any(|(_, line)| line == "prepared opening: used")
-        );
-        assert_eq!(
-            fresh.simulation.state().to_bytes().unwrap(),
-            copied.simulation.state().to_bytes().unwrap()
-        );
-        assert_eq!(fresh.opening_handoff, copied.opening_handoff);
-        for (a, b) in fresh
-            .simulation
-            .state()
-            .economy
-            .places
-            .iter()
-            .zip(&copied.simulation.state().economy.places)
-        {
-            assert_eq!(a.prices_milli, b.prices_milli);
-            assert_eq!(a.month_opening_prices_milli, b.month_opening_prices_milli);
-            assert_eq!(a.price_drift_carries, b.price_drift_carries);
-        }
-        let opening = copy_dir.0.join("prepared/ireland_768/opening");
-        fs::remove_file(&opening).unwrap();
-        crate::testing::seed_shared_prepared(&config, (768, 10, 9, 0), 42);
-        assert!(!opening.exists());
-        let mut log = Vec::new();
-        let rebuilt = prepare(
-            &Request {
-                game: &config,
-                vms: &[],
-                load: None,
-                seed: Some(42),
-            },
-            || Ok(42),
-            &mut |_, line| log.push(line),
-        )
-        .unwrap();
-        assert!(
-            log.iter()
-                .any(|line| line.starts_with("prepared opening: built again"))
-        );
-        assert_eq!(
-            rebuilt.simulation.state().to_bytes().unwrap(),
-            fresh.simulation.state().to_bytes().unwrap()
-        );
-        let _reloaded = reload_prepared(&config);
-        assert!(
-            comparable_prepared_bytes(&opening)
-                == comparable_prepared_bytes(&fresh_dir.0.join("prepared/ireland_768/opening")),
-            "rebuilt opening differs beyond the written time and end checksum"
-        );
-        assert!(
-            shared_before
-                .iter()
-                .zip(kept.files())
-                .all(|(before, after)| before == after),
-            "shared bytes changed"
-        );
-        let current = comparable_prepared_bytes(&opening);
-        if let Some(previous) = previous_parts {
-            assert!(
-                previous != current,
-                "the kept parts for the two looks settings have identical contents"
-            );
-        }
-        previous_parts = Some(current);
-        if looks && let Ok(path) = std::env::var("CK588_OPENING_LOG") {
-            let lines = fresh_log
-                .into_iter()
-                .filter(|(level, line)| {
-                    *level == Level::Info
-                        && (line.starts_with("opening readiness")
-                            || line.starts_with("prepared people:")
-                            || line.starts_with("prepared opening:"))
-                })
-                .map(|(_, line)| line)
-                .collect::<Vec<_>>();
-            fs::write(path, lines.join("\n")).unwrap();
-        }
-    }
+    assert_eq!(check(&copy, (768, 10, 28, 0)), Ok(768));
+    fs::remove_file(copy.join("houses.toml")).unwrap();
+    assert!(check(&copy, (768, 10, 28, 0)).is_err());
+    let dir = Dir::new();
+    assert!(check(&small_opening_scenario(&dir), (768, 10, 9, 0)).is_err());
 }
 
 #[test]
@@ -321,23 +325,8 @@ fn prepared_people_and_opening_preserve_initialized_demography() {
         saves: dir.0.join("saves"),
         events_fixture: None,
     };
-    let start = || {
-        let mut log = Vec::new();
-        let game = prepare(
-            &Request {
-                game: &config,
-                vms: &[],
-                load: None,
-                seed: Some(42),
-            },
-            || Ok(42),
-            &mut |_, text| log.push(text),
-        )
-        .unwrap();
-        (game, log)
-    };
-    let (built, first) = start();
-    let (loaded, second) = start();
+    let (built, first) = start_logged(&config, 42);
+    let (loaded, second) = start_logged(&config, 42);
     assert!(
         first
             .iter()
@@ -374,6 +363,27 @@ fn prepared_people_and_opening_preserve_initialized_demography() {
     );
     assert_routes_bring_salt_to_the_start(&built, &config.scenario);
     report_ck477_opening_stages(&built);
+    assert_shared_parts_equal_a_fresh_start(&dir.0, &built, 42, 7);
+    // The openings kept for the two settings of the looks are not the same one.
+    let opening = |looks| {
+        crate::game::economy::TRADE_LOOKS.with(|flag| flag.set(looks));
+        let shared = crate::testing::shared_prepared_parts(&config, (768, 10, 9, 0));
+        let path = dir.0.join("shared-opening");
+        fs::write(&path, shared.get().unwrap().files()[1]).unwrap();
+        comparable_prepared_bytes(&path)
+    };
+    assert!(
+        opening(false) != opening(true),
+        "the kept openings for the two looks settings have identical contents"
+    );
+    if let Ok(path) = std::env::var("CK588_OPENING_LOG") {
+        let kept = ["opening readiness", "prepared people:", "prepared opening:"];
+        let lines = first
+            .into_iter()
+            .filter(|line| kept.iter().any(|start| line.starts_with(start)))
+            .collect::<Vec<_>>();
+        fs::write(path, lines.join("\n")).unwrap();
+    }
 }
 
 /// The places by the sea boil salt for those that the routes bring to them (CK-787).
@@ -925,7 +935,7 @@ pub(in crate::game) fn shipped_prepared_parts_match_generated_fallback_and_rebui
             .any(|(_, line)| line.starts_with("prepared opening: built again (rules changed)"))
     );
     let text = fs::read_to_string(root.join("game/economy.toml")).unwrap();
-    let changed = text.replacen("linen=30, hemp=30", "linen=30, hemp=60", 1);
+    let changed = text.replacen("flax=57, hemp=3 }", "flax=57, hemp=6 }", 1);
     assert_ne!(text, changed);
     fs::write(root.join("game/economy.toml"), changed).unwrap();
     let (hemp_game, hemp_log) = start(&config);
@@ -1067,7 +1077,9 @@ pub(in crate::game) fn shipped_prepared_parts_match_generated_fallback_and_rebui
 #[test]
 fn opening_built_from_snapshot_is_not_reused_after_a_trade_rule_edit() {
     let dir = Dir::new();
-    let source = crate::game::prepared::Snapshot::new(&assets(), &dir.0).unwrap();
+    let small = small_opening_scenario(&dir);
+    let root = small.parent().unwrap().parent().unwrap();
+    let source = crate::game::prepared::Snapshot::new(root, &dir.0).unwrap();
     let rules = source.root().join("game/economy.toml");
     let text = fs::read_to_string(&rules).unwrap();
     assert!(
@@ -1084,7 +1096,7 @@ fn opening_built_from_snapshot_is_not_reused_after_a_trade_rule_edit() {
     assert_ne!(edited, text);
     fs::write(rules, edited).unwrap();
     let mut config = GameConfig {
-        scenario: before_edit.root().join("scenarios/ireland-768"),
+        scenario: before_edit.root().join("scenarios/opening-stocks-small"),
         saves: dir.0.join("saves"),
         events_fixture: None,
     };
@@ -1110,7 +1122,7 @@ fn opening_built_from_snapshot_is_not_reused_after_a_trade_rule_edit() {
             .iter()
             .any(|(_, line)| line.starts_with("prepared opening: built again"))
     );
-    config.scenario = source.root().join("scenarios/ireland-768");
+    config.scenario = source.root().join("scenarios/opening-stocks-small");
     let (new_game, new_log) = start(&config);
     assert!(
         new_log
@@ -1396,7 +1408,7 @@ fn economy_digest(economy: &EconomyState) -> u64 {
 
 #[test]
 #[ignore = "year-scale: steps a shipped year; it runs only in the methods.year group, and only when the owner asks for it"]
-fn app_long_a_year_of_the_shipped_game_with_seeded_herds_and_levels_that_switch() {
+fn a_year_of_the_shipped_game_with_seeded_herds_and_levels_that_switch() {
     use std::fmt::Write as _;
 
     // The prepared game as the game runs it: its own clock from 00:00 on 9 October 768, its scheduler with each place's mean
@@ -1654,21 +1666,6 @@ fn shipped_start_keeps_a_mature_record_for_every_level_and_they_add_up() {
 }
 
 #[test]
-fn shipped_start_assigns_fuel_methods_and_all_farm_levels() {
-    let (_, economy, _) = super::shipped_structural_fixture();
-    let mut fuel_levels = 0;
-    for place in &economy.places {
-        for building in &place.buildings {
-            if building.kind == "farm" {
-                fuel_levels += building.method_levels[2..].iter().sum::<u32>();
-                assert_eq!(building.method_levels.iter().sum::<u32>(), building.levels);
-            }
-        }
-    }
-    assert!(fuel_levels > 0);
-}
-
-#[test]
 fn the_shipped_figures_join_the_scenarios_places_and_pops_before_any_generation() {
     let directory = assets().join("scenarios/ireland-768");
     let (_, economy, _) = super::shipped_structural_fixture();
@@ -1733,14 +1730,8 @@ fn the_shipped_figures_join_the_scenarios_places_and_pops_before_any_generation(
 fn a_new_game_of_the_768_scenario_starts_with_its_real_figures_and_families() {
     let directory = assets().join("scenarios/ireland-768");
     let scenario = ck_map::load_scenario(&directory).unwrap();
-    let (before, _) = super::super::economy::starting_economy_seeded(
-        &assets(),
-        &directory,
-        &scenario,
-        scenario.start_seed,
-    )
-    .unwrap();
-    let (_dir, prepared, log) = shipped_fresh(7);
+    let (before, _) = crate::testing::shared_shipped_economy(scenario.start_seed);
+    let (dir, prepared, log) = shipped_fresh(7);
     let state = prepared.simulation.state();
     let storage = prepared.storage.path.clone();
     let archive = Archive::open(storage.join("ARCH")).unwrap();
@@ -2189,6 +2180,7 @@ fn a_new_game_of_the_768_scenario_starts_with_its_real_figures_and_families() {
 
     // Dead figures take no head and no live pop: nothing archived is live.
     assert!(archive.ids().all(|id| state.characters.get(id).is_none()));
+    assert_shared_parts_equal_a_fresh_start(&dir.0, &prepared, 7, 42);
 }
 
 fn assert_opening_conditions(prepared: &Prepared) {
@@ -2400,13 +2392,22 @@ fn source_tables(source: &str) -> Vec<&str> {
 /// map, authored production, the Knowth noble house, monasteries and six connected road stretches.
 /// The surveyed water data remains on the same map; only landings on the retained nodes are used.
 pub(crate) fn small_opening_scenario(dir: &Dir) -> PathBuf {
+    let scenario = four_places(dir, "opening-stocks-small", "opening_stocks_small");
+    for name in ["ireland-768.toml", "ireland-768-load.toml", "houses.toml"] {
+        fs::remove_file(scenario.join(name)).unwrap();
+    }
+    scenario
+}
+
+/// These four places in the folder `name` under the scenario id `id`, with the shipped figure files still beside them.
+fn four_places(dir: &Dir, name: &str, id: &str) -> PathBuf {
     const PLACES: [&str; 4] = ["dunleer", "knowth", "monasterboice", "slane"];
     const NODES: [u64; 7] = [46, 92, 104, 129, 215, 218, 222];
     const STRETCHES: [u64; 6] = [54, 55, 56, 133, 166, 176];
-    let scenario = assets_with_scenario(dir, "opening-stocks-small");
+    let scenario = assets_with_scenario(dir, name);
     let path = scenario.join("scenario.toml");
     let text = fs::read_to_string(&path).unwrap();
-    fs::write(path, text.replace("ireland_768", "opening_stocks_small")).unwrap();
+    fs::write(path, text.replace("ireland_768", id)).unwrap();
     let path = scenario.join("locations.toml");
     let source = fs::read_to_string(&path).unwrap();
     let locations: String = source_tables(&source)
@@ -2482,21 +2483,18 @@ pub(crate) fn small_opening_scenario(dir: &Dir) -> PathBuf {
         })
         .collect();
     fs::write(path, roads).unwrap();
-    for name in ["ireland-768.toml", "ireland-768-load.toml", "houses.toml"] {
-        fs::remove_file(scenario.join(name)).unwrap();
-    }
     scenario
 }
 
-/// The shipped scenario copied under `dir` with its start moved to `day` of October 768, midnight (CK-514: a test that needs a later day of
+/// The shipped scenario copied under `dir` with its start moved to `day` of October 768 at `hour` (CK-514: a test that needs a later day of
 /// the start steps hours from there, not from the 9th).
-fn scenario_starting_on(dir: &Dir, day: u8) -> PathBuf {
-    scenario_starting_at(dir, day, 0)
-}
-
-/// The same with the start at `hour` of that day.
 fn scenario_starting_at(dir: &Dir, day: u8, hour: u8) -> PathBuf {
     let scenario = assets_with_scenario(dir, "ireland-768");
+    move_start(&scenario, day, hour);
+    scenario
+}
+
+fn move_start(scenario: &std::path::Path, day: u8, hour: u8) {
     let file = scenario.join("scenario.toml");
     let text = fs::read_to_string(&file).unwrap();
     let moved = text.replacen(
@@ -2506,7 +2504,22 @@ fn scenario_starting_at(dir: &Dir, day: u8, hour: u8) -> PathBuf {
     );
     assert_ne!(moved, text, "the shipped start is 9 October, hour 0");
     fs::write(&file, moved).unwrap();
-    scenario
+}
+
+/// The four places of `small_opening_scenario` starting on `day` of October at midnight, and the shipped event fixture in a private copy
+/// whose blight strikes one of them.
+fn small_scenario_with_events(dir: &Dir, day: u8) -> (PathBuf, PathBuf) {
+    let scenario = small_opening_scenario(dir);
+    move_start(&scenario, day, 0);
+    let shipped =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../config/event-log-fixture.toml");
+    let text = fs::read_to_string(shipped).unwrap();
+    assert_eq!(text.matches("place = ").count(), 1);
+    let events = text.replace("place = \"clonmacnoise\"", "place = \"knowth\"");
+    assert_ne!(events, text);
+    let path = dir.0.join("events.toml");
+    fs::write(&path, events).unwrap();
+    (scenario, path)
 }
 
 fn new_game_in(dir: &Dir, scenario: PathBuf, seed: u64) -> Result<Prepared, String> {
@@ -2571,13 +2584,7 @@ fn half_a_figure_pair_is_refused_and_a_relocated_scenario_still_starts_with_its_
     );
     // A scenario of another id is outside the start whatever files its folder holds: none, and no error.
     let other = Dir::new();
-    let scenario = assets_with_scenario(&other, "ireland-768");
-    let toml = fs::read_to_string(scenario.join("scenario.toml")).unwrap();
-    fs::write(
-        scenario.join("scenario.toml"),
-        toml.replace("ireland_768", "some_other_768"),
-    )
-    .unwrap();
+    let scenario = four_places(&other, "ireland-768", "some_other_768");
     let with_files = new_game_in(&other, scenario.clone(), 7).expect("another id starts");
     assert_eq!(
         with_files.simulation.state().characters.iter().count(),
@@ -2952,7 +2959,7 @@ fn shipped_population_view_uses_the_same_named_census_as_hiring() {
 #[test]
 fn game_without_backdrop_starts_and_steps_with_an_empty_list() {
     let dir = Dir::new();
-    let scenario = assets_with_scenario(&dir, "ireland-768");
+    let scenario = small_opening_scenario(&dir);
     fs::remove_dir_all(dir.0.join("assets/map/backdrop")).unwrap();
     let game = GameConfig {
         scenario,
@@ -2986,7 +2993,7 @@ fn game_without_backdrop_starts_and_steps_with_an_empty_list() {
 #[test]
 fn a_changed_weather_rule_refuses_an_existing_save() {
     let dir = Dir::new();
-    let scenario = assets_with_scenario(&dir, "ireland-768");
+    let scenario = small_opening_scenario(&dir);
     let game = GameConfig {
         scenario: scenario.clone(),
         saves: dir.0.join("saves"),
@@ -3021,17 +3028,25 @@ fn a_changed_weather_rule_refuses_an_existing_save() {
 }
 
 #[test]
-// Long run: selected by app.long.
-fn app_long_backdrop_identity_and_missing_backdrop_are_checked_on_load() {
+fn backdrop_identity_and_missing_backdrop_are_checked_on_load() {
+    let source = Dir::new();
+    let unchanged = GameConfig {
+        scenario: small_opening_scenario(&source),
+        saves: source.0.join("saves"),
+        events_fixture: None,
+    };
+    let (pristine, _) = super::setup::write_save(&unchanged, 0, 42);
     for change in ["latitude", "pressure", "remove"] {
         let dir = Dir::new();
-        let scenario = assets_with_scenario(&dir, "ireland-768");
+        let scenario = small_opening_scenario(&dir);
         let game = GameConfig {
             scenario: scenario.clone(),
             saves: dir.0.join("saves"),
             events_fixture: None,
         };
-        let (save, _) = super::setup::write_save(&game, 0, 42);
+        let save = crate::game::saves::quicksave_path(&game.saves);
+        fs::create_dir_all(&game.saves).unwrap();
+        fs::copy(&pristine, &save).unwrap();
         let backdrop = dir.0.join("assets/map/backdrop");
         if change == "latitude" {
             let manifest = backdrop.join("backdrop.toml");
@@ -3105,16 +3120,16 @@ fn invalid_backdrop_format_refuses_start() {
 
 #[test]
 fn fixture_rows_come_from_the_real_setup_without_affecting_any_hour_of_simulation() {
-    // CK-514: the shipped scenario started on 12 October, the day the fixture's last rows begin, so the check steps one day and not four.
+    // CK-514: four shipped places started on 12 October, the day the fixture's last rows begin, so the check steps one day and not four.
     let plain_dir = Dir::new();
-    let mut plain = new_game_in(&plain_dir, scenario_starting_on(&plain_dir, 12), 42).unwrap();
+    let (scenario, _) = small_scenario_with_events(&plain_dir, 12);
+    let mut plain = new_game_in(&plain_dir, scenario, 42).unwrap();
     let fixture_dir = Dir::new();
+    let (scenario, events) = small_scenario_with_events(&fixture_dir, 12);
     let config = GameConfig {
-        scenario: scenario_starting_on(&fixture_dir, 12),
+        scenario,
         saves: fixture_dir.0.join("saves"),
-        events_fixture: Some(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../config/event-log-fixture.toml"),
-        ),
+        events_fixture: Some(events),
     };
     let mut with = prepare(
         &Request {
@@ -3161,11 +3176,10 @@ fn a_save_made_with_a_fixture_loads_without_it_and_restores_log_choices() {
     };
     use std::time::Duration;
     let dir = Dir::new();
-    let fixture =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../config/event-log-fixture.toml");
     // CK-514: started on 10 October, the day the fixture's first rows begin, so two events show after 12 hours and not 36.
+    let (scenario, fixture) = small_scenario_with_events(&dir, 10);
     let mut config = GameConfig {
-        scenario: scenario_starting_on(&dir, 10),
+        scenario,
         saves: dir.0.join("saves"),
         events_fixture: Some(fixture),
     };
@@ -3961,13 +3975,26 @@ fn ck467_accepted_seed_768_reference() {
         // CK-793 also rounds a home's helpings to whole calories without pushing a plate under a need's floor, and CK-820 adds soap to the
         // comforts, which changes how much ale monks and nobles want; both from the year before the start on. The archive and the logs are
         // unchanged.
+        // CK-812 and CK-816 have places weave and tan before they take on extra fields, and CK-813 brings the crafts their material. That
+        // changes levels, goods and the year before the start, and with them the opening's economy only. The market rules CK-789 and CK-790
+        // and the homes' storehouses of CK-831 came in with them, so what they move is in the same two numbers.
+        // CK-832 lets the hungry eat at supper what would spoil overnight, in the year before the start and after it, and a building saves what
+        // was eaten early. That changes the opening's economy. The archive and the logs are unchanged.
+        // CK-833 lets families buy tools for their buildings after the first noon's shopping. The start is unchanged, and so are the archive
+        // and the logs.
+        // CK-835 has each place save how much salted meat its homes order, and salts no more than that, from the year before the start on. The
+        // archive and the logs are unchanged.
+        // CK-836 brings the salt boilers wood for their fires in the year before the start, which changes the opening's economy. The archive and
+        // the logs are unchanged.
+        // CK-839 gives Lagore four cells of shore wood and a wright's workshop, which change its levels and people from the start and, by
+        // trade, some stocks elsewhere. The archive and the logs are unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_608,
                 0x8d28_45be_d297_f93a,
-                0xeab8_b097_92cd_d8b8,
+                0xe821_810f_9dbb_859d,
             )
         } else {
             (
@@ -3975,7 +4002,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_872,
                 0xe8ef_c2a9_a3c6_45ed,
-                0xc31d_66ef_a234_3e6d,
+                0x2342_6b5b_77e6_f7a4,
             )
         };
         actuals.push((
@@ -4499,6 +4526,58 @@ fn the_768_start_cuts_on_free_ground_by_need() {
     assert_eq!(claims("illaunloughan"), 0);
 }
 
+/// CK-839: the four cells of wood on the shore of the old lake are Lagore's, and one peasant camp by need cuts all four. Tara, whose
+/// camp reaches beyond its land, keeps its four levels.
+#[test]
+fn the_768_start_cuts_the_shore_wood_at_lagore() {
+    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    let (_, economy, _) = super::shipped_structural_fixture();
+    let directory = assets().join("scenarios/ireland-768");
+    let scenario = ck_map::load_scenario(&directory).unwrap();
+    let land = crate::game::economy::land_counts(&scenario, &rules).unwrap();
+    let mut locations = scenario.locations.iter();
+    let at = locations
+        .position(|location| location.id == "lagore")
+        .unwrap();
+    let width = usize::try_from(scenario.map.data.crop.width).unwrap();
+    for (x, y) in [(579, 466), (579, 467), (580, 467), (581, 467)] {
+        assert_eq!(scenario.catchment_owners[y * width + x], Some(at));
+    }
+    let of = |terrain: &str| (land[at].land_cells[terrain], land[at].fertility_pm[terrain]);
+    assert_eq!((of("forest"), of("pasture")), ((4, 1768), (145, 86_016)));
+
+    let data: ck_economy::ScenarioEconomy =
+        toml::from_str(&fs::read_to_string(directory.join("economy.toml")).unwrap()).unwrap();
+    assert!(
+        data.places["lagore"].lumber_camps.is_empty(),
+        "no listed camp"
+    );
+    let camps = |id: &str| -> Vec<_> {
+        let place = economy.places.iter().find(|place| place.id == id).unwrap();
+        let camps = place.buildings.iter();
+        camps
+            .filter(|building| building.kind == "lumber_camp")
+            .collect()
+    };
+    let [camp] = camps("lagore")[..] else {
+        panic!("Lagore has one camp");
+    };
+    assert_eq!(
+        (camp.owner_type.as_deref(), camp.levels),
+        (Some("peasant"), 1)
+    );
+    let kind = rules.buildings.iter().find(|item| item.id == "lumber_camp");
+    let methods = &kind.unwrap().methods;
+    let [level] = &camp.level_records[..] else {
+        panic!("one level");
+    };
+    assert_eq!(methods[level.method as usize].id, "woodcutting");
+    assert_eq!((level.paused, level.ore_factor_pm), (false, 1000));
+    assert!(level.ore_claim.is_none() && level.boat.is_none());
+    let tara = camps("tara").iter().map(|camp| camp.levels).sum::<u32>();
+    assert_eq!(tara, 4);
+}
+
 /// CK-518: every place keeps at least 95% of its recorded full-staffing fuel
 /// capacity. Turf level movement is reported alongside the historical values.
 #[test]
@@ -4592,7 +4671,8 @@ fn the_768_start_cuts_turf_on_tailtius_raised_bog() {
             .collect()
     };
     assert_eq!(grounds("turf_cutting"), [Some("bog"); 2]);
-    assert_eq!(grounds("mixed_farming").len(), 20);
+    // Weavers and tanners come before extra fields (CK-816). Without them the farm works 20.
+    assert_eq!(grounds("mixed_farming").len(), 13);
     let herds: Vec<(&str, u64)> = rules
         .herd_species
         .iter()

@@ -2886,6 +2886,7 @@ pub(crate) mod tests {
         }
         PlaceState {
             month_food_reference: None,
+            salted_meat_orders: 0,
             market,
             month_opening_prices_milli: Vec::new(),
             supply_cache: ck_economy::supply::Cache::default(),

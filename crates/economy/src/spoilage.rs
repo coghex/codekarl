@@ -682,7 +682,9 @@ pub enum StoreHolding {
     },
 }
 
+pub(crate) mod eaten_early;
 mod losses;
+pub(crate) use eaten_early::coming_loss;
 pub(crate) use losses::{spoil_expedition, spoil_place};
 
 #[cfg(test)]

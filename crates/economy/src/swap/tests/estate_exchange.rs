@@ -141,10 +141,10 @@ fn payment_skips_locked_personal_goods_and_uses_only_unlocked_account() {
     assert_eq!(place.buildings[house].stock[oats], 8);
     let exchange = Exchange {
         rules: &rules,
-        house: Some(house),
+        accounts: true,
         estate_locks: Some(&locks),
     };
-    exchange.pay(&mut place, 0, oats, 5).unwrap();
+    exchange.pay_source(&mut place, 0, 0, oats, 5).unwrap();
     assert_eq!(place.pops[0].stock[oats], 4);
     assert_eq!(place.buildings[house].stock[oats], 3);
     assert_eq!(
@@ -155,7 +155,7 @@ fn payment_skips_locked_personal_goods_and_uses_only_unlocked_account() {
             .pops[0][oats],
         3
     );
-    assert!(exchange.pay(&mut place, 0, oats, 1).is_err());
+    assert!(exchange.pay_source(&mut place, 0, 0, oats, 1).is_err());
 }
 
 fn nonzero_u128(values: &[u128]) -> Vec<(usize, u128)> {
@@ -266,9 +266,9 @@ fn place_market_snapshot_matches_accepted_base_with_locks_and_taste() {
         (10, 9),
         (23, 478),
         (27, 13),
-        (37, 41),
-        (38, 68),
-        (61, 410),
+        (40, 41),
+        (41, 68),
+        (64, 410),
     ];
     let exp_spare = vec![(barley, 510)];
     assert_eq!(nonzero_u128(snapshot.place_totals().0), exp_want);
@@ -283,11 +283,11 @@ fn place_market_snapshot_matches_accepted_base_with_locks_and_taste() {
             (23, 72985),
             (24, 12000),
             (27, 331_819),
-            (37, 7300),
-            (38, 10429),
+            (40, 7300),
+            (41, 10429),
             // A year of table salt for a thousand people (CK-696).
-            (44, 9125),
-            (61, 73_000)
+            (47, 9125),
+            (64, 73_000)
         ]
     );
     assert_eq!(
@@ -298,7 +298,7 @@ fn place_market_snapshot_matches_accepted_base_with_locks_and_taste() {
             (10, 1492),
             (23, 72985),
             (24, 12000),
-            (44, 9125)
+            (47, 9125)
         ]
     );
     assert_eq!(nonzero_u128(&tv0.spare), exp_spare);
@@ -314,9 +314,9 @@ fn place_market_snapshot_matches_accepted_base_with_locks_and_taste() {
             (23, 75603),
             (24, 12000),
             (27, 331_819),
-            (37, 7300),
-            (38, 10429),
-            (61, 73_000)
+            (40, 7300),
+            (41, 10429),
+            (64, 73_000)
         ]
     );
     assert_eq!(
@@ -363,8 +363,8 @@ fn expected_locked_funded_orders() -> crate::budget::FundedOrders {
             row(1, 66_928, 8_031_360_000, 0, 0, Destination::Household(23)),
             row(4, 1500, 150_000_000, 0, 0, Destination::Household(24)),
             row(5, 10_500, 1_050_000_000, 0, 0, Destination::Household(24)),
-            row(4, 1140, 17_100_000, 0, 0, Destination::Household(44)),
-            row(5, 7985, 119_775_000, 0, 0, Destination::Household(44)),
+            row(4, 1140, 17_100_000, 0, 0, Destination::Household(47)),
+            row(5, 7985, 119_775_000, 0, 0, Destination::Household(47)),
             row(0, 605_900, 5_193_429, 47_901, 410_580, Destination::Fuel),
             row(1, 6_694_100, 57_378_000, 0, 0, Destination::Fuel),
             row(
@@ -375,7 +375,7 @@ fn expected_locked_funded_orders() -> crate::budget::FundedOrders {
                 0,
                 Destination::BuildingInput {
                     building: 0,
-                    good: 45,
+                    good: 48,
                 },
             ),
             row(
@@ -386,7 +386,7 @@ fn expected_locked_funded_orders() -> crate::budget::FundedOrders {
                 0,
                 Destination::BuildingInput {
                     building: 0,
-                    good: 46,
+                    good: 49,
                 },
             ),
             row(
@@ -397,7 +397,7 @@ fn expected_locked_funded_orders() -> crate::budget::FundedOrders {
                 0,
                 Destination::BuildingInput {
                     building: 0,
-                    good: 47,
+                    good: 50,
                 },
             ),
             row(
@@ -408,7 +408,7 @@ fn expected_locked_funded_orders() -> crate::budget::FundedOrders {
                 0,
                 Destination::BuildingInput {
                     building: 0,
-                    good: 48,
+                    good: 51,
                 },
             ),
         ],

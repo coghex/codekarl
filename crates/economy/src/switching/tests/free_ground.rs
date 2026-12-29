@@ -487,7 +487,16 @@ fn turf_on_own_bog_alone_is_planned_and_made_as_without_a_reach() {
         for (month, days) in [(11, 30), (12, 31)] {
             for day in 1..=days {
                 let today = Date { day, ..date(month) };
-                plan_place_switches(&rules, &mut place, ground, today, 0, None).unwrap();
+                plan_place_switches(
+                    &rules,
+                    &mut place,
+                    ground,
+                    today,
+                    0,
+                    None,
+                    &crate::contracts::ContractBook::default(),
+                )
+                .unwrap();
             }
         }
         let plan = place.buildings[0].planned_move.clone();
@@ -582,7 +591,16 @@ fn no_look_and_no_saved_plan_founds_a_level_across_the_water() {
         for (month, days) in [(11, 30), (12, 31)] {
             for day in 1..=days {
                 let today = Date { day, ..date(month) };
-                plan_place_switches(&rules, &mut place, land, today, 0, None).unwrap();
+                plan_place_switches(
+                    &rules,
+                    &mut place,
+                    land,
+                    today,
+                    0,
+                    None,
+                    &crate::contracts::ContractBook::default(),
+                )
+                .unwrap();
             }
         }
         place.buildings[0]
