@@ -115,7 +115,15 @@ pub(super) fn walk(
     Ok((recipes, upkeep))
 }
 
-/// How much of each good `building`'s own purposes take of its whole and its opened stock, in units.
+/// How much of each good a building's own purposes take, in units.
+pub(crate) struct Claims {
+    /// Of its whole stock.
+    pub(crate) whole: Vec<u64>,
+    /// Of its whole and its opened stock together.
+    pub(crate) total: Vec<ExactRatio>,
+}
+
+/// What `building`'s own purposes take of its stock.
 ///
 /// # Errors
 /// Returns an error for invalid rules, records, prices or dimensions.
@@ -124,14 +132,19 @@ pub(crate) fn claimed_stock(
     building: &crate::BuildingState,
     year: u16,
     prices: &[u64],
-) -> Result<Vec<ExactRatio>, DataError> {
+) -> Result<Claims, DataError> {
     let pantry = super::planning::opened_goods(rules, building)?;
     let (recipes, upkeep) = walk(rules, building, year, prices, &building.stock, pantry)?;
-    let mut claimed = vec![ExactRatio::ZERO; rules.goods.len()];
+    let mut claims = Claims {
+        whole: vec![0; rules.goods.len()],
+        total: vec![ExactRatio::ZERO; rules.goods.len()],
+    };
     for (_, given) in recipes.iter().chain(&upkeep) {
-        for (good, total) in claimed.iter_mut().enumerate() {
+        for (good, total) in claims.total.iter_mut().enumerate() {
+            // Stock is given once, so the whole units given never add up to more than the building holds.
+            claims.whole[good] += given.stock[good];
             *total += ExactRatio::from(given.stock[good]) + &given.pantry[good];
         }
     }
-    Ok(claimed)
+    Ok(claims)
 }

@@ -88,7 +88,12 @@ fn failed_with(looks: &[Result<Look, (String, String)>; 2], expected: (&str, &st
 
 #[test]
 fn the_earlier_of_two_tied_candidates_wins_on_one_thread_and_on_many() {
-    let (rules, place, land) = side_by_side_farm(None, None, None);
+    let (mut rules, place, land) = side_by_side_farm(None, None, None);
+    // The hungry people of the place would eat the sea's fish.
+    for good in &mut rules.goods {
+        good.spoil_ppm = 0;
+    }
+    crate::tests::homes_keep_none(&mut rules, &["white_fish"]);
     let [one, many] = look_on_both_pools(&rules, &place, &land);
     let (one, many) = (one.unwrap(), many.unwrap());
     assert_eq!(one, many, "the same moves with the same exact scores");

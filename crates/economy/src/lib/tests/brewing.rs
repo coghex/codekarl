@@ -1,6 +1,9 @@
 //! Tests for brewing.
 
+use std::collections::BTreeSet;
+
 use super::*;
+use crate::opening_hands::Levels;
 
 #[test]
 fn shipped_garden_bees_and_brewing_have_separate_methods() {
@@ -220,6 +223,7 @@ fn opening_drink_companions_debit_inputs_and_rebuild_after_shearing_trade() {
     counts[sheep] = 1;
     let mut assignment = BuildingAssignment {
         method_levels: counts,
+        hands: Levels::full(def, &records).hands,
         level_records: records,
         method_suitability: Vec::new(),
         herd_grazing_sums: Vec::new(),
@@ -227,7 +231,9 @@ fn opening_drink_companions_debit_inputs_and_rebuild_after_shearing_trade() {
         used_sea: 0,
         used_units: 9,
         output: full,
-        cut_for_room: None,
+        without: BTreeSet::new(),
+        short: None,
+        no_herders: false,
         fuel_hands: BTreeMap::new(),
     };
     trade_food_for_opening_shearing(
@@ -237,6 +243,7 @@ fn opening_drink_companions_debit_inputs_and_rebuild_after_shearing_trade() {
         &mut LandCounts::default(),
         None,
         &FarmlandQuality::uniform(550),
+        None,
     )
     .unwrap();
     let after = opening_output_for_records(

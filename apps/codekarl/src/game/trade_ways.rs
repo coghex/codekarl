@@ -3201,7 +3201,8 @@ mod tests {
     /// so does CK-683, by which a party takes out goods only for what fits its way back, CK-724 with the good tallow, CK-731 with the
     /// vehicles, own animals and trip food a trader reckons with, CK-732 and CK-733 with Connor's new place and the Moynagh path, and CK-739
     /// with the good manure, and CK-740, CK-757 and CK-760 with the islanders' boats and the homes' fuel, and CK-802
-    /// with the goods bone and sheepskins, and CK-820 with the good soap. Further changes to the clipper, caches or searches must reproduce this opening byte for byte.
+    /// with the goods bone and sheepskins, CK-820 with the good soap, and the hunger rules (CK-661, and CK-775 to CK-822). Further
+    /// changes to the clipper, caches or searches must reproduce this opening byte for byte.
     /// `CK455_RECORD_TRACE=1` writes it anew.
     #[test]
     fn the_fixture_look_trace_is_the_one_recorded_with_the_original_clipper() {

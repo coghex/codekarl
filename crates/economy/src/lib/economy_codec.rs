@@ -115,6 +115,7 @@ impl Canonical for EconomyState {
                 building.wage_offers.encode(out)?;
                 building.wage_arrears.encode(out)?;
                 building.wage_current.encode(out)?;
+                building.workers_part.encode(out)?;
 
                 building.fee_pending.encode(out)?;
                 building.last_made.encode(out)?;
@@ -130,6 +131,7 @@ impl Canonical for EconomyState {
             }
             place.market.encode(out)?;
             place.supply_year.encode(out)?;
+            place.now.encode(out)?;
             place.prepared_m2.encode(out)?;
             place.development_pm.encode(out)?;
             place.dh_months.encode(out)?;
@@ -239,6 +241,7 @@ impl Canonical for EconomyState {
                     planned_move,
                     paused_owners,
                     resumed: false,
+                    local_tools: crate::LocalTools::default(),
                     heir,
                     opening_owner,
                     abandoned,
@@ -254,7 +257,7 @@ impl Canonical for EconomyState {
                         0
                     },
                     method_levels: Vec::<u32>::decode(input)?,
-                    level_records: decode_level_records(input)?,
+                    level_records: decode_level_records(input)?.into(),
                     herds: Vec::<u64>::decode(input)?,
                     employment: decode_employment(input)?,
                     stock: Vec::<u64>::decode(input)?,
@@ -280,6 +283,7 @@ impl Canonical for EconomyState {
                     wage_offers: BTreeMap::decode(input)?,
                     wage_arrears: BTreeMap::decode(input)?,
                     wage_current: BTreeMap::decode(input)?,
+                    workers_part: crate::WorkersPart::decode(input)?,
 
                     fee_pending: Vec::<u64>::decode(input)?,
                     last_made: Vec::<u64>::decode(input)?,
@@ -317,6 +321,7 @@ impl Canonical for EconomyState {
                 month_opening_prices_milli: Vec::new(),
                 supply_cache: supply::Cache::default(),
                 supply_year: u16::decode(input)?,
+                now: ck_sim::GameTime::decode(input)?,
                 id,
                 pops,
                 buildings,
@@ -334,6 +339,7 @@ impl Canonical for EconomyState {
                 trade: PlaceTrade::decode(input)?,
                 security: security::PlaceRecord::decode(input)?,
                 dug_ground: Vec::decode(input)?,
+                opening_food: Vec::new(),
             });
         }
         Ok(Self {

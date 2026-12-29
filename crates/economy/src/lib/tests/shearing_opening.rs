@@ -1,6 +1,9 @@
 //! Tests for shearing opening.
 
+use std::collections::BTreeSet;
+
 use super::*;
+use crate::opening_hands::Levels;
 
 #[test]
 fn opening_seeds_two_herding_records_once_over_their_pooled_room() {
@@ -76,19 +79,22 @@ fn opening_shearer_uses_only_units_left_after_all_food_picks() {
         used_sea: 0,
         used_units: used,
         output: BTreeMap::new(),
-        cut_for_room: Some(false),
+        hands: Levels::full(farm, &records).hands,
+        without: BTreeSet::new(),
+        short: Some(Short::Need),
+        no_herders: false,
         fuel_hands: BTreeMap::new(),
     };
     let mut no_room = assignment();
-    place_opening_shearing(&rules, farm, &mut no_room, used, true).unwrap();
+    place_opening_shearing(&rules, farm, &mut no_room, used, true, None).unwrap();
     assert_eq!(no_room.level_records, records);
     assert_eq!(no_room.used_units, used);
     let mut one_unit = assignment();
-    place_opening_shearing(&rules, farm, &mut one_unit, used + 1, true).unwrap();
+    place_opening_shearing(&rules, farm, &mut one_unit, used + 1, true, None).unwrap();
     assert_eq!(&one_unit.level_records[..records.len()], &records);
     assert_eq!(one_unit.method_levels[index("shearing")], 1);
     assert_eq!(one_unit.used_units, used + 1);
-    place_opening_shearing(&rules, farm, &mut one_unit, used + 2, true).unwrap();
+    place_opening_shearing(&rules, farm, &mut one_unit, used + 2, true, None).unwrap();
     assert_eq!(one_unit.method_levels[index("shearing")], 1);
     let mut two_flocks = assignment();
     let mut another = two_flocks.level_records[0].clone();
@@ -97,7 +103,7 @@ fn opening_shearer_uses_only_units_left_after_all_food_picks() {
     two_flocks.method_levels[sheep] += 1;
     two_flocks.used_units += farm.methods[sheep].size_units;
     let capacity = two_flocks.used_units + 2;
-    place_opening_shearing(&rules, farm, &mut two_flocks, capacity, true).unwrap();
+    place_opening_shearing(&rules, farm, &mut two_flocks, capacity, true, None).unwrap();
     assert_eq!(two_flocks.method_levels[index("shearing")], 1);
     assert_eq!(two_flocks.used_units, capacity - 1);
 }
@@ -131,7 +137,8 @@ fn opening_shearing_uses_the_shared_pool_and_reports_only_an_empty_pool() {
             MATURE_PAYDAYS,
         ),
         level(1, u32::try_from(shearing).unwrap(), None, MATURE_PAYDAYS),
-    ];
+    ]
+    .into();
     building.levels = 2;
     building.method_levels.fill(0);
     building.method_levels[sheep] = 1;
@@ -446,7 +453,10 @@ fn shearing_trades_the_least_hunger_and_last_equal_pick() {
         used_sea: 0,
         used_units: 4,
         output: BTreeMap::new(),
-        cut_for_room: None,
+        hands: Levels::full(farm, &records).hands,
+        without: BTreeSet::new(),
+        short: None,
+        no_herders: false,
         fuel_hands: BTreeMap::new(),
     };
     let before = opening_output_for_records(
@@ -465,6 +475,7 @@ fn shearing_trades_the_least_hunger_and_last_equal_pick() {
         &mut LandCounts::default(),
         None,
         &FarmlandQuality::uniform(550),
+        None,
     )
     .unwrap();
     assert_eq!(assignment.level_records, records[..3]);
@@ -480,7 +491,7 @@ fn shearing_trades_the_least_hunger_and_last_equal_pick() {
     assert_eq!(before["salmon"], 2);
     assert_eq!(after["salmon"], 1);
     assert_eq!(before["honey"], after["honey"]);
-    place_opening_shearing(&rules, farm, &mut assignment, 4, true).unwrap();
+    place_opening_shearing(&rules, farm, &mut assignment, 4, true, None).unwrap();
     assert_eq!(assignment.method_levels[shearing], 1);
     assert_eq!(assignment.used_units, 4);
 }
@@ -536,6 +547,8 @@ fn shearing_trade_waits_until_all_buildings_have_picked() {
             .unwrap();
         defaults.peasants = 100;
         defaults.clergy = 40;
+        // People for all the monastery's levels (CK-815).
+        defaults.labourers = 40;
         defaults.monastery_levels = 1;
         defaults.farm_levels = 1;
         defaults.storehouse_levels = 0;
@@ -647,29 +660,27 @@ fn shearing_trade_releases_the_removed_food_levels_land_and_output() {
     let mut levels = vec![0; farm.methods.len()];
     levels[sheep] = 1;
     levels[bee] = 1;
+    let records = [sheep, bee]
+        .into_iter()
+        .zip(0..)
+        .map(|(method, number)| {
+            let method = u32::try_from(method).unwrap();
+            level(number, method, Some("pasture"), MATURE_PAYDAYS)
+        })
+        .collect::<Vec<_>>();
     let mut assignment = BuildingAssignment {
         method_levels: levels,
-        level_records: vec![
-            level(
-                0,
-                u32::try_from(sheep).unwrap(),
-                Some("pasture"),
-                MATURE_PAYDAYS,
-            ),
-            level(
-                1,
-                u32::try_from(bee).unwrap(),
-                Some("pasture"),
-                MATURE_PAYDAYS,
-            ),
-        ],
+        hands: Levels::full(farm, &records).hands,
+        level_records: records,
         method_suitability: Vec::new(),
         herd_grazing_sums: Vec::new(),
         used_land: 4,
         used_sea: 0,
         used_units: 2,
         output: BTreeMap::new(),
-        cut_for_room: None,
+        without: BTreeSet::new(),
+        short: None,
+        no_herders: false,
         fuel_hands: BTreeMap::new(),
     };
     let original = LandCounts {
@@ -689,6 +700,7 @@ fn shearing_trade_releases_the_removed_food_levels_land_and_output() {
         &mut land,
         Some(&mut budget),
         &FarmlandQuality::uniform(550),
+        None,
     )
     .unwrap();
     assert_eq!(land.fertility_pm["pasture"], 2000);
@@ -741,31 +753,39 @@ fn opening_shearing_leaves_the_full_food_pick_sequence_unchanged() {
 }
 
 #[test]
-fn october_opening_reports_a_shearing_pool_with_no_workers() {
-    let (rules, state, report) = october_sheep_opening(1, true, false);
-    let definition = rules
-        .buildings
-        .iter()
-        .find(|building| building.id == "farm")
-        .unwrap();
-    let shearing = definition
-        .methods
-        .iter()
-        .position(|method| method.id == "shearing")
-        .unwrap();
-    let farm = &state.places[0].buildings[0];
-    assert_eq!(farm.method_levels[shearing], 1);
-    assert!(
-        farm.employment
-            .iter()
-            .all(|entry| entry.jobs.get("peasant_labour").copied().unwrap_or(0) == 0)
-    );
-    assert!(
-        report
-            .iter()
-            .any(|line| line.starts_with("fort farm level ")
-                && line.ends_with("shearers not staffed"))
-    );
+fn october_opening_reports_sheep_with_nobody_to_shear_them() {
+    // Nobody of age keeps no sheep; two herders and two milkers keep them, and no level is given to shearing (CK-815).
+    for (peasants, adults, herds, lines) in [
+        (
+            1,
+            0,
+            0,
+            &[
+                "fort farm: another herd not kept: no eligible hands",
+                "fort farm: cut units 5 -> 0 (no method has enough land or sea)",
+            ][..],
+        ),
+        (
+            6,
+            4,
+            1,
+            &["fort farm: sheep without shearers: no eligible hands"],
+        ),
+    ] {
+        let (rules, state, report) = october_sheep_opening(peasants, true, false);
+        let farm = rules.buildings.iter().find(|kind| kind.id == "farm");
+        let methods = &farm.unwrap().methods;
+        let place = &state.places[0];
+        assert_eq!(place.pops[0].workers, adults);
+        let levels = |id: &str| {
+            let method = methods.iter().position(|method| method.id == id);
+            place.buildings[0].method_levels[method.unwrap()]
+        };
+        assert_eq!((levels("sheep_herding"), levels("shearing")), (herds, 0));
+        for line in lines {
+            assert!(report.iter().any(|told| told == line), "{report:?}");
+        }
+    }
 }
 
 #[test]
@@ -789,7 +809,8 @@ fn a_dedicated_shearing_job_leaves_its_unfilled_place_vacant() {
         u32::try_from(shearing).unwrap(),
         None,
         MATURE_PAYDAYS,
-    )];
+    )]
+    .into();
     building.method_levels.fill(0);
     building.method_levels[shearing] = 1;
     building.levels = 1;

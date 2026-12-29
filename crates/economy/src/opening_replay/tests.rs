@@ -19,6 +19,7 @@ mod keeping;
 mod last_summer;
 mod local_materials;
 mod manure;
+mod owner_order;
 mod payday;
 mod protection;
 mod recipes;
@@ -31,7 +32,9 @@ mod spoilage;
 mod stage_a;
 mod storage;
 mod whole_window;
+mod workers_part;
 mod workshop_month;
+mod year_twice;
 
 fn date(year: u16, month: u8, day: u8, hour: u8) -> Date {
     Date {
@@ -42,12 +45,19 @@ fn date(year: u16, month: u8, day: u8, hour: u8) -> Date {
     }
 }
 
+/// The building made these units in the month and still keeps them.
+fn add_make(make: &mut MonthMake, building: usize, good: usize, amount: u64) {
+    make.kept[building][good] = amount;
+    make.made[building][good] = amount;
+    make.part.grow(building, good, amount).unwrap();
+    make.part.stored();
+}
+
 /// A month in which each building made these units and still keeps them.
 fn made_and_kept(rules: &Rules, place: &PlaceState, units: &[(usize, usize, u64)]) -> MonthMake {
-    let mut make = MonthMake::new(rules, place);
+    let mut make = MonthMake::new(rules, place).unwrap();
     for &(building, good, amount) in units {
-        make.kept[building][good] = amount;
-        make.made[building][good] = amount;
+        add_make(&mut make, building, good, amount);
     }
     make
 }

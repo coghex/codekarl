@@ -1,6 +1,6 @@
 //! End-of-Stage-A checkpoint, authored replacements and world transaction.
 
-use super::super::stage_a::{export_surplus, persist_balances, validate_holdings};
+use super::super::stage_a::{carry_goods, export_surplus, persist_balances, validate_holdings};
 use super::*;
 use crate::{fixtures::world, opening_replay::recipes::household_need};
 
@@ -70,7 +70,7 @@ fn persisted_balances_are_exact_and_offset_the_last_date_reserve() {
     let mut ledger = PlaceLedger::new(&rules, &local).unwrap();
     ledger.gross_produced[wood] = 100;
     let last = date(768, 10, 8, 0);
-    let mut history = Households::new(&rules, &local);
+    let mut history = Households::new(&rules, &local).unwrap();
     history.pops[0].hearth = 30;
     history.pops[0].clothing = u128::from(wear);
     persist_balances(&rules, &mut local, &history).unwrap();
@@ -228,10 +228,12 @@ fn replayed_food_surplus_can_be_imported_by_a_nearby_place() {
             StageAInput {
                 place_id: "home",
                 land: &land,
+                latitude_e4: 530_000,
             },
             StageAInput {
                 place_id: "maker",
                 land: &land,
+                latitude_e4: 530_000,
             },
         ],
     )
@@ -271,10 +273,12 @@ fn world_transaction_preserves_live_bookkeeping_and_is_thread_independent() {
         StageAInput {
             place_id: "first",
             land: &land,
+            latitude_e4: 530_000,
         },
         StageAInput {
             place_id: "second",
             land: &land,
+            latitude_e4: 530_000,
         },
     ];
     let start = date(768, 10, 9, 0);
@@ -305,7 +309,16 @@ fn world_transaction_preserves_live_bookkeeping_and_is_thread_independent() {
             .iter()
             .all(|l| l.start_stock.iter().all(|&n| n == 0))
     );
-    assert_eq!(next, before);
+    // The date moves to the start.
+    let mut expected = before;
+    for place in &mut expected.places {
+        place.now = ck_sim::GameTime::from_date(start).unwrap();
+    }
+    // The first household's forecast is written by the months' days, since its buildings made no food.
+    let forecast = &next.places[0].pops[0].consumption.food_history;
+    assert_eq!(forecast.forecast_months().iter().sum::<u64>(), 1234);
+    expected.places[0].pops[0].consumption.food_history = forecast.clone();
+    assert_eq!(next, expected);
 }
 
 #[test]
@@ -317,10 +330,12 @@ fn world_refuses_invalid_inputs_and_rolls_back_all_places() {
         StageAInput {
             place_id: "first",
             land: &land,
+            latitude_e4: 530_000,
         },
         StageAInput {
             place_id: "second",
             land: &land,
+            latitude_e4: 530_000,
         },
     ];
     let start = date(768, 10, 9, 0);
@@ -374,7 +389,9 @@ fn checkpoint_discards_both_exact_pantry_remainders() {
     ledger.food_consumed_kcal[g] = 300;
     ledger.food_pantry_spoiled_kcal[g] = 50;
     ledger.food_pantry_remaining_kcal[g] = 150;
-    ledger.finish_checkpoint(&rules, &local).unwrap();
+    ledger
+        .finish_checkpoint(&rules, &local, &vec![0; rules.goods.len()])
+        .unwrap();
     assert_eq!(ledger.pantry_discarded_milli[g], Ratio::from(700_u64));
     assert_eq!(ledger.pantry_remaining_milli[g], Ratio::ZERO);
     assert_eq!(ledger.food_pantry_discarded_kcal[g], 150);
@@ -392,10 +409,15 @@ fn whole_checkpoint_preserves_replay_holdings_and_structural_live_fields() {
     }
     let start = date(768, 10, 9, 0);
     let structural = local.clone();
+    let mut first = local.clone();
+    replay_place_inner(&rules, &mut first, &land, 530_000, start).unwrap();
+    // The second year begins with the goods of the first (CK-788).
     let mut expected = local.clone();
-    let end = replay_place_inner(&rules, &mut expected, &land, start).unwrap();
+    carry_goods(&rules, &first, &mut expected);
+    let end = replay_place_inner(&rules, &mut expected, &land, 530_000, start).unwrap();
     persist_balances(&rules, &mut expected, &end.households).unwrap();
-    end.food_pay.write(&mut expected).unwrap();
+    end.food_pay.write(&mut expected, &end.food_made).unwrap();
+    expected.now = ck_sim::GameTime::from_date(start).unwrap();
     let mut state = crate::EconomyState {
         places: vec![local],
         ..crate::EconomyState::default()
@@ -404,10 +426,20 @@ fn whole_checkpoint_preserves_replay_holdings_and_structural_live_fields() {
     let inputs = [StageAInput {
         place_id: &id,
         land: &land,
+        latitude_e4: 530_000,
     }];
     let (handoff, ledgers) = replay_world(&rules, &mut state, start, &inputs).unwrap();
     assert_eq!(state.places[0], expected);
     assert_eq!(handoff.places[0].gross_produced, end.ledger.gross_produced);
+    let needs = household_need(&rules, &expected, end.degree_hours, |p| {
+        let pop = &expected.pops[p];
+        (
+            u128::from(pop.consumption.hearth_milli),
+            u128::from(pop.clothing_state.balance_tenths),
+        )
+    });
+    let spare = export_surplus(&rules, &expected, &end.ledger, end.date, &needs.unwrap());
+    assert_eq!(handoff.places[0].export_surplus, spare.unwrap());
     assert_eq!(
         ledgers[0].pantry_discarded_milli,
         end.ledger.pantry_remaining_milli
@@ -422,7 +454,7 @@ fn whole_checkpoint_preserves_replay_holdings_and_structural_live_fields() {
     for (pop, before) in replayed.pops.iter_mut().zip(&structural.pops) {
         pop.consumption.hearth_milli = 0;
         pop.clothing_state.balance_tenths = 0;
-        // The year's pay is added to these two records (CK-685, CK-717).
+        // The year's pay and own make are written to these two records (CK-685, CK-717, CK-786).
         pop.consumption
             .food_history
             .clone_from(&before.consumption.food_history);
@@ -430,5 +462,6 @@ fn whole_checkpoint_preserves_replay_holdings_and_structural_live_fields() {
             .food_out_history
             .clone_from(&before.consumption.food_out_history);
     }
+    replayed.now = structural.now;
     assert_eq!(*replayed, structural);
 }

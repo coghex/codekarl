@@ -15,6 +15,7 @@ use super::{
 };
 
 use super::daily_consumption::{ConsumptionError, run_noon_consumption_in_transaction};
+use crate::food_lots::{FoodLots, FoodStore};
 
 #[cfg(test)]
 #[path = "daily_sequence_transaction_tests.rs"]
@@ -168,6 +169,7 @@ fn run_daily_economy_attempt(
     }
     let mut next = stage_daily_state(state);
     crate::boat_wear::fill_ways(rules, land_by_place, &mut next)?;
+    crate::local_tools::fill(rules, land_by_place, &mut next);
     // Before anything else can change who works where.
     for place in &mut next.places {
         record_workshop_owners(place)?;
@@ -379,7 +381,7 @@ fn run_daily_economy_attempt(
         result?;
     }
     record_trial_contacts(rules, &mut next, date.year)?;
-    update_daily_prices_at(rules, &mut next, now)?;
+    update_daily_prices_at(rules, &mut next, now, latitudes)?;
     let committed_prices: Vec<Vec<u64>> = next
         .places
         .iter()
@@ -518,6 +520,7 @@ fn run_daily_economy_attempt(
             let outcome = (|| -> Result<_, DataError> {
                 let (today, crews) =
                     daily_production::sample_attendance_crews(place, date.day == 1)?;
+                crate::workers_part::begin_day(rules, place, contracts, &day_prices[index], date)?;
                 trade::count_days_away(place);
                 let mut repair_days = vec![None; place.buildings.len()];
                 for (building_index, slot) in repair_days.iter_mut().enumerate() {
@@ -590,28 +593,17 @@ fn run_daily_economy_attempt(
                     )?;
                 }
                 let has_repair = repair_days.iter().any(Option::is_some);
-                let mut plans = if has_repair {
-                    daily_stage::plan_place_morning_with_exact(
-                        rules,
-                        place,
-                        contracts,
-                        &day_prices[index],
-                        date,
-                        &today,
-                        &crews,
-                        Some(&repair_days),
-                    )?
-                } else {
-                    daily_stage::plan_place_morning_at(
-                        rules,
-                        place,
-                        contracts,
-                        &day_prices[index],
-                        date,
-                        &today,
-                        &crews,
-                    )?
-                };
+                let mut morning = daily_stage::PlaceMorning::plan(
+                    rules,
+                    place,
+                    contracts,
+                    &day_prices[index],
+                    date,
+                    &today,
+                    &crews,
+                    has_repair.then_some(repair_days.as_slice()),
+                )?;
+                let plans = &mut morning.plans;
                 let mut stock = plans
                     .iter()
                     .map(|plan| plan.recipes.reservation.stock.clone())
@@ -621,13 +613,14 @@ fn run_daily_economy_attempt(
                     .map(|plan| plan.recipes.reservation.pantry_milli.clone())
                     .collect::<Vec<_>>();
                 let waters = place.waters.clone();
-                let estate =
-                    contracts::PlaceEstateLocks::snapshot(place, contracts).ok_or_else(|| {
+                let estate = contracts::PlaceEstateLocks::before_parts(place, contracts)
+                    .ok_or_else(|| {
                         missing_data("production.estate".into(), "invalid estate locks")
                     })?;
                 let mut tool_rows = Vec::with_capacity(place.buildings.len());
                 let mut tool_factors = Vec::with_capacity(place.buildings.len());
                 let mut other_rows = Vec::with_capacity(place.buildings.len());
+                let mut cutting_speeds = Vec::with_capacity(place.buildings.len());
                 let mut opened = vec![0_u64; rules.goods.len()];
                 for (building_index, plan) in plans.iter_mut().enumerate() {
                     let definition = rules
@@ -676,53 +669,39 @@ fn run_daily_economy_attempt(
                     let spare = plan.recipes.spare_fuel.as_ref();
                     let fuel = fuel::after_homes::held(rules, building, spare);
                     let prepared = building_day.prepare_daily_inputs(building, exact)?;
-                    let competing_alternatives =
-                        if prepared.tool_needs_milli.iter().any(|&need| need != 0) {
-                            let available = upkeep::production_tool_inventory(
-                                rules,
-                                building,
-                                &stock[building_index],
-                                &pantry[building_index],
-                                &estate_rows,
-                            )?;
-                            let has_class = |class: &str| {
-                                available.iter().zip(&rules.goods).any(|(&amount, good)| {
-                                    amount != 0
-                                        && building_condition::building_class_supply(
-                                            rules, good, class,
-                                        ) != 0
-                                })
-                            };
-                            has_class("tools") && has_class("stone") && has_class("wood")
-                        } else {
-                            false
-                        };
-                    let output_value = if competing_alternatives {
-                        building_day.chooser_output_value(
+                    let cutters = plan.cutters(definition, building);
+                    let nothing = ck_sim::exact_ratio::ExactRatio::default();
+                    let mut request = upkeep::ProductionToolRequest {
+                        prices: &day_prices[index],
+                        reserved: &stock[building_index],
+                        reserved_pantry: &pantry[building_index],
+                        locks: &estate_rows,
+                        needs_milli: &prepared.tool_needs_milli,
+                        output_value_milli: &nothing,
+                        working: &prepared.uses.working,
+                        iron_first: prepared.uses.shears_in(date.month),
+                    };
+                    let output_value;
+                    if upkeep::tools_compete(rules, building, &request)? {
+                        output_value = building_day.chooser_output_value(
                             building,
                             exact,
                             &prepared.other_factors_pm,
                             plan,
-                        )?
-                    } else {
-                        ck_sim::exact_ratio::ExactRatio::default()
-                    };
-                    let allocation = upkeep::allocate_building_production_tools(
-                        rules,
-                        building,
-                        &upkeep::ProductionToolRequest {
-                            prices: &day_prices[index],
-                            reserved: &stock[building_index],
-                            reserved_pantry: &pantry[building_index],
-                            locks: &estate_rows,
-                            needs_milli: &prepared.tool_needs_milli,
-                            output_value_milli: &output_value,
-                        },
-                    )?;
+                        )?;
+                        request.output_value_milli = &output_value;
+                    }
+                    let allocation =
+                        upkeep::allocate_building_production_tools(rules, building, &request)?;
                     // The day's upkeep and tools come out of the wood they claim, not out of the boiler's (CK-809).
                     let spare = plan.recipes.spare_fuel.as_ref();
                     let now = fuel::after_homes::held(rules, building, spare);
                     fuel::after_homes::spend_upkeep(plan.recipes.spare_fuel.as_mut(), &fuel, &now);
+                    if let Some(butchers) = &mut plan.butchers {
+                        let spare = butchers.spare_fuel.as_mut();
+                        fuel::after_homes::spend_upkeep(spare, &fuel, &now);
+                    }
+                    let speeds = upkeep::cutting_speeds(&cutters, &allocation.effective);
                     for worn in [&prepared.opened, &allocation.opened] {
                         workshop_earnings::materials(rules, building, worn, &day_prices[index])?;
                     }
@@ -738,15 +717,17 @@ fn run_daily_economy_attempt(
                                 missing_data("production.tools".into(), "opening overflow")
                             })?;
                     }
-                    let factors = allocation
-                        .levels
-                        .iter()
-                        .map(|tool| {
-                            switching::Fraction::from_nonnegative_rational(&tool.factor).ok_or_else(
-                                || missing_data("production.tools".into(), "invalid tool factor"),
-                            )
+                    let exact = |factor: &ck_sim::exact_ratio::ExactRatio| {
+                        switching::Fraction::from_nonnegative_rational(factor).ok_or_else(|| {
+                            missing_data("production.tools".into(), "invalid tool factor")
                         })
+                    };
+                    let factors = allocation
+                        .effective
+                        .iter()
+                        .map(|tool| exact(&tool.factor))
                         .collect::<Result<Vec<_>, _>>()?;
+                    cutting_speeds.push(speeds.iter().map(exact).collect::<Result<Vec<_>, _>>()?);
                     if plan.workshop.is_some() {
                         plan.slow_to_tools(
                             rules,
@@ -759,8 +740,22 @@ fn run_daily_economy_attempt(
                         pantry[building_index].clone_from(&plan.recipes.reservation.pantry_milli);
                     }
                     tool_factors.push(factors);
-                    tool_rows.push(allocation.levels);
+                    tool_rows.push(allocation.effective);
                     other_rows.push(prepared.other_factors_pm);
+                }
+                // Butchers short of tools give back the animals that they cannot cut up today (CK-783).
+                let again = morning.slow_butchers(
+                    rules,
+                    place,
+                    &estate,
+                    &day_prices[index],
+                    &cutting_speeds,
+                )?;
+                let mut plans = morning.plans;
+                for (building_index, _) in again.iter().enumerate().filter(|(_, again)| **again) {
+                    let reservation = &plans[building_index].recipes.reservation;
+                    stock[building_index].clone_from(&reservation.stock);
+                    pantry[building_index].clone_from(&reservation.pantry_milli);
                 }
                 let raw = daily_stage::RawPlaceDay {
                     rules,
@@ -777,7 +772,7 @@ fn run_daily_economy_attempt(
                 };
                 // Tools draw only unreserved stock, old units first, so they leave every reservation's split as it was. A
                 // workshop that they slowed has already given back what it will not use (CK-657).
-                let locks = raw.noon_locks(place)?;
+                let mut locks = raw.noon_locks(place)?;
                 let result = raw.settle_after_prepared(
                     place,
                     has_repair.then_some(repair_days.as_slice()),
@@ -831,6 +826,9 @@ fn run_daily_economy_attempt(
                         parts.push(herd);
                     }
                 }
+                locks.hold_parts(place, &stock).ok_or_else(|| {
+                    missing_data("production.estate".into(), "invalid workers' part")
+                })?;
                 Ok((
                     plans,
                     locks,
@@ -856,29 +854,39 @@ fn run_daily_economy_attempt(
             .ok_or_else(|| missing_data("market.presence".into(), "invalid market signals"))?;
     }
     // Each waiting job takes again what its trader has come to hold of what it lacks, before the exchange (11c.1, r5 3.4).
-    let waiting: Vec<Result<daily_ledger::Segment, DataError>> =
-        next.places
-            .par_iter_mut()
-            .zip(day_prices.par_iter())
-            .zip(noon_locks.par_iter())
-            .map(|((place, prices), locks)| {
-                let before = total_stored_goods(rules, place)?;
-                trade::take_waiting_with_locks(rules, place, prices, locks)?;
-                daily_ledger::waiting_collection(before, total_stored_goods(rules, place)?)
-                    .ok_or_else(|| {
-                        missing_data(
-                            "ledger.waiting".into(),
-                            "waiting collection increased held stock",
-                        )
-                    })
-            })
-            .collect();
+    // The food in the buildings is divided among its owners once, here, for the whole noon (CK-810).
+    let cultures = &next.culture_goods;
+    let waiting: Vec<Result<(daily_ledger::Segment, FoodLots), DataError>> = next
+        .places
+        .par_iter_mut()
+        .zip(day_prices.par_iter())
+        .zip(noon_locks.par_iter())
+        .map(|((place, prices), locks)| {
+            let before = total_stored_goods(rules, place)?;
+            let latitude = latitudes.get(&place.id).copied();
+            let mut store = FoodStore::now(rules, place, locks, prices, cultures, latitude)?;
+            trade::take_waiting_with_locks(rules, place, prices, locks, &mut store)?;
+            let taken = total_stored_goods(rules, place)?;
+            let segment = daily_ledger::waiting_collection(before, taken).ok_or_else(|| {
+                missing_data(
+                    "ledger.waiting".into(),
+                    "waiting collection increased held stock",
+                )
+            })?;
+            Ok((segment, store.lots))
+        })
+        .collect();
+    let mut food = Vec::with_capacity(next.places.len());
     for (index, result) in waiting.into_iter().enumerate() {
-        partial_segments[index].push(result?);
+        let (segment, lots) = result?;
+        partial_segments[index].push(segment);
+        food.push(lots);
     }
     // The exchange uses moved prices; fuel uses the price as the day began.
     let noon_day =
-        crate::market::NoonDay::new(rules, &next.places, date, land_by_place, quality_by_place);
+        crate::market::NoonDay::new(rules, &next.places, date, land_by_place, quality_by_place)
+            .with_food(food)
+            .with_latitudes(latitudes);
     for (index, exchange) in swap::run_noon_exchange_traced(
         rules,
         &mut next,
@@ -1059,6 +1067,7 @@ fn run_daily_economy_attempt(
     );
 
     let contracts = &next.contracts;
+    let has_cultures = !next.culture_goods.is_empty();
     let switch_results: Vec<Result<(), DataError>> = next
         .places
         .par_iter_mut()
@@ -1080,6 +1089,7 @@ fn run_daily_economy_attempt(
                     &land,
                     date,
                     joint.map_or(0, |input| input.seed),
+                    latitudes.get(&place.id).copied().filter(|_| has_cultures),
                 )?;
             }
             Ok(())

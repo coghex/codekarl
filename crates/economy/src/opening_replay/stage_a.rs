@@ -18,9 +18,11 @@ pub struct StageAInput<'a> {
     pub place_id: &'a str,
     /// Land used by the place's historical production.
     pub land: &'a LandCounts,
+    /// The place's latitude in ten-thousandths of a degree, north positive.
+    pub latitude_e4: i32,
 }
 
-/// Replay the preceding year for all places and commit Stage A only when all
+/// Replay the preceding year twice for all places, the second time on the goods the first left (CK-788), and commit Stage A only when all
 /// places and their final ledgers have passed validation. The inputs must name
 /// exactly the places in the state's order. Uses the current Rayon pool.
 ///
@@ -114,6 +116,7 @@ fn validate_structural_place(rules: &Rules, place: &PlaceState) -> Result<(), Da
             || !building.wage_arrears.is_empty()
             || !building.wage_current.is_empty()
             || !recipe.drying.is_empty()
+            || recipe.church_light != 0
         {
             return Err(error("Stage A needs clean structural building holdings"));
         }
@@ -177,12 +180,23 @@ fn finish_place(
     input: &StageAInput<'_>,
     start: Date,
 ) -> Result<(StageAPlace, PlaceLedger), DataError> {
-    let end = replay_place_inner(rules, place, input.land, start)?;
+    place.now =
+        ck_sim::GameTime::from_date(start).map_err(|_| error("Stage A: invalid start date"))?;
+    // The first time begins with empty stores. Only the goods it leaves go on to the second (CK-788).
+    let mut first = place.clone();
+    let mut left =
+        replay_place_inner(rules, &mut first, input.land, input.latitude_e4, start)?.ledger;
+    validate_holdings(rules, &first)?;
+    left.finish_checkpoint(rules, &first, &vec![0; rules.goods.len()])?;
+    carry_goods(rules, &first, place);
+    drop(first);
+    // The second time is the year before.
+    let end = replay_place_inner(rules, place, input.land, input.latitude_e4, start)?;
     let mut ledger = end.ledger;
     persist_balances(rules, place, &end.households)?;
-    end.food_pay.write(place)?;
+    end.food_pay.write(place, &end.food_made)?;
     validate_holdings(rules, place)?;
-    ledger.finish_checkpoint(rules, place)?;
+    ledger.finish_checkpoint(rules, place, &left.end_stock)?;
     let household = recipes::household_need(rules, place, end.degree_hours, |index| {
         let pop = &place.pops[index];
         (
@@ -199,6 +213,65 @@ fn finish_place(
         },
         ledger,
     ))
+}
+
+/// Put one holding's goods and their ages into the same holding of the structural place. Beasts stay as the opening placed them.
+fn carry_holding(
+    rules: &Rules,
+    (left, left_ages): (&[u64], &Ages),
+    (stock, ages): (&mut [u64], &mut Ages),
+) {
+    for (g, (held, &units)) in stock.iter_mut().zip(left).enumerate() {
+        if species_of(rules, g).is_none() {
+            *held = units;
+            if let Ok(key) = u32::try_from(g) {
+                ages.set(key, left_ages.get(key));
+            }
+        }
+    }
+}
+
+/// Put the goods that a replayed year left in the homes, the stores and the storehouses' accounts, with their ages, into the place as the
+/// structural build left it. Nothing else of that year is carried: no pay owed, no opened unit, no balance, no digging, no record (CK-788).
+pub(super) fn carry_goods(rules: &Rules, left: &PlaceState, place: &mut PlaceState) {
+    for (old, pop) in left.pops.iter().zip(&mut place.pops) {
+        carry_holding(
+            rules,
+            (&old.stock, &old.consumption.stock_spoilage),
+            (&mut pop.stock, &mut pop.consumption.stock_spoilage),
+        );
+    }
+    for (old, building) in left.buildings.iter().zip(&mut place.buildings) {
+        let recipe = &mut building.recipe_state;
+        carry_holding(
+            rules,
+            (&old.stock, &old.recipe_state.stock_spoilage),
+            (&mut building.stock, &mut recipe.stock_spoilage),
+        );
+        let (Some(old_accounts), Some(accounts)) =
+            (&old.storehouse_accounts, &mut building.storehouse_accounts)
+        else {
+            continue;
+        };
+        carry_holding(
+            rules,
+            (&old_accounts.communal, &old.recipe_state.communal_spoilage),
+            (&mut accounts.communal, &mut recipe.communal_spoilage),
+        );
+        let fresh = Ages::default();
+        for ((key, units), account) in (0..).zip(&old_accounts.pops).zip(&mut accounts.pops) {
+            let mut ages = recipe.account_spoilage.remove(&key).unwrap_or_default();
+            let left_ages = old
+                .recipe_state
+                .account_spoilage
+                .get(&key)
+                .unwrap_or(&fresh);
+            carry_holding(rules, (units, left_ages), (account, &mut ages));
+            if !ages.is_empty() {
+                recipe.account_spoilage.insert(key, ages);
+            }
+        }
+    }
 }
 
 pub(super) fn persist_balances(

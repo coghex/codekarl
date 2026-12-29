@@ -103,7 +103,14 @@ impl Cut<'_> {
         let before = held(&self.receipts);
         let camp = self.receipts.today_own_make[self.camp][wood];
         self.receipts
-            .route_cut(self.rules, self.place, self.camp, (wood, units), boilers)
+            .route_cut(
+                self.rules,
+                self.place,
+                &mut WorkersPart::new(self.rules, self.place).unwrap(),
+                self.camp,
+                (wood, units),
+                boilers,
+            )
             .unwrap();
         assert_eq!(self.receipts.today_own_make[self.camp][wood], camp);
         let after = held(&self.receipts);
@@ -172,7 +179,7 @@ fn a_short_lot_is_split_and_a_used_allowance_is_not_filled_again() {
         pop.employment.push(pop.employment[camp].clone());
     }
     let mut boilers = SaltContainers::new(&rules, &place, &window()).unwrap();
-    let mut make = MonthMake::new(&rules, &place);
+    let mut make = MonthMake::new(&rules, &place).unwrap();
     for (day, camp, units, farms) in [
         (15, camp, 3, [2, 1]),
         (16, second, 100, [2, 3]),
@@ -247,10 +254,18 @@ fn a_wright_and_a_cold_owner_draw_what_a_boiler_was_sent() {
     let held = ordinary(&rules, &place, 0) + 4;
     place.buildings[0].stock[wood] = held;
     let mut ledger = PlaceLedger::new(&rules, &place).unwrap();
-    let mut make = MonthMake::new(&rules, &place);
+    let mut make = MonthMake::new(&rules, &place).unwrap();
     let day = date(770, 3, 1, 0);
     Households::new(&rules, &place)
-        .day(&rules, &mut place, &mut make, &mut ledger, day, 0)
+        .unwrap()
+        .day(
+            &rules,
+            &mut place,
+            &mut make,
+            &mut ledger,
+            (day, 530_000, 0),
+            &mut consumption::no_keeper,
+        )
         .unwrap();
     assert_eq!(ledger.household_opened[wood], 2);
     assert_eq!(place.buildings[0].stock[wood], held - 2);
@@ -266,7 +281,7 @@ fn thirteen_loads_lie_through_every_payday_to_may() {
         let mut place = empty_fixture(&rules, farm(&rules, &[("salt_boiling", 4)], "pasture"));
         place.buildings[0].stock[wood] = 13;
         place.buildings[0].recipe_state.stock_spoilage.set(key, age);
-        let mut make = MonthMake::new(&rules, &place);
+        let mut make = MonthMake::new(&rules, &place).unwrap();
         let mut payday = Payday::new(&rules, &place);
         let mut ledger = PlaceLedger::new(&rules, &place).unwrap();
         let mut pantries = Pantries::default();
@@ -276,7 +291,7 @@ fn thirteen_loads_lie_through_every_payday_to_may() {
             losses::spoil(
                 &rules,
                 &mut place,
-                &mut make.kept,
+                &mut make,
                 &mut ledger,
                 &mut pantries,
                 &caps,

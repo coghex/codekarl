@@ -3,13 +3,13 @@
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, Date, EconomyState, LandCounts,
     MATURE_PAYDAYS, Method, PendingOverflow, PlaceProductionLedger, ProductionLedger, Rules,
-    WAGE_HISTORY_MONTHS, add_counter_units, building_job_pools, contracts, daily_recipe,
-    daily_sequence, days_in_month, food_credit, herd, herd_maximums, herd_rooms, herding_care,
-    liquidate_insolvent_with_locks, manager_factor, missing_data, ore_claims,
-    pay_committed_wages_with_locks, place_hour, pool_staffing, prepare_place_counters,
+    WAGE_HISTORY_MONTHS, add_counter_units, building_job_pools, church_light, contracts,
+    daily_recipe, daily_sequence, days_in_month, food_credit, herd, herd_maximums, herd_rooms,
+    herding_care, liquidate_insolvent_with_locks, manager_factor, missing_data, ore_claims,
+    pay_committed_wages_with_locks, payday_plan, place_hour, pool_staffing, prepare_place_counters,
     resolve_owner_shares, roll_counter_month, roll_counter_month_preserving_demography,
     settle_overflow_credited, storage_keeper_claims_with_days, switching, total_herds,
-    total_stored_goods, trade, upkeep, water,
+    total_stored_goods, trade, upkeep, water, workers_part::settle_unpaid_draws,
 };
 
 /// The land counts of each place by id, and the place's prices as the day began, in place order: what the month's switching looks
@@ -109,7 +109,7 @@ pub(super) fn monthly_production(
     let mut recipe_rates_seen = std::collections::BTreeSet::new();
     for (place_index, place) in next.places.iter_mut().enumerate() {
         place.supply_year = date.year;
-        let mut locks = contracts::PlaceEstateLocks::snapshot(place, &next.contracts)
+        let mut locks = contracts::PlaceEstateLocks::before_parts(place, &next.contracts)
             .ok_or_else(|| missing_data("production.estate".into(), "invalid estate locks"))?;
         let waters = &mut place.waters;
         if waters.oily_share_pm > 1000
@@ -188,6 +188,7 @@ pub(super) fn monthly_production(
             .and_then(|(_, prices)| prices.get(place_index))
             .unwrap_or(&place.prices_milli)
             .clone();
+        let lamps = church_light::lamps(rules, place)?;
         for (building_index, building) in place.buildings.iter_mut().enumerate() {
             // Before the early exits below: a building abandoned or closed during the month still reports what it made.
             building.last_made.clear();
@@ -266,6 +267,15 @@ pub(super) fn monthly_production(
                 record.paydays = (record.paydays + 1).min(MATURE_PAYDAYS);
             }
             if positions == 0 && !uses_herding_methods {
+                let kept = payday_plan::month_of_inputs(
+                    rules,
+                    building,
+                    building_index,
+                    &locks,
+                    date.year,
+                    &place.prices_milli,
+                    lamps.get(&building_index).copied(),
+                )?;
                 pending_overflow.extend(pay_committed_wages_with_locks(
                     rules,
                     &place.prices_milli,
@@ -278,6 +288,7 @@ pub(super) fn monthly_production(
                     month_days,
                     &owner_shares[building_index],
                     &locks,
+                    &kept,
                     None,
                     None,
                     Some(&worked_days),
@@ -407,7 +418,8 @@ pub(super) fn monthly_production(
                     }
                 }
             }
-            let monthly_output = daily_recipe::shear_close(
+            // The tools of the month's noons decide the clip (CK-778).
+            let monthly_output = daily_recipe::shear_close_with_exact_tools(
                 rules,
                 definition,
                 building,
@@ -454,6 +466,15 @@ pub(super) fn monthly_production(
             } else {
                 None
             };
+            let kept = payday_plan::month_of_inputs(
+                rules,
+                building,
+                building_index,
+                &locks,
+                date.year,
+                &place.prices_milli,
+                lamps.get(&building_index).copied(),
+            )?;
             let overflow = pay_committed_wages_with_locks(
                 rules,
                 &place.prices_milli,
@@ -466,6 +487,7 @@ pub(super) fn monthly_production(
                 month_days,
                 &owner_shares[building_index],
                 &locks,
+                &kept,
                 Some(&recipe_output),
                 recipe_rates,
                 Some(&worked_days),
@@ -488,6 +510,7 @@ pub(super) fn monthly_production(
         }
         // Once the closing payday and clip routing finish, every remaining unit is old stock.
         for building in &mut place.buildings {
+            settle_unpaid_draws(building);
             building.monthly_make.clear();
             building.labour_days.clear();
             building.recipe_state.monthly_inputs.clear();

@@ -1,9 +1,12 @@
 //! Payday credits.
 
+#[cfg(test)]
+use super::payday_plan;
 use super::{
     BuildingState, DataError, PopState, Rules, contracts, daily_production, food_credit,
-    largest_remainder, missing_data, receive_pop, resolve_owner_shares_for, spoilage, wages,
-    workshop_earnings,
+    largest_remainder, missing_data,
+    payday_plan::{Payment, Source},
+    receive_pop, resolve_owner_shares_for, spoilage, workshop_earnings,
 };
 
 /// What one payday-style split of a building's output left to settle: the wages' worth, and for each good the amounts that did
@@ -193,39 +196,44 @@ pub(super) fn settle_claim_class_with_locks(
     output_lots: &mut [std::collections::VecDeque<food_credit::CreditLot>],
 ) -> Result<(), DataError> {
     let mut wages = vec![0; rules.goods.len()];
-    settle_claim_class_traced(
-        rules,
-        prices,
-        pops,
-        building,
-        output,
-        claims,
-        allow_stock,
-        building_index,
-        overflow,
-        locks,
-        owners,
-        output_lots,
-        &mut wages,
-    )
+    let mut lots = payday_plan::Lots::of(rules, building, building_index, output, locks)?;
+    let mut payments = Vec::new();
+    payday_plan::pay(prices, &mut lots, claims, allow_stock, &mut payments)?;
+    for payment in payments {
+        book_payment(
+            rules,
+            prices,
+            pops,
+            building,
+            output,
+            payment,
+            building_index,
+            overflow,
+            locks,
+            owners,
+            output_lots,
+            &mut wages,
+        )?;
+    }
+    Ok(())
 }
 
+/// Move the units of one planned payment, with their ages, food credits, overflow and earnings.
 #[expect(
     clippy::too_many_arguments,
-    reason = "Payday settles the claim and its stock movements together."
+    reason = "A payment moves its units between the store, the homes and the ledgers together."
 )]
 #[expect(
     clippy::too_many_lines,
     reason = "This operation validates or settles its related holdings together. "
 )]
-pub(super) fn settle_claim_class_traced(
+pub(super) fn book_payment(
     rules: &Rules,
     prices: &[u64],
     pops: &mut [PopState],
     building: &mut BuildingState,
     output: &mut [u64],
-    claims: &mut [u64],
-    allow_stock: bool,
+    payment: Payment,
     building_index: usize,
     overflow: &mut PendingOverflow,
     locks: &contracts::PlaceEstateLocks,
@@ -233,147 +241,110 @@ pub(super) fn settle_claim_class_traced(
     output_lots: &mut [std::collections::VecDeque<food_credit::CreditLot>],
     wages: &mut [u64],
 ) -> Result<(), DataError> {
-    // Fresh clip remains a virtual output until it has paid wages. Existing
-    // month-make is already in stock; creditors use it before old stock and
-    // owners may use it, but may never take old stock.
-    for source in 0..=if allow_stock { 2 } else { 1 } {
-        for (good, output_units) in output.iter_mut().enumerate() {
-            if rules
-                .herd_species
-                .iter()
-                .any(|species| species.animal == rules.goods[good].id)
-            {
-                continue;
-            }
-            let id = u32::try_from(good)
-                .map_err(|_| missing_data("wages.estate".into(), "good index overflow"))?;
-            let split = locks
-                .building_good_split(building_index, id)
-                .ok_or_else(|| missing_data("wages.estate".into(), "invalid building lock"))?;
-            let available = if source == 0 {
-                *output_units
+    let Payment {
+        hired,
+        source,
+        good,
+        units,
+    } = payment;
+    let id = u32::try_from(good)
+        .map_err(|_| missing_data("wages.estate".into(), "good index overflow"))?;
+    let split = locks
+        .building_good_split(building_index, id)
+        .ok_or_else(|| missing_data("wages.estate".into(), "invalid building lock"))?;
+    let price = *prices
+        .get(good)
+        .ok_or_else(|| missing_data("wages.prices".into(), "missing price"))?;
+    let from_store = source != Source::Clip;
+    let mut contributions = Vec::new();
+    let mut source_remaining = building
+        .storehouse_accounts
+        .as_ref()
+        .map_or(building.stock[good], |accounts| accounts.communal[good]);
+    let mut spent = 0_u64;
+    let mut taken_home = 0_u64;
+    for (pop, units) in units.into_iter().enumerate() {
+        if units == 0 {
+            continue;
+        }
+        spent = spent
+            .checked_add(units)
+            .ok_or_else(|| missing_data("wages.delivery".into(), "units overflow"))?;
+        let mut lots = if from_store {
+            let kcal = units
+                .checked_mul(rules.goods[good].kcal)
+                .ok_or_else(|| missing_data("food.credit".into(), "stock credit overflow"))?;
+            vec![
+                food_credit::CreditLot::new(units, kcal)
+                    .ok_or_else(|| missing_data("food.credit".into(), "invalid stock lot"))?,
+            ]
+        } else {
+            food_credit::take_lots(&mut output_lots[good], units)
+                .ok_or_else(|| missing_data("food.credit".into(), "output lots underflow"))?
+        };
+        if from_store {
+            let mut age = spoilage::Ages::default();
+            let ages = if building.storehouse_accounts.is_some() {
+                &mut building.recipe_state.communal_spoilage
             } else {
-                let physical = building
-                    .storehouse_accounts
-                    .as_ref()
-                    .map_or(building.stock[good], |accounts| accounts.communal[good]);
-                let made = building.monthly_make.get(&id).copied().unwrap_or(0);
-                if source == 1 {
-                    made.checked_sub(split.made)
-                } else {
-                    physical
-                        .checked_sub(made)
-                        .and_then(|old| old.checked_sub(split.old))
-                }
-                .ok_or_else(|| missing_data("wages.estate".into(), "invalid building lock"))?
+                &mut building.recipe_state.stock_spoilage
             };
-            let price = *prices
-                .get(good)
-                .ok_or_else(|| missing_data("wages.prices".into(), "missing price"))?;
-            let allocations = wages::allocate_claims(claims, price, available);
-            let mut contributions = Vec::new();
-            let mut source_remaining = building
-                .storehouse_accounts
-                .as_ref()
-                .map_or(building.stock[good], |accounts| accounts.communal[good]);
-            let mut spent = 0_u64;
-            let mut taken_home = 0_u64;
-            for (pop, units) in allocations.into_iter().enumerate() {
-                if units == 0 {
-                    continue;
-                }
-                spent = spent
-                    .checked_add(units)
-                    .ok_or_else(|| missing_data("wages.delivery".into(), "units overflow"))?;
-                claims[pop] -= units * price;
-                let mut lots =
-                    if source == 0 {
-                        food_credit::take_lots(&mut output_lots[good], units).ok_or_else(|| {
-                            missing_data("food.credit".into(), "output lots underflow")
-                        })?
-                    } else {
-                        let kcal = units.checked_mul(rules.goods[good].kcal).ok_or_else(|| {
-                            missing_data("food.credit".into(), "stock credit overflow")
-                        })?;
-                        vec![food_credit::CreditLot::new(units, kcal).ok_or_else(|| {
-                            missing_data("food.credit".into(), "invalid stock lot")
-                        })?]
-                    };
-                if source != 0 {
-                    let mut age = spoilage::Ages::default();
-                    let ages = if building.storehouse_accounts.is_some() {
-                        &mut building.recipe_state.communal_spoilage
-                    } else {
-                        &mut building.recipe_state.stock_spoilage
-                    };
-                    ages.transfer(&mut age, id, source_remaining, units, 0, 1)
-                        .ok_or_else(|| {
-                            missing_data("wages.spoilage".into(), "invalid stock age")
-                        })?;
-                    source_remaining = source_remaining.checked_sub(units).ok_or_else(|| {
-                        missing_data("wages.spoilage".into(), "stock age underflow")
-                    })?;
-                    lots[0].spoilage_age = age.get(id);
-                }
-                for mut lot in lots {
-                    let before = pops[pop].stock[good];
-                    let rest = receive_pop(rules, &mut pops[pop], good, lot.units)?;
-                    let accepted = lot.units - rest;
-                    taken_home = taken_home
-                        .checked_add(accepted)
-                        .ok_or_else(|| missing_data("wages.delivery".into(), "units overflow"))?;
-                    let mut age = spoilage::Ages::default();
-                    age.set(id, lot.spoilage_age);
-                    age.transfer(
-                        &mut pops[pop].consumption.stock_spoilage,
-                        id,
-                        lot.units,
-                        accepted,
-                        before,
-                        1,
-                    )
-                    .ok_or_else(|| missing_data("wages.spoilage".into(), "invalid worker age"))?;
-                    let accepted_kcal = take_food_credit(&mut lot, accepted)?;
-                    if source == 0 || allow_stock {
-                        record_food_kcal(&mut pops[pop], accepted_kcal)?;
-                    }
-                    if rest > 0 {
-                        lot.owner_move = (source != 0 && !allow_stock).then_some(price);
-                        contributions.push((Some(pop), lot));
-                    }
-                }
+            ages.transfer(&mut age, id, source_remaining, units, 0, 1)
+                .ok_or_else(|| missing_data("wages.spoilage".into(), "invalid stock age"))?;
+            source_remaining = source_remaining
+                .checked_sub(units)
+                .ok_or_else(|| missing_data("wages.spoilage".into(), "stock age underflow"))?;
+            lots[0].spoilage_age = age.get(id);
+        }
+        for mut lot in lots {
+            let before = pops[pop].stock[good];
+            let rest = receive_pop(rules, &mut pops[pop], good, lot.units)?;
+            let accepted = lot.units - rest;
+            taken_home = taken_home
+                .checked_add(accepted)
+                .ok_or_else(|| missing_data("wages.delivery".into(), "units overflow"))?;
+            let mut age = spoilage::Ages::default();
+            age.set(id, lot.spoilage_age);
+            age.transfer(
+                &mut pops[pop].consumption.stock_spoilage,
+                id,
+                lot.units,
+                accepted,
+                before,
+                1,
+            )
+            .ok_or_else(|| missing_data("wages.spoilage".into(), "invalid worker age"))?;
+            let accepted_kcal = take_food_credit(&mut lot, accepted)?;
+            if !from_store || hired {
+                record_food_kcal(&mut pops[pop], accepted_kcal)?;
             }
-            if source == 0 {
-                *output_units -= spent;
-            } else {
-                if allow_stock {
-                    record_shared_food_payment(rules, pops, owners, good, spent)?;
-                }
-                daily_production::debit_building(
-                    building,
-                    good,
-                    spent,
-                    split,
-                    if source == 1 {
-                        daily_production::DrawSource::Owner
-                    } else {
-                        daily_production::DrawSource::Ordinary
-                    },
-                )
-                .ok_or_else(|| missing_data("wages.delivery".into(), "invalid building stock"))?;
-            }
-            if allow_stock {
-                workshop_earnings::income(rules, building, good, spent, price)?;
-            } else {
-                workshop_earnings::taken_home(rules, building, good, taken_home, price)?;
-            }
-            wages[good] = wages[good]
-                .checked_add(spent)
-                .ok_or_else(|| missing_data("ledger.wages".into(), "wage total overflow"))?;
-            if !contributions.is_empty() {
-                overflow.push((building_index, good, contributions));
+            if rest > 0 {
+                lot.owner_move = (from_store && !hired).then_some(price);
+                contributions.push((Some(pop), lot));
             }
         }
+    }
+    if from_store {
+        if hired {
+            record_shared_food_payment(rules, pops, owners, good, spent)?;
+        }
+        daily_production::debit_building(building, good, spent, split, source.into())
+            .ok_or_else(|| missing_data("wages.delivery".into(), "invalid building stock"))?;
+    } else {
+        output[good] = output[good]
+            .checked_sub(spent)
+            .ok_or_else(|| missing_data("wages.delivery".into(), "output underflow"))?;
+    }
+    if hired {
+        workshop_earnings::income(rules, building, good, spent, price)?;
+    } else {
+        workshop_earnings::taken_home(rules, building, good, taken_home, price)?;
+    }
+    wages[good] = wages[good]
+        .checked_add(spent)
+        .ok_or_else(|| missing_data("ledger.wages".into(), "wage total overflow"))?;
+    if !contributions.is_empty() {
+        overflow.push((building_index, good, contributions));
     }
     Ok(())
 }

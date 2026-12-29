@@ -3,11 +3,112 @@
 use super::{DataError, Rules, missing_data};
 use crate::{
     spoilage,
-    start_levels::{KEEPS_DAYS, MONTH_DAYS, YEAR_DAYS, by_month},
+    start_levels::{KEEPS_DAYS, MONTH_DAYS, YEAR_DAYS, month_part},
 };
 
 /// The food a person needs in a year.
-pub(super) const YEAR_KCAL: u128 = 2400 * YEAR_DAYS;
+pub(crate) const YEAR_KCAL: u128 = 2400 * YEAR_DAYS;
+
+/// A year of one food in kcal: by the month for food that is eaten fresh, and in one sum, the last, for food that keeps.
+pub(crate) type FoodYear = [u128; 13];
+
+/// One food as people can eat it.
+pub(crate) struct Food {
+    pub(crate) good: usize,
+    pub(crate) kcal: u128,
+    /// The part of a year's units that comes in each month, for food that is eaten fresh.
+    months: Option<[(u128, u128); 12]>,
+    /// What the people may hold of it, in kcal.
+    hold: u128,
+}
+
+impl Food {
+    /// A year's `units` of the food.
+    pub(crate) fn year(&self, units: u128) -> FoodYear {
+        let mut year = [0; 13];
+        if let Some(months) = &self.months {
+            for (kcal, (part, whole)) in year.iter_mut().zip(months) {
+                *kcal = units.saturating_mul(*part) / whole * self.kcal;
+            }
+        } else {
+            year[12] = units.saturating_mul(self.kcal);
+        }
+        year
+    }
+}
+
+/// The foods among the goods that `counts` names, for so many people, in the order the count takes them: those that keep and
+/// then the fresh ones, each in the order of the goods.
+pub(crate) fn foods(
+    rules: &Rules,
+    people: u128,
+    counts: impl Fn(usize) -> bool,
+) -> Result<Vec<Food>, DataError> {
+    let (mut foods, mut fresh) = (Vec::new(), Vec::new());
+    for (index, good) in rules.goods.iter().enumerate() {
+        if good.kcal == 0 || !counts(index) {
+            continue;
+        }
+        let days = spoilage::keep_days(good.spoil_ppm)
+            .ok_or_else(|| missing_data(format!("goods.{}.spoil_ppm", good.id), "invalid rate"))?;
+        let is_fresh = days.is_some_and(|days| days < KEEPS_DAYS);
+        let kcal = u128::from(good.kcal);
+        let food = Food {
+            good: index,
+            kcal,
+            months: is_fresh
+                .then(|| std::array::from_fn(|month| month_part(rules, &good.id, month))),
+            hold: (u128::from(good.pop_limit_milli).saturating_mul(people) / 1000)
+                .saturating_mul(kcal),
+        };
+        if is_fresh {
+            fresh.push(food);
+        } else {
+            foods.push(food);
+        }
+    }
+    foods.append(&mut fresh);
+    Ok(foods)
+}
+
+/// What people can still eat in a year, in kcal: of fresh food no more than a month's part of their need, of food that keeps
+/// what they may hold, and in all no more than `year`.
+pub(crate) struct Room {
+    months: [u128; 12],
+    holds: Vec<u128>,
+    year: u128,
+}
+
+impl Room {
+    /// The room of people who need `need` and have eaten nothing yet, with no end to the year's food in all.
+    fn endless(foods: &[Food], need: u128) -> Self {
+        Self {
+            months: MONTH_DAYS.map(|days| need.saturating_mul(u128::from(days)) / YEAR_DAYS),
+            holds: foods.iter().map(|food| food.hold).collect(),
+            year: u128::MAX,
+        }
+    }
+
+    /// The same, up to their need.
+    pub(crate) fn new(foods: &[Food], need: u128) -> Self {
+        Self {
+            year: need,
+            ..Self::endless(foods, need)
+        }
+    }
+
+    /// Eat of the food at `at` as far as there is room, and return what is eaten.
+    pub(crate) fn eat(&mut self, at: usize, food: &FoodYear) -> FoodYear {
+        let mut eaten = [0; 13];
+        let rooms = self.months.iter_mut().chain([&mut self.holds[at]]);
+        for ((eaten, kcal), room) in eaten.iter_mut().zip(food).zip(rooms) {
+            *eaten = (*kcal).min(*room).min(self.year);
+            *room -= *eaten;
+            self.year -= *eaten;
+        }
+        eaten
+    }
+}
 
 /// What a trial division of a place makes, as far as its people can eat it, and what they need in a year, in kcal.
 #[derive(Clone, Copy, Debug)]
@@ -20,32 +121,17 @@ impl Division {
     /// Count the food in `made`, a year's units of every good by its index, for people who need `need`: fresh food in the
     /// month it comes and no further than that month's part of the need, and food that keeps as far as they may hold it.
     pub(crate) fn of(rules: &Rules, made: &[u128], need: u128) -> Result<Self, DataError> {
-        let people = need / YEAR_KCAL;
-        let (mut food, mut fresh) = (0_u128, [0_u128; 12]);
-        for (good, units) in rules.goods.iter().zip(made) {
-            if good.kcal == 0 || *units == 0 {
-                continue;
-            }
-            let kcal = u128::from(good.kcal);
-            let days = spoilage::keep_days(good.spoil_ppm).ok_or_else(|| {
-                missing_data(format!("goods.{}.spoil_ppm", good.id), "invalid rate")
-            })?;
-            if days.is_some_and(|days| days < KEEPS_DAYS) {
-                for (total, units) in fresh.iter_mut().zip(by_month(rules, &good.id, *units)) {
-                    *total += units * kcal;
-                }
-            } else {
-                let room = u128::from(good.pop_limit_milli).saturating_mul(people) / 1000;
-                food += room.min(*units) * kcal;
-            }
-        }
-        for (fresh, days) in fresh.iter().zip(MONTH_DAYS) {
-            food += (need.saturating_mul(u128::from(days)) / YEAR_DAYS).min(*fresh);
-        }
+        let foods = foods(rules, need / YEAR_KCAL, |good| made[good] > 0)?;
+        let mut room = Room::endless(&foods, need);
+        let food = foods
+            .iter()
+            .enumerate()
+            .flat_map(|(at, food)| room.eat(at, &food.year(made[food.good])))
+            .sum();
         Ok(Self { food, need })
     }
 
-    pub(super) const fn short(self) -> u128 {
+    pub(crate) const fn short(self) -> u128 {
         self.need.saturating_sub(self.food)
     }
 

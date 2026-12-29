@@ -262,6 +262,7 @@ fn ck724_a_forecast_counts_the_wool_and_its_money() {
             None,
             Some(&mut nominal),
             None,
+            None,
         )
         .unwrap();
         assert_eq!(slaughter[sheep], 5);
@@ -269,4 +270,74 @@ fn ck724_a_forecast_counts_the_wool_and_its_money() {
         assert!(nominal.iter().all(|made| !made.contains_key("wool")));
         assert_eq!(building.recipe_state.fleece["sheep"], 600_000);
     }
+}
+
+#[test]
+fn a_forecast_cuts_the_same_with_and_without_the_account_of_the_cuts() {
+    let rules = crate::fixtures::shipped();
+    let (kind, _, _) = sheep_butchering(&rules);
+    let definition = &rules.buildings[kind];
+    let sheep = position(&rules, "sheep");
+    let prices = base_prices(&rules);
+    let mut left_over = 0;
+    for (animals, days) in [(0, 30), (1, 30), (7, 28), (400, 31), (5_000, 30)] {
+        let mut results = Vec::new();
+        for with_account in [false, true] {
+            let mut building = flock(&rules, 100, 600_000);
+            let pools = crate::level_job_pools(definition, &building.method_levels).unwrap();
+            let staffed: Vec<_> = pools
+                .iter()
+                .map(|pool| ExactRatio::from(pool.places))
+                .collect();
+            let goods = rules.goods.len();
+            let species = rules.herd_species.len();
+            let mut surplus = vec![0; species];
+            surplus[sheep] = animals;
+            let (mut output, mut opened) = (vec![0; goods], vec![0; goods]);
+            let mut slaughter = vec![0; species];
+            let mut milk = vec![ExactRatio::ZERO; goods];
+            let mut consumed = milk.clone();
+            let mut cuts = vec![BTreeMap::new(); building.level_records.len()];
+            // Two months, so that the second begins with the carcass in hand.
+            for month in [4, 5] {
+                crate::recipe::settle_all_exact_with_nominal(
+                    &rules,
+                    definition,
+                    &mut building,
+                    &pools,
+                    &staffed,
+                    1,
+                    days,
+                    1000,
+                    month,
+                    &prices,
+                    &mut output,
+                    &mut opened,
+                    &mut slaughter,
+                    &mut vec![ExactRatio::ZERO; species],
+                    &vec![Some(0); species],
+                    None,
+                    Some(&mut surplus),
+                    Some(crate::recipe::MilkMade {
+                        made: &mut milk,
+                        alone: false,
+                    }),
+                    None,
+                    Some(&mut consumed),
+                    with_account.then_some(crate::recipe::Cutting {
+                        speeds: None,
+                        made: &mut cuts,
+                    }),
+                )
+                .unwrap();
+            }
+            assert_eq!(cuts[0].is_empty(), !with_account || animals == 0);
+            left_over += u64::from(surplus[sheep] > 0);
+            results.push((building, output, opened, slaughter, surplus, milk, consumed));
+        }
+        assert!(results[0] == results[1], "{animals} animals");
+        assert_eq!(results[0].3[sheep] > 0, animals > 0);
+    }
+    // The last flock is more than the butchers can cut.
+    assert!(left_over >= 2);
 }

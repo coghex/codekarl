@@ -3,78 +3,6 @@
 use super::*;
 
 #[test]
-fn ck499_building_pair_draw_is_atomic_and_uses_open_pantry_first() {
-    let rules = crate::fixtures::shipped();
-    let mut place = crate::fixtures::place(&rules, 1);
-    let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
-    let stone = crate::fixtures::good(&rules, "stone");
-    let wood = crate::fixtures::good(&rules, "hardwood");
-    let building = &mut place.buildings[farm];
-    building.stock[stone] = 1;
-    building
-        .recipe_state
-        .stock_spoilage
-        .set(u32::try_from(stone).unwrap(), 500_000);
-    building
-        .recipe_state
-        .pantry_milli
-        .insert("hardwood".into(), 990);
-    building
-        .recipe_state
-        .pantry_spoilage
-        .set(u32::try_from(wood).unwrap(), 990_000);
-    let stone_part = BuildingMaintenanceIngredient {
-        good_index: stone,
-        good_id: "stone",
-        needed_milli: 10,
-        free_pantry_milli: 0,
-        locks: crate::daily_production::HoldSplit::default(),
-    };
-    let wood_part = BuildingMaintenanceIngredient {
-        good_index: wood,
-        good_id: "hardwood",
-        needed_milli: 10,
-        free_pantry_milli: 990,
-        locks: crate::daily_production::HoldSplit::default(),
-    };
-    let before = building.clone();
-    let mut absent = building.clone();
-    absent.stock[stone] = 0;
-    absent
-        .recipe_state
-        .stock_spoilage
-        .set(u32::try_from(stone).unwrap(), 0);
-    let original_absent = absent.clone();
-    assert!(
-        draw_building_pair(&mut absent, stone_part, wood_part)
-            .unwrap()
-            .is_none()
-    );
-    assert_eq!(absent, original_absent);
-    let draw = draw_building_pair(building, stone_part, wood_part)
-        .unwrap()
-        .unwrap();
-    assert_eq!((draw[0].opened_units, draw[1].opened_units), (1, 0));
-    assert_eq!(building.stock[stone], before.stock[stone] - 1);
-    assert_eq!(building.recipe_state.pantry_milli["stone"], 990);
-    assert_eq!(building.recipe_state.pantry_milli["hardwood"], 980);
-    assert_eq!(
-        building
-            .recipe_state
-            .pantry_spoilage
-            .get(u32::try_from(stone).unwrap()),
-        495_000_000
-    );
-    assert_eq!(
-        building
-            .recipe_state
-            .pantry_spoilage
-            .get(u32::try_from(wood).unwrap()),
-        980_000
-    );
-}
-
-#[test]
 fn ck499_straw_upkeep_ceil_carries_prepaid_excess_across_reload() {
     use ck_sim::exact_ratio::ExactRatio as R;
     use ck_sim::{Canonical, Reader};
@@ -281,60 +209,6 @@ fn ck499_building_classes_include_untagged_goods_and_refuse_overlap() {
     assert!(
         error.problem.contains("wood") && error.problem.contains("stone"),
         "{error:?}"
-    );
-}
-
-#[test]
-fn ck499_structural_pair_is_atomic_with_fractional_carries() {
-    use ck_sim::exact_ratio::ExactRatio as R;
-    let rules = crate::fixtures::shipped();
-    let mut place = crate::fixtures::place(&rules, 1);
-    let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
-    let wood = crate::fixtures::good(&rules, "hardwood");
-    let stone = crate::fixtures::good(&rules, "stone");
-    place.buildings[farm].stock[wood] = 1;
-    let item = |index, id| BuildingMaintenanceIngredient {
-        good_index: index,
-        good_id: id,
-        needed_milli: 0,
-        free_pantry_milli: 0,
-        locks: crate::daily_production::HoldSplit::default(),
-    };
-    let need = R::from_signed(31, 3);
-    let before = place.buildings[farm].clone();
-    assert!(
-        draw_building_structural_pair(
-            &mut place.buildings[farm],
-            item(wood, "hardwood"),
-            &need,
-            item(stone, "stone"),
-            &need
-        )
-        .unwrap()
-        .is_none()
-    );
-    assert_eq!(place.buildings[farm], before);
-    place.buildings[farm].stock[stone] = 1;
-    let paid = draw_building_structural_pair(
-        &mut place.buildings[farm],
-        item(wood, "hardwood"),
-        &need,
-        item(stone, "stone"),
-        &need,
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(paid[0].supplied_milli, need);
-    assert_eq!(paid[1].supplied_milli, need);
-    assert_eq!(place.buildings[farm].stock[wood], 0);
-    assert_eq!(place.buildings[farm].stock[stone], 0);
-    assert_eq!(
-        place.buildings[farm].condition.upkeep_prepaid[&(u32::try_from(wood).unwrap())].0,
-        R::from_signed(2, 3)
-    );
-    assert_eq!(
-        place.buildings[farm].condition.upkeep_prepaid[&(u32::try_from(stone).unwrap())].0,
-        R::from_signed(2, 3)
     );
 }
 

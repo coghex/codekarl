@@ -318,13 +318,8 @@ pub(super) fn draw_with_locks(
     if holding >= need.checked_mul(60).ok_or_else(fail)? {
         return Ok(());
     }
-    let view = if locks.is_empty() {
-        None
-    } else {
-        Some(locks.supply_view(place, rules).ok_or_else(fail)?)
-    };
-    let (_, protected) =
-        crate::building_supply_protection(rules, view.as_ref().unwrap_or(place), prices)?;
+    let buildings = crate::unlocked_buildings(rules, place, locks).ok_or_else(fail)?;
+    let protected = crate::unlocked_supply_protection(rules, place, &buildings, prices)?;
     let target = need.checked_mul(365).ok_or_else(fail)?;
     for building_index in crate::needs_draw_order(&place.buildings) {
         if holding >= target {

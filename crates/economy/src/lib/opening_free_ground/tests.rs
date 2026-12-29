@@ -20,6 +20,14 @@ fn rules(milli: u64) -> Rules {
     rules
 }
 
+/// The same rules where every head of a peasant pop is an adult, so that a place has people for all its levels (CK-815).
+fn all_adults(mut rules: Rules) -> Rules {
+    for kind in &mut rules.pop_types {
+        kind.dependent_pm = 0;
+    }
+    rules
+}
+
 /// A map of one metre a cell with a place at its corner, and so many free cells of a kind at each distance.
 fn around(free: &[(u32, CutGround, u32)]) -> OreReach {
     const COLUMNS: u32 = 3_010;
@@ -303,6 +311,7 @@ fn a_look_ahead_holds_nothing_and_the_earlier_place_takes_the_cells() {
         rules: &rules,
         quality_pm: &quality,
         calendar: (768, 9),
+        people: None,
     };
     let budget = land_claims::LandBudget::new(&land);
     let free = FreeGround::of(&rules, &land, &BTreeSet::new());
@@ -407,6 +416,7 @@ fn a_level_makes_its_factor_from_the_choice_to_the_projection_and_the_capacity()
         rules: &rules,
         quality_pm: &quality,
         calendar: (768, 9),
+        people: None,
     };
     let credit = |factor| StartDemand::fuel_credit(&rules, &by_need.output(factor).unwrap());
     assert_eq!((credit(1000), credit(500)), (12_000_000, 6_000_000));
@@ -451,6 +461,7 @@ fn herds_that_take_the_wood_counted_before_them_leave_the_place_short_and_named(
         rules: &rules,
         quality_pm: &quality,
         calendar: (768, 9),
+        people: None,
     };
     let free = FreeGround::of(&rules, &land, &BTreeSet::new());
     let wood = by_need.wood_in_reach(&free, &budget, 8_760_000);
@@ -513,6 +524,7 @@ fn an_island_place_starts_with_a_level_across_the_water_and_its_boat() {
         rules: &rules,
         quality_pm: &quality,
         calendar: (768, 9),
+        people: None,
     };
     let budget = land_claims::LandBudget::new(&island);
     let free = FreeGround::of(&rules, &island, &BTreeSet::new());
@@ -540,6 +552,7 @@ fn a_listed_camp_on_own_forest_across_the_water_has_a_boat() {
         rules: &rules,
         quality_pm: &quality,
         calendar: (768, 9),
+        people: None,
     };
     let made = by_need.output(811).unwrap();
     assert_eq!(StartDemand::fuel_credit(&rules, &made), 9_732_000);

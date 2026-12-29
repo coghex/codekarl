@@ -1,10 +1,10 @@
-//! Historic payday receipts and the six-hop surplus route, with proportional ages.
+//! Historic payday receipts and their surplus route, with proportional ages.
 
-use super::{Receipts, caps::CapTable, error};
+use super::{Receipts, error};
 use crate::{
-    BuildingState, DataError, PlaceState, PopState, ReceiptCaps, Rules, open_to_surplus,
-    receive_building_with_caps, receive_pop, receive_storehouse_with_caps, split_with_caps,
-    spoilage::Ages, storehouse_physical_stock_checked,
+    BuildingState, DataError, PlaceState, PopState, Reach, ReceiptCaps, Route, Rules, Surplus,
+    building_room, open_to_surplus, place_surplus, receive_building_with_caps, receive_pop,
+    receive_storehouse_with_caps, spoilage::Ages, storehouse_physical_stock_checked,
 };
 
 /// Stock withdrawn for one recipient, including the age that travels with it.
@@ -19,7 +19,6 @@ impl Lot {
     pub(super) fn withdraw(
         rules: &Rules,
         building: &mut BuildingState,
-        make: &mut u64,
         good: usize,
         units: u64,
     ) -> Result<Self, DataError> {
@@ -34,8 +33,6 @@ impl Lot {
         ages.transfer(&mut age, key, stock[good], units, 0, 1)
             .ok_or_else(|| error("invalid payday withdrawal age"))?;
         stock[good] -= units;
-        // Retire old stock before any of the month's make.
-        *make = (*make).min(stock[good]);
         if let Some(accounts) = &building.storehouse_accounts {
             building.stock = storehouse_physical_stock_checked(rules, accounts)?;
         }
@@ -78,17 +75,13 @@ impl Lot {
         offer: u64,
         caps: &impl ReceiptCaps,
     ) -> Result<(), DataError> {
-        let before = building
-            .storehouse_accounts
-            .as_ref()
-            .map_or(building.stock[self.good], |a| a.communal[self.good]);
+        let before = building.stock[self.good];
         let left = receive_building_with_caps(rules, building, self.good, offer, caps)?;
-        let ages = if building.storehouse_accounts.is_some() {
-            &mut building.recipe_state.communal_spoilage
-        } else {
-            &mut building.recipe_state.stock_spoilage
-        };
-        self.transfer(ages, before, offer - left)
+        self.transfer(
+            &mut building.recipe_state.stock_spoilage,
+            before,
+            offer - left,
+        )
     }
 
     fn receive_account(
@@ -128,148 +121,104 @@ impl Lot {
         Ok(())
     }
 
-    fn split_buildings(
-        &mut self,
-        rules: &Rules,
-        buildings: &mut [BuildingState],
-        weighted: &[(usize, u64)],
-        table: &CapTable,
-    ) -> Result<(), DataError> {
-        let weights = weighted
-            .iter()
-            .map(|&(_, weight)| weight)
-            .collect::<Vec<_>>();
-        let caps = weighted
-            .iter()
-            .map(|&(index, _)| {
-                let mut projected = buildings[index].clone();
-                let offered = open_to_surplus(rules, &projected, self.good, self.remaining)?;
-                let left = receive_building_with_caps(
-                    rules,
-                    &mut projected,
-                    self.good,
-                    offered,
-                    &table.at(index),
-                )?;
-                Ok(offered - left)
-            })
-            .collect::<Result<Vec<_>, DataError>>()?;
-        let shares = split_with_caps(self.remaining, &weights, &caps).map_err(error)?;
-        for (&(index, _), share) in weighted.iter().zip(shares) {
-            self.receive_building(rules, &mut buildings[index], share, &table.at(index))?;
-        }
-        Ok(())
-    }
-
-    /// Ownership is the read-only snapshot shared by all payments this month. The building that paid takes part like any other: the lot
-    /// is out of its store by now, and what comes back is a receipt and not make (CK-709).
+    /// Place what the pop's store did not take, and return the units lost. Ownership is the read-only snapshot shared by all
+    /// payments this month. The building that paid takes part like any other: the lot is out of its store by now, and what comes back
+    /// is a receipt and not make (CK-709).
     pub(super) fn route(
-        mut self,
+        self,
         rules: &Rules,
         place: &mut PlaceState,
         owners: &[Vec<u64>],
         giver: usize,
         receipts: &Receipts,
     ) -> Result<u64, DataError> {
-        if self.remaining == 0 {
-            return Ok(0);
-        }
-        if let Some(index) = place
-            .buildings
-            .iter()
-            .position(|b| b.storehouse_accounts.is_some())
-        {
-            self.receive_account(
-                rules,
-                &mut place.buildings[index],
+        let mut goods = PaydaySurplus {
+            lot: self,
+            rules,
+            place,
+            receipts,
+        };
+        place_surplus(
+            &mut goods,
+            &Route {
                 giver,
-                &receipts.caps.at(index),
-            )?;
+                shares: owners,
+                left_out: None,
+                no_alms: &[],
+                accounts: true,
+                reach: Reach::Alms,
+            },
+        )?;
+        Ok(goods.lot.remaining)
+    }
+}
+
+/// A payday lot on its way through the place of the replayed year.
+struct PaydaySurplus<'a> {
+    lot: Lot,
+    rules: &'a Rules,
+    place: &'a mut PlaceState,
+    receipts: &'a Receipts,
+}
+
+impl Surplus for PaydaySurplus<'_> {
+    fn rules(&self) -> &Rules {
+        self.rules
+    }
+
+    fn buildings(&self) -> &[BuildingState] {
+        &self.place.buildings
+    }
+
+    fn good(&self) -> usize {
+        self.lot.good
+    }
+
+    fn left(&self) -> u64 {
+        self.lot.remaining
+    }
+
+    fn room(&self, index: usize) -> Result<u64, DataError> {
+        let building = &self.place.buildings[index];
+        let (good, left) = (self.lot.good, self.lot.remaining);
+        let offered = open_to_surplus(self.rules, building, &building.stock, good, left)?;
+        building_room(
+            self.rules,
+            building,
+            good,
+            offered,
+            &self.receipts.caps.at(index),
+        )
+    }
+
+    fn give_building(&mut self, index: usize, offered: u64) -> Result<(), DataError> {
+        self.lot.receive_building(
+            self.rules,
+            &mut self.place.buildings[index],
+            offered,
+            &self.receipts.caps.at(index),
+        )
+    }
+
+    fn give_account(&mut self, index: usize, pop: usize) -> Result<(), DataError> {
+        if self.lot.remaining == 0 {
+            return Ok(());
         }
-        let owns = owners.iter().any(|shares| shares[giver] > 0);
-        let mut tried = vec![false; place.buildings.len()];
-        if self.remaining > 0 {
-            let weighted = place
-                .buildings
-                .iter()
-                .enumerate()
-                .filter_map(|(index, building)| {
-                    if building.storage.is_some() {
-                        return None;
-                    }
-                    let weight = if owns {
-                        owners[index][giver]
-                    } else {
-                        building
-                            .employment
-                            .get(giver)
-                            .map_or(0, |entry| entry.workers)
-                    };
-                    if weight == 0 {
-                        return None;
-                    }
-                    tried[index] = true;
-                    Some((index, weight))
-                })
-                .collect::<Vec<_>>();
-            self.split_buildings(rules, &mut place.buildings, &weighted, &receipts.caps)?;
-        }
-        if owns && self.remaining > 0 {
-            let mut storage = place
-                .buildings
-                .iter()
-                .enumerate()
-                .filter_map(|(index, b)| {
-                    (b.storage.is_some() && owners[index][giver] > 0).then_some((
-                        b.kind != "granary",
-                        std::cmp::Reverse(owners[index][giver]),
-                        index,
-                    ))
-                })
-                .collect::<Vec<_>>();
-            storage.sort_unstable();
-            for (_, _, index) in storage {
-                self.receive_building(
-                    rules,
-                    &mut place.buildings[index],
-                    self.remaining,
-                    &receipts.caps.at(index),
-                )?;
-                if self.remaining == 0 {
-                    return Ok(0);
-                }
-            }
-        }
-        if self.remaining > 0 {
-            let church = place
-                .buildings
-                .iter()
-                .enumerate()
-                .filter_map(|(index, b)| {
-                    (!tried[index]
-                        && b.storage.is_none()
-                        && b.levels > 0
-                        && rules
-                            .buildings
-                            .iter()
-                            .any(|def| def.id == b.kind && def.church))
-                    .then_some((index, u64::from(b.levels)))
-                })
-                .collect::<Vec<_>>();
-            self.split_buildings(rules, &mut place.buildings, &church, &receipts.caps)?;
-        }
-        if self.remaining > 0 {
-            // Payday has no same-day receipts yet. Use the daily route's historical
-            // alms computation rather than the live pantry and last-food-burn fields.
-            for index in receipts.historical_alms_order(rules, place)? {
-                if index != giver {
-                    self.receive_pop(rules, &mut place.pops[index])?;
-                }
-                if self.remaining == 0 {
-                    break;
-                }
-            }
-        }
-        Ok(self.remaining)
+        self.lot.receive_account(
+            self.rules,
+            &mut self.place.buildings[index],
+            pop,
+            &self.receipts.caps.at(index),
+        )
+    }
+
+    fn give_pop(&mut self, index: usize) -> Result<(), DataError> {
+        self.lot
+            .receive_pop(self.rules, &mut self.place.pops[index])
+    }
+
+    // Payday has no same-day receipts yet. The order uses the historical food and burn, not the live pantry fields.
+    fn alms_order(&self) -> Result<Vec<usize>, DataError> {
+        self.receipts.historical_alms_order(self.rules, self.place)
     }
 }

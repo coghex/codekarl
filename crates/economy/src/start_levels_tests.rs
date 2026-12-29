@@ -141,16 +141,12 @@ fn building(id: &str, mut methods: Vec<Method>) -> BuildingType {
     };
     for method in &mut methods {
         method.jobs = match id {
-            "monastery" => vec![
-                job("prior", 1, &["clergy"], true),
-                job("monks", 5, &["clergy"], false),
-                job("field_hands", 5, &["labourer"], false),
-            ],
             "demesne" => vec![
                 job("steward", 1, &["noble", "labourer"], true),
                 job("field_hands", 10, &["labourer"], false),
             ],
-            _ => vec![job("peasant_labour", 10, &["peasant"], false)],
+            // One person works a level, so that a place's people never run out before its needs do (CK-815).
+            _ => vec![job("peasant_labour", 1, &["peasant"], false)],
         };
     }
     BuildingType {
@@ -188,7 +184,7 @@ fn pop_type(id: &str, fuel_need_milli_day: u64) -> PopType {
     PopType {
         opening_credit_pm: Some([0, 1000]),
         id: id.to_owned(),
-        dependent_pm: 400,
+        dependent_pm: 0,
         min_wage_pm: 0,
         births_pm_year: 67,
         worker_deaths_pm_year: 20,

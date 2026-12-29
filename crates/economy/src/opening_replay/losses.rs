@@ -1,6 +1,8 @@
 //! Daily holding-specific spoilage, keeping retained make within physical stock.
 
-use super::{PlaceLedger, add, caps::CapTable, error, pantry::Pantries};
+use super::{
+    PlaceLedger, add, caps::CapTable, error, make::MonthMake, pantry::Pantries, workers_part,
+};
 use crate::{
     DataError, PlaceState, Rules, open_stack,
     spoilage::{self, Ages},
@@ -37,7 +39,7 @@ fn spoil_holding(
 pub(super) fn spoil(
     rules: &Rules,
     place: &mut PlaceState,
-    monthly_make: &mut [Vec<u64>],
+    monthly_make: &mut MonthMake,
     ledger: &mut PlaceLedger,
     pantries: &mut Pantries,
     caps: &CapTable,
@@ -53,7 +55,11 @@ pub(super) fn spoil(
             &mut ledger.physical_loss,
         )?;
     }
-    for (b, (building, make)) in place.buildings.iter_mut().zip(monthly_make).enumerate() {
+    for (b, building) in place.buildings.iter_mut().enumerate() {
+        let part = monthly_make.part.foods(b).into_iter();
+        let before = part
+            .map(|g| (g, workers_part::stock(building, g)))
+            .collect::<Vec<_>>();
         let def = rules
             .buildings
             .iter()
@@ -106,8 +112,14 @@ pub(super) fn spoil(
         };
         // Old stock is lost first. Only the part of loss in excess of old
         // stock can reduce the month's retained make.
-        for (made, &remaining) in make.iter_mut().zip(retained_stock) {
+        for (made, &remaining) in monthly_make.kept[b].iter_mut().zip(retained_stock) {
             *made = (*made).min(remaining);
+        }
+        // What the workers have in the store spoils as the rest of it does.
+        for (g, held) in before {
+            monthly_make
+                .part
+                .spoil(b, g, held, held - retained_stock[g])?;
         }
     }
     Ok(())

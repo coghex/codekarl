@@ -92,10 +92,14 @@ pub fn complete_stage_a(
         .map(|location| StageAInput {
             place_id: &location.id,
             land: &location.land,
+            latitude_e4: location.latitude_e4,
         })
         .collect::<Vec<_>>();
     let mut next = state.clone();
     fill_house_places(rules, data, locations, start, people, &mut next)?;
+    for place in &mut next.places {
+        place.opening_food.clear();
+    }
     let mut result = replay_world(rules, &mut next, start, &inputs)?;
     result.0.staffing = opening_staffing_report(rules, &next)?;
     for (place, location) in next.places.iter_mut().zip(locations) {

@@ -379,6 +379,9 @@ pub(super) fn gameplay_scheduler_with_rules(
     }
     if let Some(rules) = rules {
         let trade_quality = quality_by_place.clone();
+        let trade_latitudes = weather
+            .as_deref()
+            .map_or_else(BTreeMap::new, WeatherData::latitudes);
         let ageing_phases = phases.clone();
         scheduler
             .register(
@@ -432,6 +435,7 @@ pub(super) fn gameplay_scheduler_with_rules(
             Arc::clone(&rules),
             trade_routes,
             trade_quality,
+            trade_latitudes,
             phases,
         );
     } else {

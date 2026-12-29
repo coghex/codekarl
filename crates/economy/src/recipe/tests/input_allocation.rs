@@ -8,7 +8,7 @@ fn q(n: i64, d: i64) -> ExactRatio {
 
 #[test]
 fn different_pooled_recipes_fill_the_first_level_before_the_second() {
-    let mut allocation = OutputAttribution::new(1, 2);
+    let mut allocation = OutputAttribution::new(1, 2, None);
     allocation.remaining[0] = vec![(0, q(1, 1)), (1, q(1, 1))];
     let empty = BTreeMap::new();
     let first = BTreeMap::from([("cow_cheese".into(), q(1000, 1))]);

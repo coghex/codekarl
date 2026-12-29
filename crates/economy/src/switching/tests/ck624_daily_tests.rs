@@ -120,9 +120,12 @@ fn ck624_joint_daily_active_contract_late_error_retry_and_thread_parity() {
     // CK-802 adds two more, bone and sheepskins.
     // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
     // CK-792 adds `keeping` to each place of the pending supper; the ledger is unchanged.
+    // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
+    // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
+    // CK-778 adds `local_tools` to each building's state. Nothing else moves.
     assert_eq!(
         one,
-        (15_392_507_221_593_962_048, 10_240_550_561_212_798_864)
+        (14_056_314_241_948_583_969, 10_240_550_561_212_798_864)
     );
 }
 
@@ -146,6 +149,8 @@ fn ck624_non_joint_daily_active_contract_matches_accepted() {
     )
     .unwrap();
     assert_contract_payment(&state, &actual, oats, number);
+    // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
+    // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     assert_eq!(
         (
             digest(&format!("{state:?}")),
@@ -156,7 +161,9 @@ fn ck624_non_joint_daily_active_contract_matches_accepted() {
         // CK-802 adds two more, bone and sheepskins.
         // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
         // CK-792 adds `keeping` to each place of the pending supper; the ledger is unchanged.
+        // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
+        // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-820 adds a good, soap.
-        (2_436_661_399_217_862_626, 10_240_550_561_212_798_864)
+        (16_553_324_248_277_579_915, 10_240_550_561_212_798_864)
     );
 }

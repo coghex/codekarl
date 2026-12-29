@@ -37,7 +37,7 @@ fn daily_receipts_follow_all_five_hops_and_only_own_make_is_retained() {
     assert_eq!(receipts.route(&rules, &place, 0, g, 100).unwrap(), 35);
     assert_eq!(receipts.today_own_make[0][g], 10);
     assert_eq!(place, before);
-    let mut make = MonthMake::new(&rules, &place);
+    let mut make = MonthMake::new(&rules, &place).unwrap();
     receipts.commit(&rules, &mut place, &mut make).unwrap();
     assert_eq!(place.buildings[0].stock[g], source_cap);
     assert_eq!(place.buildings[1].stock[g], downstream_cap);
@@ -48,8 +48,14 @@ fn daily_receipts_follow_all_five_hops_and_only_own_make_is_retained() {
             .as_ref()
             .unwrap()
             .communal[g],
-        house_cap
+        house_cap - 30
     );
+    // The farm's owner takes the storehouse's last room in its own account (CK-661).
+    assert_eq!(
+        crate::tests::owner_order::account_units(&place, house, 0, g),
+        30
+    );
+    assert_eq!(place.buildings[house].stock[g], house_cap);
     assert_eq!(
         make.kept.iter().map(|m| m[g]).collect::<Vec<_>>(),
         vec![10, 0, 0]
@@ -133,6 +139,15 @@ fn historical_alms_order_includes_accounts_and_receipts_and_uses_historical_burn
     );
 }
 
+/// Nobody lives here, so nobody owns the buildings or takes alms.
+fn empty_pops(place: &mut PlaceState) {
+    for pop in &mut place.pops {
+        pop.workers = 0;
+        pop.dependents = 0;
+        pop.cells = crate::population::Population::default();
+    }
+}
+
 #[test]
 fn same_day_receipts_share_indoor_volume() {
     let mut rules = shipped();
@@ -146,7 +161,7 @@ fn same_day_receipts_share_indoor_volume() {
         rules.goods[g].stacked_outside = false;
     }
     let mut place = empty_fixture(&rules, building);
-    place.pops.clear();
+    empty_pops(&mut place);
     let mut receipts = Receipts::new(&rules, &place);
     assert_eq!(receipts.route(&rules, &place, 0, first, 7).unwrap(), 0);
     assert_eq!(receipts.route(&rules, &place, 0, second, 7).unwrap(), 4);
@@ -165,7 +180,7 @@ fn keeper_shortage_outside_stacking_and_communal_target_exception() {
     place.buildings[barn].employment[0]
         .jobs
         .insert("keepers".into(), 1);
-    place.pops.clear();
+    empty_pops(&mut place);
     let mut receipts = Receipts::new(&rules, &place);
     assert_eq!(receipts.route(&rules, &place, barn, g, 80).unwrap(), 30);
     assert_eq!(receipts.today_own_make[barn][g], 50);
@@ -174,7 +189,7 @@ fn keeper_shortage_outside_stacking_and_communal_target_exception() {
     rules.goods[straw].volume_ml = u64::MAX;
     let farm = farm(&rules, &[("mixed_farming", 1)], "pasture");
     let mut place = empty_fixture(&rules, farm);
-    place.pops.clear();
+    empty_pops(&mut place);
     let cap = daily_capacity::good_cap(&rules, &place.buildings[0], straw).unwrap();
     assert!(cap > 0);
     let mut receipts = Receipts::new(&rules, &place);
@@ -186,16 +201,14 @@ fn keeper_shortage_outside_stacking_and_communal_target_exception() {
 
     let wood = good(&rules, "hardwood");
     let mut place = crate::fixtures::place(&rules, 1);
-    place.pops[0].workers = 0;
-    place.pops[0].dependents = 0;
-    place.pops[0].cells = crate::population::Population::default();
+    empty_pops(&mut place);
     let source = add_building(&rules, &mut place, "farm", 0);
     let house = storehouse(&rules, &mut place);
     assert!(crate::storehouse_group(&rules.goods[wood].id).is_none());
     assert!(building_target_cap(&rules, &place.buildings[house], wood).unwrap() > 0);
     let mut receipts = Receipts::new(&rules, &place);
     assert_eq!(receipts.route(&rules, &place, source, wood, 1).unwrap(), 0);
-    let mut make = MonthMake::new(&rules, &place);
+    let mut make = MonthMake::new(&rules, &place).unwrap();
     receipts.commit(&rules, &mut place, &mut make).unwrap();
     assert_eq!(
         place.buildings[house]

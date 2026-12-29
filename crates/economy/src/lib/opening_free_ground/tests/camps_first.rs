@@ -3,7 +3,12 @@
 use super::super::camps_first::{Camps, Division};
 use super::*;
 use crate::opening_buildings::place_camp;
-use crate::opening_level_selection::HerdLevel;
+use crate::opening_hands::{
+    FreeHands, LevelHands,
+    tests::{hands, method},
+    working_crew,
+};
+use crate::opening_level_selection::{BuildingAssignment, HerdLevel};
 use crate::ore_claims::across_water::tests::{boat, currach_island};
 use crate::{CampStart, Ground, KeptLevels, Opening, Site};
 
@@ -100,6 +105,9 @@ struct Fort {
     land: LandCounts,
     demand: StartDemand,
     units: u32,
+    /// Units of a monastery, which picks before the farm.
+    house: u32,
+    people: Option<FreeHands>,
 }
 
 impl Fort {
@@ -112,6 +120,8 @@ impl Fort {
             land,
             demand,
             units: 30,
+            house: 0,
+            people: None,
         }
     }
 
@@ -122,17 +132,20 @@ impl Fort {
             rules: &self.rules,
             quality_pm: &quality,
             calendar: (768, 9),
+            people: self.people.clone(),
         };
-        let kind = self.rules.buildings.iter().find(|kind| kind.id == "farm");
-        let opening = Opening {
-            kind: "farm",
-            units: self.units,
-            building: kind.unwrap(),
+        let of = |(kind, units)| Opening {
+            kind,
+            units,
+            building: self.rules.buildings.iter().find(|b| b.id == kind).unwrap(),
             culture: Some("ulaid".to_owned()),
             calendar: (768, 9),
             reserved_horse: None,
             excluded_species: BTreeSet::new(),
         };
+        let house = Some(("monastery", self.house)).filter(|(_, units)| *units > 0);
+        let openings = house.into_iter().chain([("farm", self.units)]);
+        let openings = openings.map(of).collect::<Vec<_>>();
         let mut land = self.land.clone();
         let mut budget = land_claims::LandBudget::new(&land);
         let mut free = FreeGround::of(&self.rules, &land, &BTreeSet::new());
@@ -143,9 +156,10 @@ impl Fort {
             land: &mut land,
             budget: Some(&mut budget),
             free: Some(free),
+            hands: self.people.clone(),
         };
         let place = Division::before(&ground, &self.demand, Camps::new()).unwrap();
-        read(&by_need, place, &[opening])
+        read(&by_need, place, &openings)
     }
 
     /// Whether the `second` division is the place's result.
@@ -167,6 +181,7 @@ impl Fort {
                 land: &mut land,
                 budget: Some(&mut budget),
                 free: Some(place.free),
+                hands: None,
             };
             let mut demand = place.demand;
             let kept = vec![KeptLevels::default()];
@@ -176,7 +191,7 @@ impl Fort {
                 .unwrap();
             let sea = ground.sea;
             let free = ground.free.take().unwrap();
-            let more = false;
+            let hands = ground.hands.take();
             let result = Division {
                 land,
                 sea,
@@ -185,7 +200,10 @@ impl Fort {
                 demand,
                 placings,
                 camps,
-                more,
+                more: false,
+                hands,
+                fellers: Vec::new(),
+                refused: false,
             };
             (result, stand)
         })
@@ -193,7 +211,7 @@ impl Fort {
 
     fn divided(&self) -> (Division, Division) {
         self.read(|by_need, place, openings| {
-            let kept = vec![KeptLevels::default()];
+            let kept = vec![KeptLevels::default(); openings.len()];
             by_need
                 .divide_twice(place, openings, kept, "peasant", &self.land)
                 .unwrap()
@@ -211,10 +229,15 @@ fn camps(place: &Division) -> Vec<(&str, &[LevelRecord], &BTreeMap<String, u64>)
         .collect()
 }
 
-/// All that a division leaves to what comes after it.
-fn whole(fort: &Fort, place: &Division) -> String {
+/// The farm of a division.
+fn farm_of(fort: &Fort, place: &Division) -> BuildingAssignment {
+    built(fort, place, place.placings.len() - 1, "farm")
+}
+
+/// One of the buildings of a division.
+fn built(fort: &Fort, place: &Division, index: usize, kind: &str) -> BuildingAssignment {
     let quality = FarmlandQuality::uniform(1000);
-    let kind = fort.rules.buildings.iter().find(|kind| kind.id == "farm");
+    let kind = fort.rules.buildings.iter().find(|of| of.id == kind);
     let site = Site {
         rules: &fort.rules,
         building: kind.unwrap(),
@@ -222,7 +245,12 @@ fn whole(fort: &Fort, place: &Division) -> String {
         culture: None,
         calendar: (768, 9),
     };
-    let farm = place.placings[0].clone().finish(&site).unwrap();
+    place.placings[index].clone().finish(&site).unwrap()
+}
+
+/// All that a division leaves to what comes after it.
+fn whole(fort: &Fort, place: &Division) -> String {
+    let farm = farm_of(fort, place);
     format!(
         "{:?} {} {:?} {:?} {:?} {:?} {:?} {:?}",
         place.land,
@@ -273,6 +301,7 @@ fn the_camps_stand_and_hold_their_cells_before_the_farm_picks() {
                 land: &mut land,
                 budget: Some(&mut budget),
                 free: Some(place.free),
+                hands: None,
             };
             let mut demand = place.demand;
             let kept = vec![KeptLevels::default()];
@@ -338,7 +367,7 @@ fn salt_takes_only_what_the_homes_level_leaves() {
     }
 }
 
-/// The shipped rules where a monastery only boils salt, the farm's work has room for three times the hands, and wood and
+/// The shipped rules where a monastery only boils salt, the farm's work has room for two and a half times the hands, and wood and
 /// turf are cut in every month.
 fn turf_farmers(milli: u64) -> Rules {
     let mut rules = rules(milli);
@@ -352,10 +381,37 @@ fn turf_farmers(milli: u64) -> Rules {
         }
         let farm = kind.methods.iter_mut().filter(|_| kind.id == "farm");
         for job in farm.flat_map(|method| &mut method.jobs) {
-            job.places *= 3;
+            job.places = job.places * 5 / 2;
         }
     }
     rules
+}
+
+/// The last turn of the start's hiring at the only place, on the first day, which it gives back.
+fn last_hiring(rules: &Rules, land: &LandCounts, state: &mut EconomyState) -> Date {
+    let first = Date {
+        year: 768,
+        month: 10,
+        day: 9,
+        hour: 0,
+    };
+    let location = StartLocation {
+        id: "fort".to_owned(),
+        kind: "ringfort".to_owned(),
+        size: 1,
+        latitude_e4: 530_000,
+        land: land.clone(),
+    };
+    opening_house_places::fill_house_places(
+        rules,
+        &start_data(None, 0, 0, 0),
+        &[location],
+        first,
+        &OpeningPeople::unnamed(0),
+        state,
+    )
+    .unwrap();
+    first
 }
 
 #[test]
@@ -396,32 +452,12 @@ fn the_camp_keeps_the_hands_that_cut_the_wood_of_the_salts_containers() {
     assert!(kept.is_empty());
     assert_eq!(hired(&idle), 0);
 
-    let first = Date {
-        year: 768,
-        month: 10,
-        day: 9,
-        hour: 0,
-    };
-    let location = StartLocation {
-        id: "fort".to_owned(),
-        kind: "ringfort".to_owned(),
-        size: 1,
-        latitude_e4: 530_000,
-        land: land.clone(),
-    };
-    opening_house_places::fill_house_places(
-        &rules,
-        &start_data(None, 0, 0, 0),
-        &[location],
-        first,
-        &OpeningPeople::unnamed(0),
-        &mut state,
-    )
-    .unwrap();
+    let first = last_hiring(&rules, &land, &mut state);
     assert_eq!(hired(&state.places[0]), 1);
     let input = opening_replay::StageAInput {
         place_id: "fort",
         land: &land,
+        latitude_e4: 530_000,
     };
     let (_, ledgers) = opening_replay::replay_world(&rules, &mut state, first, &[input]).unwrap();
     let made = |id: &str| {
@@ -540,7 +576,7 @@ fn a_level_more_is_given_back_whole_where_no_pan_comes_of_it() {
 #[test]
 fn a_place_with_forest_of_its_own_and_no_pan_starts_as_it_did() {
     // One level gives 12,000 loads and 100 people at 328 a day need 11,972.
-    let rules = rules(328);
+    let rules = all_adults(rules(328));
     let own = LandCounts {
         sea: 1,
         ..land(4, 0, &[])
@@ -591,6 +627,7 @@ fn a_later_place_gets_the_next_cells_or_none_where_a_level_more_stands() {
             rules: &rules,
             quality_pm: &quality,
             calendar: (768, 9),
+            people: None,
         };
         let hardwood = rules.goods.iter().position(|good| good.id == "hardwood");
         let later = |state: &EconomyState| {
@@ -642,6 +679,7 @@ fn a_place_without_a_camp_by_need_is_divided_as_if_none_came_first() {
                 land: &mut place.land,
                 budget: Some(&mut place.budget),
                 free: Some(std::mem::take(&mut place.free)),
+                hands: None,
             };
             place.demand.allow_salt_pans();
             let kept = vec![KeptLevels::default()];
@@ -693,6 +731,7 @@ fn the_level_more_is_sought_on_what_the_first_division_left() {
                 companions: Vec::new(),
             }],
             shearing: false,
+            no_herders: false,
         };
         let (first, second) = fort.read(|by_need, place, openings| {
             assert_eq!(place.budget.terrains["forest"].used_fertility, 0);
@@ -842,5 +881,573 @@ fn a_later_place_starts_as_it_did_where_it_shares_no_cell_or_the_level_is_given_
         assert_eq!(count(&rules, &now.places[0], SALT), pans, "{later} metres");
         assert!(!cuts(&rules, &now.places[1]).0.is_empty(), "{later} metres");
         assert_eq!(now.places[1], before.places[1], "{later} metres");
+    }
+}
+
+/// A farm of a few units by the sea where only salt is wanted, with so many peasants, and a herd among its units or none. The camp by
+/// need calls nine people for the homes, and ten when a pan burns too.
+fn short_of_people(peasants: u64, herd: bool) -> (Division, Division) {
+    let (_, first, second, _) = short_of_people_with_result(peasants, herd);
+    (first, second)
+}
+
+/// The same with the fort and the place as the start leaves it.
+fn short_of_people_with_result(peasants: u64, herd: bool) -> (Fort, Division, Division, Division) {
+    short_of(&[("peasant", peasants)], herd)
+}
+
+/// The same with these people.
+fn short_of(people: &[(&str, u64)], herd: bool) -> (Fort, Division, Division, Division) {
+    let mut fort = Fort::new(240, shore(0, &[(2_000, Forest, 12)]));
+    let goods = fort.rules.goods.iter().enumerate();
+    let plenty = goods
+        .filter(|(_, good)| good.id != "sea_salt" && good.category_supplied("fuel", 1) == 0)
+        .map(|(good, _)| (good, 10_000_000))
+        .collect();
+    fort.demand.provide(&fort.rules, &plenty);
+    fort.units = if herd { 3 } else { 2 };
+    fort.people = Some(hands(&fort.rules, people));
+    let farm = fort.rules.buildings.iter().find(|kind| kind.id == "farm");
+    let cattle = farm.unwrap().methods.iter();
+    let cattle = cattle
+        .clone()
+        .position(|method| method.id == "cattle_herding");
+    let herds = herd.then(|| HerdLevel {
+        method: cattle.unwrap(),
+        ground: Some("pasture".to_owned()),
+        companions: Vec::new(),
+    });
+    let kept = vec![KeptLevels {
+        herds: herds.into_iter().collect(),
+        shearing: false,
+        no_herders: false,
+    }];
+    let (first, second, result) = fort.read(|by_need, mut place, openings| {
+        let pasture = land_claims::LandBudget::new(&LandCounts {
+            land_cells: [("pasture".to_owned(), 100)].into(),
+            fertility_pm: [("pasture".to_owned(), 100_000)].into(),
+            ..LandCounts::default()
+        });
+        place.budget.terrains.extend(pasture.terrains);
+        place
+            .land
+            .fertility_pm
+            .insert("pasture".to_owned(), 100_000);
+        let mut result = place.clone();
+        let mut ground = Ground {
+            sea: result.sea,
+            land: &mut result.land,
+            budget: Some(&mut result.budget),
+            free: Some(std::mem::take(&mut result.free)),
+            hands: result.hands.take(),
+        };
+        let (listed, demand) = ((Camps::new(), Some("peasant")), &mut result.demand);
+        let (placings, camps, _) = by_need
+            .divide(
+                openings,
+                kept.clone(),
+                listed,
+                &fort.land,
+                &mut ground,
+                demand,
+            )
+            .unwrap();
+        (result.free, result.hands) = (ground.free.take().unwrap(), ground.hands.take());
+        (result.placings, result.camps) = (placings, camps);
+        let (first, second) = by_need
+            .divide_twice(place, openings, kept, "peasant", &fort.land)
+            .unwrap()
+            .unwrap();
+        (first, second, result)
+    });
+    (fort, first, second, result)
+}
+
+#[test]
+fn a_refused_division_leaves_the_first_whole() {
+    for (peasants, refused) in [(13, true), (14, false)] {
+        let (fort, first, second, result) = short_of_people_with_result(peasants, true);
+        assert_eq!(second.refused, refused);
+        assert_ne!(whole(&fort, &first), whole(&fort, &second));
+        let stands = if refused { &first } else { &second };
+        // Records, claims, camps and counts, and who has which work.
+        assert_eq!(whole(&fort, &result), whole(&fort, stands));
+        assert_eq!(result.hands, stands.hands);
+        assert_eq!(farm_of(&fort, &result).hands, farm_of(&fort, stands).hands);
+    }
+}
+
+#[test]
+fn a_camp_that_calls_fewer_in_the_end_leaves_them_free() {
+    let (fort, _, mut second, _) = short_of_people_with_result(12, false);
+    let peasants = |peasants| hands(&fort.rules, &[("peasant", peasants)]);
+    assert_eq!(second.hands, Some(peasants(0)));
+    let had = farm_of(&fort, &second).hands;
+    // Ten were held for it before the farm picked, and it calls eight.
+    let camp = fort
+        .rules
+        .buildings
+        .iter()
+        .find(|kind| kind.id == "lumber_camp");
+    let job = &camp.unwrap().methods[0].jobs[0];
+    let held = peasants(10).take(&camp_kinds(job), 10);
+    second.fellers = vec![LevelHands { jobs: vec![held] }];
+    for (camp, _) in &mut second.camps {
+        camp.fuel_hands.values_mut().for_each(|called| *called = 8);
+    }
+    fort.read(|by_need, _, openings| {
+        assert!(by_need.call_from_the_picks(&mut second, openings).unwrap());
+    });
+    assert_eq!(second.hands, Some(peasants(2)));
+    assert_eq!(farm_of(&fort, &second).hands, had);
+}
+
+#[test]
+fn a_camp_that_calls_one_more_for_the_salt_takes_no_one_from_the_pan_or_a_herd() {
+    let one_more = |division: &Division| *camps(division)[0].2.values().next().unwrap();
+    let left = |division: &Division| division.hands.clone();
+    let rules = rules(240);
+    // Nine fellers and two boilers: the tenth would have to leave the pan, so the camp stays one short.
+    let (first, second) = short_of_people(11, false);
+    assert_eq!((one_more(&first), one_more(&second)), (9, 10));
+    assert!(!second.refused);
+    assert_eq!(left(&second), Some(hands(&rules, &[("peasant", 0)])));
+    // A spare peasant goes.
+    let (_, second) = short_of_people(12, false);
+    assert!(!second.refused);
+    assert_eq!(left(&second), Some(hands(&rules, &[("peasant", 0)])));
+    // With two herders beside them only a herder could go, and the division is refused, unless there is a spare one.
+    assert!(short_of_people(13, true).1.refused);
+    assert!(!short_of_people(14, true).1.refused);
+    // Too few for the herders beside the nine.
+    assert!(short_of_people(10, true).1.refused);
+}
+
+/// The people a camp that calls nine takes of those there, and who is left.
+fn called_of(people: &[(&str, u64)]) -> (FreeHands, FreeHands) {
+    let (mut fort, _, second, _) = short_of_people_with_result(12, false);
+    let everybody = hands(&fort.rules, people);
+    fort.people = Some(everybody.clone());
+    let mut standing = second.camps;
+    for (camp, _) in &mut standing {
+        camp.fuel_hands.values_mut().for_each(|called| *called = 9);
+    }
+    fort.read(|by_need, _, _| {
+        let (left, mut fellers) = by_need.beside(&standing).unwrap();
+        assert_eq!(fellers.len(), 1);
+        let left = left.unwrap();
+        let mut whole = left.clone();
+        whole.give_back(fellers.pop().unwrap());
+        (left, whole)
+    })
+}
+
+#[test]
+fn a_camp_calls_peasants_then_labourers_then_clergy() {
+    let rules = rules(240);
+    for (people, left) in [
+        // The labourers stay for the house and the farm's peasants are fewer.
+        ([20, 3, 2], [11, 3, 2]),
+        ([4, 3, 5], [0, 0, 3]),
+        ([0, 2, 1], [0, 0, 0]),
+    ] {
+        let of = |[peasants, labourers, clergy]: [u64; 3]| {
+            [
+                ("peasant", peasants),
+                ("labourer", labourers),
+                ("clergy", clergy),
+            ]
+        };
+        let (rest, whole) = called_of(&of(people));
+        assert_eq!(rest, hands(&rules, &of(left)));
+        // Everybody goes back to the kind they came from.
+        assert_eq!(whole, hands(&rules, &of(people)));
+    }
+}
+
+#[test]
+fn a_camp_short_of_one_takes_whom_no_other_work_has_and_a_refusal_gives_each_kind_back() {
+    // Nine fellers, two boilers and two herders, whoever of them are peasants or labourers: the tenth is refused or comes from the rest.
+    for (people, refused) in [
+        ([("peasant", 12), ("labourer", 1)], true),
+        ([("peasant", 9), ("labourer", 4)], true),
+        ([("peasant", 9), ("labourer", 5)], false),
+    ] {
+        let (_, first, second, result) = short_of(&people, true);
+        assert_eq!(second.refused, refused, "{people:?}");
+        let stands = if refused { &first } else { &second };
+        assert_eq!(result.hands, stands.hands);
+    }
+    // A monk does no work of a farm, and fells.
+    let monk = [("peasant", 9), ("labourer", 4), ("clergy", 1)];
+    let (fort, _, second, _) = short_of(&monk, true);
+    assert!(!second.refused);
+    let nobody = [("peasant", 0), ("labourer", 0), ("clergy", 0)];
+    assert_eq!(second.hands, Some(hands(&fort.rules, &nobody)));
+}
+
+/// Rules where everybody is of age and women may have all the work of a monastery, which the count of hands does not look at. A
+/// monastery and a farm only till, and the farm boils salt.
+fn a_house_a_farm_and_a_camp() -> Rules {
+    let mut rules = all_adults(rules(240));
+    for kind in &mut rules.buildings {
+        match &*kind.id {
+            "monastery" => kind.methods.retain(|of| of.id == "monastic_farming"),
+            "farm" => kind
+                .methods
+                .retain(|of| ["mixed_farming", SALT].contains(&&*of.id)),
+            _ => {}
+        }
+        let house = kind.methods.iter_mut().filter(|_| kind.id == "monastery");
+        for job in house.flat_map(|of| &mut of.jobs) {
+            (job.sex_target, job.sex_max) = (None, None);
+        }
+    }
+    rules
+}
+
+#[test]
+fn a_farm_beside_a_house_and_a_camp_counts_the_people_whom_the_start_hires_there() {
+    let coast = shore(0, &[(2_000, Forest, 12)]);
+    let mut fort = Fort::new(240, coast.clone());
+    fort.rules = a_house_a_farm_and_a_camp();
+    let people_of = [("peasant", 32), ("labourer", 10), ("clergy", 2)];
+    let pops = people_of
+        .map(|(kind, heads)| make_pop(&fort.rules, kind, "ulaid", "christianity", heads).unwrap());
+    fort.demand = StartDemand::new(&fort.rules, &pops).unwrap();
+    fort.people = Some(FreeHands::of(&pops));
+    fort.house = 10;
+    let (first, mut second) = fort.divided();
+    // How many have each job of a building's levels, and of which kinds they are.
+    let crews = |place: &Division, index: usize, kind: &str| {
+        let of = |job: &opening_hands::JobHands| {
+            let kinds = ["peasant", "labourer", "clergy"].into_iter();
+            let there = kinds.filter(|kind| job.has(&[(*kind).to_owned()]));
+            (there.collect::<Vec<_>>().join(" "), job.filled)
+        };
+        let levels = built(&fort, place, index, kind).hands;
+        let jobs = levels.iter().flat_map(|level| &level.jobs);
+        jobs.map(of).collect::<Vec<_>>()
+    };
+    let own = |kind: &str, people: &[u64]| {
+        let people = people.iter().map(|people| (kind.to_owned(), *people));
+        people.collect::<Vec<_>>()
+    };
+    let farm = |place: &Division| crews(place, 1, "farm");
+    let nobody = Some(hands(&fort.rules, &people_of.map(|(kind, _)| (kind, 0))));
+
+    // The labourers and the monks are left for the house by both.
+    let house = [own("clergy", &[1]), own("labourer", &[5])].concat();
+    for place in [&first, &second] {
+        assert_eq!(crews(place, 0, "monastery"), [&house[..], &house].concat());
+        assert_eq!(place.hands, nobody);
+    }
+    // Four are held for the camp when the farm picks a pan of two. The camp calls a fifth for the salt's containers, off the farm's
+    // last tillage, which had six.
+    assert_eq!(camps(&first)[0].2, &fellers(4));
+    assert_eq!(camps(&second)[0].2, &fellers(5));
+    assert_eq!(farm(&second), own("peasant", &[10, 10, 2, 5]));
+    assert!(fort.stands(&second));
+
+    // The start makes the same levels, and once all are hired the farm has those whom it was counted with.
+    let mut start = people(32, 2, 10);
+    (start.levels, start.farm_units) = (Some([0, 2, 0]), Some(30));
+    let (mut state, _) = begin(&fort.rules, 0, &[("fort", start, &coast)]);
+    let camp = state.places[0].buildings.iter();
+    let camp = camp.clone().position(|of| of.kind == "lumber_camp");
+    let kept = &state.opening_peasant_reservations.0[0];
+    assert!(kept.len() == 5 && kept.iter().all(|kept| Some(kept.building) == camp));
+    last_hiring(&fort.rules, &coast, &mut state);
+    let place = &state.places[0];
+    let tills = [("mixed_farming", 3), (SALT, 1), ("monastic_farming", 2)];
+    for (method, levels) in tills {
+        assert_eq!(count(&fort.rules, place, method), levels, "{method}");
+    }
+    let hired = |kind: &str| {
+        let building = place.buildings.iter().find(|of| of.kind == kind).unwrap();
+        let rows = place.pops.iter().zip(&building.employment);
+        let rows = rows.filter(|(_, row)| row.workers > 0);
+        rows.map(|(pop, row)| (pop.kind.clone(), row.workers))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let of = |people: &[(&str, u64)]| {
+        let people = people.iter();
+        people
+            .map(|(kind, people)| ((*kind).to_owned(), *people))
+            .collect::<BTreeMap<_, _>>()
+    };
+    assert_eq!(hired("farm"), of(&[("peasant", 27)]));
+    assert_eq!(hired("monastery"), of(&[("clergy", 2), ("labourer", 10)]));
+    // The five became labourers there.
+    assert_eq!(hired("lumber_camp"), of(&[("labourer", 5)]));
+
+    // A sixth would come off the same level, and not out of the pan.
+    let camp = fort.rules.buildings.iter();
+    let camp = camp.clone().find(|kind| kind.id == "lumber_camp");
+    let job = &camp.unwrap().methods[0].jobs[0];
+    let held = hands(&fort.rules, &[("peasant", 5)]).take(&camp_kinds(job), 5);
+    second.fellers = vec![LevelHands { jobs: vec![held] }];
+    for (camp, _) in &mut second.camps {
+        camp.fuel_hands.values_mut().for_each(|called| *called = 6);
+    }
+    fort.read(|by_need, _, openings| {
+        assert!(by_need.call_from_the_picks(&mut second, openings).unwrap());
+    });
+    assert_eq!(farm(&second), own("peasant", &[10, 10, 2, 4]));
+}
+
+#[test]
+fn a_houses_level_turns_no_peasant_into_a_labourer() {
+    let rules = rules(240);
+    let farming = method(&rules, "monastery", "monastic_farming");
+    let people = Some(hands(&rules, &[("peasant", 5), ("clergy", 1)]));
+    let mut free = people.clone();
+    assert_eq!(working_crew(&mut free, farming, None), None);
+    assert_eq!(free, people);
+}
+
+#[test]
+fn a_start_by_the_sea_cures_the_fish_that_is_left_and_counts_it_once() {
+    const FISH: u64 = 100_000;
+    const OATS: u64 = 1_800;
+    let mut rules = all_adults(rules(100));
+    let farm = rules.buildings.iter_mut().find(|kind| kind.id == "farm");
+    let farm = farm.unwrap();
+    let wanted = ["mixed_farming", "sea_fishing", SALT, "fish_curing"];
+    farm.methods.retain(|method| wanted.contains(&&*method.id));
+    // The land has room for one field. It feeds the place with the homes' shares of the fish: hungry people would eat the rest too.
+    for (method, good, units) in [(0, "oats", OATS), (1, "white_fish", FISH)] {
+        let method = &mut farm.methods[method];
+        method.annual_output = [(good.to_owned(), units)].into();
+        method.score_share_pm = [(good.to_owned(), 1000)].into();
+        method.made_by.retain(|made, _| made == good);
+        method.weight_byproducts.clear();
+    }
+    let field = pasture(farm.land_per_level.into(), 1000);
+    let coast = LandCounts {
+        sea: 1,
+        ore_reach: shore(0, &[(2_000, Forest, 12)]).ore_reach,
+        ..field
+    };
+    let (state, report) = begin(&rules, 4, &[("fort", people(100, 0, 0), &coast)]);
+    let place = &state.places[0];
+    let levels = wanted.map(|method| count(&rules, place, method));
+    assert!(levels.iter().all(|levels| *levels > 0), "{levels:?}");
+    assert_eq!(levels[0], 1);
+    let idle = report.iter().any(|line| line.contains("has no work"));
+    assert!(!idle, "{report:?}");
+    // A pound of cured fish has the calories of the white fish in it, so the owners look forward to those of the field and the whole catch.
+    let kcal = |id: &str| {
+        let mut goods = rules.goods.iter();
+        goods.find(|good| good.id == id).unwrap().kcal
+    };
+    let fishing = u64::try_from(levels[1]).unwrap();
+    let farm = rules.buildings.iter().find(|kind| kind.id == "farm");
+    let (farm, quality) = (farm.unwrap(), FarmlandQuality::of(&coast).unwrap());
+    let oats = direct_output(&rules, farm, &farm.methods[0], Some("pasture"), &quality);
+    let oats = u64::try_from(oats.unwrap()[0].1).unwrap();
+    let made = oats * kcal("oats") + fishing * FISH * kcal("white_fish");
+    let [pop] = &place.pops[..] else {
+        panic!("one household");
+    };
+    // To the rounding of the months.
+    let expected = |more: u64| food_energy::FoodHistory::seeded(made - 1_000 + more);
+    let history = &pop.consumption.food_history;
+    assert!(
+        (0..2_000).any(|more| *history == expected(more)),
+        "{made} {history:?}"
+    );
+}
+
+#[test]
+fn the_owners_look_forward_to_what_the_people_there_make() {
+    const FISH: u64 = 6_000;
+    let mut rules = all_adults(rules(100));
+    let farm = rules.buildings.iter_mut().find(|kind| kind.id == "farm");
+    let farm = farm.unwrap();
+    let wanted = ["sea_fishing", "cattle_herding", "milking"];
+    farm.methods.retain(|method| wanted.contains(&&*method.id));
+    for method in &mut farm.methods {
+        if method.id == "sea_fishing" {
+            method.annual_output = [("white_fish".to_owned(), FISH)].into();
+            method.score_share_pm = [("white_fish".to_owned(), 1000)].into();
+            method.made_by.retain(|made, _| made == "white_fish");
+        }
+        // Milkers who have more cows than they can milk.
+        for recipe in &mut method.recipes {
+            recipe.work_milli *= 20;
+        }
+    }
+    let forecast = |peasants: u64, coast: &LandCounts, good: &str| {
+        let (state, _) = begin(&rules, 1, &[("fort", people(peasants, 0, 0), coast)]);
+        let place = &state.places[0];
+        let levels = wanted.map(|method| count(&rules, place, method));
+        let [(_, output)] = &place.opening_food[..] else {
+            panic!("one farm");
+        };
+        (levels, output.get(good).copied().unwrap_or(0))
+    };
+    // Two people herd the cattle and two milk. Six fishers are a crew, and of nine people five are left to fish.
+    let sea = shore(0, &[]);
+    assert_eq!(forecast(9, &sea, "white_fish"), ([1, 1, 1], FISH * 5 / 6));
+    assert_eq!(forecast(10, &sea, "white_fish"), ([1, 1, 1], FISH));
+    // One milks half of what two do.
+    let grass = pasture(2, 1000);
+    let (one, two) = (
+        forecast(3, &grass, "cow_milk"),
+        forecast(4, &grass, "cow_milk"),
+    );
+    assert_eq!((one.0, two.0), ([0, 1, 1], [0, 1, 1]));
+    assert!(
+        one.1 > 0 && two.1.abs_diff(one.1 * 2) <= 1,
+        "{one:?} {two:?}"
+    );
+}
+
+#[test]
+fn a_start_by_the_sea_keeps_the_same_herds_beside_its_dairies() {
+    const DAIRIES: [&str; 3] = ["butter_making", "cheese_making", "meat_salting"];
+    let mut rules = all_adults(rules(100));
+    let farm = rules.buildings.iter_mut().find(|kind| kind.id == "farm");
+    let farm = farm.unwrap();
+    let herding = [
+        "cattle_herding",
+        "sheep_herding",
+        "milking",
+        "butchering",
+        "shearing",
+    ];
+    let wanted = ["mixed_farming", SALT];
+    farm.methods.retain(|method| {
+        let id = &&*method.id;
+        wanted.contains(id) || herding.contains(id) || DAIRIES.contains(id)
+    });
+    // The land has room for three fields, which with the homes' shares of the herds leave the place a little short.
+    let field = &mut farm.methods[0];
+    field.annual_output = [("oats".to_owned(), 7_600)].into();
+    field.score_share_pm = [("oats".to_owned(), 1000)].into();
+    field.made_by.retain(|made, _| made == "oats");
+    field.weight_byproducts.clear();
+    let mut shut = rules.clone();
+    for kind in &mut shut.buildings {
+        kind.methods
+            .retain(|method| !DAIRIES.contains(&&*method.id));
+    }
+    let coast = LandCounts {
+        sea: 1,
+        ore_reach: shore(0, &[(2_000, Forest, 12)]).ore_reach,
+        ..pasture(600, 1000)
+    };
+    let start = |rules: &Rules| {
+        let (state, _) = begin(rules, 6, &[("fort", people(100, 0, 0), &coast)]);
+        let place = state.places[0].clone();
+        let dairies = DAIRIES.map(|id| count(rules, &place, id));
+        let herds = herding.map(|id| count(rules, &place, id));
+        (dairies.iter().sum::<usize>(), herds)
+    };
+    let (with, without) = (start(&rules), start(&shut));
+    assert!(with.0 > 0 && without.0 == 0);
+    assert!(with.1[0] > 0 && with.1[2] > 0);
+    // A butcher may come with a salter. All else that belongs to the herds is as it was.
+    let kept = |herds: [usize; 5]| [herds[0], herds[1], herds[2], herds[4]];
+    assert_eq!(kept(with.1), kept(without.1));
+    // What the farm is expected to give is the make of its last levels, its shearers among them, less what is kept, once.
+    let (state, _) = begin(&rules, 6, &[("fort", people(100, 0, 0), &coast)]);
+    let (raw, forecast) = last_make(&rules, &state);
+    let of = |output: &BTreeMap<String, u64>, id: &str| output.get(id).copied().unwrap_or(0);
+    let used = |id: &str| of(&raw, id) - of(&forecast, id);
+    let made = |id: &str| of(&forecast, id) - of(&raw, id);
+    assert!(with.1[4] > 0);
+    // Each unit of milk is a pound of cheese or goes into the churn, which gives four fifths of it as buttermilk.
+    let milk = used("cow_milk") + used("sheep_milk");
+    let churned = milk - made("cow_cheese") - made("sheep_cheese");
+    assert!(churned > 0 && made("butter") > 0);
+    assert!(
+        made("buttermilk").abs_diff(churned * 4 / 5) <= 1,
+        "{raw:?}\n{forecast:?}"
+    );
+    // No salter stands here, so the meat is that of the last levels.
+    for id in ["beef", "mutton", "tallow", "sheepskins"] {
+        assert_eq!(of(&raw, id), of(&forecast, id), "{id}");
+    }
+}
+
+/// A year's make of the last levels of the first place's only farm, and what its owners look forward to.
+fn last_make(
+    rules: &Rules,
+    state: &EconomyState,
+) -> (BTreeMap<String, u64>, BTreeMap<String, u64>) {
+    let place = &state.places[0];
+    let of_farm = |building: &&BuildingState| building.kind == "farm";
+    let farm = place.buildings.iter().find(of_farm).unwrap();
+    let kind = rules.buildings.iter().find(|kind| kind.id == "farm");
+    let hands = opening_hands::Levels::full(kind.unwrap(), &farm.level_records).hands;
+    let raw = opening_output_of_herds(
+        rules,
+        kind.unwrap(),
+        (&farm.level_records, Some(&hands)),
+        None,
+        Some("ulaid"),
+        (768, 10),
+        &FarmlandQuality::uniform(1000),
+    );
+    let [(_, forecast)] = &place.opening_food[..] else {
+        panic!("one farm");
+    };
+    (raw.unwrap(), forecast.clone())
+}
+
+#[test]
+fn a_salter_beside_shearers_takes_his_meat_off_the_last_make_once() {
+    let mut rules = all_adults(rules(100));
+    let farm = rules.buildings.iter_mut().find(|kind| kind.id == "farm");
+    let farm = farm.unwrap();
+    let wanted = [
+        "mixed_farming",
+        SALT,
+        "cattle_herding",
+        "sheep_herding",
+        "milking",
+        "butchering",
+        "shearing",
+        "meat_salting",
+    ];
+    farm.methods.retain(|method| wanted.contains(&&*method.id));
+    let field = &mut farm.methods[0];
+    field.annual_output = [("oats".to_owned(), 7_600)].into();
+    field.score_share_pm = [("oats".to_owned(), 1000)].into();
+    field.made_by.retain(|made, _| made == "oats");
+    field.weight_byproducts.clear();
+    // The beasts are slaughtered in August, when the pans boil.
+    let august: [u16; 12] = std::array::from_fn(|month| u16::from(month == 7) * 1000);
+    for id in ["beef", "mutton"] {
+        rules.seasons.insert(id.to_owned(), august.into());
+    }
+    let coast = LandCounts {
+        sea: 1,
+        ore_reach: shore(0, &[(2_000, Forest, 12)]).ore_reach,
+        ..pasture(600, 1000)
+    };
+    let (state, _) = begin(&rules, 6, &[("fort", people(100, 0, 0), &coast)]);
+    for id in ["butchering", "meat_salting", SALT, "shearing"] {
+        assert!(count(&rules, &state.places[0], id) > 0, "{id}");
+    }
+    let (raw, forecast) = last_make(&rules, &state);
+    let of = |output: &BTreeMap<String, u64>, id: &str| output.get(id).copied().unwrap_or(0);
+    // A pound of salted meat takes 1,500 of fresh meat, of which a pound of beef or mutton has as much as it has calories.
+    let taken = |id: &str| of(&raw, id) - of(&forecast, id);
+    let fresh = |id: &str| {
+        let good = rules.goods.iter().find(|good| good.id == id).unwrap();
+        taken(id) * good.supplies["fresh_meat"]
+    };
+    let (beef, mutton) = (fresh("beef"), fresh("mutton"));
+    let salted = of(&forecast, "salted_meat");
+    assert!(beef > 0 && mutton > 0 && salted > 0 && !raw.contains_key("salted_meat"));
+    assert!(
+        (beef + mutton).abs_diff(salted * 1_500) <= 2_500,
+        "{raw:?}\n{forecast:?}"
+    );
+    for id in ["cow_milk", "sheep_milk", "tallow", "hides", "sheepskins"] {
+        assert_eq!(of(&raw, id), of(&forecast, id), "{id}");
     }
 }

@@ -84,6 +84,19 @@ pub struct MoveLook {
     pub herd_cost: Fraction,
     /// Gain after losses and the margin.
     pub surplus: SignedFraction,
+    /// Whether the building makes more after the move of at least one good that the new work makes (CK-776). It is not asked of
+    /// work that keeps a herd.
+    pub makes_more: bool,
+    /// Whether the place's people can eat no less of its yearly output after the move than before (CK-776). It is asked only of
+    /// a move that would gain, and is true of any other.
+    pub keeps_food: bool,
+}
+
+impl MoveLook {
+    /// Whether the move may be the look's answer: it gains, it makes something, and it costs the place no food.
+    pub(super) fn passes(&self) -> bool {
+        self.surplus.positive() && self.makes_more && self.keeps_food
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,6 +108,17 @@ pub struct MovePlan {
     pub sources: Vec<u32>,
     /// Ground for each newly created level.
     pub grounds: Vec<Option<String>>,
+    /// The new levels of other work that feed the destination's.
+    pub feeders: Vec<crate::PlannedLevels>,
+}
+
+impl MovePlan {
+    /// How many levels the move creates.
+    fn founded(&self) -> usize {
+        self.feeders
+            .iter()
+            .fold(self.grounds.len(), |sum, group| sum + group.grounds.len())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -298,6 +322,7 @@ pub(crate) fn plan_place_switches(
     land: &LandCounts,
     date: Date,
     seed: u64,
+    latitude_e4: Option<i32>,
 ) -> Result<(), DataError> {
     let (forecast_year, forecast_month) = forecast_start(date)?;
     let jobs = fixed_place_wants(&place.id);
@@ -342,6 +367,7 @@ pub(crate) fn plan_place_switches(
                 forecast_month,
                 Some(forecast_year),
                 &prices,
+                latitude_e4,
             )?);
             shared.as_mut().expect("just initialized").eligibility = Some((date.year, date.month));
         }
@@ -404,9 +430,10 @@ pub(crate) fn plan_place_switches(
                 ore_claims: Vec::new(),
                 sources: vec![entry.level],
                 grounds: vec![entry.ground.clone()],
+                feeders: Vec::new(),
             };
             let selected = entry.plan.as_ref().unwrap_or(&fallback);
-            if crowded && selected.grounds.len() > selected.sources.len() {
+            if crowded && selected.founded() > selected.sources.len() {
                 continue;
             }
             let sources = selected
@@ -432,6 +459,7 @@ pub(crate) fn plan_place_switches(
                 target: u32::try_from(entry.method)
                     .map_err(|_| missing_data("look.method".into(), "method index overflow"))?,
                 grounds: selected.grounds.clone(),
+                feeders: selected.feeders.clone(),
                 downsize: None,
             };
             place.buildings[building_index].planned_move = Some(plan);

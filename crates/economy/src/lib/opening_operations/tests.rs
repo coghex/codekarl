@@ -116,9 +116,10 @@ fn structural_path_omits_stock_and_all_finalizers() {
             assert!(pop.consumption.status.is_none());
             assert!(pop.consumption.security.is_none());
             assert_eq!(pop.id, live_pop.id);
+            // Before the replayed year the forecast stands by days; the year then says on which of them it falls (CK-786).
             assert_eq!(
-                pop.consumption.food_history,
-                live_pop.consumption.food_history
+                pop.consumption.food_history.expected_kcal(),
+                live_pop.consumption.food_history.expected_kcal()
             );
             assert_eq!(pop.employment, live_pop.employment);
             assert_eq!(pop.cells, live_pop.cells);
@@ -199,6 +200,7 @@ fn deferred_month_only_start_finishes_after_replay_and_matches_completed_start()
         .map(|location| StageAInput {
             place_id: &location.id,
             land: &location.land,
+            latitude_e4: 530_000,
         })
         .collect::<Vec<_>>();
     replay_world(&rules, &mut replay_only, start, &inputs).unwrap();

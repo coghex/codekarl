@@ -338,6 +338,7 @@ fn prepare_inner(
                 .map_err(|error| format!("save {}: {error}", path.display()))?;
             ck_economy::validate_switch_years(&save.state.economy, date.year, date.month)
                 .map_err(|error| format!("save {}: {error}", path.display()))?;
+            ck_economy::local_tools::fill(rules, &land_for_switching, &mut save.state.economy);
             ck_economy::boat_wear::set_ways(rules, &land_for_switching, &mut save.state.economy)
                 .and_then(|()| ck_economy::boat_wear::validate(rules, &save.state.economy, date))
                 .map_err(|error| format!("save {}: {error}", path.display()))?;
@@ -639,6 +640,7 @@ fn prepare_inner(
         state.economy.waters.seed = seed;
         if let Some(rules) = economy_rules.as_deref() {
             ck_economy::boat_wear::set_ways(rules, &land_for_switching, &mut state.economy)?;
+            ck_economy::local_tools::fill(rules, &land_for_switching, &mut state.economy);
             ck_economy::initialize_supper(rules, &mut state.economy, start_time.hours())
                 .map_err(|e| e.to_string())?;
         }

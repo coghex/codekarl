@@ -9,7 +9,7 @@ use crate::{RecipeFraction, switching::Fraction};
 
 #[cfg(test)]
 #[path = "evening_keeping_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 /// The work one level's keeping recipes may still do in the evening, with that day's factors as noon left them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -165,7 +165,7 @@ pub(crate) fn at_close(
 
 /// Works the keeping recipes of one place on what its buildings hold free now, with the work carried from noon.
 ///
-/// It asks nothing of the meal and changes nothing but `place`, so a caller that puts the place back takes this work back too. The
+/// It asks nothing of the meal and changes nothing but `place`, so a caller that puts the place back takes this work back too. Its
 /// segment opens with `opening` and closes with what the place holds afterwards.
 ///
 /// # Errors
@@ -178,9 +178,12 @@ pub(crate) fn work_place(
     date: Date,
     rows: &[EveningWork],
     opening: Vec<u64>,
-) -> Result<daily_ledger::Segment, DataError> {
+) -> Result<Kept, DataError> {
+    let mut received = vec![vec![0; rules.goods.len()]; place.buildings.len()];
     if rows.is_empty() {
-        return daily_ledger::unchanged(daily_ledger::Phase::Keeping, opening.clone(), opening)
+        let phase = daily_ledger::Phase::Keeping;
+        return daily_ledger::unchanged(phase, opening.clone(), opening)
+            .map(|segment| Kept { segment, received })
             .ok_or_else(fail);
     }
     let mut segment = daily_ledger::unchanged(
@@ -210,9 +213,9 @@ pub(crate) fn work_place(
             .insert(record.number, (method, work, row.factor_pm, tools));
     }
     if buildings.is_empty() {
-        return Ok(segment);
+        return Ok(Kept { segment, received });
     }
-    let holds = contracts::PlaceEstateLocks::snapshot(place, book).ok_or_else(fail)?;
+    let holds = contracts::PlaceEstateLocks::before_parts(place, book).ok_or_else(fail)?;
     for (index, levels) in buildings {
         let building = &place.buildings[index];
         let definition = rules
@@ -234,14 +237,44 @@ pub(crate) fn work_place(
             .map(|good| holds.building_good_split(index, u32::try_from(good).ok()?))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(fail)?;
+        let before: Vec<_> = place
+            .buildings
+            .iter()
+            .map(|building| store(building).to_vec())
+            .collect();
         let made = daily_stage::work_evening(
             rules, place, index, prices, date, &estate, &mut work, &factors, &tools,
         )?;
+        for (at, (building, mut before)) in place.buildings.iter().zip(before).enumerate() {
+            if at == index {
+                for (units, opened) in before.iter_mut().zip(&made.recipe_inputs_opened) {
+                    *units = units.saturating_sub(*opened);
+                }
+            }
+            for ((received, now), before) in
+                received[at].iter_mut().zip(store(building)).zip(before)
+            {
+                *received += now.saturating_sub(before);
+            }
+        }
         segment = daily_ledger::production_segment(daily_ledger::Phase::Keeping, &made)
             .and_then(|made| segment.joined(&made))
             .ok_or_else(fail)?;
     }
-    Ok(segment)
+    Ok(Kept { segment, received })
+}
+
+/// What an evening's keeping work did at one place.
+pub(crate) struct Kept {
+    pub(crate) segment: daily_ledger::Segment,
+    /// The units that each building's store took in, by good. A storehouse's are those of the common store.
+    pub(crate) received: Vec<Vec<u64>>,
+}
+
+/// The goods a building holds as its own. A storehouse's are those of the common store.
+pub(crate) fn store(building: &BuildingState) -> &[u64] {
+    let accounts = building.storehouse_accounts.as_ref();
+    accounts.map_or(&building.stock, |accounts| &accounts.communal)
 }
 
 fn fail() -> DataError {

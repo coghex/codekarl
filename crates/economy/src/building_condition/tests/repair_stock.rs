@@ -308,29 +308,32 @@ fn ck499_install_plan_clips_shared_good_and_reserves_it_atomically() {
 }
 
 #[test]
-fn ck499_mixed_repair_and_shared_wood_are_exact() {
+fn ck499_mixed_repair_and_its_wood_are_exact() {
     use ck_sim::exact_ratio::ExactRatio as R;
     let q = |n: i64, d: i64| R::from_signed(i128::from(n), i128::from(d));
     let work = q(460, 120_000);
-    let mixed = repair_progress(&work, &q(115, 1000), &q(1, 1), &q(120_000, 1)).unwrap();
+    let mixed = repair_progress(&work, &q(115, 1000), true, &q(120_000, 1)).unwrap();
     assert_eq!(
         (mixed.iron, mixed.pairs, mixed.work_days),
         (q(3000, 1), q(600, 1), q(138, 10))
     );
-    let mut pair = repair_progress(&work, &q(0, 1), &q(1, 1), &q(120_000, 1)).unwrap();
+    let mut pair = repair_progress(&work, &q(0, 1), true, &q(120_000, 1)).unwrap();
     assert_eq!(pair.pairs, q(1200, 1));
-    // The same wood good supplies 0.6 of material and 0.046 for tools.
-    let mut needs = std::collections::BTreeMap::from([(7, q(646, 1000))]);
-    let available = std::collections::BTreeMap::from([(7, q(6, 10))]);
+    // The walls take 0.6 of wood and the sticks to work with none (CK-778).
+    let mut needs = std::collections::BTreeMap::from([(7, q(6, 10))]);
+    let available = std::collections::BTreeMap::from([(7, q(3, 10))]);
     let scale = clip_repair_to_stock(&mut pair, &mut needs, &available).unwrap();
-    assert_eq!(scale, q(300, 323));
-    assert_eq!(pair.pairs, q(360_000, 323));
-    assert_eq!(needs[&7], q(6, 10));
+    assert_eq!(scale, q(1, 2));
+    assert_eq!(pair.pairs, q(600, 1));
+    assert_eq!(needs[&7], q(3, 10));
     assert_eq!(repair_reserve_milli(&q(1, 200_000)).unwrap(), 1);
     assert_eq!(repair_reserve_milli(&q(71, 230_000)).unwrap(), 1);
-    let last = repair_progress(&work, &q(1, 1), &q(1, 1), &q(3, 23)).unwrap();
+    let last = repair_progress(&work, &q(1, 1), true, &q(3, 23)).unwrap();
     assert_eq!(last.iron, q(3, 23));
     assert_eq!(last.pairs, q(0, 1));
+    // Ground without a stone and a stick leaves the work to the iron.
+    let bare = repair_progress(&work, &q(115, 1000), false, &q(120_000, 1)).unwrap();
+    assert_eq!((bare.iron, bare.pairs), (q(3000, 1), q(0, 1)));
 }
 
 #[test]

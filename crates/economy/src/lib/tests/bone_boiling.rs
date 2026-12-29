@@ -220,7 +220,7 @@ fn ck809_the_boiler_leaves_what_other_work_claims() {
             building.stock[index] * 1000,
             "{id}"
         );
-        assert!(claims[index] <= building.stock[index].into());
+        assert!(claims.whole[index] <= building.stock[index]);
     }
     let bare = farm(&rules, &BOILER, &store);
     let alone = after_homes::spare_fuel(&rules, &bare.buildings[0], 768, prices).unwrap();

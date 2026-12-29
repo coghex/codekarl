@@ -390,6 +390,7 @@ fn ck462_price_and_exchange_books_share_a_funded_trial() {
     let taste = crate::TasteSnapshot {
         cultures: &cultures,
         present: &present,
+        latitude_e4: None,
     };
     let price_orders = crate::daily_market_orders_with_taste(&rules, &place, Some(&taste)).unwrap();
     let book =
@@ -443,6 +444,7 @@ fn ck462_chooser_books_use_saved_day_presence_for_trials() {
     let taste = crate::TasteSnapshot {
         cultures: &cultures,
         present: &day,
+        latitude_e4: None,
     };
     assert_eq!(
         place_totals_with_taste(&rules, &place, Some(&taste))
@@ -473,6 +475,7 @@ fn ck462_chooser_books_use_saved_day_presence_for_trials() {
     let taste = crate::TasteSnapshot {
         cultures: &cultures,
         present: &day,
+        latitude_e4: None,
     };
     assert!(
         place_totals_with_taste(&rules, &place, Some(&taste))
@@ -529,6 +532,7 @@ fn ck462_whole_food_trials_agree_at_both_market_snapshots() {
         let taste = crate::TasteSnapshot {
             cultures: &cultures,
             present: &present,
+            latitude_e4: None,
         };
         let orders = crate::daily_market_orders_with_taste(&rules, &place, Some(&taste)).unwrap();
         let book =
@@ -591,6 +595,7 @@ fn class_food_and_trial_share_one_room_at_both_market_snapshots() {
     let taste = crate::TasteSnapshot {
         cultures: &cultures,
         present: &present,
+        latitude_e4: None,
     };
     let orders = crate::daily_market_orders_with_taste(&rules, &place, Some(&taste)).unwrap();
     let book =
@@ -648,6 +653,7 @@ fn overlapping_diet_entries_place_one_trial_in_both_market_books() {
         let taste = crate::TasteSnapshot {
             cultures: &cultures,
             present: &present,
+            latitude_e4: None,
         };
         let orders = crate::daily_market_orders_with_taste(&rules, &place, Some(&taste)).unwrap();
         let book =
@@ -731,6 +737,7 @@ fn ck462_partial_trial_and_heat_are_prorated_in_both_books() {
     let taste = crate::TasteSnapshot {
         cultures: &cultures,
         present: &present,
+        latitude_e4: None,
     };
     let orders = crate::daily_market_orders_with_taste(&rules, &place, Some(&taste)).unwrap();
     let book =
@@ -819,7 +826,8 @@ fn ck462_visitor_introduces_a_trial_comfort_good_to_the_price_step_and_exchange(
         .iter()
         .map(|place| place.prices_milli.clone())
         .collect();
-    crate::update_daily_prices_at(&rules, &mut state, now).unwrap();
+    crate::update_daily_prices_at(&rules, &mut state, now, &std::collections::BTreeMap::new())
+        .unwrap();
     let orders = state.places[1].last_market_orders.as_ref().unwrap();
     assert!(orders.buy_units[herbs] > 0);
     assert_eq!(

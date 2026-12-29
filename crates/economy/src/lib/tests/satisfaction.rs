@@ -182,6 +182,7 @@ fn monthly_satisfaction_drift_runs_on_day_one_only() {
             month_opening_prices_milli: Vec::new(),
             supply_cache: supply::Cache::default(),
             supply_year: 768,
+            now: ck_sim::GameTime::from_hours(24),
             id: "empty".to_owned(),
             pops: vec![pop],
             buildings: Vec::new(),
@@ -199,6 +200,7 @@ fn monthly_satisfaction_drift_runs_on_day_one_only() {
             trade: PlaceTrade::default(),
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
+            opening_food: Vec::new(),
         }],
         trade: TradeCounters::default(),
     };
@@ -331,6 +333,7 @@ fn missing_ticking_rate_is_refused_by_good_name() {
             month_opening_prices_milli: Vec::new(),
             supply_cache: supply::Cache::default(),
             supply_year: 768,
+            now: ck_sim::GameTime::from_hours(24),
             id: "test".to_owned(),
             pops: vec![pop.clone()],
             buildings: Vec::new(),
@@ -348,6 +351,7 @@ fn missing_ticking_rate_is_refused_by_good_name() {
             trade: PlaceTrade::default(),
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
+            opening_food: Vec::new(),
         }],
         trade: TradeCounters::default(),
     };
@@ -420,6 +424,7 @@ fn zero_hunger_tick_spends_goods_and_contributes_tier_benefits() {
             month_opening_prices_milli: Vec::new(),
             supply_cache: supply::Cache::default(),
             supply_year: 768,
+            now: ck_sim::GameTime::from_hours(24),
             id: "test".to_owned(),
             pops: vec![PopState {
                 delivery_plan: births::DeliveryPlan::default(),
@@ -470,6 +475,7 @@ fn zero_hunger_tick_spends_goods_and_contributes_tier_benefits() {
             trade: PlaceTrade::default(),
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
+            opening_food: Vec::new(),
         }],
         trade: TradeCounters::default(),
     };
@@ -582,6 +588,7 @@ fn wool_and_hides_are_held_without_ticking_or_niceties() {
             month_opening_prices_milli: Vec::new(),
             supply_cache: supply::Cache::default(),
             supply_year: 768,
+            now: ck_sim::GameTime::from_hours(24),
             id: "test".to_owned(),
             pops: vec![PopState {
                 delivery_plan: births::DeliveryPlan::default(),
@@ -632,6 +639,7 @@ fn wool_and_hides_are_held_without_ticking_or_niceties() {
             trade: PlaceTrade::default(),
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
+            opening_food: Vec::new(),
         }],
         trade: TradeCounters::default(),
     };

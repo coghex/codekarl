@@ -196,7 +196,15 @@ fn two_purchases_beside_a_sale_of_the_same_worth_net_to_zero() {
     made[2].insert(sheep, R::from_integer(1.into()));
     used[0].insert(cow, R::new(1.into(), 2.into()));
     used[1].insert(cow, R::new(1.into(), 2.into()));
-    let (credit, debit) = settle_values(&rules, &prices, &ample(&rules), &made, &used, &ident(3));
+    let (credit, debit) = settle_values(
+        &rules,
+        &prices,
+        &ample(&rules),
+        &made,
+        &[],
+        &used,
+        &ident(3),
+    );
     assert_eq!(
         (debit[0].clone(), debit[1].clone()),
         (BigInt::from(501), BigInt::from(500))
@@ -255,6 +263,18 @@ fn upper(prices: &[u64], most: &[(usize, R)], direct: &[(usize, R)], upkeep: i64
     total
 }
 
+/// What a building of a few levels nets by these flows.
+fn net_of(
+    rules: &Rules,
+    prices: &[u64],
+    wants: &Wanted,
+    made: &[BTreeMap<usize, R>],
+    used: &[BTreeMap<usize, R>],
+) -> BigInt {
+    let (credit, debit) = settle_values(rules, prices, wants, made, &[], used, &ident(made.len()));
+    net(&credit, &debit)
+}
+
 #[test]
 fn the_stated_error_has_the_filed_figures_and_a_bound_that_holds() {
     let rules = crate::fixtures::shipped();
@@ -262,7 +282,6 @@ fn the_stated_error_has_the_filed_figures_and_a_bound_that_holds() {
     let mut prices = vec![0_u64; rules.goods.len()];
     prices[cow] = 10;
     prices[sheep] = 2;
-    let ids = ident(3);
     // Fixed pick that loses: no wants for the home cow milk. The rule: -10. The best plan (one uses the home milk, the other
     // buys sheep): -2, so the rule loses 8. H = +10, H - E = 20.
     let mut unwanted = ample(&rules);
@@ -276,16 +295,14 @@ fn the_stated_error_has_the_filed_figures_and_a_bound_that_holds() {
         vec![need(1, &[], Vec::new())],
     ];
     pick_class_needs(&rules, &prices, &needs, &mut made, &mut used);
-    let (credit, debit) = settle_values(&rules, &prices, &unwanted, &made, &used, &ids);
-    let rule = net(&credit, &debit);
+    let rule = net_of(&rules, &prices, &unwanted, &made, &used);
     assert_eq!(rule, BigInt::from(-10));
     let mut best_used = flows(3);
     best_used[1].insert(cow, whole(1));
     best_used[2].insert(sheep, whole(1));
     let mut best_made = flows(3);
     best_made[0].insert(cow, whole(1));
-    let (credit, debit) = settle_values(&rules, &prices, &unwanted, &best_made, &best_used, &ids);
-    let best = net(&credit, &debit);
+    let best = net_of(&rules, &prices, &unwanted, &best_made, &best_used);
     assert_eq!(best, BigInt::from(-2));
     let bound = upper(&prices, &[(cow, whole(1))], &[], 0);
     assert_eq!(bound, BigInt::from(10));
@@ -303,20 +320,20 @@ fn the_stated_error_has_the_filed_figures_and_a_bound_that_holds() {
     let mut used = flows(2);
     let needs = vec![Vec::new(), vec![need(1, &[], Vec::new())]];
     pick_class_needs(&rules, &prices, &needs, &mut made, &mut used);
-    let (credit, debit) = settle_values(&rules, &prices, &wants_sheep, &made, &used, &ident(2));
-    let rule = net(&credit, &debit) - BigInt::from(1);
+    let rule = net_of(&rules, &prices, &wants_sheep, &made, &used) - BigInt::from(1);
     assert_eq!(rule, BigInt::from(-1));
     let mut better = flows(2);
     better[1].insert(cow, whole(1));
-    let (credit, debit) = settle_values(
-        &rules,
-        &prices,
-        &wants_sheep,
-        &made_without_picks(&made, &used),
-        &better,
-        &ident(2),
+    assert_eq!(
+        net_of(
+            &rules,
+            &prices,
+            &wants_sheep,
+            &made_without_picks(&made, &used),
+            &better
+        ) - BigInt::from(1),
+        BigInt::from(1)
     );
-    assert_eq!(net(&credit, &debit) - BigInt::from(1), BigInt::from(1));
     let bound = upper(&prices, &[(cow, whole(1)), (sheep, whole(1))], &[], 1);
     assert_eq!(bound, BigInt::from(11));
     assert_eq!(bound - &rule, BigInt::from(12));
@@ -337,22 +354,16 @@ fn the_stated_error_has_the_filed_figures_and_a_bound_that_holds() {
         vec![(buttermilk, milk_cow.clone())],
     );
     pick_class_needs(&rules, &prices, &[vec![churned]], &mut made, &mut used);
-    let (credit, debit) = settle_values(&rules, &prices, &ample(&rules), &made, &used, &ident(1));
-    let rule = net(&credit, &debit);
+    let rule = net_of(&rules, &prices, &ample(&rules), &made, &used);
     assert_eq!(rule, BigInt::from(-60));
     let mut cow_made = flows(1);
     cow_made[0].insert(buttermilk, whole(17) * milk_cow);
     let mut cow_used = flows(1);
     cow_used[0].insert(cow, whole(17));
-    let (credit, debit) = settle_values(
-        &rules,
-        &prices,
-        &ample(&rules),
-        &cow_made,
-        &cow_used,
-        &ident(1),
+    assert_eq!(
+        net_of(&rules, &prices, &ample(&rules), &cow_made, &cow_used),
+        BigInt::from(-34)
     );
-    assert_eq!(net(&credit, &debit), BigInt::from(-34));
     let bound = upper(
         &prices,
         &[(buttermilk, R::new(68.into(), 5.into()))],
@@ -470,6 +481,7 @@ fn a_full_wright_whose_forecast_loses_plans_no_downsize_without_a_record() {
             12,
             Some(768),
             &prices,
+            None,
         )
         .unwrap();
         context.base.goods = vec![Fraction::integer(10_u128.pow(15)); rules.goods.len()];
@@ -492,7 +504,8 @@ fn a_full_wright_whose_forecast_loses_plans_no_downsize_without_a_record() {
                     day,
                     hour: 12,
                 };
-                crate::switching::plan_place_switches(&rules, &mut looked, &land, date, 0).unwrap();
+                crate::switching::plan_place_switches(&rules, &mut looked, &land, date, 0, None)
+                    .unwrap();
             }
         }
         (
@@ -549,4 +562,38 @@ fn butchering_takes_only_the_natural_increase_never_a_fixed_by_product_of_the_an
         bees.earnings,
         round_half_away(&(bees.made[&head].clone() * R::from_integer(1000.into())))
     );
+}
+
+#[test]
+fn a_cutter_is_credited_for_all_he_cuts_and_the_others_share_the_rest() {
+    // Two units are cut and three are made in another way, each worth 10 (CK-783).
+    let rules = crate::fixtures::shipped();
+    let pork = good_at(&rules, "pork");
+    let prices = priced(&rules, &[("pork", 10)]);
+    let mut made = flows(3);
+    made[0].insert(pork, whole(2));
+    made[1].insert(pork, whole(3));
+    let mut cut = flows(3);
+    cut[0].insert(pork, whole(2));
+    let figures = |cut: &[BTreeMap<usize, R>], orders, own: i64| {
+        let mut want = ample(&rules);
+        want.goods[pork] = Fraction::integer(orders);
+        let mut used = flows(3);
+        used[2].insert(pork, whole(own));
+        let (credit, debit) = settle_values(&rules, &prices, &want, &made, cut, &used, &ident(3));
+        assert_eq!(debit, [0, 0, 10 * own].map(BigInt::from));
+        assert_eq!(credit[2], BigInt::from(0));
+        [credit[0].clone(), credit[1].clone()]
+    };
+    let whole_money = |figures: [i64; 2]| figures.map(BigInt::from);
+    for (orders, expected) in [(0, [20, 0]), (4, [20, 20]), (8, [20, 30])] {
+        assert_eq!(figures(&cut, orders, 0), whole_money(expected), "{orders}");
+    }
+    // What the building uses comes off the cutting, and the orders take the rest.
+    assert_eq!(figures(&cut, 0, 1), whole_money([20, 0]));
+    assert_eq!(figures(&cut, 2, 2), whole_money([20, 20]));
+    assert_eq!(figures(&cut, 0, 4), whole_money([20, 20]));
+    // Without cutting the two makers share by what they make, as before.
+    assert_eq!(figures(&[], 0, 0), whole_money([0, 0]));
+    assert_eq!(figures(&[], 5, 0), whole_money([20, 30]));
 }

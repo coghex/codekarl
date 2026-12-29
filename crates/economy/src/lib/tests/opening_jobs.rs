@@ -263,6 +263,8 @@ fn starting_state_fills_jobs_without_monthly_limits() {
             month_opening_prices_milli: vec![100_000],
             supply_cache: supply::Cache::default(),
             supply_year: 1,
+            // 1 October of the year 1.
+            now: ck_sim::GameTime::from_hours(6552),
             id: "fort".to_owned(),
             price_drift_carries: vec![0],
             dh_months: vec![0; 12],
@@ -321,7 +323,15 @@ fn starting_state_fills_jobs_without_monthly_limits() {
                 consumption: PopConsumption {
                     security_pm: security::DEFAULT_PM,
                     security: Some(security::Snapshot::from_modifiers(600, Vec::new())),
-                    food_history: food_energy::FoodHistory::seeded(2400),
+                    // The farm made its food in September, the month in progress on the morning of 1 October (CK-786).
+                    food_history: {
+                        let mut year = food_energy::YearFood {
+                            so_far: 2400,
+                            ..Default::default()
+                        };
+                        year.other[8] = 2400;
+                        food_energy::FoodHistory::of_year(&year, 9).unwrap()
+                    },
                     pantry_kcal: vec![0],
                     food_part_pm: 1000,
                     pantry_hunger_centi: Vec::new(),
@@ -341,6 +351,7 @@ fn starting_state_fills_jobs_without_monthly_limits() {
                     form: BuildingForm::WattleClay,
                     condition: building_condition::StructuralCondition::default(),
                     monthly_make: BTreeMap::new(),
+                    workers_part: WorkersPart::default(),
                     digging: Digging::default(),
                     storage: None,
                     hire_carries: BTreeMap::from([(
@@ -352,6 +363,7 @@ fn starting_state_fills_jobs_without_monthly_limits() {
                     planned_move: None,
                     paused_owners: BTreeMap::new(),
                     resumed: false,
+                    local_tools: LocalTools::default(),
                     heir: None,
                     opening_owner: None,
                     owner_type: None,
@@ -379,7 +391,8 @@ fn starting_state_fills_jobs_without_monthly_limits() {
                         byproduct_carries: BTreeMap::new(),
                         paydays_at_pause: None,
                         paused_month: None,
-                    }],
+                    }]
+                    .into(),
                     herds: Vec::new(),
                     employment: vec![Employment {
                         sex_jobs: BTreeMap::from([(
@@ -421,6 +434,7 @@ fn starting_state_fills_jobs_without_monthly_limits() {
                     form: BuildingForm::WattleClay,
                     condition: building_condition::StructuralCondition::default(),
                     monthly_make: BTreeMap::new(),
+                    workers_part: WorkersPart::default(),
                     digging: Digging::default(),
                     storage: None,
                     hire_carries: BTreeMap::from([(
@@ -432,6 +446,7 @@ fn starting_state_fills_jobs_without_monthly_limits() {
                     planned_move: None,
                     paused_owners: BTreeMap::new(),
                     resumed: false,
+                    local_tools: LocalTools::default(),
                     heir: None,
                     opening_owner: None,
                     owner_type: None,
@@ -440,7 +455,7 @@ fn starting_state_fills_jobs_without_monthly_limits() {
                     levels: 1,
                     units: 0,
                     method_levels: vec![1, 0, 0],
-                    level_records: Vec::new(),
+                    level_records: LevelRecords::default(),
                     herds: Vec::new(),
                     employment: vec![Employment {
                         sex_jobs: BTreeMap::from([(
@@ -484,6 +499,7 @@ fn starting_state_fills_jobs_without_monthly_limits() {
             development_pm: 1000,
             trade: PlaceTrade::default(),
             dug_ground: Vec::new(),
+            opening_food: Vec::new(),
             security: security::PlaceRecord {
                 violence: security::ViolenceRecord::for_month(1, 10),
                 snapshot_people: Some(20),

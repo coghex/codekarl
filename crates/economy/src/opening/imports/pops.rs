@@ -44,23 +44,23 @@ fn view_of(
     pop: usize,
 ) -> Result<swap::TraderView, DataError> {
     let current = &state.places[place];
-    let day = crate::choose::look_taste(rules, state, current)?;
+    let day = crate::choose::look_taste(rules, state, current, None)?;
     let taste = day.as_ref().map(crate::choose::LookTaste::snapshot);
     swap::trader_view_with_taste(rules, current, pop, taste.as_ref())
 }
 
-/// What a pop holds of a good, in its own store and in its account at the storehouse.
+/// What a pop holds of a good, in its own store and in its accounts at the storehouses.
 fn held(state: &EconomyState, place: usize, pop: usize, good: usize) -> u128 {
     let place = &state.places[place];
-    let account = place
+    let accounts = place
         .buildings
         .iter()
-        .find_map(|building| building.storehouse_accounts.as_ref())
-        .and_then(|accounts| accounts.pops.get(pop))
-        .and_then(|account| account.get(good))
-        .copied()
-        .unwrap_or(0);
-    u128::from(place.pops[pop].stock[good]) + u128::from(account)
+        .filter_map(|building| building.storehouse_accounts.as_ref())
+        .filter_map(|accounts| accounts.pops.get(pop)?.get(good));
+    accounts
+        .chain([&place.pops[pop].stock[good]])
+        .map(|&units| u128::from(units))
+        .sum()
 }
 
 /// A good that only fuels or clothes: systems 2 and 3 ask for it, not system 1.

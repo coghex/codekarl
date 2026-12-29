@@ -175,13 +175,14 @@ fn case_d_the_count_of_what_is_provided_carries_from_building_to_building() {
 }
 
 #[test]
-fn case_e_an_empty_place_is_filled_by_the_fallback() {
+fn case_e_where_no_people_are_counted_the_fallback_fills_the_levels() {
     let rules = farm_of(vec![farming("farming"), fishing()], 4);
     let place = Place {
         land: land(2, AMPLE),
         ..Place::new(0)
     };
-    assert_eq!(place.sequence(&rules, "farm", 3), "FFS");
+    // Nobody lives there to work a level (CK-815).
+    assert_eq!(place.sequence(&rules, "farm", 3), "xxx");
     let (_, demand) = place_levels(&rules, &[], land(2, AMPLE), &[("farm", 3)]);
     assert_eq!(supply(&rules, &demand), [1800, 800, 200, 0, 0, 0]);
 }

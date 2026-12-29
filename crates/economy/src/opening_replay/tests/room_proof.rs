@@ -175,7 +175,7 @@ fn every_room_agrees_before_and_after_replay_with_booked_receipts() {
     let start = date(768, 10, 9, 0);
     for replayed in [false, true] {
         if replayed {
-            replay_place(&rules, &mut place, &land, start).unwrap();
+            replay_place(&rules, &mut place, &land, 530_000, start).unwrap();
         }
         let mut receipts = Receipts::new(&rules, &place);
         every_room(&rules, &place, &receipts);
@@ -184,7 +184,14 @@ fn every_room_agrees_before_and_after_replay_with_booked_receipts() {
         for b in 0..place.buildings.len() {
             for g in 0..rules.goods.len() {
                 if receipts
-                    .route_operational(&rules, &place, b, Origin::Raw, (g, 1))
+                    .route_operational(
+                        &rules,
+                        &place,
+                        &mut WorkersPart::new(&rules, &place).unwrap(),
+                        b,
+                        Origin::Raw,
+                        (g, 1),
+                    )
                     .unwrap()
                     == 0
                 {

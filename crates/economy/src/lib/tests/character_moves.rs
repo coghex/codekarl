@@ -338,13 +338,25 @@ fn a_moved_head_is_put_back_exactly_and_a_refused_move_changes_nothing() {
         (2, 0, vec![2], false),
         (5, 2, vec![], true),
         (1, 0, vec![], true),
+        // The last of the home takes with it all that the building owes, and the worth drawn of it (CK-796).
+        (1, 0, vec![1], false),
     ] {
         let mut state = marriage_state(workers, dependents, &jobs, 3);
+        for building in &mut state.places[0].buildings {
+            building.wage_current.insert(0, 20);
+            building.workers_part.drawn.insert(0, 10);
+            building.workers_part.month_days = 30;
+        }
         let before = state.clone();
         let undo = state
             .move_character_head(("from", 0), ("to", 0), minor)
             .unwrap();
         assert_ne!(state, before);
+        for building in &state.places[0].buildings {
+            let left = building.wage_current.is_empty();
+            assert_eq!(left, workers + dependents == 1);
+            assert_eq!(building.workers_part.drawn.is_empty(), left);
+        }
         state.restore_character_move(&undo);
         assert_eq!(state, before, "{workers} {dependents} {jobs:?} {minor}");
     }

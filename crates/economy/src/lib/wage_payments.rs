@@ -3,7 +3,8 @@
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, PendingOverflow, PlaceState, PopState, Rules,
     bigint, building_job_pools, contracts, daily_production, food_credit, missing_data,
-    settle_claim_class_traced, staffed_job_days, wages, workshop_earnings,
+    payday_credits::book_payment, payday_plan, staffed_job_days, wages, workers_part::less_drawn,
+    workshop_earnings,
 };
 
 pub(super) const WAGE_HISTORY_MONTHS: usize = 12;
@@ -38,6 +39,7 @@ pub(super) fn pay_committed_wages(
         days,
         owners,
         &contracts::PlaceEstateLocks::default(),
+        &vec![0; rules.goods.len()],
         None,
         None,
         None,
@@ -62,6 +64,7 @@ pub(super) fn pay_committed_wages_with_locks(
     days: u64,
     owners: &[u64],
     locks: &contracts::PlaceEstateLocks,
+    kept: &[u64],
     recipe_output: Option<&[u64]>,
     recipe_rates: Option<&[Option<ck_sim::exact_ratio::ExactRatio>]>,
     worked_days: Option<&BTreeMap<(u32, u32, String), u64>>,
@@ -73,6 +76,7 @@ pub(super) fn pay_committed_wages_with_locks(
         || building.stock.len() != rules.goods.len()
         || prices.len() != rules.goods.len()
         || wages.len() != rules.goods.len()
+        || kept.len() != rules.goods.len()
         || (!away.is_empty() && away.len() != pops.len())
     {
         return Err(missing_data(
@@ -128,54 +132,38 @@ pub(super) fn pay_committed_wages_with_locks(
         }
     }
     workshop_earnings::wages(building, hired)?;
+    // What the homes ate by day was pay (CK-796).
+    for (&slot, &drawn) in &building.workers_part.drawn {
+        let claims = usize::try_from(slot)
+            .ok()
+            .and_then(|slot| arrears.get_mut(slot).zip(current.get_mut(slot)));
+        if let Some((arrears, current)) = claims {
+            less_drawn(drawn, arrears, current);
+        }
+    }
+    building.workers_part.end_month();
     let mut output_lots = food_credit::output_lots(rules, recipe_rates, output, recipe_output)?;
     let mut output = output.to_vec();
     let mut overflow = Vec::new();
-    settle_claim_class_traced(
-        rules,
-        prices,
-        pops,
-        building,
-        &mut output,
-        &mut arrears,
-        true,
-        building_index,
-        &mut overflow,
-        locks,
-        owners,
-        &mut output_lots,
-        wages,
-    )?;
-    settle_claim_class_traced(
-        rules,
-        prices,
-        pops,
-        building,
-        &mut output,
-        &mut current,
-        true,
-        building_index,
-        &mut overflow,
-        locks,
-        owners,
-        &mut output_lots,
-        wages,
-    )?;
-    settle_claim_class_traced(
-        rules,
-        prices,
-        pops,
-        building,
-        &mut output,
-        &mut owner_wages,
-        false,
-        building_index,
-        &mut overflow,
-        locks,
-        owners,
-        &mut output_lots,
-        wages,
-    )?;
+    let lots = payday_plan::Lots::of(rules, building, building_index, &output, locks)?;
+    let payday = payday_plan::plan(rules, prices, lots, kept, &[arrears, current], owner_wages)?;
+    for payment in payday.payments {
+        book_payment(
+            rules,
+            prices,
+            pops,
+            building,
+            &mut output,
+            payment,
+            building_index,
+            &mut overflow,
+            locks,
+            owners,
+            &mut output_lots,
+            wages,
+        )?;
+    }
+    let [arrears, current] = payday.owing;
     building.wage_arrears.clear();
     building.wage_current.clear();
     for (index, (old, new)) in arrears.into_iter().zip(current).enumerate() {

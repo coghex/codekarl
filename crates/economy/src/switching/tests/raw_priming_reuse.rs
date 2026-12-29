@@ -86,7 +86,8 @@ impl PrimingFixture {
             crate::tests::level(1, 0, None, 13),
             crate::tests::level(2, 0, None, 2),
             paused,
-        ];
+        ]
+        .into();
         building.levels = 4;
         building.units = 3 * def.methods[0].size_units + def.methods[1].size_units;
         building.method_levels = vec![3, 1];

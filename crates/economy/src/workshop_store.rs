@@ -83,8 +83,22 @@ pub(crate) fn made_room_ml(rules: &Rules, building: &BuildingState) -> Result<u1
 
 /// The recipe's output worth most in one batch at base prices; a tie goes to the earlier good in the rules.
 pub(crate) fn main_good(rules: &Rules, recipe: &Recipe) -> Option<(usize, u64)> {
+    best_output(rules, recipe, |_| true)
+}
+
+/// [`main_good`] among the outputs that `counts`.
+pub(crate) fn best_output(
+    rules: &Rules,
+    recipe: &Recipe,
+    counts: impl Fn(&crate::Good) -> bool,
+) -> Option<(usize, u64)> {
     let mut best: Option<(u128, usize, u64)> = None;
-    for (index, good) in rules.goods.iter().enumerate() {
+    for (index, good) in rules
+        .goods
+        .iter()
+        .enumerate()
+        .filter(|(_, good)| counts(good))
+    {
         let Some(&milli) = recipe.outputs_milli.get(&good.id) else {
             continue;
         };
@@ -163,15 +177,7 @@ pub(crate) fn room_left_milli(
     let taken = u128::from(carried(rules, building, good))
         + u128::from(planned.get(&id).copied().unwrap_or(0));
     let left = (u128::from(own_room(rules, building, good)?) * 1000).saturating_sub(taken);
-    let unposted = building
-        .recipe_state
-        .monthly_outputs
-        .values()
-        .filter_map(|goods| goods.get(&id))
-        .try_fold(Fraction::integer(0), |sum, level| {
-            level.unposted().map(|part| sum.add(&part))
-        })
-        .ok_or_else(overflow)?;
+    let unposted = unposted(building, id)?;
     Ok(Fraction::integer(left)
         .sub(&unposted)
         .unwrap_or_else(|| Fraction::integer(0)))
@@ -209,6 +215,39 @@ pub(crate) fn forecast_room(
 
 fn key(good: usize) -> Result<u32, DataError> {
     u32::try_from(good).map_err(|_| overflow())
+}
+
+/// What each level has made of a good past its last whole thousandth, together.
+fn unposted(building: &BuildingState, good: u32) -> Result<Fraction, DataError> {
+    building
+        .recipe_state
+        .monthly_outputs
+        .values()
+        .filter_map(|goods| goods.get(&good))
+        .try_fold(Fraction::integer(0), |sum, level| {
+            level.unposted().map(|part| sum.add(&part))
+        })
+        .ok_or_else(overflow)
+}
+
+/// The thousandths of a good that the building has made and not delivered yet: less than a unit, and each level's odd part.
+pub(crate) fn undelivered(
+    rules: &Rules,
+    building: &BuildingState,
+    good: usize,
+) -> Result<Fraction, DataError> {
+    let carried = Fraction::integer(u128::from(carried(rules, building, good)));
+    Ok(carried.add(&unposted(building, key(good)?)?))
+}
+
+/// The least whole number that is not under `value`.
+pub(crate) fn rounded_up(value: &Fraction) -> Result<u64, DataError> {
+    let (whole, rest) = value.numerator.divmod(&value.denominator);
+    whole
+        .to_u128()
+        .and_then(|whole| u64::try_from(whole).ok())
+        .and_then(|whole| whole.checked_add(u64::from(!rest.is_zero())))
+        .ok_or_else(overflow)
 }
 
 fn carried(rules: &Rules, building: &BuildingState, good: usize) -> u64 {
@@ -251,12 +290,7 @@ pub(crate) fn add_planned(
         return Ok(());
     };
     let made = batches.mul(&Fraction::integer(u128::from(milli)));
-    let (whole, rest) = made.numerator.divmod(&made.denominator);
-    let whole = whole
-        .to_u128()
-        .and_then(|whole| u64::try_from(whole).ok())
-        .and_then(|whole| whole.checked_add(u64::from(rest != crate::bigint::Big::default())))
-        .ok_or_else(overflow)?;
+    let whole = rounded_up(&made)?;
     let total = planned.entry(key(good)?).or_default();
     *total = total.checked_add(whole).ok_or_else(overflow)?;
     Ok(())

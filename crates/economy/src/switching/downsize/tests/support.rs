@@ -56,6 +56,8 @@ pub(super) fn ample(rules: &Rules) -> Wanted {
         jobs: vec![Fraction::integer(0); goods],
         heat: Fraction::integer(0),
         heat_over: Fraction::integer(0),
+        classes: BTreeMap::new(),
+        fresh: crate::switching::FreshWants::default(),
     }
 }
 

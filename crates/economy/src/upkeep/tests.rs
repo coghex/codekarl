@@ -9,5 +9,6 @@ mod forecast_transaction;
 mod level_schedule_and_allocation;
 mod oracle_parity;
 mod support;
+mod tool_use;
 
-use support::{generic_test_wood_tool, q};
+use support::{generic_test_wood_tool, idle, q};

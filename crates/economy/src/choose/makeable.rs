@@ -1,8 +1,8 @@
 //! What a vehicle a trader lacks can be made of at its place in this hour, and from whom (CK-731).
 
 use super::{
-    BTreeMap, CachedPlace, DataError, EconomyState, Looker, PlaceState, Rules, missing_data, price,
-    swap, trade,
+    BTreeMap, CachedPlace, DataError, EconomyState, LookTaste, Looker, PlaceState, Rules,
+    look_taste, missing_data, price, swap, trade,
 };
 
 /// One good or kind of animal in a vehicle: how much of it, and how much of that is the trader's own.
@@ -29,7 +29,7 @@ pub(super) struct PlaceSupply {
     heads: Vec<Vec<u64>>,
     /// Frozen locked supply view when estate locks are non-empty; `None` means read `place` directly.
     locked_view: Option<PlaceState>,
-    /// Precomputed building market sells for `makeable_at`.
+    /// Precomputed building market sells of all but food for `makeable_at`.
     sells: Vec<Vec<u128>>,
     /// Precomputed contract ownership shares per building (`OwnershipRead::Contract`), matching `trade::take` (`resolve_owner_shares`).
     resolved_ownership: Vec<Vec<u64>>,
@@ -300,9 +300,16 @@ impl Looker<'_> {
     ) -> Result<Makeable, DataError> {
         let (rules, state): (&Rules, &EconomyState) = (self.rules, self.state);
         let place = &state.places[home];
+        let latitude = self.cache.latitudes[home];
         let entry: &CachedPlace = self.cache.place_entry(rules, state, home)?;
         let supply = entry.supply(rules, place)?;
         let supply_view = supply.locked_view.as_ref().unwrap_or(place);
+        let day = if trade::wants_food(rules, &supply.most_needed.0) {
+            look_taste(rules, state, place, latitude)?
+        } else {
+            None
+        };
+        let taste = day.as_ref().map(LookTaste::snapshot);
         let (own_goods, own_animals) = trade::preview_take_for_vehicle(
             rules,
             place,
@@ -316,6 +323,8 @@ impl Looker<'_> {
             &supply.resolved_ownership,
             &supply.unlocked_herds,
             &supply.harnessed,
+            entry.snapshot.food(),
+            taste.as_ref(),
         )?;
         let mut heads = vec![0_u128; rules.herd_species.len()];
         for (building, row) in supply.heads.iter().enumerate() {
@@ -460,6 +469,8 @@ mod tests {
 
         let supply = PlaceSupply::new(&rules, &place, &locks).unwrap();
         let supply_view = supply.locked_view.as_ref().unwrap_or(&place);
+        let prices = &place.prices_milli;
+        let food = crate::food_lots::PlaceFood::now(&rules, supply_view, prices, None).unwrap();
         let mut saw_building_good_draw = false;
         let mut saw_animal_draw = false;
         for pop in 0..place.pops.len() {
@@ -476,6 +487,8 @@ mod tests {
                 &supply.resolved_ownership,
                 &supply.unlocked_herds,
                 &supply.harnessed,
+                &food,
+                None,
             )
             .unwrap();
             let full = trade::take(
@@ -489,6 +502,13 @@ mod tests {
                 &vec![0; rules.goods.len()],
                 &mut crate::spoilage::Ages::default(),
                 true,
+                &mut crate::food_lots::FoodStore::plain(
+                    &rules,
+                    &place,
+                    &locks,
+                    &place.prices_milli,
+                )
+                .unwrap(),
             )
             .unwrap();
             assert_eq!(preview, (full.goods, full.animals));
@@ -569,6 +589,8 @@ mod tests {
         assert_eq!(supply.existing_ownership[ruin][1], 1000);
 
         let supply_view = supply.locked_view.as_ref().unwrap_or(&place);
+        let prices = &place.prices_milli;
+        let food = crate::food_lots::PlaceFood::now(&rules, supply_view, prices, None).unwrap();
         for pop in 0..3 {
             let preview = trade::preview_take_for_vehicle(
                 &rules,
@@ -583,6 +605,8 @@ mod tests {
                 &supply.resolved_ownership,
                 &supply.unlocked_herds,
                 &supply.harnessed,
+                &food,
+                None,
             )
             .unwrap();
             let full = trade::take(
@@ -596,6 +620,13 @@ mod tests {
                 &vec![0; rules.goods.len()],
                 &mut crate::spoilage::Ages::default(),
                 true,
+                &mut crate::food_lots::FoodStore::plain(
+                    &rules,
+                    &place,
+                    &locks,
+                    &place.prices_milli,
+                )
+                .unwrap(),
             )
             .unwrap();
             assert_eq!(preview, (full.goods, full.animals), "pop {pop}");
@@ -614,6 +645,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The preview and the load are compared on five bad states."
+    )]
     fn preview_take_for_vehicle_preserves_spoilage_debit_and_fleece_errors() {
         let rules = crate::fixtures::shipped();
         let (needed_goods, needed_animals) = most_needed(&rules).unwrap();
@@ -631,6 +666,8 @@ mod tests {
         let compare_err = |place: &PlaceState| {
             let supply = PlaceSupply::new(&rules, place, &locks).unwrap();
             let supply_view = supply.locked_view.as_ref().unwrap_or(place);
+            let prices = &place.prices_milli;
+            let food = crate::food_lots::PlaceFood::now(&rules, supply_view, prices, None).unwrap();
             let preview_err = trade::preview_take_for_vehicle(
                 &rules,
                 place,
@@ -644,6 +681,8 @@ mod tests {
                 &supply.resolved_ownership,
                 &supply.unlocked_herds,
                 &supply.harnessed,
+                &food,
+                None,
             )
             .unwrap_err();
             let full_err = trade::take(
@@ -657,6 +696,8 @@ mod tests {
                 &vec![0; rules.goods.len()],
                 &mut crate::spoilage::Ages::default(),
                 true,
+                &mut crate::food_lots::FoodStore::plain(&rules, place, &locks, &place.prices_milli)
+                    .unwrap(),
             )
             .err()
             .expect("trade::take must fail");

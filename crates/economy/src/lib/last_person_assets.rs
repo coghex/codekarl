@@ -348,9 +348,7 @@ pub(super) fn pass_on_left_assets(
             slot,
             good,
             units,
-            None,
-            &[],
-            Some(&mut age),
+            &mut age,
         )?;
         expedition::record_loss(rules, place, slot, good, *lost)?;
     }

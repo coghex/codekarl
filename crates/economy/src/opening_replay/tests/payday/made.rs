@@ -26,7 +26,7 @@ impl Demesne {
         let place = fixture(&rules, "demesne", 0, 2);
         Self {
             payday: Payday::new(&rules, &place),
-            make: MonthMake::new(&rules, &place),
+            make: MonthMake::new(&rules, &place).unwrap(),
             oats: good(&rules, "oats"),
             rules,
             place,
@@ -38,15 +38,25 @@ impl Demesne {
         self.place.buildings[0].stock[g] += kept;
         self.make.kept[0][g] += kept;
         self.make.made[0][g] += made;
+        self.make.part.grow(0, g, made).unwrap();
+        self.make.part.stored();
+        let stock = self.place.buildings[0].stock[g];
+        self.make.part.clip(0, g, stock).unwrap();
     }
 
     /// The owning household takes units out of the building.
     fn take(&mut self, units: u64) {
         let mut ledger = PlaceLedger::new(&self.rules, &self.place).unwrap();
-        DayDraw::new(&self.rules, &mut self.place, &mut self.make, &mut ledger)
-            .unwrap()
-            .withdraw(Holding::Building(0), self.oats, units)
-            .unwrap();
+        DayDraw::new(
+            &self.rules,
+            &mut self.place,
+            &mut self.make,
+            &mut ledger,
+            768,
+        )
+        .unwrap()
+        .withdraw(Holding::Building(0), self.oats, units)
+        .unwrap();
     }
 
     /// What payday brings the workers and the owners of a good.
@@ -89,8 +99,10 @@ fn the_daily_route_counts_what_goes_on() {
         .unwrap();
     assert!(room > 0);
     let offered = room * 3;
+    let part = &mut case.make.part;
+    part.grow(0, g, offered).unwrap();
     receipts
-        .route(&case.rules, &case.place, 0, g, offered)
+        .route_output(&case.rules, &case.place, part, 0, Origin::Raw, (g, offered))
         .unwrap();
     receipts
         .commit(&case.rules, &mut case.place, &mut case.make)
@@ -99,12 +111,10 @@ fn the_daily_route_counts_what_goes_on() {
         (case.make.kept[0][g], case.make.made[0][g]),
         (room, offered)
     );
-    // 40% of three times the room is more than the building kept.
+    // 40% of three times the room is more than the building keeps. What is beyond it went home on the day (CK-796).
+    assert_eq!(case.place.pops[0].stock[g], offered * 2 / 5 - room);
     assert_eq!(case.pay(g), (room, 0));
-    assert_eq!(
-        case.owed(g),
-        ExactRatio::from(offered) * ExactRatio::from_signed(2, 5) - ExactRatio::from(room)
-    );
+    assert_eq!(case.make.part.owed(0, g), [0, 0]);
 }
 
 /// CK-681's own route of a workshop's main good counts it as the daily route does.
@@ -120,6 +130,7 @@ fn a_main_good_counts_as_made_too() {
         .route_main_good(&case.rules, &case.place, 0, g, room * 2)
         .unwrap();
     assert_eq!(left, room);
+    case.make.part.grow(0, g, room * 2).unwrap();
     receipts
         .commit(&case.rules, &mut case.place, &mut case.make)
         .unwrap();
@@ -180,7 +191,7 @@ fn the_buildings_own_recipe_lowers_the_share_and_anothers_does_not() {
         let method = def.methods[mi].clone();
         add_building(&case.rules, &mut case.place, "demesne", 0);
         case.payday = Payday::new(&case.rules, &case.place);
-        case.make = MonthMake::new(&case.rules, &case.place);
+        case.make = MonthMake::new(&case.rules, &case.place).unwrap();
         case.make(g, 1000, 1000);
         let recipe = Recipe {
             input: RecipeInput::Good("oats".into()),
@@ -206,7 +217,7 @@ fn the_buildings_own_recipe_lowers_the_share_and_anothers_does_not() {
 }
 
 #[test]
-fn spoiling_is_the_owners_loss() {
+fn spoiling_is_the_loss_of_both_sides() {
     let mut case = Demesne::new();
     let g = case.oats;
     case.rules.goods[g].spoil_ppm = 200_000;
@@ -219,20 +230,27 @@ fn spoiling_is_the_owners_loss() {
     losses::spoil(
         &case.rules,
         &mut case.place,
-        &mut case.make.kept,
+        &mut case.make,
         &mut ledger,
         &mut Pantries::default(),
         &caps::CapTable::default(),
     )
     .unwrap();
     assert_eq!(case.place.buildings[0].stock[g], 800);
-    assert_eq!(case.pay(g), (400, 400));
+    assert_eq!(case.pay(g), (320, 480));
 }
 
 #[test]
 fn what_cannot_be_paid_stays_owed_in_the_same_good() {
-    let mut case = Demesne::new();
-    let g = case.oats;
+    // Food is the workers' from the day it is made, and is never owed (CK-796).
+    let turf_demesne = || {
+        let mut case = Demesne::new();
+        let peat = good(&case.rules, "peat");
+        case.rules.goods[peat].volume_ml = 1;
+        case.rules.goods[peat].pop_limit_milli = 1_000_000_000;
+        (case, peat)
+    };
+    let (mut case, g) = turf_demesne();
     case.make(g, 1000, 300);
     assert_eq!(case.pay(g), (300, 0));
     assert_eq!(case.owed(g), ExactRatio::from(100_u64));
@@ -241,8 +259,14 @@ fn what_cannot_be_paid_stays_owed_in_the_same_good() {
     assert_eq!(case.owed(g), ExactRatio::from(70_u64));
     assert!(case.place.buildings[0].wage_arrears.is_empty());
 
+    // A hundred made and 25 kept: 40 are owed, 25 paid and 15 carried.
+    let (mut case, g) = turf_demesne();
+    case.make(g, 100, 25);
+    assert_eq!(case.pay(g), (25, 0));
+    assert_eq!(case.owed(g), ExactRatio::from(15_u64));
+
     // Nothing kept at all: the whole share is owed, and another good pays its own share only.
-    let mut case = Demesne::new();
+    let (mut case, g) = turf_demesne();
     let barley = good(&case.rules, "barley");
     case.make(g, 1000, 0);
     case.make(barley, 1000, 1000);
@@ -306,7 +330,7 @@ fn with_pan(id: &str) -> (Demesne, usize) {
 /// What the pan may open of a good on the last morning of August.
 fn open_to_pan(case: &Demesne, g: usize) -> u64 {
     let (rules, place) = (&case.rules, &case.place);
-    let homes = Households::new(rules, place);
+    let homes = Households::new(rules, place).unwrap();
     let day = date(769, 8, 31, 0);
     let mut protection =
         super::super::super::recipes::protection(rules, place, day, 0, &homes).unwrap();
@@ -338,4 +362,23 @@ fn old_fuel_behind_a_reserve_is_left_for_the_pay() {
     assert_eq!(open_to_pan(&case, g), 1);
     case.place.buildings[0].stock[g] -= 1;
     assert_eq!(case.pay(g), (2, 3));
+}
+
+/// A home that is thought to make food and whose buildings made none gets it by the days of each month, also in a game that starts
+/// in the calendar's first year, where the months after January are those of the year before it (CK-786).
+#[test]
+fn food_without_a_make_is_spread_in_the_calendars_first_year_too() {
+    let demesne = Demesne::new();
+    let made = |year| {
+        let last = date(year, 1, 8, 0);
+        FoodMade::new(&demesne.rules, &demesne.place, last)
+            .unwrap()
+            .spread(0, 12 * 28_000)
+            .unwrap()
+    };
+    let first = made(1);
+    assert_eq!(first.first.iter().chain(&first.other).sum::<u64>(), 336_000);
+    // February before it has 28 days, as in the year before 770.
+    assert_eq!((first.first[1], first.other[1]), (1_000, 27_000));
+    assert_eq!(first, made(770));
 }

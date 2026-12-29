@@ -633,11 +633,7 @@ fn meal_place_cache_matches_uncached_across_households_locks_draws_slaughter_and
         let mut ledger_uncached = make_ledger();
         let mut cache = crate::food_energy::MealPlaceCache::default();
 
-        let mut shares_before_pop3 = 0;
         for pop in 0..4 {
-            if pop == 3 {
-                shares_before_pop3 = cache.food_shares_builds;
-            }
             let mut turn_c = crate::OwnerTurn::outside();
             let mut turn_u = crate::OwnerTurn::outside();
             let meal_c = crate::food_energy::feed_noon_at_prices_in_place(
@@ -646,7 +642,7 @@ fn meal_place_cache_matches_uncached_across_households_locks_draws_slaughter_and
                 pop,
                 &owners,
                 &mut allowances_cached,
-                0,
+                &crate::food_energy::FoodAhead::year(0),
                 530_000,
                 1,
                 &mut ledger_cached,
@@ -663,7 +659,7 @@ fn meal_place_cache_matches_uncached_across_households_locks_draws_slaughter_and
                 pop,
                 &owners,
                 &mut allowances_uncached,
-                0,
+                &crate::food_energy::FoodAhead::year(0),
                 530_000,
                 1,
                 &mut ledger_uncached,
@@ -689,7 +685,6 @@ fn meal_place_cache_matches_uncached_across_households_locks_draws_slaughter_and
             if pop == 1 {
                 // Pop 0 and Pop 1 both fed purely from personal stock: single build reused.
                 assert_eq!(cache.protected_day_builds, 1, "with_locks={with_locks}");
-                assert_eq!(cache.food_shares_builds, 1, "with_locks={with_locks}");
                 assert_eq!(
                     cache.locked_supply_builds,
                     usize::from(with_locks),
@@ -697,10 +692,6 @@ fn meal_place_cache_matches_uncached_across_households_locks_draws_slaughter_and
                 );
             } else if pop == 2 {
                 // Pop 2 drew from buildings/storehouse: cache refreshed.
-                assert!(
-                    cache.food_shares_builds >= 2,
-                    "building draw must refresh food_shares (with_locks={with_locks})"
-                );
                 if with_locks {
                     assert!(
                         cache.locked_supply_builds >= 2,
@@ -717,11 +708,6 @@ fn meal_place_cache_matches_uncached_across_households_locks_draws_slaughter_and
             assert!(
                 !cache.is_populated(),
                 "emergency slaughter on pop 3 must invalidate locked cache for subsequent households"
-            );
-        } else {
-            assert!(
-                cache.food_shares_builds > shares_before_pop3,
-                "emergency slaughter on pop 3 must invalidate and rebuild food_shares post-butcher"
             );
         }
 
@@ -746,7 +732,7 @@ fn meal_place_cache_matches_uncached_across_households_locks_draws_slaughter_and
                 0,
                 &owners,
                 &mut fail_allow,
-                0,
+                &crate::food_energy::FoodAhead::year(0),
                 530_000,
                 1,
                 &mut fail_ledger,
@@ -766,7 +752,7 @@ fn meal_place_cache_matches_uncached_across_households_locks_draws_slaughter_and
                 1,
                 &owners,
                 &mut fail_allow,
-                0,
+                &crate::food_energy::FoodAhead::year(0),
                 530_000,
                 13,
                 &mut fail_ledger,
@@ -792,7 +778,7 @@ fn meal_place_cache_matches_uncached_across_households_locks_draws_slaughter_and
                 0,
                 &owners,
                 &mut uncached_try_allow,
-                0,
+                &crate::food_energy::FoodAhead::year(0),
                 530_000,
                 1,
                 &mut uncached_try_ledger,
@@ -807,7 +793,7 @@ fn meal_place_cache_matches_uncached_across_households_locks_draws_slaughter_and
                 1,
                 &owners,
                 &mut uncached_try_allow,
-                0,
+                &crate::food_energy::FoodAhead::year(0),
                 530_000,
                 13,
                 &mut uncached_try_ledger,
@@ -917,7 +903,7 @@ fn meal_place_cache_validates_earlier_pop_locked_salt_and_invalidates_after_hosp
             0,
             &[],
             &mut cached_allow,
-            0,
+            &crate::food_energy::FoodAhead::year(0),
             530_000,
             1,
             &mut cached_ledger,
@@ -936,7 +922,7 @@ fn meal_place_cache_validates_earlier_pop_locked_salt_and_invalidates_after_hosp
             0,
             &[],
             &mut uncached_allow,
-            0,
+            &crate::food_energy::FoodAhead::year(0),
             530_000,
             1,
             &mut uncached_ledger,
@@ -959,7 +945,7 @@ fn meal_place_cache_validates_earlier_pop_locked_salt_and_invalidates_after_hosp
             1,
             &[],
             &mut cached_allow,
-            0,
+            &crate::food_energy::FoodAhead::year(0),
             530_000,
             1,
             &mut cached_ledger,
@@ -978,7 +964,7 @@ fn meal_place_cache_validates_earlier_pop_locked_salt_and_invalidates_after_hosp
             1,
             &[],
             &mut uncached_allow,
-            0,
+            &crate::food_energy::FoodAhead::year(0),
             530_000,
             1,
             &mut uncached_ledger,
@@ -1066,7 +1052,7 @@ fn meal_place_cache_validates_earlier_pop_locked_salt_and_invalidates_after_hosp
     hosp_cold.places[0].supply_cache.0.lock().unwrap().disabled = true;
 
     let actual = crate::run_daily_consumption(&hosp_rules, &mut hosp_state, dec1).unwrap();
-    let (_, protected_builds, shares_builds) = crate::daily_consumption::last_meal_cache_builds();
+    let (_, protected_builds) = crate::daily_consumption::last_meal_cache_builds();
     let expected = crate::run_daily_consumption(&hosp_rules, &mut hosp_cold, dec1).unwrap();
     assert_eq!(actual, expected);
     assert_eq!(hosp_state, hosp_cold);
@@ -1076,7 +1062,6 @@ fn meal_place_cache_validates_earlier_pop_locked_salt_and_invalidates_after_hosp
     );
     // Built on pop 0, invalidated immediately after pop 1's building fuel draw, rebuilt on pop 2.
     assert_eq!(protected_builds, 2);
-    assert_eq!(shares_builds, 2);
 }
 
 #[test]
@@ -1129,7 +1114,7 @@ fn explicit_phase_reuses_meal_cache_on_personal_draws_and_refreshes_on_building_
         hour: 12,
     };
     let actual = crate::run_daily_consumption(&rules, &mut state, date).unwrap();
-    let (_, protected_builds, shares_builds) = crate::daily_consumption::last_meal_cache_builds();
+    let (_, protected_builds) = crate::daily_consumption::last_meal_cache_builds();
     let expected = crate::run_daily_consumption(&rules, &mut cold, date).unwrap();
     assert_eq!(actual, expected);
     assert_eq!(state, cold);
@@ -1140,7 +1125,6 @@ fn explicit_phase_reuses_meal_cache_on_personal_draws_and_refreshes_on_building_
     // Built on pop 0, reused on pop 1 (no building mutation), invalidated & rebuilt on pop 2
     // after pop 2's intervening fuel draw from `farm`.
     assert_eq!(protected_builds, 2);
-    assert_eq!(shares_builds, 2);
 }
 
 #[test]
@@ -1269,7 +1253,7 @@ fn milk_only_farm_fixture() -> (Rules, crate::PlaceState, usize) {
     place.buildings[farm].method_levels[herd_method] += 1;
     place.buildings[farm].method_levels[milk_method] += 1;
     place.buildings[farm].level_records =
-        vec![make_record(0, herd_method), make_record(1, milk_method)];
+        vec![make_record(0, herd_method), make_record(1, milk_method)].into();
     place.buildings[farm].herds = vec![0; rules.herd_species.len()];
     place.buildings[farm].herds[cow_species] = 20;
     place.buildings[farm].herd_grazing_sums = vec![0; rules.herd_species.len()];
@@ -1321,6 +1305,30 @@ fn projected_milk_food_cache_isolates_spoiled_milli_and_fraction_invalidation() 
     let (rules, place, farm) = milk_only_farm_fixture();
     let cold = recipe::projected_milk_food(&rules, &place.buildings[farm], 768, 5).unwrap();
     assert!(cold > 0);
+    // Milk that stands alone never looks at what is spoiled. This is the one figure that differs from the forecast before CK-805: where
+    // a farm's other work cannot be reckoned at all, the picture shows the farm's milk and no longer nought.
+    let mut alone = place.clone();
+    let state = &mut alone.buildings[farm].recipe_state;
+    state.pantry_milli.insert("oats".into(), 1);
+    state.spoiled_milli.insert("oats".into(), u64::MAX);
+    assert_eq!(
+        recipe::projected_milk_food_cached(&rules, &alone, farm, 768, 5).unwrap(),
+        cold
+    );
+
+    // The rest is for a milking method that does other work too.
+    let mut rules = rules.clone();
+    let milking = place.buildings[farm].level_records[1].method as usize;
+    let definition = rules.buildings.iter_mut().find(|def| def.id == "farm");
+    let method = &mut definition.unwrap().methods[milking];
+    let mut other = method.recipes[0].clone();
+    other.input = crate::RecipeInput::Good("cow_cheese".into());
+    other.season = None;
+    method.recipes.push(other);
+    assert_eq!(
+        recipe::projected_milk_food(&rules, &place.buildings[farm], 768, 5).unwrap(),
+        cold
+    );
 
     // Warm with unused pantry entry already present and non-overflowing spoiled_milli,
     // then mutate ONLY spoiled_milli so spoiled_inputs alone must invalidate the cache.
@@ -1377,4 +1385,61 @@ fn projected_milk_food_cache_isolates_spoiled_milli_and_fraction_invalidation() 
         );
     assert!(recipe::projected_milk_food(&rules, &frac_place.buildings[farm], 768, 5).is_err());
     assert!(recipe::projected_milk_food_cached(&rules, &frac_place, farm, 768, 5).is_err());
+}
+
+/// The milk of a building whose levels do all kinds of work is that of the whole building's year.
+#[test]
+fn milk_alone_is_the_milk_of_the_whole_farms_year() {
+    let (rules, place, farm) = milk_only_farm_fixture();
+    let definition = rules.buildings.iter().find(|def| def.id == "farm").unwrap();
+    let method = |id: &str| {
+        let at = definition.methods.iter().position(|method| method.id == id);
+        u32::try_from(at.unwrap()).unwrap()
+    };
+    let species = |animal: &str| {
+        let mut all = rules.herd_species.iter();
+        all.position(|species| species.animal == animal).unwrap()
+    };
+    let mut building = place.buildings[farm].clone();
+    let milking = building.level_records[1].clone();
+    for id in ["milking", "butter_making", "cheese_making", "butchering"] {
+        let mut record = milking.clone();
+        record.number = u32::try_from(building.level_records.len()).unwrap();
+        record.method = method(id);
+        building.method_levels[record.method as usize] += 1;
+        building.level_records.push(record);
+        building.levels += 1;
+        building.units += 1;
+    }
+    // One level stands still today. The forecast counts it.
+    building.level_records[2].paused = true;
+    building.herds[species("sheep")] = 90;
+    building.stock.fill(5_000);
+    let mut seen = BTreeSet::new();
+    for (cattle, sheep) in [(0, 0), (1, 0), (20, 90), (400, 0), (0, 3_000), (300, 2_000)] {
+        building.herds[species("cattle")] = cattle;
+        building.herds[species("sheep")] = sheep;
+        for (year, month) in [(767, 3), (768, 1), (768, 12)] {
+            let mut place = place.clone();
+            place.buildings[farm] = building.clone();
+            let alone = recipe::projected_milk_food(&rules, &building, year, month).unwrap();
+            let whole = recipe::milk_food_of_the_whole_year(&rules, &building, year, month);
+            assert_eq!(alone, whole.unwrap(), "{cattle} {sheep} {year} {month}");
+            let cached = |place: &crate::PlaceState| {
+                recipe::projected_milk_food_cached(&rules, place, farm, year, month).unwrap()
+            };
+            assert_eq!(cached(&place), alone);
+            // Neither the store nor the pantry nor the hands change it.
+            place.buildings[farm].stock.fill(7);
+            let state = &mut place.buildings[farm].recipe_state;
+            state.pantry_milli.insert("cow_milk".into(), 900);
+            place.buildings[farm].employment.clear();
+            assert_eq!(cached(&place), alone);
+            let whole =
+                recipe::milk_food_of_the_whole_year(&rules, &place.buildings[farm], year, month);
+            assert_eq!(whole.unwrap(), alone);
+            seen.insert(alone);
+        }
+    }
+    assert!(seen.len() > 6 && seen.contains(&0));
 }

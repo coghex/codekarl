@@ -300,7 +300,8 @@ fn november_look_forecasts_december_through_the_next_november_once() {
     building.level_records = vec![
         crate::tests::level(0, u32::try_from(herding).unwrap(), Some("pasture"), 13),
         crate::tests::level(1, u32::try_from(method).unwrap(), None, 13),
-    ];
+    ]
+    .into();
     building.method_levels.fill(0);
     building.method_levels[herding] = 1;
     building.method_levels[method] = 1;
@@ -368,7 +369,8 @@ fn joint_projection_applies_birth_season_before_that_months_milk() {
     building.level_records = vec![
         crate::tests::level(0, u32::try_from(herd).unwrap(), Some("pasture"), 13),
         crate::tests::level(1, u32::try_from(milk_method).unwrap(), None, 13),
-    ];
+    ]
+    .into();
     building.method_levels.fill(0);
     building.method_levels[herd] = 1;
     building.method_levels[milk_method] = 1;
@@ -461,6 +463,7 @@ fn joint_projection_opens_a_stored_input_once_over_the_year() {
         &crate::FarmlandQuality::uniform(1000),
         768,
         &prices,
+        None,
     )
     .unwrap();
     assert_eq!(base.produced[product], Fraction::integer(1));
@@ -468,9 +471,10 @@ fn joint_projection_opens_a_stored_input_once_over_the_year() {
     let others = wanted_without(
         &rules,
         &base,
+        0,
         &vec![Fraction::integer(0); rules.goods.len()],
     );
-    let own = wanted_without(&rules, &base, &result.output);
+    let own = wanted_without(&rules, &base, 0, &result.output);
     assert_eq!(others.goods[product], Fraction::integer(0));
     assert_eq!(own.goods[product], Fraction::integer(1));
 }
@@ -593,6 +597,7 @@ fn joint_projection_accumulates_mature_loss_when_ramped_output_is_zero() {
         place: &place,
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &vec![0; rules.goods.len()],
+        spare: &[],
     };
     let projected = joint_projection_with_upkeep(
         &rules,

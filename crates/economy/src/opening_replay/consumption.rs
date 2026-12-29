@@ -6,7 +6,7 @@ pub(super) mod food;
 pub(super) mod heat_and_clothing;
 pub(super) mod upkeep;
 
-use super::{PlaceLedger, calendar, error};
+use super::{PlaceLedger, calendar, error, make::MonthMake};
 use crate::{DataError, Date, PlaceState, Rules, food_energy, spoilage};
 use ck_sim::exact_ratio::ExactRatio as Q;
 use draw::DayDraw;
@@ -28,15 +28,26 @@ pub(super) struct PopHistory {
     pub(super) comfort: Vec<Q>,
 }
 
+/// What works in the evening between the homes' plates and their second helpings. It returns what it put into each building's store.
+pub(super) type Keeper<'a> = dyn FnMut(
+        &Households,
+        &mut PlaceState,
+        &mut MonthMake,
+        &mut PlaceLedger,
+    ) -> Result<Vec<Vec<u64>>, DataError>
+    + 'a;
+
 pub(super) struct Households {
+    pub(super) kitchen: food::Kitchen,
     pub(super) pops: Vec<PopHistory>,
     pub(super) upkeep: upkeep::Upkeep,
 }
 
 impl Households {
-    pub(super) fn new(rules: &Rules, place: &PlaceState) -> Self {
+    pub(super) fn new(rules: &Rules, place: &PlaceState) -> Result<Self, DataError> {
         let goods = rules.goods.len();
-        Self {
+        Ok(Self {
+            kitchen: food::Kitchen::new(rules, place)?,
             pops: place
                 .pops
                 .iter()
@@ -50,7 +61,7 @@ impl Households {
                 })
                 .collect(),
             upkeep: upkeep::Upkeep::default(),
-        }
+        })
     }
 
     pub(super) fn food_rows(&self) -> Vec<Vec<u64>> {
@@ -97,17 +108,48 @@ impl Households {
         &mut self,
         rules: &Rules,
         place: &mut PlaceState,
-        monthly_make: &mut super::make::MonthMake,
+        monthly_make: &mut MonthMake,
         ledger: &mut PlaceLedger,
-        day: Date,
-        degree_hours: u64,
+        (day, latitude, degree_hours): (Date, i32, u64),
+        keeper: &mut Keeper<'_>,
     ) -> Result<(), DataError> {
-        let mut draw = DayDraw::new(rules, place, monthly_make, ledger)?;
+        let mut draw = DayDraw::new(rules, place, monthly_make, ledger, day.year)?;
+        self.meal(&mut draw, (latitude, day.month), keeper)?;
         self.passes(&mut draw, day, degree_hours)?;
-        self.upkeep.day(&mut draw, day.year)
+        self.upkeep.day(&mut draw, day.year)?;
+        draw.light_services(day.month)
     }
 
-    /// The day's four passes over the households in the place's order: eating, burning, clothing and comforts.
+    /// The day's meal, over the households in the place's order (CK-793): each fills its plate, and salts it; then the keeper works on what
+    /// they left; then come the second helpings of what will not keep, and each eats its plate.
+    pub(super) fn meal(
+        &mut self,
+        draw: &mut DayDraw<'_>,
+        sky: food::Sky,
+        keeper: &mut Keeper<'_>,
+    ) -> Result<(), DataError> {
+        let eats = (0..self.pops.len())
+            .map(|pop| Ok(people(draw.place, pop)? > 0))
+            .collect::<Result<Vec<_>, DataError>>()?;
+        draw.begin_meal(self.kitchen.foods(), &eats)?;
+        let mut plates = Vec::with_capacity(self.pops.len());
+        for (index, history) in self.pops.iter_mut().enumerate() {
+            draw.begin_turn(index);
+            plates.push(food::begin(draw, &self.kitchen, index, history, sky)?);
+            food::salt(draw, index, history)?;
+        }
+        let made = keeper(self, draw.place, draw.make, draw.ledger)?;
+        draw.resume_meal(&made, &eats)?;
+        for (index, (history, plate)) in self.pops.iter_mut().zip(plates).enumerate() {
+            if let Some(plate) = plate {
+                food::finish(draw, &self.kitchen, index, history, plate)?;
+            }
+        }
+        draw.end_meal();
+        Ok(())
+    }
+
+    /// The day's other passes over the households in the place's order: burning, clothing and comforts.
     pub(super) fn passes(
         &mut self,
         draw: &mut DayDraw<'_>,
@@ -115,11 +157,6 @@ impl Households {
         degree_hours: u64,
     ) -> Result<(), DataError> {
         let rules = draw.rules;
-        let food = food::ranking(rules);
-        for (index, history) in self.pops.iter_mut().enumerate() {
-            draw.begin_turn(index);
-            food::eat_and_salt(draw, index, history, &food)?;
-        }
         let heat = heat_and_clothing::fuel_ranking(rules);
         for (index, history) in self.pops.iter_mut().enumerate() {
             draw.begin_turn(index);

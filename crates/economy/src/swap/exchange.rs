@@ -143,7 +143,8 @@ impl Exchange<'_> {
                     crate::budget::Destination::Fuel
                     | crate::budget::Destination::ComfortFuel
                     | crate::budget::Destination::Clothing
-                    | crate::budget::Destination::Household(_) => {
+                    | crate::budget::Destination::Household(_)
+                    | crate::budget::Destination::Mend { .. } => {
                         if let Some(index) = to_building {
                             let building = &mut place.buildings[index];
                             let held = building
@@ -223,7 +224,8 @@ impl Exchange<'_> {
                 crate::budget::Destination::Fuel
                 | crate::budget::Destination::ComfortFuel
                 | crate::budget::Destination::Clothing
-                | crate::budget::Destination::Household(_) => {
+                | crate::budget::Destination::Household(_)
+                | crate::budget::Destination::Mend { .. } => {
                     if carried != 0 {
                         return Err(missing_data(
                             "swap.fleece".into(),

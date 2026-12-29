@@ -261,72 +261,125 @@ impl FoodEnergyRules {
     }
 }
 
-/// Food received from production in the current month and eleven preceding months.
+/// A year's food by calendar month, January first, in whole kcal: what came on each month's first day and what on its other days.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct YearFood {
+    pub(crate) first: [u64; 12],
+    pub(crate) other: [u64; 12],
+    /// Of the other days' food of the month in progress, what has come so far.
+    pub(crate) so_far: u64,
+}
+
+/// Food received or paid out in the month in progress and the eleven before it, and in this month last year. A month turns at its
+/// payday. What came on a month's first day is kept apart from what came on its other days.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FoodHistory {
-    months: [u64; 12],
+    first: [u64; 12],
+    other: [u64; 12],
     current: u8,
-    prior_current: u64,
+    prior_first: u64,
+    prior_other: u64,
+    /// Whether it is still the first day of the month in progress.
+    on_first_day: bool,
 }
 
 impl FoodHistory {
-    /// Seed a year of expected production, distributed exactly over the months.
+    /// Seed a year of expected production, distributed exactly over the months, on their other days.
     #[must_use]
     pub fn seeded(annual_kcal: u64) -> Self {
-        let mut months = [annual_kcal / 12; 12];
-        for month in months.iter_mut().take((annual_kcal % 12) as usize) {
+        let mut other = [annual_kcal / 12; 12];
+        for month in other.iter_mut().take((annual_kcal % 12) as usize) {
             *month += 1;
         }
         Self {
-            prior_current: months[0],
-            months,
+            first: [0; 12],
+            prior_first: 0,
+            prior_other: other[0],
+            other,
             current: 0,
+            on_first_day: false,
         }
     }
 
-    /// Advance one calendar month, clearing only the expired month.
+    /// The record of a year that ends in the course of this calendar month (1 to 12).
+    pub(crate) fn of_year(year: &YearFood, month: u8) -> Option<Self> {
+        let now = usize::from(month.checked_sub(1)?);
+        let prior_other = *year.other.get(now)?;
+        let from_now = |months: &[u64; 12]| std::array::from_fn(|after| months[(now + after) % 12]);
+        let mut other: [u64; 12] = from_now(&year.other);
+        other[0] = year.so_far;
+        Some(Self {
+            first: from_now(&year.first),
+            other,
+            current: 0,
+            prior_first: year.first[now],
+            prior_other,
+            on_first_day: false,
+        })
+    }
+
+    /// Advance one calendar month, clearing only the expired month. The new month starts with its first day.
     pub fn advance_month(&mut self) {
         self.current = (self.current + 1) % 12;
-        self.prior_current = self.months[usize::from(self.current)];
-        self.months[usize::from(self.current)] = 0;
+        let now = usize::from(self.current);
+        self.prior_first = std::mem::take(&mut self.first[now]);
+        self.prior_other = std::mem::take(&mut self.other[now]);
+        self.on_first_day = true;
+    }
+
+    /// Tell the record the day of the month, before anything is received on it.
+    pub(crate) fn begin_day(&mut self, day: u8) {
+        self.on_first_day &= day == 1;
+    }
+
+    /// Whether the month in progress has turned and is still on its first day.
+    #[must_use]
+    pub(crate) fn on_first_day(&self) -> bool {
+        self.on_first_day
     }
 
     /// Add a received production quantity, refusing overflow without mutation.
     pub fn receive(&mut self, kcal: u64) -> bool {
-        let slot = &mut self.months[usize::from(self.current)];
-        if let Some(total) = slot.checked_add(kcal) {
-            *slot = total;
-            true
+        let now = usize::from(self.current);
+        let (slot, rest) = if self.on_first_day {
+            (&mut self.first[now], self.other[now])
         } else {
-            false
+            (&mut self.other[now], self.first[now])
+        };
+        // The month's two parts together stay in range too.
+        match slot.checked_add(kcal) {
+            Some(total) if total.checked_add(rest).is_some() => {
+                *slot = total;
+                true
+            }
+            _ => false,
         }
     }
 
-    /// Add the food of the past year, a twelfth to each month (CK-717).
-    ///
-    /// What twelve does not divide goes one kcal each to the month in progress and those after it. This month last year grows as the
-    /// month in progress does. Refuses overflow without mutation.
-    pub(crate) fn add_past_year(&mut self, kcal: u128) -> bool {
-        let grown = || {
-            let each = u64::try_from(kcal / 12).ok()?;
-            let left = usize::try_from(kcal % 12).ok()?;
-            let mut next = self.clone();
-            for offset in 0..12 {
-                let slot = &mut next.months[(usize::from(self.current) + offset) % 12];
-                *slot = slot
-                    .checked_add(each)?
-                    .checked_add(u64::from(offset < left))?;
-            }
-            let now = usize::from(self.current);
-            let grew = next.months[now] - self.months[now];
-            next.prior_current = next.prior_current.checked_add(grew)?;
-            Some(next)
-        };
-        let Some(next) = grown() else {
-            return false;
-        };
-        *self = next;
-        true
+    /// What this month's other days brought last year beyond what they have brought so far.
+    pub(crate) fn still_to_come(&self) -> u64 {
+        self.prior_other
+            .saturating_sub(self.other[usize::from(self.current)])
+    }
+
+    /// What the month this many months after this one is expected to bring, on its first day and on its other days. This month
+    /// stands for the same month a year on with its own first day, and with the larger of its other days' food and last year's.
+    pub(crate) fn month_ahead(&self, after: usize) -> [u64; 2] {
+        let now = usize::from(self.current);
+        let month = (now + after) % 12;
+        let other = self.other[month];
+        [
+            self.first[month],
+            if month == now {
+                other.max(self.prior_other)
+            } else {
+                other
+            },
+        ]
+    }
+
+    fn month_kcal(&self, month: usize) -> u64 {
+        self.first[month].saturating_add(self.other[month])
     }
 
     /// The same calendar months of the preceding year, starting with this month.
@@ -334,37 +387,33 @@ impl FoodHistory {
     pub fn forecast_months(&self) -> [u64; 12] {
         std::array::from_fn(|offset| {
             if offset == 0 {
-                self.prior_current
+                self.prior_first.saturating_add(self.prior_other)
             } else {
-                self.months[(usize::from(self.current) + offset) % 12]
+                self.month_kcal((usize::from(self.current) + offset) % 12)
             }
         })
     }
 
-    /// Total of the trailing twelve monthly buckets, in kcal.
+    /// Total of the month in progress and the eleven before it, in kcal.
     #[must_use]
     pub fn expected_kcal(&self) -> u128 {
-        self.months.iter().map(|&v| u128::from(v)).sum()
-    }
-
-    /// Signed trailing-year receipts less payouts, both in whole kcal.
-    #[must_use]
-    pub fn net_expected_kcal(&self, out: &Self) -> i128 {
-        let received: i128 = self.months.iter().map(|&v| i128::from(v)).sum();
-        let paid: i128 = out.months.iter().map(|&v| i128::from(v)).sum();
-        received - paid
+        self.first
+            .iter()
+            .chain(&self.other)
+            .map(|&v| u128::from(v))
+            .sum()
     }
 
     /// Food recorded in the current in-progress calendar month, in whole kcal.
     #[must_use]
     pub fn current_month_kcal(&self) -> u64 {
-        self.months[usize::from(self.current)]
+        self.month_kcal(usize::from(self.current))
     }
 
     /// Food recorded in the most recently completed calendar month, in whole kcal.
     #[must_use]
     pub fn last_completed_month_kcal(&self) -> u64 {
-        self.months[(usize::from(self.current) + 11) % 12]
+        self.month_kcal((usize::from(self.current) + 11) % 12)
     }
 }
 
@@ -376,17 +425,20 @@ impl Default for FoodHistory {
 
 impl Canonical for FoodHistory {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), ck_sim::CanonicalError> {
-        for month in self.months {
+        for month in self.first.iter().chain(&self.other) {
             month.encode(out)?;
         }
         self.current.encode(out)?;
-        self.prior_current.encode(out)
+        self.prior_first.encode(out)?;
+        self.prior_other.encode(out)?;
+        self.on_first_day.encode(out)
     }
     fn decode(input: &mut ck_sim::Reader<'_>) -> Result<Self, ck_sim::CanonicalError> {
-        let mut months = [0; 12];
-        for month in &mut months {
+        let mut months = [[0; 12]; 2];
+        for month in months.iter_mut().flatten() {
             *month = u64::decode(input)?;
         }
+        let [first, other] = months;
         let current = u8::decode(input)?;
         if current >= 12 {
             return Err(ck_sim::CanonicalError::BadTag {
@@ -394,11 +446,13 @@ impl Canonical for FoodHistory {
                 tag: current,
             });
         }
-        let prior_current = u64::decode(input)?;
         Ok(Self {
-            months,
+            first,
+            other,
             current,
-            prior_current,
+            prior_first: u64::decode(input)?,
+            prior_other: u64::decode(input)?,
+            on_first_day: bool::decode(input)?,
         })
     }
 }

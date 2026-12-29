@@ -6,7 +6,7 @@ use super::*;
 mod demography_transactions;
 
 fn ck480_fixture() -> (Rules, EconomyState, LandCounts) {
-    let (mut rules, mut state, land) = march();
+    let (mut rules, mut state, land) = hungry_march();
     let farm = rules.buildings.iter().find(|def| def.id == "farm").unwrap();
     for method in &farm.methods {
         for job in &method.jobs {
@@ -82,6 +82,7 @@ fn ck480_fixture() -> (Rules, EconomyState, LandCounts) {
         }],
         target: 2,
         grounds: vec![Some("forest".into())],
+        feeders: Vec::new(),
         downsize: None,
     });
     state.places = places;
@@ -202,6 +203,8 @@ fn ck480_eight_place_payday_reference() {
             .unwrap();
         let (dates, first_moved) = pool.install(|| ck480_two_days(&rules, &initial, &land));
         assert!(first_moved, "the pre-staged switch is applied on payday");
+        // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
+        // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
         assert_eq!(
             dates,
             vec![
@@ -216,9 +219,11 @@ fn ck480_eight_place_payday_reference() {
                 // CK-802 adds two more, bone and sheepskins.
                 // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
                 // CK-792 adds `keeping` to each place of the pending supper; the ledgers are unchanged.
+                // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
+                // CK-778 adds `local_tools` to each building's state. Nothing else moves.
                 // CK-820 adds a good, soap.
-                (9_683_637_530_272_193_726, 13_089_680_762_090_479_370,),
-                (12_439_561_516_419_666_023, 11_260_065_519_015_073_931,)
+                (6_918_508_506_226_499_648, 13_089_680_762_090_479_370),
+                (9_250_416_227_835_888_481, 11_260_065_519_015_073_931),
             ]
         );
     }

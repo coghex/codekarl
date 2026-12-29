@@ -3,7 +3,7 @@
 use super::*;
 
 #[test]
-fn ck517_communal_overflow_credits_coowners_and_unowned_stock_credits_no_one() {
+fn ck517_overflow_credits_the_owner_whose_account_takes_it_and_unowned_stock_credits_no_one() {
     let rules = fixtures::rules();
     let oats = fixtures::good(&rules, "oats");
     let mut place = fixtures::place(&rules, 2);
@@ -51,22 +51,21 @@ fn ck517_communal_overflow_credits_coowners_and_unowned_stock_credits_no_one() {
         .unwrap();
     };
     deposit(&mut place);
+    // The unit is the larger owner's, in its own account (CK-661).
+    let accounts = place.buildings[house].storehouse_accounts.as_ref().unwrap();
     assert_eq!(
-        place.buildings[house]
-            .storehouse_accounts
-            .as_ref()
-            .unwrap()
-            .communal[oats],
-        7
+        (
+            accounts.communal[oats],
+            accounts.pops[0][oats],
+            accounts.pops[1][oats]
+        ),
+        (6, 1, 0)
     );
     assert_eq!(
         place.pops[0].consumption.food_history.expected_kcal(),
-        30_450
+        40_600
     );
-    assert_eq!(
-        place.pops[1].consumption.food_history.expected_kcal(),
-        10_150
-    );
+    assert_eq!(place.pops[1].consumption.food_history.expected_kcal(), 0);
 
     deposit(&mut unowned);
     assert_eq!(
@@ -346,9 +345,9 @@ fn ck517_harvest_and_stock_wages_count_every_calorie_once() {
         .pops
         .iter()
         .map(|pop| {
-            pop.consumption
-                .food_history
-                .net_expected_kcal(&pop.consumption.food_out_history)
+            let year = |food: &food_energy::FoodHistory| i128::try_from(food.expected_kcal());
+            let consumption = &pop.consumption;
+            year(&consumption.food_history).unwrap() - year(&consumption.food_out_history).unwrap()
         })
         .sum();
     assert_eq!(net, 4_060_000);

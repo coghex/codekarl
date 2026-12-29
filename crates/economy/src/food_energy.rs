@@ -14,8 +14,15 @@ mod tests;
 
 mod burn_and_staffing;
 mod draws_intake_and_targets;
+mod fetch;
+mod food_ahead;
+mod from_stores;
 mod meals_and_nutrients;
+pub(crate) mod mends;
+pub(crate) mod plate;
+mod recipe_food;
 mod rules_and_ledgers;
+pub(crate) mod supper;
 
 pub use burn_and_staffing::FeedingCell;
 pub use burn_and_staffing::HouseholdBurn;
@@ -47,12 +54,15 @@ pub use draws_intake_and_targets::held_kcal;
 pub(crate) use draws_intake_and_targets::held_kcal_at_prices;
 use draws_intake_and_targets::held_kcal_with_protected;
 pub use draws_intake_and_targets::household_target;
-pub use draws_intake_and_targets::inbound_kcal;
+use draws_intake_and_targets::kcal_at_home;
 pub(crate) use draws_intake_and_targets::meal_diet;
-use draws_intake_and_targets::meal_diet_with_shares;
 pub use draws_intake_and_targets::minimum_food_month;
 pub use draws_intake_and_targets::target_units;
 pub use draws_intake_and_targets::year_projection;
+use draws_intake_and_targets::{MealDiet, Store, take};
+use draws_intake_and_targets::{brings_food_home, cargo_kcal};
+
+pub use food_ahead::{FoodAhead, Leanest};
 
 pub use meals_and_nutrients::CellEnergy;
 pub use meals_and_nutrients::MealNutrients;
@@ -64,16 +74,17 @@ pub use meals_and_nutrients::feed_noon;
 #[cfg(test)]
 pub(crate) use meals_and_nutrients::feed_noon_at_prices;
 pub(crate) use meals_and_nutrients::feed_noon_at_prices_in_place;
-pub(crate) use meals_and_nutrients::feed_supper_at_prices_in_place;
 pub use meals_and_nutrients::household_needs;
 pub use meals_and_nutrients::meal_nutrients;
 pub use meals_and_nutrients::necessities;
+pub(crate) use meals_and_nutrients::open_kcal;
 pub use meals_and_nutrients::scurvy_onset;
 pub use meals_and_nutrients::shortage;
 pub(crate) use meals_and_nutrients::shortage_fraction;
 pub use meals_and_nutrients::sun_millionths;
 pub use meals_and_nutrients::surplus_niceties_pm;
 pub(crate) use meals_and_nutrients::use_household_salt;
+use meals_and_nutrients::{Eaten, Ready, count_opened, no_meal, prepare_meal, settle_meal};
 pub(crate) use meals_and_nutrients::{
     apply_noon_meal_health, record_childhood_meal, record_meal_exposure,
 };
@@ -84,6 +95,7 @@ pub use rules_and_ledgers::FULL_STORE;
 pub use rules_and_ledgers::FoodEnergyRules;
 pub use rules_and_ledgers::FoodHistory;
 pub use rules_and_ledgers::NutrientStatus;
+pub(crate) use rules_and_ledgers::YearFood;
 pub(crate) use rules_and_ledgers::decode_saved_millionths;
 pub(crate) use rules_and_ledgers::encode_saved_millionths;
 pub(crate) use rules_and_ledgers::saved_millionths;

@@ -89,6 +89,7 @@ pub(super) struct Looker<'a> {
 pub(crate) struct LookTaste<'a> {
     cultures: &'a BTreeMap<String, Vec<crate::culture_goods::CultureGood>>,
     present: Vec<bool>,
+    latitude_e4: Option<i32>,
 }
 
 impl LookTaste<'_> {
@@ -96,6 +97,7 @@ impl LookTaste<'_> {
         crate::TasteSnapshot {
             cultures: self.cultures,
             present: &self.present,
+            latitude_e4: self.latitude_e4,
         }
     }
 }
@@ -104,6 +106,7 @@ pub(crate) fn look_taste<'a>(
     rules: &Rules,
     state: &'a EconomyState,
     place: &PlaceState,
+    latitude_e4: Option<i32>,
 ) -> Result<Option<LookTaste<'a>>, DataError> {
     if state.culture_goods.is_empty() {
         return Ok(None);
@@ -115,6 +118,7 @@ pub(crate) fn look_taste<'a>(
     Ok(Some(LookTaste {
         cultures: &state.culture_goods,
         present,
+        latitude_e4,
     }))
 }
 

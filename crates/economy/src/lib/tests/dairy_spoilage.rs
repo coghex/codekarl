@@ -10,6 +10,11 @@ fn ck518_live_dairy_keeps_old_milk_through_spoilage_and_processes_today() {
         "cow_milk".into(),
         vec![0, 0, 100, 900, 0, 0, 0, 0, 0, 0, 0, 0],
     );
+    // The homes eat oats and lack nothing by it, so the dairy comes before their helpings of its milk (CK-793).
+    for profile in rules.diet_profiles.values_mut() {
+        *profile = BTreeMap::from([("oats".into(), 1000)]);
+    }
+    fixtures::enrich(&mut rules, "oats");
     let definition = rules
         .buildings
         .iter()
@@ -36,6 +41,10 @@ fn ck518_live_dairy_keeps_old_milk_through_spoilage_and_processes_today() {
     farm.stock[milk] = 1;
     farm.stock[salt] = 100;
     stock_fixture_upkeep(&rules, farm);
+    for pop in &mut state.places[0].pops {
+        pop.stock[fixtures::good(&rules, "oats")] = 100;
+    }
+    let farm = &mut state.places[0].buildings[0];
     sync_levels(&rules, farm);
     prepare_test_people(&mut state.places[0]);
     rehydrate_market_prices(&rules, &mut state).unwrap();
@@ -247,6 +256,7 @@ fn butter_uses_pooled_production_path_for_milk_salt_and_byproduct() {
         None,
         Some(&mut nominal),
         None,
+        None,
     )
     .unwrap();
     assert_eq!((output[butter], output[buttermilk]), (0, 0));
@@ -323,6 +333,7 @@ fn constrained_butter_pool_fills_levels_in_record_order() {
         None,
         None,
         Some(&mut nominal),
+        None,
         None,
     )
     .unwrap();

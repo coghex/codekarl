@@ -249,15 +249,20 @@ fn ck617_ordered_hiring_matches_accepted_transaction() {
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
     // CK-809 gives farms and three other kinds one more method, boiled bones.
+    // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
+    // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
+    // CK-778 adds `local_tools` to each building's state. Nothing else moves.
     // CK-820 adds a good, soap.
-    assert_eq!(f.economy_digest(), 2_450_510_408_638_417_964);
-    assert_eq!(f.ledger_digest(), 5_155_312_892_774_271_895);
+    assert_eq!(f.economy_digest(), 0x1c6d_9f93_8021_e0d4);
+    assert_eq!(f.ledger_digest(), 0x887f_82dd_e057_6bcb);
     let movement = f
         .ledger
         .settle_with_movement(&f.rules, &mut f.economy, &f.named)
         .unwrap();
-    assert_eq!(f.economy_digest(), 110_609_878_164_931_422);
-    assert_eq!(f.ledger_digest(), 1_181_800_377_704_139_172);
+    // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
+    // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
+    assert_eq!(f.economy_digest(), 0x124d_e450_56c0_4408);
+    assert_eq!(f.ledger_digest(), 0x1066_992e_9c7a_49a4);
     let flows = f.ledger.stock_flows();
     assert_eq!(
         ck_sim::fnv1a(format!("{movement:?}\n{flows:?}").as_bytes()),
@@ -523,12 +528,15 @@ fn ck619_second_pair_salt_failure_rolls_back_entire_settlement() {
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
     // CK-809 gives farms and three other kinds one more method, boiled bones.
+    // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
+    // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-820 adds a good, soap.
     assert_eq!(
         ck_sim::fnv1a(
             format!("{clean:?}\n{movement:?}\n{:?}", clean_ledger.stock_flows()).as_bytes()
         ),
-        1_522_360_088_512_701_706
+        // CK-778 adds `local_tools` to each building's state. Nothing else moves.
+        0xbcfd_757c_db31_8070
     );
 
     let salt = f.economy.places[1].pops[0].consumption.salt_pantry_milli;

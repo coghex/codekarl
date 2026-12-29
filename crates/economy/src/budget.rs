@@ -10,6 +10,11 @@ use num_bigint::BigInt;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Destination {
     Household(usize),
+    /// A food that the home buys before the rest of its second step, for what its body is short of (CK-799). Rows of one rank are equal.
+    Mend {
+        good: usize,
+        rank: usize,
+    },
     Fuel,
     ComfortFuel,
     Clothing,
@@ -29,6 +34,13 @@ pub(super) enum Destination {
     },
 }
 
+impl Destination {
+    /// Whether it is an ordinary want of the household, for its own stock.
+    fn is_kept_at_home(self) -> bool {
+        matches!(self, Self::Household(_) | Self::Mend { .. })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Want {
     pub(super) tier: usize,
@@ -43,6 +55,40 @@ pub(super) struct Want {
 const NEED_TIERS: usize = 2;
 /// The step of the materials that a household's buildings lack.
 const BUILDING_TIER: usize = 2;
+
+/// Pays the priority units of a step, one rank after another, in whole units as far as the money goes. Rows of one rank share in
+/// proportion to their value.
+fn fund_mends(rows: &mut [Want], tier: usize, mut remaining: u128) -> Result<u128, DataError> {
+    let rank_of = |row: &Want| match row.destination {
+        Destination::Mend { rank, .. } if row.tier == tier && row.units > 0 => Some(rank),
+        _ => None,
+    };
+    let mut ranks = rows.iter().filter_map(rank_of).collect::<Vec<_>>();
+    ranks.sort_unstable();
+    ranks.dedup();
+    for rank in ranks {
+        let equal = |row: &Want| rank_of(row) == Some(rank);
+        let value = rows
+            .iter()
+            .filter(|row| equal(row))
+            .try_fold(0_u128, |sum, row| sum.checked_add(row.value))
+            .ok_or_else(overflow)?;
+        let money = remaining;
+        for row in rows.iter_mut().filter(|row| equal(row)) {
+            row.funded = if money >= value {
+                row.units
+            } else {
+                mul_div_floor(row.units, money, value).ok_or_else(overflow)?
+            };
+            row.funded_value =
+                mul_div_floor(row.value, row.funded, row.units).ok_or_else(overflow)?;
+            remaining = remaining
+                .checked_sub(row.funded_value)
+                .ok_or_else(overflow)?;
+        }
+    }
+    Ok(remaining)
+}
 
 pub(super) fn fund(rows: &mut [Want], mut remaining: u128) -> Result<(), DataError> {
     for tier in 0..6 {
@@ -63,7 +109,20 @@ pub(super) fn fund(rows: &mut [Want], mut remaining: u128) -> Result<(), DataErr
             }
             remaining -= value;
         } else {
-            for row in rows.iter_mut().filter(|row| row.tier == tier) {
+            let first = |row: &Want| matches!(row.destination, Destination::Mend { .. });
+            remaining = fund_mends(rows, tier, remaining)?;
+            let value = rows
+                .iter()
+                .filter(|row| row.tier == tier && !first(row))
+                .try_fold(0_u128, |sum, row| sum.checked_add(row.value))
+                .ok_or_else(overflow)?;
+            let rest = |row: &&mut Want| row.tier == tier && !first(row);
+            // The rest of the step may be paid in full where only the last priority unit was too dear.
+            let remaining = remaining.min(value);
+            if value == 0 {
+                break;
+            }
+            for row in rows.iter_mut().filter(rest) {
                 row.funded_value = mul_div_floor(row.value, remaining, value)
                     .ok_or_else(|| missing_data("market.budget".into(), "funding overflow"))?;
                 row.funded = mul_div_floor(row.units, remaining, value)
@@ -284,6 +343,7 @@ impl Supplies {
             Destination::ComfortFuel => self.comfort,
             Destination::Clothing => self.clothing,
             Destination::Household(_)
+            | Destination::Mend { .. }
             | Destination::Herd { .. }
             | Destination::BuildingInput { .. }
             | Destination::Job { .. } => 0,
@@ -446,7 +506,7 @@ where
                 continue;
             }
             let matching = match destination {
-                Destination::Household(g) => g == good,
+                Destination::Household(g) | Destination::Mend { good: g, .. } => g == good,
                 Destination::Herd { good: g, .. }
                 | Destination::BuildingInput { good: g, .. }
                 | Destination::Job { good: g, .. } => g == good && !building_payment,
@@ -455,7 +515,7 @@ where
             if !matching {
                 continue;
             }
-            let cap = if matches!(destination, Destination::Household(_)) {
+            let cap = if destination.is_kept_at_home() {
                 house
             } else {
                 room(destination)
@@ -465,7 +525,7 @@ where
                 continue;
             }
             rows[index].funded -= take;
-            if matches!(destination, Destination::Household(_)) {
+            if destination.is_kept_at_home() {
                 house -= take;
             }
             left -= take;
@@ -866,6 +926,8 @@ pub(super) struct PopOrderPrep {
     pub(super) fuel_spare: Vec<u64>,
     pub(super) clothing_target: u128,
     pub(super) clothing_spare: Vec<u64>,
+    /// The units of food that the home buys first, in their order (CK-799).
+    pub(super) mends: Vec<crate::food_energy::mends::Mend>,
 }
 
 /// Completes targets for goods whose base `pop_target_from_food` was skipped during
@@ -901,6 +963,32 @@ fn finish_deferred_targets(
     Ok(())
 }
 
+/// The rows of the food that a home buys first, in their order, with their units by good. What the near need of a food takes of them is
+/// paid with the near needs, and has no row here.
+fn mend_rows(
+    rules: &Rules,
+    supply: &PlaceState,
+    pop_index: usize,
+    prep: &PopOrderPrep,
+) -> Result<(Vec<Want>, Vec<u128>), DataError> {
+    let mut rows = Vec::new();
+    let mut first = vec![0; rules.goods.len()];
+    for &crate::food_energy::mends::Mend { good, units, rank } in &prep.mends {
+        let held = pop_market_holding(supply, pop_index, good)?;
+        let near = near_units(prep.food_targets[good], rules.food_near_pm, held)?;
+        first[good] = units.saturating_sub(near);
+        let destination = Destination::Mend { good, rank };
+        push_good(&mut rows, 1, first[good], good, destination, rules)?;
+    }
+    Ok((rows, first))
+}
+
+/// The units that a home still lacks of the near part of a target.
+fn near_units(target: u128, near_pm: u16, held: u128) -> Result<u128, DataError> {
+    let near = mul_div_floor(target, near_pm.into(), 1000).ok_or_else(overflow)?;
+    Ok(near.saturating_sub(held))
+}
+
 /// Computes one pop's budget preparation in exact baseline `orders_with_views_and_parts` order:
 /// `fuel_holding`, full `targets`, `comfort_groups`, `set_member_targets`, then `fuel_spare`
 /// and `clothing_spare` (preserving `market.budget` error mapping and target-before-price precedence).
@@ -911,40 +999,24 @@ fn prepare_budget_pop_order(
     pop_index: usize,
     prices: &[u64],
     taste: Option<&crate::TasteSnapshot<'_>>,
-    food_shares: &mut Option<crate::PlaceFoodShares>,
+    home: &crate::food_lots::HomeFood,
 ) -> Result<(PopOrderPrep, u128), DataError> {
     let pop = &place.pops[pop_index];
     let supply_pop = supply.pops.get(pop_index).ok_or_else(overflow)?;
     let short_of_food = swap::short_of_food(rules, place, supply, pop_index)?;
-    let (food_targets, comfort_targets) = if let Some(snapshot) = taste {
-        let culture = snapshot.cultures.get(&pop.culture).ok_or_else(overflow)?;
-        (
-            crate::food_targets::live_food_targets_cultured_with_shares(
-                rules,
-                supply,
-                pop_index,
-                culture,
-                snapshot.present,
-                food_shares,
-            )?,
+    let food_targets = home.targets.clone();
+    let comfort_targets = match taste {
+        Some(snapshot) => {
+            let culture = snapshot.cultures.get(&pop.culture).ok_or_else(overflow)?;
             Some(crate::live_comfort_targets_cultured(
                 rules,
                 pop,
                 culture,
                 snapshot.present,
                 short_of_food,
-            )?),
-        )
-    } else {
-        (
-            crate::food_targets::live_food_targets_with_shares(
-                rules,
-                supply,
-                pop_index,
-                food_shares,
-            )?,
-            None,
-        )
+            )?)
+        }
+        None => None,
     };
     let heat_target = fuel::fuel_year_target(rules, place, pop)?;
     let heat = fuel::fuel_holding(rules, &supply_pop.stock, pop.consumption.hearth_milli)?
@@ -990,6 +1062,7 @@ fn prepare_budget_pop_order(
             fuel_spare,
             clothing_target,
             clothing_spare,
+            mends: home.mends.clone(),
         },
         heat,
     ))
@@ -1044,7 +1117,9 @@ pub(super) fn orders_with_views_and_parts(
     let herds = crate::herd_wants_with_status(rules, place, locks)?;
     let building_parts = match building_parts {
         Some(parts) => parts,
-        None => swap::BuildingParts::new_with_status(rules, place, supply, prices, 0, locks)?,
+        None => {
+            swap::BuildingParts::new_with_status(rules, place, supply, prices, 0, locks, taste)?
+        }
     };
     let mut parts = vec![vec![0_u128; rules.goods.len()]; place.pops.len()];
     for building in &building_parts.spare {
@@ -1069,7 +1144,6 @@ pub(super) fn orders_with_views_and_parts(
         });
     let mut precomputed = precomputed_pops.map(Vec::into_iter);
     let mut pop_preps = Vec::with_capacity(place.pops.len());
-    let mut food_shares = None;
     let mut result = Vec::with_capacity(place.pops.len());
     #[cfg(test)]
     let mut food_by_pop = Vec::with_capacity(place.pops.len());
@@ -1091,7 +1165,7 @@ pub(super) fn orders_with_views_and_parts(
                 pop_index,
                 prices,
                 taste,
-                &mut food_shares,
+                building_parts.food.home(pop_index)?,
             )?,
         };
         let supply_pop = supply.pops.get(pop_index).ok_or_else(overflow)?;
@@ -1106,7 +1180,7 @@ pub(super) fn orders_with_views_and_parts(
             &prep.clothing_spare,
             &live,
         )?;
-        let mut rows = Vec::new();
+        let (mut rows, first) = mend_rows(rules, supply, pop_index, &prep)?;
         for (g, good) in rules.goods.iter().enumerate() {
             if good.category_supplied("fuel", 1) > 0 || good.clothing_person_days > 0 {
                 continue;
@@ -1117,18 +1191,14 @@ pub(super) fn orders_with_views_and_parts(
             let held = pop_market_holding(supply, pop_index, g)?;
             let necessity = prep.food_targets[g];
             let target = prep.targets[g];
-            let near_n = mul_div_floor(necessity, u128::from(rules.food_near_pm), 1000)
-                .ok_or_else(overflow)?
-                .saturating_sub(held);
+            let near_n = near_units(necessity, rules.food_near_pm, held)?;
             let need = necessity.saturating_sub(held);
-            let near_all = mul_div_floor(target, u128::from(rules.comfort_near_pm), 1000)
-                .ok_or_else(overflow)?
-                .saturating_sub(held);
+            let near_all = near_units(target, rules.comfort_near_pm, held)?;
             let total = target.saturating_sub(held);
             let near_comfort = near_all.saturating_sub(need);
             for (tier, units) in [
                 (0, near_n),
-                (1, need.saturating_sub(near_n)),
+                (1, need.saturating_sub(near_n).saturating_sub(first[g])),
                 (4, near_comfort),
                 (5, total.saturating_sub(need).saturating_sub(near_comfort)),
             ] {

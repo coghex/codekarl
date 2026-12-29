@@ -1,16 +1,13 @@
 //! Structural tool draws, production tool choices, and exact work factors.
 
-use super::{
-    condition_value::class_reference_price, draw_building_structural_class,
-    structural_tool_reference_price,
-};
+use super::{draw_building_structural_class, structural_tool_reference_price};
 
-/// Structural tools drawn iron first, with a makeshift pair committed atomically.
+/// Structural tools: iron from the store first, then stones and sticks from the place's own ground.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StructuralTools {
     /// Exact class units supplied by iron tools.
     pub iron: ck_sim::exact_ratio::ExactRatio,
-    /// Exact class units supplied by each member of the pair.
+    /// Exact class units that a stone and a stick from the ground stand in for (CK-778).
     pub pairs: ck_sim::exact_ratio::ExactRatio,
     /// Whole goods opened in rules order.
     pub opened: Vec<u64>,
@@ -30,7 +27,6 @@ pub fn draw_structural_tools(
     pantry_holds: &[u64],
     locks: &[crate::daily_production::HoldSplit],
 ) -> Result<StructuralTools, crate::DataError> {
-    let fail = || crate::missing_data("building.upkeep".into(), "invalid structural tool draw");
     let mut staged = building.clone();
     let iron = draw_building_structural_class(
         rules,
@@ -41,71 +37,18 @@ pub fn draw_structural_tools(
         pantry_holds,
         locks,
     )?;
-    let left = need - &iron.supplied;
-    // Preview each half independently, then commit only their common amount.
-    // The loader requires these building classes to have disjoint members.
-    let stone = draw_building_structural_class(
-        rules,
-        prices,
-        &mut staged.clone(),
-        "stone",
-        &left,
-        pantry_holds,
-        locks,
-    )?;
-    let wood = draw_building_structural_class(
-        rules,
-        prices,
-        &mut staged.clone(),
-        "wood",
-        &left,
-        pantry_holds,
-        locks,
-    )?;
-    let pairs = stone.supplied.min(wood.supplied);
-    let stone = draw_building_structural_class(
-        rules,
-        prices,
-        &mut staged,
-        "stone",
-        &pairs,
-        pantry_holds,
-        locks,
-    )?;
-    let wood = draw_building_structural_class(
-        rules,
-        prices,
-        &mut staged,
-        "wood",
-        &pairs,
-        pantry_holds,
-        locks,
-    )?;
-    if stone.supplied != pairs || wood.supplied != pairs {
-        return Err(fail());
-    }
-    let opened = iron
-        .opened
-        .iter()
-        .zip(&stone.opened)
-        .zip(&wood.opened)
-        .map(|((&a, &b), &c)| a.checked_add(b)?.checked_add(c))
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(fail)?;
-    let mut own_value = ck_sim::exact_ratio::ExactRatio::ZERO;
-    for (class, draw) in [("tools", &iron), ("stone", &stone), ("wood", &wood)] {
-        if draw.own > ck_sim::exact_ratio::ExactRatio::ZERO {
-            // Half a pair can cost more than the iron tool the need is priced at.
-            let price = class_reference_price(rules, prices, class)?
-                .min(structural_tool_reference_price(rules, prices)?);
-            own_value += &draw.own * &price;
-        }
-    }
+    // People pick up a stone and a stick for the rest, if their ground has both (CK-778).
+    let pairs = if building.local_tools.both() {
+        need - &iron.supplied
+    } else {
+        ck_sim::exact_ratio::ExactRatio::ZERO
+    };
+    let own_value = &iron.own * &structural_tool_reference_price(rules, prices)?;
     *building = staged;
     Ok(StructuralTools {
         iron: iron.supplied,
         pairs,
-        opened,
+        opened: iron.opened,
         own_value,
     })
 }
@@ -196,21 +139,20 @@ pub fn production_level_factor(
 /// Whole alternative chosen first for a production tool need.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PreferredTool {
-    /// Draw iron before filling the remainder with pairs.
+    /// Draw iron, and make do with a stone and a stick for the remainder where the ground has them.
     Iron,
-    /// Draw pairs before filling the remainder with iron.
+    /// Make do with a stone and a stick, and leave the iron.
     Pairs,
 }
 
-/// Choose between the two full-day alternatives at their nominal costs.
+/// Choose between a full day with iron and one with a stone and a stick, which cost nothing.
 /// An exact net-value tie chooses iron, before considering available stock.
 ///
 /// # Errors
-/// Rejects negative output value or nominal costs.
+/// Rejects a negative output value or cost.
 pub fn preferred_production_tool(
     full_value: &ck_sim::exact_ratio::ExactRatio,
     iron_cost: &ck_sim::exact_ratio::ExactRatio,
-    pair_cost: &ck_sim::exact_ratio::ExactRatio,
 ) -> Result<PreferredTool, &'static str> {
     use ck_sim::exact_ratio::ExactRatio as R;
     let comparison = compare_production_tool_alternatives(
@@ -218,7 +160,7 @@ pub fn preferred_production_tool(
         &R::ONE,
         iron_cost,
         &R::from_signed(3, 4),
-        pair_cost,
+        &R::ZERO,
     )?;
     Ok(if comparison == std::cmp::Ordering::Less {
         PreferredTool::Pairs
@@ -232,7 +174,7 @@ pub fn preferred_production_tool(
 pub struct ProductionTools {
     /// Class units of iron tools debited.
     pub iron: ck_sim::exact_ratio::ExactRatio,
-    /// Class units of paired stone and wood debited from each class.
+    /// Class units that a stone and a stick from the ground stand in for (CK-778). Nothing is debited for them.
     pub pairs: ck_sim::exact_ratio::ExactRatio,
     /// Unmet class units.
     pub missing: ck_sim::exact_ratio::ExactRatio,
@@ -240,38 +182,41 @@ pub struct ProductionTools {
     pub factor: ck_sim::exact_ratio::ExactRatio,
 }
 
-/// Allocate the chosen whole alternative first, then the other, without mutation.
+impl ProductionTools {
+    /// The tools of a level whose work needs none.
+    pub(crate) const fn unused() -> Self {
+        use ck_sim::exact_ratio::ExactRatio as R;
+        Self {
+            iron: R::ZERO,
+            pairs: R::ZERO,
+            missing: R::ZERO,
+            factor: R::ONE,
+        }
+    }
+}
+
+/// Allocate the chosen alternative without mutation. `local` tells whether the place's own ground has stones and sticks for the need
+/// that iron does not cover; without them iron is all there is.
 ///
 /// # Errors
 /// Rejects negative needs or inventory.
 pub fn allocate_production_tools(
     need: &ck_sim::exact_ratio::ExactRatio,
     iron_available: &ck_sim::exact_ratio::ExactRatio,
-    stone_available: &ck_sim::exact_ratio::ExactRatio,
-    wood_available: &ck_sim::exact_ratio::ExactRatio,
+    local: bool,
     preferred: PreferredTool,
 ) -> Result<ProductionTools, &'static str> {
     use ck_sim::exact_ratio::ExactRatio as R;
     let zero = R::ZERO;
-    if [need, iron_available, stone_available, wood_available]
-        .iter()
-        .any(|v| *v < &zero)
-    {
+    if need < &zero || iron_available < &zero {
         return Err("negative production tool quantity");
     }
-    let pair_capacity = stone_available.clone().min(wood_available.clone());
-    let (iron, pairs) = match preferred {
-        PreferredTool::Iron => {
-            let iron = need.clone().min(iron_available.clone());
-            let pairs = (need - &iron).min(pair_capacity);
-            (iron, pairs)
-        }
-        PreferredTool::Pairs => {
-            let pairs = need.clone().min(pair_capacity);
-            let iron = (need - &pairs).min(iron_available.clone());
-            (iron, pairs)
-        }
+    let iron = if local && preferred == PreferredTool::Pairs {
+        zero.clone()
+    } else {
+        need.clone().min(iron_available.clone())
     };
+    let pairs = if local { need - &iron } else { zero };
     let missing = need - &iron - &pairs;
     let factor = production_tool_factor(need, &iron, &pairs)?;
     Ok(ProductionTools {

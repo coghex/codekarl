@@ -59,6 +59,7 @@ fn exact_noon_window_including_virtual_year_zero() {
         &rules,
         &mut place,
         &land(rules.fertility_reference_pm),
+        530_000,
         date(1, 1, 1, 0),
     )
     .unwrap();
@@ -241,11 +242,11 @@ fn doubling_the_hemp_rule_doubles_historical_production() {
     let land = land(rules.fertility_reference_pm);
     let mut first = original.clone();
     let mut second = original;
-    let before = replay_place(&rules, &mut first, &land, date(768, 10, 9, 0)).unwrap();
+    let before = replay_place(&rules, &mut first, &land, 530_000, date(768, 10, 9, 0)).unwrap();
     let method = method_mut(&mut rules, "mixed_farming");
     assert_eq!(method.annual_output["hemp"], 30);
     method.annual_output.insert("hemp".into(), 60);
-    let after = replay_place(&rules, &mut second, &land, date(768, 10, 9, 0)).unwrap();
+    let after = replay_place(&rules, &mut second, &land, 530_000, date(768, 10, 9, 0)).unwrap();
     let hemp = good(&rules, "hemp");
     assert!(before.gross_produced[hemp] > 0);
     assert_eq!(after.gross_produced[hemp], 2 * before.gross_produced[hemp]);

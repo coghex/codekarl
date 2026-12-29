@@ -34,6 +34,7 @@ fn look_projection_charges_one_tool_opening_across_months() {
         place: &place,
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
+        spare: &[],
     };
     let stock = joint_projection_with_upkeep(
         &rules,
@@ -96,6 +97,7 @@ fn december_upkeep_loss_uses_decembers_growing_level_maturity() {
         place: &place,
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
+        spare: &[],
     };
     let projection = joint_projection_with_upkeep(
         &rules,
@@ -151,6 +153,7 @@ fn the_look_charges_an_upkeep_shortage_to_the_brushwood_and_the_straw() {
             place,
             quality: &crate::FarmlandQuality::uniform(1000),
             reserved: &reserved,
+            spare: &[],
         };
         joint_projection_with_upkeep(
             &rules,
@@ -248,6 +251,7 @@ fn the_look_values_a_tool_short_winter_shore_level_below_its_nominal_driftwood()
         place: &place,
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
+        spare: &[],
     };
     let projection = joint_projection_with_upkeep(
         &rules,
@@ -306,6 +310,7 @@ fn january_look_starts_a_new_upkeep_schedule() {
         place: &place,
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
+        spare: &[],
     };
     let evaluate = |building: &BuildingState| {
         joint_projection_with_upkeep(

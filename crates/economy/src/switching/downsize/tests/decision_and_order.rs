@@ -274,6 +274,7 @@ fn the_saved_order_is_applied_after_a_pause_and_a_reload() {
         sources: Vec::new(),
         target: 0,
         grounds: Vec::new(),
+        feeders: Vec::new(),
         downsize: Some(order),
     };
     let mut bytes = Vec::new();
@@ -310,6 +311,7 @@ fn a_planned_downsize_saves_and_reloads() {
         sources: Vec::new(),
         target: 0,
         grounds: Vec::new(),
+        feeders: Vec::new(),
         downsize: Some(vec![7, 3]),
     };
     let mut bytes = Vec::new();

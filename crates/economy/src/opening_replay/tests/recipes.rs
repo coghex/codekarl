@@ -83,7 +83,7 @@ impl Case {
             production: Production::new(rules, &place, date(769, 1, 2, 12)).unwrap(),
             receipts: Receipts::new(rules, &place),
             ledger: PlaceLedger::new(rules, &place).unwrap(),
-            make: MonthMake::new(rules, &place),
+            make: MonthMake::new(rules, &place).unwrap(),
             pantries: Pantries::default(),
             protection,
             place,
@@ -533,13 +533,15 @@ fn grouped_recipe_uses_real_daily_protection_and_conserves_both_ledgers() {
             &case.place,
             day,
             0,
-            &Households::new(&rules, &case.place),
+            &Households::new(&rules, &case.place).unwrap(),
         )
         .unwrap();
+        // The homes have eaten, and what they left of the fish is open to the curer.
+        case.protection.open_fresh_food(&rules).unwrap();
         let row = case.protection.reserved_recipe.get(&(0, mi));
         let row = row.map(|row| (row[fish], row[salt], row[wood]));
-        // A farm's recipe has no claim on the fuel of the homes (CK-697): it burns what is free.
-        assert_eq!(row, (free > 0).then_some((540, 50, 0)));
+        // A farm's recipe has no claim on the fuel of the homes (CK-697): it burns what is free. Nor is fresh fish kept for it (CK-775).
+        assert_eq!(row, (free > 0).then_some((0, 50, 0)));
         assert_eq!(
             case.protection.free[&Holding::Building(0)][wood]
                 + case.protection.free[&Holding::Building(1)][wood],
@@ -651,7 +653,14 @@ fn ck820_replay_pan_protection_keeps_stripping_tallow_on_boiling() {
     let rules = shipped();
     let mut place = empty_fixture(&rules, farm(&rules, &[("bone_boiling", 1)], "pasture"));
     stock(&rules, &mut place, 0, &[("tallow", 10), ("hardwood", 10)]);
-    let ledger = replay_place(&rules, &mut place, &land(1000), date(769, 10, 9, 0)).unwrap();
+    let ledger = replay_place(
+        &rules,
+        &mut place,
+        &land(1000),
+        530_000,
+        date(769, 10, 9, 0),
+    )
+    .unwrap();
     assert_eq!(ledger.gross_recipe[good(&rules, "soap")], 0);
     assert_eq!(ledger.recipe_opened[good(&rules, "tallow")], 0);
 }

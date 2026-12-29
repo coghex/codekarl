@@ -54,7 +54,7 @@ fn iron_place(rules: &Rules, pile: bool) -> PlaceState {
         fertile_cells: 200,
         ..LandCounts::default()
     };
-    replay_place(rules, &mut place, &land, date(769, 10, 9, 0)).unwrap();
+    replay_place(rules, &mut place, &land, 530_000, date(769, 10, 9, 0)).unwrap();
     place
 }
 

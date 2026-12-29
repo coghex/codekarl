@@ -2,11 +2,12 @@
 //! the cost of bread (CK-715).
 
 use super::{
-    BuildingAssignment, Candidate, DataError, Ground, HerdLevel, KeptLevels, LevelRecord, Opening,
+    BuildingAssignment, Candidate, Crew, DataError, Ground, HerdLevel, KeptLevels, Levels, Opening,
     Placing, Rules, Site, StartDemand, budget_copy, buildings_for_choosing, divide_place,
     herd_ground,
+    kept_hands::{can_staff, staff_kept},
     months_food::{Division, YEAR_KCAL},
-    opening_output_of_herds, opening_recipes, openings_with, shearing_method,
+    opening_output_of_herds, openings_with, shearing_method,
 };
 use crate::{PopState, opening_population::demesne_household_heads};
 
@@ -79,7 +80,9 @@ pub(crate) fn with_dairy_herds(
         while let Some((herd, milking)) = next_milkers(rules, opening, &kept[index]) {
             let mut with = kept.clone();
             with[index].herds[herd].companions.push(milking);
-            if !place.allows(&kept, &with, &mut last)? {
+            let free = ground.hands.as_ref();
+            let staffed = can_staff(openings, (&kept, &with), (index, herd), free).is_some();
+            if !staffed || !place.allows(&kept, &with, &mut last)? {
                 refused[index] = true;
                 break;
             }
@@ -93,6 +96,7 @@ pub(crate) fn with_dairy_herds(
         sea: ground.sea,
         budget: budget.as_mut(),
         free: None,
+        hands: None,
     };
     let mut herds = Herds::begin(&place, kept, refused, last, &mut own)?;
     let free = openings
@@ -166,19 +170,12 @@ fn milking_method(
         .position(|method| method.id == "milking")
 }
 
-/// The dairy that `records` make in a year by the opening's projection, in kcal.
-pub(crate) fn milk_of(site: &Site, records: &[LevelRecord]) -> Result<u128, DataError> {
+/// The dairy that `levels` make in a year by the opening's projection, in kcal.
+pub(crate) fn milk_of(site: &Site, levels: &Levels) -> Result<u128, DataError> {
     let Some(culture) = site.culture else {
         return Ok(0);
     };
-    let made = opening_recipes::project(
-        site.rules,
-        site.building,
-        records,
-        culture,
-        site.calendar.0,
-        site.calendar.1,
-    )?;
+    let made = levels.project(site.rules, site.building, culture, site.calendar)?;
     let mut milk = 0_u128;
     for (good, units) in site.rules.goods.iter().zip(made) {
         if good.tags.iter().any(|tag| tag == "dairy") {
@@ -212,6 +209,7 @@ impl Place<'_> {
             sea: self.ground.sea,
             budget: budget.as_mut(),
             free: self.ground.free.clone(),
+            hands: self.ground.hands.clone(),
         };
         let placings = divide_place(
             self.rules,
@@ -228,7 +226,7 @@ impl Place<'_> {
             for (id, units) in opening_output_of_herds(
                 self.rules,
                 opening.building,
-                &placed.level_records,
+                (&placed.level_records, Some(&placed.hands)),
                 Some(&(self.herds)(opening, &placed)?),
                 opening.culture.as_deref(),
                 opening.calendar,
@@ -286,11 +284,12 @@ impl Herds {
     ) -> Result<Self, DataError> {
         let mut demand = place.demand.clone();
         let (mut placings, mut milk) = (Vec::new(), Vec::new());
-        for (opening, kept) in place.openings.iter().zip(&kept) {
+        let hands = staff_kept(place.openings, &kept, place.ground.hands.as_ref());
+        for (opening, (kept, hands)) in place.openings.iter().zip(kept.iter().zip(hands)) {
             let site = opening.site(place.rules, place.quality_pm);
             let mut placing = Placing::new(&site, opening.units, own, opening.reserved_horse)?;
-            placing.place_kept(&site, kept.clone(), own, &mut demand)?;
-            milk.push(milk_of(&site, &placing.level_records)?);
+            placing.place_kept(&site, (kept.clone(), hands), own, &mut demand)?;
+            milk.push(milk_of(&site, &placing.levels)?);
             placings.push(placing);
         }
         Ok(Self {
@@ -320,6 +319,15 @@ impl Herds {
             self.ended[index] = true;
             return Ok(false);
         };
+        let mut kept = self.kept.clone();
+        kept[index].herds.push(level.clone());
+        let herd = kept[index].herds.len() - 1;
+        let free = place.ground.hands.as_ref();
+        let new = (index, herd);
+        let Some(hands) = can_staff(place.openings, (&self.kept, &kept), new, free) else {
+            self.ended[index] = true;
+            return Ok(false);
+        };
         let mut with = self.placings[index].clone();
         let mut land = own.land.clone();
         let mut budget = budget_copy(own);
@@ -328,26 +336,30 @@ impl Herds {
             sea: own.sea,
             budget: budget.as_mut(),
             free: None,
+            hands: None,
         };
         with.place(
             &site,
             Candidate {
                 index: level.method,
-                terrain: level.ground.clone(),
+                terrain: level.ground,
                 output: Vec::new(),
                 removed: Vec::new(),
-                accompanies: level.companions.clone(),
+                accompanies: level.companions,
                 cut: None,
                 burnt: None,
+                keeps: None,
+                crew: Crew {
+                    hands,
+                    without: Vec::new(),
+                },
             },
             &mut ground,
         )?;
-        let milk = milk_of(&site, &with.level_records)?;
+        let milk = milk_of(&site, &with.levels)?;
         if part.is_some_and(|part| milk > part) {
             return Ok(false);
         }
-        let mut kept = self.kept.clone();
-        kept[index].herds.push(level);
         if !place.allows(&self.kept, &kept, &mut self.last)? {
             self.ended[index] = true;
             return Ok(false);

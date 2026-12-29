@@ -59,39 +59,36 @@ pub fn daily_burn(
     .ok()
 }
 
-/// The kcal a household asks for, from the kcal it holds and expects and its daily burn (CK-538 rule 14): sustainability
-/// is `available / (burn x forecast days)`; the share asked for is that sustainability, at least a half, below one, and
-/// above one half of the way from one to it, at most two, times the burn. Rounded once to whole kcal. `None` denotes a
-/// zero-burn household, for which sustainability is undefined.
+/// The kcal a household asks for, from the food it can count on by its leanest day, the days to that day and its daily burn (CK-538
+/// rule 14, CK-786). Its figure is `food / (burn x days)`. The share asked for is that figure, at least a half, below one, and above
+/// one half of the way from one to it, at most two, times the burn. Rounded once to whole kcal. `None` denotes a zero-burn
+/// household, for which the figure is undefined.
 #[must_use]
-pub fn requested_intake(rules: &FoodEnergyRules, burn: u64, available: u128) -> Option<u64> {
-    if !rules.valid() || burn == 0 {
+pub fn requested_intake(rules: &FoodEnergyRules, burn: u64, food: u128, days: u64) -> Option<u64> {
+    if !rules.valid() || burn == 0 || days == 0 {
         return None;
     }
     let burn = i128::from(burn);
-    let available = i128::try_from(available).ok()?;
-    let days = i128::from(rules.forecast_days);
-    // Below one: max(available / days, burn / 2) = max(2 x available, burn x days) / (2 x days).
-    // At one and above: min((burn x days + available) / (2 x days), 2 x burn).
-    let annual = burn.checked_mul(days)?;
-    let requested = if available >= annual {
-        nearest(annual.checked_add(available)?, days.checked_mul(2)?)?.min(burn * 2)
+    let food = i128::try_from(food).ok()?;
+    let days = i128::from(days);
+    // Below one: max(food / days, burn / 2) = max(2 x food, burn x days) / (2 x days).
+    // At one and above: min((burn x days + food) / (2 x days), 2 x burn).
+    let need = burn.checked_mul(days)?;
+    let requested = if food >= need {
+        nearest(need.checked_add(food)?, days.checked_mul(2)?)?.min(burn * 2)
     } else {
-        nearest(available.checked_mul(2)?.max(annual), days.checked_mul(2)?)?
+        nearest(food.checked_mul(2)?.max(need), days.checked_mul(2)?)?
     };
     u64::try_from(requested).ok()
 }
 
-/// How well a household's held and expected kcal cover its forecast burn, in whole millionths (CK-538 rule 14). The burn is wide
-/// because a place's is the sum of its households' (CK-641).
+/// How well the food a household can count on covers what it burns in the same days, in whole millionths (CK-538 rule 14). Both are
+/// wide because a place's are the sums of its households' (CK-641).
 #[must_use]
-pub fn sustainability(rules: &FoodEnergyRules, burn: u128, available: u128) -> Option<u128> {
-    let denominator = i128::try_from(burn)
-        .ok()?
-        .checked_mul(i128::from(rules.forecast_days))?;
+pub fn sustainability(food: u128, need: u128) -> Option<u128> {
     u128::try_from(nearest(
-        i128::try_from(available).ok()?.checked_mul(1_000_000)?,
-        denominator,
+        i128::try_from(food).ok()?.checked_mul(1_000_000)?,
+        i128::try_from(need).ok()?,
     )?)
     .ok()
 }

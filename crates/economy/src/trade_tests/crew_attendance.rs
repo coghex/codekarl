@@ -108,7 +108,7 @@ fn assert_build_noon_feeds_both(
         PEASANT,
         &owners,
         &mut allowances,
-        expected,
+        &food_energy::FoodAhead::year(expected),
         530_000,
         1,
         &mut ledger,

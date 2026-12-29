@@ -142,6 +142,7 @@ fn paused_source_switch_scores_zero_in_single_and_capacity_looks() {
 #[test]
 fn capacity_split_charges_one_combined_ramp_under_the_demand_cap() {
     let (mut rules, mut place, land, prices) = capacity_review_fixture();
+    crate::tests::homes_keep_none(&mut rules, &["oats"]);
     crate::tests::stock_fixture_upkeep(&rules, &mut place.buildings[0]);
     // Keep the isolated harvest at the same point in the corrected forecast window.
     rules.seasons.get_mut("grain").unwrap().rotate_left(1);

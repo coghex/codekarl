@@ -204,6 +204,7 @@ pub(crate) fn register_trade_hourly(
     rules: Arc<Rules>,
     routes: Option<Arc<crate::game::trade_ways::TradeRoutes>>,
     quality: BTreeMap<String, ck_economy::FarmlandQuality>,
+    latitudes: BTreeMap<String, i32>,
     phases: &Phases,
 ) {
     // The traders' looks (CK-433, part D) run after the hour's jobs when the rules have them on and the game has a network to look at;
@@ -230,6 +231,7 @@ pub(crate) fn register_trade_hourly(
                                 &mut *ways,
                                 &mut Looks(&phases),
                                 Some(&quality),
+                                &latitudes,
                             )
                         })
                 }

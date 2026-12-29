@@ -14,10 +14,11 @@ fn the_shipped_rules_start_every_level_on_a_method_or_cut_and_report_it() {
         .iter()
         .find(|item| item.id == "farm")
         .unwrap();
+    // Enough people for ten levels (CK-815).
     let place = Place {
         land: land(AMPLE, 0),
         farm: 10,
-        ..Place::new(50)
+        ..Place::new(200)
     };
     // With no sea cell the fishing method has no room; land can also hold herds.
     let counts = place.levels(&rules);

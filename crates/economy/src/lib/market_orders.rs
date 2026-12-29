@@ -188,6 +188,8 @@ pub(super) fn live_pop_target_units(
 pub(super) struct TasteSnapshot<'a> {
     pub(super) cultures: &'a BTreeMap<String, Vec<culture_goods::CultureGood>>,
     pub(super) present: &'a [bool],
+    /// The place's latitude, for the sun on its homes. None in the opening's market, which does not ask what a body lacks (CK-799).
+    pub(super) latitude_e4: Option<i32>,
 }
 
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -224,13 +226,13 @@ pub(crate) fn build_market_sell_preps(
     place: &PlaceState,
     supply: &PlaceState,
     taste: Option<&TasteSnapshot<'_>>,
+    food: &crate::food_lots::PlaceFood,
     pop_orders: &mut [PopMarketOrders],
     sell_units: &mut [u128],
 ) -> Result<Vec<budget::PopOrderPrep>, DataError> {
     let mut pop_preps = Vec::with_capacity(place.pops.len());
-    let mut food_shares = None;
     for (pop, pop_order) in pop_orders.iter_mut().enumerate().take(place.pops.len()) {
-        let (offers, prep) = household_offers(rules, place, supply, pop, taste, &mut food_shares)?;
+        let (offers, prep) = household_offers(rules, place, supply, pop, taste, food.home(pop)?)?;
         let totals = pop_order.sell_orders.iter_mut().zip(sell_units.iter_mut());
         for ((order, total), units) in totals.zip(offers) {
             for sum in [order, total] {
@@ -245,17 +247,13 @@ pub(crate) fn build_market_sell_preps(
 }
 
 /// What a household offers at market of its own store and account, by good, with what its orders are made from.
-#[expect(
-    clippy::too_many_lines,
-    reason = "A household's fuel, clothing, food and comforts are set against their targets in one pass."
-)]
 pub(crate) fn household_offers(
     rules: &Rules,
     place: &PlaceState,
     supply: &PlaceState,
     pop_index: usize,
     taste: Option<&TasteSnapshot<'_>>,
-    food_shares: &mut Option<super::food_targets::PlaceFoodShares>,
+    home: &crate::food_lots::HomeFood,
 ) -> Result<(Vec<u128>, budget::PopOrderPrep), DataError> {
     let goods = rules.goods.len();
     let pop = &place.pops[pop_index];
@@ -264,38 +262,22 @@ pub(crate) fn household_offers(
         .get(pop_index)
         .ok_or_else(|| missing_data("market.supply".into(), "population missing"))?;
     let short_of_food = swap::short_of_food(rules, place, supply, pop_index)?;
-    let (food_targets, comfort_targets) = if let Some(snapshot) = taste {
-        let culture = snapshot
-            .cultures
-            .get(&pop.culture)
-            .ok_or_else(|| missing_data("market.culture".into(), "culture is missing"))?;
-        (
-            super::food_targets::live_food_targets_cultured_with_shares(
-                rules,
-                supply,
-                pop_index,
-                culture,
-                snapshot.present,
-                food_shares,
-            )?,
+    let food_targets = home.targets.clone();
+    let comfort_targets = match taste {
+        Some(snapshot) => {
+            let culture = snapshot
+                .cultures
+                .get(&pop.culture)
+                .ok_or_else(|| missing_data("market.culture".into(), "culture is missing"))?;
             Some(live_comfort_targets_cultured(
                 rules,
                 pop,
                 culture,
                 snapshot.present,
                 short_of_food,
-            )?),
-        )
-    } else {
-        (
-            super::food_targets::live_food_targets_with_shares(
-                rules,
-                supply,
-                pop_index,
-                food_shares,
-            )?,
-            None,
-        )
+            )?)
+        }
+        None => None,
     };
     let heat_target = fuel::fuel_year_target(rules, place, pop)?;
     let fuel_spare = fuel::fuel_spare(
@@ -368,6 +350,7 @@ pub(crate) fn household_offers(
         fuel_spare,
         clothing_target,
         clothing_spare,
+        mends: home.mends.clone(),
     };
     Ok((offers, prep))
 }
@@ -397,16 +380,26 @@ pub(super) fn daily_market_orders_with_pop_orders(
             sell_orders: vec![0; goods],
         })
         .collect();
+    let empty_locks = contracts::PlaceEstateLocks::default();
+    let parts = swap::BuildingParts::new_with_status(
+        rules,
+        place,
+        supply,
+        &place.prices_milli,
+        0,
+        locks.unwrap_or(&empty_locks),
+        taste,
+    )?;
     let pop_preps = build_market_sell_preps(
         rules,
         place,
         supply,
         taste,
+        &parts.food,
         &mut pop_orders,
         &mut orders.sell_units,
     )?;
     let live = live_species(rules);
-    let empty_locks = contracts::PlaceEstateLocks::default();
     let budget::OrdersWithParts {
         funded,
         building_parts,
@@ -419,7 +412,7 @@ pub(super) fn daily_market_orders_with_pop_orders(
         &place.prices_milli,
         taste,
         locks,
-        None,
+        Some(parts),
         Some(pop_preps),
     )?;
     (orders.status_rows, orders.status_room, orders.status_unmet) =
@@ -458,6 +451,7 @@ pub(super) fn daily_market_orders_with_pop_orders(
                         .ok_or_else(|| missing_data("clothing.buy".into(), "buy overflow"))?;
                 }
                 budget::Destination::Household(good)
+                | budget::Destination::Mend { good, .. }
                 | budget::Destination::Herd { good, .. }
                 | budget::Destination::BuildingInput { good, .. }
                 | budget::Destination::Job { good, .. } => {

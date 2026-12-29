@@ -300,18 +300,10 @@ pub(crate) fn feed_hospitality_lord(
         &owners_by_place[lord_place_index],
         &prices[lord_place_index],
     )?;
-    let inbound =
-        food_energy::inbound_kcal(rules, &state.places[lord_place_index], lord_pop_index)?;
-    let consumption = &state.places[lord_place_index].pops[lord_pop_index].consumption;
-    let expected = consumption
-        .food_history
-        .net_expected_kcal(&consumption.food_out_history)
-        .checked_add(i128::try_from(inbound).ok()?)?;
-    let available =
-        u128::try_from(i128::try_from(held).ok()?.checked_add(expected)?.max(0)).ok()?;
-    let sustainability =
-        food_energy::sustainability(&rules.food_energy, u128::from(burn), available)?;
-    let requested = food_energy::requested_intake(&rules.food_energy, burn, available)?;
+    let ahead = food_energy::FoodAhead::of(rules, &state.places[lord_place_index], lord_pop_index)?;
+    let leanest = ahead.leanest(held)?;
+    let sustainability = leanest.figure(burn)?;
+    let requested = leanest.requested(&rules.food_energy, burn)?;
     let total_whole = u128::from(requested);
 
     let groups = hospitality_groups(people, client_ids.len());

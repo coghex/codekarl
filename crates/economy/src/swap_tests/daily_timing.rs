@@ -207,6 +207,10 @@ fn without_capacity(rules: &Rules) -> Rules {
 #[test]
 fn a_pop_that_swaps_for_food_at_noon_eats_it_the_same_day() {
     let mut rules = hunger_rules();
+    // No building pays, so the labourers have no share of its food to eat at work (CK-796).
+    for building in &mut rules.buildings {
+        building.labour_share_pm = 0;
+    }
     // Isolate noon exchange ordering; CK-518 has separate daily spoilage witnesses.
     let fish = good(&rules, "white_fish");
     rules.goods[fish].spoil_ppm = 0;
@@ -259,6 +263,8 @@ fn ck518_curer_buys_fresh_fish_after_spoilage_and_processes_it() {
             .diet_profiles
             .insert(kind.into(), BTreeMap::from([("oats".into(), 1000)]));
     }
+    // Nobody lacks a nutrient, so the curer comes before the homes' helpings of its fish (CK-793).
+    fixtures::enrich(&mut rules, "oats");
     let oats = good(&rules, "oats");
     rules.goods[oats].weight_g = 1;
     rules.goods[oats].volume_ml = 1;
@@ -380,6 +386,10 @@ fn ck518_curer_buys_fresh_fish_after_spoilage_and_processes_it() {
 #[test]
 fn ck518_perishable_food_trades_after_morning_spoilage() {
     let mut rules = hunger_rules();
+    // No building pays, so the labourers have no share of its food to eat at work (CK-796).
+    for building in &mut rules.buildings {
+        building.labour_share_pm = 0;
+    }
     // This witness uses the shipped fresh-fish rate, not hunger_rules' stable unit.
     let fresh_fish = good(&rules, "white_fish");
     rules.goods[fresh_fish].spoil_ppm = 300_000;
@@ -473,6 +483,10 @@ fn goods_paid_on_the_first_are_swapped_that_noon_and_not_before_the_payday() {
     let pay =
         paid.places[0].pops[labourers].stock[oats] - state.places[0].pops[labourers].stock[oats];
     assert!(pay >= 2, "the labourers are paid oats on the 1st: {pay}");
+    // Nobody expects food, so that the turn of the month leaves every target as it was (CK-786).
+    for pop in &mut state.places[0].pops {
+        pop.consumption.food_history = food_energy::FoodHistory::seeded(0);
+    }
     // The labourers hold exactly their target of oats before the payday, so the pay is all spare after it; the nobles want a few bushels
     // of it and have fish above their target, which the labourers want.
     let place = &mut state.places[0];
@@ -637,22 +651,24 @@ fn a_day_with_no_swap_keeps_the_expected_stocks_and_prices() {
 // The day's non-zero stocks and prices for this fixture. CK-518 r27 §§1, 4.1
 // and 5 change spoilage, fresh-food values and targets; the fuel reserve is unchanged. CK-538 works the day's food
 // in whole numbers on one body a pop, so what the households burn and eat moves in its last digits.
+// CK-786: the households plan to their leanest month, which lies further off than the year did, and eat a little less.
 // CK-696: each thousand people begin with a year of table salt, 9,125 pounds, and use 25 in the day.
+// CK-793: half of the fish past the day's share is eaten as a second helping, 222 and 230 pounds.
 const ACCEPTED_PEASANTS: [(&str, u64); 7] = [
     ("oats", 4961),
     ("barley", 1486),
-    ("white_fish", 443),
-    ("honey", 72824),
+    ("white_fish", 234),
+    ("honey", 72831),
     ("herbs", 11987),
     ("hardwood", 7280),
     ("sea_salt", 9100),
 ];
 
 const ACCEPTED_CLERGYS: [(&str, u64); 7] = [
-    ("oats", 5131),
+    ("oats", 5132),
     ("barley", 1540),
-    ("white_fish", 459),
-    ("honey", 75437),
+    ("white_fish", 242),
+    ("honey", 75444),
     ("herbs", 11982),
     ("hardwood", 7280),
     ("sea_salt", 9100),

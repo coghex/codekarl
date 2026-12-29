@@ -33,46 +33,48 @@ impl Usage {
 
     /// What the levels of these buildings use.
     pub(super) fn of(rules: &Rules, buildings: &[BuildingState]) -> Result<Self, DataError> {
-        let mut by_ground = BTreeMap::<String, u64>::new();
-        let mut cells = BTreeMap::<String, u64>::new();
-        let mut materials = BTreeMap::<String, u64>::new();
+        let mut usage = Self {
+            by_ground: BTreeMap::new(),
+            cells: BTreeMap::new(),
+            materials: BTreeMap::new(),
+            free: std::sync::Arc::default(),
+        };
         for building in buildings {
             let def = definition(rules, building)?;
             for record in &building.level_records {
-                let method = &def.methods[record.method as usize];
-                if method.herding.is_some() {
-                    if let Some(ground) = &record.ground {
-                        *by_ground.entry(ground.clone()).or_default() +=
-                            u64::from(method.herding_land_size.unwrap_or(0)) * 1000;
-                    }
-                } else if method.resource == "forest" || method.resource == "bog" {
-                    *cells.entry(method.resource.clone()).or_default() += own_cells(method, record);
-                } else if crate::land_claims::MATERIALS.contains(&method.resource.as_str()) {
-                    let amount = if method.id == "bog_ore_digging" {
-                        record
-                            .ore_claim
-                            .as_ref()
-                            .map_or(cells_of(method) * 1000, |claim| claim.local_pm)
-                    } else {
-                        cells_of(method) * 1000
-                    };
-                    *materials.entry(method.resource.clone()).or_default() += amount;
-                }
-                if method.herding.is_none()
-                    && method.resource == "usable_land"
-                    && let Some(ground) = &record.ground
-                {
-                    *by_ground.entry(ground.clone()).or_default() +=
-                        u64::from(def.land_per_level) * 1000;
-                }
+                usage.add(def, &def.methods[record.method as usize], record);
             }
         }
-        Ok(Self {
-            by_ground,
-            cells,
-            materials,
-            free: std::sync::Arc::default(),
-        })
+        Ok(usage)
+    }
+
+    /// Count what one more level uses.
+    pub(super) fn add(&mut self, def: &BuildingType, method: &Method, record: &LevelRecord) {
+        if method.herding.is_some() {
+            if let Some(ground) = &record.ground {
+                *self.by_ground.entry(ground.clone()).or_default() +=
+                    u64::from(method.herding_land_size.unwrap_or(0)) * 1000;
+            }
+        } else if method.resource == "forest" || method.resource == "bog" {
+            *self.cells.entry(method.resource.clone()).or_default() += own_cells(method, record);
+        } else if crate::land_claims::MATERIALS.contains(&method.resource.as_str()) {
+            let amount = if method.id == "bog_ore_digging" {
+                record
+                    .ore_claim
+                    .as_ref()
+                    .map_or(cells_of(method) * 1000, |claim| claim.local_pm)
+            } else {
+                cells_of(method) * 1000
+            };
+            *self.materials.entry(method.resource.clone()).or_default() += amount;
+        }
+        if method.herding.is_none()
+            && method.resource == "usable_land"
+            && let Some(ground) = &record.ground
+        {
+            *self.by_ground.entry(ground.clone()).or_default() +=
+                u64::from(def.land_per_level) * 1000;
+        }
     }
 
     /// The free cells of a kind in the place's reach, nearest first, whoever holds them.
@@ -101,6 +103,11 @@ pub(super) struct PlaceLookContext {
 }
 
 impl PlaceLookContext {
+    /// In play, with the place's latitude, the households' wants begin with what their bodies are short of.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The wants rest on the place, its ground, its day and its sky."
+    )]
     pub(super) fn new(
         rules: &Rules,
         place: &PlaceState,
@@ -109,6 +116,7 @@ impl PlaceLookContext {
         month: u8,
         year: Option<u16>,
         prices: &[u64],
+        latitude_e4: Option<i32>,
     ) -> Result<Self, DataError> {
         let quality = crate::FarmlandQuality::of(land)?;
         let base = wanted_base(
@@ -119,6 +127,7 @@ impl PlaceLookContext {
             &quality,
             year.unwrap_or(1).max(1),
             prices,
+            latitude_e4,
         )?;
         let usage = Usage::new(rules, place)?;
         Ok(Self {

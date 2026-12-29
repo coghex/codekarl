@@ -248,7 +248,7 @@ proposed = true
 
 [term.food_for_the_year]
 title = "food for the year"
-text = "How much of the coming year's food needs a {pop} expects to meet. It counts both {food} already in store and food expected over the next twelve months."
+text = "How far a {pop|pop's} {food} reaches. For each month's end of the coming year, the food in store and expected by then is set against what the pop burns by then, and the leanest of them counts. At one or more, the food lasts until the next harvest or payday."
 proposed = true
 
 [term.needs]
@@ -1069,7 +1069,7 @@ text = "The energy people need each day for their bodies, activity and nursing."
 
 [term.food_for_year]
 title = "food for the year"
-text = "Food held and expected in over twelve months, divided by a year's food burn. One means enough for the year at current burn."
+text = "The food held and expected by the leanest day of the coming year, divided by the food burned until then. At one or more, the food lasts."
 
 
 

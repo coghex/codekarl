@@ -225,13 +225,15 @@ fn ck724_the_forecast_of_a_herd_and_a_butcher_gives_beef_hides_and_tallow() {
     }
 }
 
-/// One monk with a year's wood, his monastery holding this and his own account in a storehouse this.
+/// One monk with a year's wood, his monastery holding this and his own account in a storehouse this. The lamps of the monastery have light
+/// opened for more than a month, so its services take nothing (CK-801).
 fn monk(rules: &Rules, monastery: &[(&str, u64)], account: &[(&str, u64)]) -> EconomyState {
     let mut state = household(rules, "clergy", 1, &[("hardwood", 100)]);
     let place = &mut state.places[0];
     let house = swap_tests::add_building(rules, place, "monastery", 1);
     swap_tests::own(place, house, 0, 1);
     place.buildings[house].stock.fill(0);
+    place.buildings[house].recipe_state.church_light = 4000;
     for &(id, units) in monastery {
         place.buildings[house].stock[good_at(rules, id)] = units;
     }
@@ -336,6 +338,7 @@ fn ck729_only_a_known_member_is_ordered_and_an_unknown_one_held_still_counts() {
         let taste = TasteSnapshot {
             cultures: &cultures,
             present: &present,
+            latitude_e4: None,
         };
         let rows = daily_market_orders_with_taste(&rules, &state.places[0], Some(&taste)).unwrap();
         goods.map(|good| rows.buy_units[good])

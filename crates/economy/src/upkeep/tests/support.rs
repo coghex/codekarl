@@ -19,3 +19,8 @@ pub(super) fn generic_test_wood_tool(rules: &mut Rules) {
     }
     good.supplies.insert("tools".into(), 1000);
 }
+
+/// A month whose levels are not told apart.
+pub(super) fn idle() -> ToolUse {
+    ToolUse::default()
+}

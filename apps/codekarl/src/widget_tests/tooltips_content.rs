@@ -209,7 +209,7 @@ assert(tooltip.content("pop_crowding", {place = "breakdown", pop = 9}) == nil, "
 local place_food_tip = joined("place_food", {place = "breakdown"})
 assert(place_food_tip:find("^No food coverage recorded yet%.\n2%.0 |")
   and place_food_tip:find("1.0 |", 1, true)
-  and place_food_tip:find("Each column is the start of the coming month; %- marks one year%.$"),
+  and place_food_tip:find("Each column is the start of the coming month; %- marks the full need%.$"),
   "place_food: [" .. place_food_tip .. "]")
 expect("housing", joined("housing", {place = "breakdown"}), "basic 260 of 300\nmakeshift 40 of 60")
 expect("crowding", joined("crowding", {place = "breakdown"}), "people 200\nroom 360\ncrowding 75%")

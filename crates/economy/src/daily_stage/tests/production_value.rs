@@ -54,12 +54,10 @@ fn ck499_daily_value_ring_records_full_condition_at_each_opening_price() {
         .map(|good| good.base_price)
         .collect::<Vec<_>>();
     let one = ExactRatio::ONE;
-    let zero = ExactRatio::default();
     let tools = crate::building_condition::allocate_production_tools(
         &one,
         &one,
-        &zero,
-        &zero,
+        false,
         crate::building_condition::PreferredTool::Iron,
     )
     .unwrap();
@@ -119,7 +117,10 @@ fn ck499_daily_value_ring_records_full_condition_at_each_opening_price() {
         building.condition.production_value.months.last(),
         Some(&(value / 1000))
     );
-    assert_eq!(building.condition.production_value.current_milli, zero);
+    assert_eq!(
+        building.condition.production_value.current_milli,
+        ExactRatio::ZERO
+    );
 }
 
 #[test]
@@ -216,8 +217,8 @@ fn ck499_chooser_values_frozen_raw_and_recipe_output_before_noon() {
         total * R::from_signed(4, 5)
     );
 
-    // The r29 two-level witness: raw 30, reserved recipe 10, and tool
-    // alternatives costing 14 and 3 for the building's whole need.
+    // The r29 two-level witness: raw 30, reserved recipe 10, and iron tools
+    // that cost 14 for the building's whole need. Local tools cost nothing.
     let need: u64 = prepared.tool_needs_milli.iter().sum();
     assert!(need > 0);
     assert_eq!(prepared.tool_needs_milli.len(), 2);
@@ -236,6 +237,7 @@ fn ck499_chooser_values_frozen_raw_and_recipe_output_before_noon() {
     witness_place.buildings[0].stock[iron] = 1;
     witness_place.buildings[0].stock[stone] = 1;
     witness_place.buildings[0].stock[wood] = 1;
+    witness_place.buildings[0].local_tools = crate::fixtures::BOTH;
     let mut witness_plans = plan_place_morning_at(
         &rules,
         &witness_place,
@@ -300,6 +302,8 @@ fn ck499_chooser_values_frozen_raw_and_recipe_output_before_noon() {
                 locks: &estate,
                 needs_milli: &witness_inputs.tool_needs_milli,
                 output_value_milli: value,
+                working: &[],
+                iron_first: false,
             },
         )
         .unwrap()
@@ -357,7 +361,8 @@ fn ck499_chooser_values_frozen_raw_and_recipe_output_before_noon() {
     for (good, &price) in live_rules.goods.iter_mut().zip(&witness_prices) {
         good.base_price = good.base_price.max(price.div_ceil(5000));
     }
-    let ledger = crate::run_daily_economy(&live_rules, &mut live, date).unwrap();
+    let ground = crate::fixtures::stony_wood();
+    let ledger = crate::fixtures::run_day_on(&live_rules, &mut live, date, &ground).unwrap();
     let day = ledger.places[0].daily.as_ref().unwrap();
     let raw = day
         .segments
@@ -370,7 +375,7 @@ fn ck499_chooser_values_frozen_raw_and_recipe_output_before_noon() {
             raw.left["inputs opened"][stone],
             raw.left["inputs opened"][wood]
         ),
-        (1, 1)
+        (0, 0)
     );
     assert!(day.reconciles(false));
 
@@ -426,7 +431,8 @@ fn ck499_chooser_values_frozen_raw_and_recipe_output_before_noon() {
             .any(|&(good, units)| good == oats && units >= 20)
     }));
     let mut market_world = crate::fixtures::world(vec![market_place]);
-    let market_ledger = crate::run_daily_economy(&live_rules, &mut market_world, date).unwrap();
+    let market_ledger =
+        crate::fixtures::run_day_on(&live_rules, &mut market_world, date, &ground).unwrap();
     let market_day = market_ledger.places[0].daily.as_ref().unwrap();
     let market_raw = market_day
         .segments
@@ -439,7 +445,7 @@ fn ck499_chooser_values_frozen_raw_and_recipe_output_before_noon() {
             market_raw.left["inputs opened"][stone],
             market_raw.left["inputs opened"][wood]
         ),
-        (0, 1, 1)
+        (0, 0, 0)
     );
     // Those extra inputs were bought after the morning choice and worked
     // in processing, rather than included in the chooser's valuation.

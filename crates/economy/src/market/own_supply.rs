@@ -8,6 +8,7 @@ use super::{
     BuildingParts, DataError, Exchange, PlaceEstateLocks, PlaceState, Rules, TasteSnapshot,
     missing_data,
 };
+use crate::food_lots::{FoodLots, FoodThen, PlaceFood};
 use crate::supply::StockPlan;
 use crate::supply::recipe_month::RecipeMonth;
 use crate::supply::reserve::WorkshopMonth;
@@ -18,17 +19,20 @@ mod tests;
 /// Moves the goods owners have in one of their buildings, or at home, to what another of their buildings in the place wants.
 ///
 /// Returns each owner's part of the buildings' spare goods, less what it sent and what its workshops keep for one another. The market
-/// goes on with the same record, so a part is never divided again that noon and goods that arrived here are in nobody's part.
+/// goes on with the same record, so a part is never divided again that noon and goods that arrived here are in nobody's part. Food is
+/// taken off its owner's one of the noon's `lots`, and what the homes keep of what is left is read again at the end (CK-810).
 pub(super) fn supply_own_buildings(
     rules: &Rules,
     place: &mut PlaceState,
     prices: &[u64],
     locks: &PlaceEstateLocks,
     taste: Option<&TasteSnapshot<'_>>,
+    lots: Option<FoodLots>,
 ) -> Result<BuildingParts, DataError> {
-    let mut supply = OwnSupply::new(rules, place, prices, locks, taste)?;
+    let mut supply = OwnSupply::new(rules, place, prices, locks, taste, lots)?;
     supply.share_materials(place)?;
     supply.walk(place)?;
+    supply.read_food_again(place, taste)?;
     supply.keep_for_workshops(place)
 }
 
@@ -41,6 +45,10 @@ struct OwnSupply<'a> {
     view_buildings: Vec<Option<crate::BuildingState>>,
     supply_year: u16,
     parts: BuildingParts,
+    /// The noon's lots of food in the buildings, less all that has left them.
+    lots: FoodLots,
+    /// The food that the homes were first read with.
+    then: FoodThen,
     workshops: Vec<bool>,
     /// Each building's plan. Its wants are lowered copy-on-write when a transfer arrives.
     plans: Vec<Option<Arc<StockPlan>>>,
@@ -74,6 +82,7 @@ impl<'a> OwnSupply<'a> {
         prices: &'a [u64],
         locks: &'a PlaceEstateLocks,
         taste: Option<&TasteSnapshot<'_>>,
+        lots: Option<FoodLots>,
     ) -> Result<Self, DataError> {
         let locked_view = if locks.is_empty() {
             None
@@ -85,7 +94,13 @@ impl<'a> OwnSupply<'a> {
             )
         };
         let supply_ref = locked_view.as_ref().unwrap_or(place);
-        let parts = BuildingParts::whole(rules, place, supply_ref, prices, 0, locks)?;
+        let lots = match lots {
+            Some(lots) => lots,
+            None => FoodLots::divide(rules, supply_ref, prices)?,
+        };
+        let food = PlaceFood::of(rules, supply_ref, taste, &lots)?;
+        let then = FoodThen::of(rules, supply_ref)?;
+        let parts = BuildingParts::whole(rules, place, supply_ref, prices, 0, locks, food)?;
         let plans = (0..place.buildings.len())
             .map(|index| {
                 crate::budget::building_plan_readonly(rules, place, supply_ref, index, prices)
@@ -115,14 +130,22 @@ impl<'a> OwnSupply<'a> {
             })
             .collect::<Result<Vec<_>, DataError>>()?;
         // A home's offers follow what its buildings hold, so they are worked out before anything moves.
-        let offers = home_offers(rules, place, supply_ref, locks, taste, &shares, &materials)?;
-        let supply_year = supply_ref.supply_year;
         let mut view_buildings: Vec<Option<crate::BuildingState>> = supply_ref
             .buildings
             .iter()
             .enumerate()
             .map(|(index, building)| plans[index].is_some().then(|| building.clone()))
             .collect();
+        let offers = home_offers(
+            rules,
+            place,
+            supply_ref,
+            locks,
+            taste,
+            &parts.food,
+            &shares,
+            &materials,
+        )?;
         for (index, building) in place.buildings.iter().enumerate() {
             let Some(view_building) = view_buildings[index].as_mut() else {
                 continue;
@@ -141,8 +164,10 @@ impl<'a> OwnSupply<'a> {
             prices,
             locks,
             view_buildings,
-            supply_year,
+            supply_year: supply_ref.supply_year,
             parts,
+            lots,
+            then,
             materials,
             homes: Vec::new(),
             workshops: place
@@ -383,6 +408,28 @@ impl<'a> OwnSupply<'a> {
         Ok(())
     }
 
+    /// Reads the homes' food against the lots and the stores as the deliveries left them, for the market (CK-810).
+    fn read_food_again(
+        &mut self,
+        place: &PlaceState,
+        taste: Option<&TasteSnapshot<'_>>,
+    ) -> Result<(), DataError> {
+        let view = if self.locks.is_empty() {
+            None
+        } else {
+            Some(
+                self.locks
+                    .supply_view(place, self.rules)
+                    .ok_or_else(|| missing_data("supply.own".into(), "invalid estate locks"))?,
+            )
+        };
+        let supply = view.as_ref().unwrap_or(place);
+        let read = &self.parts.food;
+        let food = read.again(self.rules, supply, taste, &self.lots, &self.then)?;
+        self.parts.read_food(self.rules, food);
+        Ok(())
+    }
+
     /// Holds back what the workshops still want of one another, from the parts and the counts as the deliveries left them (CK-712).
     fn keep_for_workshops(self, place: &PlaceState) -> Result<BuildingParts, DataError> {
         let mut parts = self.parts;
@@ -519,6 +566,9 @@ impl<'a> OwnSupply<'a> {
                 self.prices[good],
             )?;
             self.parts.spare[building][pop][good] -= u128::from(moved);
+            if item.kcal > 0 {
+                self.lots.take(building, pop, good, moved)?;
+            }
         } else {
             home.food -= u128::from(moved) * u128::from(item.kcal);
         }
@@ -574,6 +624,10 @@ fn store_room(
     Ok(units.min(crate::stock_receipts::receipt_room(rules, building, good)?))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "A home's offers follow its place, holds, taste, food and buildings."
+)]
 /// By household, what its own store may give for the work of its buildings: no more than it would offer at market this noon, and
 /// never its year of table salt, though a hungry home may still sell that (CK-782).
 fn home_offers(
@@ -582,10 +636,10 @@ fn home_offers(
     supply: &PlaceState,
     locks: &PlaceEstateLocks,
     taste: Option<&TasteSnapshot<'_>>,
+    food: &PlaceFood,
     shares: &[Vec<u64>],
     materials: &[Arc<BTreeSet<usize>>],
 ) -> Result<Vec<Vec<u64>>, DataError> {
-    let mut food_shares = None;
     let mut homes = Vec::with_capacity(place.pops.len());
     for (pop, household) in place.pops.iter().enumerate() {
         let owned = shares
@@ -610,7 +664,7 @@ fn home_offers(
             supply,
             pop,
             taste,
-            &mut food_shares,
+            food.home(pop)?,
         )?;
         let people = household
             .workers

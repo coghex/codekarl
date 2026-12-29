@@ -1,6 +1,7 @@
 //! Split capacity.
 
 use super::*;
+use crate::tests::good_at;
 
 /// The five-unit farm of the splitting cases: one 5-unit level that makes almost nothing, a one-unit `processor` target, and
 /// `workers` hands to staff the processors, with the prices all 1,000.
@@ -83,11 +84,14 @@ fn a_five_unit_level_splits_into_five_resource_free_levels() {
     let (mut rules, mut place, land, prices) = five_unit_farm(1);
     // Demand is capped once for all created levels: 50 oats against 15 wanted loses to 20 fish against 20 wanted.
     let mut demand_rules = rules.clone();
+    crate::tests::homes_keep_none(&mut demand_rules, &["oats", "white_fish"]);
     // The jobs supply oats and fish; household food demand uses barley.
     for profile in demand_rules.diet_profiles.values_mut() {
         *profile = BTreeMap::from([("barley".into(), 1000)]);
     }
     for good in &mut demand_rules.goods {
+        // Fish is counted by the year, as oats are.
+        good.spoil_ppm = 0;
         good.hunger_centi = 0;
         good.niceties_centi = 0;
         good.luxuries_centi = 0;
@@ -342,6 +346,7 @@ fn a_five_unit_level_splits_into_five_resource_free_levels() {
         sources: Vec::new(),
         target: 0,
         grounds: vec![None],
+        feeders: Vec::new(),
         downsize: None,
     });
     building.employment = vec![crate::Employment::default(); place.pops.len()];
@@ -464,8 +469,13 @@ fn the_filed_milking_case_runs_through_the_saved_plan_and_the_first() {
     // §5, fewer levels, milking: a 5-unit mixed-farming source, two herding levels holding 50 cows (room for two milking levels'
     // worth: 25 cows each), and 7 units. The look builds the five counts of the milking target; two levels milk the whole
     // herd, so the third ties with two and the smaller count wins; the plan is saved and the next 1st applies it, leaving two
-    // milking levels and three unused units.
+    // milking levels and three unused units. Homes keep no crops, so giving the field up costs nobody food.
     let (mut rules, mut place) = fixture(100, "oats");
+    crate::tests::homes_keep_none(&mut rules, &["oats", "barley", "peas_beans", "vegetables"]);
+    // Milk that keeps, of which a home takes one unit, feeds the hungry no further than one level gives.
+    let milk = good_at(&rules, "cow_milk");
+    rules.goods[milk].spoil_ppm = 0;
+    rules.goods[milk].pop_limit_milli = 1000;
     let cattle = rules
         .herd_species
         .iter()
@@ -531,7 +541,8 @@ fn the_filed_milking_case_runs_through_the_saved_plan_and_the_first() {
         crate::tests::level(0, u32::try_from(mixed).unwrap(), Some("pasture"), 13),
         crate::tests::level(1, u32::try_from(herd).unwrap(), Some("pasture"), 13),
         crate::tests::level(2, u32::try_from(herd).unwrap(), Some("pasture"), 13),
-    ];
+    ]
+    .into();
     building.method_levels = vec![0; keep];
     building.method_levels[mixed] = 1;
     building.method_levels[herd] = 2;
@@ -629,8 +640,8 @@ fn the_filed_milking_case_runs_through_the_saved_plan_and_the_first() {
     assert_ne!(ordinary.id, overridden.id);
     let (first, second) = (&mut overridden, &mut ordinary);
     std::thread::scope(|scope| {
-        let a = scope.spawn(|| plan_place_switches(&rules, first, &land, day, 0).unwrap());
-        let b = scope.spawn(|| plan_place_switches(&rules, second, &land, day, 0).unwrap());
+        let a = scope.spawn(|| plan_place_switches(&rules, first, &land, day, 0, None).unwrap());
+        let b = scope.spawn(|| plan_place_switches(&rules, second, &land, day, 0, None).unwrap());
         a.join().unwrap();
         b.join().unwrap();
     });
@@ -664,6 +675,7 @@ fn the_filed_milking_case_runs_through_the_saved_plan_and_the_first() {
             hour: 12,
         },
         0,
+        None,
     )
     .unwrap();
     let plan = place.buildings[0].planned_move.clone().expect("a plan");
@@ -746,7 +758,8 @@ fn multi_source_settlement_matches_the_look_and_releases_net_excess() {
     farm.level_records = vec![
         crate::tests::level(0, 0, Some("pasture"), 13),
         crate::tests::level(1, 0, Some("pasture"), 13),
-    ];
+    ]
+    .into();
     farm.employment = place
         .pops
         .iter()
@@ -772,9 +785,7 @@ fn multi_source_settlement_matches_the_look_and_releases_net_excess() {
         def,
         0,
         &[0, 1],
-        1,
-        &[None],
-        &[],
+        &[level_group(1, &[None])],
         768,
         5,
         &place.prices_milli,
@@ -806,6 +817,7 @@ fn multi_source_settlement_matches_the_look_and_releases_net_excess() {
             ore_claims: Vec::new(),
             sources: vec![0, 1],
             grounds: vec![None],
+            feeders: Vec::new(),
         }),
         staying: zero.clone(),
         switching: zero.clone(),
@@ -813,6 +825,8 @@ fn multi_source_settlement_matches_the_look_and_releases_net_excess() {
         slow_start: zero.clone(),
         herd_cost: zero.clone(),
         surplus: SignedFraction::difference(&zero, &zero),
+        makes_more: true,
+        keeps_food: true,
     };
     let mut ledger =
         crate::PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());

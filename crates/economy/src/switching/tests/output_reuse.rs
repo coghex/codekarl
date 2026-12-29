@@ -118,6 +118,7 @@ fn projected(rules: &Rules, place: &PlaceState) -> Result<JointProjection, DataE
         place,
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
+        spare: &[],
     };
     joint_projection_with_upkeep(
         rules,
@@ -234,6 +235,8 @@ fn ck620_mixed_maturity_matches_accepted_projection() {
         &mut building,
         &needs,
         &gross,
+        &crate::upkeep::ToolUse::default(),
+        1,
     )
     .unwrap();
     assert_eq!(building.level_records, records);
@@ -325,9 +328,17 @@ fn ck620_mixed_capacity_look_matches_accepted_order_and_after() {
             .build()
             .unwrap()
             .install(|| {
-                let mut context =
-                    PlaceLookContext::new(&rules, &place, &land, &orders, 12, Some(768), &prices)
-                        .unwrap();
+                let mut context = PlaceLookContext::new(
+                    &rules,
+                    &place,
+                    &land,
+                    &orders,
+                    12,
+                    Some(768),
+                    &prices,
+                    None,
+                )
+                .unwrap();
                 context.collect_after = true;
                 look_in_year_with_context(
                     &rules,
@@ -350,9 +361,13 @@ fn ck620_mixed_capacity_look_matches_accepted_order_and_after() {
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
     // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
+    // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
+    // CK-776 marks every move that makes something, as all of these do, and lists the feeders of a set, of which these have none.
+    // CK-778 adds `local_tools` to each building's state. Nothing else moves.
     // CK-820 adds a good, soap.
-    assert_eq!(
-        ck_sim::fnv1a(format!("{one:?}").as_bytes()),
-        2_207_495_140_547_799_212
-    );
+    let listed = format!("{one:?}")
+        .replace(", makes_more: true", "")
+        .replace(", keeps_food: true", "")
+        .replace(", feeders: []", "");
+    assert_eq!(ck_sim::fnv1a(listed.as_bytes()), 0x1bab_3a3a_a2f9_44e5);
 }

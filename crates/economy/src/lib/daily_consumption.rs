@@ -8,6 +8,10 @@ use super::{
     rehydrate_market_prices, route_pop_surplus_aged, spoilage, total_state_herds,
     total_state_stored_goods, total_stored_goods, volume_used,
 };
+use super::{
+    evening_meal::{self, FirstRows, Moves},
+    food_energy::{plate::Foods, supper::Table},
+};
 use rayon::prelude::{IndexedParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
 
 #[cfg(test)]
@@ -557,8 +561,14 @@ fn consume_in_transaction(
     let mut lost_by_place = Vec::with_capacity(place_count);
     let mut fuel_deltas = Vec::with_capacity(place_count);
     let mut intake_by_place = Vec::with_capacity(place_count);
+    let mut first_rows = Vec::with_capacity(place_count);
 
     // Pass 1: every client eats before winter hospitality.
+    let foods = (phase == ConsumptionPhase::Supper)
+        .then(|| {
+            Foods::new(&rules.goods).ok_or_else(|| missing_data("goods".into(), "invalid foods"))
+        })
+        .transpose()?;
     let inputs = PlaceConsumptionInputs {
         rules,
         date,
@@ -573,6 +583,7 @@ fn consume_in_transaction(
         phase,
         pending: next.supper.pending.as_ref(),
         first_noon: next.supper.last_completed.is_none(),
+        foods: foods.as_ref(),
     };
     let results = if let Some(original) = original {
         inputs.run(&mut next.places, original, &mut ledger, parallel)?
@@ -585,12 +596,13 @@ fn consume_in_transaction(
         owners_by_place.push(result.owners);
         allowances_by_place.push(result.allowances);
         housing_by_place.push(result.housing);
-        opened_by_place.push(result.opened);
-        ticked_by_place.push(result.ticked);
-        butchered_by_place.push(result.butchered);
-        lost_by_place.push(result.lost);
+        opened_by_place.push(result.moved.opened);
+        ticked_by_place.push(result.moved.ticked);
+        butchered_by_place.push(result.moved.butchered);
+        lost_by_place.push(result.moved.lost);
         fuel_deltas.push(result.fuel);
         intake_by_place.push(result.intake);
+        first_rows.push(result.first_rows);
     }
     for rows in [
         &mut opened_by_place,
@@ -809,34 +821,30 @@ fn consume_in_transaction(
         {
             let fail =
                 || missing_data("ledger.consumption".into(), "invalid daily movement totals");
-            let segment = daily_ledger::Segment {
-                phase: if phase == ConsumptionPhase::Supper {
-                    daily_ledger::Phase::Supper
-                } else {
-                    daily_ledger::Phase::Consumption
-                },
-                opening,
-                entered: BTreeMap::from([(
-                    "emergency butchering".into(),
-                    butchered_by_place[place_index].clone(),
-                )]),
-                left: BTreeMap::from([
-                    ("goods opened".into(), opened_by_place[place_index].clone()),
-                    ("goods ticked".into(), ticked_by_place[place_index].clone()),
-                    ("overflow lost".into(), lost_by_place[place_index].clone()),
-                ]),
-                closing: total_stored_goods(rules, place)?,
+            let closing = total_stored_goods(rules, place)?;
+            let moved = Moves {
+                opened: opened_by_place[place_index].clone(),
+                ticked: ticked_by_place[place_index].clone(),
+                butchered: butchered_by_place[place_index].clone(),
+                lost: lost_by_place[place_index].clone(),
             };
-            if !segment.reconciles() {
-                return Err(fail().into());
+            if let Some(first) = first_rows[place_index].take() {
+                let pending = next.supper.pending.as_ref();
+                let evening = pending
+                    .and_then(|pending| pending.places.get(&place.id))
+                    .and_then(|saved| first.rows(saved, opening, &moved, closing))
+                    .ok_or_else(fail)?;
+                rows.extend(evening);
+            } else {
+                let phase = daily_ledger::Phase::Consumption;
+                rows.push(moved.segment(phase, opening, closing).ok_or_else(fail)?);
             }
-            rows.push(segment);
         }
     }
     if phase == ConsumptionPhase::Supper
         && segments
             .as_ref()
-            .is_none_or(|rows| rows.len() != place_count)
+            .is_none_or(|rows| rows.len() != place_count * 4)
     {
         return Err(missing_data(
             "ledger.supper".into(),
@@ -848,9 +856,6 @@ fn consume_in_transaction(
     ledger.stock_after = total_state_stored_goods(rules, next)?;
     ledger.herds_after = total_state_herds(next, rules.herd_species.len())?;
     if phase == ConsumptionPhase::Supper {
-        if let Some(rows) = segments {
-            *rows = keep_after_meal(rules, next, date, prices, std::mem::take(rows))?;
-        }
         next.supper.last_completed = Some(
             ck_sim::GameTime::from_date(date)
                 .map_err(|_| missing_data("supper.boundary".into(), "invalid date"))?
@@ -859,40 +864,6 @@ fn consume_in_transaction(
         next.supper.pending = None;
     }
     Ok((intake_by_place, ledger))
-}
-
-/// The evening's keeping work in every place, once its homes have eaten, and the evening's rows of the ledger (CK-792).
-///
-/// Each place gives three: the hours since noon, its meal, which `meals` holds, and the keeping work. Each opens with what the one before
-/// it closed with.
-fn keep_after_meal(
-    rules: &Rules,
-    next: &mut EconomyState,
-    date: Date,
-    prices: &[Vec<u64>],
-    meals: Vec<daily_ledger::Segment>,
-) -> Result<Vec<daily_ledger::Segment>, DataError> {
-    let invalid = || missing_data("ledger.supper".into(), "the evening's rows do not join");
-    let pending = next.supper.pending.as_ref().ok_or_else(invalid)?;
-    if meals.len() != next.places.len() || prices.len() != next.places.len() {
-        return Err(invalid());
-    }
-    let mut rows = Vec::with_capacity(meals.len() * 3);
-    for ((place, prices), meal) in next.places.iter_mut().zip(prices).zip(meals) {
-        let saved = pending.places.get(&place.id).ok_or_else(invalid)?;
-        let interval = saved.interval(meal.opening.clone()).ok_or_else(invalid)?;
-        let kept = super::evening_keeping::work_place(
-            rules,
-            place,
-            &next.contracts,
-            prices,
-            date,
-            &saved.keeping,
-            meal.closing.clone(),
-        )?;
-        rows.extend([interval, meal, kept]);
-    }
-    Ok(rows)
 }
 
 struct PlaceConsumptionInputs<'a> {
@@ -909,6 +880,8 @@ struct PlaceConsumptionInputs<'a> {
     phase: ConsumptionPhase,
     pending: Option<&'a crate::supper_state::PendingSupper>,
     first_noon: bool,
+    /// What the rules say of every food, at supper.
+    foods: Option<&'a Foods>,
 }
 
 struct PlaceConsumption {
@@ -917,12 +890,10 @@ struct PlaceConsumption {
     owners: Vec<Vec<u64>>,
     allowances: Vec<Vec<u64>>,
     housing: HousingFill,
-    opened: Vec<u64>,
-    ticked: Vec<u64>,
-    butchered: Vec<u64>,
-    lost: Vec<u64>,
+    moved: Moves,
     fuel: Vec<(u64, u64)>,
     intake: Vec<u16>,
+    first_rows: Option<FirstRows>,
 }
 
 impl PlaceConsumptionInputs<'_> {
@@ -1027,6 +998,8 @@ impl PlaceConsumptionInputs<'_> {
         ledger: &mut DailyConsumptionLedger,
     ) -> Result<PlaceConsumption, DataError> {
         let rules = self.rules;
+        // A meal looks ahead from its own date, also where no earlier step of the day has set the clock.
+        crate::place_hour::set_clock(place, self.date);
         if self.phase == ConsumptionPhase::Supper {
             let when = ck_sim::GameTime::from_date(self.date)
                 .map_err(|_| missing_data("supper.boundary".into(), "invalid date"))?
@@ -1079,10 +1052,7 @@ impl PlaceConsumptionInputs<'_> {
         }
         let housing = housing_fill(rules, place, *self.shelter.get(&place.id).unwrap_or(&0))?;
         let latitude = *self.latitudes.get(&place.id).unwrap_or(&0);
-        let opened_before = ledger.opened.clone();
-        let ticked_before = ledger.ticked.clone();
-        let butchered_before = ledger.butchered.clone();
-        let lost_before = ledger.lost.clone();
+        let before = Moves::so_far(ledger);
         let mut place_intake = vec![0_u16; place.pops.len()];
         let mut place_fuel = Vec::with_capacity(place.pops.len());
         let present = place
@@ -1092,73 +1062,108 @@ impl PlaceConsumptionInputs<'_> {
         let taste = (!self.culture_goods.is_empty()).then_some(crate::TasteSnapshot {
             cultures: self.culture_goods,
             present: &present,
+            latitude_e4: None,
         });
         // A lord whose clients feed him has no supper of his own, and his co-owners leave his share for him.
         let no_supper = (0..place.pops.len())
             .map(|pop| self.hospitality_lords.contains_key(&(place_index, pop)))
             .collect::<Vec<_>>();
+        if self.phase == ConsumptionPhase::Supper {
+            let missing = || missing_data("food.supper".into(), "missing noon place or foods");
+            let table = Table {
+                rules,
+                foods: self.foods.ok_or_else(missing)?,
+                prices: day_prices,
+                owners: &owners,
+                no_supper: &no_supper,
+                latitude,
+                date: self.date,
+            };
+            let saved = self
+                .pending
+                .and_then(|pending| pending.places.get(&place.id))
+                .ok_or_else(missing)?;
+            let served = evening_meal::serve(
+                rules,
+                place,
+                self.contracts,
+                self.date,
+                &table,
+                &saved.keeping,
+                (locks, allowances),
+                |culture| self.culture_goods.get(culture).map(Vec::as_slice),
+                ledger,
+            )?;
+            #[cfg(test)]
+            record_last_meal_cache_builds(&served.evening.cache);
+            let moved = Moves::so_far(ledger).since(&before);
+            return Ok(PlaceConsumption {
+                stock_opening,
+                locks: served.evening.locks,
+                owners,
+                allowances: served.evening.allowances,
+                housing,
+                moved: moved.ok_or_else(missing)?,
+                fuel: vec![(0, 0); place.pops.len()],
+                intake: served.intake,
+                first_rows: Some(served.rows),
+            });
+        }
         let mut meal_cache = crate::food_energy::MealPlaceCache::default();
         let mut index = 0;
         while index < place.pops.len() {
             let supply_before = (self.phase == ConsumptionPhase::ExplicitMeal
                 && meal_cache.is_populated())
             .then(|| building_supply_totals(place, index));
-            let (fuel_need, fuel_burned) = if self.phase == ConsumptionPhase::Supper {
-                (0, 0)
-            } else {
-                let mut turn = OwnerTurn::of(index, &[]);
-                let old_need = place.pops[index].consumption.fuel_need_month;
-                let old_burned = place.pops[index].consumption.fuel_burned_month;
-                fuel::draw_and_burn_with_locks(
-                    rules,
-                    place,
-                    index,
-                    day_prices,
-                    ledger,
-                    &owners,
-                    &mut allowances,
-                    place_degree_hours,
-                    &mut locks,
-                    &mut turn,
-                )?;
-                crate::comfort_groups::draw_with_locks(
-                    rules,
-                    place,
-                    index,
-                    taste.as_ref(),
-                    day_prices,
-                    &owners,
-                    &mut allowances,
-                    &locks,
-                    &mut turn,
-                )?;
-                clothing::draw_with_locks(
-                    rules,
-                    place,
-                    index,
-                    day_prices,
-                    &owners,
-                    &mut allowances,
-                    &locks,
-                    &mut turn,
-                )?;
-                clothing::consume_with_locks(
-                    rules,
-                    &mut place.pops[index],
-                    index,
-                    day_prices,
-                    ledger,
-                    &locks,
-                )?;
-                let fuel_need = place.pops[index].consumption.fuel_need_month - old_need;
-                let fuel_burned = place.pops[index].consumption.fuel_burned_month - old_burned;
-                if supply_before
-                    .is_some_and(|before| before != building_supply_totals(place, index))
-                {
-                    meal_cache.invalidate();
-                }
-                (fuel_need, fuel_burned)
-            };
+            let mut turn = OwnerTurn::of(index, &[]);
+            let old_need = place.pops[index].consumption.fuel_need_month;
+            let old_burned = place.pops[index].consumption.fuel_burned_month;
+            fuel::draw_and_burn_with_locks(
+                rules,
+                place,
+                index,
+                day_prices,
+                ledger,
+                &owners,
+                &mut allowances,
+                place_degree_hours,
+                &mut locks,
+                &mut turn,
+            )?;
+            crate::comfort_groups::draw_with_locks(
+                rules,
+                place,
+                index,
+                taste.as_ref(),
+                day_prices,
+                &owners,
+                &mut allowances,
+                &locks,
+                &mut turn,
+            )?;
+            clothing::draw_with_locks(
+                rules,
+                place,
+                index,
+                day_prices,
+                &owners,
+                &mut allowances,
+                &locks,
+                &mut turn,
+            )?;
+            clothing::consume_with_locks(
+                rules,
+                &mut place.pops[index],
+                index,
+                day_prices,
+                ledger,
+                &locks,
+            )?;
+            let fuel_need = place.pops[index].consumption.fuel_need_month - old_need;
+            let fuel_burned = place.pops[index].consumption.fuel_burned_month - old_burned;
+            if supply_before.is_some_and(|before| before != building_supply_totals(place, index)) {
+                meal_cache.invalidate();
+            }
             place_fuel.push((fuel_need, fuel_burned));
             if self.phase == ConsumptionPhase::Noon {
                 if self.first_noon {
@@ -1193,97 +1198,69 @@ impl PlaceConsumptionInputs<'_> {
                     .culture_goods
                     .get(&place.pops[index].culture)
                     .map(Vec::as_slice);
-                if self.phase == ConsumptionPhase::Supper {
-                    let inbound = crate::food_energy::inbound_kcal(rules, place, index)
-                        .ok_or_else(|| {
-                            missing_data("food.inbound".into(), "invalid inbound cargo")
-                        })?;
-                    let meal = crate::food_energy::feed_supper_at_prices_in_place(
-                        rules,
-                        place,
-                        index,
-                        &owners,
-                        &mut allowances,
-                        inbound,
-                        latitude,
-                        self.date.month,
-                        ledger,
-                        day_prices,
-                        culture,
-                        &locks,
-                        &mut turn,
-                        &mut meal_cache,
-                    )
-                    .ok_or_else(|| {
-                        missing_data("food.supper".into(), "invalid food cohort or arithmetic")
-                    })?;
-                    super::meal_energy::credit_meal(rules, place, index, &meal, ledger)?;
-                    place_intake[index] = place.pops[index].consumption.food_part_pm;
-                } else {
-                    place_intake[index] = consume_pop_energy(
-                        rules,
-                        place,
-                        index,
-                        &owners,
-                        &mut allowances,
-                        &housing.pops[index],
-                        fuel_need,
-                        fuel_burned,
-                        latitude,
-                        self.date.month,
-                        ledger,
-                        day_prices,
-                        culture,
-                        &locks,
-                        &mut turn,
-                        &mut meal_cache,
-                    )?;
-                }
+                place_intake[index] = consume_pop_energy(
+                    rules,
+                    place,
+                    index,
+                    &owners,
+                    &mut allowances,
+                    &housing.pops[index],
+                    fuel_need,
+                    fuel_burned,
+                    latitude,
+                    self.date.month,
+                    ledger,
+                    day_prices,
+                    culture,
+                    &locks,
+                    &mut turn,
+                    &mut meal_cache,
+                )?;
             }
             index += 1;
         }
+        crate::church_light::burn(
+            rules,
+            place,
+            self.date,
+            day_prices,
+            &locks,
+            &mut ledger.opened,
+        )?;
         #[cfg(test)]
         record_last_meal_cache_builds(&meal_cache);
-        let differences = |before: &[u64], after: &[u64]| {
-            (0..good_count)
-                .map(|index| after[index] - before[index])
-                .collect()
-        };
+        let moved = Moves::so_far(ledger)
+            .since(&before)
+            .ok_or_else(|| missing_data("ledger.consumption".into(), "a day's movement fell"))?;
         Ok(PlaceConsumption {
             stock_opening,
             locks,
             owners,
             allowances,
             housing,
-            opened: differences(&opened_before, &ledger.opened),
-            ticked: differences(&ticked_before, &ledger.ticked),
-            butchered: differences(&butchered_before, &ledger.butchered),
-            lost: differences(&lost_before, &ledger.lost),
+            moved,
             fuel: place_fuel,
             intake: place_intake,
+            first_rows: None,
         })
     }
 }
 
 #[cfg(test)]
 std::thread_local! {
-    static LAST_MEAL_CACHE_BUILDS: std::cell::Cell<(usize, usize, usize)> =
-        const { std::cell::Cell::new((0, 0, 0)) };
+    static LAST_MEAL_CACHE_BUILDS: std::cell::Cell<(usize, usize)> =
+        const { std::cell::Cell::new((0, 0)) };
 }
 
 #[cfg(test)]
 fn record_last_meal_cache_builds(cache: &crate::food_energy::MealPlaceCache) {
     LAST_MEAL_CACHE_BUILDS.with(|cell| {
-        cell.set((
-            cache.locked_supply_builds,
-            cache.protected_day_builds,
-            cache.food_shares_builds,
-        ));
+        cell.set((cache.locked_supply_builds, cache.protected_day_builds));
     });
 }
 
 #[cfg(test)]
-pub(crate) fn last_meal_cache_builds() -> (usize, usize, usize) {
+pub(crate) fn last_meal_cache_builds() -> (usize, usize) {
     LAST_MEAL_CACHE_BUILDS.with(std::cell::Cell::get)
 }
 

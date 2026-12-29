@@ -50,7 +50,7 @@ impl Camp {
         camp.employment = vec![crate::Employment::default(); 3];
         camp.units = 5 * levels;
         camp.method_levels = vec![levels];
-        camp.level_records = Self::records(&rules, &place, across, own);
+        camp.level_records = Self::records(&rules, &place, across, own).into();
         let definition = Self::definition(&rules);
         for job in &definition.methods[0].jobs {
             camp.wage_offers.insert(job.id.clone(), 1);

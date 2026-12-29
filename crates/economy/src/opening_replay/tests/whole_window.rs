@@ -139,7 +139,7 @@ fn shipped_one_place_replay_balances_is_deterministic_and_changes_only_holdings(
     let mut first = before.clone();
     let start = date(768, 10, 9, 0);
     let started = std::time::Instant::now();
-    let ledger = replay_place(&rules, &mut first, &land, start).unwrap();
+    let ledger = replay_place(&rules, &mut first, &land, 530_000, start).unwrap();
     let elapsed = started.elapsed();
     println!(
         "opening replay frame: {:.9} seconds, debug_assertions={}",
@@ -188,7 +188,7 @@ fn shipped_one_place_replay_balances_is_deterministic_and_changes_only_holdings(
     assert_eq!(handoff.places[0].gross_produced, ledger.gross_produced);
     assert_eq!(handoff.places[0].export_surplus, vec![0; rules.goods.len()]);
     let mut second = before.clone();
-    let second_ledger = replay_place(&rules, &mut second, &land, start).unwrap();
+    let second_ledger = replay_place(&rules, &mut second, &land, 530_000, start).unwrap();
     assert_eq!(first, second);
     assert_eq!(ledger, second_ledger);
     clear_holdings(&mut first);

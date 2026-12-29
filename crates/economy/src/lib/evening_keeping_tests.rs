@@ -13,6 +13,9 @@ use crate::{
 use ck_sim::GameTime;
 use std::collections::BTreeMap;
 
+#[path = "evening_keeping_tests/room.rs"]
+pub(crate) mod room;
+
 fn at(day: u8, hour: u8) -> Date {
     Date {
         year: 768,
@@ -22,13 +25,14 @@ fn at(day: u8, hour: u8) -> Date {
     }
 }
 
-/// Everyone eats oats, so that no home takes the fresh food, and the first method of a farm yields a year of `raw`.
-fn rules(raw: &str, a_year: u64) -> Rules {
+/// Everyone eats oats and lacks nothing by it, so that no home takes fresh food before the keeping work, and the first method of a farm yields a year of `raw`.
+pub(crate) fn rules(raw: &str, a_year: u64) -> Rules {
     let mut rules = fixtures::rules();
     tests::flatten_pasture(&mut rules);
     for profile in rules.diet_profiles.values_mut() {
         *profile = BTreeMap::from([("oats".into(), 1000)]);
     }
+    fixtures::enrich(&mut rules, "oats");
     let method = method(&rules, "mixed_farming");
     let farm = rules.buildings.iter_mut().find(|kind| kind.id == "farm");
     let method = &mut farm.unwrap().methods[method];
@@ -45,9 +49,15 @@ fn method(rules: &Rules, id: &str) -> usize {
     methods.position(|method| method.id == id).unwrap()
 }
 
-fn farm(rules: &Rules, levels: &[(&str, u32)], hands: u64, stock: &[(&str, u64)]) -> PlaceState {
+pub(crate) fn farm(
+    rules: &Rules,
+    levels: &[(&str, u32)],
+    hands: u64,
+    stock: &[(&str, u64)],
+) -> PlaceState {
     let mut place = fixtures::place(rules, 1);
-    place.pops[0].stock[fixtures::good(rules, "oats")] = 2000;
+    // Enough for three months, so that the home does not draw the farm's fresh food for its store.
+    place.pops[0].stock[fixtures::good(rules, "oats")] = 5000;
     let farm = swap_tests::add_building(rules, &mut place, "farm", 1);
     swap_tests::own(&mut place, farm, 0, hands);
     let building = &mut place.buildings[farm];
@@ -132,18 +142,17 @@ fn butter_is_churned_after_supper_from_the_milk_of_the_same_day() {
     assert!(held(&rules, &state, "butter") <= butter);
 }
 
-/// The butter of one evening from the milk that a dairy of two levels has left over from the day before.
+/// The butter of one evening from the milk that a dairy of two levels has left over from the day before, which leaves room for it.
 fn churned(hands: u64) -> u64 {
     let rules = rules("oats", 0);
     let mut store = STORES.to_vec();
-    store.push(("cow_milk", 1000));
+    store.push(("cow_milk", 132));
     let mut state = fixtures::world(vec![farm(&rules, &[("butter_making", 2)], hands, &store)]);
     until_supper(&rules, &mut state, 6);
-    let milk = held(&rules, &state, "cow_milk");
-    supper(&rules, &mut state, 6);
+    let evening = supper(&rules, &mut state, 6);
     let butter = held(&rules, &state, "butter");
     if butter == 0 {
-        assert_eq!(held(&rules, &state, "cow_milk"), milk);
+        assert_eq!(evening[2].opening, evening[2].closing);
     }
     butter
 }
@@ -190,7 +199,8 @@ fn keep(
 ) -> daily_ledger::Segment {
     let prices = place.prices_milli.clone();
     let opening = total_stored_goods(rules, place).unwrap();
-    work_place(rules, place, book, &prices, at(6, 18), rows, opening).unwrap()
+    let kept = work_place(rules, place, book, &prices, at(6, 18), rows, opening);
+    kept.unwrap().segment
 }
 
 #[test]
@@ -391,15 +401,21 @@ fn assert_chain(
     rows: &[daily_ledger::Segment],
 ) {
     use daily_ledger::Phase;
-    assert_eq!(rows.len(), state.places.len() * 3);
-    for ((place, noon), rows) in state.places.iter().zip(noon).zip(rows.chunks_exact(3)) {
-        let phases = [Phase::Intervening, Phase::Supper, Phase::Keeping];
+    assert_eq!(rows.len(), state.places.len() * 4);
+    for ((place, noon), rows) in state.places.iter().zip(noon).zip(rows.chunks_exact(4)) {
+        let phases = [
+            Phase::Intervening,
+            Phase::Supper,
+            Phase::Keeping,
+            Phase::Helpings,
+        ];
         assert!(rows.iter().map(|row| row.phase).eq(phases));
         assert!(rows.iter().all(daily_ledger::Segment::reconciles));
         assert_eq!(&rows[0].opening, noon);
         assert_eq!(rows[0].closing, rows[1].opening);
         assert_eq!(rows[1].closing, rows[2].opening);
-        assert_eq!(rows[2].closing, total_stored_goods(rules, place).unwrap());
+        assert_eq!(rows[2].closing, rows[3].opening);
+        assert_eq!(rows[3].closing, total_stored_goods(rules, place).unwrap());
     }
 }
 
@@ -411,7 +427,7 @@ fn noon_stock(rules: &Rules, state: &EconomyState) -> Vec<Vec<u64>> {
 }
 
 #[test]
-fn the_evening_has_three_joined_rows_for_every_place() {
+fn the_evening_has_four_joined_rows_for_every_place() {
     let rules = rules("cow_milk", 10_950);
     let mut state = two_places(&rules);
     let mut whole = state.clone();
@@ -423,7 +439,7 @@ fn the_evening_has_three_joined_rows_for_every_place() {
     let rows = supper(&rules, &mut state, 6);
     assert_chain(&rules, &state, &noon, &rows);
     let moved = |row: &daily_ledger::Segment| row.opening != row.closing;
-    assert_eq!((moved(&rows[2]), moved(&rows[5])), (true, false));
+    assert_eq!((moved(&rows[2]), moved(&rows[6])), (true, false));
     // The day's wrapper hands the same rows on.
     let ledger = crate::run_daily_economy(&rules, &mut whole, at(6, 12)).unwrap();
     assert_eq!(ledger.supper_segments, rows);

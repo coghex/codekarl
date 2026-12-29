@@ -120,7 +120,8 @@ pub fn draw_unlocked(
     Some((stock.checked_sub(requested)?, made.checked_sub(make_taken)?))
 }
 
-/// Debit a building's stock and saved make together, observing estate locks.
+/// Debit a building's stock and saved make together, observing its holds, the workers' part of the food among them. What is taken from under
+/// that part is gone from its count (CK-796).
 /// A storehouse draw uses its communal account; private accounts are separate.
 /// Returns `None` without mutation if the balances or requested draw are invalid.
 pub fn debit_building(
@@ -147,6 +148,10 @@ pub fn debit_building(
         *accounts.communal.get_mut(good)? = remaining;
     }
     building.stock[good] = stock;
+    let holds = locked.old.checked_add(locked.made)?;
+    let before_part = holds.saturating_sub(building.workers_part.counts(id));
+    let free = remaining.saturating_sub(before_part);
+    building.workers_part.clip(id, free);
     if remaining_make == 0 {
         building.monthly_make.remove(&id);
     } else {
@@ -187,6 +192,9 @@ pub fn debit_reserved_building(
         *accounts.communal.get_mut(good)? = remaining;
     }
     building.stock[good] = total_stock;
+    // The building's own work takes from the workers' part and from the rest as they stand to each other (CK-796).
+    let free = physical.checked_sub(estate.old.checked_add(estate.made)?)?;
+    building.workers_part.worked(id, amount, free)?;
     if remaining_make == 0 {
         building.monthly_make.remove(&id);
     } else {

@@ -245,7 +245,7 @@ fn game(rules: &Rules, level: CutLevel) -> EconomyState {
     record.ore_factor_pm = level.carriage.factor_pm;
     record.weight_pm = level.carriage.weight_pm;
     record.boat = level.boat;
-    place.buildings[camp].level_records = vec![record];
+    place.buildings[camp].level_records = vec![record].into();
     state
 }
 
@@ -301,7 +301,7 @@ fn levels_across_the_water_load_with_their_boats_and_edited_ones_are_refused() {
             state.places[0]
                 .buildings
                 .iter()
-                .flat_map(|building| building.level_records.clone())
+                .flat_map(|building| building.level_records.to_vec())
                 .collect()
         };
         assert_eq!(records(&state), records(&loaded));

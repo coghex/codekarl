@@ -42,6 +42,7 @@ fn ck625_joint_forecast_late_upkeep_failure_preserves_source_and_retries() {
         place: &place,
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
+        spare: &[],
     };
     let run = |building: &BuildingState| {
         joint_projection_with_upkeep(

@@ -1,7 +1,7 @@
 //! Storage capacity.
 
 use super::{
-    BuildingState, DataError, RecipeInput, Rules, StorehouseAccounts, building_condition,
+    BuildingState, DataError, Good, RecipeInput, Rules, StorehouseAccounts, building_condition,
     is_farm_like, largest_remainder, level_job_pools, missing_data, supply, workshop_store,
 };
 
@@ -154,7 +154,7 @@ pub fn receipt_capacity_ml(rules: &Rules, building: &BuildingState) -> Result<u1
 fn good_has_building_target_cap(
     rules: &Rules,
     definition: &crate::BuildingType,
-    item: &crate::Good,
+    item: &Good,
 ) -> bool {
     let building_class = [
         "wood",
@@ -201,6 +201,26 @@ pub(super) fn building_target_cap(
     building: &BuildingState,
     good: usize,
 ) -> Result<u64, DataError> {
+    target_cap(rules, building, good, |_| true)
+}
+
+/// The same cap in the year before the start, where no recipe has a target for fresh food (CK-775).
+pub(crate) fn replayed_target_cap(
+    rules: &Rules,
+    building: &BuildingState,
+    good: usize,
+) -> Result<u64, DataError> {
+    target_cap(rules, building, good, |purpose| {
+        !purpose.input.is_fresh_food(rules)
+    })
+}
+
+fn target_cap(
+    rules: &Rules,
+    building: &BuildingState,
+    good: usize,
+    counts: impl Fn(&supply::Purpose) -> bool,
+) -> Result<u64, DataError> {
     let definition = rules
         .buildings
         .iter()
@@ -218,7 +238,8 @@ pub(super) fn building_target_cap(
         .iter()
         .map(|item| item.base_price)
         .collect::<Vec<_>>();
-    let targets = supply::annual_targets(rules, definition, building, 768, &prices)?;
+    let mut targets = supply::annual_targets(rules, definition, building, 768, &prices)?;
+    targets.retain(counts);
     supply::target_cap_bounded(rules, building, &prices, good, &targets)
 }
 
@@ -262,7 +283,7 @@ impl<'a> BuildingRoomContext<'a> {
         &mut self,
         rules: &Rules,
         building: &BuildingState,
-        good: &crate::Good,
+        good: &Good,
         good_index: usize,
     ) -> Result<u64, DataError> {
         let definition = self
@@ -449,6 +470,23 @@ impl ReceiptCaps for LiveCaps {
     }
 }
 
+/// The days of use that a building of this kind has room for by its standing places.
+fn room_days(kind: &str) -> u128 {
+    match kind {
+        kind if is_farm_like(kind) || kind == "lumber_camp" => 60,
+        "monastery" | "nunnery" | "demesne" => 730,
+        _ => 0,
+    }
+}
+
+/// The room for a good that so many standing places give a building, whatever its recipes want. None if it overflows.
+pub(crate) fn room_by_places(kind: &str, good: &Good, places: u128) -> Option<u64> {
+    let room = u128::from(good.pop_limit_milli)
+        .checked_mul(places)?
+        .checked_mul(room_days(kind))?;
+    u64::try_from(room / (450 * 1000)).ok()
+}
+
 pub(super) fn building_good_cap(
     rules: &Rules,
     building: &BuildingState,
@@ -498,21 +536,12 @@ pub(super) fn building_good_cap_with_caps(
         }
         return Ok(u64::MAX);
     }
-    let days = match building.kind.as_str() {
-        kind if is_farm_like(kind) || kind == "lumber_camp" => 60_u128,
-        "monastery" | "nunnery" | "demesne" => 730,
-        _ => 0,
-    };
-    if days == 0 {
+    if room_days(&building.kind) == 0 {
         return Ok(target_cap);
     }
-    let cap = u128::from(good.pop_limit_milli)
-        .checked_mul(caps.places(rules, building, good_index)?)
-        .and_then(|value| value.checked_mul(days))
-        .ok_or_else(|| missing_data("storage.cap".to_owned(), "building good cap overflow"))?
-        / (450 * 1000);
-    let mut cap = u64::try_from(cap)
-        .map_err(|_| missing_data("storage.cap".to_owned(), "building good cap exceeds u64"))?;
+    let places = caps.places(rules, building, good_index)?;
+    let mut cap = room_by_places(&building.kind, good, places)
+        .ok_or_else(|| missing_data("storage.cap".to_owned(), "building good cap overflow"))?;
     cap = cap
         .max(target_cap)
         .max(workshop_store::made_room(rules, building, good_index)?);

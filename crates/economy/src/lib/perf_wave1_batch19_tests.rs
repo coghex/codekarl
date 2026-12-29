@@ -7,8 +7,7 @@ use crate::contracts::{Contract, ContractBook, Credit, Period, PlaceAssetStage, 
 use crate::place_hiring::{FillInputs, fill_places};
 use crate::population::{Population, Sex};
 use crate::{
-    food_energy, food_targets, market_orders, resolved_owner_shares_readonly, run_supper,
-    run_supper_staged,
+    food_energy, market_orders, resolved_owner_shares_readonly, run_supper, run_supper_staged,
 };
 use ck_sim::{Canonical, GameTime};
 
@@ -59,13 +58,7 @@ fn verify_p4_read_parity(rules: &Rules, place: &PlaceState) {
     }
 
     let food_ctx = food_energy::PlaceFoodContext::new(rules, place).unwrap();
-    let mut shares_slot = None;
     for pop_index in 0..place.pops.len() {
-        assert_eq!(
-            food_targets::live_food_targets_with_shares(rules, place, pop_index, &mut shares_slot)
-                .unwrap(),
-            food_targets::live_food_targets(rules, place, pop_index).unwrap()
-        );
         assert_eq!(
             food_ctx.held_kcal(rules, place, pop_index),
             food_energy::held_kcal(rules, place, pop_index, &expected_owners)

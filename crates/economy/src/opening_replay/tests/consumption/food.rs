@@ -1,4 +1,4 @@
-use super::super::super::consumption::food::{food, ranking, salt};
+use super::super::super::consumption::food::salt;
 use super::*;
 use crate::swap_tests::account;
 
@@ -30,8 +30,7 @@ fn aged_whole_milk_opening_and_food_pantry_spoilage_balance() {
         .stock_spoilage
         .set(u32::try_from(milk).unwrap(), 500_000);
     let mut case = Case::new(&rules, place);
-    let (mut draw, history) = case.draw(&rules);
-    food(&mut draw, 0, &mut history.pops[0], &ranking(&rules), 2400).unwrap();
+    case.meal(&rules);
     assert_eq!(
         case.history.pops[0].food[milk],
         historical::FoodBucket {
@@ -52,100 +51,70 @@ fn aged_whole_milk_opening_and_food_pantry_spoilage_balance() {
 }
 
 #[test]
-fn pantry_first_then_all_source_tiers_and_perishability_within_each() {
-    let mut rules = shipped();
-    let (milk, oats) = (good(&rules, "cow_milk"), good(&rules, "oats"));
-    for g in [milk, oats] {
-        rules.goods[g].kcal = 1000;
+fn a_food_is_opened_from_the_pantry_and_then_store_by_store() {
+    for food in ["cow_milk", "oats"] {
+        let mut rules = shipped();
+        let g = good(&rules, food);
+        // A unit is one person's day.
+        rules.goods[g].kcal = 2400;
+        let mut place = fixture(&rules, 1);
+        let barn = owned(&rules, &mut place, "barn", 0);
+        let farm = owned(&rules, &mut place, "farm", 0);
+        let house = storehouse(&rules, &mut place);
+        place.pops[0].stock[g] = 1;
+        account(&mut place, house, 0, g, 1);
+        place.buildings[barn].stock[g] = 1;
+        place.buildings[farm].stock[g] = 1;
+        communal(&mut place, house, g, 1);
+        let mut case = Case::new(&rules, place);
+        case.history.pops[0].food[g].kcal = 2400;
+        let left = |place: &PlaceState| {
+            let accounts = place.buildings[house].storehouse_accounts.as_ref().unwrap();
+            [
+                place.pops[0].stock[g],
+                accounts.pops[0][g],
+                place.buildings[farm].stock[g],
+                place.buildings[barn].stock[g],
+                accounts.communal[g],
+            ]
+        };
+        for gone in 0..=5 {
+            case.meal(&rules);
+            let expected: [u64; 5] = std::array::from_fn(|store| u64::from(store >= gone));
+            assert_eq!(left(&case.place), expected, "{food}");
+        }
+        assert_eq!(case.history.pops[0].food[g].kcal, 0);
     }
-    let mut place = fixture(&rules, 1);
-    let barn = owned(&rules, &mut place, "barn", 0);
-    let farm = owned(&rules, &mut place, "farm", 0);
-    let house = storehouse(&rules, &mut place);
-    place.pops[0].stock[milk] = 1;
-    place.pops[0].stock[oats] = 1;
-    account(&mut place, house, 0, milk, 1);
-    account(&mut place, house, 0, oats, 1);
-    place.buildings[barn].stock[milk] = 1;
-    place.buildings[farm].stock[oats] = 1;
-    communal(&mut place, house, milk, 1);
-    let mut case = Case::new(&rules, place);
-    let (mut draw, history) = case.draw(&rules);
-    let ranking = ranking(&rules);
-    let h = &mut history.pops[0];
-    food(&mut draw, 0, h, &ranking, 500).unwrap();
-    assert_eq!(draw.place.pops[0].stock[milk], 0);
-    food(&mut draw, 0, h, &ranking, 500).unwrap();
-    assert_eq!(draw.place.pops[0].stock[oats], 1);
-    food(&mut draw, 0, h, &ranking, 1000).unwrap();
-    assert_eq!(draw.place.pops[0].stock[oats], 0);
-    food(&mut draw, 0, h, &ranking, 1000).unwrap();
-    assert_eq!(
-        draw.place.buildings[house]
-            .storehouse_accounts
-            .as_ref()
-            .unwrap()
-            .pops[0][milk],
-        0
-    );
-    assert_eq!(
-        draw.place.buildings[house]
-            .storehouse_accounts
-            .as_ref()
-            .unwrap()
-            .pops[0][oats],
-        1
-    );
-    food(&mut draw, 0, h, &ranking, 1000).unwrap();
-    assert_eq!(
-        draw.place.buildings[house]
-            .storehouse_accounts
-            .as_ref()
-            .unwrap()
-            .pops[0][oats],
-        0
-    );
-    food(&mut draw, 0, h, &ranking, 1000).unwrap();
-    assert_eq!(draw.place.buildings[farm].stock[oats], 0);
-    assert_eq!(draw.place.buildings[barn].stock[milk], 1);
-    food(&mut draw, 0, h, &ranking, 1000).unwrap();
-    assert_eq!(draw.place.buildings[barn].stock[milk], 0);
-    assert_eq!(
-        draw.place.buildings[house]
-            .storehouse_accounts
-            .as_ref()
-            .unwrap()
-            .communal[milk],
-        1
-    );
-    food(&mut draw, 0, h, &ranking, 1000).unwrap();
-    assert_eq!(draw.place.buildings[house].stock[milk], 0);
-    case.finish(&rules);
 }
 
 #[test]
-fn communal_food_allowances_are_fixed_by_pre_loop_owner_weights() {
+fn communal_food_is_divided_by_the_owners_weights() {
     let rules = shipped();
     let mut place = fixture(&rules, 2);
+    // Four people want four units of milk a day.
+    people(&mut place, 0, 4, 0);
+    people(&mut place, 1, 4, 0);
     owned(&rules, &mut place, "farm", 0);
     owned(&rules, &mut place, "farm", 1);
     let house = storehouse(&rules, &mut place);
     let milk = good(&rules, "cow_milk");
     communal(&mut place, house, milk, 3);
     let mut case = Case::new(&rules, place);
-    let (mut draw, hist) = case.draw(&rules);
-    let ranking = ranking(&rules);
-    food(&mut draw, 0, &mut hist.pops[0], &ranking, 9000).unwrap();
-    assert_eq!(draw.place.buildings[house].stock[milk], 1);
-    assert_eq!(draw.ledger.household_opened[milk], 2);
-    food(&mut draw, 1, &mut hist.pops[1], &ranking, 6000).unwrap();
+    let (mut draw, homes) = case.draw(&rules);
+    homes.meal(&mut draw, JUNE, &mut no_keeper).unwrap();
+    assert_eq!(
+        draw.consumed
+            .iter()
+            .map(|row| row[milk])
+            .collect::<Vec<_>>(),
+        [2, 1]
+    );
     assert_eq!(draw.place.buildings[house].stock[milk], 0);
-    assert_eq!(draw.ledger.household_opened[milk], 3);
     case.finish(&rules);
 }
 
 #[test]
-fn annual_recipe_protection_prevents_household_eating_owned_input() {
+fn a_home_eats_what_the_years_recipes_keep_only_when_it_is_hungry() {
     let mut rules = shipped();
     let mi = rules
         .buildings
@@ -173,12 +142,16 @@ fn annual_recipe_protection_prevents_household_eating_owned_input() {
     let oats = good(&rules, "oats");
     building.stock[oats] = 1;
     place.buildings.push(building);
-    let mut case = Case::new(&rules, place);
-    let (mut draw, history) = case.draw(&rules);
-    food(&mut draw, 0, &mut history.pops[0], &ranking(&rules), 2400).unwrap();
-    assert_eq!(draw.place.buildings[0].stock[oats], 1);
-    assert_eq!(draw.ledger.household_opened[oats], 0);
-    case.finish(&rules);
+    // With barley at home it leaves the oats alone. With nothing it opens them (CK-795).
+    for (barley, left) in [(9, 1), (0, 0)] {
+        let mut place = place.clone();
+        place.pops[0].stock[good(&rules, "barley")] = barley;
+        let mut case = Case::new(&rules, place);
+        case.meal(&rules);
+        assert_eq!(case.place.buildings[0].stock[oats], left);
+        assert_eq!(case.ledger.household_opened[oats], 1 - left);
+        case.finish(&rules);
+    }
 }
 
 #[test]
@@ -213,9 +186,8 @@ fn stale_heir_is_not_rewritten_when_valid_owner_eats() {
     place.buildings[b].stock[g] = 1;
     let before = place.clone();
     let mut case = Case::new(&rules, place);
-    let (mut draw, history) = case.draw(&rules);
-    food(&mut draw, 0, &mut history.pops[0], &ranking(&rules), 2400).unwrap();
-    assert_eq!(draw.place.buildings[b].stock[g], 0);
+    case.meal(&rules);
+    assert_eq!(case.place.buildings[b].stock[g], 0);
     case.finish(&rules);
     case.place.buildings[b].stock[g] = 1;
     assert!(case.place == before);
@@ -227,7 +199,7 @@ fn historical_pantry_above_sixty_days_excludes_non_labourer_from_alms() {
     let mut place = fixture(&rules, 1);
     place.pops[0].kind = "peasant".into();
     let milk = good(&rules, "cow_milk");
-    let mut history = Households::new(&rules, &place);
+    let mut history = Households::new(&rules, &place).unwrap();
     history.pops[0].food[milk].kcal = 61 * 2400;
     assert_eq!(
         Receipts::new(&rules, &place)

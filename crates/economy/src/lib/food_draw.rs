@@ -91,6 +91,11 @@ pub(super) fn debit_storehouse(
             "draw exceeds account balance",
         )
     })?;
+    if pop_index.is_none() {
+        let good = u32::try_from(good_index)
+            .map_err(|_| missing_data("storehouse.accounts".to_owned(), "good index overflow"))?;
+        building.workers_part.clip(good, *account);
+    }
     let stock = building.stock.get_mut(good_index).ok_or_else(|| {
         missing_data(
             "storehouse.stock".to_owned(),

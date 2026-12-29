@@ -1,8 +1,8 @@
 //! Pay that a household has no room for may go back to the building that paid it (CK-709).
 
+use super::food::{january, write_pay};
 use super::routes::{building_room, one_person_pops, route_rules, storage_building};
 use super::*;
-use crate::food_energy::FoodHistory;
 
 const HOME: u64 = 720_000;
 
@@ -12,6 +12,8 @@ struct Town {
     rules: Rules,
     place: PlaceState,
     payday: Payday,
+    /// The food of the last payday's pay.
+    food: Option<FoodPay>,
     oats: usize,
     filler: usize,
 }
@@ -43,6 +45,7 @@ impl Town {
         building.stock[filler] = 36_000_000;
         Self {
             payday: Payday::new(&rules, &place),
+            food: None,
             rules,
             place,
             oats,
@@ -61,14 +64,12 @@ impl Town {
         self.place.pops[pop].stock[self.filler] = HOME - room;
     }
 
-    fn pay(&mut self, made: u64) -> PlaceLedger {
-        make_and_pay(
-            &self.rules,
-            &mut self.place,
-            &mut self.payday,
-            self.oats,
-            made,
-        )
+    fn pay(&mut self, units: u64) -> PlaceLedger {
+        let mut make = made_and_kept(&self.rules, &self.place, &[(0, self.oats, units)]);
+        self.place.buildings[0].stock[self.oats] += units;
+        let ledger = pay(&self.rules, &mut self.place, &mut self.payday, &mut make);
+        self.food = Some(make.part.pay);
+        ledger
     }
 
     fn homes(&self) -> Vec<u64> {
@@ -83,8 +84,8 @@ impl Town {
             .collect()
     }
 
-    fn owed(&self) -> ExactRatio {
-        self.payday.carry[0][self.oats].clone()
+    fn write_pay(&mut self) {
+        write_pay(&self.rules, &mut self.place, self.food.as_ref().unwrap());
     }
 }
 
@@ -119,12 +120,12 @@ fn pay_without_room_goes_back_to_the_building_that_paid_it() {
 
     // The worker earned a hundred and the owners gave them; the ninety-eight that came back are nobody's income (CK-717).
     let kcal = town.rules.goods[town.oats].kcal;
-    town.payday.food.write(&mut town.place).unwrap();
+    town.write_pay();
+    // The payday is January's, and so is all of it.
     for (pop, earned, paid) in [(0, 100, 0), (1, 0, 100), (2, 0, 0)] {
-        let year = |food: &FoodHistory| food.expected_kcal();
         let food = &town.place.pops[pop].consumption;
-        assert_eq!(year(&food.food_history), u128::from(earned * kcal));
-        assert_eq!(year(&food.food_out_history), u128::from(paid * kcal));
+        assert_eq!(food.food_history, january(earned * kcal));
+        assert_eq!(food.food_out_history, january(paid * kcal));
     }
 }
 
@@ -178,21 +179,17 @@ fn what_comes_back_is_not_shared_out_a_second_time() {
     town.pay(100);
     assert_eq!(town.homes(), [2, 60, 0]);
     assert_eq!(town.stores(), [38, 0]);
-    assert_eq!(town.owed(), ExactRatio::ZERO);
 
-    // Ten made and a claim of thirty: ten are paid out of all it holds, and the owners get nothing.
+    // Ten made: they are shared out, and nothing of what came back.
     town.home_room(0, 100);
-    town.payday.carry[0][town.oats] = ExactRatio::from(30);
     town.pay(10);
-    assert_eq!(town.homes(), [12, 60, 0]);
+    assert_eq!(town.homes(), [6, 66, 0]);
     assert_eq!(town.stores(), [38, 0]);
-    assert_eq!(town.owed(), ExactRatio::from(24));
 
-    // Nothing made: the claim waits, whatever came back.
+    // Nothing made: nobody is paid, whatever came back.
     town.pay(0);
-    assert_eq!(town.homes(), [12, 60, 0]);
+    assert_eq!(town.homes(), [6, 66, 0]);
     assert_eq!(town.stores(), [38, 0]);
-    assert_eq!(town.owed(), ExactRatio::from(24));
 }
 
 #[test]
@@ -204,7 +201,6 @@ fn the_second_household_is_paid_its_own_share_and_no_more() {
     // Twenty each: eighteen of the first come back before the second is paid.
     assert_eq!(town.homes(), [2, 60, 20]);
     assert_eq!(town.stores(), [18, 0]);
-    assert_eq!(town.owed(), ExactRatio::ZERO);
 }
 
 #[test]
@@ -263,4 +259,50 @@ fn a_storehouse_that_pays_may_keep_the_pay_in_the_households_account() {
         .unwrap();
     assert_eq!(accounts.pops[0][town.oats], 98);
     assert_eq!(accounts.communal[town.oats], 0);
+}
+
+#[test]
+fn an_owners_pay_fills_its_buildings_before_its_account_and_the_next_lot_finds_them_so() {
+    let mut town = Town::new("farm");
+    def_mut(&mut town.rules, "farm").labour_share_pm = 500;
+    town.place.pops[0].kind = "peasant".into();
+    staffed(&mut town.place, 0, 2, "peasant_labour", 1);
+    let farm = town.building("farm");
+    for building in [0, farm] {
+        town.place.buildings[building].heir = Some(0);
+    }
+    building_room(&town.rules, &mut town.place, farm, 10);
+    // The storehouse has room for 45, and the farm that pays is eighty over its store.
+    let house = &mut town.place.buildings[1];
+    house.storehouse_accounts.as_mut().unwrap().communal[town.filler] -= 45;
+    house.stock[town.filler] -= 45;
+    building_room(&town.rules, &mut town.place, 0, 100);
+    town.place.buildings[0].stock[town.filler] += 80;
+    let key = u32::try_from(town.oats).unwrap();
+    let state = &mut town.place.buildings[0].recipe_state;
+    state.stock_spoilage.set(key, 1_000_000);
+    town.payday = Payday::new(&town.rules, &town.place);
+    let ledger = town.pay(100);
+    // The labourer is paid 50 first: 10 stay home and 40 go on account. The farm has no room yet. Then the owner is paid 50: 2 stay
+    // home, 20 go back to the farm that paid, 10 to the other farm and 5 on account, and 13 find no room.
+    assert_eq!(town.homes(), [2, 0, 10]);
+    assert_eq!(town.stores(), [20, 45, 10]);
+    assert_eq!(ledger.overflow_loss[town.oats], 13);
+    let accounts = town.place.buildings[1].storehouse_accounts.as_ref();
+    let held = accounts.unwrap().pops.iter().map(|pop| pop[town.oats]);
+    assert_eq!(held.collect::<Vec<_>>(), [5, 0, 40]);
+    // Every unit still has its own hundredth of the age.
+    let age = |building: usize| {
+        let state = &town.place.buildings[building].recipe_state;
+        state.stock_spoilage.get(key)
+    };
+    assert_eq!([age(0), age(farm)], [200_000, 100_000]);
+    // Where it landed changes nothing in what was earned and given.
+    let kcal = u128::from(town.rules.goods[town.oats].kcal);
+    town.write_pay();
+    for (pop, earned, given) in [(0, 0, 50), (1, 0, 0), (2, 50, 0)] {
+        let food = &town.place.pops[pop].consumption;
+        assert_eq!(food.food_history.expected_kcal(), earned * kcal);
+        assert_eq!(food.food_out_history.expected_kcal(), given * kcal);
+    }
 }

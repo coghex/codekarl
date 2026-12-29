@@ -10,7 +10,7 @@ fn named(rules: &Rules, id: &str) -> usize {
 }
 
 /// A farm with a level of each of `methods`, bone for years and `wood` loads, whose owners are warm.
-fn farm(methods: &[&str], wood: u64) -> (Rules, PlaceState) {
+pub(super) fn farm(methods: &[&str], wood: u64) -> (Rules, PlaceState) {
     let rules = crate::tests::bone_boiling::rules_without_farm_upkeep();
     let mut place = crate::fixtures::place(&rules, 1);
     let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
@@ -58,6 +58,7 @@ fn a_year(rules: &Rules, place: &PlaceState) -> Fraction {
         place,
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &vec![0; rules.goods.len()],
+        spare: &[],
     };
     let run = || {
         current_joint_projection(rules, building, kind, YEAR, 9, prices, &context)
@@ -183,6 +184,7 @@ fn projected(rules: &Rules, place: &PlaceState) -> JointProjection {
         place,
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &vec![0; rules.goods.len()],
+        spare: &[],
     };
     current_joint_projection(rules, building, kind.unwrap(), YEAR, 9, prices, &context).unwrap()
 }
@@ -209,6 +211,8 @@ fn ck809_a_look_pays_for_the_wood_burnt_and_not_for_the_load_opened() {
         let wood = Fraction::ratio(272 * price(place, "hardwood"), 1000);
         assert_eq!(year.debit.saturating_sub(&upkeep), bone.add(&wood));
         assert_eq!(year.burnt_heat, Fraction::ratio(272, 1000));
+        // The load that it opens is not among the goods that the building uses, for its heat is counted already.
+        assert_eq!(year.used[named(&rules, "hardwood")], 0);
     }
     // Dear wood turns the batch into a loss, opened before or not.
     let gain = |place: &PlaceState| {
@@ -231,8 +235,19 @@ fn ck809_the_places_heat_want_counts_what_a_boiler_burns() {
     let burnt = |place: &PlaceState| {
         let quality = crate::FarmlandQuality::uniform(1000);
         let jobs = BTreeMap::new();
-        let base =
-            wanted_base(&rules, place, &jobs, 9, &quality, YEAR, &place.prices_milli).unwrap();
+        let base = wanted_base(
+            &rules,
+            place,
+            &jobs,
+            9,
+            &quality,
+            YEAR,
+            &place.prices_milli,
+            None,
+        )
+        .unwrap();
+        // The boiler wants no fuel as work, only what it burns counts.
+        assert_eq!(base.work_by_building[0].heat, Fraction::integer(0));
         // Its own look takes it off, any other building's look counts it.
         assert_eq!(base.burnt_elsewhere(0), Fraction::integer(0));
         base.burnt_elsewhere(1)
@@ -249,9 +264,9 @@ fn ck809_heat_burnt_is_wanted_only_when_the_others_supply_runs_out() {
         let quality = crate::FarmlandQuality::uniform(1000);
         let jobs = BTreeMap::new();
         let prices = &place.prices_milli;
-        let mut base = wanted_base(&rules, &place, &jobs, 9, &quality, YEAR, prices).unwrap();
+        let mut base = wanted_base(&rules, &place, &jobs, 9, &quality, YEAR, prices, None).unwrap();
         // The homes' heat is all this place wants, and others offer so much more or less.
-        let homes = wanted_without(&rules, &base, &base.produced.clone()).heat;
+        let homes = wanted_without(&rules, &base, 0, &base.produced.clone()).heat;
         base.produced.fill(Fraction::integer(0));
         let wood = named(&rules, "hardwood");
         let one = rules.goods[wood].category_supplied("fuel", 1);
@@ -262,7 +277,7 @@ fn ck809_heat_burnt_is_wanted_only_when_the_others_supply_runs_out() {
     let burn = Fraction::ratio(272, 1000);
     // Twice what the homes want: a fire more makes no want.
     let (twice, homes) = base(2000);
-    let want = wanted_without(&rules, &twice, &none);
+    let want = wanted_without(&rules, &twice, 0, &none);
     assert_eq!(want.heat, Fraction::integer(0));
     assert_eq!(want.heat_over, homes);
     assert_eq!(want.burning(&burn).heat, Fraction::integer(0));
@@ -272,7 +287,7 @@ fn ck809_heat_burnt_is_wanted_only_when_the_others_supply_runs_out() {
     assert_eq!(want.burning(&homes).burning(&burn).heat, burn);
     // With the homes short, all of it is.
     let (half, homes) = base(500);
-    let want = wanted_without(&rules, &half, &none);
+    let want = wanted_without(&rules, &half, 0, &none);
     let short = homes.mul(&Fraction::ratio(1, 2));
     assert_eq!(want.heat, short);
     assert_eq!(want.burning(&burn).heat, short.add(&burn));
@@ -354,6 +369,7 @@ fn proj_soap_asked(rules: &Rules, place: &PlaceState) -> JointProjection {
         place,
         quality: &quality_1000,
         reserved: &zero_reserved,
+        spare: &[],
     };
     current_joint_projection(rules, building, kind, YEAR, 9, &place.prices_milli, &ctx).unwrap()
 }
@@ -366,6 +382,7 @@ fn proj_soap_building(rules: &Rules, place: &PlaceState) -> JointProjection {
         place,
         quality: &quality_1000,
         reserved: &zero_reserved,
+        spare: &[],
     };
     current_joint_projection(
         rules,
@@ -417,9 +434,13 @@ fn ck820_soap_looks_snapshot_zero_tallow_want_and_zero_heat_credit() {
         &crate::FarmlandQuality::uniform(1000),
         YEAR,
         &cold_no_leave.prices_milli,
+        None,
     )
     .unwrap();
     assert_eq!(base.goods[tallow], Fraction::integer(0));
+    let wanted = &base.work_by_building[0].goods;
+    assert!(wanted.contains_key(&named(&rules, "bone")));
+    assert!(!wanted.contains_key(&tallow));
 }
 
 #[test]
@@ -451,6 +472,7 @@ fn ck820_soap_look_charges_opened_tallow_with_zero_heat_credit_and_rule10_mix() 
         claimed: 0,
         reserve: 0,
         left: 1000,
+        opened: 0,
     });
     let mut p_zero = p_soap.clone();
     p_zero.buildings[0].recipe_state.spare_fuel = Some(BTreeMap::new());
@@ -464,13 +486,19 @@ fn ck820_soap_look_charges_opened_tallow_with_zero_heat_credit_and_rule10_mix() 
         &Fraction::ratio(27 * u128::from(one_lb_case.prices_milli[hardwood]), 1000),
     );
     assert_eq!(year_soap.debit.sub(&zero_soap.debit), Some(expected_debit));
-    let want_soap = Wanted {
-        goods: vec![Fraction::integer(0); rules.goods.len()],
-        jobs: vec![Fraction::integer(0); rules.goods.len()],
+    // Its tallow is paid for, but is no want of heat: only the fire is.
+    assert_eq!(year_soap.used[tallow], 0);
+    let nothing = vec![Fraction::integer(0); rules.goods.len()];
+    let want = Wanted {
+        goods: nothing.clone(),
+        jobs: nothing.clone(),
         heat: Fraction::integer(0),
         heat_over: Fraction::integer(0),
-    }
-    .burning(&year_soap.burnt_heat);
+        classes: BTreeMap::new(),
+        fresh: FreshWants::default(),
+    };
+    let prices = &one_lb_case.prices_milli;
+    let (want_soap, _) = want.after_own_use(&rules, &nothing, Some(&year_soap), prices);
     assert_eq!(want_soap.heat, Fraction::ratio(27, 1000));
 
     // Mixed-fuel Rule 10 look case: soap 31, tallow 30, 10 lb tallow, 135/1000 hardwood at 10, plentiful peat at 42

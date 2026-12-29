@@ -262,7 +262,7 @@ fn two_levels_hold_room_for_what_they_deliver() {
     building.stock[fixtures::good(&rules, wood)] = 60;
     // Each level has half a thousandth saved, and today makes half a thousandth less than ten beams. Together that is 19.999
     // beams, but each level's own rounding delivers ten.
-    for record in building.level_records.clone() {
+    for record in building.level_records.iter().cloned() {
         building
             .recipe_state
             .post_daily_output_fraction(

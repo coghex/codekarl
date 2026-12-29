@@ -4,7 +4,7 @@ use super::{
     draw::{DayDraw, Order},
     error, people,
 };
-use crate::{DataError, Good, PopType, Rules, comfort_groups, meal_energy};
+use crate::{DataError, Good, PopType, Rules, church_light::LIGHT, comfort_groups, meal_energy};
 use ck_sim::exact_ratio::ExactRatio as Q;
 
 /// The day's use a list of comforts sets for its row `key`, in units of `good`.
@@ -158,6 +158,7 @@ fn burn_class(
         return Ok(());
     }
     let sources = draw.sources(pop, order)?;
+    let listed = matches!(order, Order::PersonalAccountOwned);
     let holds = |draw: &DayDraw<'_>| {
         sources.iter().any(|&source| {
             members
@@ -165,7 +166,19 @@ fn burn_class(
                 .any(|&(g, _)| draw.available(pop, source, g) > 0)
         })
     };
-    if !holds(draw) {
+    // A church gives of its month of light only what the home lacks to the near part of its own store (CK-801).
+    let near = |draw: &DayDraw<'_>| -> Result<u128, DataError> {
+        if !listed || class != LIGHT {
+            return Ok(0);
+        }
+        let groups = comfort_groups::comfort_groups(rules, &draw.place.pops[pop], None, &[])?;
+        let Some(group) = comfort_groups::group_of(&groups, anchor) else {
+            return Ok(0);
+        };
+        let near = group.near(rules.comfort_near_pm)?;
+        Ok(near.saturating_sub(group.held(draw.place, pop)?))
+    };
+    if !holds(draw) && (near(draw)? == 0 || !draw.finds_services(pop, &members)?) {
         history.comfort[anchor] = Q::ZERO;
         return Ok(());
     }
@@ -182,6 +195,14 @@ fn burn_class(
             }
         }
     }
-    history.comfort[anchor] = if holds(draw) { due } else { Q::ZERO };
+    let short = near(draw)?;
+    if short > 0 && draw.finds_services(pop, &members)? {
+        let whole = u128::try_from((&due * Q::from(1000_u64)).floor().to_integer())
+            .map_err(|_| error("historical class due exceeds u128"))?;
+        let light = draw.open_services(pop, &members, whole, short, false)?;
+        due -= Q::from_unsigned(light, 1000);
+    }
+    let left = holds(draw) || (near(draw)? > 0 && draw.finds_services(pop, &members)?);
+    history.comfort[anchor] = if left { due } else { Q::ZERO };
     Ok(())
 }

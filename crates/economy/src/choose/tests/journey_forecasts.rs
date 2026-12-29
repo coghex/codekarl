@@ -568,7 +568,7 @@ fn ck462_direct_forecast_uses_the_saved_day_presence_for_trial_demand() {
     plan.cargo[barley] = 8;
     plan.wanted[fish] = 8;
     let forecast = |state: &EconomyState| {
-        let day = look_taste(&rules, state, &state.places[1]).unwrap();
+        let day = look_taste(&rules, state, &state.places[1], None).unwrap();
         let taste = day.as_ref().map(LookTaste::snapshot);
         let (dest_want, mut dest_spare) =
             swap::place_totals_with_taste(&rules, &state.places[1], taste.as_ref()).unwrap();

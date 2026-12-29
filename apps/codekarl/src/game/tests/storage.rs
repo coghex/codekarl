@@ -543,6 +543,7 @@ fn same_build_saves_and_digests_ignore_derived_daily_market_orders() {
             month_opening_prices_milli: Vec::new(),
             supply_cache: ck_economy::supply::Cache::default(),
             supply_year: 768,
+            now: ck_sim::GameTime::from_hours(24),
             id: "fixture".to_owned(),
             pops: Vec::new(),
             buildings: Vec::new(),
@@ -566,6 +567,7 @@ fn same_build_saves_and_digests_ignore_derived_daily_market_orders() {
             trade: ck_economy::PlaceTrade::default(),
             security: ck_economy::security::PlaceRecord::default(),
             dug_ground: Vec::new(),
+            opening_food: Vec::new(),
         }],
         trade: ck_economy::TradeCounters::default(),
     };
@@ -1274,6 +1276,7 @@ fn character_archive_logs_and_live_state_survive_streamed_save() {
         month_opening_prices_milli: Vec::new(),
         supply_cache: ck_economy::supply::Cache::default(),
         supply_year: 768,
+        now: ck_sim::GameTime::from_hours(24),
         id: "p".into(),
         pops: vec![ck_economy::PopState {
             delivery_plan: ck_economy::births::DeliveryPlan::default(),
@@ -1320,6 +1323,7 @@ fn character_archive_logs_and_live_state_survive_streamed_save() {
         trade: ck_economy::PlaceTrade::default(),
         security: ck_economy::security::PlaceRecord::default(),
         dug_ground: Vec::new(),
+        opening_food: Vec::new(),
     });
     let pop = PopLocator {
         place: "p".into(),

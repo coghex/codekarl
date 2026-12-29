@@ -272,6 +272,7 @@ fn first_error_precedence_and_early_no_limit_path() {
         &[],
         &mut ways,
         &mut obs,
+        &BTreeMap::new(),
     )
     .unwrap_err();
     assert_eq!(err.entry, "market.presence");
@@ -284,7 +285,16 @@ fn first_error_precedence_and_early_no_limit_path() {
     let mut s_lock_snapshot = state.clone();
     s_lock_snapshot.culture_goods.clear();
     s_lock_snapshot.places[0].pops[PEASANT].id = 999;
-    let err = run_looks(&rules, &mut s_lock_snapshot, 55, &[], &mut ways, &mut obs).unwrap_err();
+    let err = run_looks(
+        &rules,
+        &mut s_lock_snapshot,
+        55,
+        &[],
+        &mut ways,
+        &mut obs,
+        &BTreeMap::new(),
+    )
+    .unwrap_err();
     assert_eq!(err.entry, "trade.look");
     assert_eq!(
         s_lock_snapshot.places[0].trade.looks[&trade::convert(PEASANT)].last,
@@ -296,7 +306,16 @@ fn first_error_precedence_and_early_no_limit_path() {
     let mut s_estate = state.clone();
     s_estate.culture_goods.clear();
     s_estate.places[0].pops[PEASANT].stock[oats] = 0;
-    let err = run_looks(&rules, &mut s_estate, 60, &[], &mut ways, &mut obs).unwrap_err();
+    let err = run_looks(
+        &rules,
+        &mut s_estate,
+        60,
+        &[],
+        &mut ways,
+        &mut obs,
+        &BTreeMap::new(),
+    )
+    .unwrap_err();
     assert_eq!(err.entry, "swap.estate");
     assert_eq!(
         s_estate.places[0].trade.looks[&trade::convert(PEASANT)].last,
@@ -308,7 +327,16 @@ fn first_error_precedence_and_early_no_limit_path() {
     rules.expedition.limit_hours.clear();
     let mut s_nolimit = state;
     s_nolimit.places[0].pops[PEASANT].id = 999;
-    run_looks(&rules, &mut s_nolimit, 70, &[], &mut ways, &mut obs).unwrap();
+    run_looks(
+        &rules,
+        &mut s_nolimit,
+        70,
+        &[],
+        &mut ways,
+        &mut obs,
+        &BTreeMap::new(),
+    )
+    .unwrap();
     assert_eq!(
         s_nolimit.places[0].trade.looks[&trade::convert(PEASANT)].last,
         70

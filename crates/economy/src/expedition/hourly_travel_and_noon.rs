@@ -271,9 +271,7 @@ pub(crate) fn receive_goods(
             pop,
             good,
             left,
-            None,
-            &[],
-            Some(age),
+            age,
         )?
     } else {
         crate::route_pop_surplus_aged(

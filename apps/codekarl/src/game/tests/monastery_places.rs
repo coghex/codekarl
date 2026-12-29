@@ -122,8 +122,10 @@ impl Fort {
             .find(|building| building.kind == kind)
             .unwrap();
         building.level_records.truncate(1);
+        // The start gives a house only work that it has the hands for (CK-815), which may be other work on its pasture.
         let record = &mut building.level_records[0];
-        assert_eq!(record.method as usize, index, "the opening's first level");
+        assert_eq!(record.ground.as_deref(), Some("pasture"));
+        record.method = u32::try_from(index).unwrap();
         building.method_levels.fill(0);
         building.method_levels[index] = 1;
         building.levels = 1;

@@ -2,9 +2,21 @@
 
 use super::*;
 
+/// An ox gives a pound of beef when it is cut up, so nobody opens a butchers' level for the herd (CK-783).
+fn poor_carcasses(rules: &mut Rules) {
+    let methods = rules.buildings.iter_mut().flat_map(|def| &mut def.methods);
+    for recipe in methods.flat_map(|method| &mut method.recipes) {
+        if matches!(recipe.input, crate::RecipeInput::Butcher(_)) {
+            recipe.outputs_milli = BTreeMap::from([("beef".into(), 1000)]);
+        }
+    }
+}
+
 #[test]
 fn a_roomless_herd_stays_without_automatic_slaughter_after_a_switch() {
-    let (rules, state, land, cattle) = culling(118);
+    let (mut rules, state, land, cattle) = culling(118);
+    without_herd_food(&mut rules);
+    poor_carcasses(&mut rules);
     let (beef, hides, mutton, oats) = (
         good_at(&rules, "beef"),
         good_at(&rules, "hides"),
@@ -137,7 +149,9 @@ fn a_roomless_switch_creates_no_carcass_stock_or_wage_claims() {
 
 #[test]
 fn a_roomless_switch_creates_no_overflow_or_wage() {
-    let (rules, mut state, land, _) = culling(118);
+    let (mut rules, mut state, land, _) = culling(118);
+    without_herd_food(&mut rules);
+    poor_carcasses(&mut rules);
     let beef = good_at(&rules, "beef");
     state.places[0].pops[0].workers = 40;
     state.places[0].buildings[0].employment[0].workers = 40;
@@ -278,23 +292,11 @@ fn switch_sea_levels_to_cattle(
             farm.wage_offers.entry(job.id.clone()).or_insert(0);
         }
     }
-    let zero = Fraction::integer(0);
-    let mut entry = MoveLook {
-        level: 0,
+    let groups = [LevelGroup {
         method: target,
-        ground: Some("pasture".into()),
-        plan: Some(MovePlan {
-            ore_claims: Vec::new(),
-            sources: vec![0],
-            grounds: vec![Some("pasture".into()); 5],
-        }),
-        staying: zero.clone(),
-        switching: zero.clone(),
-        unpaid: zero.clone(),
-        slow_start: zero.clone(),
-        herd_cost: zero.clone(),
-        surplus: SignedFraction::difference(&zero, &zero),
-    };
+        grounds: vec![Some("pasture".into()); 5],
+        ore_claims: Vec::new(),
+    }];
     let mut first =
         crate::PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
     let prices = place.prices_milli.clone();
@@ -302,8 +304,8 @@ fn switch_sea_levels_to_cattle(
         rules,
         place,
         0,
-        &entry,
-        &[],
+        &[0],
+        &groups,
         YEAR,
         3,
         &prices,
@@ -318,8 +320,6 @@ fn switch_sea_levels_to_cattle(
         .find(|record| record.method == 1)
         .unwrap()
         .number;
-    entry.level = sea;
-    entry.plan.as_mut().unwrap().sources = vec![sea];
     let mut second =
         crate::PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
     let prices = place.prices_milli.clone();
@@ -327,8 +327,8 @@ fn switch_sea_levels_to_cattle(
         rules,
         place,
         0,
-        &entry,
-        &[],
+        &[sea],
+        &groups,
         YEAR + 1,
         3,
         &prices,

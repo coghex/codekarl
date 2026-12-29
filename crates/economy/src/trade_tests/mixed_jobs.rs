@@ -56,12 +56,14 @@ impl Village {
         let mut healthy = [0; 10];
         healthy[deaths::DeathPlans::index(Sex::Woman, Stage::Adult)] = women;
         healthy[deaths::DeathPlans::index(Sex::Man, Stage::Adult)] = men;
-        pop.disease_state.plague = healthy.map(|count| disease::PlagueCell::new(count, 0, 0, 0));
+        pop.disease_state.plague = healthy
+            .map(|count| disease::PlagueCell::new(count, 0, 0, 0))
+            .into();
         let track = disease::DiseaseTrack {
             introduction_ppm: 0,
             cells: healthy.map(|count| disease::DiseaseCell::new(count, 0, 0)),
         };
-        pop.disease_state.diseases = BTreeMap::from([("smallpox".into(), track)]);
+        pop.disease_state.diseases = BTreeMap::from([("smallpox".into(), track)]).into();
         let cells = healthy
             .map(|count| population::Memberships::new(count, vec![vec![count, 0, 0, 0]]).unwrap());
         pop.condition_states = conditions::ConditionStates::new(vec!["pku_mark".into()], cells);

@@ -1,11 +1,17 @@
 //! Common household withdrawal order, age movement and old-stock-first make.
-use super::super::{Holding, PlaceLedger, add, make::MonthMake, pans};
+use super::super::{
+    Holding, PlaceLedger, add, make::MonthMake, pans, workers_part::stock as own_stock,
+};
 use super::{error, people};
 use crate::{
-    BuildingState, DataError, OwnerTurn, PlaceState, Rules, TurnPool, debit_storehouse,
+    BuildingState, DataError, FreshRights, OwnerTurn, PlaceState, Rules, TurnPool,
+    debit_storehouse,
+    food_energy::plate::Foods,
     largest_remainder, needs_draw_order, owner_shares_readonly, pop_store_accepts,
     spoilage::{self, Ages},
+    supply,
 };
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
 pub(in crate::opening_replay) enum Order {
@@ -30,8 +36,18 @@ pub(in crate::opening_replay) struct DayDraw<'a> {
     /// The buildings with salt pans, without them.
     bare: Vec<(usize, BuildingState)>,
     protected: Vec<Vec<u64>>,
+    /// The month of light that each church keeps for its services out of what is not protected, by building (CK-801).
+    services: BTreeMap<usize, Vec<u64>>,
     dirty: bool,
+    year: u16,
     turn: OwnerTurn<'static>,
+    /// While the place eats, what each home may still take of the fresh food (CK-793).
+    meal: Option<FreshRights>,
+    /// The homes that eat at that meal.
+    eats: Vec<bool>,
+    /// What each home may still take at that meal of the food that keeps which the buildings have set aside for their recipes. It is divided
+    /// when a home first asks for it (CK-795).
+    recipes: Option<FreshRights>,
 }
 
 impl<'a> DayDraw<'a> {
@@ -40,6 +56,7 @@ impl<'a> DayDraw<'a> {
         place: &'a mut PlaceState,
         make: &'a mut MonthMake,
         ledger: &'a mut PlaceLedger,
+        year: u16,
     ) -> Result<Self, DataError> {
         let goods = rules.goods.len();
         let prices = rules
@@ -68,6 +85,7 @@ impl<'a> DayDraw<'a> {
                 .as_ref()
                 .ok_or_else(|| error("historical accounts missing"))?;
             for (g, &stock) in accounts.communal.iter().enumerate() {
+                let stock = stock - make.part.held(b, g);
                 for (pop, award) in largest_remainder(stock, &owners[b])
                     .map_err(error)?
                     .into_iter()
@@ -92,9 +110,171 @@ impl<'a> DayDraw<'a> {
             storehouse,
             bare,
             protected: Vec::new(),
+            services: BTreeMap::new(),
             dirty: true,
+            year,
             turn: OwnerTurn::outside(),
+            meal: None,
+            eats: Vec::new(),
+            recipes: None,
         })
+    }
+
+    /// Divides the fresh food that the stores hold free among the homes that eat, as the day's meal begins.
+    pub(in crate::opening_replay) fn begin_meal(
+        &mut self,
+        foods: &Foods,
+        eats: &[bool],
+    ) -> Result<(), DataError> {
+        self.refresh_protection()?;
+        let mut rights = FreshRights::new(foods);
+        for building in 0..self.place.buildings.len() {
+            if self.place.buildings[building].abandoned {
+                continue;
+            }
+            for good in foods.fresh() {
+                let units = self.free(building, good);
+                rights.divide(building, good, units, &self.eating(building, eats))?;
+            }
+        }
+        self.meal = Some(rights);
+        self.eats = eats.to_vec();
+        self.recipes = None;
+        Ok(())
+    }
+
+    /// The keeper has worked: what it put of a fresh food into the stores, by building and good, is divided as at the beginning, and where
+    /// a store holds less than the rights still open in it, they are cut to what is there.
+    pub(in crate::opening_replay) fn resume_meal(
+        &mut self,
+        made: &[Vec<u64>],
+        eats: &[bool],
+    ) -> Result<(), DataError> {
+        self.dirty = true;
+        self.refresh_protection()?;
+        let mut rights = self
+            .meal
+            .take()
+            .ok_or_else(|| error("no historical meal has begun"))?;
+        for (building, made) in made.iter().enumerate() {
+            for (good, &units) in made.iter().enumerate() {
+                if units > 0 && rights.hold(good) {
+                    rights.divide(building, good, units, &self.eating(building, eats))?;
+                }
+            }
+        }
+        for (building, good) in rights.stores() {
+            rights.fit(building, good, self.free(building, good))?;
+        }
+        self.meal = Some(rights);
+        Ok(())
+    }
+
+    pub(in crate::opening_replay) fn end_meal(&mut self) {
+        self.meal = None;
+        self.recipes = None;
+    }
+
+    /// The units of each food that keeps which the home may still take of what its buildings have set aside for their recipes, by building in
+    /// the order in which it draws on them (CK-795). None are the workers'.
+    pub(in crate::opening_replay) fn recipe_food(
+        &mut self,
+        pop: usize,
+    ) -> Result<Vec<(usize, Vec<u64>)>, DataError> {
+        self.refresh_protection()?;
+        if self.recipes.is_none() {
+            self.recipes = Some(self.divide_recipe_food()?);
+        }
+        let Some(rights) = &self.recipes else {
+            return Ok(Vec::new());
+        };
+        let mut rows = BTreeMap::<usize, Vec<u64>>::new();
+        for (building, good) in rights.stores() {
+            let there = self.owned(building, good);
+            let there = there.min(self.protected[building][good]);
+            let units = rights.most(pop, building, good, there);
+            if units > 0 {
+                let empty = || vec![0; self.rules.goods.len()];
+                rows.entry(building).or_insert_with(empty)[good] = units;
+            }
+        }
+        let order = self.buildings.iter();
+        Ok(order
+            .filter_map(|&building| Some((building, rows.remove(&building)?)))
+            .collect())
+    }
+
+    fn divide_recipe_food(&self) -> Result<FreshRights, DataError> {
+        let mut rights = FreshRights::of_recipes(self.rules.goods.len());
+        for (building, state) in self.place.buildings.iter().enumerate() {
+            if state.abandoned
+                || state.storehouse_accounts.is_some()
+                || state.level_records.is_empty()
+                || !supply::holds_lasting_food(self.rules, &self.protected[building])
+            {
+                continue;
+            }
+            let row = supply::recipe_food(self.rules, self.place, state, building, &self.prices)?;
+            let shares = self.eating(building, &self.eats);
+            for (good, units) in row.into_iter().enumerate() {
+                let units = units.min(self.owned(building, good));
+                rights.divide(building, good, units, &shares)?;
+            }
+        }
+        Ok(rights)
+    }
+
+    /// Opens units of that food out of a building, for the home alone. Returns their age.
+    pub(in crate::opening_replay) fn consume_recipe_food(
+        &mut self,
+        pop: usize,
+        building: usize,
+        g: usize,
+        units: u64,
+    ) -> Result<u128, DataError> {
+        if let Some(rights) = &mut self.recipes {
+            rights.took(pop, building, g, units);
+        }
+        let age = self.withdraw(Holding::Building(building), g, units)?;
+        add(&mut self.ledger.household_opened[g], units)?;
+        add(&mut self.consumed[pop][g], units)?;
+        Ok(age)
+    }
+
+    /// The units of a good that a building holds past the workers' part.
+    fn owned(&self, building: usize, good: usize) -> u64 {
+        own_stock(&self.place.buildings[building], good)
+            .saturating_sub(self.make.part.held(building, good))
+    }
+
+    /// The owners' shares in a building, of those who eat.
+    fn eating(&self, building: usize, eats: &[bool]) -> Vec<u64> {
+        let shares = self.owners[building].iter().zip(eats);
+        shares
+            .map(|(&share, &eats)| if eats { share } else { 0 })
+            .collect()
+    }
+
+    /// The units of a good that a building's owners may take from it together, past the workers' part of it. A storehouse's are those of the
+    /// common store.
+    fn free(&self, building: usize, good: usize) -> u64 {
+        let services = self.services.get(&building).map_or(0, |row| row[good]);
+        self.free_with_services(building, good)
+            .saturating_sub(services)
+    }
+
+    /// [`Self::free`] with the month of light that a church keeps.
+    fn free_with_services(&self, building: usize, good: usize) -> u64 {
+        own_stock(&self.place.buildings[building], good)
+            .saturating_sub(self.protected[building][good])
+            .saturating_sub(self.make.part.held(building, good))
+    }
+
+    /// Of `there` units of a good in a building, what the home may still take by its right in a fresh food. None outside a meal, and for a
+    /// good that keeps.
+    fn right(&self, pop: usize, building: usize, good: usize, there: u64) -> Option<u64> {
+        let rights = self.meal.as_ref().filter(|rights| rights.hold(good))?;
+        Some(rights.most(pop, building, good, there))
     }
 
     /// Starts a household's turn in one of the day's four passes, with nothing taken in it yet (CK-744).
@@ -109,6 +289,23 @@ impl<'a> DayDraw<'a> {
         if self.dirty {
             self.protected =
                 pans::kept_from_hearth(self.rules, self.place, &self.prices, &self.bare)?;
+            for (index, protected) in self.protected.iter_mut().enumerate() {
+                crate::keep_no_fresh_food_for_keeping(
+                    self.rules,
+                    self.place,
+                    &self.place.buildings[index],
+                    index,
+                    &self.prices,
+                    protected,
+                )?;
+            }
+            self.services = crate::church_light::kept_by_building(
+                self.rules,
+                self.place,
+                self.year,
+                &self.prices,
+                |building, good| self.free_with_services(building, good),
+            )?;
             self.dirty = false;
         }
         Ok(())
@@ -126,10 +323,11 @@ impl<'a> DayDraw<'a> {
         if matches!(order, Order::Personal) {
             return Ok(sources);
         }
-        if matches!(order, Order::Food | Order::PersonalAccountOwned)
-            && let Some(b) = self.storehouse
-        {
-            sources.push(Holding::PopAccount { building: b, pop });
+        if matches!(order, Order::Food | Order::PersonalAccountOwned) {
+            let accounts = crate::storehouses(&self.place.buildings)
+                .filter(|&building| !self.place.buildings[building].abandoned)
+                .map(|building| Holding::PopAccount { building, pop });
+            sources.extend(accounts);
         }
         self.refresh_protection()?;
         for &b in &self.buildings {
@@ -150,6 +348,19 @@ impl<'a> DayDraw<'a> {
         {
             sources.push(Holding::Communal(b));
         }
+        if matches!(order, Order::Food) {
+            // A building the home works at without a share in it: of that store it has its portion (CK-796).
+            for b in 0..self.place.buildings.len() {
+                if self.make.part.works(b, pop) {
+                    let storehouse = self.place.buildings[b].storehouse_accounts.is_some();
+                    sources.push(if storehouse {
+                        Holding::Communal(b)
+                    } else {
+                        Holding::Building(b)
+                    });
+                }
+            }
+        }
         Ok(sources)
     }
 
@@ -165,16 +376,20 @@ impl<'a> DayDraw<'a> {
                 .storehouse_accounts
                 .as_ref()
                 .map_or(0, |accounts| accounts.pops[pop][g]),
-            Holding::Building(b) => {
-                let free = self.place.buildings[b].stock[g].saturating_sub(self.protected[b][g]);
-                self.turn.most(&self.owners[b], b, TurnPool::Free(g), free)
+            Holding::Building(b) | Holding::Communal(b) if self.make.part.works(b, pop) => {
+                self.make.part.portion(b, g, pop)
             }
-            Holding::Communal(b) => self.place.buildings[b]
-                .storehouse_accounts
-                .as_ref()
-                .map_or(0, |accounts| accounts.communal[g])
-                .saturating_sub(self.protected[b][g])
-                .min(self.allowances[pop][g]),
+            Holding::Building(b) => {
+                let free = self.free(b, g);
+                self.right(pop, b, g, free)
+                    .unwrap_or_else(|| self.turn.most(&self.owners[b], b, TurnPool::Free(g), free))
+            }
+            Holding::Communal(b) => {
+                let free = self.free(b, g);
+                self.right(pop, b, g, free)
+                    .unwrap_or(free)
+                    .min(self.allowances[pop][g])
+            }
         }
     }
 
@@ -208,7 +423,7 @@ impl<'a> DayDraw<'a> {
                     key,
                     units,
                 )?;
-                self.make.kept[b][g] = self.make.kept[b][g].min(building.stock[g]);
+                self.make.left(b, g, building.stock[g])?;
                 self.dirty = true;
                 Ok(age)
             }
@@ -226,7 +441,7 @@ impl<'a> DayDraw<'a> {
                     units,
                 )?;
                 debit_storehouse(building, None, g, units)?;
-                self.make.kept[b][g] = self.make.kept[b][g].min(stock);
+                self.make.left(b, g, stock)?;
                 Ok(age)
             }
             Holding::PopAccount { building, pop } => {
@@ -248,13 +463,30 @@ impl<'a> DayDraw<'a> {
         }
     }
 
-    /// Counts a household's own withdrawal against its part of what it holds with others.
-    fn debit_part(&mut self, pop: usize, source: Holding, g: usize, units: u64) {
+    /// Counts a household's own withdrawal, before it is made, against its part of what it holds with others.
+    fn debit_part(
+        &mut self,
+        pop: usize,
+        source: Holding,
+        g: usize,
+        units: u64,
+    ) -> Result<(), DataError> {
+        if let Holding::Communal(b) | Holding::Building(b) = source
+            && self.make.part.works(b, pop)
+        {
+            return self.make.part.take(b, g, pop, units);
+        }
+        if let (Holding::Communal(b) | Holding::Building(b), Some(rights)) =
+            (source, &mut self.meal)
+        {
+            rights.took(pop, b, g, units);
+        }
         match source {
             Holding::Communal(_) => self.allowances[pop][g] -= units,
             Holding::Building(b) => self.turn.took(b, TurnPool::Free(g), units),
             Holding::Pop(_) | Holding::PopAccount { .. } => {}
         }
+        Ok(())
     }
 
     pub(in crate::opening_replay) fn consume(
@@ -264,11 +496,99 @@ impl<'a> DayDraw<'a> {
         g: usize,
         units: u64,
     ) -> Result<u128, DataError> {
+        self.debit_part(pop, source, g, units)?;
         let age = self.withdraw(source, g, units)?;
-        self.debit_part(pop, source, g, units);
         add(&mut self.ledger.household_opened[g], units)?;
         add(&mut self.consumed[pop][g], units)?;
         Ok(age)
+    }
+
+    /// The buildings whose month of light the home may open for what it lacks itself, in the order it draws on them.
+    fn months_of_light(&mut self, pop: usize) -> Result<Vec<usize>, DataError> {
+        self.refresh_protection()?;
+        let buildings = self.buildings.iter().copied();
+        Ok(buildings
+            .filter(|&b| self.owners[b][pop] > 0 && self.services.contains_key(&b))
+            .collect())
+    }
+
+    /// The units of a good that the home may open now from the month of light that a church keeps.
+    fn services_give(&self, b: usize, g: usize) -> u64 {
+        let kept = self.services.get(&b).map_or(0, |row| row[g]);
+        let there = kept.min(self.free_with_services(b, g));
+        self.turn
+            .most(&self.owners[b], b, TurnPool::WorkshopMonth(g), there)
+    }
+
+    /// Whether a church that the home has a share in keeps light that the home may open.
+    pub(in crate::opening_replay) fn finds_services(
+        &mut self,
+        pop: usize,
+        ranking: &[(usize, u128)],
+    ) -> Result<bool, DataError> {
+        let months = self.months_of_light(pop)?;
+        Ok(months
+            .iter()
+            .any(|&b| ranking.iter().any(|&(g, _)| self.services_give(b, g) > 0)))
+    }
+
+    /// Opens whole goods from the months of light of the home's churches for what is `due` today, while the home is `short` of its near need,
+    /// and returns what was supplied. A unit that is due only in part is opened if `partly` (CK-801).
+    pub(in crate::opening_replay) fn open_services(
+        &mut self,
+        pop: usize,
+        ranking: &[(usize, u128)],
+        due: u128,
+        short: u128,
+        partly: bool,
+    ) -> Result<u128, DataError> {
+        let mut supplied = 0_u128;
+        for b in self.months_of_light(pop)? {
+            for &(g, supply) in ranking {
+                let due = due.saturating_sub(supplied);
+                let units = if partly {
+                    due.div_ceil(supply)
+                } else {
+                    due / supply
+                };
+                let short = short.saturating_sub(supplied).div_ceil(supply);
+                let units = u64::try_from(units.min(short))
+                    .unwrap_or(u64::MAX)
+                    .min(self.services_give(b, g));
+                if units == 0 {
+                    continue;
+                }
+                self.turn.took(b, TurnPool::WorkshopMonth(g), units);
+                self.withdraw(Holding::Building(b), g, units)?;
+                add(&mut self.ledger.household_opened[g], units)?;
+                add(&mut self.consumed[pop][g], units)?;
+                supplied += u128::from(units) * supply;
+            }
+        }
+        Ok(supplied)
+    }
+
+    /// Lights the lamps of every church for the day out of the light it has opened, and then out of its own store, its month included. What it
+    /// opens is counted as the building's own use (CK-801).
+    pub(in crate::opening_replay) fn light_services(&mut self, month: u8) -> Result<(), DataError> {
+        self.dirty = true;
+        self.refresh_protection()?;
+        for (b, lamps) in crate::church_light::lamps(self.rules, self.place)? {
+            let need = crate::church_light::day_need(lamps, month)?;
+            let opened = self.place.buildings[b].recipe_state.church_light;
+            let (light, taken) =
+                crate::church_light::open(self.rules, &self.prices, opened, need, |good| {
+                    self.free_with_services(b, good)
+                })?;
+            for (g, units) in taken {
+                let kept = self.make.kept[b][g];
+                self.withdraw(Holding::Building(b), g, units)?;
+                self.make.used(b, g, kept)?;
+                add(&mut self.ledger.upkeep_opened[g], units)?;
+            }
+            self.place.buildings[b].recipe_state.church_light = light.saturating_sub(need);
+        }
+        Ok(())
     }
 
     /// Open whole goods, in source then member order, until a meter is met.
@@ -340,8 +660,8 @@ impl<'a> DayDraw<'a> {
             return Ok(0);
         }
         let key = u32::try_from(g).map_err(|_| error("historical good index overflow"))?;
+        self.debit_part(pop, source, g, units)?;
         let age = self.withdraw(source, g, units)?;
-        self.debit_part(pop, source, g, units);
         let local = &mut self.place.pops[pop];
         let (_, after) = spoilage::transfer_remainders(
             (units, age),

@@ -140,7 +140,13 @@ fn everyone_away_has_no_household_burn_but_keeps_a_return_reserve() {
     let place = &mut state.places[0];
     let all_home = food_energy::all_home_burn(&rules, place, PEASANT).unwrap();
     assert!(all_home > 0);
-    let reserve = food_energy::household_target(&rules.food_energy, 0, all_home, 0).unwrap();
+    let reserve = food_energy::household_target(
+        &rules.food_energy,
+        0,
+        all_home,
+        &food_energy::FoodAhead::year(0),
+    )
+    .unwrap();
     assert_eq!(reserve, u128::from(all_home) * 60);
     let mut ledger = DailyConsumptionLedger::default();
     let mut allowances = vec![vec![0; rules.goods.len()]];
@@ -150,7 +156,7 @@ fn everyone_away_has_no_household_burn_but_keeps_a_return_reserve() {
         PEASANT,
         &[],
         &mut allowances,
-        0,
+        &food_energy::FoodAhead::year(0),
         530_000,
         1,
         &mut ledger,

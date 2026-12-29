@@ -14,8 +14,8 @@
 use std::{collections::BTreeMap, path::Path};
 
 use super::{
-    BuildingState, CounterBuckets, EconomyState, Employment, HerdCapacity, PlaceState, PlaceTrade,
-    PopConsumption, PopGenetics, PopState, RecipeState, Rules, TradeCounters, Vehicle,
+    BuildingState, CounterBuckets, EconomyState, Employment, HerdCapacity, LandCounts, PlaceState,
+    PlaceTrade, PopConsumption, PopGenetics, PopState, RecipeState, Rules, TradeCounters, Vehicle,
     WAGE_HISTORY_MONTHS, fuel, live_pop_target_units,
 };
 
@@ -62,6 +62,18 @@ pub fn daily_water_factor_sum(
             )
         })
         .sum()
+}
+
+/// Gives a food so much of every nutrient that a home that eats a little of it lacks none, and takes no helping before the keeper.
+#[cfg(test)]
+pub fn enrich(rules: &mut Rules, id: &str) {
+    let food = good(rules, id);
+    let food = &mut rules.goods[food];
+    food.vitamin_c_mg = 100_000;
+    food.vitamin_a_ug = 1_000_000;
+    food.iron_mg = 100_000;
+    food.iodine_ug = 500_000;
+    food.calcium_mg = 2_000_000;
 }
 
 /// Survival holding and target at the live fuel draw.
@@ -225,6 +237,7 @@ pub fn assert_ck462_shipped_opening_parity(rules: &Rules, state: &EconomyState, 
         let taste = crate::TasteSnapshot {
             cultures: &state.culture_goods,
             present: &present,
+            latitude_e4: None,
         };
         let baseline = crate::daily_market_orders(rules, place).unwrap();
         let actual = crate::daily_market_orders_with_taste(rules, place, Some(&taste)).unwrap();
@@ -336,6 +349,7 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
         month_opening_prices_milli: Vec::new(),
         supply_cache: crate::supply::Cache::default(),
         supply_year: 768,
+        now: ck_sim::GameTime::from_hours(24),
         id: "fixture".to_owned(),
         pops: (0..pops)
             .map(|index| PopState {
@@ -401,6 +415,7 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
         trade: PlaceTrade::default(),
         security: crate::security::PlaceRecord::default(),
         dug_ground: Vec::new(),
+        opening_food: Vec::new(),
     }
 }
 
@@ -582,6 +597,49 @@ pub fn dest_place_for_good(
     dest
 }
 
+/// What a building knows of ground that has a stone and a stick to pick up (CK-778).
+pub const BOTH: crate::LocalTools = crate::LocalTools {
+    stone: true,
+    wood: true,
+};
+
+/// Ground that has a stone and a stick to pick up, and nothing else (CK-778).
+pub fn stony_wood() -> LandCounts {
+    LandCounts {
+        land_cells: BTreeMap::from([("forest".into(), 1)]),
+        material_pm: BTreeMap::from([("fieldstone".into(), 1000)]),
+        ..LandCounts::default()
+    }
+}
+
+/// One daily run with every place on the same land.
+///
+/// # Errors
+/// The day's own.
+pub fn run_day_on(
+    rules: &Rules,
+    state: &mut EconomyState,
+    date: ck_sim::Date,
+    land: &LandCounts,
+) -> Result<crate::ProductionLedger, crate::DataError> {
+    let nothing = BTreeMap::new();
+    let lands = state
+        .places
+        .iter()
+        .map(|place| (place.id.clone(), land.clone()))
+        .collect();
+    crate::run_daily_economy_with_land(
+        rules,
+        state,
+        date,
+        &BTreeMap::new(),
+        &nothing,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &lands,
+    )
+}
+
 pub fn world(places: Vec<PlaceState>) -> EconomyState {
     let vehicles = places
         .iter()
@@ -624,10 +682,12 @@ pub fn fishery(rules: &Rules, place: &mut PlaceState) {
         form: crate::BuildingForm::WattleClay,
         condition: crate::building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        workers_part: crate::WorkersPart::default(),
         digging: crate::Digging::default(),
         storage: None,
         paused_owners: BTreeMap::new(),
         resumed: false,
+        local_tools: crate::LocalTools::default(),
         heir: None,
         opening_owner: None,
         owner_type: None,
@@ -636,7 +696,7 @@ pub fn fishery(rules: &Rules, place: &mut PlaceState) {
         levels: 1,
         units: 2,
         method_levels,
-        level_records: Vec::new(),
+        level_records: crate::LevelRecords::default(),
         herds: Vec::new(),
         employment: vec![Employment::default(); place.pops.len()],
         stock: vec![0; goods],

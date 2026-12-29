@@ -103,6 +103,7 @@ fn emergency_butchering_respects_and_can_waive_the_breeding_floor() {
             form: BuildingForm::WattleClay,
             condition: building_condition::StructuralCondition::default(),
             monthly_make: BTreeMap::new(),
+            workers_part: WorkersPart::default(),
             digging: Digging::default(),
             storage: None,
             hire_carries: BTreeMap::new(),
@@ -111,6 +112,7 @@ fn emergency_butchering_respects_and_can_waive_the_breeding_floor() {
             planned_move: None,
             paused_owners: BTreeMap::new(),
             resumed: false,
+            local_tools: LocalTools::default(),
             heir: None,
             opening_owner: None,
             owner_type: None,
@@ -138,7 +140,8 @@ fn emergency_butchering_respects_and_can_waive_the_breeding_floor() {
                 byproduct_carries: BTreeMap::new(),
                 paydays_at_pause: None,
                 paused_month: None,
-            }],
+            }]
+            .into(),
             herds: vec![0, 2, 0],
             employment: vec![Employment {
                 sex_jobs: BTreeMap::new(),
@@ -176,6 +179,7 @@ fn emergency_butchering_respects_and_can_waive_the_breeding_floor() {
             month_opening_prices_milli: Vec::new(),
             supply_cache: supply::Cache::default(),
             supply_year: 768,
+            now: ck_sim::GameTime::from_hours(24),
             id: "test".to_owned(),
             pops: vec![pop],
             buildings: vec![building],
@@ -193,6 +197,7 @@ fn emergency_butchering_respects_and_can_waive_the_breeding_floor() {
             trade: PlaceTrade::default(),
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
+            opening_food: Vec::new(),
         }
     };
     let protected = make(400);
@@ -463,6 +468,7 @@ fn emergency_butchering_skips_owned_buildings_without_herds() {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        workers_part: WorkersPart::default(),
         digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
@@ -471,6 +477,7 @@ fn emergency_butchering_skips_owned_buildings_without_herds() {
         planned_move: None,
         paused_owners: BTreeMap::new(),
         resumed: false,
+        local_tools: LocalTools::default(),
         heir: None,
         opening_owner: None,
         owner_type: None,
@@ -498,7 +505,8 @@ fn emergency_butchering_skips_owned_buildings_without_herds() {
             byproduct_carries: BTreeMap::new(),
             paydays_at_pause: None,
             paused_month: None,
-        }],
+        }]
+        .into(),
         herds: Vec::new(),
         employment: vec![Employment {
             sex_jobs: BTreeMap::new(),
@@ -536,6 +544,7 @@ fn emergency_butchering_skips_owned_buildings_without_herds() {
         month_opening_prices_milli: Vec::new(),
         supply_cache: supply::Cache::default(),
         supply_year: 768,
+        now: ck_sim::GameTime::from_hours(24),
         id: "test".to_owned(),
         pops: vec![pop],
         buildings: vec![building],
@@ -553,6 +562,7 @@ fn emergency_butchering_skips_owned_buildings_without_herds() {
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
+        opening_food: Vec::new(),
     };
     let mut ledger = DailyConsumptionLedger {
         butchered: vec![0],

@@ -3,17 +3,18 @@
 use super::{
     DataError, Date, Household, Households, PlaceLedger, PlaceState, Protection, Receipts, Rules,
     add,
-    allocation::{Assignment, Inputs, Problem},
+    allocation::{Assignment, Inputs, Problem, contribution},
     compute_protection, error,
     pantry::{Pantries, Withdrawal},
     production::Production,
     stock_rows,
+    workers_part::Worked,
 };
 use crate::{
     Method, Recipe, RecipeInput,
     daily_recipe::{
         self,
-        keeping::{Hour, has_keeping},
+        keeping::{Hour, has_keeping, is_keeping, keeping_main_good, plan_to_fit},
     },
     fuel::Origin,
     switching::Fraction,
@@ -174,6 +175,7 @@ impl RecipeDay<'_> {
             return Err(error("zero historical recipe work"));
         }
         let inputs = Inputs::new(self.rules, method, recipe)?;
+        let keeps = is_keeping(self.rules, recipe);
         let kind = &self.withdrawal.place.buildings[b].kind;
         let pan = !self.withdrawal.protection.floors.is_empty()
             && super::pans::is_pan(self.rules, kind, method)?;
@@ -187,9 +189,10 @@ impl RecipeDay<'_> {
         let (mut free, mut reserved) = self.pantries.availability(
             self.withdrawal.place,
             self.withdrawal.protection,
-            b,
-            mi,
-            self.rules.goods.len(),
+            self.withdrawal.monthly_make,
+            (b, mi),
+            self.rules,
+            keeps,
         );
         if pan {
             super::pans::only_home_fuels(self.rules, &mut free);
@@ -197,26 +200,11 @@ impl RecipeDay<'_> {
         }
         let work_per_batch = Q::from_unsigned(recipe.work_milli.into(), 1000);
         let mut batches = &self.production.work[b][mi] / &work_per_batch;
-        // A workshop stops when its own store is full of its main good, as it does in the game (CK-657), and the workshops beside it
-        // have their month of it (CK-681).
-        let main = crate::is_craft_workshop(&self.withdrawal.place.buildings[b].kind)
+        let main = (!keeps && crate::is_craft_workshop(&self.withdrawal.place.buildings[b].kind))
             .then(|| crate::workshop_store::main_good(self.rules, recipe))
             .flatten();
         if let Some((good, milli)) = main {
-            let room = self
-                .receipts
-                .source_room(self.rules, self.withdrawal.place, b, good)?;
-            let per_batch = Q::from_unsigned(milli.into(), 1000);
-            let mut left = Q::from(room) - &self.production.carry[b][mi][good];
-            if &batches * &per_batch > left {
-                for (_, room) in
-                    self.receipts
-                        .month_rooms(self.rules, self.withdrawal.place, b, good)?
-                {
-                    left += Q::from(room);
-                }
-            }
-            batches = batches.min(left.max(Q::ZERO) / per_batch);
+            batches = self.workshop_batches((b, mi), good, milli, batches)?;
         }
         let Some(problem) = Problem::new(self.rules, &inputs, &free, &reserved)? else {
             return Ok(Assignment::zero(
@@ -224,12 +212,27 @@ impl RecipeDay<'_> {
                 inputs.requirements.len(),
             ));
         };
-        let assignment = problem.at(&batches)?;
+        // Keeping work makes no more than finds room (CK-822).
+        let kept = if keeps {
+            keeping_main_good(self.rules, recipe)
+        } else {
+            None
+        };
+        let mut assignment = problem.at(&batches)?;
+        if let Some(kept) = kept {
+            assignment = self.fit_room((b, mi), kept, &inputs, &problem, assignment)?;
+        }
         if assignment.batches.is_zero() {
             return Ok(assignment);
         }
-        self.withdrawal
+        let main_input = self
+            .withdrawal
             .commit(self.pantries, b, mi, &inputs, &assignment)?;
+        let mut worked = Worked::default();
+        for (good, input) in &main_input {
+            let measure = contribution(&inputs.requirements[0].input, self.rules, *good)?;
+            worked.add(input, &measure);
+        }
         let output = outputs(self.rules, recipe, &inputs, &assignment)?;
         // The main good goes in first, so no other output takes the room that its batches were counted for.
         let mut made = output
@@ -237,9 +240,11 @@ impl RecipeDay<'_> {
             .enumerate()
             .filter(|(_, q)| !q.is_zero())
             .collect::<Vec<_>>();
-        made.sort_by_key(|(g, _)| main.is_none_or(|(good, _)| good != *g));
+        made.sort_by_key(|(g, _)| main.or(kept).is_none_or(|(good, _)| good != *g));
         for (g, accrued) in made {
             let ledger = &mut *self.withdrawal.ledger;
+            let part = &mut self.withdrawal.monthly_make.part;
+            part.grow_worked(b, g, &accrued, &worked)?;
             let units = accrue_output(&mut self.production.carry[b][mi][g], ledger, g, accrued)?;
             if units > 0 {
                 let place = &*self.withdrawal.place;
@@ -247,14 +252,113 @@ impl RecipeDay<'_> {
                     self.receipts
                         .route_main_good(self.rules, place, b, g, units)?
                 } else {
-                    self.receipts
-                        .route_output(self.rules, place, b, Origin::Recipe, (g, units))?
+                    self.receipts.route_output(
+                        self.rules,
+                        place,
+                        part,
+                        b,
+                        Origin::Recipe,
+                        (g, units),
+                    )?
                 };
                 add(&mut ledger.overflow_loss[g], dropped)?;
             }
         }
         self.production.work[b][mi] -= &assignment.batches * work_per_batch;
         Ok(assignment)
+    }
+
+    /// A workshop stops when its own store is full of its main good, as it does in the game (CK-657), and the workshops beside it have their
+    /// month of it (CK-681).
+    fn workshop_batches(
+        &self,
+        (b, mi): (usize, usize),
+        good: usize,
+        milli: u64,
+        batches: Q,
+    ) -> Result<Q, DataError> {
+        let place = &*self.withdrawal.place;
+        let room = self.receipts.source_room(self.rules, place, b, good)?;
+        let per_batch = Q::from_unsigned(milli.into(), 1000);
+        let mut left = Q::from(room) - &self.production.carry[b][mi][good];
+        if &batches * &per_batch > left {
+            for (_, room) in self.receipts.month_rooms(self.rules, place, b, good)? {
+                left += Q::from(room);
+            }
+        }
+        Ok(batches.min(left.max(Q::ZERO) / per_batch))
+    }
+
+    /// Cuts the batches of a keeping recipe to those whose main good finds room with today's receipts.
+    fn fit_room(
+        &self,
+        at: (usize, usize),
+        kept: (usize, u64),
+        inputs: &Inputs,
+        problem: &Problem,
+        assignment: Assignment,
+    ) -> Result<Assignment, DataError> {
+        let mut past = None;
+        plan_to_fit(
+            assignment,
+            |assignment, freed| {
+                self.batches_for_room(at, kept, inputs, assignment, freed, &mut past)
+            },
+            |batches| problem.at(batches),
+        )
+    }
+
+    /// The batches of a keeping recipe whose main good finds room, if those are fewer than an `assignment` has. Where `freed` says so, the
+    /// fresh food that it takes out of the building's store gives its room there to what it makes. The room `past` the store is reckoned
+    /// once.
+    fn batches_for_room(
+        &self,
+        (b, mi): (usize, usize),
+        (good, milli): (usize, u64),
+        inputs: &Inputs,
+        assignment: &Assignment,
+        freed: bool,
+        past: &mut Option<u64>,
+    ) -> Result<Option<Q>, DataError> {
+        if assignment.batches.is_zero() {
+            return Ok(None);
+        }
+        let place = &*self.withdrawal.place;
+        let carry = &self.production.carry[b][mi][good];
+        let per_batch = Q::from_unsigned(milli.into(), 1000);
+        let all = carry + &assignment.batches * &per_batch;
+        let mut room = self.receipts.source_room(self.rules, place, b, good)?;
+        if all <= Q::from(room) {
+            return Ok(None);
+        }
+        if freed {
+            let opened = self.withdrawal.fresh_to_open(
+                self.rules,
+                self.pantries,
+                (b, mi),
+                inputs,
+                assignment,
+            )?;
+            room = self
+                .receipts
+                .source_room_without(self.rules, place, b, good, &opened)?;
+            if all <= Q::from(room) {
+                return Ok(None);
+            }
+        }
+        let past = if let Some(past) = *past {
+            past
+        } else {
+            let whole = u64::try_from(all.ceil().to_integer())
+                .map_err(|_| error("historical keeping output exceeds u64"))?;
+            *past.insert(
+                self.receipts
+                    .room_past_store(self.rules, place, b, good, whole - room)?,
+            )
+        };
+        add(&mut room, past)?;
+        let room = Q::from(room);
+        Ok((all > room).then(|| (room - carry).max(Q::ZERO) / &per_batch))
     }
 }
 

@@ -393,6 +393,7 @@ fn first_of_month_rollover_uses_the_price_updated_by_that_days_market() {
         month_opening_prices_milli: Vec::new(),
         supply_cache: supply::Cache::default(),
         supply_year: 768,
+        now: ck_sim::GameTime::from_hours(24),
         id: "fixture".to_owned(),
         pops: vec![PopState {
             delivery_plan: births::DeliveryPlan::default(),
@@ -443,6 +444,7 @@ fn first_of_month_rollover_uses_the_price_updated_by_that_days_market() {
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
+        opening_food: Vec::new(),
     };
     place.counters.current.produced[0] = 12;
     let mut state = EconomyState {

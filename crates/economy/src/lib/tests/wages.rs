@@ -831,6 +831,7 @@ fn wage_comparison_excludes_equal_sources_and_orders_below_posted_by_wage_per_he
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        workers_part: WorkersPart::default(),
         digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
@@ -839,6 +840,7 @@ fn wage_comparison_excludes_equal_sources_and_orders_below_posted_by_wage_per_he
         planned_move: None,
         paused_owners: BTreeMap::new(),
         resumed: false,
+        local_tools: LocalTools::default(),
         heir: None,
         opening_owner: None,
         owner_type: None,
@@ -866,7 +868,8 @@ fn wage_comparison_excludes_equal_sources_and_orders_below_posted_by_wage_per_he
             byproduct_carries: BTreeMap::new(),
             paydays_at_pause: None,
             paused_month: None,
-        }],
+        }]
+        .into(),
         herds: Vec::new(),
         employment: vec![Employment::default(); 3],
         stock: vec![0],
@@ -898,6 +901,7 @@ fn wage_comparison_excludes_equal_sources_and_orders_below_posted_by_wage_per_he
         month_opening_prices_milli: Vec::new(),
         supply_cache: supply::Cache::default(),
         supply_year: 768,
+        now: ck_sim::GameTime::from_hours(24),
         id: "wage-fixture".to_owned(),
         pops: vec![
             pop(
@@ -946,6 +950,7 @@ fn wage_comparison_excludes_equal_sources_and_orders_below_posted_by_wage_per_he
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
+        opening_food: Vec::new(),
     };
     assert_eq!(pop_wage_per_head(&rules, &place, 0).unwrap(), 100);
     assert_eq!(pop_wage_per_head(&rules, &place, 1).unwrap(), 90);

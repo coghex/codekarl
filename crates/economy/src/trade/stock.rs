@@ -2,7 +2,9 @@
 
 use super::{Job, JobKind, convert, last_hour};
 use crate::{
-    DataError, EconomyState, PlaceState, Rules, building_market_sells, choose::VehicleParts,
+    DataError, EconomyState, PlaceState, Rules, building_market_sells,
+    choose::VehicleParts,
+    food_lots::{FoodStore, PlaceFood},
     herd_levels, herd_maximums, herd_standard_level, missing_data, resolve_owner_shares,
     swap::wide_shares,
 };
@@ -133,7 +135,8 @@ pub(crate) struct Taken {
 /// Takes from a pop what it holds of the given needs, for a job: its store first, then its storehouse account, then its part of the
 /// spare stock of the buildings it owns, animals from the herds it owns above their standard levels (r5 3.4). Returns what was got.
 /// Forecasts call it on a copy, so it records no workshop earnings; the job that really loads does. A vehicle order (`for_vehicle`) may
-/// take the household's own animals whatever its standing asks and the herd normally keeps (CK-731).
+/// take the household's own animals whatever its standing asks and the herd normally keeps (CK-731). Food in the buildings comes from
+/// its owner's own lots in `store`, above what the home counts on, and is taken off them (CK-810).
 #[expect(
     clippy::too_many_lines,
     reason = "Collection keeps each locked source and its transfer together."
@@ -153,6 +156,7 @@ pub(crate) fn take(
     job_stock: &[u64],
     job_age: &mut crate::spoilage::Ages,
     for_vehicle: bool,
+    store: &mut FoodStore<'_>,
 ) -> Result<Taken, DataError> {
     let mut drawn = Vec::new();
     let mut got = vec![0_u64; goods.len()];
@@ -236,6 +240,16 @@ pub(crate) fn take(
         .map(|index| resolve_owner_shares(place, index))
         .collect::<Result<Vec<_>, _>>()?;
     let wanted = |good: usize| goods[good] > got[good];
+    let foods = foods(rules);
+    let own_food = if (0..goods.len()).any(|good| foods[good] && wanted(good)) {
+        store.spare_of(rules, locked_view.as_ref().unwrap_or(&*place), pop)?
+    } else {
+        Vec::new()
+    };
+    let food = |building: usize, good: usize| {
+        let units = own_food.get(building).map_or(0, |row| row[good]);
+        foods[good].then_some(units)
+    };
     let kept = kept_from_job(
         rules,
         place,
@@ -245,13 +259,18 @@ pub(crate) fn take(
         wanted,
         &sells,
         &ownership,
+        food,
     )?;
     let mut harnessed: Vec<_> = (0..animals.len())
         .map(|species| in_harness(place, species))
         .collect();
     for b in 0..place.buildings.len() {
         let weights = &ownership[b];
-        if weights.get(pop).is_none_or(|owners| *owners == 0) {
+        let owns = weights.get(pop).is_some_and(|owners| *owners > 0);
+        let has_food = own_food
+            .get(b)
+            .is_some_and(|row| row.iter().any(|&units| units > 0));
+        if !owns && !has_food {
             continue;
         }
         let status = crate::status::herd_plan_with_locks(rules, place, locks, true)
@@ -272,9 +291,13 @@ pub(crate) fn take(
             if wanted == 0 {
                 continue;
             }
-            let share = wide_shares(sells[b][good], weights)
-                .map_err(|problem| missing_data("trade.take".to_owned(), problem))?[pop]
-                - kept.get(&(b, good)).copied().unwrap_or(0);
+            let part = match food(b, good) {
+                Some(units) => u128::from(units),
+                None if owns => wide_shares(sells[b][good], weights)
+                    .map_err(|problem| missing_data("trade.take".to_owned(), problem))?[pop],
+                None => 0,
+            };
+            let share = part - kept.get(&(b, good)).copied().unwrap_or(0);
             let moved = u64::try_from(share).unwrap_or(u64::MAX).min(wanted);
             if moved == 0 {
                 continue;
@@ -307,8 +330,14 @@ pub(crate) fn take(
                 crate::daily_production::DrawSource::Ordinary,
             )
             .ok_or_else(|| missing_data("trade.take".into(), "invalid building stock draw"))?;
+            if foods[good] {
+                store.lots.take(b, pop, good, moved)?;
+            }
             drawn.push((b, good, moved));
             got[good] += moved;
+        }
+        if !owns {
+            continue;
         }
         for (species, lack) in animals.iter().enumerate() {
             let wanted = *lack - head[species];
@@ -390,7 +419,16 @@ fn own_heads(
     Ok(own.min(u128::from(unlocked)))
 }
 
-/// What a household's workshops keep for one another of the goods its job still lacks, by building and good (CK-712).
+/// By good, whether it is food that the owners' lots divide.
+fn foods(rules: &Rules) -> Vec<bool> {
+    let live = crate::live_species(rules);
+    (0..rules.goods.len())
+        .map(|good| crate::food_lots::is_market_food(rules, &live, good))
+        .collect()
+}
+
+/// What a household's workshops keep for one another of the goods its job still lacks, by building and good (CK-712). `food` gives its
+/// own part of a building's food.
 #[expect(
     clippy::too_many_arguments,
     reason = "The reckoning takes the loading's own view, prices, offers and shares."
@@ -404,8 +442,12 @@ fn kept_from_job(
     wanted: impl Fn(usize) -> bool,
     sells: &[Vec<u128>],
     ownership: &[Vec<u64>],
+    food: impl Fn(usize, usize) -> Option<u64>,
 ) -> Result<BTreeMap<(usize, usize), u128>, DataError> {
     let part = |building: usize, good: usize| {
+        if let Some(units) = food(building, good) {
+            return Ok(u128::from(units));
+        }
         if sells[building][good] == 0
             || ownership[building].get(pop).is_none_or(|share| *share == 0)
         {
@@ -431,6 +473,14 @@ fn kept_from_job(
     Ok(claims.kept_by(pop, part))
 }
 
+/// Whether any of `goods` is food that the owners' lots divide.
+pub(crate) fn wants_food(rules: &Rules, goods: &[u64]) -> bool {
+    foods(rules)
+        .iter()
+        .zip(goods)
+        .any(|(&food, &units)| food && units > 0)
+}
+
 /// Read-only preview of what [`take`] with `for_vehicle == true` would draw for `pop`, reusing
 /// precomputed per-place `sells`, `ownership`, `unlocked_herds`, and `harnessed` without cloning
 /// `PlaceState` or invalidating `SupplyCache`.
@@ -452,7 +502,10 @@ pub(crate) fn preview_take_for_vehicle(
     ownership: &[Vec<u64>],
     unlocked_herds: &[Vec<u64>],
     harnessed: &[Vec<u64>],
+    homes: &PlaceFood,
+    taste: Option<&crate::TasteSnapshot<'_>>,
 ) -> Result<(Vec<u64>, Vec<u64>), DataError> {
+    let foods = foods(rules);
     let mut got = vec![0_u64; goods.len()];
     let mut head = vec![0_u64; animals.len()];
     let mut job_age = vec![0_u128; goods.len()];
@@ -476,6 +529,7 @@ pub(crate) fn preview_take_for_vehicle(
         job_age[good] = dest_after;
         got[good] += moved;
     }
+    let personal = got.clone();
     if let Some(house) = place
         .buildings
         .iter()
@@ -505,6 +559,39 @@ pub(crate) fn preview_take_for_vehicle(
             got[good] += moved;
         }
     }
+    // The barn keeps what the home counts on after the job has had the home's own food, as when a load is taken (CK-810).
+    let food_wanted = (0..goods.len()).any(|good| foods[good] && goods[good] > got[good]);
+    let food_drawn = (0..goods.len()).any(|good| foods[good] && got[good] > 0);
+    let after = if food_wanted && food_drawn {
+        let fail = || missing_data("trade.take".into(), "invalid own food");
+        let mut view = supply_view.clone();
+        for good in (0..goods.len()).filter(|&good| foods[good]) {
+            let own = &mut view.pops[pop].stock[good];
+            *own = own.checked_sub(personal[good]).ok_or_else(fail)?;
+            let account = got[good] - personal[good];
+            if account > 0 {
+                let house = view
+                    .buildings
+                    .iter_mut()
+                    .find(|building| building.storehouse_accounts.is_some())
+                    .ok_or_else(fail)?;
+                let accounts = house.storehouse_accounts.as_mut().ok_or_else(fail)?;
+                let own = &mut accounts.pops[pop][good];
+                *own = own.checked_sub(account).ok_or_else(fail)?;
+                let stock = &mut house.stock[good];
+                *stock = stock.checked_sub(account).ok_or_else(fail)?;
+            }
+        }
+        Some(homes.spare_after(rules, &view, pop, taste)?)
+    } else {
+        None
+    };
+    let food = |building: usize, good: usize| {
+        foods[good].then(|| match &after {
+            Some(rows) => rows[building][good],
+            None => homes.spare(building, pop, good),
+        })
+    };
     let any_goods_wanted = goods.iter().zip(&got).any(|(&lack, &g)| lack > g);
     let kept = if any_goods_wanted {
         kept_from_job(
@@ -516,6 +603,7 @@ pub(crate) fn preview_take_for_vehicle(
             |good| goods[good] > got[good],
             sells,
             ownership,
+            food,
         )?
     } else {
         BTreeMap::new()
@@ -524,19 +612,21 @@ pub(crate) fn preview_take_for_vehicle(
     let mut local_harnessed: Option<Vec<Vec<u64>>> = None;
     for b in 0..place.buildings.len() {
         let weights = &ownership[b];
-        if weights.get(pop).is_none_or(|owners| *owners == 0) {
-            continue;
-        }
+        let owns = weights.get(pop).is_some_and(|owners| *owners > 0);
         let building = &place.buildings[b];
         if any_goods_wanted {
             for (good, &lack) in goods.iter().enumerate() {
                 let wanted = lack - got[good];
-                if wanted == 0 || sells[b][good] == 0 {
+                if wanted == 0 {
                     continue;
                 }
-                let share = wide_shares(sells[b][good], weights)
-                    .map_err(|problem| missing_data("trade.take".to_owned(), problem))?[pop]
-                    - kept.get(&(b, good)).copied().unwrap_or(0);
+                let part = match food(b, good) {
+                    Some(units) => u128::from(units),
+                    None if owns && sells[b][good] > 0 => wide_shares(sells[b][good], weights)
+                        .map_err(|problem| missing_data("trade.take".to_owned(), problem))?[pop],
+                    None => 0,
+                };
+                let share = part - kept.get(&(b, good)).copied().unwrap_or(0);
                 let moved = u64::try_from(share).unwrap_or(u64::MAX).min(wanted);
                 if moved == 0 {
                     continue;
@@ -577,7 +667,7 @@ pub(crate) fn preview_take_for_vehicle(
                 got[good] += moved;
             }
         }
-        if any_animals_wanted {
+        if owns && any_animals_wanted {
             for (species, &lack) in animals.iter().enumerate() {
                 let wanted = lack - head[species];
                 if wanted == 0 {
@@ -620,6 +710,7 @@ pub(crate) fn fill_job_with_locks(
     prices: &[u64],
     index: usize,
     locks: &crate::contracts::PlaceEstateLocks,
+    store: &mut FoodStore<'_>,
 ) -> Result<(), DataError> {
     let job = &place.trade.jobs[index];
     let pop = job.pop as usize;
@@ -650,6 +741,7 @@ pub(crate) fn fill_job_with_locks(
         &job_stock,
         &mut job_age,
         for_vehicle,
+        store,
     )?;
     for (building, good, units) in taken.drawn {
         let building = &mut place.buildings[building];
@@ -684,23 +776,22 @@ pub(crate) fn take_waiting(
     place: &mut PlaceState,
     prices: &[u64],
 ) -> Result<(), DataError> {
-    take_waiting_with_locks(
-        rules,
-        place,
-        prices,
-        &crate::contracts::PlaceEstateLocks::default(),
-    )
+    let locks = crate::contracts::PlaceEstateLocks::default();
+    let mut store = FoodStore::plain(rules, place, &locks, prices)?;
+    take_waiting_with_locks(rules, place, prices, &locks, &mut store)
 }
 
+/// The same with the noon's locks, all jobs from the one `store` of food lots.
 pub(crate) fn take_waiting_with_locks(
     rules: &Rules,
     place: &mut PlaceState,
     prices: &[u64],
     locks: &crate::contracts::PlaceEstateLocks,
+    store: &mut FoodStore<'_>,
 ) -> Result<(), DataError> {
     for index in 0..place.trade.jobs.len() {
         if place.trade.jobs[index].waiting() {
-            fill_job_with_locks(rules, place, prices, index, locks)?;
+            fill_job_with_locks(rules, place, prices, index, locks, store)?;
         }
     }
     Ok(())
@@ -759,19 +850,19 @@ impl EconomyState {
         vehicle: &str,
         now: u64,
     ) -> Result<u64, DataError> {
-        self.order_build_of(rules, place, pop, vehicle, None, now)
+        self.order_build_of(rules, place, pop, vehicle, (None, now), None)
     }
 
     /// Orders a build of exactly these `parts`, which a trader's look has worked out (CK-731); with none it is left to the order what
-    /// each category is filled with.
+    /// each category is filled with. The home keeps the food that its orders for the sun of `latitude_e4` count on.
     pub(crate) fn order_build_of(
         &mut self,
         rules: &Rules,
         place: usize,
         pop: usize,
         vehicle: &str,
-        parts: Option<&VehicleParts>,
-        now: u64,
+        (parts, now): (Option<&VehicleParts>, u64),
+        latitude_e4: Option<i32>,
     ) -> Result<u64, DataError> {
         let entry = || format!("trade.order_build.{vehicle}");
         let kind = rules
@@ -853,7 +944,10 @@ impl EconomyState {
             given_up: None,
         });
         let index = staged.trade.jobs.len() - 1;
-        fill_job_with_locks(rules, &mut staged, &state.prices_milli, index, &locks)?;
+        let prices = &state.prices_milli;
+        let cultures = &self.culture_goods;
+        let mut store = FoodStore::now(rules, state, &locks, prices, cultures, latitude_e4)?;
+        fill_job_with_locks(rules, &mut staged, prices, index, &locks, &mut store)?;
         self.supper.interval_flow(
             &staged.id,
             "new job goods collected",

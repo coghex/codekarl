@@ -291,59 +291,8 @@ pub fn plan_production_class_draw(
     })
 }
 
-/// A complete ranked attempt at drawing both ingredients of a tool pair.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProductionPairDraw {
-    /// Combined physical milliunits for one atomic debit.
-    pub drawn_milli: Vec<u64>,
-    /// Exact requested class milliunits supplied by each ingredient.
-    pub supplied: ExactRatio,
-    /// Total opening-price value of both physical draws, in milli-value.
-    pub cost_milli: ExactRatio,
-}
-
-/// Try a pair against one shared inventory, drawing the named classes in order.
-/// `None` means this particular ranked attempt did not fully supply both;
-/// it does not establish that no other allocation can fit.
-///
-/// # Errors
-/// Rejects invalid inventory, prices, classes or a negative request.
-pub fn try_ranked_production_pair(
-    rules: &Rules,
-    prices: &[u64],
-    available_milli: &[u64],
-    first_class: &str,
-    second_class: &str,
-    wanted: &ExactRatio,
-) -> Result<Option<ProductionPairDraw>, DataError> {
-    let fail = || missing_data("upkeep.daily".into(), "invalid production pair");
-    let first = plan_production_class_draw(rules, prices, available_milli, first_class, wanted)?;
-    if first.supplied != *wanted {
-        return Ok(None);
-    }
-    let remaining = available_milli
-        .iter()
-        .zip(&first.drawn_milli)
-        .map(|(&available, &used)| available.checked_sub(used).ok_or_else(fail))
-        .collect::<Result<Vec<_>, _>>()?;
-    let second = plan_production_class_draw(rules, prices, &remaining, second_class, wanted)?;
-    if second.supplied != *wanted {
-        return Ok(None);
-    }
-    let drawn_milli = first
-        .drawn_milli
-        .iter()
-        .zip(&second.drawn_milli)
-        .map(|(&a, &b)| a.checked_add(b).ok_or_else(fail))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Some(ProductionPairDraw {
-        drawn_milli,
-        supplied: wanted.clone(),
-        cost_milli: first.cost_milli + second.cost_milli,
-    }))
-}
-
 /// Frozen daily tool demand, stock reservations and nominal output value.
+#[derive(Clone, Copy)]
 pub struct ProductionToolRequest<'a> {
     /// Opening prices, in rules good order.
     pub prices: &'a [u64],
@@ -357,66 +306,167 @@ pub struct ProductionToolRequest<'a> {
     pub needs_milli: &'a [u64],
     /// Full nominal morning output at opening prices, in milli-value.
     pub output_value_milli: &'a ExactRatio,
+    /// The working levels whose work wears tools, in level-record order; empty if none is told (CK-778).
+    pub working: &'a [bool],
+    /// Whether the building uses its iron before it makes do with a stone and a stick, whatever that earns: a level shears.
+    pub iron_first: bool,
 }
 
 /// The same building-wide tool shares for each level and the physical openings.
 pub struct ProductionToolAllocation {
     /// Exact level needs and shared factor, in level-record order.
     pub levels: Vec<crate::building_condition::ProductionTools>,
+    /// The tools that each level works with. They are those of `levels`, but a working level whose wear rounds to nothing has the
+    /// share of one thousandth of a tool here (CK-778). Nothing is drawn for that thousandth.
+    pub effective: Vec<crate::building_condition::ProductionTools>,
     /// Whole goods opened for the raw-stage stock ledger.
     pub opened: Vec<u64>,
+}
+
+/// Whether the day's output decides between iron and a stone and a stick: both can be had, and some level uses tools.
+///
+/// # Errors
+/// Rejects invalid inventory or holds.
+pub(crate) fn tools_compete(
+    rules: &Rules,
+    building: &BuildingState,
+    request: &ProductionToolRequest<'_>,
+) -> Result<bool, DataError> {
+    if request.iron_first
+        || !building.local_tools.both()
+        || (request.needs_milli.iter().all(|&need| need == 0) && !request.working.contains(&true))
+    {
+        return Ok(false);
+    }
+    let available = production_tool_inventory(
+        rules,
+        building,
+        request.reserved,
+        request.reserved_pantry,
+        request.locks,
+    )?;
+    Ok(
+        production_class_capacity(rules, request.prices, &available, "tools")?
+            > ExactRatio::default(),
+    )
 }
 
 /// Choose one full-day alternative, allocate its shares to levels, and debit it atomically.
 ///
 /// # Errors
 /// Leaves the building unchanged on invalid prices, inventory, holds or arithmetic.
-#[expect(
-    clippy::too_many_lines,
-    reason = "One building-wide choice commits both tool alternatives together."
-)]
 pub fn allocate_building_production_tools(
     rules: &Rules,
     building: &mut BuildingState,
     request: &ProductionToolRequest<'_>,
 ) -> Result<ProductionToolAllocation, DataError> {
-    use crate::building_condition::{allocate_production_tools, preferred_production_tool};
+    let plan = plan_building_production_tools(rules, building, request)?;
+    let opened = if plan.used.iter().all(|&amount| amount == 0) {
+        vec![0; rules.goods.len()]
+    } else {
+        commit_production_tool_draws(
+            rules,
+            building,
+            request.reserved,
+            request.reserved_pantry,
+            request.locks,
+            &plan.used,
+        )?
+    };
+    Ok(ProductionToolAllocation {
+        levels: plan.levels,
+        effective: plan.effective,
+        opened,
+    })
+}
+
+/// The part of its work that each level gets through when it cuts carcasses with the tools it has (CK-783). A level that is none of
+/// the `cutters` has 1.
+pub(crate) fn cutting_speeds(
+    cutters: &[bool],
+    effective: &[crate::building_condition::ProductionTools],
+) -> Vec<ExactRatio> {
+    let speed = |(level, tools): (usize, &crate::building_condition::ProductionTools)| {
+        if cutters.get(level) == Some(&true) {
+            tools.factor.clone()
+        } else {
+            ExactRatio::ONE
+        }
+    };
+    effective.iter().enumerate().map(speed).collect()
+}
+
+/// One building's choice of tools and what it takes from the store.
+struct ToolPlan {
+    levels: Vec<crate::building_condition::ProductionTools>,
+    effective: Vec<crate::building_condition::ProductionTools>,
+    /// Thousandths of each good drawn.
+    used: Vec<u64>,
+}
+
+/// Share what the building gets of tools among its levels by their needs. A level without a need works at full speed.
+fn share_tools(
+    needs_milli: &[u64],
+    total_milli: u64,
+    total: &crate::building_condition::ProductionTools,
+) -> Vec<crate::building_condition::ProductionTools> {
+    needs_milli
+        .iter()
+        .map(|&need| {
+            if need == 0 {
+                return crate::building_condition::ProductionTools::unused();
+            }
+            let share = ExactRatio::from_signed(i128::from(need), i128::from(total_milli));
+            crate::building_condition::ProductionTools {
+                iron: &total.iron * &share,
+                pairs: &total.pairs * &share,
+                missing: &total.missing * share,
+                factor: total.factor.clone(),
+            }
+        })
+        .collect()
+}
+
+/// Choose one full-day alternative and its shares by level. The working levels whose wear rounds to nothing are tried with one
+/// thousandth of a tool each, and follow the choice of the real draw where there is one.
+fn plan_building_production_tools(
+    rules: &Rules,
+    building: &BuildingState,
+    request: &ProductionToolRequest<'_>,
+) -> Result<ToolPlan, DataError> {
+    use crate::building_condition::{
+        PreferredTool, ProductionTools, allocate_production_tools, class_reference_price,
+        preferred_production_tool,
+    };
     let fail = || missing_data("upkeep.daily".into(), "invalid production tool allocation");
     if request.needs_milli.len() != building.level_records.len()
         || request.output_value_milli < &ExactRatio::default()
     {
         return Err(fail());
     }
-    let total_milli = request
+    let sum = |needs: &[u64]| {
+        needs
+            .iter()
+            .try_fold(0_u64, |sum, &need| sum.checked_add(need))
+            .ok_or_else(fail)
+    };
+    let trial = request
         .needs_milli
         .iter()
-        .try_fold(0_u64, |sum, &n| sum.checked_add(n))
-        .ok_or_else(fail)?;
-    if total_milli == 0 {
-        let unit = crate::building_condition::ProductionTools {
-            iron: ExactRatio::default(),
-            pairs: ExactRatio::default(),
-            missing: ExactRatio::default(),
-            factor: ExactRatio::ONE,
-        };
-        return Ok(ProductionToolAllocation {
-            levels: vec![unit; request.needs_milli.len()],
-            opened: vec![0; rules.goods.len()],
+        .enumerate()
+        .map(|(level, &need)| need.max(u64::from(request.working.get(level) == Some(&true))))
+        .collect::<Vec<_>>();
+    let total_milli = sum(request.needs_milli)?;
+    let trial_milli = sum(&trial)?;
+    if trial_milli == 0 {
+        let unused = vec![ProductionTools::unused(); trial.len()];
+        return Ok(ToolPlan {
+            levels: unused.clone(),
+            effective: unused,
+            used: vec![0; rules.goods.len()],
         });
     }
-    let price = |class: &str| -> Result<ExactRatio, DataError> {
-        let good =
-            *crate::building_condition::building_class_ranking(rules, request.prices, class)?
-                .first()
-                .ok_or_else(fail)?;
-        let supply =
-            crate::building_condition::building_class_supply(rules, &rules.goods[good], class);
-        Ok(ExactRatio::new(
-            BigInt::from(request.prices[good]) * 1000,
-            supply.into(),
-        ))
-    };
-    let need = ExactRatio::from_signed(i128::from(total_milli), 1000);
+    let units = |milli: u64| ExactRatio::from_signed(i128::from(milli), 1000);
     let available = production_tool_inventory(
         rules,
         building,
@@ -426,80 +476,45 @@ pub fn allocate_building_production_tools(
     )?;
     let iron = production_class_capacity(rules, request.prices, &available, "tools")?
         / ExactRatio::from(1000);
-    let stone = production_class_capacity(rules, request.prices, &available, "stone")?
-        / ExactRatio::from(1000);
-    let wood = production_class_capacity(rules, request.prices, &available, "wood")?
-        / ExactRatio::from(1000);
-    let preferred = if iron == ExactRatio::default()
-        || stone == ExactRatio::default()
-        || wood == ExactRatio::default()
-    {
-        crate::building_condition::PreferredTool::Iron
+    let local = building.local_tools.both();
+    let preferred = if !local || request.iron_first || iron == ExactRatio::default() {
+        PreferredTool::Iron
     } else {
-        let iron_cost = &need * price("tools")?;
-        let pair_cost = &need * (price("stone")? + price("wood")?);
-        preferred_production_tool(request.output_value_milli, &iron_cost, &pair_cost)
-            .map_err(|_| fail())?
+        let need = units(if total_milli == 0 {
+            trial_milli
+        } else {
+            total_milli
+        });
+        let cost = need * class_reference_price(rules, request.prices, "tools")?;
+        preferred_production_tool(request.output_value_milli, &cost).map_err(|_| fail())?
     };
-    let total =
-        allocate_production_tools(&need, &iron, &stone, &wood, preferred).map_err(|_| fail())?;
-    let iron_draw = plan_production_class_draw(
+    let allocate = |milli: u64| {
+        allocate_production_tools(&units(milli), &iron, local, preferred).map_err(|_| fail())
+    };
+    let total = allocate(total_milli)?;
+    let levels = share_tools(request.needs_milli, total_milli, &total);
+    let mut effective = levels.clone();
+    if trial.as_slice() != request.needs_milli {
+        let tried = share_tools(&trial, trial_milli, &allocate(trial_milli)?);
+        for ((row, tried), &need) in effective.iter_mut().zip(tried).zip(request.needs_milli) {
+            if need == 0 {
+                *row = tried;
+            }
+        }
+    }
+    let used = plan_production_class_draw(
         rules,
         request.prices,
         &available,
         "tools",
         &(&total.iron * ExactRatio::from(1000)),
-    )?;
-    let remaining = available
-        .iter()
-        .zip(&iron_draw.drawn_milli)
-        .map(|(&a, &b)| a.checked_sub(b).ok_or_else(fail))
-        .collect::<Result<Vec<_>, _>>()?;
-    let pair_draw = try_ranked_production_pair(
-        rules,
-        request.prices,
-        &remaining,
-        "stone",
-        "wood",
-        &(&total.pairs * ExactRatio::from(1000)),
     )?
-    .ok_or_else(fail)?;
-    let used = iron_draw
-        .drawn_milli
-        .iter()
-        .zip(pair_draw.drawn_milli)
-        .map(|(&a, b)| a.checked_add(b).ok_or_else(fail))
-        .collect::<Result<Vec<_>, _>>()?;
-    let opened = if used.iter().all(|&amount| amount == 0) {
-        vec![0; rules.goods.len()]
-    } else {
-        commit_production_tool_draws(
-            rules,
-            building,
-            request.reserved,
-            request.reserved_pantry,
-            request.locks,
-            &used,
-        )?
-    };
-    let levels = request
-        .needs_milli
-        .iter()
-        .map(|&n| {
-            let share = ExactRatio::from_signed(i128::from(n), i128::from(total_milli));
-            crate::building_condition::ProductionTools {
-                iron: &total.iron * &share,
-                pairs: &total.pairs * &share,
-                missing: &total.missing * share,
-                factor: if n == 0 {
-                    ExactRatio::ONE
-                } else {
-                    total.factor.clone()
-                },
-            }
-        })
-        .collect();
-    Ok(ProductionToolAllocation { levels, opened })
+    .drawn_milli;
+    Ok(ToolPlan {
+        levels,
+        effective,
+        used,
+    })
 }
 
 fn production_tool_snapshot(

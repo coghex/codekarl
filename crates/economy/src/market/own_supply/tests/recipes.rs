@@ -4,7 +4,13 @@ use super::*;
 use crate::BuildingForm;
 
 /// A building of a household with one level of one method, and nothing in store.
-fn maker(rules: &Rules, place: &mut PlaceState, kind: &str, method: &str, pop: usize) -> usize {
+pub(super) fn maker(
+    rules: &Rules,
+    place: &mut PlaceState,
+    kind: &str,
+    method: &str,
+    pop: usize,
+) -> usize {
     let building = owned(rules, place, kind, 100, pop);
     let definition = rules.buildings.iter().find(|item| item.id == kind).unwrap();
     let state = &mut place.buildings[building];
@@ -30,7 +36,13 @@ fn room(rules: &Rules, place: &PlaceState, building: usize, good: usize) -> u64 
 }
 
 /// Stocks a building so that its month lacks exactly `units` of a good.
-fn short_by(rules: &Rules, place: &mut PlaceState, building: usize, good: usize, units: u64) {
+pub(super) fn short_by(
+    rules: &Rules,
+    place: &mut PlaceState,
+    building: usize,
+    good: usize,
+    units: u64,
+) {
     place.buildings[building].stock[good] = 0;
     place.buildings[building].stock[good] = room(rules, place, building, good) - units;
     assert_eq!(room(rules, place, building, good), units);
@@ -43,7 +55,7 @@ fn full_camp(rules: &Rules, place: &mut PlaceState) -> usize {
     camp
 }
 
-fn held(place: &PlaceState, building: usize, good: usize) -> u64 {
+pub(super) fn held(place: &PlaceState, building: usize, good: usize) -> u64 {
     place.buildings[building].stock[good]
 }
 
@@ -228,7 +240,9 @@ fn a_home_gives_a_curer_no_salt_of_its_year() {
             }
         }
         let offer = |place: &PlaceState| {
-            crate::market_orders::household_offers(&rules, place, place, PEASANT, None, &mut None)
+            let food = PlaceFood::now(&rules, place, &place.prices_milli, None).unwrap();
+            let home = food.home(PEASANT).unwrap();
+            crate::market_orders::household_offers(&rules, place, place, PEASANT, None, home)
                 .unwrap()
                 .0[salt]
         };
@@ -338,7 +352,7 @@ fn each_owner_sends_its_own_part_with_its_age_and_the_plans_follow() {
 
     let prices = place.prices_milli.clone();
     let locks = PlaceEstateLocks::default();
-    let mut supply = OwnSupply::new(&rules, &place, &prices, &locks, None).unwrap();
+    let mut supply = OwnSupply::new(&rules, &place, &prices, &locks, None, None).unwrap();
     supply.share_materials(&mut place).unwrap();
     // The first household's 32 go to the curer they share. The other's 20 are dealt over what that one has room for and its own.
     let dealt = crate::largest_remainder(20, &[month - 32, month]).unwrap();

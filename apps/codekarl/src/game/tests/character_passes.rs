@@ -100,6 +100,7 @@ fn economy(broken: bool) -> EconomyState {
                 month_opening_prices_milli: Vec::new(),
                 supply_cache: ck_economy::supply::Cache::default(),
                 supply_year: 768,
+                now: GameTime::from_hours(24),
                 id: "fixture".to_owned(),
                 pops: Vec::new(),
                 buildings: Vec::new(),
@@ -117,6 +118,7 @@ fn economy(broken: bool) -> EconomyState {
                 trade: PlaceTrade::default(),
                 security: ck_economy::security::PlaceRecord::default(),
                 dug_ground: Vec::new(),
+                opening_food: Vec::new(),
             }]
         } else {
             Vec::new()

@@ -2,7 +2,8 @@
 
 use super::{
     DataError, Fraction, Input, MorningPlan, MorningRecipe, Ordering, Plan, Requirement, Rules,
-    keeping::Hour, missing_data, recipe_order,
+    keeping::{Hour, Keeper},
+    missing_data, recipe_order,
 };
 
 /// Reserve the morning's stock-backed recipes in method and value order. The keeping recipes are left for the evening (CK-792).
@@ -22,20 +23,13 @@ pub fn plan_morning(
 ) -> Result<MorningPlan, DataError> {
     let planned = std::collections::BTreeMap::new();
     plan_after(
-        rules,
-        definition,
-        building,
-        prices,
-        month,
-        estate,
-        work_days,
-        &planned,
-        Hour::Noon,
+        rules, definition, building, prices, month, estate, work_days, &planned, None,
     )
 }
 
 /// Plan as [`plan_morning`] does, for a craft workshop whose store must also take the main goods already `planned` today,
-/// in thousandths by good (CK-657). Only the recipes of `hour` are planned.
+/// in thousandths by good (CK-657). With a `keeper` it is after supper: its keeping recipes alone are planned, as far as what they make finds
+/// room (CK-822).
 ///
 /// # Errors
 /// Returns an error for invalid state or a method mixing herd and stock recipes.
@@ -53,9 +47,14 @@ pub(crate) fn plan_after(
     estate: &[crate::daily_production::HoldSplit],
     work_days: &[Fraction],
     planned: &std::collections::BTreeMap<u32, u64>,
-    hour: Hour,
+    mut keeper: Option<Keeper<'_>>,
 ) -> Result<MorningPlan, DataError> {
     let fail = || missing_data("production.recipe".into(), "invalid morning recipe plan");
+    let hour = if keeper.is_some() {
+        Hour::Evening
+    } else {
+        Hour::Noon
+    };
     if !(1..=12).contains(&month)
         || prices.len() != rules.goods.len()
         || estate.len() != rules.goods.len()
@@ -135,11 +134,13 @@ pub(crate) fn plan_after(
                 continue;
             }
             let mut work_limit = remaining_work[method_index].clone();
-            if let Some(room) =
-                crate::workshop_store::work_for_room(rules, building, item, &planned_milli)?
+            if keeper.is_none()
+                && let Some(room) =
+                    crate::workshop_store::work_for_room(rules, building, item, &planned_milli)?
             {
                 work_limit = work_limit.min(&room);
             }
+            let method_id = u32::try_from(method_index).map_err(|_| fail())?;
             let allowed = allowed_stock(
                 rules,
                 prices,
@@ -149,20 +150,37 @@ pub(crate) fn plan_after(
                 spare_tallow.as_ref(),
                 &available,
             );
-            let (inputs, selected) = plan_recipe_prepaid(
-                rules,
-                prices,
-                method,
-                item,
-                &allowed,
-                &work_limit,
-                &rounding,
-                u32::try_from(method_index).map_err(|_| fail())?,
-            )?;
+            let within = |work: &Fraction| {
+                plan_recipe_prepaid(
+                    rules, prices, method, item, &allowed, work, &rounding, method_id,
+                )
+            };
+            let (mut inputs, mut selected) = within(&work_limit)?;
             if selected.batches == zero {
                 continue;
             }
-            let method_id = u32::try_from(method_index).map_err(|_| fail())?;
+            if let Some(keeper) = &mut keeper {
+                // The whole units that a plan opens in the store beside those of the recipes before it.
+                let opened = |plan: &Plan| {
+                    let debits = plan.preview_debits(&rounding, method_id).ok_or_else(fail)?;
+                    let all = debits
+                        .iter()
+                        .zip(&totals)
+                        .map(|(debit, total)| debit.checked_add(*total).ok_or_else(fail))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let [all, before] = [&all, &totals].map(|debits| {
+                        crate::daily_stage::reserve_inputs(rules, building, estate, debits)
+                    });
+                    let opened = all?.stock.into_iter().zip(before?.stock);
+                    Ok(opened.map(|(all, before)| all - before).collect())
+                };
+                let again = |work: &Fraction| within(&work_limit.min(work));
+                let Some(cut) = keeper.fit(item, (inputs, selected), again, opened)? else {
+                    continue;
+                };
+                (inputs, selected) = cut;
+                keeper.plan(item, &selected.batches);
+            }
             let debits = selected
                 .post_debits(&mut rounding, method_id)
                 .ok_or_else(fail)?;
@@ -176,7 +194,7 @@ pub(crate) fn plan_after(
                 .mul(&Fraction::ratio(u128::from(item.work_milli), 1000));
             remaining_work[method_index] =
                 remaining_work[method_index].sub(&work).ok_or_else(fail)?;
-            if crate::is_craft_workshop(&building.kind) {
+            if keeper.is_none() && crate::is_craft_workshop(&building.kind) {
                 crate::workshop_store::add_planned(
                     rules,
                     item,
@@ -316,15 +334,21 @@ fn members(
             }
             Ok(order
                 .into_iter()
-                .map(|index| {
-                    let good = &rules.goods[index];
-                    let potency = good.category_supplied(id, 1)
-                        * u128::from(quality.get(&good.id).copied().unwrap_or(1000));
-                    (index, Fraction::ratio(potency, 1_000_000))
-                })
+                .map(|index| (index, measure(rules, input, index)))
                 .collect())
         }
     }
+}
+
+/// How much one unit of a good counts for in a recipe's own measure of an input.
+pub(super) fn measure(rules: &Rules, input: &Input, good: usize) -> Fraction {
+    let Input::Class { id, quality } = input else {
+        return Fraction::integer(1);
+    };
+    let good = &rules.goods[good];
+    let potency =
+        good.category_supplied(id, 1) * u128::from(quality.get(&good.id).copied().unwrap_or(1000));
+    Fraction::ratio(potency, 1_000_000)
 }
 
 /// Plan a stock-backed recipe from exact daily work-days and morning inventory.

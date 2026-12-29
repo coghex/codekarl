@@ -231,6 +231,8 @@ fn monastery_with_boiler(rules: &Rules, clergy_people: u64, stock: &[(&str, u64)
     for &(id, units) in stock {
         building.stock[good_at(rules, id)] = units;
     }
+    // The lamps have light opened for more than a month, so that no store is kept for them (CK-801).
+    building.recipe_state.church_light = 1_000_000_000;
     prepare_test_people(&mut place);
     let heat = fuel::fuel_year_target(rules, &place, &place.pops[0]).unwrap();
     place.pops[0].consumption.hearth_milli =
@@ -458,18 +460,78 @@ fn ck820_light_first_allowance_wax_vs_tallow_and_protection() {
         .unwrap()
         .paused = true;
     protected.pops[0].stock[tallow] = u64::try_from((near - 25_000) / 1000).unwrap();
-    let book = contracts::ContractBook::default();
-    let locks = PlaceEstateLocks::snapshot(&protected, &book).unwrap();
-    let spare =
-        fuel::after_homes::answer(&rules, &protected, 0, &locks, 768, &protected.prices_milli)
-            .unwrap()
-            .unwrap()
-            .tallow
-            .unwrap();
+    let spare = spare_tallow(&rules, &protected);
     // 50 free physical -> 20 claimed -> 30 free -> minus 25 personal light reserve -> allowance 5 lb!
     assert_eq!(spare.claimed, 20_000);
     assert_eq!(spare.reserve, 25_000);
     assert_eq!(spare.left, 5_000);
+    // Lamps short of 3 lb take 3 of the 30 free. Short of far more they keep the 30, not the 20 that are claimed already.
+    leave_the_lamps_short(&mut protected, 3);
+    assert_eq!(tallow_for_soap(&rules, &protected), (28_000, 2_000));
+    protected.buildings[0].recipe_state.church_light = 0;
+    protected.pops[0].workers = 1000;
+    protected.pops[0].consumption.hearth_milli = 1_000_000_000;
+    let clergy_near = clergy_light_near(&rules, &protected, 0);
+    protected.pops[0].stock[tallow] = u64::try_from(clergy_near.div_ceil(1000)).unwrap();
+    assert_eq!(tallow_for_soap(&rules, &protected), (30_000, 0));
+    // Half a pound opened for the other work takes nothing off the 30 whole ones.
+    let pantry = &mut protected.buildings[0].recipe_state.pantry_milli;
+    pantry.insert("tallow".into(), 500);
+    assert_eq!(tallow_for_soap(&rules, &protected), (30_000, 0));
+}
+
+/// The morning's answer for tallow at the first building.
+fn spare_tallow(rules: &Rules, place: &PlaceState) -> fuel::SpareTallow {
+    let book = contracts::ContractBook::default();
+    let locks = PlaceEstateLocks::snapshot(place, &book).unwrap();
+    let prices = &place.prices_milli;
+    let answer = fuel::after_homes::answer(rules, place, 0, &locks, 768, prices).unwrap();
+    answer.unwrap().tallow.unwrap()
+}
+
+/// The reserve of tallow above which soap may take it, and what it may take, in thousandths.
+fn tallow_for_soap(rules: &Rules, place: &PlaceState) -> (u64, u64) {
+    let spare = spare_tallow(rules, place);
+    (spare.reserve, spare.left)
+}
+
+/// Opens so much light that the lamps' month lacks `pounds` of tallow.
+fn leave_the_lamps_short(place: &mut PlaceState, pounds: u128) {
+    let lamps = 1 + place.pops[0].workers.div_ceil(25);
+    let lacks = |light: u64| crate::church_light::Month::new(lamps, light, 768).lacks(1000);
+    let step = (0..10_000_u64).find(|step| lacks(step * 100) == pounds);
+    place.buildings[0].recipe_state.church_light = step.unwrap() * 100;
+}
+
+#[test]
+fn ck820_soap_leaves_the_church_its_month_of_light() {
+    let rules = rules_without_monastery_upkeep();
+    let [soap, tallow, beeswax] = ["soap", "tallow", "beeswax"].map(|id| good_at(&rules, id));
+    let place = |pounds: u64| {
+        let stock = [("tallow", pounds), ("hardwood", 10)];
+        let mut place = monastery_with_boiler(&rules, 400, &stock);
+        let near = clergy_light_near(&rules, &place, 0);
+        place.pops[0].stock[tallow] = u64::try_from(near.div_ceil(1000)).unwrap();
+        leave_the_lamps_short(&mut place, 3);
+        place
+    };
+    // Below the church's line, at it and above it.
+    assert_eq!(tallow_for_soap(&rules, &place(2)), (2_000, 0));
+    assert_eq!(tallow_for_soap(&rules, &place(3)), (3_000, 0));
+    let mut above = place(7);
+    assert_eq!(tallow_for_soap(&rules, &above), (3_000, 4_000));
+    let before = total_stored_goods(&rules, &above).unwrap();
+    let mut plan = boil_day_morning(&rules, &above);
+    let after = boil_day_noon(&rules, &mut above, &mut plan);
+    assert_eq!(after[soap] - before[soap], 4);
+    // Wax that burns before tallow covers the month, and so does light already opened.
+    let mut wax = place(7);
+    wax.buildings[0].stock[beeswax] = 50;
+    wax.prices_milli[beeswax] = 1;
+    assert_eq!(tallow_for_soap(&rules, &wax), (0, 7_000));
+    let mut lit = place(7);
+    lit.buildings[0].recipe_state.church_light = 1_000_000_000;
+    assert_eq!(tallow_for_soap(&rules, &lit), (0, 7_000));
 }
 
 #[test]

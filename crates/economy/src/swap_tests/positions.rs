@@ -20,9 +20,9 @@ fn personal_source_is_followed_by_building_source() {
     let building = add_building(&rules, &mut place, "monastery", 1);
     own(&mut place, building, CLERGY, 1);
     let fish = good(&rules, "white_fish");
-    let people = place.pops[CLERGY].workers + place.pops[CLERGY].dependents;
-    let reserve = food_target_units(&rules, &place.pops[CLERGY].kind, people, fish, 60).unwrap();
-    place.buildings[building].stock[fish] = u64::try_from(reserve).unwrap() + 10;
+    // The monks count on this much, and the monastery keeps it.
+    let reserve = target(&rules, &place, CLERGY, "white_fish");
+    place.buildings[building].stock[fish] = reserve + 10;
     spare(&rules, &mut place, CLERGY, "white_fish", 2);
     let before = total(&rules, &place);
     let monk_fish = stock(&rules, &place, CLERGY, "white_fish");
@@ -90,34 +90,30 @@ fn each_owner_can_only_give_its_part_of_a_building() {
     want(&rules, &mut place, PEASANT, "oats", 20);
     capacity(&mut rules, &mut place, THIRD, 10_000_000);
     let building = add_building(&rules, &mut place, "farm", 1);
-    own(&mut place, building, PEASANT, 2);
-    own(&mut place, building, CLERGY, 1);
+    own(&mut place, building, PEASANT, 1);
+    own(&mut place, building, CLERGY, 2);
     let fish = good(&rules, "white_fish");
-    let reserve = [PEASANT, CLERGY]
-        .into_iter()
-        .map(|p| {
-            let people = place.pops[p].workers + place.pops[p].dependents;
-            food_target_units(&rules, &place.pops[p].kind, people, fish, 60).unwrap()
-        })
-        .sum::<u128>();
-    place.buildings[building].stock[fish] = u64::try_from(reserve).unwrap() + 30;
+    // A third of the fish is the peasants', less than 20 more than they count on. The monks have more to spare, but want nothing.
+    let stock_before = 3 * (target(&rules, &place, PEASANT, "white_fish") + 10);
+    assert!(stock_before / 3 * 2 > target(&rules, &place, CLERGY, "white_fish") + 10);
+    place.buildings[building].stock[fish] = stock_before;
     settle_the_rest(&rules, &mut place, &[]);
     spare(&rules, &mut place, THIRD, "oats", 30);
     want(&rules, &mut place, THIRD, "white_fish", 30);
     want(&rules, &mut place, PEASANT, "oats", 20);
     let before = total(&rules, &place);
     let buyer = stock(&rules, &place, THIRD, "white_fish");
+    let view = swap::trader_view(&rules, &place, PEASANT).unwrap();
+    let part = u64::try_from(view.spare[fish]).unwrap();
+    assert!((1..20).contains(&part), "{part}");
     exchange(&rules, &mut place);
-    assert_eq!(stock(&rules, &place, THIRD, "white_fish"), buyer + 20);
-    assert_eq!(
-        place.buildings[building].stock[fish],
-        u64::try_from(reserve).unwrap() + 10
-    );
+    assert_eq!(stock(&rules, &place, THIRD, "white_fish"), buyer + part);
+    assert_eq!(place.buildings[building].stock[fish], stock_before - part);
     assert_eq!(total(&rules, &place), before);
 }
 
 #[test]
-fn food_below_the_owners_reserve_has_no_tradable_part() {
+fn food_below_what_the_owners_count_on_has_no_tradable_part() {
     let mut rules = rules();
     let mut place = place(&rules, 2);
     for id in ["oats", "white_fish"] {
@@ -131,9 +127,8 @@ fn food_below_the_owners_reserve_has_no_tradable_part() {
     let building = add_building(&rules, &mut place, "monastery", 1);
     own(&mut place, building, CLERGY, 1);
     let fish = good(&rules, "white_fish");
-    let people = place.pops[CLERGY].workers + place.pops[CLERGY].dependents;
-    let reserve = food_target_units(&rules, &place.pops[CLERGY].kind, people, fish, 60).unwrap();
-    place.buildings[building].stock[fish] = u64::try_from(reserve - 1).unwrap();
+    let reserve = target(&rules, &place, CLERGY, "white_fish");
+    place.buildings[building].stock[fish] = reserve - 1;
     spare(&rules, &mut place, CLERGY, "white_fish", 0);
     let before = goods_everywhere(&place);
     exchange(&rules, &mut place);
@@ -160,15 +155,12 @@ fn a_storehouse_owner_trades_communal_stock_without_touching_pop_accounts() {
     let house = storehouse(&rules, &mut place);
     own(&mut place, house, CLERGY, 1);
     let fish = good(&rules, "white_fish");
-    let people = place.pops[CLERGY].workers + place.pops[CLERGY].dependents;
-    let reserve = u64::try_from(
-        food_target_units(&rules, &place.pops[CLERGY].kind, people, fish, 60).unwrap(),
-    )
-    .unwrap();
-    // Shared food reduces the personal food target by its owned share.
-    place.pops[CLERGY].stock[fish] -= reserve + 15;
+    // The monks count on the common fish and have none of their own. Five of the peasants' fish lie in their account beside it.
+    let reserve = target(&rules, &place, CLERGY, "white_fish");
+    place.pops[CLERGY].stock[fish] = 0;
+    place.pops[PEASANT].stock[fish] -= 5;
     let accounts = place.buildings[house].storehouse_accounts.as_mut().unwrap();
-    accounts.pops[CLERGY][fish] = 5;
+    accounts.pops[PEASANT][fish] = 5;
     accounts.communal[fish] = reserve + 10;
     place.buildings[house].stock[fish] = reserve + 15;
     fill_grain_room_to(&mut rules, &mut place, house, 0);
@@ -186,7 +178,7 @@ fn a_storehouse_owner_trades_communal_stock_without_touching_pop_accounts() {
         let oats = stock(&trial_rules, &trial, CLERGY, "oats");
         exchange(&trial_rules, &mut trial);
         let accounts = trial.buildings[house].storehouse_accounts.as_ref().unwrap();
-        assert_eq!(accounts.pops[CLERGY][fish], 5);
+        assert_eq!(accounts.pops[PEASANT][fish], 5);
         if room {
             assert_eq!(accounts.communal[fish], reserve + 6);
             assert_eq!(trial.buildings[house].stock[fish], reserve + 11);
@@ -272,11 +264,8 @@ fn a_receipt_does_not_spill_into_a_storehouse_or_building() {
     let fish = good(&rules, "white_fish");
     let oats = good(&rules, "oats");
     let people = place.pops[CLERGY].workers + place.pops[CLERGY].dependents;
-    let reserve = u64::try_from(
-        food_target_units(&rules, &place.pops[CLERGY].kind, people, fish, 60).unwrap(),
-    )
-    .unwrap();
-    place.pops[CLERGY].stock[fish] -= reserve + 10;
+    let reserve = target(&rules, &place, CLERGY, "white_fish");
+    place.pops[CLERGY].stock[fish] = 0;
     place.buildings[house].stock[fish] = reserve + 10;
     place.buildings[house]
         .storehouse_accounts

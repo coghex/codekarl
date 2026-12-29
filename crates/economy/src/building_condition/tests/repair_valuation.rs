@@ -35,14 +35,13 @@ fn ck499_repair_selects_all_class_members_before_scaling() {
         };
         let brush = crate::fixtures::good(&rules, "brushwood");
         let wood = crate::fixtures::good(&rules, "hardwood");
-        let stone = crate::fixtures::good(&rules, "stone");
         place.prices_milli[brush] = 1;
         place.prices_milli[wood] = 10;
-        place.buildings[farm].stock[stone] = 1;
+        place.buildings[farm].local_tools = crate::fixtures::BOTH;
         place.buildings[farm]
             .recipe_state
             .pantry_milli
-            .insert("brushwood".into(), 600);
+            .insert("brushwood".into(), 400);
         if second_member {
             place.buildings[farm]
                 .recipe_state
@@ -79,12 +78,12 @@ fn ck499_repair_selects_all_class_members_before_scaling() {
             .unwrap();
         let brush = u32::try_from(brush).unwrap();
         let wood = u32::try_from(wood).unwrap();
-        assert_eq!(plan.needs[&brush].0, q(3, 5));
+        assert_eq!(plan.needs[&brush].0, q(2, 5));
         if second_member {
             assert_eq!(plan.progress.0, q(1200, 1));
-            assert_eq!(plan.needs[&wood].0, q(23, 1667));
+            assert_eq!(plan.needs[&wood].0, q(100, 1667));
         } else {
-            assert_eq!(plan.progress.0, q(360_000, 323));
+            assert_eq!(plan.progress.0, q(800, 1));
             assert!(!plan.needs.contains_key(&wood));
         }
     }

@@ -226,11 +226,7 @@ fn outgoing_age_matches_the_original_draw_from_each_stock_source() {
     for source in ["personal", "account", "owned building"] {
         let mut home = crate::fixtures::place(&rules, 2);
         let stock = if source == "owned building" {
-            let pop = &home.pops[CLERGY];
-            let reserve =
-                crate::food_target_units(&rules, &pop.kind, pop.workers + pop.dependents, fish, 60)
-                    .unwrap();
-            u64::try_from(reserve).unwrap() + 12
+            crate::fixtures::target(&rules, &home, CLERGY, "white_fish") + 12
         } else {
             12
         };
@@ -721,5 +717,60 @@ fn gathering_preserves_the_observer_and_cache_prefix_and_ranks_the_successes() {
         gather_destinations(&state, &mut cache, &mut (), &mut best, [first, second]).unwrap();
         assert_eq!(best.unwrap().0, winner);
         assert!(cache.places[1].is_some() && cache.places[2].is_some());
+    }
+}
+
+/// The check a trader asks for each load it tries, prepared once, takes just the loads that the packer takes.
+#[test]
+fn the_prepared_leg_takes_the_loads_the_packer_takes() {
+    let rules = rules_with(&["ox_cart", "covered_wagon", "simple_barge", "currach"]);
+    let vehicle = |id: &str, number| {
+        let kind = rules.vehicles.iter().position(|kind| kind.id == id);
+        ExpeditionVehicle {
+            number,
+            kind: trade::convert(kind.unwrap()),
+            worn_hours: whole(0),
+        }
+    };
+    let goods = ["barley", "white_fish", "cattle", "wool"].map(|id| good(&rules, id));
+    let wagon = || vec![vehicle("covered_wagon", 1), vehicle("currach", 2)];
+    let barge = || vec![vehicle("ox_cart", 1), vehicle("simple_barge", 2)];
+    // The last three cannot leave at all: too few people for the crew, nobody to row on foot, and a cart that swims.
+    let trips = [
+        (Mode::Land, vec![], 3, true),
+        (Mode::Land, wagon(), 5, true),
+        (Mode::Water, barge(), 5, true),
+        (Mode::Land, wagon(), 0, false),
+        (Mode::Water, vec![], 3, false),
+        (Mode::Water, vec![vehicle("ox_cart", 1)], 5, false),
+    ];
+    for (mode, vehicles, people, leaves) in trips {
+        let mut supplies = vec![0; rules.goods.len()];
+        supplies[goods[1]] = 1;
+        let leg = LegFit::new(&rules, &vehicles, people, &supplies, mode);
+        let (mut taken, mut refused) = (0, 0);
+        let mut load = vec![0; rules.goods.len()];
+        let steps = goods.map(|good| {
+            let most = carrier_bound(&rules, &vehicles, people, good, mode);
+            [0, 1, most / 3, most / 2, most, most.saturating_add(1)]
+        });
+        for turn in 0..6_usize.pow(4) {
+            for (place, good) in goods.iter().enumerate() {
+                load[*good] = steps[place][turn / 6_usize.pow(trade::convert(place)) % 6];
+            }
+            let packed = assign_leg(&rules, &vehicles, people, &load, &supplies, mode).is_some();
+            assert_eq!(leg.fits(&load), packed, "{mode:?} {load:?}");
+            if packed {
+                taken += 1;
+            } else {
+                refused += 1;
+            }
+        }
+        assert_eq!(taken > 0, leaves, "{mode:?} {people}");
+        assert!(refused > 0, "{mode:?} {people}");
+        // A supply that is a live animal is never packed.
+        supplies[goods[2]] = 1;
+        let leg = LegFit::new(&rules, &vehicles, people, &supplies, mode);
+        assert!(!leg.fits(&vec![0; rules.goods.len()]));
     }
 }

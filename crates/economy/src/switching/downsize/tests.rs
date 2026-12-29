@@ -3,7 +3,7 @@
 use super::standing_and_decision::Signs;
 use super::valuation::{
     ClassNeed, development, largest_remainder, less_other_use, pick_class_needs, ratio,
-    settle_values, spare_units, value_by_good, zero,
+    settle_values, spare_units, zero,
 };
 use super::*;
 use ck_sim::{Canonical, Date, Reader};

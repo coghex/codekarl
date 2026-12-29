@@ -175,7 +175,18 @@ fn ck519_shared_morning_ranks_slaughter_milk_and_stock_work() {
     };
     let allocate = |b: &crate::BuildingState| {
         allocate_shared_morning(
-            &rules, definition, b, farm, &prices, date, &estate, &locks, &limits, &work, None,
+            &rules,
+            definition,
+            b,
+            farm,
+            &prices,
+            date,
+            &estate,
+            &locks,
+            &limits,
+            &work,
+            None,
+            &CuttingSpeeds::new(),
         )
         .unwrap()
     };
@@ -246,6 +257,7 @@ fn ck519_shared_morning_ranks_slaughter_milk_and_stock_work() {
         slaughtered: no_surplus.slaughtered,
         has_herd: true,
         workshop: None,
+        butchers: None,
     };
     let rates = recipe_credit_rates(&rules, definition).unwrap();
     let morning_ledger = morning
@@ -297,6 +309,7 @@ fn ck519_shared_morning_ranks_slaughter_milk_and_stock_work() {
         &limits,
         &enough_work,
         None,
+        &CuttingSpeeds::new(),
     )
     .unwrap();
     assert_eq!(locked.slaughtered[cattle], 0);
@@ -327,6 +340,7 @@ fn ck519_shared_morning_ranks_slaughter_milk_and_stock_work() {
         &limits,
         &enough_work,
         Some(&mut shadow),
+        &CuttingSpeeds::new(),
     )
     .unwrap();
     assert_eq!(
@@ -377,6 +391,7 @@ fn ck519_shared_morning_ranks_slaughter_milk_and_stock_work() {
         &limits,
         &enough_work,
         Some(&mut estate_place),
+        &CuttingSpeeds::new(),
     )
     .unwrap();
     assert_eq!(committed.slaughtered[cattle], 2);

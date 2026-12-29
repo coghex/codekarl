@@ -536,10 +536,41 @@ pub struct HeldAssignment {
     pub assigned: Vec<Vec<u128>>,
     /// Each entry's assigned pantry and owned-stock energy in whole kcal, indexed by good.
     pub assigned_other: Vec<Vec<u128>>,
+    /// The kcal each entry counts of them, indexed by good: of food that spoils no more than it eats while the food keeps, though the
+    /// last whole unit it holds back has more.
+    pub counted: Vec<Vec<u128>>,
     /// Entries with their remaining targets, ready for order conversion.
     pub entries: Vec<Entry>,
     /// Each good's person limit after all its held units, assigned or not.
     pub limits: Vec<u128>,
+}
+
+/// How much food that spoils each entry may count on: what it eats in the days a good keeps (CK-810).
+#[derive(Clone, Copy, Debug)]
+pub struct KeepRoom<'a> {
+    /// Each good's spoilage rate, in good order.
+    pub rates: &'a [u32],
+    /// Each entry's kcal a day.
+    pub daily: &'a [u128],
+}
+
+impl KeepRoom<'_> {
+    /// What an entry may still count on of a good, after `used` kcal of other food that spoils. Nothing where the good keeps a year.
+    #[expect(
+        clippy::option_option,
+        reason = "The outer option rejects an invalid rate; the inner option means the good keeps a year."
+    )]
+    fn left(&self, entry: usize, good: usize, used: u128) -> Option<Option<u128>> {
+        Some(match crate::spoilage::keep_days(*self.rates.get(good)?)? {
+            Some(days) if days < 366 => Some(
+                self.daily
+                    .get(entry)?
+                    .checked_mul(u128::from(days))?
+                    .saturating_sub(used),
+            ),
+            _ => None,
+        })
+    }
 }
 
 /// Assign known holdings once, in entry order and each entry's member rank.
@@ -551,10 +582,10 @@ pub fn assign_held(
     entries: &[Entry],
 ) -> Option<HeldAssignment> {
     let other = vec![0_u128; held.len()];
-    assign_held_with_other(kcal, held, &other, person_limits, entries)
+    assign_held_with_other(kcal, held, &other, person_limits, entries, None)
 }
 
-/// Assign whole stock and additional held energy once across ordered entries.
+/// Assign whole stock and additional held energy once across ordered entries, each food that spoils within its `keep` room.
 #[must_use]
 pub fn assign_held_with_other(
     kcal: &[u64],
@@ -562,6 +593,7 @@ pub fn assign_held_with_other(
     other_kcal: &[u128],
     person_limits: &[u128],
     entries: &[Entry],
+    keep: Option<KeepRoom<'_>>,
 ) -> Option<HeldAssignment> {
     if kcal.len() != held.len()
         || held.len() != person_limits.len()
@@ -573,28 +605,44 @@ pub fn assign_held_with_other(
     let mut available_other = other_kcal.to_vec();
     let mut assigned = Vec::with_capacity(entries.len());
     let mut assigned_other = Vec::with_capacity(entries.len());
+    let mut counted_rows = Vec::with_capacity(entries.len());
     let mut remaining_entries = Vec::with_capacity(entries.len());
-    for entry in entries {
+    for (index, entry) in entries.iter().enumerate() {
         let mut shortfall = entry.shortfall;
+        let mut spoiling = 0_u128;
         let mut row = vec![0_u128; held.len()];
         let mut other_row = vec![0_u128; held.len()];
+        let mut counted_row = vec![0_u128; held.len()];
         for &good in &entry.members {
             if good >= kcal.len() || kcal[good] == 0 {
                 return None;
             }
-            let energy = shortfall.min(available_other[good]);
+            let limit = match keep {
+                Some(keep) => keep.left(index, good, spoiling)?,
+                None => None,
+            };
+            let room = shortfall.min(limit.unwrap_or(u128::MAX));
+            let energy = room.min(available_other[good]);
             available_other[good] -= energy;
-            shortfall -= energy;
             other_row[good] += energy;
-            let units = shortfall
+            let units = (room - energy)
                 .div_ceil(u128::from(kcal[good]))
                 .min(available[good]);
             row[good] = row[good].checked_add(units)?;
             available[good] -= units;
-            shortfall = shortfall.saturating_sub(units.checked_mul(u128::from(kcal[good]))?);
+            let counted = units
+                .checked_mul(u128::from(kcal[good]))?
+                .checked_add(energy)?
+                .min(limit.unwrap_or(u128::MAX));
+            counted_row[good] = counted_row[good].checked_add(counted)?;
+            shortfall = shortfall.saturating_sub(counted);
+            if limit.is_some() {
+                spoiling = spoiling.checked_add(counted)?;
+            }
         }
         assigned.push(row);
         assigned_other.push(other_row);
+        counted_rows.push(counted_row);
         remaining_entries.push(Entry {
             shortfall,
             share_ppm: entry.share_ppm,
@@ -604,6 +652,7 @@ pub fn assign_held_with_other(
     Some(HeldAssignment {
         assigned,
         assigned_other,
+        counted: counted_rows,
         entries: remaining_entries,
         limits: person_limits
             .iter()
@@ -669,41 +718,216 @@ pub fn meal_rows(
     Some(rows)
 }
 
-/// Place whole-unit orders, sharing held stock, good limits and trial room.
-#[must_use]
-pub fn convert_food(input: &FoodConversion<'_>) -> Option<Vec<u128>> {
-    if input.kcal.len() != input.held.len() || input.kcal.len() != input.other_kcal.len() {
-        return None;
+/// What a diet target makes of a household's food: what it counts on of what it has, and what it orders (CK-810).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoodUse {
+    /// Whole units to order, in good order.
+    pub orders: Vec<u128>,
+    /// Whole held units it counts on.
+    pub units: Vec<u128>,
+    /// Kcal it counts on of its pantry and other held energy.
+    pub other: Vec<u128>,
+    /// The kcal that both together earn. Food beyond the targets, or beyond the days it keeps, earns nothing.
+    pub counted: u128,
+}
+
+impl FoodUse {
+    /// What the known entries count on, with nothing ordered.
+    fn assigned(allocation: &HeldAssignment, goods: usize) -> Option<Self> {
+        let sum = |rows: &[Vec<u128>]| {
+            rows.iter().try_fold(vec![0_u128; goods], |mut sum, row| {
+                for (sum, amount) in sum.iter_mut().zip(row) {
+                    *sum = sum.checked_add(*amount)?;
+                }
+                Some(sum)
+            })
+        };
+        Some(Self {
+            orders: vec![0; goods],
+            units: sum(&allocation.assigned)?,
+            other: sum(&allocation.assigned_other)?,
+            counted: allocation
+                .counted
+                .iter()
+                .flatten()
+                .try_fold(0_u128, |sum, counted| sum.checked_add(*counted))?,
+        })
     }
-    let held_energy = input
-        .kcal
-        .iter()
-        .zip(input.held)
-        .zip(input.other_kcal)
-        .map(|((&kcal, &units), other)| other.checked_add(u128::from(kcal).checked_mul(units)?))
-        .collect::<Option<Vec<_>>>()?;
+}
+
+/// The orders of a diet without trials, with what its entries count on of the food at hand.
+#[must_use]
+pub fn food_without_trials(input: &FoodConversion<'_>, keep: KeepRoom<'_>) -> Option<FoodUse> {
     let allocation = assign_held_with_other(
         input.kcal,
         input.held,
         input.other_kcal,
         input.person_limits,
         input.entries,
+        Some(keep),
     )?;
+    let mut food = FoodUse::assigned(&allocation, input.kcal.len())?;
+    food.orders = orders_with_keep_days(
+        input.kcal,
+        keep.rates,
+        &allocation.limits,
+        keep.daily,
+        &allocation,
+    )?;
+    Some(food)
+}
+
+/// Place whole-unit orders, sharing held stock, good limits and trial room.
+#[must_use]
+pub fn convert_food(input: &FoodConversion<'_>) -> Option<FoodUse> {
+    let allocation = assign_held_with_other(
+        input.kcal,
+        input.held,
+        input.other_kcal,
+        input.person_limits,
+        input.entries,
+        None,
+    )?;
+    let mut food = FoodUse::assigned(&allocation, input.kcal.len())?;
     if input.trials.is_empty() {
-        return orders_without_trials(input.kcal, &allocation.limits, &allocation.entries);
+        food.orders = orders_without_trials(input.kcal, &allocation.limits, &allocation.entries)?;
+        return Some(food);
     }
-    let held_total = held_energy
+    let trials = input
+        .trials
         .iter()
-        .try_fold(0_u128, |sum, held| sum.checked_add(*held))?;
-    let room = input.total.saturating_sub(held_total);
-    let trials = trial_shortfalls(input.trials, &held_energy)?;
-    joint_orders(
+        .map(|trial| {
+            let (trial, _) = food.count_on_trial(input, trial, trial.shortfall, None)?;
+            Some(trial)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let room = input.total.saturating_sub(food.counted);
+    food.orders = joint_orders(
         room,
         input.kcal,
         &allocation.limits,
         &trials,
         &allocation.entries,
-    )
+    )?;
+    Some(food)
+}
+
+impl FoodUse {
+    /// Sets a trial against the food at hand, as far as `room` goes, and returns what it still lacks with the kcal counted, never more
+    /// than `cap`.
+    fn count_on_trial(
+        &mut self,
+        input: &FoodConversion<'_>,
+        trial: &Trial,
+        room: u128,
+        cap: Option<u128>,
+    ) -> Option<(Trial, u128)> {
+        let good = trial.good;
+        let unit = u128::from(*input.kcal.get(good)?);
+        // An unknown good is in no known entry, and has one trial.
+        if unit == 0 || self.units[good] > 0 || self.other[good] > 0 {
+            return None;
+        }
+        let other = room.min(input.other_kcal[good]);
+        let units = (room - other).div_ceil(unit).min(input.held[good]);
+        self.units[good] = units;
+        self.other[good] = other;
+        let full = units.checked_mul(unit)?.checked_add(other)?;
+        let counted = full.min(cap.unwrap_or(u128::MAX));
+        self.counted = self.counted.checked_add(counted)?;
+        let shortfall = trial.shortfall.saturating_sub(counted);
+        Some((Trial { good, shortfall }, counted))
+    }
+}
+
+/// A meal whose entries are filled as far as their own foods go.
+pub(crate) struct FilledEntries {
+    /// The kcal of each good on the plate.
+    pub(crate) eaten: Vec<u128>,
+    /// What the entries have left of the food that is theirs, by good.
+    pub(crate) spare: Vec<u128>,
+    /// The kcal that the entries lack.
+    pub(crate) lacking: u128,
+}
+
+/// Fill the entries of a meal of `realised` kcal from the food assigned to each, the one that lacks most first.
+#[must_use]
+pub(crate) fn fill_entries(
+    realised: u128,
+    targets: &[u128],
+    assigned: &[Vec<u128>],
+    members: &[Vec<usize>],
+    goods: usize,
+) -> Option<FilledEntries> {
+    if targets.len() != assigned.len()
+        || targets.len() != members.len()
+        || assigned.iter().any(|row| row.len() != goods)
+        || members.iter().flatten().any(|&good| good >= goods)
+    {
+        return None;
+    }
+    let sum = |amounts: &[u128]| {
+        amounts
+            .iter()
+            .try_fold(0_u128, |sum, value| sum.checked_add(*value))
+    };
+    if sum(targets)? > realised {
+        return None;
+    }
+    let mut deficits = targets.to_vec();
+    let mut remaining = assigned.to_vec();
+    let mut eaten = vec![0_u128; goods];
+    loop {
+        let next = (0..deficits.len())
+            .filter(|&index| {
+                deficits[index] > 0
+                    && members[index]
+                        .iter()
+                        .any(|&good| remaining[index][good] > 0)
+            })
+            .max_by(|&a, &b| deficits[a].cmp(&deficits[b]).then(b.cmp(&a)));
+        let Some(index) = next else { break };
+        for &good in &members[index] {
+            let amount = remaining[index][good].min(deficits[index]);
+            remaining[index][good] -= amount;
+            deficits[index] -= amount;
+            eaten[good] = eaten[good].checked_add(amount)?;
+        }
+    }
+    let spare = remaining
+        .into_iter()
+        .try_fold(vec![0_u128; goods], |mut sum, row| {
+            for (slot, amount) in sum.iter_mut().zip(row) {
+                *slot = slot.checked_add(amount)?;
+            }
+            Some(sum)
+        })?;
+    Some(FilledEntries {
+        eaten,
+        spare,
+        lacking: sum(&deficits)?,
+    })
+}
+
+/// Fill what a plate still lacks from each stock in turn, of every food in it the same part. Returns what is still lacking after them.
+#[must_use]
+pub(crate) fn fill_in_proportion(
+    eaten: &mut [u128],
+    mut left: u128,
+    stocks: &[&[u128]],
+) -> Option<u128> {
+    for stock in stocks {
+        let available = stock
+            .iter()
+            .try_fold(0_u128, |sum, amount| sum.checked_add(*amount))?;
+        let amount = left.min(available);
+        let portions = crate::apportion_food(amount, stock).ok()?;
+        for (total, portion) in eaten.iter_mut().zip(portions) {
+            *total = total.checked_add(portion)?;
+        }
+        left -= amount;
+    }
+    Some(left)
 }
 
 /// Allocate realised kcal among entry-assigned and then unassigned food.
@@ -716,65 +940,13 @@ pub fn meal_distribution(
     members: &[Vec<usize>],
     unassigned: &[u128],
 ) -> Option<Vec<u128>> {
-    if targets.len() != assigned.len()
-        || targets.len() != members.len()
-        || assigned.iter().any(|row| row.len() != unassigned.len())
-        || members
-            .iter()
-            .flatten()
-            .any(|&good| good >= unassigned.len())
-    {
-        return None;
-    }
-    let target_sum = targets
+    let FilledEntries {
+        mut eaten, spare, ..
+    } = fill_entries(realised, targets, assigned, members, unassigned.len())?;
+    let filled = eaten
         .iter()
-        .try_fold(0_u128, |sum, value| sum.checked_add(*value))?;
-    if target_sum > realised {
-        return None;
-    }
-    let mut deficits = targets.to_vec();
-    let mut remaining = assigned.to_vec();
-    let mut eaten = vec![0_u128; unassigned.len()];
-    let mut left = realised;
-    while left > 0 {
-        let next = (0..deficits.len())
-            .filter(|&index| {
-                deficits[index] > 0
-                    && members[index]
-                        .iter()
-                        .any(|&good| remaining[index][good] > 0)
-            })
-            .max_by(|&a, &b| deficits[a].cmp(&deficits[b]).then(b.cmp(&a)));
-        let Some(index) = next else { break };
-        for &good in &members[index] {
-            let amount = remaining[index][good].min(deficits[index]).min(left);
-            remaining[index][good] -= amount;
-            deficits[index] -= amount;
-            left -= amount;
-            eaten[good] = eaten[good].checked_add(amount)?;
-        }
-    }
-    for stock in [
-        unassigned.to_vec(),
-        remaining
-            .into_iter()
-            .try_fold(vec![0_u128; unassigned.len()], |mut sum, row| {
-                for (slot, amount) in sum.iter_mut().zip(row) {
-                    *slot = slot.checked_add(amount)?;
-                }
-                Some(sum)
-            })?,
-    ] {
-        let available = stock
-            .iter()
-            .try_fold(0_u128, |sum, amount| sum.checked_add(*amount))?;
-        let amount = left.min(available);
-        let portions = crate::apportion_food(amount, &stock).ok()?;
-        for (total, portion) in eaten.iter_mut().zip(portions) {
-            *total = total.checked_add(portion)?;
-        }
-        left -= amount;
-    }
+        .try_fold(0_u128, |sum, amount| sum.checked_add(*amount))?;
+    let left = fill_in_proportion(&mut eaten, realised - filled, &[unassigned, &spare])?;
     (left == 0).then_some(eaten)
 }
 

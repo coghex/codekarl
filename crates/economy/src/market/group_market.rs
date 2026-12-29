@@ -419,6 +419,7 @@ impl<'a> GroupMarket<'a> {
                             cloth_tier = Some(cloth_tier.map_or(row.tier, |t| t.min(row.tier)));
                         }
                         Destination::Household(g)
+                        | Destination::Mend { good: g, .. }
                         | Destination::Herd { good: g, .. }
                         | Destination::BuildingInput { good: g, .. }
                         | Destination::Job { good: g, .. }
@@ -687,7 +688,7 @@ impl<'a> GroupMarket<'a> {
         let hungry = self.participant_hungry(buyer);
         let use_index = self.sales_indexed_len == self.sales.len();
         let mut has_non_comfort = false;
-        let mut candidates: Vec<(usize, u128, usize, u128)> = Vec::new();
+        let mut candidates: Vec<(usize, usize, u128, usize, u128)> = Vec::new();
         for good in 0..goods_count {
             if hungry && self.rules.goods[good].kcal == 0 {
                 continue;
@@ -720,17 +721,22 @@ impl<'a> GroupMarket<'a> {
             let spare = self.participant_spare(buyer, good)?;
             let gap = want.saturating_sub(spare);
             let gap_val = gap.saturating_mul(self.day_price(buyer, good));
-            candidates.push((tier, gap_val, good, want));
+            candidates.push((tier, self.mend_place(buyer, good), gap_val, good, want));
         }
         let hold_comforts = round == 1 && has_non_comfort;
         if candidates.is_empty() {
             return Ok(());
         }
-        // Lowest funded tier first, then biggest gap valued at D, then lowest good index.
-        candidates.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+        // Lowest funded tier first, then the food that mends what the home is short of, then biggest gap valued at D, then lowest good index.
+        candidates.sort_by(|a, b| {
+            (a.0, a.1)
+                .cmp(&(b.0, b.1))
+                .then(b.2.cmp(&a.2))
+                .then(a.3.cmp(&b.3))
+        });
 
         let mut buyer_surpluses: Option<Vec<(u128, usize, u128)>> = None;
-        for (tier, _, good, want) in candidates {
+        for (tier, _, _, good, want) in candidates {
             if hold_comforts && tier >= 4 {
                 break;
             }
@@ -748,6 +754,24 @@ impl<'a> GroupMarket<'a> {
             }
         }
         Ok(())
+    }
+
+    /// The place of a food among those that the buyer has money for before the rest of its food (CK-799), and after them all for any
+    /// other good.
+    fn mend_place(&self, buyer: usize, good: usize) -> usize {
+        let participant = self.participants[buyer];
+        let ParticipantKind::Pop(pop) = participant.kind else {
+            return usize::MAX;
+        };
+        let rows = self.days[participant.local_place].book.funded.as_ref();
+        rows.and_then(|rows| rows.get(pop))
+            .and_then(|rows| {
+                rows.iter().position(|row| {
+                    row.funded > 0
+                        && matches!(row.destination, Destination::Mend { good: mends, .. } if mends == good)
+                })
+            })
+            .unwrap_or(usize::MAX)
     }
 
     /// The cheapest open sale of `good` that can fill some of the bid, the earlier on a tie, and what the buyer can quote for it.
@@ -2162,7 +2186,8 @@ impl<'a> GroupMarket<'a> {
                         Destination::Fuel
                         | Destination::ComfortFuel
                         | Destination::Clothing
-                        | Destination::Household(_) => {
+                        | Destination::Household(_)
+                        | Destination::Mend { .. } => {
                             let added_vol = if self.rules.goods[pg].stacked_outside {
                                 0
                             } else {

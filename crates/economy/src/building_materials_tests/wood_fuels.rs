@@ -541,7 +541,8 @@ fn shore_house_fixture(rules: &Rules, kind: &str, job: &str) -> EconomyState {
         u32::try_from(method).unwrap(),
         None,
         MATURE_PAYDAYS,
-    )];
+    )]
+    .into();
     building.method_levels = vec![0; def.methods.len()];
     building.method_levels[method] = 1;
     building.production_carries = vec![vec![0; rules.goods.len()]; def.methods.len()];

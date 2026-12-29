@@ -1,11 +1,11 @@
 //! Combined per-level settlement of pooled daily recipe work.
 
 use super::{
-    BTreeMap, BigInt, BuildingState, BuildingType, DataError, ExactRatio, ForecastTrace, JobPool,
-    OutputAttribution, RecipeInput, Rules, WorkInHand, carcass_value, credit_output,
-    credit_recipe_amount, exact_carcass_output, exact_carcass_work, fraction_value,
-    herd_standard_level, method_uses_input, missing_data, priced_outputs, settle_batch_method,
-    spend_carcass_exact, split_fraction, zero,
+    BTreeMap, BigInt, BuildingState, BuildingType, Cutting, DataError, ExactRatio, ForecastTrace,
+    JobPool, MilkMade, OutputAttribution, RecipeInput, Rules, WorkInHand, carcass_value,
+    credit_output, credit_recipe_amount, cut_carcass, exact_carcass_output, exact_carcass_work,
+    fraction_value, herd_standard_level, method_uses_input, milks, missing_data, priced_outputs,
+    settle_batch_method, split_fraction, zero,
 };
 
 /// Settle each method's recipes against one work budget and shared input ledgers.
@@ -32,7 +32,7 @@ pub(crate) fn settle_all_exact(
     soft_limits: &[Option<u64>],
     trace: Option<&mut ForecastTrace>,
     business_surplus: Option<&mut [u64]>,
-    milk_made: Option<&mut [ExactRatio]>,
+    milk_made: Option<MilkMade<'_>>,
 ) -> Result<(), DataError> {
     settle_all_exact_with_nominal(
         rules,
@@ -53,6 +53,7 @@ pub(crate) fn settle_all_exact(
         trace,
         business_surplus,
         milk_made,
+        None,
         None,
         None,
     )
@@ -80,9 +81,10 @@ pub(crate) fn settle_all_exact_with_nominal(
     soft_limits: &[Option<u64>],
     trace: Option<&mut ForecastTrace>,
     business_surplus: Option<&mut [u64]>,
-    milk_made: Option<&mut [ExactRatio]>,
+    milk_made: Option<MilkMade<'_>>,
     nominal: Option<&mut [BTreeMap<String, ExactRatio>]>,
     internal_consumed: Option<&mut [ExactRatio]>,
+    cutting: Option<Cutting<'_>>,
 ) -> Result<(), DataError> {
     settle_all_exact_combined(
         rules,
@@ -105,6 +107,7 @@ pub(crate) fn settle_all_exact_with_nominal(
         milk_made,
         nominal,
         internal_consumed,
+        cutting,
     )
 }
 
@@ -131,9 +134,10 @@ pub(crate) fn settle_all_exact_combined(
     soft_limits: &[Option<u64>],
     mut trace: Option<&mut ForecastTrace>,
     mut business_surplus: Option<&mut [u64]>,
-    mut milk_made: Option<&mut [ExactRatio]>,
+    mut milk_made: Option<MilkMade<'_>>,
     mut nominal: Option<&mut [BTreeMap<String, ExactRatio>]>,
     mut internal_consumed: Option<&mut [ExactRatio]>,
+    cutting: Option<Cutting<'_>>,
 ) -> Result<(), DataError> {
     if day_scale == 0
         || !(1..=12).contains(&month)
@@ -148,18 +152,32 @@ pub(crate) fn settle_all_exact_combined(
             .is_some_and(|surplus| surplus.len() != rules.herd_species.len())
         || milk_made
             .as_ref()
-            .is_some_and(|made| made.len() != rules.goods.len())
+            .is_some_and(|milk| milk.made.len() != rules.goods.len())
+        || cutting.as_ref().is_some_and(|cutting| {
+            let levels = building.level_records.len();
+            cutting.made.len() != levels
+                || cutting.speeds.is_some_and(|speeds| {
+                    speeds.len() != levels || speeds.iter().any(|speed| *speed <= zero())
+                })
+        })
     {
         return Err(missing_data("recipe.mixed".into(), "invalid dimensions"));
     }
+    let speeds = cutting.as_ref().and_then(|cutting| cutting.speeds);
+    if let Some(trace) = trace.as_deref_mut() {
+        trace.cutting_speeds = speeds.map(<[ExactRatio]>::to_vec);
+    }
     let mut made_by_method = vec![BTreeMap::new(); definition.methods.len()];
-    let mut output_attribution = nominal
-        .as_ref()
-        .map(|_| OutputAttribution::new(definition.methods.len(), building.level_records.len()));
+    let mut output_attribution = (nominal.is_some() || cutting.is_some()).then(|| {
+        let levels = building.level_records.len();
+        OutputAttribution::new(definition.methods.len(), levels, speeds)
+    });
     let mut attribution = BTreeMap::new();
     for (method_index, method) in definition.methods.iter().enumerate() {
         let made = &mut made_by_method[method_index];
-        if method.recipes.is_empty() {
+        if method.recipes.is_empty()
+            || milk_made.as_ref().is_some_and(|milk| milk.alone) && !milks(method)
+        {
             continue;
         }
         let working = building
@@ -246,15 +264,17 @@ pub(crate) fn settle_all_exact_combined(
             } else {
                 zero()
             };
-            let prior = output_attribution.as_ref().map(|_| made.clone());
-            let spent = spend_carcass_exact(&mut work, &mut capacity, made)?;
-            if let (Some(attribution), Some(prior)) = (output_attribution.as_mut(), prior) {
-                attribution.assign(method_index, &spent, &prior, made)?;
-            }
+            let spent = cut_carcass(
+                &mut work,
+                method_index,
+                &mut capacity,
+                made,
+                output_attribution.as_mut(),
+            )?;
             if let Some(trace) = trace.as_deref_mut()
                 && spent > zero()
             {
-                trace.consume(
+                trace.consume_cut(
                     method_index,
                     &spent,
                     &(&total_value * &spent / &total_work),
@@ -288,7 +308,7 @@ pub(crate) fn settle_all_exact_combined(
                 trace.as_deref_mut(),
                 output_attribution.as_mut(),
                 head_months,
-                milk_made.as_deref_mut(),
+                milk_made.as_mut().map(|milk| &mut *milk.made),
                 slaughter,
                 soft_limits,
                 business_surplus.as_deref_mut(),
@@ -512,7 +532,7 @@ pub(crate) fn settle_all_exact_combined(
                     RecipeInput::Milk(_) if !pantry_only => {
                         let index = species.expect("milk species was resolved");
                         let amount = (&capacity / work).min(head_months[index].clone());
-                        if let Some(milk_made) = milk_made.as_deref_mut() {
+                        if let Some(milk) = &mut milk_made {
                             for (id, quantity) in &recipe.outputs_milli {
                                 let good = rules
                                     .goods
@@ -521,7 +541,7 @@ pub(crate) fn settle_all_exact_combined(
                                     .ok_or_else(|| {
                                         missing_data("recipe.output".into(), "unknown output")
                                     })?;
-                                milk_made[good] += &amount
+                                milk.made[good] += &amount
                                     * ExactRatio::new(
                                         BigInt::from(*quantity) * BigInt::from(*share),
                                         1_000_000.into(),
@@ -616,13 +636,13 @@ pub(crate) fn settle_all_exact_combined(
                             } else {
                                 carcass_value(rules, prices, &in_hand)?
                             };
-                            let prior = output_attribution.as_ref().map(|_| made.clone());
-                            let spent = spend_carcass_exact(&mut in_hand, &mut capacity, made)?;
-                            if let (Some(attribution), Some(prior)) =
-                                (output_attribution.as_mut(), prior)
-                            {
-                                attribution.assign(method_index, &spent, &prior, made)?;
-                            }
+                            let spent = cut_carcass(
+                                &mut in_hand,
+                                method_index,
+                                &mut capacity,
+                                made,
+                                output_attribution.as_mut(),
+                            )?;
                             if let Some(trace) = trace.as_deref_mut() {
                                 let animal = rules
                                     .goods
@@ -633,7 +653,7 @@ pub(crate) fn settle_all_exact_combined(
                                 })?;
                                 let fraction = &spent / work;
                                 let price = ExactRatio::from(prices[animal]);
-                                let last = trace.consume(
+                                let last = trace.consume_cut(
                                     method_index,
                                     &spent,
                                     &(&value * &fraction),
@@ -691,6 +711,13 @@ pub(crate) fn settle_all_exact_combined(
                     }
                     _ => {}
                 }
+            }
+        }
+    }
+    if let (Some(cutting), Some(attribution)) = (cutting, output_attribution.as_mut()) {
+        for (target, cuts) in cutting.made.iter_mut().zip(&mut attribution.cuts) {
+            for (id, amount) in std::mem::take(cuts) {
+                *target.entry(id).or_insert_with(zero) += amount;
             }
         }
     }

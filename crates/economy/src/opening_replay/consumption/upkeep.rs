@@ -1,9 +1,9 @@
 //! Daily accrual of non-container annual upkeep purposes (design §7.1 item 5).
 
-use super::super::{Holding, add, calendar};
+use super::super::{Holding, add, calendar, workers_part::stock as held};
 use super::{draw::DayDraw, error};
 use crate::{
-    BuildingState, DataError, Rules,
+    DataError, Rules,
     supply::{Input, Purpose, reserve::upkeep_purposes},
 };
 use ck_sim::exact_ratio::ExactRatio as Q;
@@ -138,6 +138,8 @@ impl Plan {
         for (g, supply) in &self.members {
             while *balance >= *supply && held(&draw.place.buildings[b], *g) > 0 {
                 let kept = draw.make.kept[b][*g];
+                let store = held(&draw.place.buildings[b], *g);
+                draw.make.part.work(b, *g, 1, store)?;
                 draw.withdraw(source, *g, 1)?;
                 draw.make.used(b, *g, kept)?;
                 add(&mut draw.ledger.upkeep_opened[*g], 1)?;
@@ -154,11 +156,4 @@ impl Plan {
         }
         Ok(())
     }
-}
-
-fn held(building: &BuildingState, g: usize) -> u64 {
-    building
-        .storehouse_accounts
-        .as_ref()
-        .map_or(building.stock[g], |accounts| accounts.communal[g])
 }

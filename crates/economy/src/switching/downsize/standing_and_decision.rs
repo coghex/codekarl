@@ -124,8 +124,12 @@ pub(super) fn demand_snapshot(
             *total = total.saturating_sub(loss);
         }
     }
-    let others = base.burnt_elsewhere(building_index);
-    Ok(crate::switching::wanted_without(rules, base, &own).burning(&others))
+    Ok(crate::switching::wanted_without(
+        rules,
+        base,
+        building_index,
+        &own,
+    ))
 }
 
 /// A building as it stands on a look day: the demand snapshot, its owners and its yearly figure (CK-541 §3.2).
@@ -290,6 +294,7 @@ fn downsize_move(
         sources: Vec::new(),
         target: 0,
         grounds: Vec::new(),
+        feeders: Vec::new(),
         downsize: Some(removal_order(def, building, figures)),
     }
 }

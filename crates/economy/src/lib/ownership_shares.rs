@@ -7,13 +7,18 @@ use super::{
     missing_data, workshop_earnings::WorkshopEarnings,
 };
 
+/// The kind of people that owns a building of this `kind`, if one does.
+pub(crate) fn owner_kind(kind: &str) -> Option<&'static str> {
+    match kind {
+        kind if is_farm_like(kind) => Some("peasant"),
+        "monastery" | "nunnery" => Some("clergy"),
+        "demesne" => Some("noble"),
+        _ => None,
+    }
+}
+
 pub(super) fn opening_recipe_culture(pops: &[PopState], kind: &str) -> Option<String> {
-    let owner_kind = match kind {
-        kind if is_farm_like(kind) => "peasant",
-        "monastery" | "nunnery" => "clergy",
-        "demesne" => "noble",
-        _ => "",
-    };
+    let owner_kind = owner_kind(kind).unwrap_or_default();
     let largest = |owner_only: bool| {
         pops.iter()
             .enumerate()
@@ -84,6 +89,10 @@ pub fn resolve_owner_shares(
             .map_err(|_| missing_data("ownership".into(), "pop index overflow"))?;
         place.buildings[building_index].wage_arrears.remove(&slot);
         place.buildings[building_index].wage_current.remove(&slot);
+        place.buildings[building_index]
+            .workers_part
+            .drawn
+            .remove(&slot);
     }
     Ok(shares)
 }
@@ -554,6 +563,7 @@ pub(super) fn resolve_owner_shares_for(
     } else {
         buildings[building_index].abandoned = true;
         buildings[building_index].earnings = WorkshopEarnings::default();
+        buildings[building_index].recipe_state.church_light = 0;
     }
     update_recipe_culture(pops, &mut buildings[building_index], &shares);
     release_departed_maintenance_owners(&mut buildings[building_index]);
@@ -649,6 +659,7 @@ pub(crate) fn owner_shares_readonly_all_into(
 
 /// Memoized read-only equivalent of `resolve_owner_shares` sharing resolved entries and
 /// cumulative storehouse coverage across one immutable `PlaceState`.
+#[cfg(test)]
 pub(crate) fn resolved_owner_shares_cached<'a>(
     place: &PlaceState,
     building_index: usize,

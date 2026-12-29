@@ -276,6 +276,7 @@ fn half_used_and_half_sold_nets_the_rounded_sale() {
         &prices,
         &ample(&rules),
         &made,
+        &[],
         &used,
         &ident(made.len()),
     );
@@ -300,6 +301,7 @@ fn two_users_of_a_bought_good_split_its_rounded_bill() {
         &prices,
         &ample(&rules),
         &made,
+        &[],
         &used,
         &ident(made.len()),
     );
@@ -357,6 +359,7 @@ fn a_direct_use_leaves_no_home_milk_for_the_class_user_who_then_buys_the_cheaper
         &prices,
         &ample(&rules),
         &made,
+        &[],
         &used,
         &ident(made.len()),
     );
@@ -384,7 +387,15 @@ fn a_fixed_pick_that_loses_is_the_stated_one_sided_error() {
         vec![need(1, &[], Vec::new())],
     ];
     pick_class_needs(&rules, &prices, &needs, &mut made, &mut used);
-    let (credit, debit) = settle_values(&rules, &prices, &want, &made, &used, &ident(made.len()));
+    let (credit, debit) = settle_values(
+        &rules,
+        &prices,
+        &want,
+        &made,
+        &[],
+        &used,
+        &ident(made.len()),
+    );
     let net = credit.iter().fold(BigInt::from(0), |sum, item| sum + item)
         - debit.iter().fold(BigInt::from(0), |sum, item| sum + item);
     assert_eq!(net, BigInt::from(-10));
@@ -411,7 +422,15 @@ fn a_zero_price_gap_still_follows_the_cheapest_member() {
     pick_class_needs(&rules, &prices, &needs, &mut made, &mut used);
     assert_eq!(used[1].get(&sheep), Some(&R::from_integer(1.into())));
     assert!(!used[1].contains_key(&cow));
-    let (credit, debit) = settle_values(&rules, &prices, &want, &made, &used, &ident(made.len()));
+    let (credit, debit) = settle_values(
+        &rules,
+        &prices,
+        &want,
+        &made,
+        &[],
+        &used,
+        &ident(made.len()),
+    );
     let net = credit.iter().fold(BigInt::from(0), |sum, item| sum + item)
         - debit.iter().fold(BigInt::from(0), |sum, item| sum + item);
     assert_eq!(net, BigInt::from(0));
@@ -442,6 +461,7 @@ fn a_by_product_follows_the_physical_draw_of_its_own_map() {
         &prices,
         &ample(&rules),
         &made,
+        &[],
         &used,
         &ident(made.len()),
     );
@@ -505,6 +525,7 @@ fn the_live_opening_is_valued_on_the_snapshot_of_fixed_place_wants() {
             12,
             Some(768),
             &prices,
+            None,
         )
         .unwrap();
         // The place's wants for oats are fixed at 700, whatever the farm makes.

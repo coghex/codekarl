@@ -3943,16 +3943,31 @@ fn ck467_accepted_seed_768_reference() {
         // archive and the logs are unchanged.
         // CK-818 and CK-821 let monks do labourers' work and labourers work in workshops, camps and farms, and CK-823 brings the salt boilers
         // wood for their barrels, all from before the start on. The archive and the logs are unchanged.
+        // CK-793 has homes eat by their diet's shares, take fresh food first for what they lack and have second helpings of what will not keep,
+        // in the year before the start and after it, which changes the opening's economy. The archive and the logs are unchanged.
+        // CK-661 sends goods that do not fit along the owner's order, which changes the opening's economy. The archive and the logs are unchanged.
+        // CK-786 has a home plan its food, and keep its store, to the leanest month until the next harvest. Its two food records hold each
+        // month's first day and its other days apart, and a place saves its hour; all of it changes the opening's economy.
+        // CK-796 makes a worker's share of the food theirs from the day it is made, in the year before the start and after it, and a building saves
+        // it. That changes the opening's economy. The archive and the logs are unchanged.
+        // CK-810 has a building keep the food its owners' homes count on, and CK-796's later patches let a worker's home take at work any food it
+        // can pay for. Together they move the economy after the first noon only. The archive and the logs are unchanged. CK-822 changes nothing
+        // here: no one makes butter, cheese, cured fish or salted meat at the start.
+        // CK-797 has a home fetch, and fill a gap on its plate, by what it needs, which moves the economy after the first noon only.
         // CK-809 adds the boiling of bones, which adds only its empty entries. CK-825 counts hardwood in walls and tools by its weight, from
-        // the year before the start on. CK-820 adds soap and its washing comfort class, shifting monks' and nobles' ale shares in the year
-        // before the start on and adding its empty boiling recipe entry. The archive and the logs are unchanged.
+        // the year before the start on. The archive and the logs are unchanged.
+        // CK-801 has monasteries and nunneries burn light for their services, and CK-795 lets a hungry owner's home eat of what a building
+        // keeps for its recipes, both from the year before the start on. The archive and the logs are unchanged.
+        // CK-793 also rounds a home's helpings to whole calories without pushing a plate under a need's floor, and CK-820 adds soap to the
+        // comforts, which changes how much ale monks and nobles want; both from the year before the start on. The archive and the logs are
+        // unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_608,
                 0x8d28_45be_d297_f93a,
-                2_545_848_938_513_706_824,
+                0xeab8_b097_92cd_d8b8,
             )
         } else {
             (
@@ -3960,7 +3975,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_872,
                 0xe8ef_c2a9_a3c6_45ed,
-                11_494_191_704_862_092_810,
+                0xc31d_66ef_a234_3e6d,
             )
         };
         actuals.push((

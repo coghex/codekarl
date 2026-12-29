@@ -159,7 +159,7 @@ fn base_value(units: u128, base_price: u64) -> Option<u128> {
     units.checked_mul(u128::from(base_price))?.checked_mul(1000)
 }
 
-/// Goods one building lacks for repairs or a workshop's month, and the owner who pays for them.
+/// Goods one building lacks for repairs, a workshop's month or a church's services, and the owner who pays for them.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RepairOrder {
     pub(crate) building: usize,
@@ -198,6 +198,118 @@ fn building_repair_limits(
     )?;
     limits.leave_out_fuel_for_repairs(rules);
     Ok(limits)
+}
+
+/// Who pays for a building's orders: of the owners who are not short, the one whose list is worth most.
+struct Payers<'a> {
+    rules: &'a Rules,
+    place: &'a PlaceState,
+    locks: &'a PlaceEstateLocks,
+    parts: &'a BuildingParts,
+    /// What was worked out by household: the worth of its list and what it keeps, or nothing for one that is short.
+    known: std::collections::BTreeMap<usize, Option<(u128, Floors)>>,
+    owners: crate::ownership_shares::ReadonlyMemo,
+}
+
+impl<'a> Payers<'a> {
+    fn new(
+        rules: &'a Rules,
+        place: &'a PlaceState,
+        locks: &'a PlaceEstateLocks,
+        parts: &'a BuildingParts,
+    ) -> Self {
+        Self {
+            rules,
+            place,
+            locks,
+            parts,
+            known: std::collections::BTreeMap::new(),
+            owners: crate::ownership_shares::ReadonlyMemo::new(
+                place.buildings.len(),
+                place.pops.len(),
+            ),
+        }
+    }
+
+    /// The worth of the payer's list, the payer and what it keeps.
+    fn of(&mut self, building: usize) -> Result<Option<(u128, usize, Floors)>, DataError> {
+        let (rules, place) = (self.rules, self.place);
+        let shares = crate::ownership_shares::owner_shares_readonly_cached(
+            place,
+            building,
+            &mut self.owners,
+        )?;
+        let mut best: Option<(u128, usize, Floors)> = None;
+        for pop in (0..shares.len()).filter(|&pop| shares[pop] > 0) {
+            let known = if let Some(&known) = self.known.get(&pop) {
+                known
+            } else {
+                let floors = Floors::new(rules, place, pop)?;
+                let purse = Purse::new(rules, place, self.locks, self.parts, pop, floors)?;
+                let worth = purse.map(|purse| purse.worth(rules)).transpose()?;
+                let known = worth.map(|worth| (worth, floors));
+                self.known.insert(pop, known);
+                known
+            };
+            if let Some((worth, floors)) = known
+                && best.is_none_or(|(most, _, _)| worth > most)
+            {
+                best = Some((worth, pop, floors));
+            }
+        }
+        Ok(best)
+    }
+}
+
+/// One order for each church that is short of its month of light and has an owner who can pay: for the first light to burn that the payer
+/// `may_buy` and the church has room for, as far as that room goes (CK-801). A payer may buy only goods that are `wanted`.
+pub(crate) fn light_orders(
+    rules: &Rules,
+    place: &PlaceState,
+    locks: &PlaceEstateLocks,
+    parts: &BuildingParts,
+    wanted: impl Fn(usize) -> bool,
+    may_buy: impl Fn(usize, usize) -> bool,
+) -> Result<Vec<RepairOrder>, DataError> {
+    let base_prices: Vec<u64> = rules.goods.iter().map(|item| item.base_price).collect();
+    let mut payers = Payers::new(rules, place, locks, parts);
+    let mut orders = Vec::new();
+    for (building, lamps) in crate::church_light::lamps(rules, place)? {
+        let mut lights = crate::church_light::orders(rules, place, locks, building, lamps)?;
+        lights.retain(|&(good, _)| wanted(good));
+        if lights.is_empty() {
+            continue;
+        }
+        let Some((worth, payer, floors)) = payers.of(building)? else {
+            continue;
+        };
+        let capacity = crate::receipt_capacity_ml(rules, &place.buildings[building])?;
+        let mut room = crate::storage_capacity::BuildingRoomContext::new(
+            rules,
+            place,
+            building,
+            capacity,
+            &base_prices,
+        );
+        for (good, missing) in lights {
+            if !may_buy(payer, good) {
+                continue;
+            }
+            let units = room.room(rules, good, missing)?;
+            if units > 0 {
+                orders.push(RepairOrder {
+                    building,
+                    good,
+                    units,
+                    payer,
+                    worth,
+                    floors,
+                });
+                break;
+            }
+        }
+    }
+    Ok(orders)
 }
 
 /// Every building's orders for the `wanted` goods, as far as it has room and an owner can pay, by building and then good.
@@ -254,34 +366,11 @@ fn repair_orders_with_supply(
     let prices = &place.prices_milli;
     // Validating locks and building single-building supply views wait for a building with a payer.
     let mut locks_validated = false;
-    let mut worths = vec![None; place.pops.len()];
     let mut orders = Vec::new();
-    let mut owners_memo =
-        crate::ownership_shares::ReadonlyMemo::new(place.buildings.len(), place.pops.len());
+    let mut payers = Payers::new(rules, place, locks, parts);
     let base_prices: Vec<u64> = rules.goods.iter().map(|item| item.base_price).collect();
     for building in 0..place.buildings.len() {
-        let shares = crate::ownership_shares::owner_shares_readonly_cached(
-            place,
-            building,
-            &mut owners_memo,
-        )?;
-        let mut best: Option<(u128, usize, Floors)> = None;
-        for pop in (0..shares.len()).filter(|&pop| shares[pop] > 0) {
-            let known = if let Some(known) = worths[pop] {
-                known
-            } else {
-                let floors = Floors::new(rules, place, pop)?;
-                let purse = Purse::new(rules, place, locks, parts, pop, floors)?;
-                let worth = purse.map(|purse| purse.worth(rules)).transpose()?;
-                *worths[pop].insert(worth.map(|worth| (worth, floors)))
-            };
-            if let Some((worth, floors)) = known
-                && best.is_none_or(|(most, _, _)| worth > most)
-            {
-                best = Some((worth, pop, floors));
-            }
-        }
-        let Some((worth, payer, floors)) = best else {
+        let Some((worth, payer, floors)) = payers.of(building)? else {
             continue;
         };
         let (cache_place, bview) = repair_building_view(

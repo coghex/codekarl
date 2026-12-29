@@ -1,10 +1,10 @@
 //! Level replacement, carry validation and settlement of a proposed move.
 
 use super::{
-    BTreeMap, BuildingState, BuildingType, DataError, Date, LevelRecord, MoveLook, MovePlan,
-    PlaceState, PopState, Rules, add_counter_units, definition, derive_level_sums, is_land,
-    level_claim, level_job_pools, missing_data, monthly_forecast_values, seasonal_accounts,
-    settle_overflow, settle_sex_jobs, switching_heads_for, trim_and_rank_jobs_for_days,
+    BTreeMap, BuildingState, BuildingType, DataError, Date, LevelGroup, LevelRecord, PlaceState,
+    PopState, Rules, add_counter_units, definition, derive_level_sums, is_land, level_claim,
+    level_job_pools, missing_data, monthly_forecast_values, seasonal_accounts, settle_overflow,
+    settle_sex_jobs, switching_heads_for, trim_and_rank_jobs_for_days,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +32,43 @@ pub(super) struct SettlementContext<'a> {
     pub(super) seed: u64,
 }
 
+/// A level as a move founds it, not yet numbered.
+pub(super) fn new_level(
+    rules: &Rules,
+    def: &BuildingType,
+    method_index: usize,
+    ground: Option<String>,
+    planned: Option<&crate::ore_claims::OreClaim>,
+    date: (u16, u8),
+) -> Result<LevelRecord, DataError> {
+    let method = def
+        .methods
+        .get(method_index)
+        .ok_or_else(|| missing_data("switch.method".into(), "unknown method"))?;
+    let (ore_claim, ore_factor_pm) = level_claim(rules, method, planned);
+    Ok(LevelRecord {
+        ore_claim,
+        ore_factor_pm,
+        weight_pm: ore_factor_pm,
+        boat: None,
+        boat_wear: crate::boat_wear::BoatWear::default(),
+        paused: false,
+        number: 0,
+        method: u32::try_from(method_index)
+            .map_err(|_| missing_data("switch.method".into(), "method index exceeds u32"))?,
+        ground,
+        paydays: if method.grows { 0 } else { 13 },
+        unpaid_work: seasonal_accounts(rules, def, method),
+        upkeep_year: BTreeMap::new(),
+        unpaid_month: BTreeMap::new(),
+        shear_month: crate::upkeep::ShearMonth::default(),
+        last_switch: Some(date),
+        byproduct_carries: BTreeMap::new(),
+        paydays_at_pause: None,
+        paused_month: None,
+    })
+}
+
 /// Replace a set of levels and rebuild the pooled jobs once for the complete move.
 #[expect(
     clippy::too_many_arguments,
@@ -45,9 +82,7 @@ pub(super) fn replace_levels(
     def: &BuildingType,
     building_index: usize,
     sources: &[u32],
-    target_index: usize,
-    grounds: &[Option<String>],
-    ore_claims: &[crate::ore_claims::OreClaim],
+    groups: &[LevelGroup],
     year: u16,
     month: u8,
     prices: &[u64],
@@ -58,10 +93,6 @@ pub(super) fn replace_levels(
 ) -> Result<(), DataError> {
     let building = &mut buildings[building_index];
     let old_working = crate::working_method_levels(building)?;
-    let target = def
-        .methods
-        .get(target_index)
-        .ok_or_else(|| missing_data("switch.method".into(), "unknown method"))?;
     let records = &building.level_records;
     if sources
         .iter()
@@ -94,34 +125,21 @@ pub(super) fn replace_levels(
     building
         .level_records
         .retain(|record| !sources.contains(&record.number));
-    for (offset, ground) in grounds.iter().enumerate() {
-        let (ore_claim, ore_factor_pm) = level_claim(rules, target, ore_claims.get(offset));
-        building.level_records.insert(
-            insertion + offset,
-            LevelRecord {
-                ore_claim,
-                ore_factor_pm,
-                weight_pm: ore_factor_pm,
-                boat: None,
-                boat_wear: crate::boat_wear::BoatWear::default(),
-                paused: false,
-                number: 0,
-                method: u32::try_from(target_index).map_err(|_| {
-                    missing_data("switch.method".into(), "method index exceeds u32")
-                })?,
-                ground: ground.clone(),
-                paydays: if target.grows { 0 } else { 13 },
-                unpaid_work: seasonal_accounts(rules, def, target),
-                upkeep_year: BTreeMap::new(),
-                unpaid_month: BTreeMap::new(),
-                shear_month: crate::upkeep::ShearMonth::default(),
-                last_switch: Some((year, month)),
-                byproduct_carries: BTreeMap::new(),
-                paydays_at_pause: None,
-                paused_month: None,
-            },
-        );
+    let mut founded = Vec::new();
+    for group in groups {
+        for (index, ground) in group.grounds.iter().enumerate() {
+            let claim = group.ore_claims.get(index);
+            founded.push(new_level(
+                rules,
+                def,
+                group.method,
+                ground.clone(),
+                claim,
+                (year, month),
+            )?);
+        }
     }
+    building.level_records.splice(insertion..insertion, founded);
     for (index, record) in building.level_records.iter_mut().enumerate() {
         record.number = u32::try_from(index)
             .map_err(|_| missing_data("switch.level".into(), "level count exceeds u32"))?;
@@ -208,9 +226,7 @@ pub(super) fn candidate_for_move(
     def: &BuildingType,
     building_index: usize,
     sources: &[u32],
-    target: usize,
-    grounds: &[Option<String>],
-    ore_claims: &[crate::ore_claims::OreClaim],
+    groups: &[LevelGroup],
     year: u16,
     month: u8,
     prices: &[u64],
@@ -233,9 +249,7 @@ pub(super) fn candidate_for_move(
         def,
         building_index,
         sources,
-        target,
-        grounds,
-        ore_claims,
+        groups,
         year,
         month,
         prices,
@@ -250,6 +264,24 @@ pub(super) fn candidate_for_move(
         Some(snapshot),
     )?;
     Ok(buildings.swap_remove(building_index))
+}
+
+/// Whether a move founds a level on land.
+pub(super) fn founds_land(def: &BuildingType, groups: &[LevelGroup]) -> bool {
+    groups
+        .iter()
+        .any(|group| is_land(&def.methods[group.method]))
+}
+
+/// The species and the levels of the herding that a move takes up. No feeder keeps a herd, so there is one species at most.
+pub(super) fn founded_herd<'a>(
+    def: &'a BuildingType,
+    groups: &[LevelGroup],
+) -> Option<(&'a str, u64)> {
+    groups.iter().find_map(|group| {
+        let species = def.methods[group.method].herding.as_deref()?;
+        Some((species, group.grounds.len() as u64))
+    })
 }
 
 /// Makes the move the look chose for one building, at once: the level changes method and ground and starts over, the building's
@@ -267,8 +299,8 @@ pub(super) fn make_move(
     rules: &Rules,
     place: &mut PlaceState,
     building_index: usize,
-    entry: &MoveLook,
-    ore_claims: &[crate::ore_claims::OreClaim],
+    sources: &[u32],
+    groups: &[LevelGroup],
     year: u16,
     month: u8,
     prices: &[u64],
@@ -277,14 +309,7 @@ pub(super) fn make_move(
     seed: u64,
 ) -> Result<(), DataError> {
     let def = definition(rules, &place.buildings[building_index])?;
-    let target = &def.methods[entry.method];
     let forecast_place = place.clone();
-    let fallback = MovePlan {
-        ore_claims: Vec::new(),
-        sources: vec![entry.level],
-        grounds: vec![entry.ground.clone()],
-    };
-    let plan = entry.plan.as_ref().unwrap_or(&fallback);
     let when = ck_sim::GameTime::from_date(Date {
         year,
         month,
@@ -298,10 +323,8 @@ pub(super) fn make_move(
         &mut place.buildings,
         def,
         building_index,
-        &plan.sources,
-        entry.method,
-        &plan.grounds,
-        ore_claims,
+        sources,
+        groups,
         year,
         month,
         prices,
@@ -321,11 +344,8 @@ pub(super) fn make_move(
         building,
         def,
         &building.method_levels,
-        is_land(target),
-        target
-            .herding
-            .as_deref()
-            .map(|species| (species, plan.grounds.len() as u64)),
+        founds_land(def, groups),
+        founded_herd(def, groups),
     )?;
     let mut output = vec![0_u64; rules.goods.len()];
     if building.herds.len() == rules.herd_species.len() {

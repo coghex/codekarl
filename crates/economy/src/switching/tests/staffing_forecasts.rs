@@ -464,6 +464,7 @@ fn ck459_the_look_primes_raw_inputs_from_its_own_crew_and_active_levels() {
         place: &place,
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
+        spare: &[],
     };
     let made = current_joint_projection(
         &rules,
@@ -608,6 +609,7 @@ fn ck459_a_standing_strong_smith_raises_the_standing_recipe_forecasts() {
             place,
             quality: &crate::FarmlandQuality::uniform(1000),
             reserved: &reserved,
+            spare: &[],
         };
         current_joint_projection(
             &rules,
@@ -670,6 +672,7 @@ fn ck459_a_standing_strong_smith_raises_the_standing_recipe_forecasts() {
         place: &strong,
         quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
+        spare: &[],
     };
     let project = |staffed: &[ExactRatio], nominal_staffed: Option<&[ExactRatio]>| {
         joint_projection_with_upkeep(
@@ -780,6 +783,7 @@ fn ck657_a_full_store_stops_the_month_but_not_the_year() {
             place: &place,
             quality: &crate::FarmlandQuality::uniform(1000),
             reserved: &reserved,
+            spare: &[],
         };
         let look =
             current_joint_projection(&rules, building, def, 769, 4, &place.prices_milli, &context)

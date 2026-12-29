@@ -98,16 +98,21 @@ impl ComfortGroup {
             })
     }
 
+    /// The first `near_pm` thousandths of the store.
+    pub(crate) fn near(&self, near_pm: u16) -> Result<u128, DataError> {
+        Ok(self
+            .store
+            .checked_mul(u128::from(near_pm))
+            .ok_or_else(overflow)?
+            .div_ceil(1000))
+    }
+
     /// Whole units of the chosen member that fill the store's first `near_pm` thousandths, and those that fill the whole store.
     pub(crate) fn lack(&self, held: u128, near_pm: u16) -> Result<(u128, u128), DataError> {
         let Some(supply) = self.chosen.and_then(|good| self.supply(good)) else {
             return Ok((0, 0));
         };
-        let near = self
-            .store
-            .checked_mul(u128::from(near_pm))
-            .ok_or_else(overflow)?
-            .div_ceil(1000);
+        let near = self.near(near_pm)?;
         let units = |target: u128| target.saturating_sub(held).div_ceil(supply);
         Ok((units(near), units(self.store)))
     }
@@ -274,7 +279,8 @@ pub(crate) fn set_member_targets(
 }
 
 /// Brings a household's listed classes home in whole units, in the order they are burned: from its own account while the home's unlocked
-/// stock is under the store, then from the buildings it has a share in while what it holds is.
+/// stock is under the store, then from the buildings it has a share in while what it holds is. The month of light that a church keeps for
+/// its services comes last, and only while the home holds less than the near part of its store (CK-801).
 #[expect(
     clippy::too_many_arguments,
     reason = "The draw reads the same ownership, allowances and locks as the day's fuel and clothing."
@@ -302,20 +308,24 @@ pub(crate) fn draw_with_locks(
         if held >= group.store {
             continue;
         }
-        let view = if locks.is_empty() {
-            None
-        } else {
-            Some(locks.supply_view(place, rules).ok_or_else(fail)?)
-        };
-        let (_, protected) =
-            crate::building_supply_protection(rules, view.as_ref().unwrap_or(place), prices)?;
-        for building in crate::needs_draw_order(&place.buildings) {
+        let buildings = crate::unlocked_buildings(rules, place, locks).ok_or_else(fail)?;
+        let protected = crate::unlocked_supply_protection(rules, place, &buildings, prices)?;
+        let services =
+            crate::church_light::kept_from_homes(rules, place, prices, locks, &protected)?;
+        let near = group.near(rules.comfort_near_pm)?;
+        let order = crate::needs_draw_order(&place.buildings);
+        let passes = order.iter().map(|&building| (building, false));
+        let months = order
+            .iter()
+            .filter(|building| services.contains_key(building));
+        for (building, month) in passes.chain(months.map(|&building| (building, true))) {
             let shares = owners.get(building).ok_or_else(fail)?;
             if shares[pop_index] == 0 {
                 continue;
             }
+            let store = if month { near } else { group.store };
             for &(good, supply) in &group.members {
-                if held >= group.store {
+                if held >= store {
                     break;
                 }
                 let accounts = &place.buildings[building].storehouse_accounts;
@@ -330,13 +340,20 @@ pub(crate) fn draw_with_locks(
                     .building_available(building, crate::contracts::Resource::Good(key), physical)
                     .ok_or_else(fail)?
                     .saturating_sub(protected[building][good]);
-                let pool = crate::TurnPool::Free(good);
+                let kept = services.get(&building).map_or(0, |row| row[good]);
+                let pool = if month {
+                    available = available.min(kept);
+                    crate::TurnPool::WorkshopMonth(good)
+                } else {
+                    available = available.saturating_sub(kept);
+                    crate::TurnPool::Free(good)
+                };
                 if storehouse {
                     available = available.min(allowances[pop_index][good]);
                 } else {
                     available = turn.most(shares, building, pool, available);
                 }
-                let wanted = (group.store - held).div_ceil(supply).min(available.into());
+                let wanted = (store - held).div_ceil(supply).min(available.into());
                 let offered = u64::try_from(wanted).map_err(|_| fail())?;
                 let moved =
                     offered - crate::receive_pop(rules, &mut place.pops[pop_index], good, offered)?;
@@ -388,13 +405,6 @@ fn draw_account(
     locks: &crate::contracts::PlaceEstateLocks,
 ) -> Result<(), DataError> {
     let fail = || missing_data("comfort.account".into(), "invalid account or its age");
-    let Some(house) = place
-        .buildings
-        .iter()
-        .position(|building| building.storehouse_accounts.is_some())
-    else {
-        return Ok(());
-    };
     let owner = u32::try_from(pop_index).map_err(|_| fail())?;
     let mut home = 0_u128;
     for &(good, supply) in &group.members {
@@ -403,42 +413,45 @@ fn draw_account(
             .ok_or_else(fail)?;
         home += u128::from(free) * supply;
     }
-    for &(good, supply) in &group.members {
-        if home >= group.store {
-            break;
-        }
-        let physical = place.buildings[house]
-            .storehouse_accounts
-            .as_ref()
-            .and_then(|accounts| accounts.pops.get(pop_index)?.get(good).copied())
+    for house in crate::storehouses(&place.buildings) {
+        for &(good, supply) in &group.members {
+            if home >= group.store {
+                break;
+            }
+            let physical = place.buildings[house]
+                .storehouse_accounts
+                .as_ref()
+                .and_then(|accounts| accounts.pops.get(pop_index)?.get(good).copied())
+                .ok_or_else(fail)?;
+            let available = locks
+                .account_available(house, pop_index, good, physical)
+                .ok_or_else(fail)?;
+            let wanted = (group.store - home).div_ceil(supply).min(available.into());
+            let offered = u64::try_from(wanted).map_err(|_| fail())?;
+            let moved =
+                offered - crate::receive_pop(rules, &mut place.pops[pop_index], good, offered)?;
+            if moved == 0 {
+                continue;
+            }
+            let key = u32::try_from(good).map_err(|_| fail())?;
+            let before = place.pops[pop_index].stock[good] - moved;
+            let accounts = &mut place.buildings[house].recipe_state.account_spoilage;
+            let mut ages = accounts.remove(&owner).unwrap_or_default();
+            ages.transfer(
+                &mut place.pops[pop_index].consumption.stock_spoilage,
+                key,
+                physical,
+                moved,
+                before,
+                1,
+            )
             .ok_or_else(fail)?;
-        let available = locks
-            .account_available(house, pop_index, good, physical)
-            .ok_or_else(fail)?;
-        let wanted = (group.store - home).div_ceil(supply).min(available.into());
-        let offered = u64::try_from(wanted).map_err(|_| fail())?;
-        let moved = offered - crate::receive_pop(rules, &mut place.pops[pop_index], good, offered)?;
-        if moved == 0 {
-            continue;
+            if !ages.is_empty() {
+                accounts.insert(owner, ages);
+            }
+            crate::debit_storehouse(&mut place.buildings[house], Some(pop_index), good, moved)?;
+            home += u128::from(moved) * supply;
         }
-        let key = u32::try_from(good).map_err(|_| fail())?;
-        let before = place.pops[pop_index].stock[good] - moved;
-        let accounts = &mut place.buildings[house].recipe_state.account_spoilage;
-        let mut ages = accounts.remove(&owner).unwrap_or_default();
-        ages.transfer(
-            &mut place.pops[pop_index].consumption.stock_spoilage,
-            key,
-            physical,
-            moved,
-            before,
-            1,
-        )
-        .ok_or_else(fail)?;
-        if !ages.is_empty() {
-            accounts.insert(owner, ages);
-        }
-        crate::debit_storehouse(&mut place.buildings[house], Some(pop_index), good, moved)?;
-        home += u128::from(moved) * supply;
     }
     Ok(())
 }

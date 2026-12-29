@@ -32,7 +32,7 @@ fn fishing_after_switch_produces_in_its_first_season() {
     building.levels = 1;
     building.method_levels = vec![1, 0];
     building.production_carries = vec![vec![0; rules.goods.len()]; 2];
-    building.level_records = vec![crate::tests::level(0, 0, Some("pasture"), 13)];
+    building.level_records = vec![crate::tests::level(0, 0, Some("pasture"), 13)].into();
     building.level_records[0].unpaid_work = seasonal_accounts(&rules, def, &def.methods[0]);
     building.herds.clear();
     for entry in &mut building.employment {
@@ -87,6 +87,8 @@ fn fishing_after_switch_produces_in_its_first_season() {
         slow_start: z.clone(),
         herd_cost: z.clone(),
         surplus: SignedFraction::difference(&z, &z),
+        makes_more: true,
+        keeps_food: true,
     };
     let mut ledger =
         crate::PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
@@ -198,7 +200,8 @@ fn shore_gathering_forecasts_a_full_year_of_shells_for_each_house() {
             u32::try_from(index).unwrap(),
             None,
             13,
-        )];
+        )]
+        .into();
         let pool = level_job_pools(def, &building.method_levels)
             .unwrap()
             .into_iter()

@@ -134,14 +134,25 @@ fn ck744_supper_is_drawn_by_shares_in_either_order() {
         let mut state = farm(&rules, "peasant", 10_000, &[B, A]);
         assert_eq!(meal(&rules, &mut state, oats, stock), (vec![b, a], 0));
     }
-    // What the farm keeps back is not there for its owners.
+    // What the farm keeps back for its ale is not there for its owners, but for a tenth of it, B's share. B is hungry beside its sixty
+    // bushels and may eat of it (CK-795). Where A comes after B, the farm has made up from the free barley what B took of the ale's.
     let barley = fixtures::good(&rules, "barley");
-    for (hands, taken) in [([A, B], vec![540, 60]), ([B, A], vec![60, 540])] {
+    for hands in [[A, B], [B, A]] {
         let mut state = farm(&rules, "peasant", 10_000, &hands);
         let kept = kept_back(&rules, &mut state, "brewing", barley);
         assert!(kept > 0);
         let stock = kept + 600;
-        assert_eq!(meal(&rules, &mut state, barley, stock), (taken, kept));
+        let share = (kept * B + 5) / 10;
+        let made_up = if hands[0] == A { 0 } else { share };
+        let taken = hands.map(|hands| {
+            if hands == A {
+                540 - made_up
+            } else {
+                60 + share
+            }
+        });
+        let (drawn, left) = meal(&rules, &mut state, barley, stock);
+        assert_eq!((drawn, left), (taken.to_vec(), kept + made_up - share));
     }
 }
 
@@ -322,4 +333,26 @@ fn ck744_only_a_pass_at_a_shared_building_is_limited() {
     assert_eq!(turn.most(&[500, 500], 1, pool, 10), 5, "another building");
     assert_eq!(turn.most(&[1000, 0], 0, pool, 10), 10, "one owner");
     assert_eq!(OwnerTurn::outside().most(&[1, 999], 0, pool, 10), 10);
+}
+
+/// A home's lights are taken from each of its accounts, in building order (CK-661).
+#[test]
+fn a_home_takes_its_lights_from_every_account_it_has() {
+    let rules = roomy();
+    let tallow = fixtures::good(&rules, "tallow");
+    let mut state = farm(&rules, "clergy", 100, &[A, B]);
+    let place = &mut state.places[0];
+    let houses = [20, 30].map(|units| {
+        let house = swap_tests::storehouse(&rules, place);
+        swap_tests::account(place, house, 0, tallow, units);
+        house
+    });
+    crate::tests::prepare_test_people(place);
+    noon(&rules, &mut state, 9);
+    let place = &state.places[0];
+    assert_eq!(place.pops[0].stock[tallow], 50);
+    for house in houses {
+        let accounts = place.buildings[house].storehouse_accounts.as_ref();
+        assert_eq!(accounts.unwrap().pops[0][tallow], 0);
+    }
 }

@@ -113,6 +113,43 @@ fn hospitality_five_people_five_cells_three_clients_and_empty_lord_store() {
     assert!((diff_1_vs_3 * 5).abs_diff(lord_eaten) <= 5);
 }
 
+/// The figure the home keeps, which births read, is the same from its own meal and from its table for guests (CK-786).
+#[test]
+fn a_lords_table_reads_the_figure_a_meal_reads() {
+    let rules = fixtures::shipped();
+    let oats = good_index(&rules, "oats");
+    let mut state = hospitality_world(&rules, 1);
+    for pop in &mut state.places[0].pops {
+        pop.stock[oats] = 60;
+    }
+    let burn = crate::food_energy::household_burn(&rules, &state.places[0], 0)
+        .unwrap()
+        .total;
+    // A year of food comes on each first of October and nothing in the other months.
+    let mut year = crate::food_energy::YearFood::default();
+    year.first[9] = 365 * burn;
+    let mut meals = Vec::new();
+    for (month, day) in [(11, 30), (12, 2)] {
+        let mut state = state.clone();
+        let place = &mut state.places[0];
+        place.now = GameTime::from_date(date(768, month, day)).unwrap();
+        place.pops[0].consumption.food_history =
+            crate::food_energy::FoodHistory::of_year(&year, month).unwrap();
+        let held = u128::from(60 * rules.goods[oats].kcal);
+        let ahead = crate::food_energy::FoodAhead::of(&rules, place, 0).unwrap();
+        let leanest = ahead.leanest(held).unwrap();
+        assert!(leanest.days < 365);
+        // The meal goes by its own date, whatever the place's clock says.
+        state.places[0].now = GameTime::from_date(date(768, month, day - 1)).unwrap();
+        crate::run_daily_consumption(&rules, &mut state, date(768, month, day)).unwrap();
+        let kept = state.places[0].pops[0].consumption.sustainability;
+        assert_eq!(kept, leanest.figure(burn));
+        meals.push(leanest.days);
+    }
+    // The end of September, seen from both days.
+    assert_eq!(meals, [305, 303]);
+}
+
 #[test]
 fn hospitality_nursing_mother_and_infant_computed_once_across_clients() {
     let rules = fixtures::shipped();
@@ -557,8 +594,9 @@ fn ck612_hospitality_without_personal_ticking_goods_matches_accepted_state() {
     // CK-680 saves what a building has dug and may dig.
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
+    // CK-786 saves the two parts of each month's food and the hour the place is at, here that of the meal.
     // CK-820 adds a good, soap.
-    assert_eq!(digest, 16_211_535_955_288_482_989);
+    assert_eq!(digest, 0xd37c_8a32_1f41_0c32);
 }
 
 #[test]
@@ -1031,4 +1069,149 @@ fn ck744_a_lord_without_a_supper_of_his_own_keeps_his_share_wherever_he_stands()
         // The meal his clients leave uncovered is outside the pass, and he may take all that is there.
         assert_eq!(place.buildings[farm].stock[oats], if fed { 500 } else { 0 });
     }
+}
+
+/// A lord's place, and another where his client owns a farm with a curer and `fish` pounds of fish.
+fn lord_and_curer(rules: &Rules, fish: u64) -> EconomyState {
+    let mut state = hospitality_world(rules, 1);
+    let mut seat = state.places.remove(0);
+    let mut home = seat.clone();
+    let client = seat.pops.pop().unwrap();
+    home.id = "strand".into();
+    home.pops = vec![client];
+    let farm = crate::swap_tests::add_building(rules, &mut home, "farm", 1);
+    crate::swap_tests::own(&mut home, farm, 0, 2);
+    let kind = rules.buildings.iter().find(|kind| kind.id == "farm");
+    let mut methods = kind.unwrap().methods.iter();
+    let curing = methods.position(|method| method.id == "fish_curing");
+    let building = &mut home.buildings[farm];
+    building.method_levels.fill(0);
+    building.method_levels[curing.unwrap()] = 1;
+    crate::tests::sync_levels(rules, building);
+    for (id, units) in [("white_fish", fish), ("sea_salt", 50), ("hardwood", 20)] {
+        building.stock[good_index(rules, id)] = units;
+    }
+    for (id, units) in [("oats", 100), ("hardwood", 400)] {
+        home.pops[0].stock[good_index(rules, id)] = units;
+    }
+    crate::tests::prepare_test_people(&mut home);
+    state.places = vec![seat, home];
+    fixtures::seed_planning_cells(&mut state);
+    state
+}
+
+#[test]
+fn a_lord_eats_of_the_fish_that_his_clients_curer_and_helpings_left() {
+    use crate::daily_consumption::{ConsumptionPhase, run_consumption_phase};
+    let mut rules = fixtures::shipped();
+    crate::tests::flatten_pasture(&mut rules);
+    fixtures::enrich(&mut rules, "oats");
+    let fish = good_index(&rules, "white_fish");
+    // The lord eats by the client's diet, so the client eats fish too.
+    let diet = BTreeMap::from([("oats".into(), 500), ("fish".into(), 500)]);
+    rules.diet_profiles.insert("peasant".into(), diet);
+    // A cold home takes the farm's fuel first, so this curer needs none.
+    let farm = rules.buildings.iter_mut().find(|kind| kind.id == "farm");
+    let mut methods = farm.unwrap().methods.iter_mut();
+    let curing = methods.find(|method| method.id == "fish_curing").unwrap();
+    let fuel = crate::RecipeInput::Class("fuel".into());
+    for recipe in &mut curing.recipes {
+        recipe.extra_inputs.retain(|extra| extra.input != fuel);
+    }
+    let mut state = lord_and_curer(&rules, 2000);
+    let at = |hour| Date {
+        year: 768,
+        month: 12,
+        day: 2,
+        hour,
+    };
+    crate::run_noon_economy(&rules, &mut state, at(12)).unwrap();
+    for hour in 12..18 {
+        crate::run_trade_hour(&rules, &mut state, at(hour)).unwrap();
+    }
+    let before = state.clone();
+    let (ledger, rows) = crate::run_supper(&rules, &mut state, at(18), &BTreeMap::new()).unwrap();
+    assert_eq!(rows.len(), 8);
+    let opened = |row: &crate::daily_ledger::Segment, from: &str| row.left[from][fish];
+    // The curer works on what the client's plate left. The lord eats after it, of what the client then has, and what is opened for him is
+    // booked at the client's place.
+    assert!(opened(&rows[6], "inputs opened") > 0);
+    let client = (state.places[1].id.clone(), state.places[1].pops[0].id);
+    let [_, lords] = &ledger.pantry_meals[&client][..] else {
+        panic!("the client's meal and the lord's");
+    };
+    let lord = &state.places[0].pops[0];
+    let eaten: u128 = lords.eaten_kcal.iter().sum();
+    assert_eq!(eaten, u128::from(lord.consumption.last_food_eaten));
+    let taken = |good: &str| lords.opened_units[good_index(&rules, good)];
+    let fishes = (taken("white_fish"), taken("cured_fish"));
+    assert!(fishes.0 + fishes.1 > 0, "{fishes:?} of {eaten} kcal");
+    for (all, one) in rows[7].left["goods opened"].iter().zip(&lords.opened_units) {
+        assert!(all >= one);
+    }
+    assert!(rows[..4].iter().all(|row| row.closing == rows[0].opening));
+
+    let saved = &before.supper.pending.as_ref().unwrap().places;
+    let prices: Vec<_> = before
+        .places
+        .iter()
+        .map(|place| saved[&place.id].prices.clone())
+        .collect();
+    let mut again = before.clone();
+    let mut serial = Vec::new();
+    run_consumption_phase(
+        &rules,
+        &mut again,
+        at(18),
+        &prices,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        Some(&mut serial),
+        None,
+        false,
+        ConsumptionPhase::Supper,
+    )
+    .unwrap();
+    assert!((again, serial) == (state, rows));
+}
+
+#[test]
+fn a_lord_in_winter_fills_a_gap_on_his_plate_in_proportion() {
+    let mut rules = fixtures::shipped();
+    let [oats, cheese, ale] = ["oats", "cow_cheese", "ale"].map(|id| good_index(&rules, id));
+    let diet = [("oats", 400), ("dairy", 200), ("fish", 400)];
+    let diet = diet.map(|(id, share)| (id.to_owned(), share));
+    rules.diet_profiles.insert("noble".into(), diet.into());
+    let mut state = hospitality_world(&rules, 1);
+    // The client has little more than it eats itself.
+    let place = &mut state.places[0];
+    set_pop_people(&mut place.pops[1], 1, 0);
+    let burn = crate::food_energy::household_burn(&rules, place, 1).unwrap();
+    let mut pantry = vec![0; rules.goods.len()];
+    pantry[oats] = burn.total / 2 + 1000;
+    place.pops[1].consumption.pantry_kcal = pantry.clone();
+    // The lord has no fish. His oats have no vitamin A, his cheese has it, and his ale would spoil.
+    (pantry[oats], pantry[cheese], pantry[ale]) = (600_000, 60_000, 300);
+    place.pops[0].consumption.pantry_kcal = pantry;
+    let mut before = place.pops[0].clone();
+    let diet = crate::food_energy::meal_diet(&rules, place, 0, &place.prices_milli, None);
+
+    crate::run_daily_consumption(&rules, &mut state, date(768, 12, 4)).unwrap();
+    let lord = &state.places[0].pops[0].consumption;
+    let own: u64 = [oats, cheese, ale]
+        .iter()
+        .map(|&good| before.consumption.pantry_kcal[good] - lord.pantry_kcal[good])
+        .sum();
+    assert!(own > 0 && own < lord.last_food_eaten);
+    let eaten =
+        crate::food_energy::eat_kcal_with_diet(&rules, &mut before, own, diet.as_ref()).unwrap();
+    assert_eq!(lord.pantry_kcal, before.consumption.pantry_kcal);
+    assert_eq!(eaten[ale], 300);
+    // By the rule of his own supper all of the gap would be cheese.
+    assert!(
+        eaten[cheese] < u128::from(own / 3),
+        "{} of {own}",
+        eaten[cheese]
+    );
 }

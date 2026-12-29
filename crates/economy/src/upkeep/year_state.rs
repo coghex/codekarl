@@ -69,11 +69,11 @@ pub struct ShearMonth {
 /// The exact tool basis accumulated for the closing month's wool clip.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShearTools {
-    /// Total scheduled need.
+    /// Total scheduled need, with one thousandth of a tool for each day of work whose wear rounds to nothing (CK-778).
     pub need: ExactRatio,
     /// Need supplied with iron tools.
     pub iron: ExactRatio,
-    /// Need supplied with complete makeshift pairs.
+    /// Need that a stone and a stick from the ground stood in for.
     pub pairs: ExactRatio,
 }
 

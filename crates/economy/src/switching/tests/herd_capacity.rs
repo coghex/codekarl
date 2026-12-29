@@ -26,7 +26,8 @@ fn switch_hard_cap_kills_overflow_without_slaughter_yield() {
         u32::try_from(method).unwrap(),
         Some("pasture"),
         13,
-    )];
+    )]
+    .into();
     building.method_levels.fill(0);
     building.method_levels[method] = 1;
     building.herds.fill(0);
@@ -83,7 +84,8 @@ fn room_cut_reconciles_held_herd_immediately() {
             Some("pasture"),
             13,
         ),
-    ];
+    ]
+    .into();
     building.method_levels.fill(0);
     building.method_levels[cattle_method] = 2;
     building.levels = 2;
@@ -100,6 +102,7 @@ fn room_cut_reconciles_held_herd_immediately() {
         }],
         target: 0,
         grounds: vec![Some("pasture".into())],
+        feeders: Vec::new(),
         downsize: None,
     });
     test_offers(def, building);
@@ -167,7 +170,8 @@ fn herd_transition_enforces_the_hard_cap_and_adds_only_new_founders() {
         u32::try_from(method).unwrap(),
         Some("pasture"),
         13,
-    )];
+    )]
+    .into();
     farm.herds.fill(0);
     farm.herds[cattle] = 30;
     let (heads, slaughter, founders, deaths) =
@@ -195,7 +199,8 @@ fn herd_transition_enforces_the_hard_cap_and_adds_only_new_founders() {
         u32::try_from(method).unwrap(),
         Some("pasture"),
         13,
-    )];
+    )]
+    .into();
     farm.method_levels[method] = 1;
     let (heads, _, founders, _) = switching_heads_for(
         &rules,

@@ -72,8 +72,15 @@ fn look_through_the_quarter(rules: &Rules, state: &mut EconomyState) {
     for month in 1..=3 {
         for day in 1..=crate::days_in_month(770, month).unwrap() {
             let date = on(770, month, day);
-            crate::switching::plan_place_switches(rules, &mut state.places[0], &land, date, 0)
-                .unwrap();
+            crate::switching::plan_place_switches(
+                rules,
+                &mut state.places[0],
+                &land,
+                date,
+                0,
+                None,
+            )
+            .unwrap();
         }
     }
 }
@@ -317,6 +324,8 @@ fn a_trip_and_an_estate() {
     // A look's forecast loads a copy with `take` alone: it earns nothing, and a full record cannot make it fail.
     loading.buildings[index].earnings.running = i64::MAX;
     let mut forecast = loading.clone();
+    let none = PlaceEstateLocks::default();
+    let mut store = crate::food_lots::FoodStore::plain(&rules, &loading, &none, &prices).unwrap();
     let taken = crate::trade::take(
         &rules,
         &mut forecast,
@@ -328,6 +337,7 @@ fn a_trip_and_an_estate() {
         &loading.trade.jobs[0].stock,
         &mut crate::spoilage::Ages::default(),
         false,
+        &mut store,
     )
     .unwrap();
     assert_eq!(taken.goods[timber], 4);
@@ -340,6 +350,7 @@ fn a_trip_and_an_estate() {
         &prices,
         0,
         &PlaceEstateLocks::default(),
+        &mut store,
     )
     .unwrap();
     // One beam from the owner's own store and three from the wright; its lime is a material.

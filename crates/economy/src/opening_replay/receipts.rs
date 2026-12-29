@@ -3,12 +3,19 @@
 use std::rc::Rc;
 
 use super::{
-    Households, add, add_stock, caps::CapTable, make::MonthMake, salt_containers::SaltContainers,
+    Households, add, add_stock,
+    caps::CapTable,
+    error,
+    make::MonthMake,
+    salt_containers::SaltContainers,
+    workers_part::{WorkersPart, stock as own_stock},
 };
 use crate::{
-    BuildingState, DataError, Date, LandCounts, PlaceState, ReceiptCaps, Rules, alms_order,
+    BuildingState, DataError, Date, LandCounts, PlaceState, Reach, ReceiptCaps, Reckoned, Rooms,
+    Route, Rules, StorehouseAccounts, Surplus, alms_order,
     fuel::{Homes, Origin, Rounds, Schedule, SurplusDay, is_home_fuel},
-    is_craft_workshop, owner_shares_readonly, receive_pop,
+    give_away, is_craft_workshop, largest_remainder, open_to_surplus, owner_shares_readonly,
+    place_surplus, pop_store_accepts, receive_pop,
     stock_receipts::{ProjectedStock, storehouse_stock_with_communal},
     storehouse_physical_stock_checked,
     supply::reserve::{workshop_lacks, workshop_month},
@@ -22,6 +29,8 @@ pub(super) struct Receipts {
     building_other: Vec<Vec<u64>>,
     /// Own make that nobody had room for, stacked at its maker. It never joins the month's make (CK-686).
     stacked: Vec<Vec<u64>>,
+    /// What each pop's account at each storehouse received, by building, pop and good. No rows for other buildings.
+    pub(super) account_other: Vec<Vec<Vec<u64>>>,
     pub(super) pop_other: Vec<Vec<u64>>,
     historical_food: Vec<Vec<u64>>,
     pub(super) caps: Rc<CapTable>,
@@ -56,13 +65,10 @@ impl HomeDay {
         day: Date,
         start: Date,
     ) -> Result<Self, DataError> {
-        let owners = (0..place.buildings.len())
-            .map(|building| owner_shares_readonly(place, building).map(|(shares, _)| shares))
-            .collect::<Result<_, _>>()?;
         Ok(Self {
             day,
             start_month: start.month,
-            owners: Rc::new(owners),
+            owners: owners_of(place)?,
             schedule: Rc::new(Schedule::new(
                 rules,
                 place,
@@ -97,6 +103,14 @@ impl HomeDay {
     }
 }
 
+/// Who owns what, by building and pop. Routing reads it and never changes it.
+fn owners_of(place: &PlaceState) -> Result<Rc<Vec<Vec<u64>>>, DataError> {
+    (0..place.buildings.len())
+        .map(|building| owner_shares_readonly(place, building).map(|(shares, _)| shares))
+        .collect::<Result<_, _>>()
+        .map(Rc::new)
+}
+
 // Equality describes the books. Filling a shared cap table changes no receipt.
 impl PartialEq for Receipts {
     fn eq(&self, other: &Self) -> bool {
@@ -104,6 +118,7 @@ impl PartialEq for Receipts {
             && self.today_made == other.today_made
             && self.building_other == other.building_other
             && self.stacked == other.stacked
+            && self.account_other == other.account_other
             && self.pop_other == other.pop_other
             && self.historical_food == other.historical_food
     }
@@ -124,6 +139,14 @@ impl Receipts {
             today_made: vec![empty.clone(); place.buildings.len()],
             building_other: vec![empty.clone(); place.buildings.len()],
             stacked: vec![empty.clone(); place.buildings.len()],
+            account_other: place
+                .buildings
+                .iter()
+                .map(|building| {
+                    let accounts = building.storehouse_accounts.as_ref();
+                    vec![empty.clone(); accounts.map_or(0, |accounts| accounts.pops.len())]
+                })
+                .collect(),
             pop_other: vec![empty.clone(); place.pops.len()],
             historical_food: vec![empty; place.pops.len()],
             caps,
@@ -153,6 +176,31 @@ impl Receipts {
         self
     }
 
+    /// A storehouse's pop accounts with today's receipts in them.
+    fn add_accounts(
+        &self,
+        index: usize,
+        accounts: &mut StorehouseAccounts,
+    ) -> Result<(), DataError> {
+        for (account, received) in accounts.pops.iter_mut().zip(&self.account_other[index]) {
+            add_stock(account, received)?;
+        }
+        Ok(())
+    }
+
+    /// What each building's store takes in, by good.
+    pub(super) fn received(&self) -> Result<Vec<Vec<u64>>, DataError> {
+        let rows = self.today_own_make.iter().zip(&self.building_other);
+        rows.zip(&self.stacked)
+            .map(|((own, other), stacked)| {
+                let mut received = own.clone();
+                add_stock(&mut received, other)?;
+                add_stock(&mut received, stacked)?;
+                Ok(received)
+            })
+            .collect()
+    }
+
     pub(super) fn building_projection(
         &self,
         rules: &Rules,
@@ -163,6 +211,7 @@ impl Receipts {
         if let Some(accounts) = &mut building.storehouse_accounts {
             add_stock(&mut accounts.communal, &self.today_own_make[index])?;
             add_stock(&mut accounts.communal, &self.building_other[index])?;
+            self.add_accounts(index, accounts)?;
             building.stock = storehouse_physical_stock_checked(rules, accounts)?;
         } else {
             add_stock(&mut building.stock, &self.today_own_make[index])?;
@@ -185,8 +234,12 @@ impl Receipts {
             let mut communal = accounts.communal.clone();
             add_stock(&mut communal, &self.today_own_make[index])?;
             add_stock(&mut communal, &self.building_other[index])?;
+            let mut stock = storehouse_stock_with_communal(rules, accounts, &communal)?;
+            for received in &self.account_other[index] {
+                add_stock(&mut stock, received)?;
+            }
             Ok(ProjectedStock {
-                stock: storehouse_stock_with_communal(rules, accounts, &communal)?,
+                stock,
                 communal: Some(communal),
             })
         } else {
@@ -206,6 +259,16 @@ impl Receipts {
         rules: &Rules,
         place: &PlaceState,
     ) -> Result<Vec<usize>, DataError> {
+        self.alms_order_with(rules, place, None)
+    }
+
+    /// The homes that take alms, each with what it is `given` beside what it has and has been sent today.
+    fn alms_order_with(
+        &self,
+        rules: &Rules,
+        place: &PlaceState,
+        given: Option<&StorehouseAccounts>,
+    ) -> Result<Vec<usize>, DataError> {
         let mut pops = place.pops.clone();
         for (index, pop) in pops.iter_mut().enumerate() {
             add_stock(&mut pop.stock, &self.pop_other[index])?;
@@ -218,11 +281,16 @@ impl Receipts {
                 super::consumption::daily_kcal(rules, place, index)?
             };
         }
-        let storehouse = place
-            .buildings
-            .iter()
-            .find(|b| b.storehouse_accounts.is_some());
-        alms_order(rules, &pops, storehouse)
+        let mut accounts = Vec::new();
+        for (index, building) in place.buildings.iter().enumerate() {
+            if let Some(table) = &building.storehouse_accounts {
+                let mut table = table.clone();
+                self.add_accounts(index, &mut table)?;
+                accounts.push(table);
+            }
+        }
+        let accounts = accounts.iter().chain(given).collect::<Vec<_>>();
+        alms_order(rules, &pops, &accounts)
     }
 
     fn source_received(
@@ -295,6 +363,53 @@ impl Receipts {
         self.source_received(rules, place, source, good, u64::MAX)
     }
 
+    /// As [`Self::source_room`], once the units in `opened`, by good, have left the store.
+    pub(super) fn source_room_without(
+        &self,
+        rules: &Rules,
+        place: &PlaceState,
+        source: usize,
+        good: usize,
+        opened: &[u64],
+    ) -> Result<u64, DataError> {
+        let mut projected = self.projected_stock(rules, place, source)?;
+        projected.take_out(opened)?;
+        let caps = self.caps.at(source);
+        projected.own_make_accepts(rules, &place.buildings[source], good, u64::MAX, &caps)
+    }
+
+    /// How much of `units` of a building's own make past its store would find room today, as [`Self::route_from`] sends it (CK-822).
+    /// The day's receipts count, and nothing is booked.
+    pub(super) fn room_past_store(
+        &self,
+        rules: &Rules,
+        place: &PlaceState,
+        source: usize,
+        good: usize,
+        units: u64,
+    ) -> Result<u64, DataError> {
+        let rooms = HeldRooms {
+            receipts: self,
+            rules,
+            place,
+            good,
+        };
+        let mut reckoned = Reckoned::new(&rooms, good, units);
+        for index in 0..place.buildings.len() {
+            let room = self.downstream_received(rules, place, source, index, good, u64::MAX)?;
+            reckoned.taken_by(index, room);
+        }
+        let owners = self.owners(place)?;
+        Ok(units - reckoned.past_store(source, &owners)?)
+    }
+
+    fn owners(&self, place: &PlaceState) -> Result<Rc<Vec<Vec<u64>>>, DataError> {
+        match &self.homes {
+            Some(homes) => Ok(homes.owners.clone()),
+            None => owners_of(place),
+        }
+    }
+
     /// Room in the source and its eligible downstream receivers, measured on
     /// the same post-withdrawal snapshot with today's receipts already booked.
     #[cfg(test)]
@@ -363,6 +478,7 @@ impl Receipts {
         &mut self,
         rules: &Rules,
         place: &PlaceState,
+        part: &mut WorkersPart,
         source: usize,
         origin: Origin,
         (good, amount): (usize, u64),
@@ -375,10 +491,11 @@ impl Receipts {
             (good, amount),
             Cover::Schedule,
         )?;
-        let remaining = self.keep_own_make(rules, place, source, good, left)?;
+        let mut remaining = self.keep_own_make(rules, place, source, good, left)?;
         if remaining == 0 {
             return Ok(0);
         }
+        remaining -= self.pay_beyond(rules, place, part, source, good)?;
 
         // Measure each receiver on the same snapshot, including today's receipts.
         let mut rooms = Vec::new();
@@ -389,6 +506,52 @@ impl Receipts {
             }
         }
         self.share_out(good, rooms, remaining)
+    }
+
+    /// What the store cannot hold of the workers' part goes to their homes today, as pay, as far as they have room (CK-796). Returns what
+    /// they took. The rest has left the part and goes on as the owners'.
+    fn pay_beyond(
+        &mut self,
+        rules: &Rules,
+        place: &PlaceState,
+        part: &mut WorkersPart,
+        source: usize,
+        good: usize,
+    ) -> Result<u64, DataError> {
+        if part.coming(source, good) == 0 {
+            return Ok(0);
+        }
+        let mut held = own_stock(&place.buildings[source], good);
+        for received in [&self.today_own_make, &self.building_other, &self.stacked] {
+            add(&mut held, received[source][good])?;
+        }
+        let mut taken = 0;
+        for (pop, units) in part.beyond(source, good, held)?.into_iter().enumerate() {
+            let received = self.receive_home(rules, place, pop, good, units)?;
+            part.paid(source, good, pop, received)?;
+            taken += received;
+        }
+        Ok(taken)
+    }
+
+    /// Hold goods for a home's own stores, up to what it has room for, and return how much that is.
+    fn receive_home(
+        &mut self,
+        rules: &Rules,
+        place: &PlaceState,
+        home: usize,
+        good: usize,
+        units: u64,
+    ) -> Result<u64, DataError> {
+        if units == 0 {
+            return Ok(0);
+        }
+        let mut pop = place.pops[home].clone();
+        let held = &mut self.pop_other[home];
+        add_stock(&mut pop.stock, held)?;
+        let received = units - receive_pop(rules, &mut pop, good, units)?;
+        add(&mut held[good], received)?;
+        Ok(received)
     }
 
     /// Put into the source's own store what it takes, and return the rest.
@@ -547,7 +710,44 @@ impl Receipts {
         good: usize,
         amount: u64,
     ) -> Result<u64, DataError> {
-        self.route_from(rules, place, source, Origin::Raw, (good, amount), None)
+        let mut part = WorkersPart::new(rules, place)?;
+        self.route_from(
+            rules,
+            place,
+            &mut part,
+            (source, Origin::Raw),
+            (good, amount),
+            None,
+        )
+    }
+
+    /// The day's own output of a building, of which its workers have no part.
+    #[cfg(test)]
+    pub(super) fn route_alone(
+        &mut self,
+        rules: &Rules,
+        place: &PlaceState,
+        source: usize,
+        origin: Origin,
+        lot: (usize, u64),
+    ) -> Result<u64, DataError> {
+        let mut part = WorkersPart::new(rules, place)?;
+        self.route_output(rules, place, &mut part, source, origin, lot)
+    }
+
+    /// How much of `offered` surplus a building would take, with all that has come today.
+    fn surplus_room(
+        &self,
+        rules: &Rules,
+        place: &PlaceState,
+        index: usize,
+        good: usize,
+        offered: u64,
+    ) -> Result<u64, DataError> {
+        let building = &place.buildings[index];
+        let stock = self.projected_stock(rules, place, index)?;
+        let offered = open_to_surplus(rules, building, &stock.stock, good, offered)?;
+        stock.building_accepts(rules, building, good, offered, &self.caps.at(index))
     }
 
     /// What the workshops leave of a lot: for the homes' need, and for the containers of the salt pans if it is wood of a camp (CK-823).
@@ -632,52 +832,60 @@ impl Receipts {
         Ok(left)
     }
 
+    /// Hold a building's output for the day: the homes' part on schedule, the building, the local workplaces that lack the good and the
+    /// homes' need of fuel, then the building's owners and the common steps (CK-661). Returns what nobody took.
     fn route_from(
         &mut self,
         rules: &Rules,
         place: &PlaceState,
-        source: usize,
-        origin: Origin,
+        part: &mut WorkersPart,
+        (source, origin): (usize, Origin),
         (good, amount): (usize, u64),
         boilers: Option<&mut SaltContainers>,
     ) -> Result<u64, DataError> {
         add(&mut self.today_made[source][good], amount)?;
-        let left = self.route_operational(rules, place, source, origin, (good, amount))?;
+        let left = self.route_operational(rules, place, part, source, origin, (good, amount))?;
         let lot = (good, left);
-        let mut remaining =
-            self.cover_homes_and_boilers(rules, place, (source, origin), lot, boilers)?;
-        if remaining > 0 {
-            for index in self.historical_alms_order(rules, place)? {
-                if remaining == 0 {
-                    break;
-                }
-                let mut pop = place.pops[index].clone();
-                add_stock(&mut pop.stock, &self.pop_other[index])?;
-                let leftover = receive_pop(rules, &mut pop, good, remaining)?;
-                add(&mut self.pop_other[index][good], remaining - leftover)?;
-                remaining = leftover;
+        let left = self.cover_homes_and_boilers(rules, place, (source, origin), lot, boilers)?;
+        if left == 0 {
+            return Ok(0);
+        }
+        let owners = self.owners(place)?;
+        let mut goods = HeldSurplus {
+            receipts: self,
+            rules,
+            place,
+            good,
+            left,
+        };
+        if owners[source].iter().all(|share| *share == 0) {
+            for pop in goods.alms_order()? {
+                goods.give_pop(pop)?;
             }
+            goods.give_common_stock()?;
+            return Ok(goods.left);
         }
-        if remaining > 0
-            && let Some(index) = place
-                .buildings
-                .iter()
-                .position(|b| b.storehouse_accounts.is_some())
-        {
-            let accepted = self
-                .projected_stock(rules, place, index)?
-                .storehouse_accepts(
-                    rules,
-                    &place.buildings[index],
-                    None,
-                    good,
-                    remaining,
-                    &self.caps.at(index),
-                )?;
-            add(&mut self.building_other[index][good], accepted)?;
-            remaining -= accepted;
+        let parts = largest_remainder(left, &owners[source]).map_err(error)?;
+        let mut unplaced = 0;
+        for (owner, units) in parts.into_iter().enumerate() {
+            goods.left = units;
+            goods.give_pop(owner)?;
+            place_surplus(
+                &mut goods,
+                &Route {
+                    giver: owner,
+                    shares: &owners,
+                    left_out: Some(source),
+                    no_alms: &[],
+                    accounts: true,
+                    reach: Reach::Voucher,
+                },
+            )?;
+            unplaced += goods.left;
         }
-        Ok(remaining)
+        goods.left = unplaced;
+        give_away(&mut goods, Some(source), None, &[])?;
+        Ok(goods.left)
     }
 
     /// Route the day's own output of a building and return what is lost. Wood and turf that nobody has room for stay stacked at
@@ -686,11 +894,12 @@ impl Receipts {
         &mut self,
         rules: &Rules,
         place: &PlaceState,
+        part: &mut WorkersPart,
         source: usize,
         origin: Origin,
         lot: (usize, u64),
     ) -> Result<u64, DataError> {
-        self.route_and_stack(rules, place, source, origin, lot, None)
+        self.route_and_stack(rules, place, part, (source, origin), lot, None)
     }
 
     /// The same for what a building cuts, digs or gathers, of which the boilers of the place are offered containers.
@@ -698,23 +907,38 @@ impl Receipts {
         &mut self,
         rules: &Rules,
         place: &PlaceState,
+        part: &mut WorkersPart,
         source: usize,
         lot: (usize, u64),
         boilers: &mut SaltContainers,
     ) -> Result<u64, DataError> {
-        self.route_and_stack(rules, place, source, Origin::Raw, lot, Some(boilers))
+        self.route_and_stack(
+            rules,
+            place,
+            part,
+            (source, Origin::Raw),
+            lot,
+            Some(boilers),
+        )
     }
 
     fn route_and_stack(
         &mut self,
         rules: &Rules,
         place: &PlaceState,
-        source: usize,
-        origin: Origin,
+        part: &mut WorkersPart,
+        (source, origin): (usize, Origin),
         (good, amount): (usize, u64),
         boilers: Option<&mut SaltContainers>,
     ) -> Result<u64, DataError> {
-        let left = self.route_from(rules, place, source, origin, (good, amount), boilers)?;
+        let left = self.route_from(
+            rules,
+            place,
+            part,
+            (source, origin),
+            (good, amount),
+            boilers,
+        )?;
         if left == 0
             || rules.goods[good].stack_spoil_ppm.is_none()
             || place.buildings[source].storehouse_accounts.is_some()
@@ -754,7 +978,168 @@ impl Receipts {
         for (pop, stock) in place.pops.iter_mut().zip(pops) {
             pop.stock = stock;
         }
+        monthly_make.part.arrive(place)
+    }
+}
+
+/// What the day's receipts have left of each store's room for a good.
+struct HeldRooms<'a> {
+    receipts: &'a Receipts,
+    rules: &'a Rules,
+    place: &'a PlaceState,
+    good: usize,
+}
+
+impl Rooms for HeldRooms<'_> {
+    fn rules(&self) -> &Rules {
+        self.rules
+    }
+
+    fn buildings(&self) -> &[BuildingState] {
+        &self.place.buildings
+    }
+
+    fn home(&self, pop: usize) -> Result<u64, DataError> {
+        let home = &self.place.pops[pop];
+        let mut stock = home.stock.clone();
+        add_stock(&mut stock, &self.receipts.pop_other[pop])?;
+        let people = home
+            .workers
+            .checked_add(home.dependents)
+            .ok_or_else(|| error("home size overflow"))?;
+        pop_store_accepts(self.rules, people, &stock, self.good, u64::MAX)
+    }
+
+    fn building(&self, index: usize) -> Result<u64, DataError> {
+        self.receipts
+            .surplus_room(self.rules, self.place, index, self.good, u64::MAX)
+    }
+
+    fn storehouse(&self, index: usize, account: Option<usize>) -> Result<u64, DataError> {
+        self.receipts
+            .projected_stock(self.rules, self.place, index)?
+            .storehouse_accepts(
+                self.rules,
+                &self.place.buildings[index],
+                account,
+                self.good,
+                u64::MAX,
+                &self.receipts.caps.at(index),
+            )
+    }
+
+    fn alms_order(&self, given: &StorehouseAccounts) -> Result<Vec<usize>, DataError> {
+        self.receipts
+            .alms_order_with(self.rules, self.place, Some(given))
+    }
+}
+
+/// A surplus of the day's output. It fits what the day's receipts have left, and waits with them for the commit.
+struct HeldSurplus<'a> {
+    receipts: &'a mut Receipts,
+    rules: &'a Rules,
+    place: &'a PlaceState,
+    good: usize,
+    left: u64,
+}
+
+impl HeldSurplus<'_> {
+    /// Offer everything left to the common stock of the place's first storehouse. Only an ownerless building's goods go there.
+    fn give_common_stock(&mut self) -> Result<(), DataError> {
+        let Some(index) = self
+            .place
+            .buildings
+            .iter()
+            .position(|building| building.storehouse_accounts.is_some())
+        else {
+            return Ok(());
+        };
+        let received = self.storehouse_room(index, None)?;
+        add(
+            &mut self.receipts.building_other[index][self.good],
+            received,
+        )?;
+        self.left -= received;
         Ok(())
+    }
+
+    fn storehouse_room(&self, index: usize, account: Option<usize>) -> Result<u64, DataError> {
+        self.receipts
+            .projected_stock(self.rules, self.place, index)?
+            .storehouse_accepts(
+                self.rules,
+                &self.place.buildings[index],
+                account,
+                self.good,
+                self.left,
+                &self.receipts.caps.at(index),
+            )
+    }
+}
+
+impl Surplus for HeldSurplus<'_> {
+    fn rules(&self) -> &Rules {
+        self.rules
+    }
+
+    fn buildings(&self) -> &[BuildingState] {
+        &self.place.buildings
+    }
+
+    fn good(&self) -> usize {
+        self.good
+    }
+
+    fn left(&self) -> u64 {
+        self.left
+    }
+
+    fn room(&self, index: usize) -> Result<u64, DataError> {
+        self.receipts
+            .surplus_room(self.rules, self.place, index, self.good, self.left)
+    }
+
+    fn give_building(&mut self, index: usize, offered: u64) -> Result<(), DataError> {
+        if offered == 0 {
+            return Ok(());
+        }
+        let received = self.room(index)?.min(offered);
+        add(
+            &mut self.receipts.building_other[index][self.good],
+            received,
+        )?;
+        self.left -= received;
+        Ok(())
+    }
+
+    fn give_account(&mut self, index: usize, pop: usize) -> Result<(), DataError> {
+        if self.left == 0 {
+            return Ok(());
+        }
+        let received = self.storehouse_room(index, Some(pop))?;
+        if received > 0 {
+            add(
+                &mut self.receipts.account_other[index][pop][self.good],
+                received,
+            )?;
+            self.left -= received;
+        }
+        Ok(())
+    }
+
+    fn give_pop(&mut self, index: usize) -> Result<(), DataError> {
+        if self.left == 0 {
+            return Ok(());
+        }
+        let (rules, place) = (self.rules, self.place);
+        self.left -= self
+            .receipts
+            .receive_home(rules, place, index, self.good, self.left)?;
+        Ok(())
+    }
+
+    fn alms_order(&self) -> Result<Vec<usize>, DataError> {
+        self.receipts.historical_alms_order(self.rules, self.place)
     }
 }
 

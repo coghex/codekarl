@@ -815,8 +815,21 @@ impl crate::EconomyState {
         rules: &Rules,
         place: usize,
         pop: usize,
+        plan: Plan,
+        now: u64,
+    ) -> Result<u64, DataError> {
+        self.order_trade_at(rules, place, pop, plan, now, None)
+    }
+
+    /// [`Self::order_trade`] at a latitude: the home keeps the food that its orders for the sun there count on.
+    pub(crate) fn order_trade_at(
+        &mut self,
+        rules: &Rules,
+        place: usize,
+        pop: usize,
         mut plan: Plan,
         now: u64,
+        latitude_e4: Option<i32>,
     ) -> Result<u64, DataError> {
         let entry = || "trade.order_trade".to_owned();
         if now > trade::last_hour() {
@@ -872,7 +885,11 @@ impl crate::EconomyState {
             given_up: None,
         });
         let index = staged.trade.jobs.len() - 1;
-        trade::fill_job_with_locks(rules, &mut staged, &state.prices_milli, index, &locks)?;
+        let prices = &state.prices_milli;
+        let cultures = &self.culture_goods;
+        let mut store =
+            crate::food_lots::FoodStore::now(rules, state, &locks, prices, cultures, latitude_e4)?;
+        trade::fill_job_with_locks(rules, &mut staged, prices, index, &locks, &mut store)?;
         self.supper.interval_flow(
             &staged.id,
             "new job goods collected",

@@ -248,3 +248,63 @@ fn sales_index_synchronizes_direct_pushes_normal_posts_and_prunes_closed() {
     let _ = market.settle_round(1).unwrap();
     assert!(!market.sales_by_good[oats].contains(&0));
 }
+
+#[test]
+fn the_food_that_mends_is_bid_for_first_until_it_is_bought() {
+    let (rules, mut place) = fixture();
+    let [barley, fish] = ["barley", "white_fish"].map(|id| good(&rules, id));
+    set_price(&rules, &mut place, "barley", 30);
+    spare(&rules, &mut place, CLERGY, "barley", 25);
+    let row = |units, destination| Want {
+        tier: 1,
+        units,
+        value: units * 30,
+        funded: units,
+        funded_value: units * 30,
+        destination,
+    };
+    let bid_for = |rows: &[Want]| {
+        let mut group = group(&rules, &place);
+        group.days[0].book.funded.as_mut().unwrap()[PEASANT] = rows.to_vec();
+        let part = |pop| {
+            let kind = ParticipantKind::Pop(pop);
+            group.participants.iter().position(|part| part.kind == kind)
+        };
+        let (buyer, seller) = (part(PEASANT).unwrap(), part(CLERGY).unwrap());
+        for (id, good) in [barley, fish].into_iter().enumerate() {
+            group.sales.push(Sale {
+                id,
+                seller,
+                local_place: 0,
+                good,
+                ask: 30,
+                amount: 25,
+                bids: Vec::new(),
+            });
+        }
+        group.place_bid_turn(2, buyer, None).unwrap();
+        let bids = group.sales.iter().filter(|sale| !sale.bids.is_empty());
+        bids.map(|sale| sale.good).collect::<Vec<_>>()
+    };
+    let mend = |good, units| row(units, Destination::Mend { good, rank: 0 });
+    let much = row(20, Destination::Household(barley));
+    let little = row(10, Destination::Household(fish));
+    assert_eq!(bid_for(&[much, little]), [barley]);
+    // Far more barley is lacking, and yet the fish comes first while its first units are to buy.
+    assert_eq!(bid_for(&[mend(fish, 5), much, little]), [fish]);
+    let bought = Want {
+        funded: 0,
+        funded_value: 0,
+        ..mend(fish, 5)
+    };
+    assert_eq!(bid_for(&[bought, much, little]), [barley]);
+    // What a workshop lacks of it has no such place.
+    let inputs = Destination::BuildingInput {
+        building: 0,
+        good: fish,
+    };
+    assert_eq!(bid_for(&[row(5, inputs), much, little]), [barley]);
+    // Of two foods that mend, the first by worth.
+    let two = [mend(fish, 5), mend(barley, 20)];
+    assert_eq!(bid_for(&two), [fish]);
+}

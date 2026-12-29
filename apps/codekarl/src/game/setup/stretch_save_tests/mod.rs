@@ -584,6 +584,7 @@ fn engineered_start(
                     }],
                     target: u32::try_from(cattle).unwrap(),
                     grounds: vec![Some("pasture".to_owned())],
+                    feeders: Vec::new(),
                     downsize: None,
                 });
             }

@@ -63,8 +63,16 @@ fn ck519_first_day_wages_take_make_before_the_recipe() {
     let place = &mut state.places[0];
     place.prices_milli[barley] = 1;
     let farm = &mut place.buildings[0];
-    farm.stock[barley] = 30;
-    farm.monthly_make.insert(u32::try_from(barley).unwrap(), 30);
+    // Its owners leave the barley of the recipe's next thirty days and take what is past it (CK-795).
+    let mut held = vec![0; rules.goods.len()];
+    held[barley] = 1_000;
+    let month =
+        crate::supply::reserve::month_at_payday(&rules, farm, 768, &place.prices_milli, &held)
+            .unwrap()[barley];
+    assert!((1..1_000).contains(&month), "{month}");
+    farm.stock[barley] = month + 10;
+    farm.monthly_make
+        .insert(u32::try_from(barley).unwrap(), month + 10);
     farm.wage_offers.insert("peasant_labour".into(), 10);
     place
         .trade
@@ -93,8 +101,53 @@ fn ck519_first_day_wages_take_make_before_the_recipe() {
         .find(|segment| segment.phase == crate::daily_ledger::Phase::Processing)
         .unwrap();
     assert_eq!(payday.left["wages allocated"][barley], 10);
-    assert_eq!(processing.left["inputs opened"][barley], 20);
+    assert_eq!(processing.left["inputs opened"][barley], 20, "{month}");
     assert!(day.reconciles(true));
+}
+
+/// What the owners leave at payday is ordinary stock after it: the day goes on as if nothing had been due to them (CK-795).
+#[test]
+fn the_month_that_owners_leave_at_payday_is_held_no_longer() {
+    let (mut rules, state) = live_day_fixture();
+    let barley = crate::fixtures::good(&rules, "barley");
+    let kind = rules.buildings.iter_mut().find(|kind| kind.id == "farm");
+    let mut methods = kind.unwrap().methods.iter_mut();
+    let method = methods.find(|method| method.id == "test_oat_processor");
+    method.unwrap().recipes[0].input = crate::RecipeInput::Good("barley".into());
+    let after_a_day = |offer: u64, days: u64| {
+        let mut state = state.clone();
+        let place = &mut state.places[0];
+        place.prices_milli[barley] = 1;
+        place.pops[0].stock.fill(0);
+        let farm = &mut place.buildings[0];
+        farm.stock.fill(0);
+        farm.stock[barley] = 20;
+        farm.monthly_make = BTreeMap::from([(u32::try_from(barley).unwrap(), 20)]);
+        farm.wage_offers.insert("peasant_labour".into(), offer);
+        let worked = (0, 0, "peasant_labour".into());
+        let all = &mut place.trade.worked_days_millionths;
+        all.insert(worked, days * 1_000_000);
+        let date = ck_sim::Date {
+            year: 768,
+            month: 4,
+            day: 1,
+            hour: 12,
+        };
+        let ledger = crate::run_daily_economy(&rules, &mut state, date).unwrap();
+        let day = ledger.places[0].daily.as_ref().unwrap();
+        let mut segments = day.segments.iter();
+        let payday = segments.find(|segment| segment.phase == crate::daily_ledger::Phase::Payday);
+        assert_eq!(payday.unwrap().left["wages allocated"][barley], 0);
+        let place = &state.places[0];
+        let home = &place.pops[0];
+        (
+            place.buildings[0].stock.clone(),
+            home.stock.clone(),
+            home.consumption.pantry_kcal.clone(),
+            home.consumption.last_food_eaten,
+        )
+    };
+    assert_eq!(after_a_day(10, 31), after_a_day(10, 0));
 }
 
 #[test]
@@ -391,8 +444,8 @@ fn a_recipes_surplus_fuel_is_shared_by_the_need_of_its_day() {
         .map(|good| good.base_price)
         .collect::<Vec<_>>();
     // Only October has degree-hours: 26 in 31 days. From the 1st the year ahead has all of them in one run, a thousandth of a load a
-    // person. From the 31st it has 1 day and 30 days, which come to nothing, and the wood is alms.
-    for (day, expected) in [(1, [1, 1, 1, 1]), (31, [0, 0, 4, 0])] {
+    // person. From the 31st it has 1 day and 30 days, which come to nothing, and the wood is the owners', nine parts to one.
+    for (day, expected) in [(1, [1, 1, 1, 1]), (31, [4, 0, 0, 0])] {
         let (mut place, farm) =
             crate::fuel::surplus::tests::four_homes(&rules, "farm", "butter_making");
         for pop in &mut place.pops {

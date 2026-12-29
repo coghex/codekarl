@@ -800,7 +800,7 @@ impl PlaceAssetStage {
         })
     }
 
-    /// Receive into personal stock, eligible owned buildings and owned storehouse accounts, then optionally overflow.
+    /// Receive into personal stock, then into the pop's other own stores in the owner's order, then optionally overflow.
     /// Call on a cloned place with `overflow` false to check a potential initial payment can fit in full.
     pub fn receive_good(
         &self,
@@ -882,8 +882,7 @@ impl PlaceAssetStage {
             Vec::new()
         };
         let personal_before = *next.pops.get(pop)?.stock.get(good)?;
-        let mut remaining =
-            crate::receive_pop(rules, next.pops.get_mut(pop)?, good, offered).ok()?;
+        let remaining = crate::receive_pop(rules, next.pops.get_mut(pop)?, good, offered).ok()?;
         age_next.transfer(
             &mut next.pops[pop].consumption.stock_spoilage,
             key,
@@ -892,91 +891,33 @@ impl PlaceAssetStage {
             personal_before,
             1,
         )?;
-        let mut owned_buildings = next
-            .buildings
-            .iter()
-            .enumerate()
-            .filter_map(|(index, building)| {
-                (self.shares[index][pop] > 0 && building.storehouse_accounts.is_none())
-                    .then_some(index)
-            })
-            .collect::<Vec<_>>();
-        owned_buildings.sort_by_key(|&index| {
-            let building = &next.buildings[index];
-            let tier = match building.kind.as_str() {
-                "granary" if building.storage.is_some() => 1,
-                "barn" if building.storage.is_some() => 2,
-                _ => 0,
-            };
-            (
-                tier,
-                std::cmp::Reverse(if tier == 0 {
-                    0
+        let personal = offered - remaining;
+        // The contract's own shares decide what the pop owns, as they do when it pays.
+        let mut goods = crate::LiveSurplus::new(
+            rules,
+            &mut next.pops,
+            &mut next.buildings,
+            good,
+            remaining,
+            &mut age_next,
+        )
+        .ok()?;
+        let placed = crate::place_surplus(
+            &mut goods,
+            &crate::Route {
+                giver: pop,
+                shares: &self.shares,
+                left_out: None,
+                no_alms: &[],
+                accounts: true,
+                reach: if overflow {
+                    crate::Reach::Alms
                 } else {
-                    self.shares[index][pop]
-                }),
-                index,
-            )
-        });
-        for index in owned_buildings {
-            if remaining == 0 {
-                break;
-            }
-            let building = &mut next.buildings[index];
-            let before = *building.stock.get(good)?;
-            let from = remaining;
-            // A workshop of the receiver takes only what other surplus may bring into it (CK-821).
-            let offer = crate::open_to_surplus(rules, building, good, remaining).ok()?;
-            remaining -= offer - crate::receive_building(rules, building, good, offer).ok()?;
-            age_next.transfer(
-                &mut building.recipe_state.stock_spoilage,
-                key,
-                from,
-                from - remaining,
-                before,
-                1,
-            )?;
-        }
-        for (index, building) in next.buildings.iter_mut().enumerate() {
-            if remaining == 0 {
-                break;
-            }
-            if self.shares[index][pop] > 0 && building.storehouse_accounts.is_some() {
-                let before = *building
-                    .storehouse_accounts
-                    .as_ref()?
-                    .pops
-                    .get(pop)?
-                    .get(good)?;
-                let from = remaining;
-                remaining =
-                    crate::receive_storehouse(rules, building, Some(pop), good, remaining).ok()?;
-                let owner = u32::try_from(pop).ok()?;
-                let ages = building
-                    .recipe_state
-                    .account_spoilage
-                    .entry(owner)
-                    .or_default();
-                age_next.transfer(ages, key, from, from - remaining, before, 1)?;
-                if ages.is_empty() {
-                    building.recipe_state.account_spoilage.remove(&owner);
-                }
-            }
-        }
-        let held = offered - remaining;
-        let before_overflow = remaining;
-        if overflow && remaining > 0 {
-            remaining = crate::route_pop_surplus_aged(
-                rules,
-                &mut next.pops,
-                &mut next.buildings,
-                pop,
-                good,
-                remaining,
-                &mut age_next,
-            )
-            .ok()?;
-        }
+                    crate::Reach::OwnStores
+                },
+            },
+        )
+        .ok()?;
         if record_food {
             for (index, previous) in shared_before.into_iter().enumerate() {
                 let building = &next.buildings[index];
@@ -1001,9 +942,9 @@ impl PlaceAssetStage {
             }
         }
         let receipt = Receipt {
-            held,
-            overflowed: before_overflow - remaining,
-            unplaced: remaining,
+            held: personal + placed.own,
+            overflowed: placed.beyond,
+            unplaced: remaining - placed.own - placed.beyond,
         };
         *place = next;
         *age = age_next;

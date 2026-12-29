@@ -13,9 +13,16 @@ pub(super) fn on(month: u8, year: u16) -> Date {
     }
 }
 
+/// The March fixture with people who keep no oats at home, so that its looks weigh the oats against other work by worth alone.
+pub(super) fn march() -> (Rules, EconomyState, LandCounts) {
+    let (mut rules, state, land) = hungry_march();
+    crate::tests::homes_keep_none(&mut rules, &["oats"]);
+    (rules, state, land)
+}
+
 /// The March fixture's rules and place, with the demand carried by a population that wants 100 oats and all the fuel it can
 /// get, since the monthly step has no jobs: a level's oats are worth 100 a year to it, and its wood 600.
-pub(super) fn march() -> (Rules, EconomyState, LandCounts) {
+pub(super) fn hungry_march() -> (Rules, EconomyState, LandCounts) {
     let mut rules = level_rules();
     // The march weighs the oats and the wood of its levels; their by-products have their own witness.
     crate::fixtures::without_byproducts(&mut rules);
@@ -104,6 +111,7 @@ pub(super) fn step_at(
                 ore_claims: Vec::new(),
                 sources: vec![entry.level],
                 grounds: vec![entry.ground.clone()],
+                feeders: Vec::new(),
             };
             let selected = entry.plan.as_ref().unwrap_or(&fallback);
             let building = &place.buildings[index];
@@ -129,6 +137,7 @@ pub(super) fn step_at(
                 sources,
                 target: u32::try_from(entry.method).unwrap(),
                 grounds: selected.grounds.clone(),
+                feeders: Vec::new(),
                 downsize: None,
             });
         }
@@ -239,10 +248,21 @@ pub(super) fn good_named(rules: &Rules, id: &str) -> usize {
     rules.goods.iter().position(|good| good.id == id).unwrap()
 }
 
+/// Let nobody eat the herd's milk and meat. The hungry people of the fixture would be fed by them better than by the fish that
+/// one of the herd's levels is to move to (CK-781).
+pub(super) fn without_herd_food(rules: &mut Rules) {
+    for id in ["cow_milk", "beef", "mutton"] {
+        let good = good_at(rules, id);
+        rules.goods[good].kcal = 0;
+    }
+}
+
 /// A farm of ten levels on mixed farming with a herd of cattle that gives three goods, fish wanted so that a level passes
 /// for the sea, no births or deaths, and prices that make a posted wage show.
 pub(super) fn culling(head: u64) -> (Rules, EconomyState, LandCounts, usize) {
     let mut rules = level_rules();
+    // The herd is what these cases are about, and not the fields' oats.
+    crate::tests::homes_keep_none(&mut rules, &["oats"]);
     rules.fertility_reference_pm = 1000;
     for species in &mut rules.herd_species {
         species.births_pm_year = 0;
@@ -273,7 +293,7 @@ pub(super) fn culling(head: u64) -> (Rules, EconomyState, LandCounts, usize) {
     });
     for method in &mut def.methods {
         method.recipes.retain(|recipe| match &recipe.input {
-            crate::RecipeInput::Good(_) | crate::RecipeInput::Class(_) => true,
+            crate::RecipeInput::Good(_) | crate::RecipeInput::Class(_) => false,
             crate::RecipeInput::Milk(species)
             | crate::RecipeInput::Butcher(species)
             | crate::RecipeInput::Shear(species) => species == "cattle",

@@ -1,27 +1,19 @@
-use super::super::super::consumption::{
-    comfort::consume,
-    food::{food, ranking},
-};
+use super::super::super::consumption::comfort::consume;
 use super::*;
 
 #[test]
 fn comfort_credits_one_ale_opened_as_food_then_draws_six() {
-    let rules = shipped();
+    let mut rules = shipped();
     let mut place = fixture(&rules, 1);
     people(&mut place, 0, 100, 0);
     place.pops[0].kind = "labourer".into();
     let ale = good(&rules, "ale");
+    // One cask is all that a hundred people eat in a day.
+    rules.goods[ale].kcal = 240_000;
     place.pops[0].stock[ale] = 7;
     let mut case = Case::new(&rules, place);
+    case.meal(&rules);
     let (mut draw, history) = case.draw(&rules);
-    food(
-        &mut draw,
-        0,
-        &mut history.pops[0],
-        &ranking(&rules),
-        rules.goods[ale].kcal,
-    )
-    .unwrap();
     consume(&mut draw, 0, &mut history.pops[0]).unwrap();
     assert_eq!(draw.ledger.household_opened[ale], 7);
     assert_eq!(history.pops[0].comfort[ale], q(14, 100));

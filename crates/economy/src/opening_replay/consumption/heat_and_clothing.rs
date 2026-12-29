@@ -92,6 +92,20 @@ pub(in crate::opening_replay) fn burn(
         history.set_aside,
     )?;
     open_fuel(draw, pop, ranking, &mut history.hearth, survival)?;
+    if history.hearth < survival {
+        // Nothing else is left to burn. A church gives of its month of light while the home is short of its near need (CK-801).
+        let home = &draw.place.pops[pop];
+        let held = fuel::fuel_holding(draw.rules, &home.stock, hearth(history.hearth)?)?
+            .saturating_sub(history.set_aside);
+        let near = crate::mul_div_floor(
+            fuel::fuel_year_target(draw.rules, draw.place, home)?,
+            u128::from(draw.rules.fuel_near_pm),
+            1000,
+        )
+        .ok_or_else(|| error("historical near need overflow"))?;
+        let due = survival - history.hearth;
+        history.hearth += draw.open_services(pop, ranking, due, near.saturating_sub(held), true)?;
+    }
     let used = history.hearth.min(survival);
     history.hearth -= used;
     // What the need took from the home's own store is no longer there for comfort.

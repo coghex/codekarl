@@ -77,6 +77,7 @@ fn inputs<'a>(
         culture_goods: &state.culture_goods,
         hospitality_lords: &EMPTY_HOSPITALITY,
         segments: true,
+        foods: None,
     }
 }
 
@@ -432,10 +433,10 @@ fn ck622_noon_supper_and_reload_are_separate_transactions() {
     assert_eq!(control, replay);
     assert_eq!(state.to_bytes().unwrap(), reloaded.to_bytes().unwrap());
     assert!(control.0.kcal_eaten > 0);
-    assert_eq!(control.1.len(), state.places.len() * 3);
+    assert_eq!(control.1.len(), state.places.len() * 4);
     let alpha = state.places[1].pops[0].id;
     let pantry = &control.0.pantry_meals[&("alpha".to_owned(), alpha)][0];
-    let evening_opening = control.1[3].closing[oats];
+    let evening_opening = control.1[4].closing[oats];
     println!(
         "CK-622 alpha oats noon {stock} + 3 received = {evening_opening} at supper; whole units opened {}; pantry {} + opened kcal {} - eaten {} = {}",
         pantry.opened_units[oats],

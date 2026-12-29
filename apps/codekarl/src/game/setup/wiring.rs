@@ -93,6 +93,7 @@ impl ViewWiring {
                     ck_economy::ore_claims::validate_saved_claims(rules, &lands, &state.economy)?;
                     ck_economy::validate_switch_years(&state.economy, date.year, date.month)?;
                     ck_economy::boat_wear::set_ways(rules, &lands, &mut state.economy)?;
+                    ck_economy::local_tools::fill(rules, &lands, &mut state.economy);
                     ck_economy::boat_wear::validate(rules, &state.economy, date)
                 }
                 None => Ok(()),

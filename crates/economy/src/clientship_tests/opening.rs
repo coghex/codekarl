@@ -158,7 +158,27 @@ fn opening_ireland_768_contracts_armagh_carry_and_missing_party_refusal() {
         .position(|p| p.id == armagh.parties[0])
         .unwrap();
     armagh_place.pops[client_slot].stock[oats] = 100;
-    let lord_oats_before = armagh_place.pops[lord_slot].stock[oats];
+    // The same household owes the lord a clientship's dues too. It has their goods, so that it pays none of them in oats.
+    let client = &mut armagh_place.pops[client_slot];
+    for due in state.contracts.records.values() {
+        if due.kind == "loan" || due.parties[1] != client.id {
+            continue;
+        }
+        for item in due.directions[1].term.iter() {
+            if let Resource::Good(good) = item.resource {
+                let units = u64::try_from(item.value.base_millionths / 1_000_000).unwrap();
+                client.stock[good as usize] = units * 3;
+            }
+        }
+    }
+    // What the lord's home has no room for after November's other dues goes to the lord's own monastery.
+    let lord_holds = |place: &PlaceState| {
+        let own = &place.buildings[0];
+        let (owners, _) = crate::owner_shares_readonly(place, 0).unwrap();
+        assert_eq!((own.kind.as_str(), owners[lord_slot]), ("monastery", 1000));
+        place.pops[lord_slot].stock[oats] + own.stock[oats]
+    };
+    let lord_oats_before = lord_holds(armagh_place);
 
     contracts::run_due_and_close_stage(&rules, &mut state, date(768, 11, 1), &BTreeMap::new())
         .unwrap();
@@ -171,7 +191,8 @@ fn opening_ireland_768_contracts_armagh_carry_and_missing_party_refusal() {
     );
     let armagh_place = state.places.iter().find(|p| p.id == "armagh").unwrap();
     assert_eq!(
-        armagh_place.pops[lord_slot].stock[oats], lord_oats_before,
+        lord_holds(armagh_place),
+        lord_oats_before,
         "nothing paid on 1 November"
     );
 
@@ -186,7 +207,7 @@ fn opening_ireland_768_contracts_armagh_carry_and_missing_party_refusal() {
     );
     let armagh_place = state.places.iter().find(|p| p.id == "armagh").unwrap();
     assert_eq!(
-        armagh_place.pops[lord_slot].stock[oats],
+        lord_holds(armagh_place),
         lord_oats_before + 1,
         "1 oat paid on 1 December"
     );

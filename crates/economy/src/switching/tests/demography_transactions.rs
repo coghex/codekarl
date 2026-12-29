@@ -159,7 +159,8 @@ impl Fixture {
 }
 
 fn digest(text: &str) -> u64 {
-    ck_sim::fnv1a(text.as_bytes())
+    // CK-776 lists the feeders of a planned move, of which these have none.
+    ck_sim::fnv1a(text.replace(", feeders: []", "").as_bytes())
 }
 
 fn both_threads<T: Send>(mut run: impl FnMut() -> T + Send) -> [T; 2] {
@@ -223,17 +224,20 @@ fn ck621_linked_world_and_daily_plans_match_accepted() {
     // CK-724 adds a good, tallow, to every list kept by good.
     // CK-802 adds two more, bone and sheepskins.
     // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
+    // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
+    // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-820 adds a good, soap.
     assert_eq!(
         one,
         [
-            10_310_681_460_913_129_575,
-            15_645_897_527_838_301_059,
-            8_958_700_061_172_817_103,
+            0x8f16_e629_0dee_c867,
+            // CK-778 adds `local_tools` to each building's state. Nothing else moves.
+            0x9171_d2bf_4164_689e,
+            0xa9b9_b3e7_cc00_5fe6,
             // B18 adds `pantry_left` to each place of the pending supper; the ledger is unchanged.
             // CK-792 adds `keeping` there; the ledger is unchanged.
-            15_940_035_861_038_627_107,
-            13_121_530_390_717_419_388
+            0x391c_f79b_a4a8_7603,
+            0xb619_0a5e_9834_4f7c,
         ]
     );
 }

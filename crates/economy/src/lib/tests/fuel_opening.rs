@@ -184,7 +184,7 @@ fn opening_fuel_levels_follow_need_and_terrain_room() {
     .unwrap();
     assert_eq!(result.method_levels[..4], [2, 0, 0, 0]);
     assert_eq!(result.method_levels[4..].iter().sum::<u32>(), 0);
-    assert_eq!(result.cut_for_room, Some(false));
+    assert_eq!(result.short, Some(Short::Need));
 }
 
 #[test]

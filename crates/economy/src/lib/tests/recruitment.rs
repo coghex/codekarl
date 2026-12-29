@@ -129,6 +129,7 @@ pub(super) fn monastery_movement_fixture() -> (Rules, PlaceState) {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        workers_part: WorkersPart::default(),
         digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
@@ -137,6 +138,7 @@ pub(super) fn monastery_movement_fixture() -> (Rules, PlaceState) {
         planned_move: None,
         paused_owners: BTreeMap::new(),
         resumed: false,
+        local_tools: LocalTools::default(),
         heir: None,
         opening_owner: None,
         owner_type: None,
@@ -145,7 +147,7 @@ pub(super) fn monastery_movement_fixture() -> (Rules, PlaceState) {
         levels: 1,
         units: 5,
         method_levels: Vec::new(),
-        level_records: Vec::new(),
+        level_records: LevelRecords::default(),
         herds: Vec::new(),
         employment: vec![
             Employment::default(),
@@ -191,6 +193,7 @@ pub(super) fn monastery_movement_fixture() -> (Rules, PlaceState) {
         month_opening_prices_milli: Vec::new(),
         supply_cache: supply::Cache::default(),
         supply_year: 768,
+        now: ck_sim::GameTime::from_hours(24),
         id: "monastery-fixture".to_owned(),
         pops: vec![
             pop("peasant", 30, Employment::default()),
@@ -230,6 +233,7 @@ pub(super) fn monastery_movement_fixture() -> (Rules, PlaceState) {
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
+        opening_food: Vec::new(),
     };
     (rules, place)
 }
@@ -406,6 +410,7 @@ fn one_source_leave_budget_is_shared_across_two_destinations() {
         month_opening_prices_milli: Vec::new(),
         supply_cache: supply::Cache::default(),
         supply_year: 768,
+        now: ck_sim::GameTime::from_hours(24),
         id: "source".to_owned(),
         pops: vec![PopState {
             delivery_plan: births::DeliveryPlan::default(),
@@ -456,6 +461,7 @@ fn one_source_leave_budget_is_shared_across_two_destinations() {
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
+        opening_food: Vec::new(),
     };
     let mut places = vec![
         empty_destination("first"),

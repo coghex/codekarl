@@ -1,5 +1,7 @@
 //! Production history, upkeep valuation, and opening maintenance prices.
 
+use num_bigint::BigInt;
+
 use super::standing_units;
 
 /// Effective class supply for building maintenance, in per-mille per good.
@@ -108,7 +110,7 @@ pub fn structural_tool_reference_price(
 }
 
 /// Price one class unit of a building material at its cheapest member.
-pub(super) fn class_reference_price(
+pub(crate) fn class_reference_price(
     rules: &crate::Rules,
     prices: &[u64],
     class: &str,
@@ -121,7 +123,33 @@ pub(super) fn class_reference_price(
     ))
 }
 
+/// The class units of iron tools in a building's own store and pantry.
+fn held_iron(
+    rules: &crate::Rules,
+    building: &crate::BuildingState,
+) -> ck_sim::exact_ratio::ExactRatio {
+    use ck_sim::exact_ratio::ExactRatio as R;
+    let physical = building
+        .storehouse_accounts
+        .as_ref()
+        .map_or(&building.stock, |accounts| &accounts.communal);
+    rules
+        .goods
+        .iter()
+        .zip(physical)
+        .map(|(good, &whole)| {
+            let pantry = building.recipe_state.pantry_milli.get(&good.id).copied();
+            let milli = BigInt::from(whole) * 1000 + pantry.unwrap_or(0);
+            R::new(
+                milli * building_class_supply(rules, good, "tools"),
+                1_000_000.into(),
+            )
+        })
+        .sum()
+}
+
 /// Value a year's structural upkeep and the currently saved repair reserve.
+/// Where the place's own ground has simple tools, only the iron that the building holds is charged (CK-778).
 ///
 /// Structural requirements recur monthly; a reserved repair is charged once.
 /// This is a reported building-wide cost, outside method and pause decisions.
@@ -152,7 +180,13 @@ pub fn forecast_annual_maintenance_cost(
             .monthly_upkeep(building.form.key(), units)
             .map_err(|_| fail())?;
         for (class, amount) in needs {
+            let mut amount = amount;
             let price = if class == "tools" {
+                if building.local_tools.both() {
+                    // The ground gives the rest for nothing (CK-778).
+                    amount = (amount * BigInt::from(12)).min(held_iron(rules, building))
+                        / BigInt::from(12);
+                }
                 structural_tool_reference_price(rules, prices)?
             } else {
                 let (good, quality) =
@@ -247,10 +281,7 @@ impl ProductionValueRing {
         if self.months.is_empty() || self.months.len() > 12 {
             return None;
         }
-        let sum = self
-            .months
-            .iter()
-            .fold(num_bigint::BigInt::from(0), |s, &v| s + v);
+        let sum = self.months.iter().fold(BigInt::from(0), |s, &v| s + v);
         Some(ck_sim::exact_ratio::ExactRatio::new(
             sum * 12,
             self.months.len().into(),
@@ -310,6 +341,8 @@ pub struct UpkeepValue {
     missing: ck_sim::exact_ratio::ExactRatio,
     /// The part a craft workshop supplied from its own products (CK-655).
     own: ck_sim::exact_ratio::ExactRatio,
+    /// The part that a stone and a stick from the ground stood in for, for nothing (CK-778).
+    free: ck_sim::exact_ratio::ExactRatio,
 }
 
 impl UpkeepValue {
@@ -318,9 +351,9 @@ impl UpkeepValue {
         self.own += value;
     }
 
-    /// The month's full cost, met or not, less what the building's own products supplied.
+    /// The month's full cost, met or not, less what the building's own products and the ground supplied.
     pub(super) fn bought(&self) -> ck_sim::exact_ratio::ExactRatio {
-        &self.required - &self.own
+        &self.required - &self.own - &self.free
     }
 
     /// Add a class requirement and its supplied share at the opening class price.
@@ -342,7 +375,7 @@ impl UpkeepValue {
         Ok(())
     }
 
-    /// Add a structural tool need and return its exact iron and pair shares.
+    /// Add a structural tool need and return its exact iron and pair shares. The pairs cost nothing.
     /// No shares exist for an empty need. The caller supplies the opening price.
     ///
     /// # Errors
@@ -366,6 +399,7 @@ impl UpkeepValue {
         }
         let supplied = iron + pairs;
         self.add(required, &supplied, price)?;
+        self.free += pairs * price;
         if required == &zero {
             return Ok(None);
         }

@@ -51,6 +51,8 @@ pub struct RawBuildingResult {
 pub struct PreparedDailyInputs {
     /// Scheduled tool milliunits in level-record order.
     pub tool_needs_milli: Vec<u64>,
+    /// Which levels work with tools today, without the cutters.
+    pub uses: crate::upkeep::ToolUse,
     /// Factors from the other upkeep classes in level-record order.
     pub other_factors_pm: Vec<u16>,
     /// Whole goods opened by those other upkeep classes.
@@ -172,11 +174,13 @@ pub(super) fn raw_unstaffed_and_idle(
 }
 
 impl RawPlaceDay<'_> {
-    /// Count one building's output and openings, and route the output.
+    /// Count one building's output and openings, put the workers' part of its food by, and route the output. `estate` has the holds on the
+    /// building's goods.
     fn book(
         &self,
         place: &mut crate::PlaceState,
         index: usize,
+        estate: &[daily_production::HoldSplit],
         output: &[u64],
         opened: &[u64],
         ledger: &mut crate::PlaceProductionLedger,
@@ -207,7 +211,16 @@ impl RawPlaceDay<'_> {
                 .checked_add(opened)
                 .ok_or_else(fail)?;
         }
-        crate::route_daily_raw(self.rules, place, index, output, self.date, ledger)
+        let growth = crate::workers_part::raw_growth(self.rules, &place.buildings[index], output)?;
+        crate::workers_part::PartDay {
+            rules: self.rules,
+            prices: self.prices,
+            date: self.date,
+            estate,
+        }
+        .receive(place, index, output, &growth, |place, output| {
+            crate::route_daily_raw(self.rules, place, index, output, self.date, ledger)
+        })
     }
 
     /// Gather today's manure at a building, let what is drying dry another day, and give the bundles that are now dry, by good.
@@ -291,6 +304,7 @@ impl RawPlaceDay<'_> {
     /// Freeze the physical recipe reservations alongside estate holds before
     /// raw production. Use this view through noon and discard it after processing;
     /// later receipts must not change which old and made units were reserved.
+    /// The workers' part of the food is not in it: that is held when the raw make is in (CK-796).
     ///
     /// # Errors
     /// Returns an error if reservations exceed unlocked physical stock.
@@ -307,8 +321,8 @@ impl RawPlaceDay<'_> {
         if self.reserved_stock.len() != place.buildings.len() {
             return Err(fail());
         }
-        let mut locks =
-            crate::contracts::PlaceEstateLocks::snapshot(place, self.contracts).ok_or_else(fail)?;
+        let mut locks = crate::contracts::PlaceEstateLocks::before_parts(place, self.contracts)
+            .ok_or_else(fail)?;
         for (index, building) in place.buildings.iter().enumerate() {
             let physical = building
                 .storehouse_accounts
@@ -419,8 +433,8 @@ impl RawPlaceDay<'_> {
         {
             return Err(fail());
         }
-        let estate =
-            crate::contracts::PlaceEstateLocks::snapshot(place, self.contracts).ok_or_else(fail)?;
+        let estate = crate::contracts::PlaceEstateLocks::before_parts(place, self.contracts)
+            .ok_or_else(fail)?;
         let mut ledger =
             crate::PlaceProductionLedger::new(&place.id, count, self.rules.herd_species.len());
         ledger.stock_before = crate::total_stored_goods(self.rules, place)?;
@@ -467,7 +481,7 @@ impl RawPlaceDay<'_> {
                     ]);
                 }
                 if manure.iter().any(|&bundles| bundles != 0) {
-                    self.book(place, index, &manure, &vec![0; count], &mut ledger)?;
+                    self.book(place, index, &[], &manure, &vec![0; count], &mut ledger)?;
                 }
                 continue;
             }
@@ -485,7 +499,7 @@ impl RawPlaceDay<'_> {
                     ]);
                 }
                 if manure.iter().any(|&bundles| bundles != 0) {
-                    self.book(place, index, &manure, &vec![0; count], &mut ledger)?;
+                    self.book(place, index, &[], &manure, &vec![0; count], &mut ledger)?;
                 }
                 continue;
             }
@@ -550,7 +564,14 @@ impl RawPlaceDay<'_> {
             for (made, &dried) in result.output.iter_mut().zip(&manure) {
                 *made = made.checked_add(dried).ok_or_else(fail)?;
             }
-            self.book(place, index, &result.output, &result.opened, &mut ledger)?;
+            self.book(
+                place,
+                index,
+                &locks,
+                &result.output,
+                &result.opened,
+                &mut ledger,
+            )?;
             factors.push(result.level_factors_pm);
             if let Some(exact) = &mut exact_factors {
                 exact.push(result.exact_level_factors.ok_or_else(fail)?);

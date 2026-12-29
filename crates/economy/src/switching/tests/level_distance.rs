@@ -29,7 +29,7 @@ fn camp(fellers: usize, factor_pm: u16) -> (Rules, PlaceState) {
     building.method_levels = vec![1];
     let mut record = crate::tests::level(0, 0, Some("forest"), 13);
     record.ore_factor_pm = factor_pm;
-    building.level_records = vec![record];
+    building.level_records = vec![record].into();
     building.heir = Some(u32::try_from(OWNER).unwrap());
     building.wage_offers = BTreeMap::from([("fellers".into(), 60)]);
     building

@@ -140,6 +140,7 @@ fn contested_saved_moves_apply_only_the_first_claim() {
             local_pm: 3000,
             cells: vec![1],
         }],
+        feeders: Vec::new(),
         downsize: None,
     };
     first.buildings[0].planned_move = Some(plan.clone());
@@ -248,6 +249,7 @@ fn contested_saved_moves_apply_only_the_first_claim() {
         target: source.method,
         grounds: vec![source.ground.clone()],
         ore_claims: Vec::new(),
+        feeders: Vec::new(),
         downsize: None,
     });
     second.buildings[0].planned_move = Some(plan);
@@ -384,6 +386,7 @@ fn contested_multi_level_move_reserves_no_partial_claim() {
         target: u32::try_from(target).unwrap(),
         grounds: vec![None, None],
         ore_claims: vec![claim(2), claim(1)],
+        feeders: Vec::new(),
         downsize: None,
     });
     let prices = place.prices_milli.clone();

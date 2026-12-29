@@ -20,10 +20,11 @@ fn farm(rules: &Rules, households: &[(u64, u64)]) -> PlaceState {
     place
 }
 
-/// The day's four passes; what each household opened of `good`, and the place after them.
+/// The day's meal and its other passes; what each household opened of `good`, and the place after them.
 fn day(rules: &Rules, place: PlaceState, good: usize) -> (Vec<u64>, PlaceState) {
     let mut case = Case::new(rules, place);
     let (mut draw, history) = case.draw(rules);
+    history.meal(&mut draw, JUNE, &mut no_keeper).unwrap();
     history.passes(&mut draw, DAY, 0).unwrap();
     let opened = draw.consumed.iter().map(|row| row[good]).collect();
     (opened, case.place)

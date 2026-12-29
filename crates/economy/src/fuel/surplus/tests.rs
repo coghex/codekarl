@@ -91,8 +91,8 @@ fn owners_come_first_and_then_the_home_with_the_least() {
     for (units, expected) in [
         // Every home is covered to 30 September. The owners divide the last 29 loads for October.
         (600, [574, 64, 61, 61]),
-        // Every home is covered to 31 October. The 56 that are left are alms, and labourers come first there.
-        (700, [603, 67, 67 + 56, 67]),
+        // Every home is covered to 31 October. The 56 that are left are the owners' (CK-661).
+        (700, [603 + 50, 67 + 6, 67, 67]),
     ] {
         let (mut place, camp) = four_homes(&rules, "lumber_camp", "woodcutting");
         make(&rules, &mut place, camp, (wood, units), date(769, 12, 1));

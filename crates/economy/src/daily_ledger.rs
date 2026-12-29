@@ -27,8 +27,10 @@ pub enum Phase {
     Intervening,
     /// The independent evening meal transaction.
     Supper,
-    /// The keeping recipes, worked after the meal and committed with it (CK-792).
+    /// The keeping recipes, worked on what the homes' shares of the meal left, and committed with it (CK-792).
     Keeping,
+    /// The meal's second helpings, after the keeping recipes, and the lords' winter meals at their clients' (CK-793).
+    Helpings,
 }
 
 /// Named stock changes bounded by one phase's opening and closing snapshots.

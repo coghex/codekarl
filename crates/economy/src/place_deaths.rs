@@ -15,10 +15,21 @@ fn fail() -> DataError {
 /// What a pop was owed for work when it died out, kept so that a staged death can put it back.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LapsedWork {
-    /// Building index with the arrears and the current claim it held.
-    claims: Vec<(usize, Option<u64>, Option<u64>)>,
+    /// Building index with the arrears, the current claim and the worth drawn that it held.
+    claims: Vec<(usize, [Option<u64>; 3])>,
     /// Worked-day rows, by building, pop slot and job.
     worked_days: Vec<((u32, u32, String), u64)>,
+}
+
+/// What a building owes for work and what has been drawn of it (CK-796), by pop slot.
+fn claims_of(
+    building: &mut crate::BuildingState,
+) -> [&mut std::collections::BTreeMap<u32, u64>; 3] {
+    [
+        &mut building.wage_arrears,
+        &mut building.wage_current,
+        &mut building.workers_part.drawn,
+    ]
 }
 
 impl LapsedWork {
@@ -31,10 +42,9 @@ impl LapsedWork {
             return lapsed;
         };
         for (index, building) in place.buildings.iter_mut().enumerate() {
-            let arrears = building.wage_arrears.remove(&slot);
-            let current = building.wage_current.remove(&slot);
-            if arrears.is_some() || current.is_some() {
-                lapsed.claims.push((index, arrears, current));
+            let claims = claims_of(building).map(|claims| claims.remove(&slot));
+            if claims.iter().any(Option::is_some) {
+                lapsed.claims.push((index, claims));
             }
         }
         place.trade.worked_days_millionths.retain(|key, days| {
@@ -52,13 +62,12 @@ impl LapsedWork {
         let Ok(slot) = u32::try_from(pop_index) else {
             return;
         };
-        for (index, arrears, current) in &self.claims {
+        for (index, amounts) in &self.claims {
             if let Some(building) = place.buildings.get_mut(*index) {
-                if let Some(amount) = arrears {
-                    building.wage_arrears.insert(slot, *amount);
-                }
-                if let Some(amount) = current {
-                    building.wage_current.insert(slot, *amount);
+                for (claims, amount) in claims_of(building).into_iter().zip(amounts) {
+                    if let Some(amount) = amount {
+                        claims.insert(slot, *amount);
+                    }
                 }
             }
         }

@@ -21,7 +21,7 @@ fn paused_level_is_excluded_from_payday_but_keeps_grazing() {
     let both = vec![first.clone(), second.clone()];
     let (full_suitability, full_grazing) = derive_level_sums(&rules, definition, &both).unwrap();
     second.paused = true;
-    building.level_records = vec![first, second];
+    building.level_records = vec![first, second].into();
     building.levels = 2;
     building.method_levels = vec![0; definition.methods.len()];
     building.method_levels[0] = 2;
@@ -135,7 +135,7 @@ fn manager_coverage_uses_working_levels() {
     let mut paused = working.clone();
     paused.number = 1;
     paused.paused = true;
-    building.level_records = vec![working, paused];
+    building.level_records = vec![working, paused].into();
     building.levels = 2;
     building.method_levels.fill(0);
     building.method_levels[0] = 2;

@@ -4,4 +4,5 @@ use super::*;
 use std::collections::BTreeMap;
 
 mod funding;
+mod mends;
 mod routing;

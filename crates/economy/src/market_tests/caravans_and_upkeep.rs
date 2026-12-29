@@ -308,11 +308,9 @@ fn ck477_opening_market_keeps_repair_stock_but_sells_unearmarked_surplus() {
     let dest = &mut state.places[1];
     let monastery = add_building(&rules, dest, "monastery", 1);
     own(dest, monastery, CLERGY, 1);
-    let people = dest.pops[CLERGY].workers + dest.pops[CLERGY].dependents;
-    let food_reserve =
-        u64::try_from(owner_food_targets(&rules, &dest.pops[CLERGY].kind, people).unwrap()[fish])
-            .unwrap();
+    // The monks count on this much fish in their monastery, and it keeps it.
     dest.pops[CLERGY].stock[fish] = 0;
+    let food_reserve = target(&rules, dest, CLERGY, "white_fish");
     dest.buildings[monastery].stock[fish] = food_reserve + 10;
     dest.buildings[monastery]
         .recipe_state

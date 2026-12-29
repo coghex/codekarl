@@ -17,6 +17,7 @@ fn ck499_monthly_forecast_shares_tool_choice_and_keeps_repair_holds() {
     prices[stone] = 1500;
     prices[wood] = 1500;
     let base = &mut place.buildings[farm];
+    base.local_tools = crate::fixtures::BOTH;
     base.stock[iron] = 1;
     base.stock[stone] = 1;
     base.stock[wood] = 1;
@@ -29,15 +30,16 @@ fn ck499_monthly_forecast_shares_tool_choice_and_keeps_repair_holds() {
         .collect::<Vec<_>>();
     let gross = [ExactRatio::from(30_000), ExactRatio::from(10_000)];
     let mut paired = base.clone();
-    let result = forecast_month_upkeep(&rules, &prices, &mut paired, &needs, &gross).unwrap();
+    let result =
+        forecast_month_upkeep(&rules, &prices, &mut paired, &needs, &gross, &idle(), 1).unwrap();
     assert_eq!(result.factors, vec![ExactRatio::from_signed(3, 4); 2]);
     assert_eq!(
         (paired.stock[iron], paired.stock[stone], paired.stock[wood]),
-        (1, 0, 0)
+        (1, 1, 1)
     );
     assert_eq!(
         result.costs.iter().cloned().sum::<ExactRatio>(),
-        ExactRatio::from(3000)
+        ExactRatio::ZERO
     );
     // A prior forecast recipe may consume pantry stock without advancing its
     // spoilage age. That stale projected age must not alter the tool forecast.
@@ -48,12 +50,13 @@ fn ck499_monthly_forecast_shares_tool_choice_and_keeps_repair_holds() {
         .pantry_spoilage
         .set(wood_key, 250_000);
     let with_stale_age =
-        forecast_month_upkeep(&rules, &prices, &mut projected, &needs, &gross).unwrap();
+        forecast_month_upkeep(&rules, &prices, &mut projected, &needs, &gross, &idle(), 1).unwrap();
     assert_eq!(with_stale_age.factors, result.factors);
     assert_eq!(with_stale_age.costs, result.costs);
     assert_eq!(projected.stock, paired.stock);
     assert_eq!(base.recipe_state.pantry_spoilage.get(wood_key), 0);
     let mut held = base.clone();
+    held.local_tools = crate::LocalTools::default();
     held.condition
         .repair_reserve
         .entry(crate::building_condition::RepairSource::Building)
@@ -71,49 +74,13 @@ fn ck499_monthly_forecast_shares_tool_choice_and_keeps_repair_holds() {
     survival[stone] = 1;
     protect_forecast_reserves(&rules, &mut survival_copy, &survival).unwrap();
     assert_eq!(survival_copy.stock[stone], 0);
-    let result = forecast_month_upkeep(&rules, &prices, &mut held, &needs, &gross).unwrap();
+    let result =
+        forecast_month_upkeep(&rules, &prices, &mut held, &needs, &gross, &idle(), 1).unwrap();
     assert_eq!(result.factors, vec![ExactRatio::ONE; 2]);
     assert_eq!(
         (held.stock[iron], held.stock[stone], held.stock[wood]),
         (0, 1, 1)
     );
-}
-
-/// The monthly look finds a whole pair in three tenths of an opened load, and leaves the wood alone where the stone is missing (CK-825).
-#[test]
-fn ck825_the_look_takes_three_tenths_of_a_load_for_a_pair_or_nothing() {
-    let rules = crate::fixtures::shipped();
-    let mut place = crate::fixtures::place(&rules, 1);
-    let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
-    place.buildings[farm].method_levels[0] = 1;
-    crate::tests::sync_levels(&rules, &mut place.buildings[farm]);
-    let stone = crate::fixtures::good(&rules, "stone");
-    let mut prices = vec![100_000; rules.goods.len()];
-    prices[stone] = 1500;
-    prices[crate::fixtures::good(&rules, "hardwood")] = 1500;
-    let needs = [Need {
-        level: 0,
-        class: "tools".into(),
-        amount: ExactRatio::ONE,
-    }];
-    let gross = [ExactRatio::from(30_000)];
-    let look = |stones: u64, opened: u64| {
-        let mut farm = place.buildings[farm].clone();
-        farm.stock[stone] = stones;
-        farm.recipe_state
-            .pantry_milli
-            .insert("hardwood".into(), opened);
-        let result = forecast_month_upkeep(&rules, &prices, &mut farm, &needs, &gross).unwrap();
-        let left = farm.recipe_state.pantry_milli.get("hardwood").copied();
-        (result.factors, result.costs, left.unwrap_or(0))
-    };
-    let (none, _, _) = look(0, 0);
-    let (factors, costs, left) = look(1, 300);
-    assert!(factors[0] > none[0]);
-    assert_eq!((costs, left), (vec![ExactRatio::from(1500)], 0));
-    let (factors, costs, left) = look(0, 300);
-    assert_eq!(factors, none);
-    assert_eq!((costs, left), (vec![ExactRatio::ZERO], 300));
 }
 
 #[test]
@@ -129,11 +96,11 @@ fn ck499_daily_tool_choice_and_shares_are_building_wide() {
     let mut prices = vec![20_000; rules.goods.len()];
     prices[iron] = 6000;
     prices[stone] = 1000;
-    // The part of a load that a pair takes costs 1,000 (CK-825).
-    prices[wood] = 3334;
+    prices[wood] = 1000;
     place.buildings[farm].stock[iron] = 1;
     place.buildings[farm].stock[stone] = 1;
     place.buildings[farm].stock[wood] = 1;
+    place.buildings[farm].local_tools = crate::fixtures::BOTH;
     let original = place.buildings[farm].clone();
     let zero = vec![0; rules.goods.len()];
     let locks = vec![crate::daily_production::HoldSplit::default(); rules.goods.len()];
@@ -150,6 +117,8 @@ fn ck499_daily_tool_choice_and_shares_are_building_wide() {
                 locks: &locks,
                 needs_milli: &needs,
                 output_value_milli: &value,
+                working: &[],
+                iron_first: false,
             },
         )
         .unwrap()
@@ -161,11 +130,11 @@ fn ck499_daily_tool_choice_and_shares_are_building_wide() {
     assert_eq!(choice.levels[1].iron, ExactRatio::from_signed(3, 4));
     assert_eq!(rich.stock[stone], 1);
     let mut tie = original.clone();
-    assert_eq!(run(&mut tie, 16_000).opened[iron], 1);
+    assert_eq!(run(&mut tie, 24_000).opened[iron], 1);
     let mut witness_prices = prices.clone();
     witness_prices[iron] = 14_000;
     witness_prices[stone] = 1500;
-    witness_prices[wood] = 5001;
+    witness_prices[wood] = 1500;
     let witness_value = ExactRatio::from(40_000);
     let witness_needs = [500, 500];
     let mut witness = original.clone();
@@ -179,10 +148,12 @@ fn ck499_daily_tool_choice_and_shares_are_building_wide() {
             locks: &locks,
             needs_milli: &witness_needs,
             output_value_milli: &witness_value,
+            working: &[],
+            iron_first: false,
         },
     )
     .unwrap();
-    assert_eq!((paired.opened[stone], paired.opened[wood]), (1, 1));
+    assert_eq!(paired.opened, zero);
     assert!(
         paired
             .levels
@@ -202,7 +173,7 @@ fn ck499_daily_tool_choice_and_shares_are_building_wide() {
     assert_eq!(choice.levels[1].factor, choice.levels[0].factor);
     let mut low = original;
     let choice = run(&mut low, 0);
-    assert_eq!((choice.opened[stone], choice.opened[wood]), (1, 1));
+    assert_eq!(choice.opened, zero);
     assert_eq!(choice.levels[0].factor, ExactRatio::from_signed(3, 4));
     assert_eq!(choice.levels[1].factor, choice.levels[0].factor);
     assert_eq!(low.stock[iron], 1);

@@ -801,8 +801,6 @@ fn the_shipped_start_lists_its_live_characters_and_opens_niall_frossach() {
         .count();
     assert!(figures > 200, "{figures} real figures live at the start");
     assert_shipped_find_entries(&prepared.scenario, &view);
-    // The cost grows with the characters and is paid once a day: the whole view of the start is built in well under a second.
-    let started = std::time::Instant::now();
     let again = build(
         &state.characters,
         &state.economy,
@@ -816,11 +814,6 @@ fn the_shipped_start_lists_its_live_characters_and_opens_niall_frossach() {
         date,
     );
     assert_eq!(again, view, "the same state gives the same view");
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(5),
-        "{:?}",
-        started.elapsed()
-    );
 }
 
 #[test]

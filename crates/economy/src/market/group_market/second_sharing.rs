@@ -60,6 +60,7 @@ impl GroupMarket<'_> {
                 Destination::ComfortFuel => comfort,
                 Destination::Clothing => clothing,
                 Destination::Household(good)
+                | Destination::Mend { good, .. }
                 | Destination::Herd { good, .. }
                 | Destination::BuildingInput { good, .. }
                 | Destination::Job { good, .. } => on_offer[good],

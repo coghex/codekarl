@@ -68,7 +68,14 @@ fn taken(
 ) -> u64 {
     amount
         - receipts
-            .route_operational(rules, place, CAMP, Origin::Raw, (good, amount))
+            .route_operational(
+                rules,
+                place,
+                &mut WorkersPart::new(rules, place).unwrap(),
+                CAMP,
+                Origin::Raw,
+                (good, amount),
+            )
             .unwrap()
 }
 
@@ -97,7 +104,8 @@ fn workshops_hold_a_month_of_wood_and_make_as_much_while_homes_get_the_rest() {
     // The year that ends in each month of 769. Wood is felled from November to February, 200 loads a day.
     for month in 1..=12 {
         let mut place = place.clone();
-        let ledger = replay_place(&rules, &mut place, &land, date(769, month, 9, 0)).unwrap();
+        let ledger =
+            replay_place(&rules, &mut place, &land, 530_000, date(769, month, 9, 0)).unwrap();
         assert!(place.buildings[SHOP].stock[wood] <= 751, "month {month}");
         assert!(place.buildings[PILE].stock[wood] <= 640, "month {month}");
         // The same as when they were filled to a year of wood. Their own stores have the shipped size, about 60 days of make, and

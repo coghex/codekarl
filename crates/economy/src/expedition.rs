@@ -26,6 +26,7 @@ mod tests;
 mod cargo_and_pace;
 mod dispatch_and_returns;
 mod hourly_travel_and_noon;
+mod leg_fit;
 mod legs_and_timing;
 mod rules_and_ratios;
 mod state_and_encoding;
@@ -66,6 +67,7 @@ pub(crate) use dispatch_and_returns::plan_days;
 pub(crate) use dispatch_and_returns::plan_ticks;
 pub(crate) use dispatch_and_returns::start_trade;
 pub(crate) use dispatch_and_returns::ticks_of;
+pub(crate) use leg_fit::LegFit;
 
 use hourly_travel_and_noon::NOON;
 pub(crate) use hourly_travel_and_noon::SUPPER;

@@ -116,7 +116,9 @@ fn ck519_morning_plan_reserves_without_changing_stock_or_rounding() {
     let mut splits = locks.clone();
     splits[wood] = crate::daily_production::HoldSplit { old: 1, made: 0 };
     building.stock[wood] += 1;
-    let opened = result.consume(&rules, building, &splits, &locks).unwrap();
+    let opened = result
+        .consume(&rules, &definition, building, &splits, &locks)
+        .unwrap();
     assert_eq!(opened[wood], 1);
     assert_eq!(building.stock[wood], 2);
     assert!(building.recipe_state.monthly_inputs.contains_key(&0));

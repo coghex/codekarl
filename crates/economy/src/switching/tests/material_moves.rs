@@ -20,7 +20,7 @@ fn saved_material_move_keeps_paused_claims_and_releases_sources() {
     let mut paused = crate::tests::level(0, 0, None, 13);
     paused.paused = true;
     let working = crate::tests::level(1, 0, None, 13);
-    place.buildings[0].level_records = vec![paused, working];
+    place.buildings[0].level_records = vec![paused, working].into();
     let farm = rules
         .buildings
         .iter()
@@ -104,13 +104,14 @@ fn live_material_move_fixture() -> (Rules, PlaceState, LandCounts) {
         building.abandoned = false;
         building.heir = Some(0);
         building.level_records = if index == 0 {
-            vec![crate::tests::level(0, 0, None, 13)]
+            vec![crate::tests::level(0, 0, None, 13)].into()
         } else {
             vec![
                 crate::tests::level(0, 1, None, 13),
                 crate::tests::level(1, 1, None, 13),
                 crate::tests::level(2, 3, Some("pasture"), 13),
             ]
+            .into()
         };
         building.levels = u32::try_from(building.level_records.len()).unwrap();
         let def = rules
@@ -158,6 +159,7 @@ fn live_material_moves_refuse_overclaim_and_release_only_the_source_layer() {
             }],
             target,
             grounds: vec![None],
+            feeders: Vec::new(),
             downsize: None,
         });
         run_place_switches(
