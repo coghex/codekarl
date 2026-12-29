@@ -1,8 +1,8 @@
 //! Supply caps, payer selection, forecast draws, and stock assignment.
 
 use super::{
-    Assignment, BTreeMap, BigInt, DataError, ExactRatio, Input, Purpose, Rules, building_members,
-    fuel, missing_data, order_lots, recipe, units_alone,
+    Assignment, BTreeMap, BigInt, DataError, ExactRatio, Input, Purpose, Rules, fuel, missing_data,
+    order_lots, recipe, units_alone,
 };
 
 /// Sum the annual targets that could be assigned to one good, in whole units.
@@ -32,10 +32,7 @@ pub fn target_cap(
                 if quality == 0 {
                     return Err(missing_data("supply.cap".into(), "zero quality"));
                 }
-                ExactRatio::new(
-                    BigInt::from(supply) * BigInt::from(quality),
-                    1_000_000.into(),
-                )
+                ExactRatio::from_unsigned(supply * u128::from(quality), 1_000_000)
             }
             Input::BuildingClass(id) => {
                 let supply = crate::building_condition::building_class_supply(rules, good, id);
@@ -54,6 +51,103 @@ pub fn target_cap(
     Ok(cap)
 }
 
+fn input_has_perishable_member(
+    rules: &Rules,
+    definition: &crate::BuildingType,
+    building: &crate::BuildingState,
+    prices: &[u64],
+    input: &Input,
+) -> Result<bool, DataError> {
+    let mut perishable = false;
+    let mut check_member = |index: usize| -> Result<(), DataError> {
+        let item = rules
+            .goods
+            .get(index)
+            .ok_or_else(|| missing_data("supply.cap".into(), "unknown good"))?;
+        // Manure loses its half a day short of a year. The limits of the other fuels stay as they are without it (CK-739).
+        if item.id == crate::manure::MANURE {
+            return Ok(());
+        }
+        let multiplier = crate::spoilage::multiplier(&definition.spoil_pm, item)
+            .map_err(|problem| missing_data("supply.cap".into(), &problem))?;
+        let rate =
+            crate::spoilage::effective_rate(item.spoil_ppm, multiplier, building.condition.value)
+                .ok_or_else(|| missing_data("supply.cap".into(), "invalid spoilage rate"))?;
+        perishable |= matches!(crate::spoilage::keep_days(rate), Some(Some(days)) if days < 366);
+        Ok(())
+    };
+    match input {
+        Input::Good(index) => check_member(*index)?,
+        Input::Class { id, quality } => {
+            if prices.len() != rules.goods.len() {
+                return Err(missing_data(
+                    "class.prices".to_owned(),
+                    "price dimensions do not match goods",
+                ));
+            }
+            if !quality.is_empty() {
+                rules.for_each_category_member(id, |index, _| {
+                    if quality.get(&rules.goods[index].id).copied().unwrap_or(1000) == 0 {
+                        return Err(missing_data(
+                            "class.quality".to_owned(),
+                            "quality must be positive",
+                        ));
+                    }
+                    Ok(())
+                })?;
+            }
+            let mut first_error: Option<(usize, u128, DataError)> = None;
+            let _ = rules.for_each_category_member::<()>(id, |index, supplied| {
+                if let Err(err) = check_member(index) {
+                    let quality_pm = if quality.is_empty() {
+                        1000
+                    } else {
+                        quality.get(&rules.goods[index].id).copied().unwrap_or(1000)
+                    };
+                    let effective = supplied * u128::from(quality_pm);
+                    let earlier = first_error.as_ref().is_none_or(|&(best_i, best_eff, _)| {
+                        fuel::compare_effective_rate(prices, (index, effective), (best_i, best_eff))
+                            .is_lt()
+                    });
+                    if earlier {
+                        first_error = Some((index, effective, err));
+                    }
+                }
+                Ok(())
+            });
+            if let Some((_, _, err)) = first_error {
+                return Err(err);
+            }
+        }
+        Input::BuildingClass(id) => {
+            if prices.len() != rules.goods.len() {
+                return Err(missing_data("building.class".into(), "price dimensions"));
+            }
+            let mut first_error: Option<(usize, u128, DataError)> = None;
+            let _ = rules.for_each_building_class_member::<()>(id, |index, supply| {
+                if let Err(err) = check_member(index) {
+                    let earlier = first_error.as_ref().is_none_or(|&(best_i, best_sup, _)| {
+                        crate::building_condition::compare_class_rate(
+                            prices,
+                            (index, supply),
+                            (best_i, best_sup),
+                        )
+                        .is_lt()
+                    });
+                    if earlier {
+                        first_error = Some((index, supply, err));
+                    }
+                }
+                Ok(())
+            });
+            if let Some((_, _, err)) = first_error {
+                return Err(err);
+            }
+        }
+    }
+    Ok(perishable)
+}
+
 /// Sum each purpose's per-member holding row after its spoilage limit.
 pub(crate) fn target_cap_bounded(
     rules: &Rules,
@@ -63,41 +157,12 @@ pub(crate) fn target_cap_bounded(
     purposes: &[Purpose],
 ) -> Result<u64, DataError> {
     let definition = rules
-        .buildings
-        .iter()
-        .find(|item| item.id == building.kind)
+        .building_def(&building.kind)
         .ok_or_else(|| missing_data("supply.cap".into(), "unknown building"))?;
     let mut total = 0_u64;
     for purpose in purposes {
-        let members: Vec<usize> = match &purpose.input {
-            Input::Good(index) => vec![*index],
-            Input::Class { id, quality } => fuel::class_ranking(rules, prices, id, quality, false)?,
-            Input::BuildingClass(id) => building_members(rules, prices, id)?
-                .into_iter()
-                .map(|(index, _)| index)
-                .collect(),
-        };
-        let mut perishable = false;
-        for index in members {
-            let item = rules
-                .goods
-                .get(index)
-                .ok_or_else(|| missing_data("supply.cap".into(), "unknown good"))?;
-            // Manure loses its half a day short of a year. The limits of the other fuels stay as they are without it (CK-739).
-            if item.id == crate::manure::MANURE {
-                continue;
-            }
-            let multiplier = crate::spoilage::multiplier(&definition.spoil_pm, item)
-                .map_err(|problem| missing_data("supply.cap".into(), &problem))?;
-            let rate = crate::spoilage::effective_rate(
-                item.spoil_ppm,
-                multiplier,
-                building.condition.value,
-            )
-            .ok_or_else(|| missing_data("supply.cap".into(), "invalid spoilage rate"))?;
-            perishable |=
-                matches!(crate::spoilage::keep_days(rate), Some(Some(days)) if days < 366);
-        }
+        let perishable =
+            input_has_perishable_member(rules, definition, building, prices, &purpose.input)?;
         let units = if perishable {
             let assignment = Assignment {
                 stock: vec![0; rules.goods.len()],
@@ -225,29 +290,19 @@ pub fn order(
         Input::Good(index) if *index < rules.goods.len() => (*index, ExactRatio::ONE),
         Input::Good(_) => return Err(missing_data("supply.order".into(), "unknown good")),
         Input::Class { id, quality } => {
-            let Some(index) = fuel::class_ranking(rules, prices, id, quality, false)?
-                .first()
-                .copied()
+            let Some((index, effective)) = fuel::cheapest_class_member(rules, prices, id, quality)?
             else {
                 return Ok(None);
             };
-            let good = &rules.goods[index];
-            (
-                index,
-                ExactRatio::new(
-                    BigInt::from(good.category_supplied(id, 1))
-                        * BigInt::from(quality.get(&good.id).copied().unwrap_or(1000)),
-                    1_000_000.into(),
-                ),
-            )
+            (index, ExactRatio::from_unsigned(effective, 1_000_000))
         }
         Input::BuildingClass(id) => {
-            let Some((index, contribution)) =
-                building_members(rules, prices, id)?.into_iter().next()
+            let Some((index, supply)) =
+                crate::building_condition::cheapest_building_class_member(rules, prices, id)?
             else {
                 return Ok(None);
             };
-            (index, contribution)
+            (index, ExactRatio::from_unsigned(supply, 1000))
         }
     };
     let units = u64::try_from((shortfall / effective).ceil().to_integer())
@@ -284,25 +339,19 @@ pub fn assign(
     }
     let mut assignments = Vec::with_capacity(purposes.len());
     for purpose in purposes {
-        let (members, class, quality, building_class) = match &purpose.input {
-            Input::Good(index) if *index < rules.goods.len() => {
-                (vec![*index], None, BTreeMap::new(), false)
-            }
+        enum RankedMembers {
+            Good(usize),
+            Class(Vec<(usize, u128)>),
+            BuildingClass(Vec<(usize, u128)>),
+        }
+        let members = match &purpose.input {
+            Input::Good(index) if *index < rules.goods.len() => RankedMembers::Good(*index),
             Input::Good(_) => return Err(missing_data("supply.assignment".into(), "unknown good")),
-            Input::Class { id, quality } => (
-                fuel::class_ranking(rules, prices, id, quality, false)?,
-                Some(id.as_str()),
-                quality.clone(),
-                false,
+            Input::Class { id, quality } => RankedMembers::Class(
+                fuel::class_ranking_with_effective(rules, prices, id, quality, false)?,
             ),
-            Input::BuildingClass(id) => (
-                building_members(rules, prices, id)?
-                    .into_iter()
-                    .map(|(index, _)| index)
-                    .collect(),
-                Some(id.as_str()),
-                BTreeMap::new(),
-                true,
+            Input::BuildingClass(id) => RankedMembers::BuildingClass(
+                crate::building_condition::building_class_ranking_with_supply(rules, prices, id)?,
             ),
         };
         let mut result = Assignment {
@@ -310,34 +359,60 @@ pub fn assign(
             pantry: vec![zero.clone(); stock.len()],
             shortfall: purpose.target.clone(),
         };
-        for index in members {
+        let assign_one = |result: &mut Assignment,
+                          stock: &mut [u64],
+                          pantry: &mut [ExactRatio],
+                          index: usize,
+                          contribution: ExactRatio| {
             if result.shortfall == zero {
-                break;
+                return;
             }
-            let good = &rules.goods[index];
-            let contribution = match class {
-                Some(id) => ExactRatio::new(
-                    BigInt::from(if building_class {
-                        crate::building_condition::building_class_supply(rules, good, id)
-                    } else {
-                        good.category_supplied(id, 1)
-                    }) * BigInt::from(quality.get(&good.id).copied().unwrap_or(1000)),
-                    1_000_000.into(),
-                ),
-                None => ExactRatio::ONE,
-            };
             let opened = std::mem::replace(&mut pantry[index], zero.clone());
-            result.shortfall = (result.shortfall - &opened * &contribution).max(zero.clone());
+            let remaining = std::mem::replace(&mut result.shortfall, zero.clone());
+            result.shortfall = (remaining - &opened * &contribution).max(zero.clone());
             result.pantry[index] = opened;
             if result.shortfall == zero {
-                continue;
+                return;
             }
             let wanted = (&result.shortfall / &contribution).ceil().to_integer();
             let take = u64::try_from(wanted).unwrap_or(u64::MAX).min(stock[index]);
             stock[index] -= take;
             result.stock[index] = take;
-            result.shortfall =
-                (result.shortfall - contribution * BigInt::from(take)).max(zero.clone());
+            let remaining = std::mem::replace(&mut result.shortfall, zero.clone());
+            result.shortfall = (remaining - contribution * BigInt::from(take)).max(zero.clone());
+        };
+        match members {
+            RankedMembers::Good(index) => {
+                assign_one(&mut result, stock, pantry, index, ExactRatio::ONE);
+            }
+            RankedMembers::Class(items) => {
+                for (index, effective) in items {
+                    if result.shortfall == zero {
+                        break;
+                    }
+                    assign_one(
+                        &mut result,
+                        stock,
+                        pantry,
+                        index,
+                        ExactRatio::from_unsigned(effective, 1_000_000),
+                    );
+                }
+            }
+            RankedMembers::BuildingClass(items) => {
+                for (index, supply) in items {
+                    if result.shortfall == zero {
+                        break;
+                    }
+                    assign_one(
+                        &mut result,
+                        stock,
+                        pantry,
+                        index,
+                        ExactRatio::from_unsigned(supply, 1000),
+                    );
+                }
+            }
         }
         assignments.push(result);
     }

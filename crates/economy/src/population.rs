@@ -402,6 +402,56 @@ impl Memberships {
             .is_some_and(|row| row.transition(from, to, count))
     }
 
+    /// Whether [`Self::remove`] will succeed without mutating or cloning.
+    #[must_use]
+    pub(crate) fn can_remove(&self, fixed: &[Option<usize>]) -> bool {
+        self.people > 0
+            && fixed.len() == self.conditions.len()
+            && self
+                .conditions
+                .iter()
+                .zip(fixed)
+                .all(|(condition, &state)| condition.can_take(state))
+    }
+
+    /// Whether [`Self::remove_restricted`] will succeed without mutating or cloning.
+    #[must_use]
+    pub(crate) fn can_remove_restricted(&self, condition: usize, allowed: &[usize]) -> bool {
+        self.people > 0
+            && condition < self.conditions.len()
+            && self.conditions.iter().enumerate().all(|(index, value)| {
+                if index == condition {
+                    value.can_take_allowed(allowed)
+                } else {
+                    value.can_take(None)
+                }
+            })
+    }
+
+    /// Whether [`Self::add`] will succeed without mutating or cloning.
+    #[must_use]
+    pub(crate) fn can_add(&self, states: &[usize]) -> bool {
+        states.len() == self.conditions.len()
+            && self.people < u64::MAX
+            && self
+                .conditions
+                .iter()
+                .zip(states)
+                .all(|(c, &s)| c.counts.get(s).is_some_and(|&n| n < u64::MAX))
+    }
+
+    /// Whether every fixed state index in `fixed` is valid and non-saturated in `self`.
+    #[must_use]
+    pub(crate) fn can_accept_fixed(&self, fixed: &[Option<usize>]) -> bool {
+        fixed.len() == self.conditions.len()
+            && self.people < u64::MAX
+            && self
+                .conditions
+                .iter()
+                .zip(fixed)
+                .all(|(c, f)| f.is_none_or(|s| c.counts.get(s).is_some_and(|&n| n < u64::MAX)))
+    }
+
     /// Remove one person, fixing any preselected states and returning all memberships.
     pub fn remove(&mut self, fixed: &[Option<usize>]) -> Option<Vec<usize>> {
         if self.people == 0 || fixed.len() != self.conditions.len() {
@@ -512,6 +562,21 @@ impl Condition {
         self.counts[from] -= count;
         self.counts[to] = next;
         true
+    }
+
+    fn can_take(&self, fixed: Option<usize>) -> bool {
+        if let Some(state) = fixed {
+            self.counts.get(state).is_some_and(|&count| count > 0)
+        } else {
+            self.counts.len() == self.allocation.carries.len()
+                && self.counts.iter().any(|&count| count > 0)
+        }
+    }
+
+    fn can_take_allowed(&self, allowed: &[usize]) -> bool {
+        self.counts.len() == self.allocation.carries.len()
+            && allowed.iter().all(|&index| index < self.counts.len())
+            && allowed.iter().any(|&index| self.counts[index] > 0)
     }
 
     /// Take one person, with an optional previously selected state.

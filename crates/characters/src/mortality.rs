@@ -6,6 +6,7 @@ use ck_sim::GameTime;
 use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::BigInt;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 fn zero() -> ExactRatio {
     ExactRatio::ZERO
@@ -27,16 +28,212 @@ fn per_person_millionths(value: &ExactRatio, people: u64) -> ExactRatio {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+/// Precomputed rules-only conservative upper-bound metadata shared across all places
+/// during one hourly named-mortality pass.
+#[derive(Clone, Debug)]
+pub struct HourlyRulesBound {
+    inner: Option<Arc<HourlyRulesSafe>>,
+}
+
+#[derive(Clone, Debug)]
+struct HourlyRulesSafe {
+    steady_ppb: u64,
+    constitution_idx: usize,
+    longevity_idx: usize,
+    pop_cause_indices: Vec<usize>,
+    vuln_cause_indices: Vec<usize>,
+}
+
+impl HourlyRulesBound {
+    /// Validate the static rules invariants once per hour so per-place groups avoid
+    /// repeating `BTreeSet` construction and full cause/rule scans.
+    #[must_use]
+    pub fn new(rules: &Rules) -> Self {
+        Self {
+            inner: compute_rules_safe(rules).map(Arc::new),
+        }
+    }
+}
+
+fn rules_bounds_valid(rules: &Rules) -> bool {
+    let causes = &rules.causes.cause;
+    let mut ids = std::collections::BTreeSet::new();
+    let death = &rules.lifecycle.death;
+    let age_bound = death.live_exponent.iter().all(|factor| {
+        factor
+            .to_u128()
+            .and_then(|v| v.checked_mul(u128::from(death.live_age_ppb)))
+            .is_some_and(|v| v <= 1_000_000_000_000_000_000)
+    });
+    causes.len() <= 64
+        && causes.iter().filter(|c| c.category == "genetic").count() <= 8
+        && causes.iter().all(|c| {
+            let sum: u64 = c.hours.iter().map(|&v| u64::from(v)).sum();
+            !c.id.is_empty()
+                && ids.insert(&c.id)
+                && c.hours.len() == 24
+                && sum > 0
+                && c.hours.iter().all(|&v| u64::from(v) * 4 <= sum)
+        })
+        && age_bound
+        && rules.food_energy.valid()
+        && rules.steady_deaths.valid()
+        && rules
+            .steady_deaths
+            .accident_ppm
+            .iter()
+            .chain(rules.steady_deaths.suicide_ppm.iter().flatten())
+            .chain(rules.steady_deaths.homicide_ppm.iter().flatten())
+            .all(|v| *v <= 10_000)
+        && rules.steady_deaths.abandonment_ppm <= 10_000
+        && rules
+            .steady_deaths
+            .genetic_ppm
+            .values()
+            .flatten()
+            .all(|v| *v <= 1_000_000)
+        && rules.weight.valid()
+        && rules.weight.starvation.iter().all(|p| p[1] <= 6_000)
+        && rules.weight.starvation_stage_pm.iter().all(|v| *v <= 2_000)
+        && rules.weight.starvation_men_pm <= 1_200
+        && rules.cold.valid()
+        && rules.cold.rate_pm_year.iter().all(|v| *v <= 250)
+}
+
+fn steady_bound_ppb(rules: &Rules) -> Option<u64> {
+    let sd = &rules.steady_deaths;
+    let max_acc = u128::from(sd.accident_ppm.iter().copied().max().unwrap_or(0));
+    let max_child_sex = u128::from(
+        sd.child_accident_sex_pm
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(1000)
+            .max(1000),
+    );
+    let max_sat = u128::from(
+        sd.satisfaction
+            .iter()
+            .map(|p| u64::try_from(p[1].max(0)).unwrap_or(0))
+            .max()
+            .unwrap_or(0),
+    );
+    let max_hun = u128::from(
+        sd.hunger
+            .iter()
+            .map(|p| u64::try_from(p[1].max(0)).unwrap_or(0))
+            .max()
+            .unwrap_or(0),
+    );
+    let max_sui = u128::from(sd.suicide_ppm.iter().flatten().copied().max().unwrap_or(0));
+    let max_hom = u128::from(sd.homicide_ppm.iter().flatten().copied().max().unwrap_or(0));
+    let max_abn = u128::from(sd.abandonment_ppm);
+    let denom = 365_u128 * 4;
+    let steady_ppb = (max_acc * max_child_sex).div_ceil(denom)
+        + (max_sui * max_sat).div_ceil(denom)
+        + (max_hom * max_sat).div_ceil(denom)
+        + (max_abn * max_hun).div_ceil(denom);
+    u64::try_from(steady_ppb).ok()
+}
+
+fn compute_rules_safe(rules: &Rules) -> Option<HourlyRulesSafe> {
+    let constitution_idx = ck_economy::genetics::ATTRIBUTES
+        .iter()
+        .position(|a| *a == "constitution")?;
+    let longevity_idx = ck_economy::genetics::ATTRIBUTES
+        .iter()
+        .position(|a| *a == "longevity")?;
+    if !rules_bounds_valid(rules) {
+        return None;
+    }
+    let steady_ppb = steady_bound_ppb(rules)?;
+    let causes = &rules.causes.cause;
+    let pop_cause_indices = causes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| {
+            (c.category == "infectious"
+                || c.category == "environmental"
+                || c.id == "haemochromatosis")
+                .then_some(i)
+        })
+        .collect();
+    let vuln_cause_indices = causes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| {
+            rules
+                .food_energy
+                .vulnerabilities
+                .contains_key(&c.id)
+                .then_some(i)
+        })
+        .collect();
+    Some(HourlyRulesSafe {
+        steady_ppb,
+        constitution_idx,
+        longevity_idx,
+        pop_cause_indices,
+        vuln_cause_indices,
+    })
+}
+
+fn cold_bound_ppb(rules: &Rules, temperature: i64) -> Option<u64> {
+    let exposure = rules.cold.exposure_at(temperature)?;
+    if exposure > ExactRatio::from(20) {
+        return None;
+    }
+    if exposure.is_zero() {
+        Some(0_u64)
+    } else if exposure <= ExactRatio::from(1) {
+        Some(100_000_u64)
+    } else {
+        Some(2_000_000_u64)
+    }
+}
+
+fn pop_expectation_ppb(expectation: &ExactRatio, people: u64) -> Option<u64> {
+    if expectation.is_zero() {
+        return Some(0);
+    }
+    if let Some((num, den)) = expectation.unsigned_parts()
+        && let Some(dp) = den.checked_mul(u128::from(people))
+        && dp.checked_mul(1_000_000).is_some()
+    {
+        // `dp * 1_000 < dp * 1_000_000 <= u128::MAX`, so the reduced denominator `d` of
+        // `v = expectation / (people * 1_000_000)` is guaranteed to fit in `u128`.
+        if num > dp * 1_000 {
+            return None;
+        }
+        // Only take the unreduced fast path when `num * 350_000_000` fits in `u128`,
+        // guaranteeing the reduced numerator `n <= num` also never overflows `n * 350_000_000`.
+        if num.checked_mul(350_000_000).is_some() {
+            let add = u64::try_from((num * 350).div_ceil(dp)).unwrap_or(350_000);
+            return Some(add);
+        }
+    }
+    let v = per_person_millionths(expectation, people);
+    if v < zero() || v > ExactRatio::from_signed(1, 1000) {
+        return None;
+    }
+    let add = match v.unsigned_parts() {
+        Some((n, d)) => n
+            .checked_mul(350_000_000)
+            .and_then(|num| u64::try_from(num.div_ceil(d)).ok())
+            .unwrap_or(350_000),
+        None => 350_000,
+    };
+    Some(add)
+}
+
+#[derive(Clone, Default)]
 enum RulesBound {
     #[default]
     Unchecked,
     Unsafe,
     Safe {
-        steady_ppb: u64,
+        rules: Arc<HourlyRulesSafe>,
         cold_ppb: u64,
-        constitution_idx: usize,
-        longevity_idx: usize,
     },
 }
 
@@ -70,6 +267,30 @@ pub struct PopulationRates {
 }
 
 impl PopulationRates {
+    /// Construct place-local rates initialized from a precomputed [`HourlyRulesBound`],
+    /// avoiding repeated per-place rule validation and calendar conversion.
+    #[must_use]
+    pub fn with_rules_bound(
+        rules: &Rules,
+        bound: &HourlyRulesBound,
+        temperature: i64,
+        when: GameTime,
+        today: Option<ck_sim::Date>,
+    ) -> Self {
+        let safe_rules_info = match (&bound.inner, cold_bound_ppb(rules, temperature)) {
+            (Some(safe), Some(cold_ppb)) => RulesBound::Safe {
+                rules: Arc::clone(safe),
+                cold_ppb,
+            },
+            _ => RulesBound::Unsafe,
+        };
+        Self {
+            cached_date: Some((when, today)),
+            safe_rules_info,
+            ..Self::default()
+        }
+    }
+
     fn home_for(
         &mut self,
         place: &PlaceState,
@@ -178,7 +399,7 @@ pub fn provably_misses(
     seed: u64,
     rates: &mut PopulationRates,
 ) -> bool {
-    let draw = crate::character_stream(seed, person.id, "hourly.death", when).draw();
+    let draw = crate::store::character_stream_first_draw(seed, person.id, "hourly.death", when);
     provably_misses_draw(rules, place, named, person, when, temperature, draw, rates)
 }
 
@@ -198,132 +419,27 @@ fn provably_misses_draw(
     rates: &mut PopulationRates,
 ) -> bool {
     if matches!(rates.safe_rules_info, RulesBound::Unchecked) {
-        let compute = || -> Option<(u64, u64, usize, usize)> {
-            let constitution_idx = ck_economy::genetics::ATTRIBUTES
-                .iter()
-                .position(|a| *a == "constitution")?;
-            let longevity_idx = ck_economy::genetics::ATTRIBUTES
-                .iter()
-                .position(|a| *a == "longevity")?;
-            let causes = &rules.causes.cause;
-            let mut ids = std::collections::BTreeSet::new();
-            let death = &rules.lifecycle.death;
-            let age_bound = death.live_exponent.iter().all(|factor| {
-                factor
-                    .to_u128()
-                    .and_then(|v| v.checked_mul(u128::from(death.live_age_ppb)))
-                    .is_some_and(|v| v <= 1_000_000_000_000_000_000)
-            });
-            let exposure = rules.cold.exposure_at(temperature)?;
-            let valid = causes.len() <= 64
-                && causes.iter().filter(|c| c.category == "genetic").count() <= 8
-                && causes.iter().all(|c| {
-                    let sum: u64 = c.hours.iter().map(|&v| u64::from(v)).sum();
-                    !c.id.is_empty()
-                        && ids.insert(&c.id)
-                        && c.hours.len() == 24
-                        && sum > 0
-                        && c.hours.iter().all(|&v| u64::from(v) * 4 <= sum)
-                })
-                && age_bound
-                && rules.food_energy.valid()
-                && rules.steady_deaths.valid()
-                && rules
-                    .steady_deaths
-                    .accident_ppm
-                    .iter()
-                    .chain(rules.steady_deaths.suicide_ppm.iter().flatten())
-                    .chain(rules.steady_deaths.homicide_ppm.iter().flatten())
-                    .all(|v| *v <= 10_000)
-                && rules.steady_deaths.abandonment_ppm <= 10_000
-                && rules
-                    .steady_deaths
-                    .genetic_ppm
-                    .values()
-                    .flatten()
-                    .all(|v| *v <= 1_000_000)
-                && rules.weight.valid()
-                && rules.weight.starvation.iter().all(|p| p[1] <= 6_000)
-                && rules.weight.starvation_stage_pm.iter().all(|v| *v <= 2_000)
-                && rules.weight.starvation_men_pm <= 1_200
-                && rules.cold.valid()
-                && rules.cold.rate_pm_year.iter().all(|v| *v <= 250)
-                && exposure <= ExactRatio::from(20);
-            if !valid {
-                return None;
-            }
-            // Tight sound upper bound (in parts-per-billion) on accident + suicide + homicide + abandonment.
-            let sd = &rules.steady_deaths;
-            let max_acc = u128::from(sd.accident_ppm.iter().copied().max().unwrap_or(0));
-            let max_child_sex = u128::from(
-                sd.child_accident_sex_pm
-                    .iter()
-                    .copied()
-                    .max()
-                    .unwrap_or(1000)
-                    .max(1000),
-            );
-            let max_sat = u128::from(
-                sd.satisfaction
-                    .iter()
-                    .map(|p| u64::try_from(p[1].max(0)).unwrap_or(0))
-                    .max()
-                    .unwrap_or(0),
-            );
-            let max_hun = u128::from(
-                sd.hunger
-                    .iter()
-                    .map(|p| u64::try_from(p[1].max(0)).unwrap_or(0))
-                    .max()
-                    .unwrap_or(0),
-            );
-            let max_sui = u128::from(sd.suicide_ppm.iter().flatten().copied().max().unwrap_or(0));
-            let max_hom = u128::from(sd.homicide_ppm.iter().flatten().copied().max().unwrap_or(0));
-            let max_abn = u128::from(sd.abandonment_ppm);
-            // Each annual ppm * modifier/1000 divided by (365 * 4), converted to ppb (* 1000):
-            // = annual_ppm * modifier / (365 * 4). Round each up generously.
-            let denom = 365_u128 * 4;
-            let steady_ppb = (max_acc * max_child_sex).div_ceil(denom)
-                + (max_sui * max_sat).div_ceil(denom)
-                + (max_hom * max_sat).div_ceil(denom)
-                + (max_abn * max_hun).div_ceil(denom);
-            // Tight sound upper bound on hourly cold chance in ppb:
-            // expected_deaths <= rate_pm_year(<=250) * exposure * clothing(<=3000) / (1_000_000 * 365 * 24).
-            // For exposure <= 1: 250 * 3000 / 8_760_000_000 * 1e9 = 85_617 ppb (< 100_000 ppb).
-            // For exposure <= 20: 250 * 20 * 3000 / 8_760_000_000 * 1e9 = 1_712_329 ppb (< 2_000_000 ppb).
-            let cold_ppb = if exposure.is_zero() {
-                0_u64
-            } else if exposure <= ExactRatio::from(1) {
-                100_000_u64
-            } else {
-                2_000_000_u64
-            };
-            Some((
-                u64::try_from(steady_ppb).ok()?,
+        rates.safe_rules_info = match (
+            compute_rules_safe(rules),
+            cold_bound_ppb(rules, temperature),
+        ) {
+            (Some(safe), Some(cold_ppb)) => RulesBound::Safe {
+                rules: Arc::new(safe),
                 cold_ppb,
-                constitution_idx,
-                longevity_idx,
-            ))
-        };
-        rates.safe_rules_info = match compute() {
-            Some((steady_ppb, cold_ppb, constitution_idx, longevity_idx)) => RulesBound::Safe {
-                steady_ppb,
-                cold_ppb,
-                constitution_idx,
-                longevity_idx,
             },
-            None => RulesBound::Unsafe,
+            _ => RulesBound::Unsafe,
         };
     }
     let RulesBound::Safe {
-        steady_ppb,
+        rules: ref safe_rules,
         cold_ppb,
-        constitution_idx,
-        longevity_idx,
     } = rates.safe_rules_info
     else {
         return false;
     };
+    let steady_ppb = safe_rules.steady_ppb;
+    let constitution_idx = safe_rules.constitution_idx;
+    let longevity_idx = safe_rules.longevity_idx;
     if named.len() != place.pops.len() || person.pop.place != place.id {
         return false;
     }
@@ -360,10 +476,12 @@ fn provably_misses_draw(
             } else {
                 let mut max_v = 1_000_000_u64;
                 let mut ok = true;
-                for cause in &rules.causes.cause {
-                    if !rules.food_energy.vulnerabilities.contains_key(&cause.id) {
-                        continue;
-                    }
+                let vuln_indices = match &rates.safe_rules_info {
+                    RulesBound::Safe { rules, .. } => rules.vuln_cause_indices.as_slice(),
+                    _ => &[],
+                };
+                for &cause_idx in vuln_indices {
+                    let cause = &rules.causes.cause[cause_idx];
                     if let Some(v) = ck_economy::food_energy::vulnerability_validated(
                         &rules.food_energy,
                         &cause.id,
@@ -402,9 +520,10 @@ fn provably_misses_draw(
             }
         }
     };
-    let (Ok(birth), Ok(cell)) = (person.birth.date(), person.population_cell(when)) else {
+    let Ok(birth) = person.birth.date() else {
         return false;
     };
+    let cell = person.population_cell_on_dates(birth, today);
     let age = age_on(birth, today);
     if age > 104
         || pop.clothing_state.condition_pm > 1000
@@ -441,35 +560,63 @@ fn provably_misses_draw(
                 rates.safe_cells_ppb[slot] = CachedBound::Unsafe;
                 return false;
             };
+            let has_pop_causes = match &rates.safe_rules_info {
+                RulesBound::Safe { rules, .. } => !rules.pop_cause_indices.is_empty(),
+                _ => false,
+            };
             let people = home.cell_count(cell.sex, cell.stage);
-            let cached = if people == 0 {
+            let cached = if !has_pop_causes {
+                CachedBound::Bound(0)
+            } else if people == 0 {
                 match rates.place_fallback_ppb[cell_idx] {
                     CachedBound::Unchecked => {
-                        let mut sum_ppb = 0_u64;
+                        let mut place_people = 0_u64;
                         let mut ok = true;
-                        for (i, c) in rules.causes.cause.iter().enumerate() {
-                            if c.category == "infectious"
-                                || c.category == "environmental"
-                                || c.id == "haemochromatosis"
-                            {
-                                match rates.place_fallback_rate(place, named, cell, i) {
-                                    Ok(v) if v.is_zero() => {}
-                                    Ok(v)
-                                        if v >= zero() && v <= ExactRatio::from_signed(1, 1000) =>
-                                    {
-                                        let add = match v.unsigned_parts() {
-                                            Some((n, d)) => n
-                                                .checked_mul(350_000_000)
-                                                .and_then(|num| u64::try_from(num.div_ceil(d)).ok())
-                                                .unwrap_or(350_000),
-                                            None => 350_000,
-                                        };
-                                        sum_ppb = sum_ppb.saturating_add(add);
-                                    }
-                                    _ => {
+                        for pop_idx in 0..place.pops.len() {
+                            let Ok(pop_home) = rates.home_for(place, named, pop_idx) else {
+                                ok = false;
+                                break;
+                            };
+                            let Some(sum) =
+                                place_people.checked_add(pop_home.cell_count(cell.sex, cell.stage))
+                            else {
+                                ok = false;
+                                break;
+                            };
+                            place_people = sum;
+                        }
+                        let mut sum_ppb = 0_u64;
+                        if ok {
+                            let pop_causes = match &rates.safe_rules_info {
+                                RulesBound::Safe { rules, .. } => {
+                                    rules.pop_cause_indices.as_slice()
+                                }
+                                _ => &[],
+                            };
+                            for &cause_idx in pop_causes {
+                                let mut place_total = zero();
+                                for pop_state in &place.pops {
+                                    let Some(expectation) = pop_state.death_plans.cells[cell_idx]
+                                        .as_ref()
+                                        .and_then(|plan| plan.expected().get(cause_idx))
+                                    else {
                                         ok = false;
                                         break;
+                                    };
+                                    if !expectation.is_zero() {
+                                        place_total += expectation;
                                     }
+                                }
+                                if !ok {
+                                    break;
+                                }
+                                if place_people > 0 && !place_total.is_zero() {
+                                    let Some(add) = pop_expectation_ppb(&place_total, place_people)
+                                    else {
+                                        ok = false;
+                                        break;
+                                    };
+                                    sum_ppb = sum_ppb.saturating_add(add);
                                 }
                             }
                         }
@@ -486,31 +633,25 @@ fn provably_misses_draw(
             } else {
                 let mut sum_ppb = 0_u64;
                 let mut ok = true;
-                for (i, c) in rules.causes.cause.iter().enumerate() {
-                    if c.category == "infectious"
-                        || c.category == "environmental"
-                        || c.id == "haemochromatosis"
-                    {
-                        match rates.rate(place, named, index, cell, i) {
-                            Ok(v) if v.is_zero() => {}
-                            Ok(v) if v >= zero() && v <= ExactRatio::from_signed(1, 1000) => {
-                                // Bound: v * constitution(<= 1.4) * hourly_share(<= 1/4) = v * 0.35.
-                                // In ppb: ceil(v * 350_000_000).
-                                let add = match v.unsigned_parts() {
-                                    Some((n, d)) => n
-                                        .checked_mul(350_000_000)
-                                        .and_then(|num| u64::try_from(num.div_ceil(d)).ok())
-                                        .unwrap_or(350_000),
-                                    None => 350_000,
-                                };
-                                sum_ppb = sum_ppb.saturating_add(add);
-                            }
-                            _ => {
-                                ok = false;
-                                break;
-                            }
-                        }
+                if let Some(plan) = place.pops[index].death_plans.cells[cell_idx].as_ref() {
+                    let expected = plan.expected();
+                    let pop_causes = match &rates.safe_rules_info {
+                        RulesBound::Safe { rules, .. } => rules.pop_cause_indices.as_slice(),
+                        _ => &[],
+                    };
+                    for &cause_idx in pop_causes {
+                        let Some(expectation) = expected.get(cause_idx) else {
+                            ok = false;
+                            break;
+                        };
+                        let Some(add) = pop_expectation_ppb(expectation, people) else {
+                            ok = false;
+                            break;
+                        };
+                        sum_ppb = sum_ppb.saturating_add(add);
                     }
+                } else {
+                    ok = false;
                 }
                 if ok {
                     CachedBound::Bound(sum_ppb)
@@ -1492,5 +1633,226 @@ mod tests {
             ),
             Err(Error::Overflow)
         );
+    }
+
+    #[test]
+    fn character_stream_first_draw_and_pop_expectation_ppb_match_reference() {
+        let when = GameTime::from_date(ck_sim::Date {
+            year: 768,
+            month: 10,
+            day: 9,
+            hour: 12,
+        })
+        .unwrap();
+        for (seed, id, purpose) in [
+            (0, 0, "hourly.death"),
+            (42, 7, "hourly.death"),
+            (u64::MAX, u64::MAX, "test.purpose"),
+        ] {
+            assert_eq!(
+                crate::store::character_stream_first_draw(seed, id, purpose, when),
+                crate::character_stream(seed, id, purpose, when).draw()
+            );
+        }
+        let reference = |exp: &ExactRatio, people: u64| -> Option<u64> {
+            let v = per_person_millionths(exp, people);
+            if v < zero() || v > ExactRatio::from_signed(1, 1000) {
+                return None;
+            }
+            Some(match v.unsigned_parts() {
+                Some((n, d)) => n
+                    .checked_mul(350_000_000)
+                    .and_then(|num| u64::try_from(num.div_ceil(d)).ok())
+                    .unwrap_or(350_000),
+                None => 350_000,
+            })
+        };
+        let ten_34: BigInt = BigInt::from(10_u32).pow(34);
+        let reducible_num: BigInt = BigInt::from(180_u32) * &ten_34;
+        let reducible_den: BigInt = &ten_34 + 1_u32;
+        let coprime_big_num: BigInt = (BigInt::from(1_u8) << 105) + 3_u32;
+        let coprime_big_den: BigInt = (BigInt::from(1_u8) << 105) + 5_u32;
+        let large_den: BigInt = (BigInt::from(1_u8) << 100) + 1_u32;
+        let den_2_110: BigInt = (BigInt::from(1_u8) << 110) + 1_u32;
+        let huge_den: BigInt = (BigInt::from(1_u8) << 120) + 1_u32;
+        for (exp, people, expected) in [
+            (ExactRatio::ZERO, 10_u64, Some(0_u64)),
+            (ExactRatio::from_signed(-1, 10), 10, None),
+            (ExactRatio::from_signed(10_000, 1), 10, Some(350_000)),
+            (ExactRatio::from_signed(10_001, 1), 10, None),
+            (ExactRatio::from_signed(1, 1), 10, Some(35)),
+            (ExactRatio::new(BigInt::from(1_u8), large_den), 10, Some(1)),
+            // Reduced denominator (2^110 + 1) * 10^6 exceeds u128::MAX -> original fallback returns 350_000.
+            (
+                ExactRatio::new(BigInt::from(1_u8), den_2_110),
+                1,
+                Some(350_000),
+            ),
+            // Unreduced num * 350 overflows u128, but reduced fraction (9 * 10^6 cancels) yields 7_000.
+            (
+                ExactRatio::new(reducible_num, reducible_den),
+                9,
+                Some(7_000),
+            ),
+            // Unreduced num * 350 fits in u128, but reduced n * 350_000_000 overflows -> 350_000.
+            (
+                ExactRatio::new(coprime_big_num, coprime_big_den),
+                1,
+                Some(350_000),
+            ),
+            (
+                ExactRatio::new(BigInt::from(1_u8), huge_den),
+                10,
+                Some(350_000),
+            ),
+        ] {
+            assert_eq!(pop_expectation_ppb(&exp, people), expected);
+            assert_eq!(pop_expectation_ppb(&exp, people), reference(&exp, people));
+        }
+    }
+
+    #[test]
+    fn hourly_rules_bound_matches_default_rates_for_safe_fallback_and_unsafe() {
+        let (rules, _, _, mut person, when) = healthy_mortality_fixture();
+        let mut place = ck_economy::fixtures::place(&rules, 2);
+        person.pop = crate::PopLocator {
+            place: place.id.clone(),
+            slot: 0,
+        };
+        place.pops[0].cells.men.adults = 1;
+        place.pops[1].cells.men.adults = 25;
+        let adult_men = DeathPlans::index(
+            ck_economy::population::Sex::Man,
+            ck_economy::population::Stage::Adult,
+        );
+        let causes_len = rules.causes.cause.len();
+        for pop in &mut place.pops {
+            pop.death_plans.cells[adult_men] = Some(
+                ck_economy::deaths::DayPlan::new(
+                    ck_economy::deaths::Ledger::new(causes_len),
+                    vec![ExactRatio::ZERO; causes_len],
+                    &rules.causes,
+                )
+                .unwrap(),
+            );
+        }
+        let mut named = vec![Population::default(); 2];
+        named[0].men.adults = 1;
+        let bound = HourlyRulesBound::new(&rules);
+        let today = when.date().ok();
+        let mut default_rates = PopulationRates::default();
+        let mut bound_rates = PopulationRates::with_rules_bound(&rules, &bound, 140, when, today);
+        for seed in 0..16 {
+            assert_eq!(
+                provably_misses(
+                    &rules,
+                    &place,
+                    &named,
+                    &person,
+                    when,
+                    140,
+                    seed,
+                    &mut bound_rates,
+                ),
+                provably_misses(
+                    &rules,
+                    &place,
+                    &named,
+                    &person,
+                    when,
+                    140,
+                    seed,
+                    &mut default_rates,
+                )
+            );
+        }
+        let mut bad_rules = rules.clone();
+        bad_rules.food_energy.minimum_bmi = 0;
+        let bad_bound = HourlyRulesBound::new(&bad_rules);
+        let mut bad_rates =
+            PopulationRates::with_rules_bound(&bad_rules, &bad_bound, 140, when, today);
+        assert!(!provably_misses(
+            &bad_rules,
+            &place,
+            &named,
+            &person,
+            when,
+            140,
+            42,
+            &mut bad_rates,
+        ));
+    }
+
+    #[test]
+    fn direct_only_rules_return_zero_pop_bound_without_consulting_plans_or_other_pops() {
+        let (mut rules, mut place, named_one, mut person, when) = healthy_mortality_fixture();
+        // Retain only the direct accident cause so pop_cause_indices is empty.
+        rules.causes.cause.retain(|c| c.id == "accident");
+        assert_eq!(rules.causes.cause.len(), 1);
+        let adult_men = DeathPlans::index(
+            ck_economy::population::Sex::Man,
+            ck_economy::population::Stage::Adult,
+        );
+        // 1. Active cell (people > 0) with missing death plan must still skip via Bound(0).
+        place.pops[0].death_plans.cells[adult_men] = None;
+        let bound = HourlyRulesBound::new(&rules);
+        let today = when.date().ok();
+        let mut bound_rates = PopulationRates::with_rules_bound(&rules, &bound, 120, when, today);
+        let mut default_rates = PopulationRates::default();
+        assert!(provably_misses(
+            &rules,
+            &place,
+            &named_one,
+            &person,
+            when,
+            120,
+            42,
+            &mut bound_rates,
+        ));
+        assert!(provably_misses(
+            &rules,
+            &place,
+            &named_one,
+            &person,
+            when,
+            120,
+            42,
+            &mut default_rates,
+        ));
+        // 2. Zero-anonymous cell (people == 0 in pop 0) with an inconsistent unrelated pop 1
+        // must also return Bound(0) without scanning pop 1.
+        let mut two_pop = ck_economy::fixtures::place(&rules, 2);
+        person.pop = crate::PopLocator {
+            place: two_pop.id.clone(),
+            slot: 0,
+        };
+        two_pop.pops[0].cells.men.adults = 1;
+        two_pop.pops[0].consumption.nutrients.units = [1_000_000; 6];
+        two_pop.pops[1].cells.men.adults = 0;
+        let mut two_named = vec![Population::default(); 2];
+        two_named[0].men.adults = 1; // pop 0 has 0 anonymous adult men
+        two_named[1].men.adults = 5; // pop 1 named > total -> home_for(1) would fail
+        let mut bound_rates_2 = PopulationRates::with_rules_bound(&rules, &bound, 120, when, today);
+        let mut default_rates_2 = PopulationRates::default();
+        assert!(provably_misses(
+            &rules,
+            &two_pop,
+            &two_named,
+            &person,
+            when,
+            120,
+            42,
+            &mut bound_rates_2,
+        ));
+        assert!(provably_misses(
+            &rules,
+            &two_pop,
+            &two_named,
+            &person,
+            when,
+            120,
+            42,
+            &mut default_rates_2,
+        ));
     }
 }

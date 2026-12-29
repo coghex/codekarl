@@ -127,6 +127,7 @@ fn one_walk_counts_every_load_once() {
     let mut rules = rules;
     let peat = good(&rules, "peat");
     rules.goods[peat].tags.push("roundwood".into());
+    rules.invalidate_derived_caches();
     fill_the_camp(&rules, &mut place, &[wood, peat]);
     place.buildings[SHOP].stock[wood] = 0;
     let mut receipts = Receipts::new(&rules, &place);

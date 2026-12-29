@@ -1,10 +1,13 @@
 //! Hourly named mortality, prepared against immutable place snapshots.
 
-use std::{collections::BTreeMap, io};
+use std::{
+    collections::{BTreeMap, HashMap},
+    io,
+};
 
 use ck_characters::{Character, CharacterStore, cycle::HourlyDeathOdds, mortality};
 use ck_economy::{PlaceState, Rules, population::Population};
-use ck_sim::{GameTime, exact_ratio::ExactRatio};
+use ck_sim::{Date, GameTime, exact_ratio::ExactRatio};
 use rayon::prelude::{IntoParallelIterator, ParallelIterator};
 
 type OddsError = Box<dyn std::error::Error + Send + Sync>;
@@ -23,17 +26,31 @@ pub(super) fn prepare(
 ) -> Result<HourlyDeathOdds, OddsError> {
     // CharacterStore itself stays on the caller. Retain the global traversal
     // ordinal even when a person's place has no matching snapshot.
-    let mut groups = BTreeMap::<&str, Vec<(usize, &Character)>>::new();
+    let mut groups = HashMap::<&str, Vec<(usize, &Character)>>::with_capacity(places.len());
     for (ordinal, person) in characters.iter().enumerate() {
         groups
-            .entry(&person.pop.place)
+            .entry(person.pop.place.as_str())
             .or_default()
             .push((ordinal, person));
     }
     let count: usize = groups.values().map(Vec::len).sum();
     let places = super::first_places_by_id(places);
+    let rules_bound = mortality::HourlyRulesBound::new(rules);
+    let today = when.date().ok();
     let groups: Vec<_> = groups.into_iter().collect();
-    let calculate = |group| prepare_group(rules, &places, census, temperatures, when, seed, group);
+    let calculate = |group| {
+        prepare_group(
+            rules,
+            &rules_bound,
+            today,
+            &places,
+            census,
+            temperatures,
+            when,
+            seed,
+            group,
+        )
+    };
     let results: Vec<_> = if groups.len() <= 1 {
         groups.into_iter().map(calculate).collect()
     } else {
@@ -68,8 +85,14 @@ pub(super) fn prepare(
     Ok(odds)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Precomputed hourly rules bound and decoded date are shared read-only across place groups."
+)]
 fn prepare_group(
     rules: &Rules,
+    rules_bound: &mortality::HourlyRulesBound,
+    today: Option<Date>,
     places: &BTreeMap<&str, &PlaceState>,
     census: &BTreeMap<String, Vec<Population>>,
     temperatures: &BTreeMap<String, i64>,
@@ -90,7 +113,8 @@ fn prepare_group(
     let temperature = *temperatures
         .get(&place.id)
         .ok_or_else(|| missing("temperature is missing"))?;
-    let mut rates = mortality::PopulationRates::default();
+    let mut rates =
+        mortality::PopulationRates::with_rules_bound(rules, rules_bound, temperature, when, today);
     let mut rows = Vec::with_capacity(people.len());
     for (ordinal, person) in people {
         let chances = if mortality::provably_misses(

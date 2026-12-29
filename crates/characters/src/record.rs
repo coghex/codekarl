@@ -95,19 +95,39 @@ impl Character {
         &self,
         when: GameTime,
     ) -> Result<ck_economy::population::PersonCell, Error> {
-        let age = events::age_on(
-            self.birth.date().map_err(|_| Error::Event)?,
-            when.date().map_err(|_| Error::Event)?,
-        );
+        let today = when.date().map_err(|_| Error::Event)?;
+        self.population_cell_on(today)
+    }
+
+    /// The population cell occupied by this character on a pre-decoded `today` date.
+    ///
+    /// # Errors
+    /// Refuses an invalid birth date.
+    pub fn population_cell_on(
+        &self,
+        today: ck_sim::Date,
+    ) -> Result<ck_economy::population::PersonCell, Error> {
+        let birth = self.birth.date().map_err(|_| Error::Event)?;
+        Ok(self.population_cell_on_dates(birth, today))
+    }
+
+    /// The population cell occupied by this character given pre-decoded `birth` and `today` dates.
+    #[must_use]
+    pub(crate) fn population_cell_on_dates(
+        &self,
+        birth: ck_sim::Date,
+        today: ck_sim::Date,
+    ) -> ck_economy::population::PersonCell {
+        let age = events::age_on(birth, today);
         let sex = match self.sex {
             Sex::Female => ck_economy::population::Sex::Woman,
             Sex::Male => ck_economy::population::Sex::Man,
         };
-        Ok(ck_economy::population::PersonCell {
+        ck_economy::population::PersonCell {
             sex,
             stage: ck_economy::population::stage_for_age(age, self.life.disability.disabled),
             childhood_mark: self.life.disability.childhood_mark,
-        })
+        }
     }
     /// Whether this record is one the archive holds (CK-370 §2): exactly one of a dated death, an unknown death or an **abroad** state
     /// ([`Departure`]). A live record is none of them, and a record that is two at once is not canonical. An **abroad** record has **no pop**

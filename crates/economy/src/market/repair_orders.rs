@@ -211,6 +211,38 @@ pub(crate) fn repair_orders(
     repair_orders_with_supply(rules, place, None, locks, parts, wanted)
 }
 
+fn repair_building_view<'a>(
+    rules: &Rules,
+    place: &'a PlaceState,
+    prebuilt_supply: Option<&'a PlaceState>,
+    locks: &PlaceEstateLocks,
+    locks_validated: &mut bool,
+    building: usize,
+) -> Result<(&'a PlaceState, std::borrow::Cow<'a, crate::BuildingState>), DataError> {
+    if let Some(supply) = prebuilt_supply {
+        return Ok((
+            supply,
+            std::borrow::Cow::Borrowed(&supply.buildings[building]),
+        ));
+    }
+    if locks.is_empty() {
+        return Ok((
+            place,
+            std::borrow::Cow::Borrowed(&place.buildings[building]),
+        ));
+    }
+    if !*locks_validated {
+        locks
+            .validate_against(place, rules)
+            .ok_or_else(|| missing_data("market.repairs".into(), "invalid estate locks"))?;
+        *locks_validated = true;
+    }
+    let view = locks
+        .building_supply_view_unchecked(place, building, rules)
+        .ok_or_else(|| missing_data("market.repairs".into(), "invalid estate locks"))?;
+    Ok((place, view))
+}
+
 fn repair_orders_with_supply(
     rules: &Rules,
     place: &PlaceState,
@@ -220,8 +252,8 @@ fn repair_orders_with_supply(
     wanted: impl Fn(usize) -> bool,
 ) -> Result<Vec<RepairOrder>, DataError> {
     let prices = &place.prices_milli;
-    // Copying the place and working out wants is slow, so both wait for a building with an owner who can pay.
-    let mut locked_supply = None;
+    // Validating locks and building single-building supply views wait for a building with a payer.
+    let mut locks_validated = false;
     let mut worths = vec![None; place.pops.len()];
     let mut orders = Vec::new();
     let mut owners_memo =
@@ -252,21 +284,22 @@ fn repair_orders_with_supply(
         let Some((worth, payer, floors)) = best else {
             continue;
         };
-        let supply = if let Some(supply) = prebuilt_supply {
-            supply
-        } else if locks.is_empty() {
-            place
-        } else if let Some(view) = &locked_supply {
-            view
-        } else {
-            locked_supply.insert(
-                locks
-                    .supply_view(place, rules)
-                    .ok_or_else(|| missing_data("market.repairs".into(), "invalid estate locks"))?,
-            )
-        };
-        let Some(plan) =
-            crate::budget::building_plan_readonly(rules, place, supply, building, prices)?
+        let (cache_place, bview) = repair_building_view(
+            rules,
+            place,
+            prebuilt_supply,
+            locks,
+            &mut locks_validated,
+            building,
+        )?;
+        let Some(plan) = crate::budget::building_plan_for_view(
+            rules,
+            place,
+            cache_place,
+            std::borrow::Cow::Borrowed(&bview),
+            building,
+            prices,
+        )?
         else {
             continue;
         };
@@ -276,8 +309,8 @@ fn repair_orders_with_supply(
         let mut limits = building_repair_limits(
             rules,
             &place.buildings[building],
-            &supply.buildings[building],
-            supply.supply_year,
+            &bview,
+            cache_place.supply_year,
             prices,
             &plan.wants,
         )?;

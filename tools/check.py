@@ -963,7 +963,17 @@ UNITTEST_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     # CK-84: the catalog tests read Rust sources, native files and manifests of the crates, so they are
     # selected by those inputs (UNITTEST_PATHS) and sit apart from the batch tests, which are not.
-    ("catalog", ("test_check_catalog",)),
+    (
+        "catalog",
+        (
+            "test_check_catalog",
+            "test_check_catalog_crates",
+            "test_check_catalog_metal_and_scale",
+            "test_check_catalog_vulkan_and_app",
+            "test_check_catalog_guards",
+            "test_check_catalog_cli",
+        ),
+    ),
     (
         "check",
         (

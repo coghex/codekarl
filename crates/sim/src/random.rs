@@ -71,6 +71,34 @@ pub fn stream_id(name: &str) -> u64 {
     fnv1a(name.as_bytes())
 }
 
+/// Format `value` as ASCII decimal digits into `buf` without heap allocation.
+#[must_use]
+pub fn u64_decimal(mut value: u64, buf: &mut [u8; 20]) -> &[u8] {
+    let mut pos = buf.len();
+    loop {
+        pos -= 1;
+        buf[pos] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    &buf[pos..]
+}
+
+/// The first raw 64-bit draw (`counter == 0`) of the stream whose name is the concatenation of
+/// `parts`, identical to `Stream::new(seed, concat(parts), tick).draw()` without allocating.
+#[must_use]
+pub fn draw_first_from_parts(seed: u64, parts: &[&[u8]], tick: GameTime) -> u64 {
+    let mut hash = Fnv1a::new();
+    for part in parts {
+        hash.update(part);
+    }
+    let id = hash.finish();
+    // counter == 0, so `^ 0` is an identity before the final `mix`.
+    mix(mix(mix(mix(seed) ^ id) ^ tick.hours()))
+}
+
 /// Why a draw or a stream lookup was refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RandomError {

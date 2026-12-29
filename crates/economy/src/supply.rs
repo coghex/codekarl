@@ -12,7 +12,21 @@ mod group;
 
 /// Runtime identity for one immutable set of rules; never serialized.
 #[derive(Debug, Default)]
-pub struct RulesIdentity(std::sync::Arc<()>);
+pub struct RulesIdentity(std::sync::Arc<RulesIdentityInner>);
+
+#[derive(Debug, Default)]
+struct RulesIdentityInner {
+    class_index: std::sync::OnceLock<crate::rules_class_index::RulesClassIndex>,
+}
+
+impl RulesIdentity {
+    #[inline]
+    pub(crate) fn class_index(&self, rules: &Rules) -> &crate::rules_class_index::RulesClassIndex {
+        self.0
+            .class_index
+            .get_or_init(|| crate::rules_class_index::RulesClassIndex::build(rules))
+    }
+}
 
 impl Clone for RulesIdentity {
     fn clone(&self) -> Self {
@@ -43,7 +57,7 @@ impl Eq for Cache {}
 
 #[derive(Debug, Default)]
 struct CacheState {
-    rules: Option<std::sync::Arc<()>>,
+    rules: Option<std::sync::Arc<RulesIdentityInner>>,
     /// Two-slot MRU per building so alternating `day_prices` and live `prices_milli`
     /// across noon, supper, views, and trader looks never thrash each other.
     buildings: Vec<[Option<CachedBuilding>; 2]>,
@@ -363,6 +377,7 @@ struct BuildingTargets {
 }
 
 /// Look up the same planner result for the exact building view at this read.
+#[cfg(test)]
 pub(crate) fn cached_plan(
     rules: &Rules,
     place: &crate::PlaceState,
@@ -381,7 +396,26 @@ pub(crate) fn cached_plan_arc(
     prices: &[u64],
     missing_entry: &str,
 ) -> Result<std::sync::Arc<StockPlan>, DataError> {
-    let building = &place.buildings[index];
+    cached_plan_arc_for_building(
+        rules,
+        place,
+        &place.buildings[index],
+        index,
+        prices,
+        missing_entry,
+    )
+}
+
+/// Shared reference to the cached planner result for an explicit building view (e.g. a single
+/// lock-masked [`crate::BuildingState`] without cloning the whole [`crate::PlaceState`]).
+pub(crate) fn cached_plan_arc_for_building(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    building: &crate::BuildingState,
+    index: usize,
+    prices: &[u64],
+    missing_entry: &str,
+) -> Result<std::sync::Arc<StockPlan>, DataError> {
     let mut cache = place
         .supply_cache
         .0
@@ -389,10 +423,23 @@ pub(crate) fn cached_plan_arc(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     #[cfg(test)]
     if cache.disabled {
-        let cold = building_targets(rules, place, index, prices, missing_entry)?;
+        let cold = building_targets_for_building(
+            rules,
+            building,
+            place.supply_year,
+            prices,
+            missing_entry,
+        )?;
         return cold.plan(rules, building, prices).map(std::sync::Arc::new);
     }
-    let entry = cache.building(rules, place, index, prices, missing_entry)?;
+    let entry = cache.building_for(
+        rules,
+        building,
+        place.supply_year,
+        index,
+        prices,
+        missing_entry,
+    )?;
     if let Some((cached_view, plan)) = &entry.plan
         && cached_view.matches(building)
     {
@@ -600,7 +647,25 @@ impl CacheState {
         prices: &[u64],
         missing_entry: &str,
     ) -> Result<&mut CachedBuilding, DataError> {
-        let building = &place.buildings[index];
+        self.building_for(
+            rules,
+            &place.buildings[index],
+            place.supply_year,
+            index,
+            prices,
+            missing_entry,
+        )
+    }
+
+    fn building_for(
+        &mut self,
+        rules: &Rules,
+        building: &crate::BuildingState,
+        supply_year: u16,
+        index: usize,
+        prices: &[u64],
+        missing_entry: &str,
+    ) -> Result<&mut CachedBuilding, DataError> {
         if self.rules.as_ref().is_none_or(|previous| {
             !std::sync::Arc::ptr_eq(previous, &rules.supply_rules_identity.0)
         }) {
@@ -615,20 +680,26 @@ impl CacheState {
         let slots = &mut self.buildings[index];
         if slots[0]
             .as_ref()
-            .is_some_and(|entry| entry.key.matches(building, place.supply_year, prices))
+            .is_some_and(|entry| entry.key.matches(building, supply_year, prices))
         {
             return Ok(slots[0].as_mut().expect("slot 0 matched"));
         }
         if slots[1]
             .as_ref()
-            .is_some_and(|entry| entry.key.matches(building, place.supply_year, prices))
+            .is_some_and(|entry| entry.key.matches(building, supply_year, prices))
         {
             slots.swap(0, 1);
             return Ok(slots[0].as_mut().expect("slot 1 matched"));
         }
         let fresh = CachedBuilding {
-            key: TargetsKey::from_building(building, place.supply_year, prices),
-            targets: building_targets(rules, place, index, prices, missing_entry)?,
+            key: TargetsKey::from_building(building, supply_year, prices),
+            targets: building_targets_for_building(
+                rules,
+                building,
+                supply_year,
+                prices,
+                missing_entry,
+            )?,
             plan: None,
             materials: None,
             supplies: None,
@@ -643,6 +714,7 @@ impl CacheState {
     }
 }
 
+#[cfg(test)]
 fn building_targets(
     rules: &Rules,
     place: &crate::PlaceState,
@@ -650,20 +722,33 @@ fn building_targets(
     prices: &[u64],
     missing_entry: &str,
 ) -> Result<BuildingTargets, DataError> {
-    let building = &place.buildings[index];
+    building_targets_for_building(
+        rules,
+        &place.buildings[index],
+        place.supply_year,
+        prices,
+        missing_entry,
+    )
+}
+
+fn building_targets_for_building(
+    rules: &Rules,
+    building: &crate::BuildingState,
+    supply_year: u16,
+    prices: &[u64],
+    missing_entry: &str,
+) -> Result<BuildingTargets, DataError> {
     let definition = rules
-        .buildings
-        .iter()
-        .find(|item| item.id == building.kind)
+        .building_def(&building.kind)
         .ok_or_else(|| missing_data(missing_entry.into(), "unknown building"))?;
     let (mut purposes, upkeep) =
-        annual_targets_parts(rules, definition, building, place.supply_year, prices)?;
+        annual_targets_parts(rules, definition, building, supply_year, prices)?;
     let recipe_count = purposes.len();
     purposes.extend(upkeep);
     purposes.extend(boat_purposes(rules, building)?);
     Ok(BuildingTargets {
         purposes,
-        groups: group::groups(rules, definition, building, place.supply_year, prices)?,
+        groups: group::groups(rules, definition, building, supply_year, prices)?,
         recipe_count,
     })
 }

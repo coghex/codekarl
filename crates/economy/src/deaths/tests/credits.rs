@@ -91,6 +91,62 @@ fn lazy_full_day_credits_match_each_hour_and_reject_invalid_zero_profiles() {
 }
 
 #[test]
+fn day_plan_clone_shares_backing_and_clones_on_write() {
+    let table = Causes {
+        work_risk: vec![],
+        cause: vec![Cause {
+            id: "cold".into(),
+            category: "cold".into(),
+            hours: vec![1; 24],
+        }],
+    };
+    let mut plan = DayPlan::new(Ledger::new(1), vec![ExactRatio::ZERO], &table).unwrap();
+    let snapshot = plan.clone();
+    assert!(std::sync::Arc::ptr_eq(&plan.0, &snapshot.0));
+    // Rejected hour call must leave shared backing untouched.
+    assert!(!plan.hour(&table, 1, &ExactRatio::ZERO));
+    assert!(std::sync::Arc::ptr_eq(&plan.0, &snapshot.0));
+    // Valid mutation forks on write and leaves snapshot unchanged.
+    assert!(plan.hour(&table, 0, &ExactRatio::from(5_u64)));
+    assert!(!std::sync::Arc::ptr_eq(&plan.0, &snapshot.0));
+    assert_ne!(plan, snapshot);
+
+    // DayPlan::take rejecting a mismatched or invalid-profile cause table must not detach shared Arc.
+    assert!(plan.hour(&table, 0, &ExactRatio::from(1_000_000_u64)));
+    let due_snap = plan.clone();
+    let bad_len = Causes {
+        work_risk: vec![],
+        cause: vec![],
+    };
+    assert!(plan.take(&bad_len, &[true]).is_none());
+    assert!(std::sync::Arc::ptr_eq(&plan.0, &due_snap.0));
+    let bad_hours = Causes {
+        work_risk: vec![],
+        cause: vec![Cause {
+            id: "cold".into(),
+            category: "cold".into(),
+            hours: vec![0; 24],
+        }],
+    };
+    assert!(plan.take(&bad_hours, &[true]).is_none());
+    assert!(std::sync::Arc::ptr_eq(&plan.0, &due_snap.0));
+
+    // Repeated ineligible take when credits are already current must not detach shared Arc.
+    assert!(plan.take(&table, &[false]).is_none());
+    let current_snap = plan.clone();
+    assert!(plan.take(&table, &[false]).is_none());
+    assert!(std::sync::Arc::ptr_eq(&plan.0, &current_snap.0));
+
+    // Completed shared plan with mismatched eligible_counts length rejects without mutating/panicking.
+    for _ in 2..24 {
+        assert!(plan.hour(&table, 0, &ExactRatio::ZERO));
+    }
+    let finished_snap = plan.clone();
+    assert!(plan.finish(&table, &[1, 1]).is_none());
+    assert!(finished_snap.finish(&table, &[1]).is_some());
+}
+
+#[test]
 fn hourly_cold_accrues_immediately_and_ineligible_cause_keeps_a_due_death() {
     let table = Causes {
         work_risk: vec![],

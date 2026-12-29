@@ -100,6 +100,23 @@ pub fn character_stream(seed: u64, id: u64, purpose: &str, tick: GameTime) -> St
     Stream::new(seed, format!("character:{id}:{purpose}"), tick)
 }
 
+/// First raw 64-bit draw (`counter == 0`) of [`character_stream`] without heap allocation.
+#[must_use]
+pub(crate) fn character_stream_first_draw(
+    seed: u64,
+    id: u64,
+    purpose: &str,
+    tick: GameTime,
+) -> u64 {
+    let mut id_buf = [0_u8; 20];
+    let id_bytes = ck_sim::u64_decimal(id, &mut id_buf);
+    ck_sim::draw_first_from_parts(
+        seed,
+        &[b"character:", id_bytes, b":", purpose.as_bytes()],
+        tick,
+    )
+}
+
 /// The culture means of the pop a character is created into: its pop's culture key resolves through `populations`, and the
 /// personality data must hold the culture. Either failing refuses the creation.
 pub(super) fn culture_means<'a>(
@@ -418,6 +435,42 @@ impl CharacterStore {
     /// # Errors
     /// Refuses an invalid character cell or an overflowing census.
     pub fn population_census(
+        &self,
+        when: GameTime,
+    ) -> Result<BTreeMap<PopLocator, ck_economy::population::Population>, Error> {
+        if self.live.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let Ok(today) = when.date() else {
+            return self.population_census_id_order(when);
+        };
+        let mut census = BTreeMap::<PopLocator, ck_economy::population::Population>::new();
+        for (pop, ids) in &self.by_pop {
+            if ids.is_empty() {
+                continue;
+            }
+            let mut population = ck_economy::population::Population::default();
+            for id in ids {
+                let Some(character) = self.live.get(id) else {
+                    return self
+                        .population_census_id_order(when)
+                        .and(Err(Error::Lifecycle));
+                };
+                let Ok(cell) = character.population_cell_on(today) else {
+                    return self.population_census_id_order(when);
+                };
+                if !population.add_person(cell) {
+                    return self.population_census_id_order(when);
+                }
+            }
+            census.insert(pop.clone(), population);
+        }
+        Ok(census)
+    }
+
+    /// Replay the canonical ID-ordered census validation on failure so conflicting errors
+    /// across different pops preserve exact character-ID precedence.
+    fn population_census_id_order(
         &self,
         when: GameTime,
     ) -> Result<BTreeMap<PopLocator, ck_economy::population::Population>, Error> {
@@ -916,5 +969,68 @@ impl CharacterStore {
             ));
         }
         logs.append(id, day, text)
+    }
+}
+
+#[cfg(test)]
+mod census_tests {
+    use super::*;
+
+    fn test_character(id: u64, place: &str, birth: GameTime, childhood_mark: bool) -> Character {
+        let mut life = Box::<crate::LifeRecord>::default();
+        life.disability.childhood_mark = childhood_mark;
+        Character {
+            id,
+            name: format!("P{id}"),
+            sex: Sex::Male,
+            birth,
+            death: None,
+            pop: PopLocator {
+                place: place.into(),
+                slot: 0,
+            },
+            father: UNKNOWN,
+            mother: UNKNOWN,
+            spouses: Vec::new(),
+            children: Vec::new(),
+            office: None,
+            full_until: None,
+            genetics: Box::default(),
+            personality: crate::PersonalityRecord::default(),
+            life,
+            ties: Box::default(),
+        }
+    }
+
+    #[test]
+    fn population_census_preserves_character_id_error_precedence_across_pops() {
+        let when = GameTime::from_date(Date {
+            year: 768,
+            month: 10,
+            day: 9,
+            hour: 12,
+        })
+        .unwrap();
+        let adult_birth = GameTime::from_date(Date {
+            year: 738,
+            month: 1,
+            day: 1,
+            hour: 0,
+        })
+        .unwrap();
+        let invalid_birth = GameTime::from_hours(u64::MAX);
+
+        // ID 1 in "zeta" triggers Error::Lifecycle (adult with childhood_mark);
+        // ID 2 in "alpha" (earlier locator order) triggers Error::Event (invalid birth).
+        let mut store = CharacterStore::default();
+        store.put(test_character(1, "zeta", adult_birth, true));
+        store.put(test_character(2, "alpha", invalid_birth, false));
+        assert_eq!(store.population_census(when), Err(Error::Lifecycle));
+
+        // Reversing the IDs reverses the winning error to Error::Event.
+        let mut reversed = CharacterStore::default();
+        reversed.put(test_character(1, "zeta", invalid_birth, false));
+        reversed.put(test_character(2, "alpha", adult_birth, true));
+        assert_eq!(reversed.population_census(when), Err(Error::Event));
     }
 }

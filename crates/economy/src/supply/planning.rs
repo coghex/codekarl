@@ -11,16 +11,9 @@ pub(super) fn building_members(
     class: &str,
 ) -> Result<Vec<(usize, ExactRatio)>, DataError> {
     Ok(
-        crate::building_condition::building_class_ranking(rules, prices, class)?
+        crate::building_condition::building_class_ranking_with_supply(rules, prices, class)?
             .into_iter()
-            .map(|index| {
-                let supply = crate::building_condition::building_class_supply(
-                    rules,
-                    &rules.goods[index],
-                    class,
-                );
-                (index, ExactRatio::from_unsigned(supply, 1000))
-            })
+            .map(|(index, supply)| (index, ExactRatio::from_unsigned(supply, 1000)))
             .collect(),
     )
 }
@@ -87,9 +80,7 @@ pub(crate) fn plan_order_view_with_reserve(
     prices: &[u64],
 ) -> Result<StockPlan, DataError> {
     let definition = rules
-        .buildings
-        .iter()
-        .find(|item| item.id == view.kind)
+        .building_def(&view.kind)
         .ok_or_else(|| missing_data("supply.repair".into(), "unknown building"))?;
     let (targets, recipe_count) = order_purposes(rules, definition, view, physical, year, prices)?;
     let groups = group::groups(rules, definition, view, year, prices)?;
@@ -108,9 +99,7 @@ pub(crate) fn repairs_first(
     prices: &[u64],
 ) -> Result<StockPlan, DataError> {
     let definition = rules
-        .buildings
-        .iter()
-        .find(|item| item.id == view.kind)
+        .building_def(&view.kind)
         .ok_or_else(|| missing_data("supply.repair".into(), "unknown building"))?;
     let (mut purposes, _) = order_purposes(rules, definition, view, physical, year, prices)?;
     purposes.retain(|purpose| matches!(purpose.input, Input::BuildingClass(_)));
@@ -398,9 +387,7 @@ pub(super) fn order_lots(
             .collect());
     }
     let definition = rules
-        .buildings
-        .iter()
-        .find(|item| item.id == building.kind)
+        .building_def(&building.kind)
         .ok_or_else(|| missing_data("supply.spoilage".into(), "unknown building"))?;
     let zero = ExactRatio::ZERO;
     let mut specs = Vec::with_capacity(members.len());
@@ -466,9 +453,7 @@ pub(super) fn order_with_spoilage(
         return order(rules, prices, &purpose.input, &assignment.shortfall);
     }
     let definition = rules
-        .buildings
-        .iter()
-        .find(|item| item.id == building.kind)
+        .building_def(&building.kind)
         .ok_or_else(|| missing_data("supply.spoilage".into(), "unknown building"))?;
     let modifier = crate::spoilage::multiplier(&definition.spoil_pm, good)
         .map_err(|problem| missing_data("supply.spoilage".into(), &problem))?;

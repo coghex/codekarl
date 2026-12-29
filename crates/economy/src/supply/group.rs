@@ -25,21 +25,16 @@ fn price(rules: &Rules, prices: &[u64], input: &Input) -> Result<ExactRatio, Dat
     let (index, contribution) = match input {
         Input::Good(index) => (*index, ExactRatio::ONE),
         Input::Class { id, quality } => {
-            let index = *fuel::class_ranking(rules, prices, id, quality, false)?
-                .first()
+            let (index, effective) = fuel::cheapest_class_member(rules, prices, id, quality)?
                 .ok_or_else(|| missing_data("supply.group".into(), "class has no member"))?;
-            let good = &rules.goods[index];
-            let contribution = ExactRatio::new(
-                BigInt::from(good.category_supplied(id, 1))
-                    * BigInt::from(quality.get(&good.id).copied().unwrap_or(1000)),
-                1_000_000.into(),
-            );
-            (index, contribution)
+            (index, ExactRatio::from_unsigned(effective, 1_000_000))
         }
-        Input::BuildingClass(id) => super::building_members(rules, prices, id)?
-            .into_iter()
-            .next()
-            .ok_or_else(|| missing_data("supply.group".into(), "class has no member"))?,
+        Input::BuildingClass(id) => {
+            let (index, supply) =
+                crate::building_condition::cheapest_building_class_member(rules, prices, id)?
+                    .ok_or_else(|| missing_data("supply.group".into(), "class has no member"))?;
+            (index, ExactRatio::from_unsigned(supply, 1000))
+        }
     };
     let cost = prices
         .get(index)
@@ -192,18 +187,12 @@ pub(super) fn members(
     match input {
         Input::Good(index) if *index < rules.goods.len() => Ok(vec![(*index, ExactRatio::ONE)]),
         Input::Good(_) => Err(missing_data("supply.group".into(), "unknown good")),
-        Input::Class { id, quality } => Ok(fuel::class_ranking(rules, prices, id, quality, false)?
-            .into_iter()
-            .map(|index| {
-                let good = &rules.goods[index];
-                let effective = ExactRatio::new(
-                    BigInt::from(good.category_supplied(id, 1))
-                        * BigInt::from(quality.get(&good.id).copied().unwrap_or(1000)),
-                    1_000_000.into(),
-                );
-                (index, effective)
-            })
-            .collect()),
+        Input::Class { id, quality } => Ok(fuel::class_ranking_with_effective(
+            rules, prices, id, quality, false,
+        )?
+        .into_iter()
+        .map(|(index, effective)| (index, ExactRatio::from_unsigned(effective, 1_000_000)))
+        .collect()),
         Input::BuildingClass(id) => super::building_members(rules, prices, id),
     }
 }

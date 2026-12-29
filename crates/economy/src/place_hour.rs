@@ -307,9 +307,11 @@ fn quiet_populations(
         .position(|c| c.id == "cold")
         .ok_or_else(crate::place_death_plan::fail)?;
     let threshold = ck_sim::exact_ratio::ExactRatio::from(1_000_000);
+    let eligibility_table = crate::place_death_plan::RulesEligibilityTable::new(rules);
     for (index, home) in homes.iter().enumerate() {
         let pop = &place.pops[index];
-        let eligibility = crate::place_death_plan::PopEligibilityPlan::new(rules, pop);
+        let eligibility =
+            crate::place_death_plan::PopEligibilityPlan::from_table(&eligibility_table, pop);
         for stage in STAGES {
             for sex in [Sex::Man, Sex::Woman] {
                 let cell = crate::deaths::DeathPlans::index(sex, stage);

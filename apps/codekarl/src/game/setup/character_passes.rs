@@ -95,23 +95,25 @@ pub(super) fn named_census_rows(
     Box<dyn std::error::Error + Send + Sync>,
 > {
     let census = state.characters.population_census(when)?;
-    state
-        .economy
-        .places
-        .iter()
-        .map(|place| {
-            let rows = (0..place.pops.len())
-                .map(|slot| {
-                    let key = ck_characters::PopLocator {
-                        place: place.id.clone(),
-                        slot: u32::try_from(slot).map_err(io::Error::other)?,
-                    };
-                    Ok(census.get(&key).cloned().unwrap_or_default())
-                })
-                .collect::<Result<Vec<_>, io::Error>>()?;
-            Ok((place.id.clone(), rows))
-        })
-        .collect()
+    let mut by_place = BTreeMap::new();
+    for place in &state.economy.places {
+        if let Some(last) = place.pops.len().checked_sub(1) {
+            u32::try_from(last).map_err(io::Error::other)?;
+        }
+        by_place.insert(
+            place.id.clone(),
+            vec![ck_economy::population::Population::default(); place.pops.len()],
+        );
+    }
+    for (locator, population) in census {
+        if let Some(rows) = by_place.get_mut(&locator.place)
+            && let Ok(slot) = usize::try_from(locator.slot)
+            && let Some(entry) = rows.get_mut(slot)
+        {
+            *entry = population;
+        }
+    }
+    Ok(by_place)
 }
 
 /// The census the hour's systems read, as a phase of its own (CK-647).

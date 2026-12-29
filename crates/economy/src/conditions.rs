@@ -1,13 +1,34 @@
 //! Saved independent noninfectious conditions for anonymous home cells.
 
+use std::sync::Arc;
+
 use ck_sim::{Canonical, CanonicalError, Reader};
 
 use crate::population::Memberships;
 
 /// Conditions share people, but each condition has exclusive, ordered states.
 /// Joint states (such as PKU and a childhood mark) are represented in one row.
+///
+/// Backed by copy-on-write [`Arc`] storage so cloning a [`crate::PlaceState`] or
+/// [`crate::PopState`] for read-only views shares the condition tables in O(1)
+/// without heap allocation, cloning only on mutation when shared.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ConditionStates(Arc<ConditionStatesInner>);
+
+impl std::fmt::Debug for ConditionStates {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConditionStates")
+            .field("ids", &self.0.ids)
+            .field("cells", &self.0.cells)
+            .field("onset_carries", &self.0.onset_carries)
+            .field("recovery_carries", &self.0.recovery_carries)
+            .field("disability_carries", &self.0.disability_carries)
+            .finish()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ConditionStates {
+struct ConditionStatesInner {
     ids: Vec<String>,
     cells: [Memberships; 10],
     onset_carries: Vec<[crate::disease::FlowCarry; 10]>,
@@ -47,31 +68,34 @@ impl ConditionStates {
             .iter()
             .map(|_| std::array::from_fn(|_| crate::disease::FlowCarry::default()))
             .collect();
-        Some(Self {
+        Some(Self(Arc::new(ConditionStatesInner {
             ids,
             cells,
             onset_carries,
             recovery_carries,
             disability_carries,
-        })
+        })))
     }
 
     /// Create empty cells with the same condition schema and no carried progress.
     #[must_use]
     pub fn empty_like(&self) -> Option<Self> {
-        let widths = self.cells[0].states().map(<[u64]>::len).collect::<Vec<_>>();
+        let widths = self.0.cells[0]
+            .states()
+            .map(<[u64]>::len)
+            .collect::<Vec<_>>();
         let cells = (0..10)
             .map(|_| Memberships::new(0, widths.iter().map(|&width| vec![0; width]).collect()))
             .collect::<Option<Vec<_>>>()?
             .try_into()
             .ok()?;
-        Self::new(self.ids.clone(), cells)
+        Self::new(self.0.ids.clone(), cells)
     }
 
     /// Stable condition identifiers.
     #[must_use]
     pub fn ids(&self) -> &[String] {
-        &self.ids
+        &self.0.ids
     }
 
     /// Add a named independent condition to all home cells atomically.
@@ -82,7 +106,7 @@ impl ConditionStates {
         if id.is_empty() {
             return false;
         }
-        let Err(index) = self.ids.binary_search(&id) else {
+        let Err(index) = self.0.ids.binary_search(&id) else {
             return false;
         };
         let width = counts[0].len();
@@ -90,7 +114,7 @@ impl ConditionStates {
             return false;
         }
         // Check every total before changing any cell. The common schema guarantees the insertion index is valid.
-        if self.cells.iter().zip(&counts).any(|(cell, states)| {
+        if self.0.cells.iter().zip(&counts).any(|(cell, states)| {
             states
                 .iter()
                 .try_fold(0_u64, |sum, &count| sum.checked_add(count))
@@ -98,19 +122,20 @@ impl ConditionStates {
         }) {
             return false;
         }
-        for (cell, states) in self.cells.iter_mut().zip(counts) {
+        let inner = Arc::make_mut(&mut self.0);
+        for (cell, states) in inner.cells.iter_mut().zip(counts) {
             assert!(cell.insert_condition(index, states));
         }
-        self.recovery_carries.insert(
+        inner.recovery_carries.insert(
             index,
             std::array::from_fn(|_| crate::disease::FlowCarry::default()),
         );
-        self.disability_carries.insert(
+        inner.disability_carries.insert(
             index,
             std::array::from_fn(|_| crate::disease::FlowCarry::default()),
         );
-        self.ids.insert(index, id);
-        self.onset_carries.insert(
+        inner.ids.insert(index, id);
+        inner.onset_carries.insert(
             index,
             std::array::from_fn(|_| crate::disease::FlowCarry::default()),
         );
@@ -131,20 +156,21 @@ impl ConditionStates {
             return None;
         }
         let index = self
+            .0
             .ids
             .binary_search_by(|name| name.as_str().cmp(id))
             .ok()?;
-        let group = self.cells.get_mut(cell)?;
-        let states = group.states().nth(index)?;
+        let states = self.0.cells.get(cell)?.states().nth(index)?;
         let source = *states.get(from)?;
         states.get(to)?;
-        let carry = self.onset_carries.get_mut(index)?.get_mut(cell)?;
-        let mut next_carry = carry.clone();
+        let mut next_carry = self.0.onset_carries.get(index)?.get(cell)?.clone();
         let moved = next_carry.take(expected, source)?;
+        let inner = Arc::make_mut(&mut self.0);
+        let group = inner.cells.get_mut(cell)?;
         if !group.transition(index, from, to, moved) {
             return None;
         }
-        *carry = next_carry;
+        inner.onset_carries[index][cell] = next_carry;
         Some(moved)
     }
 
@@ -157,27 +183,28 @@ impl ConditionStates {
         expected: &ck_sim::exact_ratio::ExactRatio,
     ) -> Option<u64> {
         let index = self
+            .0
             .ids
             .binary_search_by(|name| name.as_str().cmp(id))
             .ok()?;
         let mark_index = self
+            .0
             .ids
             .binary_search_by(|name| name.as_str().cmp(mark))
             .ok()?;
         if index == mark_index {
             return None;
         }
-        let group = self.cells.get_mut(cell)?;
-        let row = group.states().nth(index)?;
+        let group_ref = self.0.cells.get(cell)?;
+        let row = group_ref.states().nth(index)?;
         let source = *row.first()?;
         row.get(1)?;
-        group.states().nth(mark_index)?.get(1)?;
-        let carry = self.onset_carries.get_mut(index)?.get_mut(cell)?;
-        let mut next_carry = carry.clone();
+        group_ref.states().nth(mark_index)?.get(1)?;
+        let mut next_carry = self.0.onset_carries.get(index)?.get(cell)?.clone();
         let moved = next_carry.take(expected, source)?;
-        if moved != 0 {
+        let next_group = if moved != 0 {
             // Restricted selection also advances the allocation carries of the other conditions.
-            let mut next_group = group.clone();
+            let mut next_group = group_ref.clone();
             for _ in 0..moved {
                 let mut states = next_group.remove_restricted(index, &[0])?;
                 states[index] = 1;
@@ -186,9 +213,15 @@ impl ConditionStates {
                     return None;
                 }
             }
-            *group = next_group;
+            Some(next_group)
+        } else {
+            None
+        };
+        let inner = Arc::make_mut(&mut self.0);
+        if let Some(next_group) = next_group {
+            inner.cells[cell] = next_group;
         }
-        *carry = next_carry;
+        inner.onset_carries[index][cell] = next_carry;
         Some(moved)
     }
 
@@ -205,20 +238,21 @@ impl ConditionStates {
             return None;
         }
         let index = self
+            .0
             .ids
             .binary_search_by(|name| name.as_str().cmp(id))
             .ok()?;
-        let group = self.cells.get_mut(cell)?;
-        let states = group.states().nth(index)?;
+        let states = self.0.cells.get(cell)?.states().nth(index)?;
         let source = *states.get(from)?;
         states.get(to)?;
-        let carry = self.recovery_carries.get_mut(index)?.get_mut(cell)?;
-        let mut next_carry = carry.clone();
+        let mut next_carry = self.0.recovery_carries.get(index)?.get(cell)?.clone();
         let moved = next_carry.take(expected, source)?;
+        let inner = Arc::make_mut(&mut self.0);
+        let group = inner.cells.get_mut(cell)?;
         if !group.transition(index, from, to, moved) {
             return None;
         }
-        *carry = next_carry;
+        inner.recovery_carries[index][cell] = next_carry;
         Some(moved)
     }
 
@@ -233,26 +267,30 @@ impl ConditionStates {
         expected: &ck_sim::exact_ratio::ExactRatio,
     ) -> Option<u64> {
         let index = self
+            .0
             .ids
             .binary_search_by(|name| name.as_str().cmp(id))
             .ok()?;
-        let source = *self.cells.get(cell)?.states().nth(index)?.get(state)?;
-        self.disability_carries
-            .get_mut(index)?
-            .get_mut(cell)?
-            .take(expected, source)
+        let source = *self.0.cells.get(cell)?.states().nth(index)?.get(state)?;
+        let mut next_carry = self.0.disability_carries.get(index)?.get(cell)?.clone();
+        let moved = next_carry.take(expected, source)?;
+        Arc::make_mut(&mut self.0).disability_carries[index][cell] = next_carry;
+        Some(moved)
     }
 
     /// Inspect one home cell without changing its allocation carries.
     #[must_use]
     pub fn cell(&self, index: usize) -> Option<&Memberships> {
-        self.cells.get(index)
+        self.0.cells.get(index)
     }
 
     /// Remove an anonymous person, returning their states for an away roster.
     /// Fixed states can constrain a selected cause or a jointly marked condition.
     pub fn take(&mut self, index: usize, fixed: &[Option<usize>]) -> Option<Vec<usize>> {
-        self.cells.get_mut(index)?.remove(fixed)
+        if !self.0.cells.get(index)?.can_remove(fixed) {
+            return None;
+        }
+        Arc::make_mut(&mut self.0).cells[index].remove(fixed)
     }
 
     /// Remove a person while restricting one condition to an allowed state set.
@@ -263,19 +301,27 @@ impl ConditionStates {
         allowed: &[usize],
     ) -> Option<Vec<usize>> {
         let position = self
+            .0
             .ids
             .binary_search_by(|id| id.as_str().cmp(condition))
             .ok()?;
-        self.cells
-            .get_mut(index)?
-            .remove_restricted(position, allowed)
+        if !self
+            .0
+            .cells
+            .get(index)?
+            .can_remove_restricted(position, allowed)
+        {
+            return None;
+        }
+        Arc::make_mut(&mut self.0).cells[index].remove_restricted(position, allowed)
     }
 
     /// Add an anonymous person with their previously selected states.
     pub fn put(&mut self, index: usize, states: &[usize]) -> bool {
-        self.cells
-            .get_mut(index)
-            .is_some_and(|cell| cell.add(states))
+        if !self.0.cells.get(index).is_some_and(|c| c.can_add(states)) {
+            return false;
+        }
+        Arc::make_mut(&mut self.0).cells[index].add(states)
     }
 
     /// Transfer a person's condition states to another pop, leaving allocation carries at the source.
@@ -286,54 +332,65 @@ impl ConditionStates {
         cell: usize,
         fixed: &[Option<usize>],
     ) -> Option<Vec<usize>> {
-        if self.ids != destination.ids {
+        if self.0.ids != destination.0.ids {
             return None;
         }
-        let source = self.cells.get_mut(cell)?;
-        let target = destination.cells.get_mut(cell)?;
-        let mut next_source = source.clone();
+        let source_cell = self.0.cells.get(cell)?;
+        let target_cell = destination.0.cells.get(cell)?;
+        if !source_cell.can_remove(fixed) || !target_cell.can_accept_fixed(fixed) {
+            return None;
+        }
+        let mut next_source = source_cell.clone();
         let states = next_source.remove(fixed)?;
-        if !target.add(&states) {
+        if !target_cell.can_add(&states) {
             return None;
         }
-        *source = next_source;
+        let added = Arc::make_mut(&mut destination.0).cells[cell].add(&states);
+        debug_assert!(added);
+        Arc::make_mut(&mut self.0).cells[cell] = next_source;
         Some(states)
     }
 
     /// Carry all of one person's memberships between home cells atomically.
     pub fn move_person(&mut self, from: usize, to: usize, fixed: &[Option<usize>]) -> bool {
-        if from >= self.cells.len() || to >= self.cells.len() || from == to {
+        if from >= self.0.cells.len() || to >= self.0.cells.len() || from == to {
             return false;
         }
-        let mut source = self.cells[from].clone();
+        if !self.0.cells[from].can_remove(fixed) || self.0.cells[to].people() == u64::MAX {
+            return false;
+        }
+        let mut source = self.0.cells[from].clone();
         let Some(states) = source.remove(fixed) else {
             return false;
         };
-        if !self.cells[to].add(&states) {
+        if !self.0.cells[to].can_add(&states) {
             return false;
         }
-        self.cells[from] = source;
+        let inner = Arc::make_mut(&mut self.0);
+        let added = inner.cells[to].add(&states);
+        debug_assert!(added);
+        inner.cells[from] = source;
         true
     }
 }
 
 impl Canonical for ConditionStates {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        self.ids.encode(out)?;
-        for cell in &self.cells {
+        self.0.ids.encode(out)?;
+        for cell in &self.0.cells {
             cell.encode(out)?;
         }
-        for condition in &self.onset_carries {
+        for condition in &self.0.onset_carries {
             for carry in condition {
                 carry.encode(out)?;
             }
         }
-        for condition in &self.recovery_carries {
+        for condition in &self.0.recovery_carries {
             for carry in condition {
                 carry.encode(out)?;
             }
         }
-        for condition in &self.disability_carries {
+        for condition in &self.0.disability_carries {
             for carry in condition {
                 carry.encode(out)?;
             }
@@ -355,17 +412,18 @@ impl Canonical for ConditionStates {
             ty: "condition schema",
             tag: 0,
         })?;
-        for condition in &mut result.onset_carries {
+        let inner = Arc::make_mut(&mut result.0);
+        for condition in &mut inner.onset_carries {
             for carry in condition {
                 *carry = crate::disease::FlowCarry::decode(input)?;
             }
         }
-        for condition in &mut result.recovery_carries {
+        for condition in &mut inner.recovery_carries {
             for carry in condition {
                 *carry = crate::disease::FlowCarry::decode(input)?;
             }
         }
-        for condition in &mut result.disability_carries {
+        for condition in &mut inner.disability_carries {
             for carry in condition {
                 *carry = crate::disease::FlowCarry::decode(input)?;
             }
@@ -489,7 +547,8 @@ mod tests {
     #[test]
     fn rejected_move_keeps_both_groups() {
         let mut state = table(&["scurvy"], &[vec![1, 1]], 2);
-        state.cells[2] = Memberships::new(u64::MAX, vec![vec![u64::MAX, 0]]).unwrap();
+        Arc::make_mut(&mut state.0).cells[2] =
+            Memberships::new(u64::MAX, vec![vec![u64::MAX, 0]]).unwrap();
         let before = state.clone();
         for (from, to, fixed) in [
             (10, 1, &[None][..]),
@@ -684,5 +743,61 @@ mod tests {
             conditions.cell(9).unwrap().states().collect::<Vec<_>>(),
             vec![&[1, 1][..], &[1, 1][..]]
         );
+    }
+
+    #[test]
+    fn clone_shares_backing_storage_and_mutates_independently_on_write() {
+        let mut original = table(&["scurvy"], &[vec![2, 0]], 2);
+        let snapshot = original.clone();
+        assert!(Arc::ptr_eq(&original.0, &snapshot.0));
+        // A rejected mutation must leave the shared backing untouched.
+        assert!(
+            original
+                .onset(0, "scurvy", 0, 0, &ExactRatio::from(1_u64))
+                .is_none()
+        );
+        assert!(Arc::ptr_eq(&original.0, &snapshot.0));
+        // A real mutation clones on write and leaves the snapshot unchanged.
+        assert_eq!(
+            original.onset(0, "scurvy", 0, 1, &ExactRatio::from(1_u64)),
+            Some(1)
+        );
+        assert!(!Arc::ptr_eq(&original.0, &snapshot.0));
+        assert_eq!(original.cell(0).unwrap().states().next().unwrap(), [1, 1]);
+        assert_eq!(snapshot.cell(0).unwrap().states().next().unwrap(), [2, 0]);
+    }
+
+    #[test]
+    fn rejected_take_put_and_transfer_preserve_shared_arc_storage() {
+        let mut source = table(&["scurvy"], &[vec![2, 0]], 2);
+        let source_snap = source.clone();
+        assert!(source.take(99, &[None]).is_none());
+        assert!(Arc::ptr_eq(&source.0, &source_snap.0));
+        assert!(source.take(0, &[Some(1)]).is_none());
+        assert!(Arc::ptr_eq(&source.0, &source_snap.0));
+        assert!(source.take_restricted(0, "scurvy", &[1]).is_none());
+        assert!(Arc::ptr_eq(&source.0, &source_snap.0));
+        assert!(!source.put(0, &[99]));
+        assert!(Arc::ptr_eq(&source.0, &source_snap.0));
+        assert!(!source.put(99, &[0]));
+        assert!(Arc::ptr_eq(&source.0, &source_snap.0));
+
+        // Transfer into a full destination cell (u64::MAX) must reject without detaching either Arc.
+        let mut dest = table(&["scurvy"], &[vec![0, 0]], 0);
+        Arc::make_mut(&mut dest.0).cells[0] =
+            Memberships::new(u64::MAX, vec![vec![u64::MAX, 0]]).unwrap();
+        let dest_snap = dest.clone();
+        assert!(source.transfer_person_to(&mut dest, 0, &[None]).is_none());
+        assert!(Arc::ptr_eq(&source.0, &source_snap.0));
+        assert!(Arc::ptr_eq(&dest.0, &dest_snap.0));
+
+        // Verify non-mutating membership pre-checks reject before any cell cloning.
+        assert!(!source.cell(0).unwrap().can_remove(&[Some(1)]));
+        assert!(!source.cell(0).unwrap().can_remove_restricted(0, &[1]));
+        assert!(!source.cell(0).unwrap().can_add(&[99]));
+        assert!(!dest.cell(0).unwrap().can_add(&[0]));
+        assert!(source.cell(0).unwrap().can_remove(&[Some(0)]));
+        assert!(source.cell(0).unwrap().can_remove_restricted(0, &[0]));
+        assert!(source.cell(0).unwrap().can_add(&[0]));
     }
 }

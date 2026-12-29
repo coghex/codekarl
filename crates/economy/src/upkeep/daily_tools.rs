@@ -79,7 +79,7 @@ pub fn forestry_own_wood_daily(
             if remaining == 0 {
                 break;
             }
-            let quality = rules.goods[good].category_supplied("tools", 1);
+            let quality = rules.tools_supply(good);
             let available = nominal_milli[need.level][good]
                 .checked_sub(used[need.level][good])
                 .ok_or_else(fail)?;
@@ -207,12 +207,13 @@ pub fn production_class_capacity(
         return Err(fail());
     }
     let mut total = ExactRatio::default();
-    for (item, &available) in rules.goods.iter().zip(available_milli) {
-        let quality = crate::building_condition::building_class_supply(rules, item, class);
-        if quality != 0 && available != 0 {
-            total += ExactRatio::new(BigInt::from(available) * quality, 1000.into());
+    let _ = rules.for_each_building_class_member::<()>(class, |index, quality| {
+        let available = available_milli[index];
+        if available != 0 {
+            total += ExactRatio::from_unsigned(u128::from(available) * quality, 1000);
         }
-    }
+        Ok(())
+    });
     Ok(total)
 }
 

@@ -190,17 +190,18 @@ impl<'a> OwnSupply<'a> {
                 state.hearth_milli,
             )?);
         let mut heat = 0_u128;
-        for (good, item) in self.rules.goods.iter().enumerate() {
-            if crate::fuel::is_home_fuel(item) {
+        self.rules.for_each_fuel_member(|good, supplied| {
+            if self.rules.goods[good].category == "fuel" {
                 for building in 0..self.workshops.len() {
                     heat = self
                         .part(place, building, pop, good)
-                        .checked_mul(item.category_supplied("fuel", 1))
+                        .checked_mul(supplied)
                         .and_then(|more| heat.checked_add(more))
                         .ok_or_else(overflow)?;
                 }
             }
-        }
+            Ok(())
+        })?;
         Ok(Home {
             hungry: food < line,
             food: food.saturating_sub(line),
@@ -467,8 +468,8 @@ impl<'a> OwnSupply<'a> {
             }
             Source::Workshop(building) | Source::Building(building) => {
                 let part = self.part(place, building, pop, good);
-                if part > 0 && crate::fuel::is_home_fuel(item) {
-                    part.min(home.heat / item.category_supplied("fuel", 1))
+                if part > 0 && self.rules.is_home_fuel(good) {
+                    part.min(home.heat / self.rules.fuel_supply(good))
                 } else {
                     part
                 }
@@ -506,8 +507,8 @@ impl<'a> OwnSupply<'a> {
         let item = &self.rules.goods[good];
         let home = &mut self.homes[pop];
         if let Source::Workshop(building) | Source::Building(building) = source {
-            if crate::fuel::is_home_fuel(item) {
-                home.heat -= item.category_supplied("fuel", u128::from(moved));
+            if self.rules.is_home_fuel(good) {
+                home.heat -= u128::from(moved).saturating_mul(self.rules.fuel_supply(good));
             }
             // Only a workshop's own products count, as if its owner had bought them at the day's price.
             crate::workshop_earnings::income(
@@ -638,7 +639,7 @@ fn store_free(
     pop: usize,
     good: usize,
 ) -> Result<u128, DataError> {
-    if rules.goods[good].category_supplied("fuel", 1) > 0 {
+    if rules.fuel_supply(good) > 0 {
         return Ok(0);
     }
     locks
@@ -755,11 +756,12 @@ impl Limits {
 
     /// Leaves out what a hearth could burn where it is for repairs: the evening would only take it home (CK-659).
     pub(super) fn leave_out_fuel_for_repairs(&mut self, rules: &Rules) {
-        for (units, good) in self.repair.iter_mut().zip(&rules.goods) {
-            if good.category_supplied("fuel", 1) > 0 {
+        let _ = rules.for_each_fuel_member::<()>(|good, _| {
+            if let Some(units) = self.repair.get_mut(good) {
                 *units = 0;
             }
-        }
+            Ok(())
+        });
     }
 
     pub(super) fn room(&self, good: usize) -> Result<u64, DataError> {

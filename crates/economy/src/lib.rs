@@ -90,6 +90,7 @@ pub mod population_transfer;
 pub mod recipe;
 pub mod recipe_batch;
 pub mod roster;
+pub(crate) mod rules_class_index;
 pub mod security;
 pub mod spoilage;
 pub mod staged_assets;
