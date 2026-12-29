@@ -17,6 +17,29 @@ One new game of Ireland (123 active places), 30 days from 9 October 768, one thr
 **For a bigger map, multiply roughly:** the number of active places divided by 123, times these figures. This is an
 estimate only. It assumes that every place costs the same, however large the map is.
 
+## After the fourth speedups (batch 33)
+
+The same thirty days, one thread, 28 December 2026. *Before* is batch 32 (1798517651509176000); *after* is batch 32 with
+the speedups CK-827 to CK-829, as batch 33 brings them into the game. One run each. The game played out the same at every
+one of the 720 hours, with one thread and with four.
+
+- **Work:** 512.14 → 401.85 billion instructions, 21.5% less.
+- **Processor time:** 43.7 → 32.3 seconds. With four threads the thirty days take 15.9 seconds by the clock. The computer
+  was busy with other work, so trust the instructions more.
+- **Per place per day:** 109 million instructions, about 9 milliseconds.
+
+| Phase | Before (billions) | After (billions) | Change |
+|---|---|---|---|
+| `noon_economy` | 305.53 | 242.93 | −20.5% |
+| `trader_looks` | 76.05 | 63.86 | −16.0% |
+| `place_hour` | 27.38 | 15.57 | −43.1% |
+| `named_hour` | 23.84 | 8.59 | −64.0% |
+| `noon_view` | 19.28 | 18.15 | −5.9% |
+| `supper_economy` | 17.65 | 14.67 | −16.9% |
+| `census` | 6.47 | 2.79 | −56.9% |
+| all others | 35.94 | 35.29 | −1.8% |
+| **Total** | 512.14 | 401.85 | −21.5% |
+
 ## After the third speedups (batch 28)
 
 The same thirty days, one thread, 27 December 2026. *Before* is batch 27 (1798432136117741000); *after* is batch 27 with
