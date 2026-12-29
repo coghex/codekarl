@@ -34,6 +34,7 @@ Extracted verbatim from [docs/economy-design.md](../economy-design.md) (§3.12�
 | wool | pound (fleece) | 0.45 kg | 3 L | – | – | – | – | 40 |
 | beeswax | pound | 0.45 kg | 0.5 L | – | – | 5 | – | 150 |
 | tallow (CK-724) | pound | 0.45 kg | 0.5 L | – | – | 1 | – | 30 |
+| soap (CK-820) | pound | 0.45 kg | 0.5 L | – | – | 1.3 | – | 40 |
 | bone and horn (CK-802) | pound | 0.45 kg | 0.6 L | – | – | – | – | 1 |
 | hides | hide (dried) | 10 kg | 30 L | – | – | – | – | 200 |
 | sheepskins (CK-802) | skin (dried) | 0.9 kg | 3 L | – | – | – | – | 20 |
@@ -252,7 +253,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
   A butchered sheep also gives the wool grown since its flock was last shorn: none just after
   shearing, about half a fleece half a year on.
   Tallow is also a fuel, with the heat of 2.4 times its weight in wood: at the rules' prices the
-  hearth burns it last. It does not spoil. Soap boilers come later.
+  hearth burns it last. It does not spoil. Soap boilers boil spare tallow into soap (CK-820, below).
 - **Bone and sheepskins (CK-802).** A butchered cow gives 100 pounds of bone and horn, a pig 15 and a sheep 12 (owner, 2026-12-27). Half of it is
   gone in 90 days. A butchered sheep also gives its dried skin without the wool, which is paid out as wool. A skin is worn like any clothing and lasts
   one person 70 days; a hide lasts 800. A boat cannot be covered with skins.
@@ -274,6 +275,11 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
   - At the start no building has one. The year before the start treats a boiler as a pan (CK-697).
   - **Who does it.** The butcher's job, or the peasants' labour on a farm, by the order of kinds of that job (CK-818, CK-821): labourers and then monks or nuns at a monastery or nunnery, for butchering, salting
     and boiling alike, and peasants and then labourers on a farm.
+- **Boiling soap and washing (CK-820).** `bone_boiling` carries a second recipe: `1` pound of tallow, a tenth of a day's work and `27` thousandths of a load of hardwood heat of spare home fuel for `1` pound of soap (`1.3` niceties, `40` base price, no spoilage).
+  - **Only what pays per fuel.** Each spare home fuel fires soap only when the fuel's heat cost is strictly below `price(soap) - price(tallow)`.
+  - **Light comes first.** From free whole and opened tallow left un-claimed by the building's other purposes in the morning, soap may use only what exceeds the owning homes' shortfall to one month of personal light (each owner's `near` light minus held light, converted at tallow's light supply) plus the building's church light reserve (`0` until CK-801 lands).
+  - **Morning lock and zero procurement.** Neither tallow nor spare fuel is ordered, given storage room or reserved for soap in supply plans. Both passes of the day and the yearly look respect the morning's spare fuel and soap tallow allowances and leave no heat credit from soap's tallow in the look (`burnt_heat`), while valuing both boiling recipes together after other work in `switching/downsize/valuation.rs`.
+  - **Washing at the start.** Monks and nobles burn `5,500` millionths of washing a person a day and keep `240` days of soap (`15`‰ and `11`‰ of niceties, taken from ale); labourers and peasants keep and burn none. At the start no building boils soap and no home holds any.
 - **Manure (CK-739).** Herders gather manure from the animals they tend. At full care a horse gives thirteen bundles in a year,
   cattle nine a head, pigs two and sheep one. It dries for fourteen days at the building. A ten-kilogram bundle gives the warmth of
   five kilograms of hardwood. People burn it after wood and turf and before tallow. It keeps out cold but gives no extra comfort. The
@@ -594,7 +600,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
       - **Everything else is as before:** other goods keep each household's own limit and thirty days' stock, and so does a building's salt.
       - The routes of a new game are begun before the places are built, also when the start is read from a prepared one. A change of routes that
         moves a salt level gives another prepared start.
-    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792, 32 with CK-787, 33 with CK-802, 34 with CK-818, CK-821 and CK-823, 35 with CK-809).
+    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792, 32 with CK-787, 33 with CK-802, 34 with CK-818, CK-821 and CK-823, 35 with CK-809, 36 with CK-820).
     1. **Historical imports.** With looks on, the opening imports goods demanded by households and buildings from reachable places.
        The replay handoff records each place's gross production and unreserved export surplus, which bound the estimated imports.
        Import quantities also depend on distance, the seeded share, survival in transit and receipt room. Cold coverage and fuel
