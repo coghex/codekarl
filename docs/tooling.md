@@ -76,7 +76,7 @@ A group's class covers every command it starts, nested checks included.
 - **Three links beyond a group's own paths** (CK-263; owner, 2026-11-10: "ok fine, add the three links"). They amend the owner's "tests
   by crate" rule (CK-186) and the rule that a change to the shared configuration or scripts selects no native window group, only as far
   as stated here:
-  - a change under `crates/economy/` also selects `rust.app` and `rust.app-default`, with the reason "changed economy path ... selects
+  - a change under `crates/economy/` also selects `rust.app`, `app.long` and `rust.app-default`, with the reason "changed economy path ... selects
     application tests": the application's soak and save tests depend on economy behaviour;
   - a change under any Rust source directory the catalog test inventories (`RUST_SOURCE_DIRS`: the application and every crate) also
     selects `unittest-catalog`, whose guard inventory must list what such code reads;
@@ -107,7 +107,7 @@ A group's class covers every command it starts, nested checks included.
   twelve of the `codekarl` library (the yearly method checks, ten years of the shipped game and the soak's years, the shipped
   scenario's year in the economy and the game, and the fixture years) and six of the `ck-economy` crate (CK-668, CK-676: two
   years of the shipped-levels fixture and of the herd fixture, fed and unfed, a year of production with and without category
-  labels, and two and five years of switching). These tests carry `#[ignore]` naming `methods.year`, so `rust.app`
+  labels, and two and five years of switching). These tests carry `#[ignore]` naming `methods.year`, so `rust.app`, `app.long`
   and `economy.core` skip them.
   They run only when the owner asks for them specifically, with `--group methods.year` or `--group travel.scale`. An agent never adds
   either group to a planned check to widen its coverage, and never runs a test of either group in any form (the group, a test by name, a witness, or a capture or regeneration of a yearly
@@ -117,6 +117,10 @@ A group's class covers every command it starts, nested checks included.
   Rust groups, so a skipped or unavailable Metal case fails. The manager runs this level once at milestone completion. If no eligible
   submission remains, keep the existing empty-batch refusal and run `tools/ck check` on a clean accepted copy, retaining the log as
   milestone evidence.
+- **The Python groups of a batch run three at a time** (CK-842). In the combined check they run in three fixed rows (`UNITTEST_ROWS` in
+  `tools/check.py`), each with its own temp folder and its own time limit. A new Python group must be put in a row. What they say is
+  printed when all have ended, in the usual order. If one fails, the others are ended and called `cancelled`. Manual runs go one after
+  another.
 - `--fast` runs the full level's groups without the build slot or `CK_REQUIRE_FULL_SPEC`.
 - `--quick` runs formatting, Ruff, ShellCheck and the file size check, which refuses a tracked file over 95,000,000 bytes.
 
