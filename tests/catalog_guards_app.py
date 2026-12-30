@@ -242,9 +242,29 @@ GUARDS_APP: tuple[Guard, ...] = (
         "rust.app",
         ("assets/ui/", "scripts/ui/"),
     ),
+    Guard(
+        "apps/codekarl/src/ui_link/group_tests/real_ui_and_tooltips.rs",
+        "rust.app",
+        ("assets/ui/", "scripts/ui/"),
+    ),
+    Guard(
+        "apps/codekarl/src/ui_link/group_tests/chrome_and_focus.rs",
+        "rust.app",
+        ("assets/ui/", "scripts/ui/"),
+    ),
     # CK-212: the lists' tests run the shipped UI over the shipped font and art; `game.places` reads Ireland 768's locations.
     Guard(
         "apps/codekarl/src/ui_link/list_tests.rs",
+        "rust.app",
+        ("assets/ui/", "scripts/ui/"),
+    ),
+    Guard(
+        "apps/codekarl/src/ui_link/list_tests/tints_bars_and_selection.rs",
+        "rust.app",
+        ("assets/ui/", "scripts/ui/"),
+    ),
+    Guard(
+        "apps/codekarl/src/ui_link/list_tests/witness_and_hotspots.rs",
         "rust.app",
         ("assets/ui/", "scripts/ui/"),
     ),
@@ -305,7 +325,11 @@ GUARDS_APP: tuple[Guard, ...] = (
     Guard("apps/codekarl/src/game_api.rs", "rust.app", ("assets/scenarios/ireland-768/",)),
     Guard("apps/codekarl/src/go_to.rs", "rust.app", ("assets/scenarios/ireland-768/",)),
     # CK-235: the map controller's rule-table test loads Ireland's shipped map and checks the lane accepts its grids.
-    Guard("apps/codekarl/src/map_app.rs", "rust.app", ("assets/map/ireland/",)),
+    Guard(
+        "apps/codekarl/src/map_app/tests/projection_and_rivers.rs",
+        "rust.app",
+        ("assets/map/ireland/",),
+    ),
     # The places list's window witness (CK-212) runs the shipped UI script over Ireland 768 with the shipped assets.
     Guard(
         "apps/codekarl/tests/support/places_list.rs",
@@ -427,6 +451,48 @@ GUARDS_APP: tuple[Guard, ...] = (
         ),
     ),
     Guard(
+        "apps/codekarl/tests/vulkan_app/harness.rs",
+        "vulkan.app",
+        ("assets/",),
+        unselected=(
+            (
+                "assets/",
+                "the demonstration's image: the owner's own replaces it as a file change, which must not open a "
+                "window by itself; `rust.app` decodes the shipped image headless",
+            ),
+        ),
+    ),
+    Guard(
+        "apps/codekarl/tests/vulkan_app/map_cases.rs",
+        "vulkan.app",
+        ("assets/",),
+        unselected=(
+            (
+                "assets/",
+                "the demonstration's image: the owner's own replaces it as a file change, which must not open a "
+                "window by itself; `rust.app` decodes the shipped image headless",
+            ),
+        ),
+    ),
+    Guard(
+        "apps/codekarl/tests/vulkan_app/runtime_cases.rs",
+        "vulkan.app",
+        (
+            "config/demo-glfw-vulkan.toml",
+            "config/demo-glfw-vulkan-decline.toml",
+            "config/demo-glfw-vulkan-callback-error.toml",
+            "config/demo-quad-vulkan.toml",
+            "config/demo-scene.toml",
+            "scripts/ui/demo_scene.lua",
+            "scripts/gameplay/main.lua",
+        ),
+        unselected=(
+            ("config/demo-scene.toml", DEMO_RULE),
+            ("scripts/ui/demo_scene.lua", DEMO_RULE),
+            ("scripts/gameplay/main.lua", DEMO_RULE),
+        ),
+    ),
+    Guard(
         "apps/codekarl/tests/windowed.rs",
         "app.native-window",
         ("config/codekarl.toml", "scripts/ui/main.lua", "assets/", ACTIVATION_WATCH),
@@ -519,7 +585,7 @@ GUARDS_APP: tuple[Guard, ...] = (
         ),
     ),
     Guard(
-        "apps/codekarl/src/settings.rs",
+        "apps/codekarl/src/settings/tests/theme_and_debug.rs",
         "rust.app",
         ("assets/ui/theme.toml", "scripts/ui/"),
     ),
@@ -626,7 +692,7 @@ GUARDS_APP: tuple[Guard, ...] = (
         ),
     ),
     Guard(
-        "tests/test_check.py",
+        "tests/check_fix.py",
         "unittest-check",
         (
             "Cargo.toml",
@@ -643,6 +709,16 @@ GUARDS_APP: tuple[Guard, ...] = (
                 "workload copy: the floor and rust.core fail on its own changes",
             ),
         ),
+    ),
+    Guard(
+        "tests/test_check_steps.py",
+        "unittest-check",
+        ("clippy.toml",),
+    ),
+    Guard(
+        "tests/test_check_env.py",
+        "unittest-check",
+        ("assets/game/weather.toml",),
     ),
 )
 

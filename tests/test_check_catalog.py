@@ -208,15 +208,20 @@ class Ownership(unittest.TestCase):
     ) -> None:
         """A real run of the full level would start the native window tests. The suite starts `check.py`
         for real in exactly two places (the real-toolchain lease test), both with the planned arguments."""
-        source = (REPO / "tests/test_check.py").read_text()
-        self.assertIn('REAL_CHECK_ARGUMENTS = ["--group", *check.REAL_TOOLCHAIN_GROUPS]', source)
-        starts = source.count('str(copy / "tools/check.py")')
-        guarded = source.count('str(copy / "tools/check.py"), *REAL_CHECK_ARGUMENTS')
-        self.assertEqual((starts, guarded), (2, 2))
-        for path in sorted((REPO / "tests").glob("test_*.py")):
-            if path.name in ("test_check.py", "test_check_catalog.py"):
+        fix_source = (REPO / "tests/check_fix.py").read_text()
+        self.assertIn(
+            'REAL_CHECK_ARGUMENTS = ["--group", *check.REAL_TOOLCHAIN_GROUPS]', fix_source
+        )
+        starts = 0
+        guarded = 0
+        for path in sorted((REPO / "tests").glob("*.py")):
+            if path.name == "test_check_catalog.py":
                 continue
-            self.assertNotIn('check.py"), cwd', path.read_text(), path.name)
+            source = path.read_text()
+            starts += source.count('str(copy / "tools/check.py")')
+            guarded += source.count('str(copy / "tools/check.py"), *REAL_CHECK_ARGUMENTS')
+            self.assertNotIn('check.py"), cwd', source, path.name)
+        self.assertEqual((starts, guarded), (2, 2))
 
     def test_06_each_split_runner_declares_exactly_the_sets_the_groups_use(self) -> None:
         declared = {

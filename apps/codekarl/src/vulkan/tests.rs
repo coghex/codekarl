@@ -1136,7 +1136,7 @@ fn unsafe_words(text: &str) -> usize {
 /// test support's `fcntl` calls. The Vulkan integration's five are in `src/vulkan/real.rs`. A source that
 /// is not here has none; a new `unsafe` anywhere (this crate's `lib.rs` included) changes a count and
 /// fails [`every_unsafe_of_codekarl_is_the_accepted_baseline_plus_the_five_of_the_vulkan_integration`].
-const BASELINE: [(&str, usize); 14] = [
+const BASELINE: [(&str, usize); 16] = [
     ("src/native.rs", 1),
     ("src/signals.rs", 16),
     ("src/lifecycle.rs", 1),
@@ -1153,7 +1153,9 @@ const BASELINE: [(&str, usize); 14] = [
     // CK-159: the `glfw-vulkan` worker's, the same operations as the windowed worker's plus the window helpers (miniaturize,
     // deminiaturize, state read, the marked key) and its driver's SIGTERM, each with a SAFETY comment. CK-164 adds the
     // test-only GLFW pump wake after the driver observes the native window restored, with a SAFETY comment; CK-165 removes it.
-    ("tests/vulkan_app.rs", 14),
+    ("tests/vulkan_app.rs", 1),
+    ("tests/vulkan_app/harness.rs", 1),
+    ("tests/vulkan_app/worker.rs", 12),
     // CK-132: set_cloexec's F_GETFD and F_SETFD, each with a SAFETY comment.
     ("tests/common/mod.rs", 4),
     // CK-206: the held-UI window cases' named pipe: `mkfifo`, with a SAFETY comment (the rest is the standard library's safe API).

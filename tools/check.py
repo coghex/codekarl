@@ -966,8 +966,18 @@ UNITTEST_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "batch",
         (
             "test_batch",
+            "test_batch_reviews",
+            "test_batch_validation",
+            "test_batch_publish",
+            "test_batch_docs",
+            "test_batch_recovery",
             "test_gate",
             "test_gate_criteria",
+            "test_gate_criteria_provenance",
+            "test_gate_criteria_policy",
+            "test_gate_criteria_gemini",
+            "test_gate_criteria_gemini_models",
+            "test_gate_criteria_gemini_policy",
             "test_hashing",
             "test_lock_holders",
         ),
@@ -990,6 +1000,11 @@ UNITTEST_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_check",
             "test_check_python_groups",
+            "test_check_steps",
+            "test_check_slots",
+            "test_check_watchdog",
+            "test_check_watchdog_signals",
+            "test_check_env",
             "test_lint_policy",
             "test_repo_docs_isolation",
             "test_rgignore",
@@ -998,8 +1013,17 @@ UNITTEST_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     ("lints", ("test_rust_lints",)),
     # CK-348: the Ireland water import tooling (`assets/map/ireland/import_waters.py`) in plain Python, selected by the map
-    # data and scripts it reads and by its own test module (UNITTEST_PATHS).
-    ("waters", ("test_map_waters",)),
+    # data and scripts it reads and by its own test modules (UNITTEST_PATHS).
+    (
+        "waters",
+        (
+            "test_map_waters",
+            "test_map_waters_cells",
+            "test_map_waters_outputs",
+            "test_map_waters_sea",
+            "test_map_waters_drainage",
+        ),
+    ),
     (
         "network",
         (
@@ -1037,6 +1061,9 @@ UNITTEST_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_rollout",
             "test_cli_retired",
             "test_guide",
+            "test_guide_runs",
+            "test_guide_validation",
+            "test_guide_documents",
         ),
     ),
 )
@@ -1140,8 +1167,16 @@ UNITTEST_PATHS = {
     # its real bridge source: the crate's files and the toolchain files it builds with are its inputs.
     "bootstrap": PYTHON_PATHS,
     "lease": PYTHON_PATHS,
-    # CK-348: the tooling under `assets/map/` and its test module; the tests use no other tool or test file.
-    "waters": ("assets/map/", "tests/test_map_waters.py"),
+    # CK-348: the tooling under `assets/map/` and its test modules; the tests use no other tool or test file.
+    "waters": (
+        "assets/map/",
+        "tests/map_waters_fix.py",
+        "tests/test_map_waters.py",
+        "tests/test_map_waters_cells.py",
+        "tests/test_map_waters_outputs.py",
+        "tests/test_map_waters_sea.py",
+        "tests/test_map_waters_drainage.py",
+    ),
     "network": (
         "assets/map/",
         "assets/scenarios/ireland-768/",
@@ -1265,6 +1300,7 @@ VULKAN_APP_FILES = (
     "apps/codekarl/tests/native/",
     "apps/codekarl/tests/support/map_modes.rs",
     "apps/codekarl/tests/vulkan_app.rs",
+    "apps/codekarl/tests/vulkan_app/",
 )
 APP_METAL_GPU_FILES = (
     *APP_SOURCE_FILES,
@@ -1728,6 +1764,7 @@ STEPS = [
         paths=(
             "apps/codekarl/tests/travel_scale.rs",
             "apps/codekarl/src/game/travel.rs",
+            "apps/codekarl/src/game/travel/",
             "crates/sim/src/travel.rs",
             "crates/sim/src/travel/",
             "assets/scenarios/ireland-768/",

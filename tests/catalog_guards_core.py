@@ -64,6 +64,7 @@ GUARDS_CORE: tuple[Guard, ...] = (
         "unittest-catalog",
         (
             "apps/codekarl/tests/vulkan_app.rs",
+            "apps/codekarl/tests/vulkan_app/",
             "apps/codekarl/tests/windowed.rs",
             "apps/codekarl/Cargo.toml",
             "crates/gpu-vulkan/tests/",
@@ -116,6 +117,21 @@ GUARDS_CORE: tuple[Guard, ...] = (
     Guard(
         "apps/codekarl/src/game/wind.rs",
         "rust.app",
+        ("assets/map/backdrop/", "assets/game/weather.toml"),
+    ),
+    Guard(
+        "apps/codekarl/src/game/wind/tests/steering_and_lows.rs",
+        "rust.app",
+        ("assets/map/backdrop/", "assets/game/weather.toml"),
+    ),
+    Guard(
+        "apps/codekarl/src/game/wind/tests/worked_examples.rs",
+        "rust.app",
+        ("assets/map/backdrop/", "assets/game/weather.toml"),
+    ),
+    Guard(
+        "apps/codekarl/src/game/wind/tests/steady_and_belt.rs",
+        "rust.app",
         ("assets/map/backdrop/", "assets/game/weather.toml", "crates/map/tests/fixtures/backdrop/"),
     ),
     Guard(
@@ -147,7 +163,7 @@ GUARDS_CORE: tuple[Guard, ...] = (
     # CK-389: the land-network unit test walks the shipped Ireland graph.
     Guard("crates/map/src/network.rs", "map.core", ("assets/scenarios/ireland-768/",)),
     # CK-348: the water import tool's tests load `import_waters.py` from the map directory by its path: plain Python, no other tool.
-    Guard("tests/test_map_waters.py", "unittest-waters", ("assets/map/ireland/import_waters.py",)),
+    Guard("tests/map_waters_fix.py", "unittest-waters", ("assets/map/ireland/import_waters.py",)),
     Guard("tests/map_network_fix.py", "unittest-network", ("assets/map/ireland/network.py",)),
     Guard(
         "tests/test_map_network.py",
@@ -190,7 +206,17 @@ GUARDS_CORE: tuple[Guard, ...] = (
     ),
     # The application tests that read shipped files or hash workspace inputs belong to rust.app.
     Guard(
-        "apps/codekarl/src/game/travel.rs",
+        "apps/codekarl/src/game/travel/itinerary.rs",
+        "rust.app",
+        ("assets/game/travel.toml", "assets/scenarios/ireland-768/"),
+    ),
+    Guard(
+        "apps/codekarl/src/game/travel/tests/fixtures_and_water.rs",
+        "rust.app",
+        ("assets/game/travel.toml", "assets/scenarios/ireland-768/", "crates/map/tests/network/"),
+    ),
+    Guard(
+        "apps/codekarl/src/game/travel/tests/ireland_and_precision.rs",
         "rust.app",
         ("assets/game/travel.toml", "assets/scenarios/ireland-768/", "crates/map/tests/network/"),
     ),

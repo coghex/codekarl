@@ -384,6 +384,7 @@ class VulkanAppGroups(unittest.TestCase):
         "apps/codekarl/src/vulkan/quad_tests.rs",
         "apps/codekarl/src/vulkan/logging.rs",
         "apps/codekarl/tests/vulkan_app.rs",
+        "apps/codekarl/tests/vulkan_app/harness.rs",
     )
 
     def selected(self, path: str) -> set[str]:
@@ -514,6 +515,10 @@ class VulkanAppGroups(unittest.TestCase):
         self.assertIn(
             "fn backend_native_metal_over_a_glfw_vulkan_configuration_opens_the_native_window", text
         )
-        self.assertNotIn(
-            '"native-metal"]', (REPO / "apps/codekarl/tests/vulkan_app.rs").read_text()
-        )  # no case here passes `--backend native-metal`: that direction is native coverage
+        for source_path in (
+            REPO / "apps/codekarl/tests/vulkan_app.rs",
+            *sorted((REPO / "apps/codekarl/tests/vulkan_app").glob("*.rs")),
+        ):
+            self.assertNotIn(
+                '"native-metal"]', source_path.read_text(), source_path.name
+            )  # no case here passes `--backend native-metal`: that direction is native coverage
