@@ -80,7 +80,7 @@ is more, and only to homes that hold less than the bar, each up to the bar.
 
 **Money for goods nobody sells (CK-678):** a household's money is first shared over all its wishes, and prices are made from that list. Then, before the noon
 market, wishes for goods that no seller in the group of places offers are set aside, and their money goes to the household's other wishes in the usual order of steps.
-The orders shown and the prices stay those of the first list.
+The orders shown and the prices stay those of the first list. For a food that the body lacks, the next one takes its place (CK-834, under Orders below).
 
 **A home pays for the input of a food nobody sells (CK-789):** money set aside for a food that nobody in reach sells pays first for what the household's own
 building makes it from. A farm with a dairy and no salt so buys salt with the money for cheese.
@@ -177,6 +177,11 @@ or later; the five methods stay in the rules as the figures for digging (`dug_by
       the rest. Among wants of the same step the home bids for them first.
     - A home with less than 20 days of food orders as before: calories come first. The opening market, the year before the start and wages in goods are as before.
     - Makers read the same wish: their forecasts reckon each short home with a year's plan and nothing held, at base prices, among food that keeps 30 days or more.
+    - **If the first choice is not on offer, the home takes the next one (CK-834).** The home still asks for its first choices, so prices, the traders and those who grow
+      food see that they are wanted. Then, before the noon market's first round, it looks at what others offer in its place and the places joined to it. What is missing of
+      its first choices it replaces with the next foods in the same order, only as much as it still lacks. Its money moves with it. An offer seen then may still be sold to
+      somebody else, or its owner may turn to that food itself and keep it.
+    - **Such food pays for no repairs and no tools the same noon (CK-834):** none of a food that stood first on either list, bought or already held.
   - **niceties and luxuries** (Firm, owner 2026-11-09, `owner-direction-tier-orders-r1.md`): the tier profile's goods, up to the
     type's expectation over 240 days, minus holdings. Exactly, for each tier `T` and each good `g` in the type's tier profile:
     - `G_T = ⌊exp_T × need × 240 / 1000⌋`, with `exp_T` the expectation in ‰ (§3.12);
