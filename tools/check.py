@@ -26,6 +26,7 @@ import contextlib
 import ctypes
 import fcntl
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -38,15 +39,18 @@ import tempfile
 import time
 import traceback
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import FrameType
-from typing import IO
+from typing import IO, TYPE_CHECKING
 
 from environment import ci_descriptor, configure, signing
 from gate import lease
 from gate.lease import Handler
 from gate.pointer import read_pointer
+
+if TYPE_CHECKING:
+    from gate.owned import Container
 
 ROOT = Path(__file__).resolve().parent.parent
 LEVELS = ("quick", "fast", "full", "planned")
@@ -181,6 +185,8 @@ class Ownership:
         self.group: int | None = None
         self.causes: list[str] = []
         self.unended: set[int] = set()  # groups started and not confirmed as ended
+        # The leaders of the groups that run side by side (`PythonGroups`, which says when one is in this list). A cause ends those too.
+        self.beside: list[subprocess.Popen[bytes]] = []
 
     def reset(self) -> None:
         """No cause or ownership carries over from an earlier run in this process."""
@@ -188,6 +194,7 @@ class Ownership:
         self.group = None
         self.causes = []
         self.unended = set()
+        self.beside = []
 
 
 _own = Ownership()
@@ -280,9 +287,12 @@ def end_group(process: subprocess.Popen[bytes]) -> bool:
 def record_cause(own: Ownership, cause: str) -> None:
     """The handlers' whole job while a child is owned: append the cause, kill the group if known."""
     own.causes.append(cause)
+    groups = {process.pid for process in own.beside}
     if own.group is not None:
+        groups.add(own.group)
+    for group in groups:
         with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(own.group, signal.SIGKILL)
+            os.killpg(group, signal.SIGKILL)
 
 
 def wait_bounded(process: subprocess.Popen[bytes], own: Ownership) -> int:
@@ -303,7 +313,8 @@ def wait_bounded(process: subprocess.Popen[bytes], own: Ownership) -> int:
 
 def decide(own: Ownership, cleaned: bool | None) -> None:
     """After the group is ended: the first recorded cause decides the status, ahead of the command's
-    own exit status and of a cleanup that could not be confirmed. Handlers only append meanwhile."""
+    own exit status and of a cleanup that could not be confirmed. Handlers only append meanwhile.
+    After a failure of the groups that run side by side ("failed") its own error goes on."""
     first = own.causes[0] if own.causes else None
     if first == "terminated":
         raise SystemExit(128 + signal.SIGTERM)
@@ -978,6 +989,7 @@ UNITTEST_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "check",
         (
             "test_check",
+            "test_check_python_groups",
             "test_lint_policy",
             "test_repo_docs_isolation",
             "test_rgignore",
@@ -2171,6 +2183,8 @@ def catalog_problems(steps: Sequence[Step]) -> list[str]:
 def verify_catalog(steps: Sequence[Step] | None = None) -> None:
     """Fail, naming every problem, unless the catalog is valid."""
     problems = catalog_problems(STEPS if steps is None else steps)
+    if steps is None:
+        problems += row_problems([step.name for step in STEPS])
     if problems:
         raise RuntimeError("the check catalog is invalid: " + "; ".join(problems))
 
@@ -2430,7 +2444,308 @@ def step_folder() -> Iterator[None]:
         _own.owned = False
 
 
-def checks(
+# The Python groups of a batch's combined check run three at a time (CK-842): these rows at once, each from left to right. By the times of
+# batch 37 a row takes about five minutes. The build of the analyzer's fixtures waits for the groups that build with Cargo.
+UNITTEST_ROWS = (
+    ("check", "lints", "network"),
+    ("batch", "lease"),
+    ("map", "catalog", "waters", "bootstrap"),
+)
+CARGO_TEST_STEPS = ("unittest-check", "unittest-lints")
+ANALYZER_TESTS = "test_check_tools.py"
+
+
+def row_problems(names: Sequence[str]) -> list[str]:
+    """What is wrong with the rows for a catalog of these group names: each of its Python groups must be in them exactly once."""
+    rows = sorted(f"unittest-{group}" for row in UNITTEST_ROWS for group in row)
+    groups = sorted(name for name in names if name.startswith("unittest-"))
+    if rows == groups:
+        return []
+    return [f"UNITTEST_ROWS names {', '.join(rows)}; the Python groups are {', '.join(groups)}"]
+
+
+def python_block(level: str, steps: Sequence[Step]) -> list[Step]:
+    """The steps that run side by side: the Python groups of a batch's combined check, next to each other in the recipe.
+
+    None in a manual run or on an older Python, and none unless the tests find the signing agent of this run (`environment.signing`): each of them would then set up
+    the key itself, under a lock that does not wait."""
+    agent = os.environ.get("CK_SIGNING_ACTIVE")
+    if (
+        _state is None
+        or not _state.batch
+        or level not in ("full", "planned")
+        or agent != str(Path.home() / "work/codekarl")
+        or not hasattr(os, "waitid")  # macOS has it from Python 3.13 on; see `exit_code`
+    ):
+        return []
+    names = {f"unittest-{group}" for row in UNITTEST_ROWS for group in row}
+    selected = [step for step in steps if level == "planned" or level in step.levels]
+    rest = itertools.dropwhile(lambda step: step.name not in names, selected)
+    return list(itertools.takewhile(lambda step: step.name in names and not step.action, rest))
+
+
+def exit_code(pid: int) -> int | None:
+    """The exit code of a child, or None while it runs. The child is not reaped, so its number stays its own."""
+    waitid = getattr(os, "waitid", None)
+    if waitid is None:
+        raise RuntimeError("this Python cannot look at a child without reaping it")
+    seen = waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+    if seen is None:
+        return None
+    return int(seen.si_status) if seen.si_code == os.CLD_EXITED else -int(seen.si_status)
+
+
+@dataclass(eq=False)
+class PythonGroup:
+    """One Python group that has been started: its commands run one after another in its own temp folder."""
+
+    step: Step
+    started: float
+    folder: Container | None = None
+    commands: list[list[str]] | None = None  # those still to start
+    process: subprocess.Popen[bytes] | None = None
+    exited: bool = False  # whether `look` has seen this process exit with 0
+    # Each command that was started, with its output and its errors.
+    said: list[tuple[list[str], IO[bytes], IO[bytes]]] = field(default_factory=list)
+    unended: bool = False  # whether a process group of it is not confirmed as ended
+    took: float | None = None  # the seconds of a group that passed
+
+
+class PythonGroups:
+    """Runs the Python groups of a batch side by side, with the rules of `run`, `watchdog` and `step_folder`.
+
+    This process owns every group it starts. Signals and the alarm record their cause and kill every group (`record_cause`). The first failure
+    or cause starts nothing more, lets no other step pass, and ends every process group before the run goes on to its own end.
+
+    A process group is signalled only while its leader is in `_own.beside`, and its number is ours for all that time, because the leader is
+    reaped last. `spawn` puts it there. `look` sees that the leader has exited without reaping it. `end` ends what is left and, once nothing in
+    the group lives, takes the leader out and reaps it. A group that cannot be ended stays there, not reaped."""
+
+    def __init__(self, state: State, steps: Sequence[Step], results: list[tuple[str, str]]) -> None:
+        self.state, self.steps, self.results = state, steps, results
+        self.groups: dict[str, PythonGroup] = {}
+        self.failed: str | None = None  # the step that was being looked at when an error was raised
+
+    def run(self) -> None:
+        began, cleaned = time.monotonic(), None
+        print(
+            "check: the Python groups run side by side; what they say follows when all have ended",
+            flush=True,
+        )
+        _own.owned = True
+        previous = signal.signal(signal.SIGALRM, self.expire)
+        try:
+            try:
+                self.work()
+                self.failed = None
+            except Exception:
+                _own.causes.append("failed")  # what comes later no longer changes the result
+                raise
+            finally:
+                cleaned = self.stop()
+        finally:
+            if (
+                not _own.causes
+            ):  # with a cause recorded the record-only handler stays, as in `watchdog`
+                signal.signal(signal.SIGALRM, previous)
+            try:
+                self.report()
+            finally:
+                _own.owned = False
+                if _own.causes:
+                    decide(_own, cleaned)  # as in `run`: the first cause replaces what is in flight
+        print(
+            f"check: the Python groups took {time.monotonic() - began:.1f} s together", flush=True
+        )
+
+    def work(self) -> None:
+        named = {step.name: step for step in self.steps}
+        rows = [
+            [named[name] for group in row if (name := f"unittest-{group}") in named]
+            for row in UNITTEST_ROWS
+        ]
+        while any(rows):
+            for row in filter(None, rows):
+                self.look()
+                if _own.causes:
+                    return
+                self.failed = row[0].name
+                group = self.groups.get(row[0].name) or self.begin(row[0])
+                self.advance(group)
+                if _own.causes:
+                    return
+                if group.took is not None:
+                    row.pop(0)
+            time.sleep(POLL)
+
+    def late(self, now: float) -> list[PythonGroup]:
+        """The running steps whose time is over at `now`, the one that should have ended first in front."""
+        running = [group for group in self.groups.values() if group.took is None]
+        ends = [(group.started + step_watchdog(group.step.name), group) for group in running]
+        return [group for end, group in sorted(ends, key=lambda row: row[0]) if end <= now]
+
+    def arm(self) -> None:
+        """Set the alarm for the first time limit of a running step."""
+        running = [group for group in self.groups.values() if group.took is None]
+        ends = [group.started + step_watchdog(group.step.name) for group in running]
+        left = max(min(ends) - time.monotonic(), 0.001) if ends else 0  # 0 stops the alarm
+        signal.setitimer(signal.ITIMER_REAL, left)
+
+    def expire(self, signum: int, frame: FrameType | None) -> None:
+        """SIGALRM. The time limits say whose time is over, and not the alarm: it may come from a step that has passed meanwhile."""
+        late = self.late(time.monotonic())
+        if late and not _own.causes:
+            # Written only here, for `decide` and `report`.
+            self.state.step, self.state.step_started = late[0].step.name, late[0].started
+        if late or _own.causes:
+            record_cause(_own, "expired")
+        else:
+            self.arm()
+
+    def begin(self, step: Step) -> PythonGroup:
+        # Imported only here, as in `step_folder`.
+        from gate import scratch  # noqa: PLC0415  # see above
+
+        group = self.groups[step.name] = PythonGroup(step, time.monotonic())
+        self.arm()
+        group.folder = scratch.make()
+        group.commands = step.commands()
+        return group
+
+    def look(self) -> None:
+        """Look at every running command, and raise if one has failed. This comes right before anything starts or passes."""
+        for name, group in self.groups.items():
+            if group.process is None or group.exited:
+                continue
+            code = exit_code(group.process.pid)
+            if code:
+                self.failed = name
+                raise subprocess.CalledProcessError(code, group.said[-1][0])
+            group.exited = code == 0
+
+    def advance(self, group: PythonGroup) -> None:
+        """Take a step as far as it goes now: end a command that has passed, then start the next one or finish the step."""
+        if group.process is not None:
+            if not group.exited:  # as `look` has just found it
+                return
+            number = group.process.pid
+            if not self.end(group):
+                raise RuntimeError(f"could not end the step's process group {number}; see above")
+        if not group.commands:
+            self.clear(group)
+        self.look()  # again: the end of a command can take a while
+        if _own.causes:
+            return
+        if not group.commands:
+            group.took = time.monotonic() - group.started
+            self.arm()
+        elif not self.must_wait(group.commands[0]):
+            self.spawn(group, group.commands.pop(0))
+
+    def must_wait(self, arguments: Sequence[str]) -> bool:
+        """The analyzer's fixtures are not built while a selected group that builds with Cargo has not passed."""
+        return arguments[-1] == ANALYZER_TESTS and any(
+            step.name in CARGO_TEST_STEPS
+            and (step.name not in self.groups or self.groups[step.name].took is None)
+            for step in self.steps
+        )
+
+    def spawn(self, group: PythonGroup, arguments: list[str]) -> None:
+        # The output goes to files: nobody reads a pipe while the command runs.
+        output, errors = tempfile.TemporaryFile(), tempfile.TemporaryFile()  # noqa: SIM115  # closed in `report`
+        group.said.append((arguments, output, errors))
+        group.process = subprocess.Popen(
+            arguments,
+            cwd=self.state.root,
+            env={
+                **self.state.environment(group.step),
+                "TMPDIR": str(group.folder and group.folder.path),
+            },
+            pass_fds=tuple(dict.fromkeys([*self.state.descriptors, *lease.descriptors()])),
+            process_group=0,
+            stdout=output,
+            stderr=errors,
+        )
+        group.unended = True
+        _own.beside.append(group.process)
+        _own.unended.add(group.process.pid)
+
+    def end(self, group: PythonGroup) -> bool:
+        """End the process group of a step's command, then reap its leader. True only if both are done.
+
+        `end_group` reaps first. Here every look at the group and every signal comes before that (see the class)."""
+        process = group.process
+        if process is None:
+            return True
+        for sig, patience in ((signal.SIGTERM, GRACE), (signal.SIGKILL, KILL_PATIENCE)):
+            if not live_members(process.pid):
+                break
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(process.pid, sig)
+            deadline = time.monotonic() + patience
+            while live_members(process.pid) and time.monotonic() < deadline:
+                time.sleep(POLL)
+        if remaining := live_members(process.pid):
+            print(f"check: step processes still running: {remaining}", file=sys.stderr)
+            return False
+        _own.beside.remove(process)  # nothing signals this number from here on
+        process.wait()  # at once: the leader has exited
+        group.process, group.exited, group.unended = None, False, False
+        _own.unended.discard(process.pid)
+        return True
+
+    def clear(self, group: PythonGroup) -> None:
+        """Remove a step's temp folder, unless a process of that step may still use it."""
+        from gate import scratch  # noqa: PLC0415  # as in `step_folder`
+
+        folder, group.folder = group.folder, None
+        if folder is not None:
+            scratch.finish(folder, ended=not (group.unended or lease.unended()))
+
+    def stop(self) -> bool | None:
+        """End what still runs and clear up. True if every process group is confirmed as ended, None if there was none."""
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        ask = signal.SIGTERM if _own.causes[:1] == ["failed"] else signal.SIGKILL
+        alive = [group for group in self.groups.values() if group.process is not None]
+        for process in _own.beside:  # all at once first, so that they end side by side too
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(process.pid, ask)
+        cleaned = True
+        for group in alive:
+            try:
+                cleaned = self.end(group) and cleaned
+            except (OSError, RuntimeError) as error:  # the others must still be ended
+                print(f"check: could not end {group.step.name}: {error}", file=sys.stderr)
+                cleaned = False
+        for group in self.groups.values():
+            self.clear(group)
+        return cleaned if alive else None
+
+    def report(self) -> None:
+        """Print what each command said, in the order of the recipe, and record how each step ended."""
+        expired = _own.causes[0] == "expired" if _own.causes else False
+        blamed = self.state.step if expired else self.failed
+        for step in self.steps:
+            group = self.groups.get(step.name)
+            if group is None:
+                continue
+            for arguments, output, errors in group.said:
+                print("+ " + " ".join(arguments), flush=True)
+                for held, stream in ((output, sys.stdout), (errors, sys.stderr)):
+                    with held:
+                        held.seek(0)
+                        shutil.copyfileobj(held, stream.buffer)
+                    stream.flush()
+            if group.took is not None and step.name != blamed:
+                self.results.append((step.name, "ok"))
+                print(f"check: step {step.name} took {group.took:.1f} s", flush=True)
+            elif step.name != blamed:
+                self.results.append((step.name, "cancelled"))
+        if blamed is not None:
+            self.results.append((blamed, "TIMEOUT" if expired else "FAILED"))
+
+
+def checks(  # noqa: PLR0912  # linear workflow, kept whole
     hub: Path,
     level: str | bool,
     results: list[tuple[str, str]] | None = None,
@@ -2439,11 +2754,16 @@ def checks(
     """Run the level's steps once each, in order. `level` may also be the legacy quick flag."""
     level = "quick" if level is True else "full" if level is False else level
     guard_groups(level, steps)  # before any step runs
+    block = python_block(level, steps or STEPS)
     for step in steps or STEPS:
         if level != "planned" and level not in step.levels:
             continue
         if _own.causes:
             decide(_own, None)  # a recorded cause ends the run: no later step starts
+        if step in block:
+            if step is block[0] and _state is not None:
+                PythonGroups(_state, block, [] if results is None else results).run()
+            continue
         started = time.monotonic()
         timed = level in ("fast", "full", "planned") and _state is not None
         if _state is not None:
@@ -2565,7 +2885,7 @@ def execute(root: Path, hub: Path, level: str, steps: Sequence[Step] | None = No
         print(f"check: {error}", file=sys.stderr)
         ok = False
     except BaseException as error:
-        if not _own.causes:
+        if not _own.causes or _own.causes[0] == "failed":
             if not (isinstance(error, Exception) and failed_doctor(results)):
                 raise
             traceback.print_exc()  # a doctor's unforeseen error, such as a library that does not load
@@ -2582,7 +2902,8 @@ def execute(root: Path, hub: Path, level: str, steps: Sequence[Step] | None = No
                 raise SystemExit(128 + signal.SIGTERM)  # replaces what is in flight
             if first == "interrupted":
                 raise KeyboardInterrupt  # replaces what is in flight
-            ok, code = False, EX_TEMPFAIL  # the expired watchdog's code replaces what is in flight
+            if first == "expired":
+                ok, code = False, EX_TEMPFAIL  # the watchdog's code replaces what is in flight
         else:
             for number, handler in previous.items():
                 signal.signal(number, handler)  # last, and only without a cause
