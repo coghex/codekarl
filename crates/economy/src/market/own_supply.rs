@@ -98,7 +98,7 @@ impl<'a> OwnSupply<'a> {
             Some(lots) => lots,
             None => FoodLots::divide(rules, supply_ref, prices)?,
         };
-        let food = PlaceFood::of(rules, supply_ref, taste, &lots)?;
+        let food = PlaceFood::of_for_exchange(rules, supply_ref, taste, &lots)?;
         let then = FoodThen::of(rules, supply_ref)?;
         let parts = BuildingParts::whole(rules, place, supply_ref, prices, 0, locks, food)?;
         let plans = (0..place.buildings.len())
@@ -425,7 +425,7 @@ impl<'a> OwnSupply<'a> {
         };
         let supply = view.as_ref().unwrap_or(place);
         let read = &self.parts.food;
-        let food = read.again(self.rules, supply, taste, &self.lots, &self.then)?;
+        let food = read.again_for_exchange(self.rules, supply, taste, &self.lots, &self.then)?;
         self.parts.read_food(self.rules, food);
         Ok(())
     }

@@ -295,3 +295,338 @@ fn ck678_money_for_missing_tools_buys_more_herbs_and_prices_do_not_see_it() {
     // One tool for sale next door, and the noon is as before.
     assert_eq!(noon(1, true).2, noon(1, false).2);
 }
+
+#[test]
+fn ck834_second_sharing_turns_to_offered_apples_and_keeps_coowners_clear() {
+    let mut rules = rules();
+    let oats = good(&rules, "oats");
+    let apples = good(&rules, "apples");
+    rules.goods[apples].pop_limit_milli = 2_000;
+    rules.goods[oats].volume_ml = 100;
+    let diet = BTreeMap::from([("oats".to_owned(), 980), ("apples".to_owned(), 20)]);
+    rules.diet_profiles.insert("peasant".to_owned(), diet);
+
+    let known_good = crate::culture_goods::CultureGood {
+        known: true,
+        factor_pm: 1000,
+        used_year: 0,
+        wanted_year: 0,
+        arrival: None,
+        comparison: None,
+        skipped_year: None,
+    };
+    let culture = vec![known_good; rules.goods.len()];
+    let present = vec![true; rules.goods.len()];
+    let apple_limit = u128::from(rules.goods[apples].pop_limit_milli) * 5 / 1000;
+    assert_eq!(apple_limit, 10);
+
+    ck834_case1_no_switch(&mut rules, &culture, &present);
+    ck834_case2_barn_and_exchange(&mut rules, &culture, &present, apple_limit);
+    ck834_case3_tight_budget(&mut rules, &culture, &present);
+}
+
+fn ck834_make_place(rules: &mut Rules, peasant_lacks: bool) -> PlaceState {
+    let oats = good(rules, "oats");
+    let vegetables = good(rules, "vegetables");
+    let mut p = place(rules, 2);
+    crate::swap_tests::small(&mut p, 5);
+    p.pops[CLERGY].workers = 100;
+    p.pops[CLERGY].dependents = 0;
+    p.pops[CLERGY].cells = crate::population::Population::default();
+    p.pops[CLERGY].cells.men.adults = 100;
+    p.pops[CLERGY].clothing_state.balance_tenths = 100 * 10 * 365;
+    p.pops[PEASANT].stock.fill(0);
+    p.pops[CLERGY].stock.fill(0);
+    settle_the_rest(rules, &mut p, &[]);
+    let oats_need = crate::fixtures::target(rules, &p, PEASANT, "oats");
+    p.pops[PEASANT].stock[oats] = oats_need + 500;
+    if peasant_lacks {
+        p.pops[PEASANT].stock[vegetables] = 1;
+        p.pops[PEASANT].consumption.nutrients.units[0] = crate::food_energy::FULL_STORE / 2;
+    }
+    capacity(rules, &mut p, PEASANT, 1_000_000_000);
+    capacity(rules, &mut p, CLERGY, 1_000_000_000);
+    p
+}
+
+fn ck834_build_group<'a>(
+    rules: &'a Rules,
+    culture: &[crate::culture_goods::CultureGood],
+    present: &[bool],
+    places: Vec<PlaceState>,
+    joined: Vec<Vec<bool>>,
+    lat: Option<i32>,
+) -> (
+    GroupMarket<'a>,
+    BTreeMap<String, Vec<crate::culture_goods::CultureGood>>,
+) {
+    let cultures = BTreeMap::from([(places[0].pops[PEASANT].culture.clone(), culture.to_vec())]);
+    let days = places
+        .iter()
+        .map(|p| {
+            let taste = TasteSnapshot {
+                cultures: &cultures,
+                present,
+                latitude_e4: lat,
+            };
+            PlaceDay::new_with_locks(
+                rules,
+                p,
+                &p.prices_milli,
+                Vec::new(),
+                Some(&taste),
+                PlaceEstateLocks::default(),
+                None,
+            )
+            .unwrap()
+        })
+        .collect();
+    (
+        GroupMarket::new(rules, 0, &[0, 1, 2], places, days, joined),
+        cultures,
+    )
+}
+
+fn ck834_assert_unchanged_case(
+    rules: &Rules,
+    culture: &[crate::culture_goods::CultureGood],
+    present: &[bool],
+    places: Vec<PlaceState>,
+    joined: Vec<Vec<bool>>,
+    vegetables: usize,
+) {
+    let (mut market, _) = ck834_build_group(rules, culture, present, places, joined, Some(530_000));
+    let before = market.days[0].book.funded.as_ref().unwrap()[PEASANT].clone();
+    market.share_out_again().unwrap();
+    let after = &market.days[0].book.funded.as_ref().unwrap()[PEASANT];
+    let mends = |rows: &[Want]| -> Vec<_> {
+        rows.iter()
+            .filter(|r| matches!(r.destination, Destination::Mend { .. }))
+            .map(|r| (r.destination, r.units))
+            .collect()
+    };
+    let after_mends = mends(after);
+    assert_eq!(after_mends, mends(&before));
+    assert!(after_mends.iter().any(|(d, _)| *d
+        == Destination::Mend {
+            good: vegetables,
+            rank: 0
+        }));
+}
+
+fn ck834_case1_no_switch(
+    rules: &mut Rules,
+    culture: &[crate::culture_goods::CultureGood],
+    present: &[bool],
+) {
+    let vegetables = good(rules, "vegetables");
+    let apples = good(rules, "apples");
+
+    // 1a. Own spare apples only in the buyer's barn share (with room in store) leave `vegetables`.
+    let mut buyer = ck834_make_place(rules, true);
+    crate::food_lots::tests::farm(rules, &mut buyer, &[(PEASANT, 1)], apples, 40);
+    ck834_assert_unchanged_case(
+        rules,
+        culture,
+        present,
+        vec![buyer],
+        vec![vec![false]],
+        vegetables,
+    );
+
+    // 1b. No own apples anywhere; only an unjoined distant place offers apples -> leave `vegetables`.
+    let buyer = ck834_make_place(rules, true);
+    let mut distant = ck834_make_place(rules, false);
+    spare(rules, &mut distant, CLERGY, "apples", 50);
+    ck834_assert_unchanged_case(
+        rules,
+        culture,
+        present,
+        vec![buyer, distant],
+        vec![vec![false, false], vec![false, false]],
+        vegetables,
+    );
+}
+
+fn ck834_case2_barn_and_exchange(
+    rules: &mut Rules,
+    culture: &[crate::culture_goods::CultureGood],
+    present: &[bool],
+    apple_limit: u128,
+) {
+    let vegetables = good(rules, "vegetables");
+    let apples = good(rules, "apples");
+    // 2. Joined neighbour with apples, co-owned barn with apples, near-need priority, limit sharing,
+    //    unchanged first demand & forecast, displaced wish cannot spend, only buyer barn spare withheld.
+    let mut buyer = ck834_make_place(rules, true);
+    // Co-owned barn at place 0 with 40 apples (20 PEASANT, 20 CLERGY).
+    let barn =
+        crate::food_lots::tests::farm(rules, &mut buyer, &[(PEASANT, 1), (CLERGY, 1)], apples, 40);
+    // Neighbour place 1 offers apples.
+    let mut neighbour = ck834_make_place(rules, false);
+    spare(rules, &mut neighbour, CLERGY, "apples", 50);
+    want(rules, &mut neighbour, CLERGY, "oats", 500);
+    capacity(rules, &mut neighbour, CLERGY, 1_000_000_000);
+
+    let joined = vec![vec![false, true], vec![true, false]];
+    let (mut market, cultures) = ck834_build_group(
+        rules,
+        culture,
+        present,
+        vec![buyer.clone(), neighbour],
+        joined,
+        Some(530_000),
+    );
+
+    // Check first demand and forecast before/after share_out_again.
+    let taste = TasteSnapshot {
+        cultures: &cultures,
+        present,
+        latitude_e4: Some(530_000),
+    };
+    let first_demand_before =
+        crate::daily_market_orders_with_taste(rules, &buyer, Some(&taste)).unwrap();
+    let forecast_needs = crate::pop_diets::YearNeeds::of(rules, &buyer, 530_000).unwrap();
+    let forecast_before =
+        crate::pop_diets::PopDiet::new(rules, &buyer, PEASANT, forecast_needs.as_ref())
+            .unwrap()
+            .orders(rules, &buyer.pops[PEASANT], &BTreeMap::new(), |_| false)
+            .unwrap();
+
+    // Verify co-owned barn spare before EO: PEASANT has apple spare in the barn (20 - first_home.barn),
+    // CLERGY had 20.
+    let peasant_barn_before = market.days[0].parts.spare[barn][PEASANT][apples];
+    let clergy_barn_before = market.days[0].parts.spare[barn][CLERGY][apples];
+    let peasant_budget_before = market.days[0].book.budgets[PEASANT];
+    let clergy_budget_before = market.days[0].book.budgets[CLERGY];
+    let peasant_personal_spare_before: Vec<u128> = (0..rules.goods.len())
+        .map(|g| market.days[0].book.raw_position(PEASANT, g).spare)
+        .collect();
+    assert!(peasant_barn_before > 0);
+    assert_eq!(clergy_barn_before, 20);
+
+    market.share_out_again().unwrap();
+
+    // Co-owned barn: ONLY buyer's (`PEASANT`'s) apple spare is withheld to 0 and removed from its means.
+    assert_eq!(market.days[0].parts.spare[barn][PEASANT][apples], 0);
+    assert_eq!(
+        market.days[0].parts.spare[barn][CLERGY][apples],
+        clergy_barn_before
+    );
+    let barn_withheld_val = peasant_barn_before * u128::from(rules.goods[apples].base_price) * 1000;
+    let personal_withheld_val: u128 = (0..rules.goods.len())
+        .map(|g| {
+            let after = market.days[0].book.raw_position(PEASANT, g).spare;
+            peasant_personal_spare_before[g].saturating_sub(after)
+                * u128::from(rules.goods[g].base_price)
+                * 1000
+        })
+        .sum();
+    assert_eq!(
+        market.days[0].book.budgets[PEASANT],
+        peasant_budget_before - barn_withheld_val - personal_withheld_val
+    );
+    assert_eq!(market.days[0].book.budgets[CLERGY], clergy_budget_before);
+    // Neither `vegetables` nor `apples` can be sold by `PEASANT` (`raw_position.spare == 0`).
+    assert_eq!(
+        market.days[0].book.raw_position(PEASANT, vegetables).spare,
+        0
+    );
+    assert_eq!(market.days[0].book.raw_position(PEASANT, apples).spare, 0);
+
+    // Ordinary apple target + mend share the 5-person limit (`<= apple_limit`).
+    assert!(market.days[0].book.target[PEASANT][apples] <= apple_limit);
+
+    // Displaced vegetables wish is gone from funded rows and takes no unpaid entry.
+    let rows = &market.days[0].book.funded.as_ref().unwrap()[PEASANT];
+    assert!(
+        rows.iter().all(
+            |r| !matches!(r.destination, Destination::Mend { good, .. } if good == vegetables)
+        )
+    );
+    let apple_mend = rows
+        .iter()
+        .find(|r| matches!(r.destination, Destination::Mend { good, .. } if good == apples))
+        .expect("revised rows must contain apple mend");
+    assert!(apple_mend.units > 0);
+
+    // First demand and forecast stay on vegetables, untouched.
+    let first_demand_after =
+        crate::daily_market_orders_with_taste(rules, &buyer, Some(&taste)).unwrap();
+    assert_eq!(first_demand_after.buy_units, first_demand_before.buy_units);
+    assert!(first_demand_after.buy_units[vegetables] > 0);
+    let forecast_after =
+        crate::pop_diets::PopDiet::new(rules, &buyer, PEASANT, forecast_needs.as_ref())
+            .unwrap()
+            .orders(rules, &buyer.pops[PEASANT], &BTreeMap::new(), |_| false)
+            .unwrap();
+    assert_eq!(forecast_after, forecast_before);
+
+    // Note unpaid leaves displaced vegetables absent, and exchange buys apples for PEASANT.
+    market.note_unpaid();
+    market.run().unwrap();
+    assert!(market.places[0].pops[PEASANT].stock[apples] > 0);
+    assert_eq!(market.days[0].book.raw_position(PEASANT, apples).spare, 0);
+    assert_eq!(
+        market.days[0].book.raw_position(PEASANT, vegetables).spare,
+        0
+    );
+}
+
+fn ck834_case3_tight_budget(
+    rules: &mut Rules,
+    culture: &[crate::culture_goods::CultureGood],
+    present: &[bool],
+) {
+    let oats = good(rules, "oats");
+    let vegetables = good(rules, "vegetables");
+    let apples = good(rules, "apples");
+    // 3. Near needs (`Tier 0`) win over the revised `apples` mend (`Tier 1`) when budget is tight:
+    //    `PEASANT` holds only 1 spare herb (budget 10,000), below its Tier 0 fuel near-need (21,678), so Tier 0 wins.
+    let mut tight_buyer = ck834_make_place(rules, true);
+    tight_buyer.pops[PEASANT].stock.fill(0);
+    let herbs = good(rules, "herbs");
+    rules.goods[herbs].base_price = 10;
+    tight_buyer.prices_milli[herbs] = 10_000;
+    tight_buyer.pops[PEASANT].stock[vegetables] = 1;
+    // Drop oats to 20 days (not short of food, yet below Tier 0 near-need).
+    tight_buyer.pops[PEASANT].stock[oats] = (20_u64 * 12_000).div_ceil(rules.goods[oats].kcal);
+    let cultures = BTreeMap::from([(tight_buyer.pops[PEASANT].culture.clone(), culture.to_vec())]);
+    let taste = TasteSnapshot {
+        cultures: &cultures,
+        present,
+        latitude_e4: Some(530_000),
+    };
+    let tmp_day = PlaceDay::new_with_locks(
+        rules,
+        &tight_buyer,
+        &tight_buyer.prices_milli,
+        Vec::new(),
+        Some(&taste),
+        PlaceEstateLocks::default(),
+        None,
+    )
+    .unwrap();
+    tight_buyer.pops[PEASANT].stock[herbs] =
+        u64::try_from(tmp_day.book.target[PEASANT][herbs]).unwrap() + 1;
+    let mut seller = ck834_make_place(rules, false);
+    spare(rules, &mut seller, CLERGY, "apples", 50);
+    spare(rules, &mut seller, CLERGY, "peat", 50);
+    let (mut tight_market, _) = ck834_build_group(
+        rules,
+        culture,
+        present,
+        vec![tight_buyer, seller],
+        vec![vec![false, true], vec![true, false]],
+        Some(530_000),
+    );
+    tight_market.share_out_again().unwrap();
+    let tight_rows = &tight_market.days[0].book.funded.as_ref().unwrap()[PEASANT];
+    let near_unfunded = tight_rows.iter().any(|r| r.tier == 0 && r.funded < r.units);
+    let apple_row = tight_rows
+        .iter()
+        .find(|r| matches!(r.destination, Destination::Mend { good, .. } if good == apples))
+        .expect("apple mend present");
+    assert!(near_unfunded);
+    assert_eq!(apple_row.funded, 0);
+}

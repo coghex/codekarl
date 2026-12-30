@@ -412,8 +412,25 @@ impl Beside {
                 .map(|(counted, pantry)| counted.saturating_sub(*pantry))
                 .collect(),
             mends: Vec::new(),
+            mend_plan: None,
         }
     }
+}
+
+/// First-pass inputs and rule 4d ranking preserved for a home that has `CK-799` first purchases,
+/// so `GroupMarket::share_out_again` can walk the same order bounded by live offers (CK-834).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HomeMendPlan {
+    pub(crate) needs: food_energy::plate::Needs,
+    pub(crate) burn: u64,
+    pub(crate) kcal: u128,
+    pub(crate) daily: u64,
+    pub(crate) short: [bool; 5],
+    pub(crate) counted: Vec<u128>,
+    pub(crate) room: Vec<u128>,
+    pub(crate) ranking: Vec<food_energy::mends::RankedFood>,
+    pub(crate) culture: Vec<culture_goods::CultureGood>,
+    pub(crate) present: Vec<bool>,
 }
 
 /// What the diet's orders are made for: the plan's calories and each food's limit, less what a home short of a nutrient buys first.
@@ -432,6 +449,28 @@ pub(crate) fn home_food(
     taste: Option<&TasteSnapshot<'_>>,
     lots: &FoodLots,
 ) -> Result<HomeFood, DataError> {
+    home_food_with_plan(rules, place, pop_index, taste, lots, false)
+}
+
+/// Like [`home_food`], retaining `HomeMendPlan` when `mends` is non-empty for live exchange second sharing (`CK-834`).
+pub(crate) fn home_food_for_exchange(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+    taste: Option<&TasteSnapshot<'_>>,
+    lots: &FoodLots,
+) -> Result<HomeFood, DataError> {
+    home_food_with_plan(rules, place, pop_index, taste, lots, true)
+}
+
+fn home_food_with_plan(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+    taste: Option<&TasteSnapshot<'_>>,
+    lots: &FoodLots,
+    keep_mend_plan: bool,
+) -> Result<HomeFood, DataError> {
     let pop = place
         .pops
         .get(pop_index)
@@ -441,7 +480,15 @@ pub(crate) fn home_food(
             .cultures
             .get(&pop.culture)
             .ok_or_else(|| missing_data("market.culture".into(), "culture is missing"))?;
-        return cultured_home_food(rules, place, pop_index, culture, taste, lots);
+        return cultured_home_food(
+            rules,
+            place,
+            pop_index,
+            culture,
+            taste,
+            lots,
+            keep_mend_plan,
+        );
     }
     let profile = rules
         .diet_profiles
@@ -584,27 +631,60 @@ fn cultured_home_food(
     culture: &[culture_goods::CultureGood],
     taste: &TasteSnapshot<'_>,
     lots: &FoodLots,
+    keep_mend_plan: bool,
 ) -> Result<HomeFood, DataError> {
     let burn = home_burn(rules, place, pop_index)?;
     let (kcal, daily) = food_total_at(rules, place, pop_index, burn.total)?;
     let known = (culture, taste.present);
-    let mut room = DietRoom {
-        kcal,
-        daily,
-        first: vec![0; rules.goods.len()],
-    };
-    let mends = home_mends(
+    let (mends, mend_plan) = home_mends_with_plan(
         rules,
         place,
         pop_index,
         known,
         taste.latitude_e4,
         lots,
-        (kcal, &burn),
+        (kcal, daily, &burn),
+        keep_mend_plan,
     )?;
     if mends.is_empty() {
+        let room = DietRoom {
+            kcal,
+            daily,
+            first: vec![0; rules.goods.len()],
+        };
         return diet_home_food(rules, place, pop_index, known, lots, &room);
     }
+    apply_mends_to_diet(
+        rules,
+        place,
+        pop_index,
+        known,
+        lots,
+        (kcal, daily),
+        mends,
+        mend_plan,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Applies rule 5 diet targets after removing either pass-1 or pass-2 mend calories."
+)]
+fn apply_mends_to_diet(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+    known: (&[culture_goods::CultureGood], &[bool]),
+    lots: &FoodLots,
+    (kcal, daily): (u128, u64),
+    mends: Vec<food_energy::mends::Mend>,
+    mend_plan: Option<Box<HomeMendPlan>>,
+) -> Result<HomeFood, DataError> {
+    let mut room = DietRoom {
+        kcal,
+        daily,
+        first: vec![0; rules.goods.len()],
+    };
     let overflow = || missing_data("market.food".into(), "food target overflow");
     for mend in &mends {
         room.first[mend.good] = mend.units;
@@ -627,30 +707,90 @@ fn cultured_home_food(
         home.barn[mend.good] = lots[mend.good];
     }
     home.mends = mends;
+    home.mend_plan = mend_plan;
     Ok(home)
+}
+
+/// Recomputes a home's rule 4d/rule 5 `HomeFood` bounded by live offers (`CK-834`). Returns `None`
+/// if no offered food gains any first units over `first_mends`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Reuses the home's original unlocked holdings, rule 4d ranking and barn lots."
+)]
+pub(crate) fn revised_home_food(
+    rules: &Rules,
+    supply: &PlaceState,
+    pop_index: usize,
+    foods: &food_energy::plate::Foods,
+    lots: &FoodLots,
+    plan_data: &HomeMendPlan,
+    first_mends: &[food_energy::mends::Mend],
+    offered: &[u128],
+) -> Result<Option<HomeFood>, DataError> {
+    let fail = || missing_data("market.food".into(), "invalid revised mends or overflow");
+    let plan = food_energy::mends::Plan {
+        goods: &rules.goods,
+        foods,
+        needs: plan_data.needs,
+        burn: plan_data.burn,
+        kcal: plan_data.kcal,
+        short: plan_data.short,
+        counted: &plan_data.counted,
+        room: &plan_data.room,
+        prices: &supply.prices_milli,
+    };
+    let revised = plan
+        .mends_on_offer(&plan_data.ranking, offered)
+        .ok_or_else(fail)?;
+    let gains_units = revised.iter().any(|mend| {
+        let first = first_mends
+            .iter()
+            .find(|first| first.good == mend.good)
+            .map_or(0, |first| first.units);
+        mend.units > first
+    });
+    if !gains_units {
+        return Ok(None);
+    }
+    let home = apply_mends_to_diet(
+        rules,
+        supply,
+        pop_index,
+        (&plan_data.culture, &plan_data.present),
+        lots,
+        (plan_data.kcal, plan_data.daily),
+        revised,
+        None,
+    )?;
+    Ok(Some(home))
 }
 
 /// What a home buys before its diet's orders, where its body is short of a nutrient that its plan does not give it. Empty where nothing is
 /// lacking, where the home is short of food to live on, and in the opening.
-fn home_mends(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Optionally retains pass-1 inputs and rule 4d ranking only for live exchange second sharing."
+)]
+fn home_mends_with_plan(
     rules: &Rules,
     place: &PlaceState,
     pop_index: usize,
     (culture, present): (&[culture_goods::CultureGood], &[bool]),
     latitude_e4: Option<i32>,
     lots: &FoodLots,
-    (kcal, burn): (u128, &food_energy::HouseholdBurn),
-) -> Result<Vec<food_energy::mends::Mend>, DataError> {
+    (kcal, daily, burn): (u128, u64, &food_energy::HouseholdBurn),
+    keep_mend_plan: bool,
+) -> Result<(Vec<food_energy::mends::Mend>, Option<Box<HomeMendPlan>>), DataError> {
     let pop = &place.pops[pop_index];
     let short = food_energy::mends::short_of(&pop.consumption.nutrients);
     let Some(latitude) = latitude_e4 else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     };
     if burn.total == 0
         || !short.contains(&true)
         || crate::swap::short_of_food_at(rules, place, pop_index, burn.total)?
     {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     }
     let fail = || missing_data("market.food".into(), "invalid need or arithmetic overflow");
     if culture.len() != rules.goods.len() || present.len() != rules.goods.len() {
@@ -695,7 +835,26 @@ fn home_mends(
         room: &may,
         prices: &place.prices_milli,
     };
-    plan.mends().ok_or_else(fail)
+    if !keep_mend_plan {
+        let mends = plan.mends().ok_or_else(fail)?;
+        return Ok((mends, None));
+    }
+    let (mends, ranking) = plan.mends_and_ranking().ok_or_else(fail)?;
+    let mend_plan = (!mends.is_empty()).then(|| {
+        Box::new(HomeMendPlan {
+            needs,
+            burn: burn.total,
+            kcal,
+            daily,
+            short,
+            counted,
+            room: may,
+            ranking,
+            culture: culture.to_vec(),
+            present: present.to_vec(),
+        })
+    });
+    Ok((mends, mend_plan))
 }
 
 /// A home's food by its culture's diet.

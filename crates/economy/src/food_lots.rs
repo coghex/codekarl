@@ -144,7 +144,7 @@ impl FoodLots {
     ///
     /// The kcal are rounded up to units once for each good and dealt over the home's lots by their sizes, the largest remainder in the
     /// order of the buildings.
-    fn spare(
+    pub(crate) fn spare(
         &self,
         rules: &Rules,
         pop: usize,
@@ -199,6 +199,8 @@ pub(crate) struct HomeFood {
     pub(crate) barn: Vec<u128>,
     /// The units among its targets that it buys first, for what its body is short of, in their order.
     pub(crate) mends: Vec<crate::food_energy::mends::Mend>,
+    /// First-pass inputs and rule 4d ranking kept for second sharing when `mends` is non-empty (CK-834).
+    pub(crate) mend_plan: Option<Box<food_targets::HomeMendPlan>>,
 }
 
 /// Every home's food at one moment, with what each can spare in the buildings.
@@ -226,6 +228,21 @@ impl PlaceFood {
         )
     }
 
+    /// Reads the place at live exchange, retaining first-pass mend plans for second sharing (`CK-834`).
+    pub(crate) fn now_for_exchange(
+        rules: &Rules,
+        supply: &PlaceState,
+        prices: &[u64],
+        taste: Option<&TasteSnapshot<'_>>,
+    ) -> Result<Self, DataError> {
+        Self::of_for_exchange(
+            rules,
+            supply,
+            taste,
+            &FoodLots::divide(rules, supply, prices)?,
+        )
+    }
+
     /// Reads the homes against `lots`, and what is left of each lot.
     pub(crate) fn of(
         rules: &Rules,
@@ -238,9 +255,22 @@ impl PlaceFood {
         })
     }
 
-    /// Reads the homes again after goods have moved at the place in the same noon. A home that has the food it had `then`, in the
-    /// same lots, is as it was read.
-    pub(crate) fn again(
+    /// Reads the homes against `lots`, retaining first-pass mend plans for live exchange (`CK-834`).
+    pub(crate) fn of_for_exchange(
+        rules: &Rules,
+        supply: &PlaceState,
+        taste: Option<&TasteSnapshot<'_>>,
+        lots: &FoodLots,
+    ) -> Result<Self, DataError> {
+        Self::gather(rules, supply, lots, |pop| {
+            food_targets::home_food_for_exchange(rules, supply, pop, taste, lots)
+        })
+    }
+
+    /// Reads the homes again after goods have moved at the place in the same noon, retaining first-pass
+    /// mend plans for live exchange (`CK-834`). A home that has the food it had `then`, in the same lots,
+    /// keeps its earlier reading with its plan.
+    pub(crate) fn again_for_exchange(
         &self,
         rules: &Rules,
         supply: &PlaceState,
@@ -250,7 +280,7 @@ impl PlaceFood {
     ) -> Result<Self, DataError> {
         let now = FoodThen::of(rules, supply)?;
         Self::gather(rules, supply, lots, |pop| {
-            let read = || food_targets::home_food(rules, supply, pop, taste, lots);
+            let read = || food_targets::home_food_for_exchange(rules, supply, pop, taste, lots);
             if now.held[pop] != then.held[pop] || !lots.same_for(&self.lots, pop) {
                 return read();
             }
@@ -289,6 +319,19 @@ impl PlaceFood {
         self.homes
             .get(pop)
             .ok_or_else(|| missing_data("market.pop".into(), "unknown pop"))
+    }
+
+    pub(crate) fn lots(&self) -> &FoodLots {
+        &self.lots
+    }
+
+    pub(crate) fn spare_with(
+        &self,
+        rules: &Rules,
+        pop: usize,
+        home: &HomeFood,
+    ) -> Result<Vec<Vec<u64>>, DataError> {
+        self.lots.spare(rules, pop, home)
     }
 
     /// How many homes the place has.

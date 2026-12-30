@@ -238,6 +238,10 @@ pub(crate) struct Book {
     /// How many rows are the place's pops; the rows after them are the waiting expeditions' (CK-432).
     pub(crate) pops: usize,
     pub(crate) target: Vec<Vec<u128>>,
+    /// Per-pop sale floor kept separate from `target` when `CK-834` revises a home's first food.
+    pub(crate) sale_floor: Option<Vec<Vec<u128>>>,
+    /// Per-pop comfort/group data kept only when the pop has `CK-799` first purchases (CK-834).
+    pub(crate) mend_contexts: Vec<Option<crate::budget::MendPopContext>>,
     pub(crate) holding: Vec<Vec<u128>>,
     /// Whether each pop holds less than [`FOOD_DAYS_KEPT`] days of food, counted once when the exchange begins (rule 18).
     pub(crate) hungry: Vec<bool>,
@@ -373,6 +377,20 @@ impl Book {
         building_parts: Option<BuildingParts>,
     ) -> Result<(Self, BuildingParts), DataError> {
         let rows = place.pops.len() + visits.len();
+        let empty_locks = crate::contracts::PlaceEstateLocks::default();
+        let parts_locks = locks.unwrap_or(&empty_locks);
+        let building_parts = match building_parts {
+            Some(parts) => parts,
+            None => BuildingParts::new_for_exchange(
+                rules,
+                place,
+                supply,
+                opening,
+                0,
+                parts_locks,
+                taste,
+            )?,
+        };
         let crate::budget::OrdersWithParts {
             funded,
             pop_preps,
@@ -389,13 +407,15 @@ impl Book {
             opening,
             taste,
             locks,
-            building_parts,
+            Some(building_parts),
             None,
         )?;
         let mut book = Self {
             fuel_round: 0,
             pops: place.pops.len(),
             target: Vec::with_capacity(rows),
+            sale_floor: None,
+            mend_contexts: Vec::with_capacity(place.pops.len()),
             holding: Vec::with_capacity(rows),
             hungry: Vec::with_capacity(rows),
             fuel: Vec::new(),
@@ -441,6 +461,15 @@ impl Book {
         for (pop_index, (pop, prep)) in place.pops.iter().zip(pop_preps).enumerate() {
             let hungry = prep.short_of_food;
             let groups = prep.groups;
+            let mend_context = (!prep.mends.is_empty()).then(|| crate::budget::MendPopContext {
+                comfort_targets: prep
+                    .comfort_targets
+                    .unwrap_or_else(|| vec![0; rules.goods.len()]),
+                group_members: (0..rules.goods.len())
+                    .map(|g| comfort_groups::group_of(&groups, g).is_some())
+                    .collect(),
+            });
+            book.mend_contexts.push(mend_context);
             let mut store = vec![0; rules.goods.len()];
             for group in &groups {
                 for &(good, _) in &group.members {
@@ -627,8 +656,13 @@ impl Book {
         } else {
             let paid = self.communal[pop][good];
             let (target, holding) = (self.target[pop][good], self.holding[pop][good]);
+            let floor = self
+                .sale_floor
+                .as_ref()
+                .and_then(|floors| floors.get(pop))
+                .map_or(target, |floors| floors[good].max(target));
             Position {
-                spare: holding.saturating_sub(target),
+                spare: holding.saturating_sub(floor),
                 want: target.saturating_sub(holding).saturating_sub(paid) + lack,
             }
         }
@@ -885,6 +919,8 @@ pub(crate) struct BuildingParts {
     pub(crate) cover: crate::own_workshops::Cover,
     /// The homes' food that the parts of food above are the rest of. Their orders and their own offers go by it too (CK-810).
     pub(crate) food: PlaceFood,
+    /// Additional good IDs given a first helping when second sharing revised a home's mends (`CK-834` §4).
+    pub(crate) revised_mends: Vec<Vec<usize>>,
 }
 
 impl BuildingParts {
@@ -918,6 +954,32 @@ impl BuildingParts {
         taste: Option<&crate::TasteSnapshot<'_>>,
     ) -> Result<Self, DataError> {
         let food = PlaceFood::now(rules, place, opening, taste)?;
+        Self::finish_status(rules, physical, place, opening, visitors, locks, food)
+    }
+
+    /// Like [`Self::new_with_status`], retaining `HomeMendPlan` for live exchange second sharing (`CK-834`).
+    pub(super) fn new_for_exchange(
+        rules: &Rules,
+        physical: &PlaceState,
+        place: &PlaceState,
+        opening: &[u64],
+        visitors: usize,
+        locks: &crate::contracts::PlaceEstateLocks,
+        taste: Option<&crate::TasteSnapshot<'_>>,
+    ) -> Result<Self, DataError> {
+        let food = PlaceFood::now_for_exchange(rules, place, opening, taste)?;
+        Self::finish_status(rules, physical, place, opening, visitors, locks, food)
+    }
+
+    fn finish_status(
+        rules: &Rules,
+        physical: &PlaceState,
+        place: &PlaceState,
+        opening: &[u64],
+        visitors: usize,
+        locks: &crate::contracts::PlaceEstateLocks,
+        food: PlaceFood,
+    ) -> Result<Self, DataError> {
         let mut parts = Self::whole(rules, physical, place, opening, visitors, locks, food)?;
         let claims = crate::own_workshops::Claims::standing(
             rules,
@@ -971,9 +1033,32 @@ impl BuildingParts {
             spare,
             cover: crate::own_workshops::Cover::new(),
             food,
+            revised_mends: vec![Vec::new(); place.pops.len()],
         };
         parts.set_food(rules);
         Ok(parts)
+    }
+
+    /// Goods given a first helping on either the opening or revised `CK-799` list for `pop` (`CK-834` §4).
+    pub(crate) fn first_food_mends(
+        &self,
+        pop: usize,
+        goods: usize,
+    ) -> Result<Vec<bool>, DataError> {
+        let mut excluded = vec![false; goods];
+        for mend in &self.food.home(pop)?.mends {
+            if let Some(flag) = excluded.get_mut(mend.good) {
+                *flag = true;
+            }
+        }
+        if let Some(extra) = self.revised_mends.get(pop) {
+            for &good in extra {
+                if let Some(flag) = excluded.get_mut(good) {
+                    *flag = true;
+                }
+            }
+        }
+        Ok(excluded)
     }
 
     /// Sets what each owner can part with of the food in the buildings by another reading of the homes.
@@ -1067,6 +1152,15 @@ impl PlaceMarketSnapshot {
             )
         };
         let supply = view.as_ref().unwrap_or(place);
+        let parts = BuildingParts::new_with_status(
+            rules,
+            place,
+            supply,
+            &place.prices_milli,
+            0,
+            locks,
+            taste,
+        )?;
         let (book, parts) = Book::new_with_views_and_parts(
             rules,
             place,
@@ -1075,7 +1169,7 @@ impl PlaceMarketSnapshot {
             &[],
             taste,
             Some(locks),
-            None,
+            Some(parts),
         )?;
         let goods = rules.goods.len();
         let (mut want, mut spare) = (vec![0_u128; goods], vec![0_u128; goods]);
