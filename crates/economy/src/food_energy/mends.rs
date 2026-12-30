@@ -58,6 +58,13 @@ pub(crate) struct Mend {
     pub(crate) rank: usize,
 }
 
+/// One food in the complete rule 4d order, with its tie rank from gain per price.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RankedFood {
+    pub(crate) good: usize,
+    pub(crate) rank: usize,
+}
+
 /// A helping, before the order is made.
 struct Helping {
     good: usize,
@@ -92,22 +99,19 @@ type Enough = [Option<u128>; 6];
 impl Plan<'_> {
     /// What the home buys first, in the order in which it buys. Empty if nothing is lacking.
     pub(crate) fn mends(&self) -> Option<Vec<Mend>> {
-        if self.burn == 0 || self.kcal == 0 || !self.short.contains(&true) {
-            return Some(Vec::new());
-        }
-        let mut held = Held {
-            amounts: self.amounts(self.counted)?,
-            kcal: self.counted.to_vec(),
+        self.mends_inner(false).map(|(mends, _)| mends)
+    }
+
+    /// What the home buys first together with the complete rule 4d ranking, including foods passed
+    /// over after earlier ones fill the need and preserving equal-price ranks (CK-834).
+    pub(crate) fn mends_and_ranking(&self) -> Option<(Vec<Mend>, Vec<RankedFood>)> {
+        self.mends_inner(true)
+    }
+
+    fn mends_inner(&self, keep_ranking: bool) -> Option<(Vec<Mend>, Vec<RankedFood>)> {
+        let Some((mut held, enough, mut covers, lacking)) = self.initial_state()? else {
+            return Some((Vec::new(), Vec::new()));
         };
-        let enough = self.enough()?;
-        let mut covers = self.covers(&held.amounts, self.short)?;
-        let mut lacking = [false; STORES];
-        for (store, lacks) in lacking.iter_mut().enumerate() {
-            *lacks = self.short[store] && covers[store] < ExactRatio::ONE;
-        }
-        if !lacking.contains(&true) {
-            return Some(Vec::new());
-        }
         let mut helpings = Vec::new();
         for good in 0..self.goods.len() {
             if let Some((units, worth)) =
@@ -129,12 +133,23 @@ impl Plan<'_> {
                 .then_with(|| for_calories(a, b))
                 .then(a.good.cmp(&b.good))
         });
+        let mut ranking = Vec::with_capacity(if keep_ranking { helpings.len() } else { 0 });
+        let mut rank = 0;
         let mut buys = Vec::new();
         let mut left = self.kcal;
-        let mut rank = 0;
+        let mut filled = false;
         for (index, helping) in helpings.iter().enumerate() {
             if index > 0 && for_price(&helpings[index - 1], helping) != Ordering::Equal {
                 rank += 1;
+            }
+            if keep_ranking {
+                ranking.push(RankedFood {
+                    good: helping.good,
+                    rank,
+                });
+            }
+            if filled {
+                continue;
             }
             let good = helping.good;
             // Nothing is bought before the first, so it stands as it was reckoned.
@@ -152,8 +167,89 @@ impl Plan<'_> {
             left -= kcal;
             covers = self.covers(&held.amounts, self.short)?;
             buys.push(Mend { good, units, rank });
+            filled = !covers
+                .iter()
+                .enumerate()
+                .any(|(store, cover)| lacking[store] && *cover < ExactRatio::ONE);
+            if filled && !keep_ranking {
+                break;
+            }
+        }
+        Some((buys, ranking))
+    }
+
+    /// Walks the existing rule 4d `ranking` once from the original holdings, bounding each food by
+    /// what is on offer at the live exchange (CK-834).
+    pub(crate) fn mends_on_offer(
+        &self,
+        ranking: &[RankedFood],
+        offered: &[u128],
+    ) -> Option<Vec<Mend>> {
+        if ranking.is_empty() {
+            return Some(Vec::new());
+        }
+        let Some((mut held, enough, mut covers, lacking)) = self.initial_state()? else {
+            return Some(Vec::new());
+        };
+        let mut buys = Vec::new();
+        let mut left = self.kcal;
+        for &RankedFood { good, rank } in ranking {
+            if !covers
+                .iter()
+                .enumerate()
+                .any(|(store, cover)| lacking[store] && *cover < ExactRatio::ONE)
+            {
+                break;
+            }
+            if offered[good] == 0 {
+                continue;
+            }
+            let Some((units, _)) = self.helping_with_limit(
+                &held,
+                &covers,
+                &enough,
+                lacking,
+                good,
+                left,
+                Some(offered[good]),
+            )?
+            else {
+                continue;
+            };
+            let kcal = units.checked_mul(self.goods[good].kcal.into())?;
+            held.amounts = self.with(&self.lot(&held, good)?, good, units)?;
+            held.kcal[good] += kcal;
+            left -= kcal;
+            covers = self.covers(&held.amounts, self.short)?;
+            buys.push(Mend { good, units, rank });
         }
         Some(buys)
+    }
+
+    #[expect(
+        clippy::type_complexity,
+        reason = "Returns initial held state, target totals, coverages, and missing-nutrient flags."
+    )]
+    fn initial_state(
+        &self,
+    ) -> Option<Option<(Held, Enough, [ExactRatio; STORES], [bool; STORES])>> {
+        if self.burn == 0 || self.kcal == 0 || !self.short.contains(&true) {
+            return Some(None);
+        }
+        let held = Held {
+            amounts: self.amounts(self.counted)?,
+            kcal: self.counted.to_vec(),
+        };
+        let enough = self.enough()?;
+        let covers = self.covers(&held.amounts, self.short)?;
+        let mut lacking = [false; STORES];
+        for (store, lacks) in lacking.iter_mut().enumerate() {
+            *lacks = self.short[store] && covers[store] < ExactRatio::ONE;
+        }
+        if !lacking.contains(&true) {
+            return Some(None);
+        }
+        Some(Some((held, enough, covers, lacking)))
     }
 
     /// The fewest units of a food that bring all that the home lacks and the food has to the plan's need, or all that the home may take
@@ -171,6 +267,24 @@ impl Plan<'_> {
         good: usize,
         left: u128,
     ) -> Option<Option<(u128, ExactRatio)>> {
+        self.helping_with_limit(held, covers, enough, lacking, good, left, None)
+    }
+
+    #[expect(
+        clippy::option_option,
+        clippy::too_many_arguments,
+        reason = "Shared rule 4b sizing helper optionally bounded by live exchange offers."
+    )]
+    fn helping_with_limit(
+        &self,
+        held: &Held,
+        covers: &[ExactRatio; STORES],
+        enough: &Enough,
+        lacking: [bool; STORES],
+        good: usize,
+        left: u128,
+        offer_limit: Option<u128>,
+    ) -> Option<Option<(u128, ExactRatio)>> {
         let kcal = u128::from(self.goods[good].kcal);
         if kcal == 0 || self.room[good] == 0 {
             return Some(None);
@@ -182,7 +296,9 @@ impl Plan<'_> {
         if !feeds.contains(&true) {
             return Some(None);
         }
-        let mut most = self.room[good].min(left / kcal);
+        let mut most = self.room[good]
+            .min(offer_limit.unwrap_or(u128::MAX))
+            .min(left / kcal);
         if let Some(days) = self.foods.keeps(good) {
             let burned = u128::from(self.burn).checked_mul(days.into())?;
             if burned < self.kcal {

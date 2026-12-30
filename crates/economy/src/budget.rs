@@ -882,6 +882,13 @@ pub(super) fn orders_with_taste(
     orders_with_views(rules, place, place, prices, taste, None)
 }
 
+/// Non-food target state kept for second sharing when a home has `CK-799` first purchases (`CK-834`).
+#[derive(Clone)]
+pub(crate) struct MendPopContext {
+    pub(crate) comfort_targets: Vec<u128>,
+    pub(crate) group_members: Vec<bool>,
+}
+
 /// Per-pop precomputed targets, comfort groups, and fuel/clothing spares shared between
 /// `daily_market_orders_with_pop_orders`, `orders_with_views_and_parts`, and `swap::Book`.
 pub(super) struct PopOrderPrep {
@@ -939,18 +946,118 @@ fn mend_rows(
     rules: &Rules,
     supply: &PlaceState,
     pop_index: usize,
-    prep: &PopOrderPrep,
+    food_targets: &[u128],
+    mends: &[crate::food_energy::mends::Mend],
 ) -> Result<(Vec<Want>, Vec<u128>), DataError> {
     let mut rows = Vec::new();
     let mut first = vec![0; rules.goods.len()];
-    for &crate::food_energy::mends::Mend { good, units, rank } in &prep.mends {
+    for &crate::food_energy::mends::Mend { good, units, rank } in mends {
         let held = pop_market_holding(supply, pop_index, good)?;
-        let near = near_units(prep.food_targets[good], rules.food_near_pm, held)?;
+        let near = near_units(food_targets[good], rules.food_near_pm, held)?;
         first[good] = units.saturating_sub(near);
         let destination = Destination::Mend { good, rank };
         push_good(&mut rows, 1, first[good], good, destination, rules)?;
     }
     Ok((rows, first))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Builds household mend and food/comfort rows consistently between pass 1 and pass 2."
+)]
+fn push_household_food_rows(
+    rules: &Rules,
+    supply: &PlaceState,
+    pop_index: usize,
+    live: &[Option<usize>],
+    food_targets: &[u128],
+    targets: &[u128],
+    mends: &[crate::food_energy::mends::Mend],
+    is_group_member: impl Fn(usize) -> bool,
+    rows: &mut Vec<Want>,
+) -> Result<(), DataError> {
+    let (mend, first) = mend_rows(rules, supply, pop_index, food_targets, mends)?;
+    rows.extend(mend);
+    for (g, good) in rules.goods.iter().enumerate() {
+        if good.category_supplied("fuel", 1) > 0 || good.clothing_person_days > 0 {
+            continue;
+        }
+        if live[g].is_some() || is_group_member(g) {
+            continue;
+        }
+        let held = pop_market_holding(supply, pop_index, g)?;
+        let necessity = food_targets[g];
+        let target = targets[g];
+        let near_n = near_units(necessity, rules.food_near_pm, held)?;
+        let need = necessity.saturating_sub(held);
+        let near_all = near_units(target, rules.comfort_near_pm, held)?;
+        let total = target.saturating_sub(held);
+        let near_comfort = near_all.saturating_sub(need);
+        for (tier, units) in [
+            (0, near_n),
+            (1, need.saturating_sub(near_n).saturating_sub(first[g])),
+            (4, near_comfort),
+            (5, total.saturating_sub(need).saturating_sub(near_comfort)),
+        ] {
+            push_good(rows, tier, units, g, Destination::Household(g), rules)?;
+        }
+    }
+    Ok(())
+}
+
+/// Replaces a home's mend and household food rows for a revised `CK-834` plan, clearing old funding
+/// on all kept non-food rows before re-funding.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Updates only mend and household-food rows from revised targets while keeping all unrelated wishes."
+)]
+pub(super) fn rebuild_mend_rows(
+    rules: &Rules,
+    supply: &PlaceState,
+    pop_index: usize,
+    live: &[bool],
+    home: &crate::food_lots::HomeFood,
+    targets: &[u128],
+    group_members: &[bool],
+    rows: &mut Vec<Want>,
+) -> Result<(), DataError> {
+    let tail: Vec<Want> = rows
+        .drain(..)
+        .filter(|row| match row.destination {
+            Destination::Mend { .. } => false,
+            Destination::Household(g) => {
+                rules.goods[g].category_supplied("fuel", 1) > 0
+                    || rules.goods[g].clothing_person_days > 0
+                    || live[g]
+                    || group_members[g]
+            }
+            Destination::Fuel
+            | Destination::ComfortFuel
+            | Destination::Clothing
+            | Destination::Herd { .. }
+            | Destination::BuildingInput { .. }
+            | Destination::Job { .. } => true,
+        })
+        .map(|mut row| {
+            row.funded = 0;
+            row.funded_value = 0;
+            row
+        })
+        .collect();
+    let live_opts: Vec<Option<usize>> = live.iter().map(|&is| is.then_some(0)).collect();
+    push_household_food_rows(
+        rules,
+        supply,
+        pop_index,
+        &live_opts,
+        &home.targets,
+        targets,
+        &home.mends,
+        |g| group_members[g],
+        rows,
+    )?;
+    rows.extend(tail);
+    Ok(())
 }
 
 /// The units that a home still lacks of the near part of a target.
@@ -1151,31 +1258,18 @@ pub(super) fn orders_with_views_and_parts(
             &prep.clothing_spare,
             &live,
         )?;
-        let (mut rows, first) = mend_rows(rules, supply, pop_index, &prep)?;
-        for (g, good) in rules.goods.iter().enumerate() {
-            if good.category_supplied("fuel", 1) > 0 || good.clothing_person_days > 0 {
-                continue;
-            }
-            if live[g].is_some() || comfort_groups::group_of(&prep.groups, g).is_some() {
-                continue;
-            }
-            let held = pop_market_holding(supply, pop_index, g)?;
-            let necessity = prep.food_targets[g];
-            let target = prep.targets[g];
-            let near_n = near_units(necessity, rules.food_near_pm, held)?;
-            let need = necessity.saturating_sub(held);
-            let near_all = near_units(target, rules.comfort_near_pm, held)?;
-            let total = target.saturating_sub(held);
-            let near_comfort = near_all.saturating_sub(need);
-            for (tier, units) in [
-                (0, near_n),
-                (1, need.saturating_sub(near_n).saturating_sub(first[g])),
-                (4, near_comfort),
-                (5, total.saturating_sub(need).saturating_sub(near_comfort)),
-            ] {
-                push_good(&mut rows, tier, units, g, Destination::Household(g), rules)?;
-            }
-        }
+        let mut rows = Vec::new();
+        push_household_food_rows(
+            rules,
+            supply,
+            pop_index,
+            &live,
+            &prep.food_targets,
+            &prep.targets,
+            &prep.mends,
+            |g| comfort_groups::group_of(&prep.groups, g).is_some(),
+            &mut rows,
+        )?;
         for group in &prep.groups {
             // The near and the full lack are both the class's, whatever its members (CK-729).
             let held = group.held(place, pop_index)?;

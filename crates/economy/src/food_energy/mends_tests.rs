@@ -337,3 +337,132 @@ fn enough_is_the_least_that_fills_a_need() {
         }
     }
 }
+
+#[test]
+fn missing_first_choice_turns_to_the_next_offered_healthy_food() {
+    let mut case = Case::new(0);
+    case.days = 37;
+    let vegetables = case.good("vegetables");
+    let apples = case.good("apples");
+    // Five people's limit on apples (pop_limit_milli = 500 -> 2 bushels).
+    let apple_limit = u128::from(case.rules.goods[apples].pop_limit_milli) * 5 / 1000;
+    assert_eq!(apple_limit, 2);
+    let case = case.may("vegetables", 20).may("apples", apple_limit);
+
+    let plan = case.plan();
+    let (first, ranking) = plan.mends_and_ranking().unwrap();
+    assert_eq!(
+        first,
+        [Mend {
+            good: vegetables,
+            units: 2,
+            rank: 0
+        }]
+    );
+    assert_eq!(
+        ranking,
+        [
+            RankedFood {
+                good: vegetables,
+                rank: 0
+            },
+            RankedFood {
+                good: apples,
+                rank: 1
+            },
+        ]
+    );
+
+    let with_offers = |veg_offer, apple_offer| {
+        let mut offered = vec![0_u128; case.rules.goods.len()];
+        offered[vegetables] = veg_offer;
+        offered[apples] = apple_offer;
+        plan.mends_on_offer(&ranking, &offered).unwrap()
+    };
+
+    // With one bushel of vegetables and plenty of apples, take one of each (7,000 + 830 >= 7,400 mg),
+    // leaving 427,600 kcal for the diet.
+    let one_each = with_offers(1, 100);
+    assert_eq!(
+        one_each,
+        [
+            Mend {
+                good: vegetables,
+                units: 1,
+                rank: 0
+            },
+            Mend {
+                good: apples,
+                units: 1,
+                rank: 1
+            },
+        ]
+    );
+    let diet_kcal = plan.kcal
+        - one_each
+            .iter()
+            .map(|mend| mend.units * u128::from(case.rules.goods[mend.good].kcal))
+            .sum::<u128>();
+    assert_eq!(diet_kcal, 427_600);
+
+    // With zero vegetables, take up to the five people's limit of apples (2 bushels).
+    assert_eq!(
+        with_offers(0, 100),
+        [Mend {
+            good: apples,
+            units: 2,
+            rank: 1
+        }]
+    );
+
+    // With both vegetables available, take no apples first.
+    assert_eq!(
+        with_offers(2, 100),
+        [Mend {
+            good: vegetables,
+            units: 2,
+            rank: 0
+        }]
+    );
+
+    // Existing calcium example with vegetables missing: cheese grows from 2 to 58 lb.
+    check_missing_vegetables_turns_to_cheese();
+}
+
+fn check_missing_vegetables_turns_to_cheese() {
+    let calcium = Case::new(FIFTH)
+        .holds("oats", 10)
+        .may("oats", 50)
+        .may("vegetables", 20)
+        .may("cow_cheese", 100);
+    let cheese_plan = calcium.plan();
+    let (cheese_first, cheese_ranking) = cheese_plan.mends_and_ranking().unwrap();
+    let cheese = calcium.good("cow_cheese");
+    assert_eq!(
+        cheese_first,
+        [
+            Mend {
+                good: calcium.good("vegetables"),
+                units: 20,
+                rank: 0
+            },
+            Mend {
+                good: cheese,
+                units: 2,
+                rank: 1
+            },
+        ]
+    );
+    let mut cheese_offered = vec![0_u128; calcium.rules.goods.len()];
+    cheese_offered[cheese] = 58;
+    assert_eq!(
+        cheese_plan
+            .mends_on_offer(&cheese_ranking, &cheese_offered)
+            .unwrap(),
+        [Mend {
+            good: cheese,
+            units: 58,
+            rank: 1
+        }]
+    );
+}

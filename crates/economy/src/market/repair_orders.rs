@@ -76,8 +76,8 @@ pub(crate) struct Purse {
 }
 
 impl Purse {
-    /// Works the list out from what the household holds now, or gives nothing when it is short of food, fuel or clothing. For a tool, a
-    /// household short of food has a list without any.
+    /// Works the list out from what the household holds now, excluding first foods from repair/tool payments (CK-834), or gives
+    /// nothing when it is short of food, fuel or clothing. For a tool, a household short of food has a list without any.
     ///
     /// All of the list can be given at once and the household still keeps its floors, so any part of it is safe to give.
     pub(crate) fn new(
@@ -88,27 +88,21 @@ impl Purse {
         pop: usize,
         floors: Floors,
     ) -> Result<Option<Self>, DataError> {
+        Self::new_with_exclusions(rules, place, locks, parts, pop, floors, true)
+    }
+
+    fn new_with_exclusions(
+        rules: &Rules,
+        place: &PlaceState,
+        locks: &PlaceEstateLocks,
+        parts: &BuildingParts,
+        pop: usize,
+        floors: Floors,
+        exclude_first_foods: bool,
+    ) -> Result<Option<Self>, DataError> {
+        let (stock, mut own) = available_own(place, locks, pop)?;
         let household = &place.pops[pop];
         let state = &household.consumption;
-        let invalid = || missing_data("market.repairs".into(), "invalid estate locks");
-        let stock = household
-            .stock
-            .iter()
-            .enumerate()
-            .map(|(good, &held)| locks.personal_available(pop, good, held))
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(invalid)?;
-        let mut own = stock.iter().copied().map(u128::from).collect::<Vec<_>>();
-        for (index, building) in place.buildings.iter().enumerate() {
-            let Some(accounts) = &building.storehouse_accounts else {
-                continue;
-            };
-            for (good, &held) in accounts.pops[pop].iter().enumerate() {
-                let free = locks.account_available(index, pop, good, held);
-                own[good] += u128::from(free.ok_or_else(invalid)?);
-            }
-        }
-
         let kcal = |good: usize| u128::from(rules.goods[good].kcal);
         let opened = state.pantry_kcal.iter().map(|&kcal| u128::from(kcal));
         let mut food = opened.sum::<u128>();
@@ -130,9 +124,14 @@ impl Purse {
             return Ok(None);
         }
 
+        let excluded = if exclude_first_foods {
+            parts.first_food_mends(pop, own.len())?
+        } else {
+            vec![false; own.len()]
+        };
         let prices = &place.prices_milli;
         let mut foods = (0..own.len())
-            .filter(|&good| kcal(good) > 0)
+            .filter(|&good| kcal(good) > 0 && !excluded[good])
             .collect::<Vec<_>>();
         foods.sort_by(|&a, &b| {
             (u128::from(prices[b]) * kcal(a))
@@ -157,13 +156,16 @@ impl Purse {
             if item.clothing_person_days > 0 {
                 own[good] = own[good].min(u128::from(clothing[good]));
             }
+            if excluded[good] {
+                own[good] = 0;
+            }
         }
 
         let live = crate::live_species(rules);
         let mut all = own.clone();
         for building in &parts.spare {
             for (good, &part) in building[pop].iter().enumerate() {
-                if live[good].is_none() && !(hungry && kcal(good) > 0) {
+                if !excluded[good] && live[good].is_none() && !(hungry && kcal(good) > 0) {
                     all[good] = all[good].checked_add(part).ok_or_else(overflow)?;
                 }
             }
@@ -250,6 +252,8 @@ struct Payers<'a> {
     parts: &'a BuildingParts,
     /// The good bought as a tool and the days of food its payer keeps, in the turn for tools (CK-833).
     tool: Option<(usize, u64)>,
+    /// Whether first-food mends are withheld from payment (repairs and tools, CK-834).
+    exclude_first_foods: bool,
     /// What was worked out by household: the worth of its list and what it keeps, or nothing for one that is short.
     known: std::collections::BTreeMap<usize, Option<(u128, Floors)>>,
     owners: crate::ownership_shares::ReadonlyMemo,
@@ -261,6 +265,7 @@ impl<'a> Payers<'a> {
         place: &'a PlaceState,
         locks: &'a PlaceEstateLocks,
         parts: &'a BuildingParts,
+        exclude_first_foods: bool,
     ) -> Self {
         Self {
             rules,
@@ -268,6 +273,7 @@ impl<'a> Payers<'a> {
             locks,
             parts,
             tool: None,
+            exclude_first_foods,
             known: std::collections::BTreeMap::new(),
             owners: crate::ownership_shares::ReadonlyMemo::new(
                 place.buildings.len(),
@@ -293,7 +299,15 @@ impl<'a> Payers<'a> {
                     Some(tool) => Floors::for_tool(rules, place, pop, tool)?,
                     None => Floors::new(rules, place, pop)?,
                 };
-                let purse = Purse::new(rules, place, self.locks, self.parts, pop, floors)?;
+                let purse = Purse::new_with_exclusions(
+                    rules,
+                    place,
+                    self.locks,
+                    self.parts,
+                    pop,
+                    floors,
+                    self.exclude_first_foods,
+                )?;
                 let worth = purse.map(|purse| purse.worth(rules)).transpose()?;
                 let known = worth.map(|worth| (worth, floors));
                 self.known.insert(pop, known);
@@ -320,7 +334,7 @@ pub(crate) fn light_orders(
     may_buy: impl Fn(usize, usize) -> bool,
 ) -> Result<Vec<RepairOrder>, DataError> {
     let base_prices: Vec<u64> = rules.goods.iter().map(|item| item.base_price).collect();
-    let mut payers = Payers::new(rules, place, locks, parts);
+    let mut payers = Payers::new(rules, place, locks, parts, false);
     let mut orders = Vec::new();
     for (building, lamps) in crate::church_light::lamps(rules, place)? {
         let mut lights = crate::church_light::orders(rules, place, locks, building, lamps)?;
@@ -382,7 +396,7 @@ pub(crate) fn tool_orders(
     let days = crate::food_energy::days_to_harvest(rules, date).ok_or_else(overflow)?;
     let mut payers = Payers {
         tool: Some((good, days)),
-        ..Payers::new(rules, place, locks, parts)
+        ..Payers::new(rules, place, locks, parts, true)
     };
     let base_prices: Vec<u64> = rules.goods.iter().map(|item| item.base_price).collect();
     let mut locks_validated = false;
@@ -450,7 +464,7 @@ pub(crate) fn repair_orders(
     parts: &BuildingParts,
     wanted: impl Fn(usize) -> bool,
 ) -> Result<Vec<RepairOrder>, DataError> {
-    repair_orders_with_supply(rules, place, None, locks, parts, wanted)
+    repair_orders_with_supply(rules, place, None, locks, parts, true, wanted)
 }
 
 fn repair_building_view<'a>(
@@ -485,19 +499,47 @@ fn repair_building_view<'a>(
     Ok((place, view))
 }
 
+fn available_own(
+    place: &PlaceState,
+    locks: &PlaceEstateLocks,
+    pop: usize,
+) -> Result<(Vec<u64>, Vec<u128>), DataError> {
+    let invalid = || missing_data("market.repairs".into(), "invalid estate locks");
+    let household = &place.pops[pop];
+    let stock = household
+        .stock
+        .iter()
+        .enumerate()
+        .map(|(good, &held)| locks.personal_available(pop, good, held))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(invalid)?;
+    let mut own = stock.iter().copied().map(u128::from).collect::<Vec<_>>();
+    for (index, building) in place.buildings.iter().enumerate() {
+        let Some(accounts) = &building.storehouse_accounts else {
+            continue;
+        };
+        for (good, &held) in accounts.pops[pop].iter().enumerate() {
+            let free = locks.account_available(index, pop, good, held);
+            own[good] += u128::from(free.ok_or_else(invalid)?);
+        }
+    }
+    Ok((stock, own))
+}
+
 fn repair_orders_with_supply(
     rules: &Rules,
     place: &PlaceState,
     prebuilt_supply: Option<&PlaceState>,
     locks: &PlaceEstateLocks,
     parts: &BuildingParts,
+    exclude_first_foods: bool,
     wanted: impl Fn(usize) -> bool,
 ) -> Result<Vec<RepairOrder>, DataError> {
     let prices = &place.prices_milli;
     // Validating locks and building single-building supply views wait for a building with a payer.
     let mut locks_validated = false;
     let mut orders = Vec::new();
-    let mut payers = Payers::new(rules, place, locks, parts);
+    let mut payers = Payers::new(rules, place, locks, parts, exclude_first_foods);
     let base_prices: Vec<u64> = rules.goods.iter().map(|item| item.base_price).collect();
     for building in 0..place.buildings.len() {
         let Some((worth, payer, floors)) = payers.of(building)? else {
@@ -597,7 +639,7 @@ pub(crate) fn extra_demand_with_supply(
         }
     }
     let mut orders =
-        repair_orders_with_supply(rules, place, prebuilt_supply, locks, parts, |_| true)?;
+        repair_orders_with_supply(rules, place, prebuilt_supply, locks, parts, false, |_| true)?;
     let mut values = vec![0_u128; place.pops.len()];
     for order in &mut orders {
         let already = paid.get(&(order.building, order.good)).copied();
