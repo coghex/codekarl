@@ -25,7 +25,7 @@ class CrossingGroupingTests(unittest.TestCase):
                     ],
                 }.get((start, end), [])
 
-        with mock.patch.object(network, "ground_length", return_value=400):
+        with mock.patch.object(network.crossings, "ground_length", return_value=400):
             crossings, touches = network.group_river_hits([(0, 0), (1, 0), (2, 0)], Index(), (0, 0))
         self.assertEqual(crossings, [])
         self.assertEqual(len(touches), 1)
@@ -40,7 +40,7 @@ class CrossingGroupingTests(unittest.TestCase):
             ) -> list[tuple[str, Fraction, Fraction]]:
                 return [("r", Fraction(0), Fraction(20))] if start[0] in (0, 1) else []
 
-        with mock.patch.object(network, "ground_length", return_value=500):
+        with mock.patch.object(network.crossings, "ground_length", return_value=500):
             crossings, touches = network.group_river_hits([(0, 0), (1, 0), (2, 0)], Index(), (0, 0))
         self.assertEqual(len(crossings), 2)
         self.assertEqual(touches, [])
@@ -52,7 +52,7 @@ class CrossingGroupingTests(unittest.TestCase):
             ) -> list[tuple[str, Fraction, Fraction]]:
                 return [("r", Fraction(0), Fraction(20))]
 
-        with mock.patch.object(network, "ground_length", return_value=400):
+        with mock.patch.object(network.crossings, "ground_length", return_value=400):
             crossings, touches = network.group_river_hits(
                 [(0, 0), (1, 0), (2, 0), (3, 0)], Index(), (0, 0)
             )
@@ -110,7 +110,9 @@ class CrossingSplitTests(unittest.TestCase):
                 return [("r", Fraction(1, 2), Fraction(20))] if start == (1, 0) else []
 
         with mock.patch.object(
-            network, "ground_length", side_effect=lambda cells, origin: 500 * (len(cells) - 1)
+            network.crossings,
+            "ground_length",
+            side_effect=lambda cells, origin: 500 * (len(cells) - 1),
         ):
             network.apply_crossings(
                 graph,
@@ -261,7 +263,9 @@ class CrossingSplitTests(unittest.TestCase):
             for r, x in [("a", 1), ("b", 2), ("c", 3)]
         ]
         with mock.patch.object(
-            network, "ground_length", side_effect=lambda cells, origin: 100 * (len(cells) - 1)
+            network.crossings,
+            "ground_length",
+            side_effect=lambda cells, origin: 100 * (len(cells) - 1),
         ):
             network.apply_crossings(graph, Index(), entries, (0, 0), {"a", "b", "c"})
         self.assertEqual(
@@ -301,7 +305,9 @@ class CrossingSplitTests(unittest.TestCase):
                 return [("r", Fraction(1, 2), Fraction(199, 10))]
 
         with mock.patch.object(
-            network, "ground_length", side_effect=lambda cells, origin: 500 * (len(cells) - 1)
+            network.crossings,
+            "ground_length",
+            side_effect=lambda cells, origin: 500 * (len(cells) - 1),
         ):
             network.apply_crossings(graph, Index(), [], (0, 0), {"r"})
         self.assertEqual(
@@ -346,7 +352,9 @@ class CrossingSplitTests(unittest.TestCase):
             for r, kind in [("a", "ford"), ("b", "none")]
         ]
         with mock.patch.object(
-            network, "ground_length", side_effect=lambda cells, origin: 500 * (len(cells) - 1)
+            network.crossings,
+            "ground_length",
+            side_effect=lambda cells, origin: 500 * (len(cells) - 1),
         ):
             network.apply_crossings(graph, Index(), entries, (0, 0), {"a", "b"})
         self.assertEqual(graph["stretch"][0]["cells"], [[0, 0], [1, 0]])
@@ -390,7 +398,9 @@ class CrossingSplitTests(unittest.TestCase):
 
         entries = [{"river": r, "at": [1, 0], "kind": "ford", "note": r} for r in ("x", "y")]
         with mock.patch.object(
-            network, "ground_length", side_effect=lambda cells, origin: 500 * (len(cells) - 1)
+            network.crossings,
+            "ground_length",
+            side_effect=lambda cells, origin: 500 * (len(cells) - 1),
         ):
             hits = network.apply_crossings(graph, Index(), entries, (0, 0), {"x", "y"})
             report = network.network_report(
@@ -436,7 +446,7 @@ class CrossingSplitTests(unittest.TestCase):
             {"river": "other", "points": [(1750000, 0), (1750000, 1000000)], "width_m": [25, 25]},
         ]
         with mock.patch.object(
-            network, "project_point", side_effect=lambda lat, lon, origin: (lat, lon)
+            network.graph, "project_point", side_effect=lambda lat, lon, origin: (lat, lon)
         ):
             index = network.RiverIndex(rivers, (22436, 14979))
         entries = [
@@ -518,7 +528,9 @@ class CrossingSplitTests(unittest.TestCase):
         entries = [{"river": "r", "at": [2, 0], "kind": "ford", "note": "approved"}]
         first = copy.deepcopy(base)
         with mock.patch.object(
-            network, "ground_length", side_effect=lambda cells, origin: 500 * (len(cells) - 1)
+            network.crossings,
+            "ground_length",
+            side_effect=lambda cells, origin: 500 * (len(cells) - 1),
         ):
             network.apply_crossings(first, Index(), entries, (0, 0), {"r"})
             uncut = network.uncut_previous(first)
@@ -533,7 +545,9 @@ class CrossingSplitTests(unittest.TestCase):
         changed["next_stretch_id"] = first["next_stretch_id"]
         entries[0]["kind"] = "none"
         with mock.patch.object(
-            network, "ground_length", side_effect=lambda cells, origin: 500 * (len(cells) - 1)
+            network.crossings,
+            "ground_length",
+            side_effect=lambda cells, origin: 500 * (len(cells) - 1),
         ):
             network.apply_crossings(changed, Index(), entries, (0, 0), {"r"}, previous=first)
         self.assertEqual(changed["node"], first["node"])

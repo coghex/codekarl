@@ -636,7 +636,9 @@ class WaterFormatTests(unittest.TestCase):
             hand = scenario / "network.toml"
             hand.write_text(hand.read_text().replace("reach_m = 1000", "reach_m = 900"))
             with (
-                mock.patch.object(network, "network_report", side_effect=RuntimeError("fails")),
+                mock.patch.object(
+                    network.commands, "network_report", side_effect=RuntimeError("fails")
+                ),
                 self.assertRaisesRegex(RuntimeError, "fails"),
             ):
                 network.build_network(map_dir, scenario)

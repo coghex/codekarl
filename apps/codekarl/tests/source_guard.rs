@@ -88,7 +88,7 @@ fn no_source_names_a_gpu_crate_except_the_backend_modules() {
 // CK-132: every process and anonymous-pipe creation is covered by the executable's spawn guard
 // ---------------------------------------------------------------------------------------------
 
-const SPAWN_GUARD_FILES: [&str; 12] = [
+const SPAWN_GUARD_FILES: [&str; 13] = [
     "src/boundary.rs",
     "src/signals.rs",
     "src/vulkan/tests.rs",
@@ -96,6 +96,7 @@ const SPAWN_GUARD_FILES: [&str; 12] = [
     "src/game/history.rs",
     "src/theme.rs",
     "src/ui_link/group_tests.rs",
+    "src/ui_link/group_tests/real_ui_and_tooltips.rs",
     "src/ui_link/location_tests/characters.rs",
     "src/vulkan/quad_tests.rs",
     "tests/supervisor/mod.rs",

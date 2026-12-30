@@ -168,9 +168,16 @@ fn ledger_and_presenter_never_wait_for_native_completion() {
         root.join("src/frame.rs"),
         root.join("src/batch.rs"),
     ];
+    let before_ledger = files.len();
+    rust_files(&root.join("src/ledger"), &mut files);
+    assert!(
+        files.len() > before_ledger,
+        "ledger submodules must be scanned: {files:?}"
+    );
+    let before_presenter = files.len();
     rust_files(&root.join("src/presenter"), &mut files);
     assert!(
-        files.len() > 7,
+        files.len() > before_presenter,
         "presenter submodules must be scanned: {files:?}"
     );
     for file in files {
