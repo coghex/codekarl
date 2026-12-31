@@ -152,6 +152,8 @@ fn ck539_aged_home_stock_and_retiming_use_the_fresh_count() {
                 available: None,
                 makeable: None,
                 home_snapshot: &home.snapshot,
+                home_entry: &home,
+                own_food_parties: &BTreeMap::new(),
             },
             journey: &mut journey,
             observer: looker.observer,

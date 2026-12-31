@@ -344,16 +344,24 @@ impl PlaceFood {
         self.spare.of(building, pop, good)
     }
 
-    /// What a household can part with, by building and good, once `supply` has less in its store and accounts: the same lots, read
-    /// again as [`FoodStore::spare_of`] reads them for a load.
-    pub(crate) fn spare_after(
+    /// What a household can part with, by building and good, after deducting already-drawn personal/account whole units
+    /// (`deductions`) without cloning `PlaceState`: the same lots, read again as [`FoodStore::spare_of`] reads them for a load.
+    pub(crate) fn spare_after_deductions(
         &self,
         rules: &Rules,
         supply: &PlaceState,
         pop: usize,
         taste: Option<&TasteSnapshot<'_>>,
+        deductions: &[u64],
     ) -> Result<Vec<Vec<u64>>, DataError> {
-        let home = food_targets::home_food(rules, supply, pop, taste, &self.lots)?;
+        let home = food_targets::home_food_with_deductions(
+            rules,
+            supply,
+            pop,
+            taste,
+            &self.lots,
+            Some(deductions),
+        )?;
         self.lots.spare(rules, pop, &home)
     }
 

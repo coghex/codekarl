@@ -186,14 +186,18 @@ pub(crate) fn short_of_food(
     Ok(food < line)
 }
 
-/// The same for a pop whose day's burn is known, in the place as it stands.
-pub(crate) fn short_of_food_at(
+/// The same for a pop whose day's burn is known, after subtracting already-drawn whole units (`deductions`) from the pop's food holdings.
+pub(crate) fn short_of_food_at_with_deductions(
     rules: &Rules,
     place: &PlaceState,
     pop: usize,
     burn: u64,
+    deductions: Option<&[u64]>,
 ) -> Result<bool, DataError> {
-    Ok(food_held(rules, place, place, pop)? < u128::from(burn) * FOOD_DAYS_KEPT)
+    Ok(
+        food_held_with_deductions(rules, place, place, pop, deductions)?
+            < u128::from(burn) * FOOD_DAYS_KEPT,
+    )
 }
 
 /// The kcal a pop holds, opened food included, and the [`FOOD_DAYS_KEPT`] days it has to hold.
@@ -217,12 +221,26 @@ fn food_held(
     supply: &PlaceState,
     pop: usize,
 ) -> Result<u128, DataError> {
+    food_held_with_deductions(rules, place, supply, pop, None)
+}
+
+fn food_held_with_deductions(
+    rules: &Rules,
+    place: &PlaceState,
+    supply: &PlaceState,
+    pop: usize,
+    deductions: Option<&[u64]>,
+) -> Result<u128, DataError> {
     let overflow = || missing_data("swap.food".into(), "food total overflow");
     let opened = &place.pops[pop].consumption.pantry_kcal;
     let mut food = opened.iter().map(|&kcal| u128::from(kcal)).sum::<u128>();
     for (index, good) in rules.goods.iter().enumerate() {
         if good.kcal > 0 {
-            food = pop_market_holding(supply, pop, index)?
+            let mut held = pop_market_holding(supply, pop, index)?;
+            if let Some(drawn) = deductions.and_then(|rows| rows.get(index)).copied() {
+                held = held.checked_sub(u128::from(drawn)).ok_or_else(overflow)?;
+            }
+            food = held
                 .checked_mul(u128::from(good.kcal))
                 .and_then(|value| food.checked_add(value))
                 .ok_or_else(overflow)?;
@@ -1142,6 +1160,15 @@ impl PlaceMarketSnapshot {
         taste: Option<&crate::TasteSnapshot<'_>>,
         locks: &crate::contracts::PlaceEstateLocks,
     ) -> Result<Self, DataError> {
+        Self::new_with_supply_view(rules, place, taste, locks).map(|(snapshot, _)| snapshot)
+    }
+
+    pub(crate) fn new_with_supply_view(
+        rules: &Rules,
+        place: &PlaceState,
+        taste: Option<&crate::TasteSnapshot<'_>>,
+        locks: &crate::contracts::PlaceEstateLocks,
+    ) -> Result<(Self, Option<PlaceState>), DataError> {
         let view = if locks.is_empty() {
             None
         } else {
@@ -1189,14 +1216,17 @@ impl PlaceMarketSnapshot {
             }
             households.push(household);
         }
-        Ok(Self {
-            book,
-            parts,
-            want,
-            spare,
-            households,
-            latitude_e4: taste.and_then(|taste| taste.latitude_e4),
-        })
+        Ok((
+            Self {
+                book,
+                parts,
+                want,
+                spare,
+                households,
+                latitude_e4: taste.and_then(|taste| taste.latitude_e4),
+            },
+            view,
+        ))
     }
 
     /// Each home's food and what it can part with in the buildings.

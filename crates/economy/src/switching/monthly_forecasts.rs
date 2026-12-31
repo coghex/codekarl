@@ -66,10 +66,10 @@ impl CrewFactors {
         let pools = building_job_pools(def, building)?;
         let staffed = crew_production_staffing(rules, pops, building, &pools, true)?;
         let by_job = pools
-            .iter()
+            .into_iter()
             .zip(staffed)
             .filter(|(pool, _)| !pool.job.manager && pool.places > 0)
-            .map(|(pool, staffed)| (pool.job.id.clone(), staffed / ExactRatio::from(pool.places)))
+            .map(|(pool, staffed)| (pool.job.id, staffed / ExactRatio::from(pool.places)))
             .collect();
         Ok(Self { by_job })
     }
@@ -94,13 +94,16 @@ impl CrewFactors {
     fn crew_factor(&self, method: &Method, good: &str, record: &LevelRecord) -> Fraction {
         let one = || Fraction::integer(1);
         if let Some(job) = method.made_by.get(good) {
-            return self.by_job.get(job).map_or_else(one, scale_fraction);
+            return self
+                .by_job
+                .get(job.as_str())
+                .map_or_else(one, scale_fraction);
         }
         let mut sum = Fraction::integer(0);
         let mut places = 0_u128;
         for job in &method.jobs {
             let weight = u128::from(record.places_of(job.places));
-            if let Some(factor) = self.by_job.get(&job.id) {
+            if let Some(factor) = self.by_job.get(job.id.as_str()) {
                 sum = sum.add(&scale_fraction(factor).mul(&Fraction::integer(weight)));
                 places += weight;
             }
@@ -356,10 +359,11 @@ pub(super) fn receive_forecast(
     clippy::too_many_arguments,
     reason = "Priming uses the same frozen monthly output inputs and table as the look."
 )]
-pub(super) fn prime_forecast_raw_cached(
+pub(super) fn prime_forecast_raw_cached<'a>(
     rules: &Rules,
     place: &PlaceState,
     definition: &BuildingType,
+    records: &'a [LevelRecord],
     source: &mut BuildingState,
     month: u8,
     quality: &crate::FarmlandQuality,
@@ -368,7 +372,7 @@ pub(super) fn prime_forecast_raw_cached(
     manager: u64,
     prices: &[u64],
     needed: &[bool],
-    rows: &mut MonthOutputRows,
+    rows: &mut MonthOutputRows<'a>,
 ) -> Result<(), DataError> {
     if !needed.iter().any(|value| *value) {
         return Ok(());
@@ -376,7 +380,7 @@ pub(super) fn prime_forecast_raw_cached(
     let mut raw = vec![Fraction::integer(0); rules.goods.len()];
     // Every active record is evaluated in order, including outputs that no
     // recipe needs. All output checks still precede the first receipt.
-    for record in source.level_records.iter().filter(|record| !record.paused) {
+    for record in records.iter().filter(|record| !record.paused) {
         let count = record.paydays.saturating_add(1).min(13);
         let index = rows.get_or_compute(record, count, prices, || {
             look_month_output(
@@ -470,7 +474,7 @@ pub(super) fn monthly_forecast_values(
     month_days: u64,
     quality: &crate::FarmlandQuality,
 ) -> Result<Vec<ExactRatio>, DataError> {
-    let reserves = crate::no_building_fuel_reserves(rules, place, &place.prices_milli);
+    let zero_reserve = vec![0; rules.goods.len()];
     let forecasts = monthly_level_forecasts(
         rules,
         place,
@@ -479,7 +483,7 @@ pub(super) fn monthly_forecast_values(
         month,
         month_days,
         quality,
-        &reserves[building_index],
+        &zero_reserve,
     )?;
     Ok(at_their_distance(
         &forecasts,
@@ -622,8 +626,13 @@ fn projected_upkeep(
     projection: &mut crate::recipe::MonthlyRecipeProjection,
     full: Option<&[LevelGross]>,
 ) -> Result<(Vec<LevelGross>, crate::upkeep::ForecastMonthUpkeep), DataError> {
-    use num_bigint::BigInt;
     let prices = &place.prices_milli;
+    let good_indices: std::collections::HashMap<&str, usize> = rules
+        .goods
+        .iter()
+        .enumerate()
+        .map(|(index, good)| (good.id.as_str(), index))
+        .collect();
     let year = place.supply_year;
     let year_days = if ck_sim::days_in_month(year, 2)
         .map_err(|error| missing_data("upkeep.forecast".into(), &error.to_string()))?
@@ -674,12 +683,10 @@ fn projected_upkeep(
             goods
                 .iter()
                 .try_fold(ExactRatio::ZERO, |sum, (id, amount)| {
-                    let good = rules
-                        .goods
-                        .iter()
-                        .position(|good| good.id == *id)
+                    let good = *good_indices
+                        .get(id.as_str())
                         .ok_or_else(|| missing_data("upkeep.forecast".into(), "unknown output"))?;
-                    Ok::<_, DataError>(sum + amount * BigInt::from(prices[good]))
+                    Ok::<_, DataError>(sum + amount * ExactRatio::from(prices[good]))
                 })
         };
         gross_by_level.push(LevelGross {

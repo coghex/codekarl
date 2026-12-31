@@ -141,6 +141,8 @@ fn chooser_forecast_packs_purchases_before_unsold_cargo() {
             available: None,
             makeable: None,
             home_snapshot: &home.snapshot,
+            home_entry: &home,
+            own_food_parties: &BTreeMap::new(),
         },
         journey: &mut journey,
         observer: looker.observer,
@@ -378,6 +380,8 @@ fn ck518_chooser_forecasts_outbound_spoilage() {
             available: None,
             makeable: None,
             home_snapshot: &home.snapshot,
+            home_entry: &home,
+            own_food_parties: &BTreeMap::new(),
         },
         journey: &mut journey,
         observer: looker.observer,
@@ -404,7 +408,8 @@ fn ck518_chooser_forecasts_outbound_spoilage() {
         .expect("the actual return load fits and can be timed");
     plan.cargo[barley] = 100;
     let mut projection = timing;
-    projection.out.legs[0].fixed = whole(59);
+    std::rc::Rc::make_mut(&mut projection.out).legs[0].fixed = whole(59);
+    projection.out_hours = projection.out.hours(projection.paces.0);
     assert_eq!(
         evaluation.forecast_outbound(&plan, &projection).unwrap().0[barley],
         35
@@ -621,6 +626,8 @@ fn ck462_direct_forecast_uses_the_saved_day_presence_for_trial_demand() {
                 available: None,
                 makeable: None,
                 home_snapshot: &home.snapshot,
+                home_entry: &home,
+                own_food_parties: &BTreeMap::new(),
             },
             journey: &mut journey,
             observer: looker.observer,

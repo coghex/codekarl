@@ -1,8 +1,8 @@
 //! Local market snapshots, cached forecasts, and expected trading days.
 
 use super::{
-    BTreeMap, DataError, EconomyState, LookTaste, Phase, PlaceState, PlaceSupply, Rules,
-    look_taste, missing_data, swap, trade,
+    BTreeMap, DataError, EconomyState, LookTaste, Phase, PlaceState, PlaceStockPreview,
+    PlaceSupply, Rules, look_taste, missing_data, swap, trade,
 };
 use std::sync::OnceLock;
 
@@ -91,8 +91,12 @@ impl Forecasts {
 pub(super) struct CachedPlace {
     pub(super) locks: crate::contracts::PlaceEstateLocks,
     pub(super) snapshot: swap::PlaceMarketSnapshot,
+    /// Locked supply view retained from `PlaceMarketSnapshot::new_with_supply_view` when `locks` is non-empty.
+    locked_view: Option<PlaceState>,
+    /// Read-only building sells and contract ownership shares shared by outbound previews and vehicle makeability.
+    stock_preview: OnceLock<Result<PlaceStockPreview, DataError>>,
     /// What vehicles can be made of here, reckoned when a trader of the place first asks.
-    supply: OnceLock<PlaceSupply>,
+    supply: OnceLock<Result<PlaceSupply, DataError>>,
 }
 
 impl CachedPlace {
@@ -119,12 +123,35 @@ impl CachedPlace {
         let taste = day.as_ref().map(LookTaste::snapshot);
         let locks = crate::contracts::PlaceEstateLocks::snapshot(place, &state.contracts)
             .ok_or_else(|| missing_data("trade.look".into(), "invalid estate locks"))?;
-        let snapshot = swap::PlaceMarketSnapshot::new(rules, place, taste.as_ref(), &locks)?;
+        let (snapshot, locked_view) =
+            swap::PlaceMarketSnapshot::new_with_supply_view(rules, place, taste.as_ref(), &locks)?;
         Ok(Self {
             locks,
             snapshot,
+            locked_view,
+            stock_preview: OnceLock::new(),
             supply: OnceLock::new(),
         })
+    }
+
+    /// Borrowed locked supply view (or `place` directly when estate locks are empty).
+    pub(super) fn supply_view<'a>(&'a self, place: &'a PlaceState) -> &'a PlaceState {
+        self.locked_view.as_ref().unwrap_or(place)
+    }
+
+    /// Building sells and contract ownership shares needed by outbound spoilage previews and vehicle makeability.
+    /// Does not run vehicle-specific validation (`most_needed`) and is single-initialized under contention.
+    pub(super) fn stock_preview(
+        &self,
+        rules: &Rules,
+        place: &PlaceState,
+    ) -> Result<&PlaceStockPreview, DataError> {
+        self.stock_preview
+            .get_or_init(|| {
+                PlaceStockPreview::new(rules, place, &self.locks, self.supply_view(place))
+            })
+            .as_ref()
+            .map_err(Clone::clone)
     }
 
     /// What vehicles can be made of at this place, whose state in this hour `place` is.
@@ -133,11 +160,17 @@ impl CachedPlace {
         rules: &Rules,
         place: &PlaceState,
     ) -> Result<&PlaceSupply, DataError> {
-        if let Some(supply) = self.supply.get() {
-            return Ok(supply);
-        }
-        let supply = PlaceSupply::new(rules, place, &self.locks)?;
-        Ok(self.supply.get_or_init(|| supply))
+        self.supply
+            .get_or_init(|| {
+                PlaceSupply::new_with_view(rules, place, &self.locks, self.supply_view(place))
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    #[cfg(test)]
+    pub(super) fn supply_initialized(&self) -> bool {
+        self.supply.get().is_some()
     }
 }
 

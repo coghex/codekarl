@@ -32,6 +32,8 @@ fn plan_there(
         available: None,
         makeable: None,
         home_snapshot: &home.snapshot,
+        home_entry: &home,
+        own_food_parties: &BTreeMap::new(),
     };
     work_destination(
         &input,

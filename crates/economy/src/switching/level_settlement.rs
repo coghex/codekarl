@@ -72,12 +72,111 @@ pub(super) fn new_level(
 /// Replace a set of levels and rebuild the pooled jobs once for the complete move.
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "The transition needs its source, destination, staffing and date together."
 )]
 pub(super) fn replace_levels(
     rules: &Rules,
-    pops: &mut [PopState],
+    pops: &mut Vec<PopState>,
+    buildings: &mut Vec<BuildingState>,
+    def: &BuildingType,
+    building_index: usize,
+    sources: &[u32],
+    groups: &[LevelGroup],
+    year: u16,
+    month: u8,
+    prices: &[u64],
+    quality: &crate::FarmlandQuality,
+    settlement: Option<SettlementContext<'_>>,
+    waters: &crate::PlaceWaters,
+    forecast_place: Option<PlaceState>,
+) -> Result<(), DataError> {
+    replace_levels_owned(
+        rules,
+        pops,
+        buildings,
+        def,
+        building_index,
+        sources,
+        groups,
+        year,
+        month,
+        prices,
+        quality,
+        settlement,
+        waters,
+        forecast_place,
+        false,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "A forecast carries the exact candidate transition inputs."
+)]
+pub(super) fn candidate_for_move(
+    rules: &Rules,
+    place: &PlaceState,
+    building: &BuildingState,
+    def: &BuildingType,
+    building_index: usize,
+    sources: &[u32],
+    groups: &[LevelGroup],
+    year: u16,
+    month: u8,
+    prices: &[u64],
+    quality: &crate::FarmlandQuality,
+    when: ck_sim::GameTime,
+    seed: u64,
+) -> Result<BuildingState, DataError> {
+    let mut snapshot = place.clone();
+    let mut buildings = std::mem::take(&mut snapshot.buildings);
+    buildings
+        .get_mut(building_index)
+        .ok_or_else(|| missing_data("look.building".into(), "unknown index"))?
+        .clone_from(building);
+    let mut pops = std::mem::take(&mut snapshot.pops);
+    let has_freed_boats = buildings[building_index]
+        .level_records
+        .iter()
+        .any(|record| sources.contains(&record.number) && record.boat.is_some());
+    let mut trade = if has_freed_boats {
+        snapshot.trade.clone()
+    } else {
+        std::mem::take(&mut snapshot.trade)
+    };
+    replace_levels_owned(
+        rules,
+        &mut pops,
+        &mut buildings,
+        def,
+        building_index,
+        sources,
+        groups,
+        year,
+        month,
+        prices,
+        quality,
+        Some(SettlementContext {
+            trade: &mut trade,
+            place: &place.id,
+            when,
+            seed,
+        }),
+        &place.waters,
+        Some(snapshot),
+        !has_freed_boats,
+    )?;
+    Ok(buildings.swap_remove(building_index))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "Lends candidate pops and trade into the forecast snapshot without extra clones."
+)]
+fn replace_levels_owned(
+    rules: &Rules,
+    pops: &mut Vec<PopState>,
     buildings: &mut Vec<BuildingState>,
     def: &BuildingType,
     building_index: usize,
@@ -90,6 +189,7 @@ pub(super) fn replace_levels(
     mut settlement: Option<SettlementContext<'_>>,
     waters: &crate::PlaceWaters,
     forecast_place: Option<PlaceState>,
+    lend_trade: bool,
 ) -> Result<(), DataError> {
     let building = &mut buildings[building_index];
     let old_working = crate::working_method_levels(building)?;
@@ -112,13 +212,17 @@ pub(super) fn replace_levels(
         .records_version
         .checked_add(1)
         .ok_or_else(|| missing_data("switch.records_version".into(), "version overflow"))?;
-    let freed = building
-        .level_records
-        .iter()
-        .filter(|record| sources.contains(&record.number))
-        .filter_map(|record| record.boat)
-        .collect::<Vec<_>>();
-    if let Some(context) = &mut settlement {
+    let mut freed = Vec::new();
+    for record in &building.level_records {
+        if sources.contains(&record.number)
+            && let Some(boat) = record.boat
+        {
+            freed.push(boat);
+        }
+    }
+    if let Some(context) = &mut settlement
+        && !freed.is_empty()
+    {
         let owner = crate::owner_pop_kind(building);
         context.trade.free_boats(owner, freed);
     }
@@ -154,17 +258,24 @@ pub(super) fn replace_levels(
     let new_working = crate::working_method_levels(building)?;
     validate_carries_across_levels(rules, building, def, &old_working, &new_working)?;
     let forecast = if let Some(mut snapshot) = forecast_place {
-        snapshot.pops = pops.to_vec();
-        snapshot.prices_milli = prices.to_vec();
+        snapshot.prices_milli.clear();
+        snapshot.prices_milli.extend_from_slice(prices);
         snapshot.supply_year = year;
         let days = u64::from(
             ck_sim::days_in_month(year.max(1), month)
                 .map_err(|error| missing_data("employment.month".into(), &error.to_string()))?,
         );
-        // The forecast reads the changed building in its place, so lend the snapshot the buildings instead of copying them.
         std::mem::swap(buildings, &mut snapshot.buildings);
+        std::mem::swap(pops, &mut snapshot.pops);
+        if lend_trade && let Some(context) = &mut settlement {
+            std::mem::swap(context.trade, &mut snapshot.trade);
+        }
         let values =
             monthly_forecast_values(rules, &snapshot, building_index, def, month, days, quality);
+        if lend_trade && let Some(context) = &mut settlement {
+            std::mem::swap(context.trade, &mut snapshot.trade);
+        }
+        std::mem::swap(pops, &mut snapshot.pops);
         std::mem::swap(buildings, &mut snapshot.buildings);
         Some(values?)
     } else {
@@ -213,57 +324,6 @@ pub(super) fn replace_levels(
     building.method_suitability = suitability;
     building.herd_grazing_sums = grazing;
     Ok(())
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "A forecast carries the exact candidate transition inputs."
-)]
-pub(super) fn candidate_for_move(
-    rules: &Rules,
-    place: &PlaceState,
-    building: &BuildingState,
-    def: &BuildingType,
-    building_index: usize,
-    sources: &[u32],
-    groups: &[LevelGroup],
-    year: u16,
-    month: u8,
-    prices: &[u64],
-    quality: &crate::FarmlandQuality,
-    when: ck_sim::GameTime,
-    seed: u64,
-) -> Result<BuildingState, DataError> {
-    let mut snapshot = place.clone();
-    let mut buildings = std::mem::take(&mut snapshot.buildings);
-    buildings
-        .get_mut(building_index)
-        .ok_or_else(|| missing_data("look.building".into(), "unknown index"))?
-        .clone_from(building);
-    let mut pops = place.pops.clone();
-    let mut trade = place.trade.clone();
-    replace_levels(
-        rules,
-        &mut pops,
-        &mut buildings,
-        def,
-        building_index,
-        sources,
-        groups,
-        year,
-        month,
-        prices,
-        quality,
-        Some(SettlementContext {
-            trade: &mut trade,
-            place: &place.id,
-            when,
-            seed,
-        }),
-        &place.waters,
-        Some(snapshot),
-    )?;
-    Ok(buildings.swap_remove(building_index))
 }
 
 /// Whether a move founds a level on land.

@@ -356,6 +356,60 @@ fn ck636_errors_follow_live_ordinals_and_lookup_precedence() {
 }
 
 #[test]
+fn within_place_reversed_slot_order_prefers_lower_character_id_error() {
+    let rules = ck_economy::fixtures::shipped();
+    for threads in [1, 8] {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(|| {
+                let places = vec![place(&rules, "zeta", &[10]), place(&rules, "alpha", &[10])];
+                let census = BTreeMap::from([
+                    ("zeta".into(), vec![adults(1)]),
+                    ("alpha".into(), vec![adults(1)]),
+                ]);
+                let temperatures = BTreeMap::from([("zeta".into(), 140), ("alpha".into(), 140)]);
+                let mut bad_birth = person(42, "zeta", 0);
+                bad_birth.birth = GameTime::from_hours(u64::MAX);
+                let solo_err = prepare(
+                    &rules,
+                    &store_of(vec![bad_birth.clone()]),
+                    &places,
+                    &census,
+                    &temperatures,
+                    day(12),
+                    42,
+                )
+                .unwrap_err();
+                assert_eq!(
+                    solo_err.downcast_ref::<ck_characters::Error>(),
+                    Some(&ck_characters::Error::Event)
+                );
+                // Exercise both the single-group serial path and the multi-group parallel path
+                // (a second place "alpha" with a valid character forces `groups.len() > 1`).
+                for records in [
+                    vec![person(7, "zeta", 9), bad_birth.clone()],
+                    vec![person(7, "zeta", 9), bad_birth, person(100, "alpha", 0)],
+                ] {
+                    let store = store_of(records);
+                    let expected =
+                        serial_odds(&rules, &store, &places, &census, &temperatures, day(12), 42)
+                            .unwrap_err();
+                    assert_eq!(
+                        expected.downcast_ref::<ck_characters::Error>(),
+                        Some(&ck_characters::Error::MissingPop)
+                    );
+                    let actual =
+                        prepare(&rules, &store, &places, &census, &temperatures, day(12), 42)
+                            .unwrap_err();
+                    assert_error(&actual, &expected);
+                }
+            });
+    }
+}
+
+#[test]
 fn ck636_odds_error_keeps_counters_and_reaches_no_events_or_storage() {
     let rules = ck_economy::fixtures::shipped();
     for threads in [1, 8] {
