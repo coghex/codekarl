@@ -86,7 +86,7 @@ pub(crate) fn settle_all_exact_with_nominal(
     internal_consumed: Option<&mut [ExactRatio]>,
     cutting: Option<Cutting<'_>>,
 ) -> Result<(), DataError> {
-    settle_all_exact_combined(
+    settle_all_exact_combined_inner(
         rules,
         definition,
         building,
@@ -108,6 +108,56 @@ pub(crate) fn settle_all_exact_with_nominal(
         nominal,
         internal_consumed,
         cutting,
+        false,
+    )
+}
+
+/// Pure-milk forecast priming pass: skips methods with any non-milk recipe without cloning
+/// `definition`, and skips pantry expiry / shearing fleece cleanup that priming discards.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Forecast milk priming shares the exact recipe settlement inputs."
+)]
+pub(super) fn settle_all_exact_pure_milk(
+    rules: &Rules,
+    definition: &BuildingType,
+    building: &mut BuildingState,
+    pools: &[JobPool],
+    staffed: &[ExactRatio],
+    day_scale: u64,
+    month_days: u64,
+    manager_pm: u64,
+    month: u8,
+    prices: &[u64],
+    output: &mut [u64],
+    opened: &mut [u64],
+    slaughter: &mut [u64],
+    head_months: &mut [ExactRatio],
+    soft_limits: &[Option<u64>],
+) -> Result<(), DataError> {
+    settle_all_exact_combined_inner(
+        rules,
+        definition,
+        building,
+        pools,
+        staffed,
+        day_scale,
+        month_days,
+        manager_pm,
+        month,
+        prices,
+        output,
+        opened,
+        slaughter,
+        head_months,
+        soft_limits,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        true,
     )
 }
 
@@ -116,7 +166,7 @@ pub(crate) fn settle_all_exact_with_nominal(
     clippy::too_many_lines,
     reason = "Mixed recipes share a single ordered allocation."
 )]
-pub(crate) fn settle_all_exact_combined(
+fn settle_all_exact_combined_inner(
     rules: &Rules,
     definition: &BuildingType,
     building: &mut BuildingState,
@@ -138,6 +188,7 @@ pub(crate) fn settle_all_exact_combined(
     mut nominal: Option<&mut [BTreeMap<String, ExactRatio>]>,
     mut internal_consumed: Option<&mut [ExactRatio]>,
     mut cutting: Option<Cutting<'_>>,
+    pure_milk_only: bool,
 ) -> Result<(), DataError> {
     if day_scale == 0
         || !(1..=12).contains(&month)
@@ -176,6 +227,11 @@ pub(crate) fn settle_all_exact_combined(
     for (method_index, method) in definition.methods.iter().enumerate() {
         let made = &mut made_by_method[method_index];
         if method.recipes.is_empty()
+            || (pure_milk_only
+                && !method
+                    .recipes
+                    .iter()
+                    .all(|recipe| matches!(recipe.input, RecipeInput::Milk(_))))
             || milk_made.as_ref().is_some_and(|milk| milk.alone) && !milks(method)
         {
             continue;
@@ -393,22 +449,28 @@ pub(crate) fn settle_all_exact_combined(
                 }
             }
             let mut value = ExactRatio::ZERO;
+            let denom_u128 = 1_000_000_u128.checked_mul(u128::from(recipe.input_units));
             for (id, amount) in &recipe.outputs_milli {
                 let good = rules
-                    .goods
-                    .iter()
-                    .position(|good| good.id == *id)
+                    .good_index_by_id(id)
                     .ok_or_else(|| missing_data("recipe.mixed".into(), "unknown output"))?;
-                value += ExactRatio::new(
-                    BigInt::from(*amount) * BigInt::from(share) * BigInt::from(prices[good]),
-                    BigInt::from(1_000_000) * BigInt::from(recipe.input_units),
-                );
+                let term = match (
+                    u128::from(*amount)
+                        .checked_mul(u128::from(share))
+                        .and_then(|v| v.checked_mul(u128::from(prices[good]))),
+                    denom_u128,
+                ) {
+                    (Some(num), Some(den)) if den > 0 => ExactRatio::from_unsigned(num, den),
+                    _ => ExactRatio::new(
+                        BigInt::from(*amount) * BigInt::from(share) * BigInt::from(prices[good]),
+                        BigInt::from(1_000_000) * BigInt::from(recipe.input_units),
+                    ),
+                };
+                value += term;
             }
             if let RecipeInput::Butcher(species) = &recipe.input {
                 let animal = rules
-                    .goods
-                    .iter()
-                    .position(|good| good.id == *species)
+                    .good_index_by_id(species)
                     .ok_or_else(|| missing_data("recipe.mixed".into(), "unknown animal"))?;
                 if value <= ExactRatio::from(prices[animal]) {
                     continue;
@@ -757,6 +819,12 @@ pub(crate) fn settle_all_exact_combined(
         }
         credit_output(rules, building, output, &id, whole)?;
     }
+    if pure_milk_only
+        && building.recipe_state.pantry_milli.is_empty()
+        && building.recipe_state.pantry_fractions.is_empty()
+    {
+        return Ok(());
+    }
     let expired = building
         .recipe_state
         .pantry_milli
@@ -772,22 +840,59 @@ pub(crate) fn settle_all_exact_combined(
                         .methods
                         .get(record.method as usize)
                         .is_some_and(|method| {
+                            let include_recipes = !pure_milk_only
+                                || (!method.recipes.is_empty()
+                                    && method.recipes.iter().all(|recipe| {
+                                        matches!(recipe.input, RecipeInput::Milk(_))
+                                    }));
                             rules
-                                .goods
-                                .iter()
-                                .find(|good| &good.id == *id)
-                                .is_some_and(|good| method_uses_input(method, good))
+                                .good_index_by_id(id)
+                                .and_then(|index| rules.goods.get(index))
+                                .is_some_and(|good| {
+                                    if include_recipes {
+                                        method_uses_input(method, good)
+                                    } else {
+                                        method_uses_non_recipe_input(method, good)
+                                    }
+                                })
                         })
                 })
         })
         .cloned()
         .collect::<std::collections::BTreeSet<_>>();
+    if pure_milk_only {
+        // Validate exact pantry-expiry error precedence without mutating `building`, allowing
+        // `prime_forecast_milk` to run in place without cloning `BuildingState`.
+        for id in expired {
+            let amount = building
+                .recipe_state
+                .pantry_milli
+                .get(&id)
+                .copied()
+                .unwrap_or(0);
+            rules
+                .good_index_by_id(&id)
+                .and_then(|index| u32::try_from(index).ok())
+                .ok_or_else(|| missing_data("recipe.loss".into(), "unknown pantry good"))?;
+            let exact = fraction_value(building.recipe_state.pantry_fractions.get(&id))?
+                + fraction_value(building.recipe_state.spoiled_fractions.get(&id))?;
+            let (extra, _) = split_fraction(&exact)?;
+            building
+                .recipe_state
+                .spoiled_milli
+                .get(&id)
+                .copied()
+                .unwrap_or(0)
+                .checked_add(amount)
+                .and_then(|value| value.checked_add(extra))
+                .ok_or_else(|| missing_data("recipe.loss".into(), "loss overflow"))?;
+        }
+        return Ok(());
+    }
     for id in expired {
         let amount = building.recipe_state.pantry_milli.remove(&id).unwrap_or(0);
         let good = rules
-            .goods
-            .iter()
-            .position(|item| item.id == id)
+            .good_index_by_id(&id)
             .and_then(|index| u32::try_from(index).ok())
             .ok_or_else(|| missing_data("recipe.loss".into(), "unknown pantry good"))?;
         building.recipe_state.pantry_spoilage.set(good, 0);
@@ -814,4 +919,15 @@ pub(crate) fn settle_all_exact_combined(
         }
     }
     Ok(())
+}
+
+/// Non-recipe subset of [`method_uses_input`] (tools, containers, and gear classes), matching
+/// `method_uses_input` on a method whose `recipes` list was cleared during milk priming.
+fn method_uses_non_recipe_input(method: &crate::Method, good: &crate::Good) -> bool {
+    (!method.jobs.is_empty() && good.category_supplied("tools", 1) > 0)
+        || (!method.containers_per_output.is_empty() && good.category_supplied("container", 1) > 0)
+        || method
+            .gear_annual_milli
+            .keys()
+            .any(|class| good.category_supplied(class, 1) > 0)
 }

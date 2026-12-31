@@ -496,29 +496,24 @@ class WatchdogSignals(WatchdogBase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertEqual(result.stderr, "check: the tool is missing\n")
 
-    def test_11_the_production_watchdog_is_fifteen_minutes_and_the_owner_only_groups_have_three_hours(
-        self,
-    ) -> None:
-        # CK-514: every routine step has fifteen minutes; the owner-only groups (CK-513) have a limit of their own.
-        self.assertEqual(check.WATCHDOG, 15 * 60)
-        self.assertEqual(check.OWNER_WATCHDOG, 3 * 60 * 60)
+    def test_11_the_production_watchdog_is_three_hours_for_every_step(self) -> None:
+        self.assertEqual(check.WATCHDOG, 3 * 60 * 60)
+        self.assertFalse(hasattr(check, "OWNER_WATCHDOG"))
         self.assertEqual(check.OWNER_ONLY_STEPS, OWNER_ONLY_STEPS)
         for step in check.STEPS:
-            expected = check.OWNER_WATCHDOG if step.name in OWNER_ONLY_STEPS else check.WATCHDOG
-            self.assertEqual(check.step_watchdog(step.name), expected, step.name)
+            self.assertEqual(check.step_watchdog(step.name), check.WATCHDOG, step.name)
         self.assertEqual(check.EX_TEMPFAIL, 75)
 
-    def test_12_an_owner_only_step_outlives_the_routine_watchdog_and_a_routine_step_does_not(
-        self,
-    ) -> None:
+    def test_12_every_step_uses_the_unified_watchdog(self) -> None:
         body = "import time; time.sleep(3)"
-        owner = self.step_source(body, name="methods.year", levels=("full",))
-        result = self.driver(owner, level="full", watchdog=1.0)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        routine = self.step_source(body, name="slow", levels=("full",))
-        result = self.driver(routine, level="full", watchdog=1.0)
-        self.assertEqual(result.returncode, check.EX_TEMPFAIL, result.stdout + result.stderr)
-        self.assertIn("exceeded the 1 s watchdog", result.stderr + result.stdout)
+        for name in ("methods.year", "slow"):
+            with self.subTest(name=name):
+                step = self.step_source(body, name=name, levels=("full",))
+                result = self.driver(step, level="full", watchdog=1.0)
+                self.assertEqual(
+                    result.returncode, check.EX_TEMPFAIL, result.stdout + result.stderr
+                )
+                self.assertIn("exceeded the 1 s watchdog", result.stderr + result.stdout)
 
 
 if __name__ == "__main__":

@@ -1,20 +1,12 @@
 //! Whether loads fit a leg, for a trader who tries many of them with the same vehicles, people and supplies.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 
-use super::cargo_and_pace::{
-    Item, LegLoad, assign_leg, cargo_item, first_fit, leg_load, species_of,
-};
+use super::cargo_and_pace::{Item, LegLoad, assign_leg, first_fit, leg_load};
 use super::{ExpeditionVehicle, Mode};
 use crate::Rules;
-
-/// A good as the packer places it. The order of the goods is that of the packer and is the same for every load.
-struct Packed {
-    good: usize,
-    weight_g: u64,
-    space_ml: u64,
-    supplies: u64,
-}
+use crate::rules_class_index::LegFitModeTemplate;
 
 /// What [`assign_leg`] works out anew for each load, though it is the same for all: the carriers with the vehicles that ride whole
 /// already aboard, the order in which goods are placed and the people left once each moving vehicle has its fewest crew.
@@ -25,18 +17,16 @@ pub(crate) struct LegFit<'a> {
     supplies: &'a [u64],
     mode: Mode,
     /// None if not even an empty load can make the leg.
-    ready: Option<Ready>,
+    ready: Option<Ready<'a>>,
 }
 
-struct Ready {
+struct Ready<'a> {
     /// Free grams and millilitres of each carrier.
     rooms: Vec<(u64, u64)>,
     scratch: RefCell<Vec<(u64, u64)>>,
-    packed: Vec<Packed>,
-    /// Animals that walk with drovers.
-    driven: Vec<usize>,
-    /// Animals no trip can load on this leg.
-    refused: Vec<usize>,
+    /// Cached per-mode packer order and animal lists borrowed from `RulesClassIndex`.
+    template: Cow<'a, LegFitModeTemplate>,
+    supplies: &'a [u64],
     spare_people: u64,
 }
 
@@ -82,12 +72,12 @@ impl<'a> LegFit<'a> {
     }
 }
 
-impl Ready {
+impl<'a> Ready<'a> {
     fn new(
-        rules: &Rules,
+        rules: &'a Rules,
         vehicles: &[ExpeditionVehicle],
         people: u64,
-        supplies: &[u64],
+        supplies: &'a [u64],
         mode: Mode,
     ) -> Option<Self> {
         let LegLoad {
@@ -110,36 +100,14 @@ impl Ready {
                 ))
             })
             .collect::<Option<Vec<_>>>()?;
-        let (mut goods, mut driven, mut refused) = (Vec::new(), Vec::new(), Vec::new());
-        for (good, item) in rules.goods.iter().enumerate() {
-            let species = species_of(rules, good);
-            let taken = supplies.get(good).copied().unwrap_or(0);
-            if species.is_some() {
-                if taken != 0 {
-                    return None;
-                }
-                if mode == Mode::Land {
-                    driven.push(good);
-                    continue;
-                }
-            }
-            match cargo_item(rules, good, item, species, taken) {
-                Some(item) => goods.push(item),
-                None => refused.push(good),
-            }
-        }
-        goods.sort_by(Item::placed_before);
-        let packed = goods
+        let template = rules.leg_fit_template(mode);
+        if template
+            .species_goods
             .iter()
-            .map(|item| {
-                Some(Packed {
-                    good: item.key,
-                    weight_g: item.weight_g.try_into().ok()?,
-                    space_ml: item.space_ml.try_into().ok()?,
-                    supplies: item.units,
-                })
-            })
-            .collect::<Option<Vec<_>>>()?;
+            .any(|&good| supplies.get(good).copied().unwrap_or(0) != 0)
+        {
+            return None;
+        }
         let spare_people = if vehicles.is_empty() {
             people
         } else {
@@ -150,19 +118,19 @@ impl Ready {
         Some(Self {
             scratch: RefCell::new(Vec::with_capacity(rooms.len())),
             rooms,
-            packed,
-            driven,
-            refused,
+            template,
+            supplies,
             spare_people,
         })
     }
 
     fn place(&self, cargo: &[u64], animals_per_drover: u64) -> Option<()> {
         let units = |good: usize| cargo.get(good).copied().unwrap_or(0);
-        if self.refused.iter().any(|&good| units(good) != 0) {
+        if self.template.refused.iter().any(|&good| units(good) != 0) {
             return None;
         }
         let animals = self
+            .template
             .driven
             .iter()
             .try_fold(0_u64, |sum, &good| sum.checked_add(units(good)))?;
@@ -170,8 +138,12 @@ impl Ready {
             .checked_sub(animals.div_ceil(animals_per_drover))?;
         let mut rooms = self.scratch.borrow_mut();
         rooms.clone_from(&self.rooms);
-        for item in &self.packed {
-            let mut left = units(item.good).checked_add(item.supplies)?;
+        for item in &self.template.packed {
+            let supply = self.supplies.get(item.good).copied().unwrap_or(0);
+            let mut left = units(item.good).checked_add(supply)?;
+            if left == 0 {
+                continue;
+            }
             for (weight, space) in rooms.iter_mut() {
                 if left == 0 {
                     break;

@@ -442,7 +442,7 @@ fn reserve_publication_skips_a_contended_slot_and_never_waits_when_every_slot_is
 
 #[test]
 fn the_reserve_publication_code_calls_no_blocking_lock_or_condition_variable_wait() {
-    let source = LOGGER_SOURCE;
+    let source = SHARED_SOURCE;
     let begin = "// BEGIN non-waiting reserve publication";
     let from = source.find(begin).expect("begin marker") + begin.len();
     let to = from

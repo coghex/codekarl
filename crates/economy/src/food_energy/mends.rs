@@ -96,6 +96,13 @@ type Amounts = [u128; 6];
 /// The least of each nutrient that fills its need, vitamin D with the sun's part. None where no number does.
 type Enough = [Option<u128>; 6];
 
+/// Plan-invariant values hoisted once per [`Plan::mends_inner`] or [`Plan::mends_on_offer`] call.
+struct PlanCache {
+    days: ExactRatio,
+    sun: ExactRatio,
+    needs: [u128; 6],
+}
+
 impl Plan<'_> {
     /// What the home buys first, in the order in which it buys. Empty if nothing is lacking.
     pub(crate) fn mends(&self) -> Option<Vec<Mend>> {
@@ -109,13 +116,13 @@ impl Plan<'_> {
     }
 
     fn mends_inner(&self, keep_ranking: bool) -> Option<(Vec<Mend>, Vec<RankedFood>)> {
-        let Some((mut held, enough, mut covers, lacking)) = self.initial_state()? else {
+        let Some((mut held, enough, mut covers, lacking, cache)) = self.initial_state()? else {
             return Some((Vec::new(), Vec::new()));
         };
         let mut helpings = Vec::new();
         for good in 0..self.goods.len() {
             if let Some((units, worth)) =
-                self.helping(&held, &covers, &enough, lacking, good, self.kcal)?
+                self.helping_cached(&held, &covers, &enough, lacking, good, self.kcal, &cache)?
             {
                 let price = units.checked_mul(self.prices[good].into())?;
                 helpings.push(Helping {
@@ -156,7 +163,7 @@ impl Plan<'_> {
             let units = if index == 0 {
                 helping.units
             } else {
-                match self.helping(&held, &covers, &enough, lacking, good, left)? {
+                match self.helping_cached(&held, &covers, &enough, lacking, good, left, &cache)? {
                     Some((units, _)) => units,
                     None => continue,
                 }
@@ -165,7 +172,7 @@ impl Plan<'_> {
             held.amounts = self.with(&self.lot(&held, good)?, good, units)?;
             held.kcal[good] += kcal;
             left -= kcal;
-            covers = self.covers(&held.amounts, self.short)?;
+            covers = covers_cached(&held.amounts, self.short, &cache);
             buys.push(Mend { good, units, rank });
             filled = !covers
                 .iter()
@@ -188,7 +195,7 @@ impl Plan<'_> {
         if ranking.is_empty() {
             return Some(Vec::new());
         }
-        let Some((mut held, enough, mut covers, lacking)) = self.initial_state()? else {
+        let Some((mut held, enough, mut covers, lacking, cache)) = self.initial_state()? else {
             return Some(Vec::new());
         };
         let mut buys = Vec::new();
@@ -212,6 +219,7 @@ impl Plan<'_> {
                 good,
                 left,
                 Some(offered[good]),
+                &cache,
             )?
             else {
                 continue;
@@ -220,7 +228,7 @@ impl Plan<'_> {
             held.amounts = self.with(&self.lot(&held, good)?, good, units)?;
             held.kcal[good] += kcal;
             left -= kcal;
-            covers = self.covers(&held.amounts, self.short)?;
+            covers = covers_cached(&held.amounts, self.short, &cache);
             buys.push(Mend { good, units, rank });
         }
         Some(buys)
@@ -228,20 +236,29 @@ impl Plan<'_> {
 
     #[expect(
         clippy::type_complexity,
-        reason = "Returns initial held state, target totals, coverages, and missing-nutrient flags."
+        reason = "Returns initial held state, target totals, coverages, missing-nutrient flags, and hoisted plan constants."
     )]
     fn initial_state(
         &self,
-    ) -> Option<Option<(Held, Enough, [ExactRatio; STORES], [bool; STORES])>> {
+    ) -> Option<
+        Option<(
+            Held,
+            Enough,
+            [ExactRatio; STORES],
+            [bool; STORES],
+            PlanCache,
+        )>,
+    > {
         if self.burn == 0 || self.kcal == 0 || !self.short.contains(&true) {
             return Some(None);
         }
+        let cache = self.build_cache()?;
         let held = Held {
             amounts: self.amounts(self.counted)?,
             kcal: self.counted.to_vec(),
         };
-        let enough = self.enough()?;
-        let covers = self.covers(&held.amounts, self.short)?;
+        let enough = self.enough_cached(&cache.needs);
+        let covers = covers_cached(&held.amounts, self.short, &cache);
         let mut lacking = [false; STORES];
         for (store, lacks) in lacking.iter_mut().enumerate() {
             *lacks = self.short[store] && covers[store] < ExactRatio::ONE;
@@ -249,11 +266,12 @@ impl Plan<'_> {
         if !lacking.contains(&true) {
             return Some(None);
         }
-        Some(Some((held, enough, covers, lacking)))
+        Some(Some((held, enough, covers, lacking, cache)))
     }
 
     /// The fewest units of a food that bring all that the home lacks and the food has to the plan's need, or all that the home may take
     /// where no number does, and what they add to the plan's ratios. None if they add nothing.
+    #[cfg(test)]
     #[expect(
         clippy::option_option,
         reason = "The outer option is failed arithmetic; the inner one is a food that mends nothing."
@@ -267,7 +285,56 @@ impl Plan<'_> {
         good: usize,
         left: u128,
     ) -> Option<Option<(u128, ExactRatio)>> {
-        self.helping_with_limit(held, covers, enough, lacking, good, left, None)
+        let cache = self.build_cache()?;
+        self.helping_with_limit(held, covers, enough, lacking, good, left, None, &cache)
+    }
+
+    #[cfg(test)]
+    fn covers(&self, amounts: &Amounts, stores: [bool; STORES]) -> Option<[ExactRatio; STORES]> {
+        let cache = self.build_cache()?;
+        Some(covers_cached(amounts, stores, &cache))
+    }
+
+    #[cfg(test)]
+    fn enough(&self) -> Option<Enough> {
+        let cache = self.build_cache()?;
+        Some(self.enough_cached(&cache.needs))
+    }
+
+    #[cfg(test)]
+    fn enough_for(&self, days: u16) -> Option<Enough> {
+        let cache = self.build_cache()?;
+        self.enough_for_cached(days, &cache.needs)
+    }
+
+    fn build_cache(&self) -> Option<PlanCache> {
+        let mut needs = [0_u128; 6];
+        for (nutrient, slot) in needs.iter_mut().enumerate() {
+            *slot = self.foods.need(&self.needs, nutrient)?;
+        }
+        Some(PlanCache {
+            days: ExactRatio::from_unsigned(u128::from(self.burn), self.kcal),
+            sun: ExactRatio::from_signed(self.needs.sun.into(), 1_000_000),
+            needs,
+        })
+    }
+
+    #[expect(
+        clippy::option_option,
+        clippy::too_many_arguments,
+        reason = "The outer option is failed arithmetic; the inner one is a food that mends nothing."
+    )]
+    fn helping_cached(
+        &self,
+        held: &Held,
+        covers: &[ExactRatio; STORES],
+        enough: &Enough,
+        lacking: [bool; STORES],
+        good: usize,
+        left: u128,
+        cache: &PlanCache,
+    ) -> Option<Option<(u128, ExactRatio)>> {
+        self.helping_with_limit(held, covers, enough, lacking, good, left, None, cache)
     }
 
     #[expect(
@@ -284,12 +351,13 @@ impl Plan<'_> {
         good: usize,
         left: u128,
         offer_limit: Option<u128>,
+        cache: &PlanCache,
     ) -> Option<Option<(u128, ExactRatio)>> {
         let kcal = u128::from(self.goods[good].kcal);
         if kcal == 0 || self.room[good] == 0 {
             return Some(None);
         }
-        let mut feeds = self.feeds(good)?;
+        let mut feeds = self.feeds(good, &cache.needs)?;
         for (store, feeds) in feeds.iter_mut().enumerate() {
             *feeds &= lacking[store] && covers[store] < ExactRatio::ONE;
         }
@@ -304,21 +372,46 @@ impl Plan<'_> {
             if burned < self.kcal {
                 most = most.min(burned / kcal);
                 // What fills the need of the days that it keeps, by itself.
-                let enough = self.enough_for(days)?;
-                most = fewest(most, |units| {
-                    let mut alone = [0; 6];
-                    self.add(&mut alone, good, units.checked_mul(kcal)?)?;
-                    Some(filled(&alone, &enough, feeds))
-                })?;
+                let enough = self.enough_for_cached(days, &cache.needs)?;
+                most = match fewest_linear(
+                    most,
+                    &[0; 6],
+                    &self.foods.content(good),
+                    kcal,
+                    &enough,
+                    feeds,
+                ) {
+                    Some(units) => units,
+                    None => fewest(most, |units| {
+                        let mut alone = [0; 6];
+                        self.add(&mut alone, good, units.checked_mul(kcal)?)?;
+                        Some(filled(&alone, &enough, feeds))
+                    })?,
+                };
             }
         }
         if most == 0 {
             return Some(None);
         }
         let lot = self.lot(held, good)?;
-        let with = |units: u128| self.with(&lot, good, units);
-        let units = fewest(most, |units| Some(filled(&with(units)?, enough, feeds)))?;
-        let after = self.covers(&with(units)?, feeds)?;
+        let units = if lot.half.is_none() {
+            let content = self.foods.content(good);
+            let mut base = lot.others;
+            let linear = self
+                .add(&mut base, good, lot.kcal)
+                .and_then(|()| fewest_linear(most, &base, &content, kcal, enough, feeds));
+            match linear {
+                Some(units) => units,
+                None => fewest(most, |units| {
+                    Some(filled(&self.with(&lot, good, units)?, enough, feeds))
+                })?,
+            }
+        } else {
+            fewest(most, |units| {
+                Some(filled(&self.with(&lot, good, units)?, enough, feeds))
+            })?
+        };
+        let after = covers_cached(&self.with(&lot, good, units)?, feeds, cache);
         let mut worth = ExactRatio::ZERO;
         for (store, after) in after.into_iter().enumerate() {
             if feeds[store] {
@@ -404,28 +497,36 @@ impl Plan<'_> {
     }
 
     /// The least of each nutrient that fills the plan's need.
-    fn enough(&self) -> Option<Enough> {
+    fn enough_cached(&self, needs: &[u128; 6]) -> Enough {
         let mut enough = [None; 6];
-        for (nutrient, enough) in enough.iter_mut().enumerate() {
-            let need = BigInt::from(self.foods.need(&self.needs, nutrient)?);
-            let days = need * BigInt::from(self.kcal) * BigInt::from(self.without_sun(nutrient));
-            let of = BigInt::from(self.burn) * BigInt::from(MILLION);
-            // Rounded up.
-            let least: BigInt = (days + &of - 1_u8) / of;
-            *enough = u128::try_from(least).ok();
+        let of_u128 = u128::from(self.burn) * MILLION;
+        for (nutrient, slot) in enough.iter_mut().enumerate() {
+            let need = needs[nutrient];
+            let part = self.without_sun(nutrient);
+            if let Some(days) = need
+                .checked_mul(self.kcal)
+                .and_then(|v| v.checked_mul(part))
+            {
+                *slot = Some(days.div_ceil(of_u128));
+            } else {
+                let days = BigInt::from(need) * BigInt::from(self.kcal) * BigInt::from(part);
+                let of = BigInt::from(of_u128);
+                // Rounded up.
+                let least: BigInt = (days + &of - 1_u8) / of;
+                *slot = u128::try_from(least).ok();
+            }
         }
-        Some(enough)
+        enough
     }
 
     /// The least of each nutrient that fills the need of this many days.
-    fn enough_for(&self, days: u16) -> Option<Enough> {
+    fn enough_for_cached(&self, days: u16, needs: &[u128; 6]) -> Option<Enough> {
         let mut enough = [None; 6];
-        for (nutrient, enough) in enough.iter_mut().enumerate() {
-            let need = self.foods.need(&self.needs, nutrient)?;
-            let need = need.checked_mul(days.into())?;
+        for (nutrient, slot) in enough.iter_mut().enumerate() {
+            let need = needs[nutrient].checked_mul(days.into())?;
             let part = self.without_sun(nutrient);
             let rest = (need % MILLION * part).div_ceil(MILLION);
-            *enough = Some(need / MILLION * part + rest);
+            *slot = Some(need / MILLION * part + rest);
         }
         Some(enough)
     }
@@ -440,38 +541,96 @@ impl Plan<'_> {
         }
     }
 
-    /// How far these nutrients fill the plan's need of `stores`, and past all of it too. The other stores have no figure.
-    fn covers(&self, amounts: &Amounts, stores: [bool; STORES]) -> Option<[ExactRatio; STORES]> {
-        // The two are divided apart: together the counts of a great home pass 128 bits.
-        let days = ExactRatio::from_unsigned(u128::from(self.burn), self.kcal);
-        let part = |nutrient: usize| {
-            if !stores[nutrient.min(FIFTH)] {
-                return Some(ExactRatio::ZERO);
-            }
-            let need = self.foods.need(&self.needs, nutrient)?;
-            Some(if need == 0 {
-                ExactRatio::ONE
-            } else {
-                ExactRatio::from_unsigned(amounts[nutrient], need) * days.clone()
-            })
-        };
-        let parts = [part(0)?, part(1)?, part(2)?, part(3)?, part(4)?, part(5)?];
-        let sun = ExactRatio::from_signed(self.needs.sun.into(), 1_000_000);
-        Some(five_covers(parts, sun))
-    }
-
     /// The stores that a food can fill: a calorie of it has at least what the home needs of the nutrient for each calorie that it burns.
     /// Of any other food it could eat its fill and still be short. The sun is left out of the need of vitamin D.
-    fn feeds(&self, good: usize) -> Option<[bool; STORES]> {
+    fn feeds(&self, good: usize, needs: &[u128; 6]) -> Option<[bool; STORES]> {
         let content = self.foods.content(good);
         let mut rich = [false; 6];
         for (nutrient, rich) in rich.iter_mut().enumerate() {
             let of_a_day = content[nutrient].checked_mul(self.burn.into())?;
-            *rich = of_a_day >= self.foods.need(&self.needs, nutrient)?;
+            *rich = of_a_day >= needs[nutrient];
         }
         let [vitamin_c, vitamin_a, iron, iodine, vitamin_d, calcium] = rich;
         Some([vitamin_c, vitamin_a, iron, iodine, vitamin_d || calcium])
     }
+}
+
+/// How far these nutrients fill the plan's need of `stores`, and past all of it too. The other stores have no figure.
+fn covers_cached(
+    amounts: &Amounts,
+    stores: [bool; STORES],
+    cache: &PlanCache,
+) -> [ExactRatio; STORES] {
+    // The two are divided apart: together the counts of a great home pass 128 bits.
+    let part = |nutrient: usize| {
+        if !stores[nutrient.min(FIFTH)] {
+            return ExactRatio::ZERO;
+        }
+        let need = cache.needs[nutrient];
+        if need == 0 {
+            ExactRatio::ONE
+        } else {
+            ExactRatio::from_unsigned(amounts[nutrient], need) * cache.days.clone()
+        }
+    };
+    let parts = [part(0), part(1), part(2), part(3), part(4), part(5)];
+    five_covers(parts, cache.sun.clone())
+}
+
+/// Exact closed-form counterpart of [`fewest`] for linear (non-spoiling) nutrient accumulation
+/// `amounts[n] = base[n] + content[n] * (units * kcal)`. Returns `None` on `u128` overflow so the
+/// caller falls back to binary-search [`fewest`].
+fn fewest_linear(
+    most: u128,
+    base: &Amounts,
+    content: &Amounts,
+    kcal: u128,
+    enough: &Enough,
+    feeds: [bool; STORES],
+) -> Option<u128> {
+    if most == 0 {
+        return Some(0);
+    }
+    let mut steps = [0_u128; 6];
+    for nutrient in 0..6 {
+        let step = content[nutrient].checked_mul(kcal)?;
+        // Verify that `base + most * step` fits in `u128` so overflow behavior matches `with`.
+        base[nutrient].checked_add(step.checked_mul(most)?)?;
+        steps[nutrient] = step;
+    }
+    let units_for = |nutrient: usize| -> Option<u128> {
+        let target = enough[nutrient]?;
+        let deficit = target.saturating_sub(base[nutrient]);
+        if deficit == 0 {
+            return Some(0);
+        }
+        let step = steps[nutrient];
+        (step > 0).then(|| deficit.div_ceil(step))
+    };
+    let mut needed = 0_u128;
+    for (store, &fed) in feeds.iter().enumerate() {
+        if !fed {
+            continue;
+        }
+        let req = if store == FIFTH {
+            match (units_for(VITAMIN_D), units_for(CALCIUM)) {
+                (Some(d), Some(c)) => d.min(c),
+                (Some(d), None) => d,
+                (None, Some(c)) => c,
+                (None, None) => return Some(most),
+            }
+        } else {
+            match units_for(store) {
+                Some(u) => u,
+                None => return Some(most),
+            }
+        };
+        if req >= most {
+            return Some(most);
+        }
+        needed = needed.max(req);
+    }
+    Some(needed)
 }
 
 /// Whether every store that a food feeds has enough.
@@ -511,6 +670,14 @@ fn for_price(a: &Helping, b: &Helping) -> Ordering {
 
 /// Which of two helpings mends more for a calorie, the greater first.
 fn for_calories(a: &Helping, b: &Helping) -> Ordering {
+    if let (Some((an, ad)), Some((bn, bd))) = (a.worth.unsigned_parts(), b.worth.unsigned_parts())
+        && let (Some(lhs), Some(rhs)) = (
+            bn.checked_mul(a.kcal).and_then(|v| v.checked_mul(ad)),
+            an.checked_mul(b.kcal).and_then(|v| v.checked_mul(bd)),
+        )
+    {
+        return lhs.cmp(&rhs);
+    }
     let of = |one: &Helping, other: &Helping| {
         one.worth.clone() * ExactRatio::from_unsigned(other.kcal, 1)
     };

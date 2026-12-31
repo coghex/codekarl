@@ -168,13 +168,13 @@ pub(crate) fn makes(rules: &Rules, kind: &str, good: usize) -> bool {
 
 /// Food, drink, clothing, comforts and the fuels a hearth burns.
 fn households_use(rules: &Rules, good: usize) -> bool {
-    rules.goods.get(good).is_some_and(|good| {
-        good.kcal > 0
-            || good.clothing_person_days > 0
-            || good.necessities_centi > 0
-            || good.niceties_centi > 0
-            || good.luxuries_centi > 0
-            || good.category_supplied("fuel", 1) > 0
+    rules.goods.get(good).is_some_and(|item| {
+        item.kcal > 0
+            || item.clothing_person_days > 0
+            || item.necessities_centi > 0
+            || item.niceties_centi > 0
+            || item.luxuries_centi > 0
+            || rules.fuel_supply(good) > 0
     })
 }
 

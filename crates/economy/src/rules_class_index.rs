@@ -1,25 +1,115 @@
 //! Derived category, good-id, and building-definition lookup index for an immutable [`Rules`].
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
+use crate::expedition::Mode;
 use crate::{BuildingType, Rules};
+
+/// Pre-sorted cargo dimensions for one packable good in [`crate::expedition::LegFit`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PackedGoodTemplate {
+    /// Index in `rules.goods`.
+    pub(crate) good: usize,
+    /// Weight per unit in grams.
+    pub(crate) weight_g: u64,
+    /// Cargo space per unit in millilitres (or `aboard_ml` for driven animals carried by water).
+    pub(crate) space_ml: u64,
+}
+
+/// Precomputed per-[`Mode`] packer order and animal classification for [`crate::expedition::LegFit`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LegFitModeTemplate {
+    /// Packable goods sorted in exact `Item::placed_before` order.
+    pub(crate) packed: Vec<PackedGoodTemplate>,
+    /// Animal good indices driven on foot (non-empty only for [`Mode::Land`]).
+    pub(crate) driven: Vec<usize>,
+    /// Animal good indices that cannot be loaded on this mode.
+    pub(crate) refused: Vec<usize>,
+    /// All animal good indices (rejected if carried as supplies on any mode).
+    pub(crate) species_goods: Vec<usize>,
+}
+
+impl LegFitModeTemplate {
+    /// Build the exact packer order and animal classification for `rules` and `mode`.
+    #[must_use]
+    pub(crate) fn build(rules: &Rules, mode: Mode) -> Self {
+        let mut sortable: Vec<(u8, u64, u64, usize)> = Vec::with_capacity(rules.goods.len());
+        let mut driven = Vec::new();
+        let mut refused = Vec::new();
+        let mut species_goods = Vec::new();
+        for (good, item) in rules.goods.iter().enumerate() {
+            let species = rules
+                .herd_species
+                .iter()
+                .position(|species| species.animal == item.id);
+            if let Some(species) = species {
+                species_goods.push(good);
+                if mode == Mode::Land {
+                    driven.push(good);
+                    continue;
+                }
+                let animal = &rules.herd_species[species].animal;
+                if let Some(info) = rules.expedition.driven(animal) {
+                    sortable.push((1, info.aboard_ml, item.weight_g, good));
+                } else {
+                    refused.push(good);
+                }
+            } else {
+                sortable.push((2, item.volume_ml, item.weight_g, good));
+            }
+        }
+        sortable.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then(b.1.cmp(&a.1))
+                .then(b.2.cmp(&a.2))
+                .then(a.3.cmp(&b.3))
+        });
+        let packed = sortable
+            .into_iter()
+            .map(|(_, space_ml, weight_g, good)| PackedGoodTemplate {
+                good,
+                weight_g,
+                space_ml,
+            })
+            .collect();
+        Self {
+            packed,
+            driven,
+            refused,
+            species_goods,
+        }
+    }
+}
 
 /// Derived lookup tables cached lazily on [`crate::supply::RulesIdentity`].
 ///
 /// Shares the immutability contract of [`crate::supply::RulesIdentity`]: `goods` and `buildings`
 /// are treated as immutable once indexed, and cloning [`Rules`] or calling
 /// [`Rules::invalidate_derived_caches`] resets both this index and `supply::Cache`.
-/// Building-class overrides (`rules.building_class_values`) are always merged live without
-/// heap allocation on the common path so in-place overrides remain immediately visible.
+/// Building-class overrides (`rules.building_class_values`), live fuel supply values, and
+/// `LegFit` cargo dimensions are validated or read live without heap allocation on the common path
+/// so in-place mutations remain immediately visible.
 #[derive(Debug)]
 pub(crate) struct RulesClassIndex {
     goods_len: usize,
     buildings_len: usize,
     category_members: HashMap<String, Vec<(usize, u128)>>,
     good_indices_by_id: HashMap<String, Vec<usize>>,
-    fuel_members: Vec<(usize, u128)>,
-    fuel_supply: Vec<u128>,
+    fuel_indices: Vec<usize>,
+    is_fuel: Vec<bool>,
     tools_supply: Vec<u128>,
+    market_foods: Vec<usize>,
+    caloric_non_animal: Vec<usize>,
+    /// Caloric non-animal goods carrying the `"fuel"` tag paired with whether their fuel supply
+    /// was zero when `market_foods` was built, keeping `market_foods()` exact under live fuel edits.
+    caloric_fuel_candidates: Vec<(usize, bool)>,
+    /// Exact snapshot of packing-relevant fields so `leg_fit_template()` never serves stale data.
+    leg_fit_goods: Vec<(String, u64, u64)>,
+    leg_fit_herds: Vec<String>,
+    leg_fit_animals: Vec<(String, u64)>,
+    leg_fit_land: LegFitModeTemplate,
+    leg_fit_water: LegFitModeTemplate,
     building_by_id: HashMap<String, usize>,
 }
 
@@ -54,10 +144,15 @@ impl RulesClassIndex {
             }
         }
 
-        let fuel_members = category_members.get("fuel").cloned().unwrap_or_default();
-        let mut fuel_supply = vec![0_u128; rules.goods.len()];
-        for &(index, supply) in &fuel_members {
-            fuel_supply[index] = supply;
+        let fuel_indices: Vec<usize> = rules
+            .goods
+            .iter()
+            .enumerate()
+            .filter_map(|(index, good)| good.tags.iter().any(|tag| tag == "fuel").then_some(index))
+            .collect();
+        let mut is_fuel = vec![false; rules.goods.len()];
+        for &index in &fuel_indices {
+            is_fuel[index] = true;
         }
         let mut tools_supply = vec![0_u128; rules.goods.len()];
         if let Some(members) = category_members.get("tools") {
@@ -71,14 +166,57 @@ impl RulesClassIndex {
             building_by_id.entry(def.id.clone()).or_insert(index);
         }
 
+        let live = crate::live_species(rules);
+        let mut caloric_non_animal = Vec::new();
+        let mut caloric_fuel_candidates = Vec::new();
+        let mut market_foods = Vec::new();
+        for good in 0..rules.goods.len() {
+            if rules.goods[good].kcal > 0 && live[good].is_none() {
+                caloric_non_animal.push(good);
+                let fuel_zero = rules.goods[good].category_supplied("fuel", 1) == 0;
+                if is_fuel[good] {
+                    caloric_fuel_candidates.push((good, fuel_zero));
+                }
+                if fuel_zero {
+                    market_foods.push(good);
+                }
+            }
+        }
+        let leg_fit_goods = rules
+            .goods
+            .iter()
+            .map(|g| (g.id.clone(), g.weight_g, g.volume_ml))
+            .collect();
+        let leg_fit_herds = rules
+            .herd_species
+            .iter()
+            .map(|s| s.animal.clone())
+            .collect();
+        let leg_fit_animals = rules
+            .expedition
+            .animals
+            .iter()
+            .map(|a| (a.animal.clone(), a.aboard_ml))
+            .collect();
+        let leg_fit_land = LegFitModeTemplate::build(rules, Mode::Land);
+        let leg_fit_water = LegFitModeTemplate::build(rules, Mode::Water);
+
         Self {
             goods_len: rules.goods.len(),
             buildings_len: rules.buildings.len(),
             category_members,
             good_indices_by_id,
-            fuel_members,
-            fuel_supply,
+            fuel_indices,
+            is_fuel,
             tools_supply,
+            market_foods,
+            caloric_non_animal,
+            caloric_fuel_candidates,
+            leg_fit_goods,
+            leg_fit_herds,
+            leg_fit_animals,
+            leg_fit_land,
+            leg_fit_water,
             building_by_id,
         }
     }
@@ -86,6 +224,39 @@ impl RulesClassIndex {
     #[inline]
     fn matches_goods(&self, rules: &Rules) -> bool {
         self.goods_len == rules.goods.len()
+    }
+
+    #[inline]
+    fn matches_goods_and_herds(&self, rules: &Rules) -> bool {
+        self.goods_len == rules.goods.len()
+            && self.leg_fit_herds.len() == rules.herd_species.len()
+            && self
+                .leg_fit_herds
+                .iter()
+                .zip(&rules.herd_species)
+                .all(|(id, s)| s.animal == *id)
+    }
+
+    #[inline]
+    fn matches_leg_fit(&self, rules: &Rules) -> bool {
+        self.leg_fit_goods.len() == rules.goods.len()
+            && self.leg_fit_herds.len() == rules.herd_species.len()
+            && self.leg_fit_animals.len() == rules.expedition.animals.len()
+            && self
+                .leg_fit_goods
+                .iter()
+                .zip(&rules.goods)
+                .all(|((id, w, v), g)| g.weight_g == *w && g.volume_ml == *v && g.id == *id)
+            && self
+                .leg_fit_herds
+                .iter()
+                .zip(&rules.herd_species)
+                .all(|(id, s)| s.animal == *id)
+            && self
+                .leg_fit_animals
+                .iter()
+                .zip(&rules.expedition.animals)
+                .all(|((id, ml), a)| a.aboard_ml == *ml && a.animal == *id)
     }
 
     #[inline]
@@ -148,6 +319,9 @@ impl Rules {
         class: &str,
         mut f: impl FnMut(usize, u128) -> Result<(), E>,
     ) -> Result<(), E> {
+        if class == "fuel" {
+            return self.for_each_fuel_member(f);
+        }
         let index = self.class_index();
         if index.matches_goods(self) {
             if let Some(members) = index.category_members.get(class) {
@@ -241,8 +415,16 @@ impl Rules {
     ) -> Result<(), E> {
         let index = self.class_index();
         if index.matches_goods(self) {
-            for &(good_index, supply) in &index.fuel_members {
-                f(good_index, supply)?;
+            for &good_index in &index.fuel_indices {
+                let good = &self.goods[good_index];
+                let supply = if good.supplies.is_empty() {
+                    1000
+                } else {
+                    u128::from(*good.supplies.get("fuel").unwrap_or(&1000))
+                };
+                if supply != 0 {
+                    f(good_index, supply)?;
+                }
             }
             return Ok(());
         }
@@ -259,7 +441,15 @@ impl Rules {
     pub(crate) fn fuel_supply(&self, good_index: usize) -> u128 {
         let index = self.class_index();
         if index.matches_goods(self) {
-            return index.fuel_supply.get(good_index).copied().unwrap_or(0);
+            if !index.is_fuel.get(good_index).copied().unwrap_or(false) {
+                return 0;
+            }
+            let good = &self.goods[good_index];
+            return if good.supplies.is_empty() {
+                1000
+            } else {
+                u128::from(*good.supplies.get("fuel").unwrap_or(&1000))
+            };
         }
         self.goods
             .get(good_index)
@@ -284,6 +474,58 @@ impl Rules {
         self.goods
             .get(good_index)
             .map_or(0, |good| good.category_supplied("tools", 1))
+    }
+
+    #[inline]
+    pub(crate) fn good_index_by_id(&self, id: &str) -> Option<usize> {
+        let index = self.class_index();
+        if index.matches_goods(self) {
+            return index
+                .good_indices_by_id
+                .get(id)
+                .and_then(|indices| indices.first().copied());
+        }
+        self.goods.iter().position(|good| good.id == id)
+    }
+
+    #[inline]
+    pub(crate) fn market_foods(&self) -> Cow<'_, [usize]> {
+        let index = self.class_index();
+        if index.matches_goods_and_herds(self) {
+            if index
+                .caloric_fuel_candidates
+                .iter()
+                .all(|&(good, was_zero)| (self.fuel_supply(good) == 0) == was_zero)
+            {
+                return Cow::Borrowed(&index.market_foods);
+            }
+            return Cow::Owned(
+                index
+                    .caloric_non_animal
+                    .iter()
+                    .copied()
+                    .filter(|&good| self.fuel_supply(good) == 0)
+                    .collect(),
+            );
+        }
+        let live = crate::live_species(self);
+        Cow::Owned(
+            (0..self.goods.len())
+                .filter(|&good| crate::food_lots::is_market_food(self, &live, good))
+                .collect(),
+        )
+    }
+
+    #[inline]
+    pub(crate) fn leg_fit_template(&self, mode: Mode) -> Cow<'_, LegFitModeTemplate> {
+        let index = self.class_index();
+        if index.matches_leg_fit(self) {
+            return Cow::Borrowed(match mode {
+                Mode::Land => &index.leg_fit_land,
+                Mode::Water => &index.leg_fit_water,
+            });
+        }
+        Cow::Owned(LegFitModeTemplate::build(self, mode))
     }
 
     #[inline]
@@ -763,5 +1005,259 @@ mod tests {
         let err = fuel::fuel_holding(&rules, &stock_both, 0).unwrap_err();
         assert_eq!(err.entry, "fuel.holding");
         assert_eq!(err.problem, "holding overflow");
+    }
+
+    #[test]
+    fn good_index_market_foods_and_leg_fit_template_track_invalidation() {
+        let mut rules = crate::fixtures::rules();
+        for (i, good) in rules.goods.iter().enumerate() {
+            assert_eq!(rules.good_index_by_id(&good.id), Some(i));
+        }
+        assert_eq!(rules.good_index_by_id("__no_such_good__"), None);
+
+        let live = crate::live_species(&rules);
+        let expected_foods: Vec<usize> = (0..rules.goods.len())
+            .filter(|&g| crate::food_lots::is_market_food(&rules, &live, g))
+            .collect();
+        assert_eq!(rules.market_foods().as_ref(), expected_foods.as_slice());
+
+        for mode in [
+            crate::expedition::Mode::Land,
+            crate::expedition::Mode::Water,
+        ] {
+            let cached = rules.leg_fit_template(mode);
+            let direct = super::LegFitModeTemplate::build(&rules, mode);
+            assert_eq!(cached.as_ref(), &direct);
+        }
+
+        // Mutating goods in place falls back cleanly before invalidation and rebuilds after.
+        let mut extra = rules.goods[0].clone();
+        extra.id = "w7_extra_food".into();
+        extra.kcal = 500;
+        extra.tags.clear();
+        extra.supplies.clear();
+        let extra_idx = rules.goods.len();
+        rules.goods.push(extra);
+        assert_eq!(rules.good_index_by_id("w7_extra_food"), Some(extra_idx));
+        assert!(rules.market_foods().contains(&extra_idx));
+        assert!(
+            rules
+                .leg_fit_template(crate::expedition::Mode::Land)
+                .packed
+                .iter()
+                .any(|item| item.good == extra_idx)
+        );
+        rules.invalidate_derived_caches();
+        assert_eq!(rules.good_index_by_id("w7_extra_food"), Some(extra_idx));
+        assert!(rules.market_foods().contains(&extra_idx));
+        assert!(
+            rules
+                .leg_fit_template(crate::expedition::Mode::Water)
+                .packed
+                .iter()
+                .any(|item| item.good == extra_idx)
+        );
+    }
+
+    #[test]
+    fn leg_fit_template_detects_compensating_in_place_weight_mutations() {
+        let mut rules = crate::fixtures::rules();
+        let non_animal: Vec<usize> = rules
+            .goods
+            .iter()
+            .enumerate()
+            .filter_map(|(i, g)| {
+                (!rules.herd_species.iter().any(|s| s.animal == g.id)).then_some(i)
+            })
+            .collect();
+        let first = non_animal[0];
+        let second = non_animal[1];
+        rules.goods[first].weight_g = 1000;
+        rules.goods[first].volume_ml = 100;
+        rules.goods[second].weight_g = 1000;
+        rules.goods[second].volume_ml = 100;
+        rules.expedition.pack_g = 1000;
+        rules.expedition.pack_ml = 1000;
+        rules.invalidate_derived_caches();
+
+        // Warm the cache on [1000, 1000].
+        let empty = vec![0_u64; rules.goods.len()];
+        let mut cargo = vec![0_u64; rules.goods.len()];
+        cargo[first] = 1;
+        let fit_before =
+            crate::expedition::LegFit::new(&rules, &[], 1, &empty, crate::expedition::Mode::Land);
+        assert!(fit_before.fits(&cargo));
+
+        // Mutate adjacent weights to [1001, 872] (which would collide under a 7-bit rotate-XOR
+        // fingerprint) without calling invalidate_derived_caches().
+        rules.goods[first].weight_g = 1001;
+        rules.goods[second].weight_g = 872;
+        let fit_after =
+            crate::expedition::LegFit::new(&rules, &[], 1, &empty, crate::expedition::Mode::Land);
+        assert!(!fit_after.fits(&cargo));
+        assert!(
+            crate::expedition::assign_leg(
+                &rules,
+                &[],
+                1,
+                &cargo,
+                &empty,
+                crate::expedition::Mode::Land
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn class_burning_order_preserves_live_fuel_supply_mutations() {
+        let mut rules = crate::fixtures::rules();
+        let fuel_idx = rules
+            .goods
+            .iter()
+            .position(|g| g.category_supplied("fuel", 1) > 0)
+            .expect("fuel good");
+        let prices: Vec<u64> = rules.goods.iter().map(|g| g.base_price * 1000).collect();
+
+        // Warm RulesClassIndex, then zero out the fuel supply in place without invalidation.
+        let before = crate::meal_energy::class_burning_order(&rules, "fuel", &prices);
+        assert!(before.iter().any(|&(idx, _)| idx == fuel_idx));
+        rules.goods[fuel_idx].supplies.insert("fuel".into(), 0);
+
+        let after = crate::meal_energy::class_burning_order(&rules, "fuel", &prices);
+        let direct: Vec<(usize, u128)> = rules
+            .goods
+            .iter()
+            .enumerate()
+            .filter_map(|(i, g)| {
+                let s = g.category_supplied("fuel", 1);
+                (s > 0).then_some((i, s))
+            })
+            .collect();
+        assert!(!after.iter().any(|&(idx, _)| idx == fuel_idx));
+        assert_eq!(after.len(), direct.len());
+        for &(i, s) in &after {
+            assert_eq!(rules.goods[i].category_supplied("fuel", 1), s);
+        }
+    }
+
+    #[test]
+    fn market_foods_tracks_live_fuel_toggle_in_both_directions_for_lots_and_parts() {
+        let mut rules = crate::fixtures::shipped();
+        let oats = rules
+            .goods
+            .iter()
+            .position(|g| g.id == "oats")
+            .expect("oats good");
+        // Tag a staple food as fuel so toggling `supplies["fuel"]` flips its market-food status.
+        if !rules.goods[oats].tags.iter().any(|t| t == "fuel") {
+            rules.goods[oats].tags.push("fuel".into());
+        }
+        rules.goods[oats].supplies.insert("fuel".into(), 1000);
+        rules.invalidate_derived_caches();
+
+        // Warm the index with fuel > 0 (excluded from market_foods).
+        assert!(!rules.market_foods().contains(&oats));
+
+        // Toggle positive -> 0 without invalidating: must immediately enter market_foods.
+        rules.goods[oats].supplies.insert("fuel".into(), 0);
+        let live = crate::live_species(&rules);
+        assert!(crate::food_lots::is_market_food(&rules, &live, oats));
+        assert!(rules.market_foods().contains(&oats));
+
+        // Verify FoodLots::divide and BuildingParts::whole see the toggled good as food (with a
+        // household holding part of the lot for its own food target, lowering BuildingParts spare).
+        let mut place = crate::fixtures::place(&rules, 1);
+        crate::fixtures::fishery(&rules, &mut place);
+        place.buildings[0].opening_owner = Some(0);
+        place.pops[0].stock.fill(0);
+        let prices: Vec<u64> = rules.goods.iter().map(|g| g.base_price * 1000).collect();
+        place.prices_milli.clone_from(&prices);
+        place.buildings[0].stock[oats] = 20;
+        let lots_food = crate::food_lots::FoodLots::divide(&rules, &place, &prices).unwrap();
+        assert_eq!(lots_food.of(0, 0, oats), 20);
+        let food_as_food = crate::food_lots::PlaceFood::now(&rules, &place, &prices, None).unwrap();
+        let parts_as_food = crate::swap::BuildingParts::whole(
+            &rules,
+            &place,
+            &place,
+            &prices,
+            0,
+            &crate::contracts::PlaceEstateLocks::default(),
+            food_as_food,
+        )
+        .unwrap();
+        assert!(
+            parts_as_food.spare[0][0][oats] < 20,
+            "household should retain part of the food lot while fuel supply is zero (got spare={})",
+            parts_as_food.spare[0][0][oats]
+        );
+
+        // Toggle 0 -> positive without invalidating: must immediately leave market_foods and lots.
+        rules.goods[oats].supplies.insert("fuel".into(), 1000);
+        assert!(!crate::food_lots::is_market_food(&rules, &live, oats));
+        assert!(!rules.market_foods().contains(&oats));
+        let lots_fuel = crate::food_lots::FoodLots::divide(&rules, &place, &prices).unwrap();
+        assert_eq!(lots_fuel.of(0, 0, oats), 0);
+        let food_as_fuel = crate::food_lots::PlaceFood::now(&rules, &place, &prices, None).unwrap();
+        let parts_as_fuel = crate::swap::BuildingParts::whole(
+            &rules,
+            &place,
+            &place,
+            &prices,
+            0,
+            &crate::contracts::PlaceEstateLocks::default(),
+            food_as_fuel,
+        )
+        .unwrap();
+        assert_eq!(parts_as_fuel.spare[0][0][oats], 20);
+    }
+
+    #[test]
+    fn market_foods_tracks_same_length_in_place_herd_id_mutations() {
+        let mut rules = crate::fixtures::shipped();
+        let oats = rules
+            .goods
+            .iter()
+            .position(|g| g.id == "oats")
+            .expect("oats good");
+        let orig_animal = rules.herd_species[0].animal.clone();
+        let orig_idx = rules
+            .goods
+            .iter()
+            .position(|g| g.id == orig_animal)
+            .expect("original animal good");
+        rules.goods[orig_idx].kcal = 500;
+        rules.invalidate_derived_caches();
+
+        // Warm index: oats is a market food, original herd species is not.
+        assert!(rules.market_foods().contains(&oats));
+        assert!(!rules.market_foods().contains(&orig_idx));
+
+        // Mutate herd_species[0].animal in place (same length) to "oats" without invalidation.
+        rules.herd_species[0].animal = "oats".into();
+        let live = crate::live_species(&rules);
+        assert!(!crate::food_lots::is_market_food(&rules, &live, oats));
+        assert!(crate::food_lots::is_market_food(&rules, &live, orig_idx));
+        assert!(!rules.market_foods().contains(&oats));
+        assert!(rules.market_foods().contains(&orig_idx));
+
+        let mut place = crate::fixtures::place(&rules, 1);
+        crate::fixtures::fishery(&rules, &mut place);
+        place.buildings[0].opening_owner = Some(0);
+        let prices: Vec<u64> = rules.goods.iter().map(|g| g.base_price * 1000).collect();
+        place.prices_milli.clone_from(&prices);
+        place.buildings[0].stock[oats] = 10;
+        place.buildings[0].stock[orig_idx] = 10;
+        let lots_mutated = crate::food_lots::FoodLots::divide(&rules, &place, &prices).unwrap();
+        assert_eq!(lots_mutated.of(0, 0, oats), 0);
+        assert_eq!(lots_mutated.of(0, 0, orig_idx), 10);
+
+        // Mutate back to original animal without invalidation: both goods flip back immediately.
+        rules.herd_species[0].animal = orig_animal;
+        assert!(rules.market_foods().contains(&oats));
+        assert!(!rules.market_foods().contains(&orig_idx));
+        let lots_restored = crate::food_lots::FoodLots::divide(&rules, &place, &prices).unwrap();
+        assert_eq!(lots_restored.of(0, 0, oats), 10);
+        assert_eq!(lots_restored.of(0, 0, orig_idx), 0);
     }
 }

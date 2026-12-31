@@ -57,9 +57,14 @@ class ApplicationPartition(unittest.TestCase):
         ]
         self.assertEqual([name for name, _ in full_library], ["rust.app"])
         self.assertNotIn("--", full_library[0][1])
+        self.assertIn("rust.app", check.select("full"))
         for path in ("apps/codekarl/src/lib.rs", "crates/economy/src/lib.rs"):
             chosen = {c.step.name for c in check.plan(check.STEPS, [path]).choices if c.selected}
-            self.assertIn("rust.app", chosen)
+            self.assertNotIn("rust.app", chosen)
+        named = {
+            c.step.name for c in check.plan(check.STEPS, None, ["rust.app"]).choices if c.selected
+        }
+        self.assertIn("rust.app", named)
 
     def test_default_filters_name_real_tests(self) -> None:
         self.assertTrue(check.APP_DEFAULT_TESTS)
@@ -514,9 +519,93 @@ class Planner(unittest.TestCase):
             c.step.name: c.selected
             for c in check.plan(check.STEPS, ["apps/codekarl/src/native.rs"]).choices
         }
-        self.assertTrue(names["rust.app"])
+        self.assertFalse(names["rust.app"] or names["rust.app-default"])
         self.assertFalse(names["native.window"] or names["metal.gpu"])
         self.assertTrue(names["app.native-window"] or names["app.metal-gpu"])
+
+    def test_10_game_groups_never_run_by_path_or_fail_wide_and_explain_why(self) -> None:
+        game = ("rust.app", "rust.app-default", "economy.core")
+        for path in (
+            "apps/codekarl/src/lib.rs",
+            "crates/economy/src/lib.rs",
+            "assets/game/economy.toml",
+            "unknown/unclaimed.txt",
+        ):
+            plan = check.plan(check.STEPS, [path])
+            by_name = {choice.step.name: choice for choice in plan.choices}
+            for name in game:
+                self.assertFalse(by_name[name].selected, (path, name))
+                self.assertIn("full", by_name[name].why)
+        failed = {c.step.name: c for c in check.plan(check.STEPS, None, failure="boom").choices}
+        for name in game:
+            self.assertFalse(failed[name].selected, name)
+        self.assertTrue(failed["rust.core"].selected)
+        self.assertTrue(set(game) <= set(check.select("full")))
+        named = {c.step.name for c in check.plan(check.STEPS, None, game).choices if c.selected}
+        self.assertTrue(set(game) <= named)
+
+    def test_11_gate_python_groups_are_selected_only_by_gate_tools_and_their_own_modules(
+        self,
+    ) -> None:
+        gate = ("unittest-batch", "unittest-check", "unittest-bootstrap", "unittest-lease")
+        for path in (
+            "tools/check.py",
+            "tools/ck",
+            "tools/gate/batch.py",
+            "tools/bootstrap",
+            "tools/environment.py",
+            "tools/launcher.py",
+            "tools/pipeline.py",
+            "tests/test_batch.py",
+            "tests/test_check.py",
+            "tests/test_bootstrap.py",
+            "tests/test_lease.py",
+        ):
+            chosen = {c.step.name for c in check.plan(check.STEPS, [path]).choices if c.selected}
+            self.assertTrue(set(gate) <= chosen, (path, sorted(chosen)))
+        for path in (
+            "tests/test_map_drainage.py",
+            "tests/test_check_catalog.py",
+            "tests/batch_fix.py",
+            "tests/catalog_guards_core.py",
+            "docs/vision.md",
+            ".rgignore",
+        ):
+            chosen = {c.step.name for c in check.plan(check.STEPS, [path]).choices if c.selected}
+            self.assertFalse(set(gate) & chosen, (path, sorted(chosen)))
+
+    def test_12_metal_gpu_and_window_groups_are_selected_only_by_graphics_crates_and_shaders(
+        self,
+    ) -> None:
+        metal = {
+            "metal.gpu",
+            "metal.window-core",
+            "metal.window-scene",
+            "metal.window-compat",
+            "metal.window-instanced",
+            "render2d.metal-window",
+        }
+        for path in ("crates/gpu-metal/shaders/quad.metal", "crates/gpu-metal/src/lib.rs"):
+            chosen = {c.step.name for c in check.plan(check.STEPS, [path]).choices if c.selected}
+            self.assertTrue((metal - {"render2d.metal-window"}) <= chosen, path)
+        self.assertIn(
+            "render2d.metal-window",
+            {
+                c.step.name
+                for c in check.plan(check.STEPS, ["crates/render-2d/src/lib.rs"]).choices
+                if c.selected
+            },
+        )
+        for path in (
+            "crates/economy/src/lib.rs",
+            "apps/codekarl/src/lib.rs",
+            "crates/window/src/lib.rs",
+            "crates/gpu-vulkan/src/lib.rs",
+            "crates/window-glfw/src/lib.rs",
+            "tools/check.py",
+        ):
+            chosen = {c.step.name for c in check.plan(check.STEPS, [path]).choices if c.selected}
+            self.assertFalse(metal & chosen, (path, sorted(chosen)))
 
 
 class TravelScaleGroup(unittest.TestCase):
@@ -740,15 +829,16 @@ if __name__ == "__main__":
 
 
 class NetworkGroupSelection(unittest.TestCase):
-    def test_shared_network_fixture_selects_both_application_test_groups(self) -> None:
+    def test_shared_network_fixture_leaves_application_groups_for_full_runs(self) -> None:
         choices = {
             choice.step.name: choice
             for choice in check.plan(
                 check.STEPS, ["crates/map/tests/network/scenarios/fixture/roads.toml"]
             ).choices
         }
-        self.assertTrue(choices["rust.app"].selected)
-        self.assertTrue(choices["rust.app-default"].selected)
+        self.assertFalse(choices["rust.app"].selected)
+        self.assertFalse(choices["rust.app-default"].selected)
+        self.assertTrue(choices["unittest-network"].selected)
 
     def test_network_inputs_and_scenario_only_select_network_test(self) -> None:
         paths = (

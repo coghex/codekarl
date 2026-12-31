@@ -6,8 +6,8 @@
 use std::{borrow::Cow, collections::BTreeMap};
 
 use crate::{
-    BuildingState, DataError, PlaceState, Rules, TasteSnapshot, food_targets, live_species,
-    missing_data, swap::wide_shares,
+    BuildingState, DataError, PlaceState, Rules, TasteSnapshot, food_targets, missing_data,
+    swap::{single_owner_index, wide_shares},
 };
 
 /// Units by building, household and good.
@@ -49,7 +49,7 @@ impl FoodLots {
         prices: &[u64],
     ) -> Result<Self, DataError> {
         let mut lots = Self::empty(place, rules.goods.len());
-        let foods = market_foods(rules);
+        let foods = rules.market_foods();
         let protected = crate::unlocked_supply_protection(rules, place, buildings, prices)?;
         let owners = crate::ownership_shares::owner_shares_readonly_all(place)?;
         for (index, building) in buildings.iter().enumerate() {
@@ -67,9 +67,15 @@ impl FoodLots {
             if *abandoned {
                 continue;
             }
-            for &good in &foods {
+            let sole_owner = single_owner_index(shares);
+            for &good in foods.iter() {
                 let free = held[good].saturating_sub(protected[index][good]);
                 if free == 0 {
+                    continue;
+                }
+                if let Some(pop) = sole_owner {
+                    let at = lots.at(index, pop, good);
+                    lots.units[at] = free;
                     continue;
                 }
                 let parts = wide_shares(u128::from(free), shares)
@@ -163,6 +169,23 @@ impl FoodLots {
             }
             let units = u64::try_from(counted.div_ceil(u128::from(rules.goods[good].kcal)))
                 .map_err(|_| missing_data("market.food".into(), "food hold overflow"))?;
+            let mut single: Option<usize> = None;
+            let mut multiple = false;
+            for (b, row) in spare.iter().enumerate() {
+                if row[good] > 0 {
+                    if single.is_some() {
+                        multiple = true;
+                        break;
+                    }
+                    single = Some(b);
+                }
+            }
+            if !multiple && let Some(b) = single {
+                spare[b][good] = spare[b][good]
+                    .checked_sub(units)
+                    .ok_or_else(|| missing_data("market.food".into(), "food hold above its lot"))?;
+                continue;
+            }
             let sizes: Vec<u64> = spare.iter().map(|row| row[good]).collect();
             let holds = crate::largest_remainder(units, &sizes)
                 .map_err(|problem| missing_data("market.food".into(), problem))?;
@@ -176,18 +199,10 @@ impl FoodLots {
     }
 }
 
-/// The goods whose spare the owners' food decides: every food but a live animal, and none that a hearth burns.
-fn market_foods(rules: &Rules) -> Vec<usize> {
-    let live = live_species(rules);
-    (0..rules.goods.len())
-        .filter(|&good| is_market_food(rules, &live, good))
-        .collect()
-}
-
 /// Whether a good is divided and held as food.
 pub(crate) fn is_market_food(rules: &Rules, live: &[Option<usize>], good: usize) -> bool {
     let item = &rules.goods[good];
-    item.kcal > 0 && live[good].is_none() && item.category_supplied("fuel", 1) == 0
+    item.kcal > 0 && live[good].is_none() && rules.fuel_supply(good) == 0
 }
 
 /// What a home's food target makes of all it has.

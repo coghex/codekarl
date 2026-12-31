@@ -29,19 +29,19 @@ class CK263Links(unittest.TestCase):
         plan = check.plan(check.STEPS, paths, requested, failure)
         return {choice.step.name: choice for choice in plan.choices}
 
-    def test_01_economy_changes_select_both_windowless_application_groups_with_a_reason(
+    def test_01_economy_changes_leave_game_groups_for_full_runs(
         self,
     ) -> None:
         choices = self.choices(["crates/economy/src/lib.rs"])
         for name in ("economy.core", "rust.app", "rust.app-default"):
-            self.assertTrue(choices[name].selected, name)
-        for name in ("rust.app", "rust.app-default"):
-            self.assertIn("economy", choices[name].why)
+            self.assertFalse(choices[name].selected, name)
+            self.assertIn("full", choices[name].why)
+        self.assertTrue(choices["unittest-catalog"].selected)
         self.assertFalse(
             any(choice.selected and choice.step.needs != "plain" for choice in choices.values())
         )
 
-    def test_economy_data_changes_select_economy_core(self) -> None:
+    def test_economy_data_changes_stay_claimed_without_selecting_economy_core(self) -> None:
         for path in (
             "assets/game/economy.toml",
             "assets/game/weather.toml",
@@ -51,7 +51,10 @@ class CK263Links(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 choices = self.choices([path])
-                self.assertTrue(choices["economy.core"].selected)
+                self.assertFalse(choices["economy.core"].selected)
+                self.assertFalse(
+                    any("claimed by no group" in choice.why for choice in choices.values())
+                )
                 if path.startswith("assets/scenarios/"):
                     self.assertTrue(choices["map.core"].selected)
 
@@ -80,8 +83,9 @@ class CK263Links(unittest.TestCase):
             ):
                 self.assertFalse(choices[name].selected, f"{path}: {name}")
             if path.startswith("apps/codekarl/src/"):
-                self.assertTrue(choices["rust.app"].selected, path)
-                self.assertTrue(choices["rust.app-default"].selected, path)
+                self.assertFalse(choices["rust.app"].selected, path)
+                self.assertFalse(choices["rust.app-default"].selected, path)
+                self.assertTrue(choices["unittest-catalog"].selected, path)
 
     def test_03_native_window_selection_suppresses_the_subset_even_for_explicit_and_fail_wide_plans(
         self,
@@ -211,9 +215,10 @@ class DirectoryEntries(unittest.TestCase):
         self.assertTrue(narrow["future.window"])
         for other in ("native.window", "metal.gpu", "rust.core", "rust.app", "unittest-batch"):
             self.assertFalse(narrow[other], other)
-        # A new directory inside the application's directory pattern selects the groups that claim it.
+        # A new directory inside the application's directory pattern stays claimed without selecting game groups.
         inside = self.chosen(["apps/codekarl/src/new_module/"], check.STEPS)
-        self.assertTrue(inside["rust.app"] and inside["rust.app-default"])
+        self.assertFalse(inside["rust.app"] or inside["rust.app-default"])
+        self.assertTrue(inside["unittest-catalog"])
         self.assertFalse(inside["unittest-lints"])
         self.assertFalse(inside["native.window"] or inside["metal.gpu"] or inside["rust.core"])
         # The whole of `crates/` spans every crate: everything it holds is selected and it fails wide.

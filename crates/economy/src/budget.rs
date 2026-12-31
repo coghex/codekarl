@@ -563,7 +563,7 @@ fn surplus_value_with_targets(
         if live[good].is_none() {
             add_value(&mut value, parts[good], item.base_price)?;
         }
-        if item.category_supplied("fuel", 1) > 0 {
+        if rules.fuel_supply(good) > 0 {
             // A target is set only for a fuel the household also keeps as a comfort (CK-729).
             let beyond = pop_market_holding(place, pop_index, good)?.saturating_sub(targets[good]);
             let spare = u128::from(fuel_spare[good]).min(beyond);
@@ -920,10 +920,7 @@ fn finish_deferred_targets(
     }
     for (g, good) in rules.goods.iter().enumerate() {
         let is_group_member = comfort_groups::group_of(&prep.groups, g).is_some();
-        if good.category_supplied("fuel", 1) == 0
-            && good.clothing_person_days == 0
-            && !is_group_member
-        {
+        if rules.fuel_supply(g) == 0 && good.clothing_person_days == 0 && !is_group_member {
             continue;
         }
         let base = match &prep.comfort_targets {
@@ -979,7 +976,7 @@ fn push_household_food_rows(
     let (mend, first) = mend_rows(rules, supply, pop_index, food_targets, mends)?;
     rows.extend(mend);
     for (g, good) in rules.goods.iter().enumerate() {
-        if good.category_supplied("fuel", 1) > 0 || good.clothing_person_days > 0 {
+        if rules.fuel_supply(g) > 0 || good.clothing_person_days > 0 {
             continue;
         }
         if live[g].is_some() || is_group_member(g) {
@@ -1026,7 +1023,7 @@ pub(super) fn rebuild_mend_rows(
         .filter(|row| match row.destination {
             Destination::Mend { .. } => false,
             Destination::Household(g) => {
-                rules.goods[g].category_supplied("fuel", 1) > 0
+                rules.fuel_supply(g) > 0
                     || rules.goods[g].clothing_person_days > 0
                     || live[g]
                     || group_members[g]

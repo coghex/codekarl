@@ -22,6 +22,7 @@ mod reserve_publication;
 mod sink_panics;
 
 const LOGGER_SOURCE: &str = include_str!("../logger.rs");
+const SHARED_SOURCE: &str = include_str!("shared.rs");
 
 /// The longest any test waits for something that must happen.
 const BOUND: Duration = Duration::from_secs(5);

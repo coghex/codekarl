@@ -231,13 +231,11 @@ pub(crate) fn class_burning_order(
             |&price| u128::from(price),
         )
     };
-    let mut members = rules
-        .goods
-        .iter()
-        .enumerate()
-        .map(|(index, good)| (index, good.category_supplied(class, 1)))
-        .filter(|&(_, supply)| supply > 0)
-        .collect::<Vec<_>>();
+    let mut members = Vec::new();
+    let _ = rules.for_each_category_member::<()>(class, |index, supply| {
+        members.push((index, supply));
+        Ok(())
+    });
     members.sort_by(|&(a, a_supply), &(b, b_supply)| {
         (price(a) * b_supply)
             .cmp(&(price(b) * a_supply))
