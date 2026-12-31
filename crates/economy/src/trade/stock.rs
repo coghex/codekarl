@@ -251,10 +251,7 @@ pub(crate) fn take(
             let reserved = locks
                 .building_good_split(b, id)
                 .ok_or_else(|| missing_data("trade.take".into(), "invalid building lock split"))?;
-            let physical = building
-                .storehouse_accounts
-                .as_ref()
-                .map_or(building.stock[good], |accounts| accounts.communal[good]);
+            let physical = building_draw_source(building, good)?;
             let source_age = if building.storehouse_accounts.is_some() {
                 &mut building.recipe_state.communal_spoilage
             } else {
@@ -425,6 +422,348 @@ pub(crate) fn wants_food(rules: &Rules, goods: &[u64]) -> bool {
         .any(|(&food, &units)| food && units > 0)
 }
 
+fn building_draw_source(building: &crate::BuildingState, good: usize) -> Result<u64, DataError> {
+    building
+        .storehouse_accounts
+        .as_ref()
+        .map_or_else(
+            || building.stock.get(good).copied(),
+            |accounts| accounts.communal.get(good).copied(),
+        )
+        .ok_or_else(|| missing_data("trade.take".into(), "invalid building stock draw"))
+}
+
+/// Validates and previews personal + multi-storehouse private-account withdrawals for `goods`
+/// matching [`HomeParts::of`] + [`HomeParts::take`] without mutating `place`.
+#[expect(
+    clippy::type_complexity,
+    reason = "Returns the previewed HomeParts, drawn totals, spoilage remainders, and per-storehouse account draws."
+)]
+fn preview_home_parts(
+    place: &PlaceState,
+    locks: &crate::contracts::PlaceEstateLocks,
+    pop: usize,
+    goods: &[u64],
+) -> Result<
+    (
+        Vec<HomeParts>,
+        Vec<u64>,
+        Vec<u128>,
+        BTreeMap<(usize, usize), u64>,
+    ),
+    DataError,
+> {
+    let mut own = Vec::with_capacity(goods.len());
+    let mut got = vec![0_u64; goods.len()];
+    let mut job_age = vec![0_u128; goods.len()];
+    let mut account_drawn = BTreeMap::<(usize, usize), u64>::new();
+    let age_fail = || missing_data("home.goods".into(), "invalid holding or its age");
+    let short = || missing_data("home.goods".into(), "the home holds too little");
+    for (good, &lack) in goods.iter().enumerate() {
+        let parts = HomeParts::of(place, Some(locks), pop, good, lack)?;
+        if parts.units() > 0 {
+            for (source, moved) in parts.sources(place, pop, good).ok_or_else(age_fail)? {
+                let to = (got[good], job_age[good]);
+                let after = crate::spoilage::transfer_remainders(source, to, moved, 1);
+                job_age[good] = after.ok_or_else(age_fail)?.1;
+                got[good] += moved;
+            }
+            if place.pops[pop].stock.get(good).copied().unwrap_or(0) < parts.store {
+                return Err(short());
+            }
+            for &(house, units) in &parts.accounts {
+                let building = place.buildings.get(house).ok_or_else(short)?;
+                let held = building
+                    .storehouse_accounts
+                    .as_ref()
+                    .and_then(|accounts| accounts.pops.get(pop)?.get(good).copied())
+                    .ok_or_else(short)?;
+                let lies = *building.stock.get(good).ok_or_else(short)?;
+                if held.min(lies) < units {
+                    return Err(short());
+                }
+                *account_drawn.entry((house, good)).or_default() += units;
+            }
+        }
+        own.push(parts);
+    }
+    Ok((own, got, job_age, account_drawn))
+}
+
+fn validate_post_account_locks(
+    locks: &crate::contracts::PlaceEstateLocks,
+    supply_view: &PlaceState,
+    account_drawn: &BTreeMap<(usize, usize), u64>,
+) -> Result<(), DataError> {
+    if !locks.is_empty() {
+        for (&(house, good), &drawn) in account_drawn {
+            if drawn > 0
+                && supply_view.buildings[house]
+                    .stock
+                    .get(good)
+                    .copied()
+                    .is_none_or(|avail| drawn > avail)
+            {
+                return Err(missing_data("trade.take".into(), "invalid estate locks"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn communal_draw_invalidates_locks(
+    locks: &crate::contracts::PlaceEstateLocks,
+    building: &crate::BuildingState,
+    supply_building: &crate::BuildingState,
+    good: usize,
+    total_house_draw: u64,
+) -> bool {
+    !locks.is_empty()
+        && building.storehouse_accounts.is_some()
+        && supply_building
+            .stock
+            .get(good)
+            .copied()
+            .is_none_or(|avail| total_house_draw > avail)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Checks personal/account deductions against the locked supply view and recomputes food spares."
+)]
+fn preview_food_after(
+    rules: &Rules,
+    supply_view: &PlaceState,
+    pop: usize,
+    goods: &[u64],
+    foods: &[bool],
+    own: &[HomeParts],
+    got: &[u64],
+    homes: &PlaceFood,
+    taste: Option<&crate::TasteSnapshot<'_>>,
+    all_caloric: bool,
+) -> Result<Option<Vec<Vec<u64>>>, DataError> {
+    let food_wanted = (0..goods.len()).any(|good| foods[good] && goods[good] > got[good]);
+    // Outbound previews (`all_caloric == true`) mirror `trade::take`, where any withdrawn
+    // positive-kcal good (including dual-purpose caloric/fuel goods) changes household food
+    // holdings. Vehicle previews (`all_caloric == false`) preserve their prior `foods[good]` policy.
+    let is_deducted = |good: usize| {
+        if all_caloric {
+            rules.goods[good].kcal > 0
+        } else {
+            foods[good]
+        }
+    };
+    let caloric_drawn = (0..goods.len()).any(|good| is_deducted(good) && got[good] > 0);
+    if !(food_wanted && caloric_drawn) {
+        return Ok(None);
+    }
+    let short = || missing_data("home.goods".into(), "the home holds too little");
+    let mut deductions = vec![0_u64; goods.len()];
+    for good in (0..goods.len()).filter(|&good| is_deducted(good) && got[good] > 0) {
+        let parts = &own[good];
+        if supply_view.pops[pop]
+            .stock
+            .get(good)
+            .copied()
+            .is_none_or(|held| held < parts.store)
+        {
+            return Err(short());
+        }
+        for &(house, units) in &parts.accounts {
+            let building = supply_view.buildings.get(house).ok_or_else(short)?;
+            let held = building
+                .storehouse_accounts
+                .as_ref()
+                .and_then(|accounts| accounts.pops.get(pop)?.get(good).copied())
+                .ok_or_else(short)?;
+            let lies = *building.stock.get(good).ok_or_else(short)?;
+            if held.min(lies) < units {
+                return Err(short());
+            }
+        }
+        deductions[good] = got[good];
+    }
+    Ok(Some(homes.spare_after_deductions(
+        rules,
+        supply_view,
+        pop,
+        taste,
+        &deductions,
+    )?))
+}
+
+/// Read-only preview of the spoilage ages [`take`] with `for_vehicle == false`, zero animals, and
+/// zero `job_stock` would gather for `pop`, reusing precomputed per-place `sells`, `ownership`,
+/// `homes`, and `supply_view` without cloning `PlaceState`.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "Reuses precomputed per-place sells, resolved ownership and food lots while preserving take spoilage parity."
+)]
+pub(crate) fn preview_take_ages(
+    rules: &Rules,
+    place: &PlaceState,
+    supply_view: &PlaceState,
+    prices: &[u64],
+    pop: usize,
+    goods: &[u64],
+    locks: &crate::contracts::PlaceEstateLocks,
+    sells: &[Vec<u128>],
+    ownership: &[Vec<u64>],
+    status_herd_plan_ok: bool,
+    building_herd_checks: &[Option<DataError>],
+    homes: &PlaceFood,
+    taste: Option<&crate::TasteSnapshot<'_>>,
+) -> Result<crate::spoilage::Ages, DataError> {
+    let foods = foods(rules);
+    let (own, mut got, mut job_age, account_drawn) = preview_home_parts(place, locks, pop, goods)?;
+    // Mirror `trade::take`'s post-withdrawal `locks.supply_view` check before checking remaining
+    // building needs: every account withdrawal reduces physical storehouse stock, which must still
+    // cover all locked accounts and communal holds at that storehouse.
+    validate_post_account_locks(locks, supply_view, &account_drawn)?;
+    let any_goods_wanted = goods.iter().zip(&got).any(|(&lack, &g)| lack > g);
+    let any_food_wanted =
+        any_goods_wanted && (0..goods.len()).any(|good| foods[good] && goods[good] > got[good]);
+    let after = if any_goods_wanted {
+        preview_food_after(
+            rules,
+            supply_view,
+            pop,
+            goods,
+            &foods,
+            &own,
+            &got,
+            homes,
+            taste,
+            true,
+        )?
+    } else {
+        None
+    };
+    let food = |building: usize, good: usize| {
+        foods[good].then(|| match &after {
+            Some(rows) => rows[building][good],
+            None => homes.spare(building, pop, good),
+        })
+    };
+    let kept = if any_goods_wanted {
+        kept_from_job(
+            rules,
+            place,
+            supply_view,
+            prices,
+            pop,
+            |good| goods[good] > got[good],
+            sells,
+            ownership,
+            food,
+        )?
+    } else {
+        BTreeMap::new()
+    };
+    let mut locks_invalidated = false;
+    for b in 0..place.buildings.len() {
+        let weights = &ownership[b];
+        let owns = weights.get(pop).is_some_and(|owners| *owners > 0);
+        let has_food = any_food_wanted
+            && (0..goods.len()).any(|good| foods[good] && food(b, good).is_some_and(|u| u > 0));
+        if !owns && !has_food {
+            continue;
+        }
+        if !status_herd_plan_ok {
+            return Err(missing_data(
+                "trade.take".into(),
+                "invalid status herd plan",
+            ));
+        }
+        if locks_invalidated {
+            return Err(missing_data("trade.take".into(), "invalid estate locks"));
+        }
+        if let Some(error) = &building_herd_checks[b] {
+            return Err(error.clone());
+        }
+        if !any_goods_wanted {
+            continue;
+        }
+        let building = &place.buildings[b];
+        for (good, &lack) in goods.iter().enumerate() {
+            let wanted = lack - got[good];
+            if wanted == 0 {
+                continue;
+            }
+            let part = match food(b, good) {
+                Some(units) => u128::from(units),
+                None if owns && sells[b][good] > 0 => wide_shares(sells[b][good], weights)
+                    .map_err(|problem| missing_data("trade.take".to_owned(), problem))?[pop],
+                None => 0,
+            };
+            let share = part - kept.get(&(b, good)).copied().unwrap_or(0);
+            let moved = u64::try_from(share).unwrap_or(u64::MAX).min(wanted);
+            if moved == 0 {
+                continue;
+            }
+            let id = u32::try_from(good)
+                .map_err(|_| missing_data("trade.take".into(), "good index overflow"))?;
+            let reserved = locks
+                .building_good_split(b, id)
+                .ok_or_else(|| missing_data("trade.take".into(), "invalid building lock split"))?;
+            let physical = building_draw_source(building, good)?;
+            let source_age = if building.storehouse_accounts.is_some() {
+                building.recipe_state.communal_spoilage.get(id)
+            } else {
+                building.recipe_state.stock_spoilage.get(id)
+            };
+            let (_, dest_after) = crate::spoilage::transfer_remainders(
+                (physical, source_age),
+                (got[good], job_age[good]),
+                moved,
+                1,
+            )
+            .ok_or_else(|| missing_data("trade.spoilage".into(), "invalid building age"))?;
+            let prev_account = account_drawn.get(&(b, good)).copied().unwrap_or(0);
+            let made = building.monthly_make.get(&id).copied().unwrap_or(0);
+            crate::daily_production::draw_unlocked(
+                physical,
+                made,
+                reserved.old,
+                reserved.made,
+                moved,
+                crate::daily_production::DrawSource::Ordinary,
+            )
+            .and_then(|_| {
+                building
+                    .stock
+                    .get(good)?
+                    .checked_sub(prev_account)?
+                    .checked_sub(moved)
+            })
+            .ok_or_else(|| missing_data("trade.take".into(), "invalid building stock draw"))?;
+            let total_house_draw = prev_account.saturating_add(moved);
+            if communal_draw_invalidates_locks(
+                locks,
+                building,
+                &supply_view.buildings[b],
+                good,
+                total_house_draw,
+            ) {
+                locks_invalidated = true;
+            }
+            job_age[good] = dest_after;
+            got[good] += moved;
+        }
+    }
+    let mut ages = crate::spoilage::Ages::default();
+    for (good, &remainder) in job_age.iter().enumerate() {
+        if remainder > 0 {
+            let key = u32::try_from(good)
+                .map_err(|_| missing_data("trade.spoilage".into(), "good index overflow"))?;
+            ages.set(key, remainder);
+        }
+    }
+    Ok(ages)
+}
+
 /// Read-only preview of what [`take`] with `for_vehicle == true` would draw for `pop`, reusing
 /// precomputed per-place `sells`, `ownership`, `unlocked_herds`, and `harnessed` without cloning
 /// `PlaceState` or invalidating `SupplyCache`.
@@ -450,34 +789,23 @@ pub(crate) fn preview_take_for_vehicle(
     taste: Option<&crate::TasteSnapshot<'_>>,
 ) -> Result<(Vec<u64>, Vec<u64>), DataError> {
     let foods = foods(rules);
-    let mut got = vec![0_u64; goods.len()];
     let mut head = vec![0_u64; animals.len()];
-    let mut job_age = vec![0_u128; goods.len()];
     let mut fleece = BTreeMap::<usize, u64>::new();
-    let mut own = Vec::with_capacity(goods.len());
-    for (good, &lack) in goods.iter().enumerate() {
-        let fail = || missing_data("trade.spoilage".into(), "invalid age of the home's goods");
-        let parts = HomeParts::of(place, Some(locks), pop, good, lack)?;
-        for (source, moved) in parts.sources(place, pop, good).ok_or_else(fail)? {
-            let to = (got[good], job_age[good]);
-            let after = crate::spoilage::transfer_remainders(source, to, moved, 1);
-            job_age[good] = after.ok_or_else(fail)?.1;
-            got[good] += moved;
-        }
-        own.push(parts);
-    }
+    let (own, mut got, mut job_age, account_drawn) = preview_home_parts(place, locks, pop, goods)?;
+    validate_post_account_locks(locks, supply_view, &account_drawn)?;
     // The barn keeps what the home counts on after the job has had the home's own food, as when a load is taken (CK-810).
-    let food_wanted = (0..goods.len()).any(|good| foods[good] && goods[good] > got[good]);
-    let food_drawn = (0..goods.len()).any(|good| foods[good] && got[good] > 0);
-    let after = if food_wanted && food_drawn {
-        let mut view = supply_view.clone();
-        for good in (0..goods.len()).filter(|&good| foods[good]) {
-            own[good].leave(&mut view, pop, good)?;
-        }
-        Some(homes.spare_after(rules, &view, pop, taste)?)
-    } else {
-        None
-    };
+    let after = preview_food_after(
+        rules,
+        supply_view,
+        pop,
+        goods,
+        &foods,
+        &own,
+        &got,
+        homes,
+        taste,
+        false,
+    )?;
     let food = |building: usize, good: usize| {
         foods[good].then(|| match &after {
             Some(rows) => rows[building][good],
@@ -485,6 +813,8 @@ pub(crate) fn preview_take_for_vehicle(
         })
     };
     let any_goods_wanted = goods.iter().zip(&got).any(|(&lack, &g)| lack > g);
+    let any_food_wanted =
+        any_goods_wanted && (0..goods.len()).any(|good| foods[good] && goods[good] > got[good]);
     let kept = if any_goods_wanted {
         kept_from_job(
             rules,
@@ -502,9 +832,15 @@ pub(crate) fn preview_take_for_vehicle(
     };
     let any_animals_wanted = animals.iter().any(|&lack| lack > 0);
     let mut local_harnessed: Option<Vec<Vec<u64>>> = None;
+    let mut locks_invalidated = false;
     for b in 0..place.buildings.len() {
         let weights = &ownership[b];
         let owns = weights.get(pop).is_some_and(|owners| *owners > 0);
+        let has_food = any_food_wanted
+            && (0..goods.len()).any(|good| foods[good] && food(b, good).is_some_and(|u| u > 0));
+        if (owns || has_food) && locks_invalidated {
+            return Err(missing_data("trade.take".into(), "invalid estate locks"));
+        }
         let building = &place.buildings[b];
         if any_goods_wanted {
             for (good, &lack) in goods.iter().enumerate() {
@@ -528,10 +864,7 @@ pub(crate) fn preview_take_for_vehicle(
                 let reserved = locks.building_good_split(b, id).ok_or_else(|| {
                     missing_data("trade.take".into(), "invalid building lock split")
                 })?;
-                let physical = building
-                    .storehouse_accounts
-                    .as_ref()
-                    .map_or(building.stock[good], |accounts| accounts.communal[good]);
+                let physical = building_draw_source(building, good)?;
                 let source_age = if building.storehouse_accounts.is_some() {
                     building.recipe_state.communal_spoilage.get(id)
                 } else {
@@ -544,6 +877,7 @@ pub(crate) fn preview_take_for_vehicle(
                     1,
                 )
                 .ok_or_else(|| missing_data("trade.spoilage".into(), "invalid building age"))?;
+                let prev_account = account_drawn.get(&(b, good)).copied().unwrap_or(0);
                 let made = building.monthly_make.get(&id).copied().unwrap_or(0);
                 crate::daily_production::draw_unlocked(
                     physical,
@@ -553,8 +887,24 @@ pub(crate) fn preview_take_for_vehicle(
                     moved,
                     crate::daily_production::DrawSource::Ordinary,
                 )
-                .and_then(|_| building.stock.get(good)?.checked_sub(moved))
+                .and_then(|_| {
+                    building
+                        .stock
+                        .get(good)?
+                        .checked_sub(prev_account)?
+                        .checked_sub(moved)
+                })
                 .ok_or_else(|| missing_data("trade.take".into(), "invalid building stock draw"))?;
+                let total_house_draw = prev_account.saturating_add(moved);
+                if communal_draw_invalidates_locks(
+                    locks,
+                    building,
+                    &supply_view.buildings[b],
+                    good,
+                    total_house_draw,
+                ) {
+                    locks_invalidated = true;
+                }
                 job_age[good] = dest_after;
                 got[good] += moved;
             }

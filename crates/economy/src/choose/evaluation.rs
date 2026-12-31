@@ -1,12 +1,14 @@
 //! Evaluation of one destination, including food, timing, trade, and return supplies.
 
 use super::{
-    BTreeMap, DataError, EconomyState, ExpeditionVehicle, Hours, Journey, JourneyQuery, LegFit,
-    LookEvent, LookInputs, LookObserver, Mode, Paces, Party, PlaceState, Plan, Rules, Shape, Way,
-    Worked, assign_leg, carrier_bound, expected_market_days, fit_shares, forecast, missing_data,
-    pace_of, pack_return, price, room_for_more, share_weight, ticks_of, trade, whole, worth,
+    BTreeMap, DataError, ExpeditionVehicle, Hours, Journey, JourneyQuery, Leg, LegFit, LookEvent,
+    LookInputs, LookObserver, Mode, Paces, Party, PlaceState, Plan, Rules, Shape, Way, Worked,
+    assign_leg, carrier_bound, expected_market_days, fit_shares, forecast, look_taste,
+    missing_data, pace_of, pack_return, price, room_for_more, share_weight, ticks_of, trade, whole,
+    worth,
 };
 use crate::swap::HouseholdMarket;
+use std::rc::Rc;
 
 /// The working of the plans at one destination.
 pub(super) struct Evaluation<'a, 'b, 'q> {
@@ -27,8 +29,10 @@ pub(super) struct Evaluation<'a, 'b, 'q> {
 /// The timing of a trip with a load (11d.2 rule 4): its two ways, the hours of its round trip, the hours it travels for the limit, the tick
 /// it is home, the suppers it eats at, and the hours it moves on land and on water (for the wear).
 pub(super) struct Timing {
-    pub(super) out: Journey,
-    pub(super) back: Journey,
+    pub(super) out: Rc<Journey>,
+    pub(super) back: Rc<Journey>,
+    /// The hours of `out` at `paces.0`, cached from `timing_cached`.
+    pub(super) out_hours: Hours,
     /// The paces the two ways were searched at.
     pub(super) paces: (Paces, Paces),
     /// The hours of the round trip with the wait for the noon exchange: what the supplies, the days away, the ties between destinations,
@@ -41,6 +45,44 @@ pub(super) struct Timing {
     pub(super) land: Hours,
     pub(super) water: Hours,
     pub(super) days: u64,
+}
+
+/// Precompute own-pop food parties (where the trader's own pop supplies all `count` hands,
+/// so `wage == 0` and the result is independent of `days` and destination).
+pub(super) fn precompute_own_food_parties(
+    rules: &Rules,
+    place: &PlaceState,
+    pop: usize,
+    shapes: &[Shape],
+) -> BTreeMap<u64, Option<FoodParty>> {
+    let own_at_home = place.pops[pop]
+        .workers
+        .saturating_sub(place.trade.held(pop))
+        .saturating_sub(crate::clientship::pop_labour_total(place, pop));
+    let mut parties = BTreeMap::new();
+    for shape in shapes {
+        let count = shape.people(rules);
+        if count > own_at_home || parties.contains_key(&count) {
+            continue;
+        }
+        let groups = if count > 0 {
+            vec![(trade::convert(pop), count)]
+        } else {
+            Vec::new()
+        };
+        let party =
+            crate::food_expedition::planning_roster(rules, place, &groups).and_then(|roster| {
+                let burn = roster.burn(&rules.food_energy)?;
+                Some(FoodParty {
+                    groups,
+                    wage: 0,
+                    roster,
+                    burn,
+                })
+            });
+        parties.insert(count, party);
+    }
+    parties
 }
 
 /// The people a plan sends, as `(pop, count)`, and the value of the wage the hired ones are paid.
@@ -143,7 +185,8 @@ pub(super) struct Settled {
     pub(super) timing: Timing,
 }
 
-type JourneyCache = BTreeMap<(Party, super::Modes, u8), Option<Journey>>;
+pub(super) type JourneyCache = BTreeMap<(Party, super::Modes, u8), Option<Rc<Journey>>>;
+type TimedWay = (Rc<Journey>, Hours, Hours, Hours, Paces);
 
 struct DestinationScratch {
     journeys: JourneyCache,
@@ -151,6 +194,7 @@ struct DestinationScratch {
     good_supplies: Vec<(crate::budget::Supplies, u64)>,
     exchange_rows: Vec<Vec<crate::budget::Want>>,
     trial: Vec<u64>,
+    empty: Vec<u64>,
 }
 
 impl DestinationScratch {
@@ -173,6 +217,7 @@ impl DestinationScratch {
             good_supplies,
             exchange_rows: Vec::new(),
             trial: Vec::with_capacity(rules.goods.len()),
+            empty: vec![0; rules.goods.len()],
         }
     }
 }
@@ -284,7 +329,7 @@ impl Evaluation<'_, '_, '_> {
         supplies: &[u64],
         way: Way,
         journeys: Option<&mut JourneyCache>,
-    ) -> Result<Option<(Journey, Hours, Paces)>, DataError> {
+    ) -> Result<Option<TimedWay>, DataError> {
         let rules = self.input.rules;
         let party = shape.party(rules);
         let home_id = &self.input.state.places[self.input.home].id;
@@ -309,27 +354,56 @@ impl Evaluation<'_, '_, '_> {
                 cached.clone()
             } else {
                 let found = (self.journey)(home_id, other_id, &party, modes, way)
-                    .map_err(|problem| missing_data("trade.look.journey".to_owned(), &problem))?;
+                    .map_err(|problem| missing_data("trade.look.journey".to_owned(), &problem))?
+                    .map(Rc::new);
                 cache.insert(key, found.clone());
                 found
             }
         } else {
             (self.journey)(home_id, other_id, &party, modes, way)
                 .map_err(|problem| missing_data("trade.look.journey".to_owned(), &problem))?
+                .map(Rc::new)
         };
         let Some(journey) = journey else {
             return Ok(None);
         };
-        let mut total = crate::expedition::HoursTotal::new();
+        let mut land = crate::expedition::HoursTotal::new();
+        let mut water = crate::expedition::HoursTotal::new();
+        let (mut has_land, mut has_water) = (false, false);
         for leg in &journey.legs {
             let pace = paces.on(leg.mode);
             if pace == 0 {
                 return Ok(None);
             }
-            total.add(leg, pace);
+            match leg.mode {
+                Mode::Land => {
+                    land.add(leg, pace);
+                    has_land = true;
+                }
+                Mode::Water => {
+                    water.add(leg, pace);
+                    has_water = true;
+                }
+            }
         }
-        let hours = total.total();
-        Ok(Some((journey, hours, paces)))
+        let (hours, land_hours, water_hours) = match (has_land, has_water) {
+            (false, false) => (whole(0), whole(0), whole(0)),
+            (true, false) => {
+                let l = land.total();
+                (l.clone(), l, whole(0))
+            }
+            (false, true) => {
+                let w = water.total();
+                (w.clone(), whole(0), w)
+            }
+            (true, true) => {
+                let l = land.total();
+                let w = water.total();
+                let total = &l + &w;
+                (total, l, w)
+            }
+        };
+        Ok(Some((journey, hours, land_hours, water_hours, paces)))
     }
 
     /// The timing of a trip with a load out and a load back (the supplies aboard both ways).
@@ -350,7 +424,7 @@ impl Evaluation<'_, '_, '_> {
         clippy::too_many_arguments,
         reason = "Timing shares the load, route modes and optional per-destination journey cache."
     )]
-    fn timing_cached(
+    pub(super) fn timing_cached(
         &mut self,
         shape: &Shape,
         vehicles: &[ExpeditionVehicle],
@@ -361,7 +435,7 @@ impl Evaluation<'_, '_, '_> {
         mut journeys: Option<&mut JourneyCache>,
     ) -> Result<Option<Timing>, DataError> {
         let (wanted, market_days) = returning;
-        let Some((out, out_hours, out_pace)) = self.way_cached(
+        let Some((out, out_hours, out_land, out_water, out_pace)) = self.way_cached(
             shape,
             vehicles,
             people,
@@ -373,7 +447,7 @@ impl Evaluation<'_, '_, '_> {
         else {
             return Ok(None);
         };
-        let Some((back, back_hours, back_pace)) = self.way_cached(
+        let Some((back, back_hours, back_land, back_water, back_pace)) = self.way_cached(
             shape,
             vehicles,
             people,
@@ -403,51 +477,43 @@ impl Evaluation<'_, '_, '_> {
             .saturating_sub(1);
         let travel = &out_hours + &back_hours;
         let hours = &travel + whole(departure - arrival);
-        let (mut land, mut water) = (
-            crate::expedition::HoursTotal::new(),
-            crate::expedition::HoursTotal::new(),
-        );
-        // `way_cached` already verified that every leg's mode has a positive pace in `out_pace`/`back_pace`.
-        for (journey, paces) in [(&out, out_pace), (&back, back_pace)] {
-            for leg in &journey.legs {
-                let pace = paces.on(leg.mode);
-                match leg.mode {
-                    Mode::Land => land.add(leg, pace),
-                    Mode::Water => water.add(leg, pace),
-                }
-            }
-        }
+        let land = out_land + back_land;
+        let water = out_water + back_water;
         Ok(Some(Timing {
             out,
             back,
+            out_hours,
             paces: (out_pace, back_pace),
             hours,
             travel,
             home_tick,
-            land: land.total(),
-            water: water.total(),
+            land,
+            water,
             days: (home_tick.saturating_sub(now)).div_ceil(24).max(1),
         }))
     }
 
     fn food_plan(&mut self, people: u64, days: u64) -> Result<Option<&FoodParty>, DataError> {
+        if let Some(party) = self.input.own_food_parties.get(&people) {
+            return Ok(party.as_ref());
+        }
         let key = (people, days);
         let rules = self.input.rules;
         let state = self.input.state;
         let home = &state.places[self.input.home];
+        let locks = &self.input.home_entry.locks;
         if let std::collections::btree_map::Entry::Vacant(entry) = self.food_parties.entry(key) {
-            let party =
-                Self::people_for(rules, state, self.input.home, self.input.pop, people, days)?
-                    .and_then(|(groups, wage)| {
-                        let roster = crate::food_expedition::planning_roster(rules, home, &groups)?;
-                        let burn = roster.burn(&rules.food_energy)?;
-                        Some(FoodParty {
-                            groups,
-                            wage,
-                            roster,
-                            burn,
-                        })
-                    });
+            let party = Self::people_for(rules, home, self.input.pop, people, days, locks)?
+                .and_then(|(groups, wage)| {
+                    let roster = crate::food_expedition::planning_roster(rules, home, &groups)?;
+                    let burn = roster.burn(&rules.food_energy)?;
+                    Some(FoodParty {
+                        groups,
+                        wage,
+                        roster,
+                        burn,
+                    })
+                });
             entry.insert(party);
         }
         Ok(self.food_parties[&key].as_ref())
@@ -476,7 +542,8 @@ impl Evaluation<'_, '_, '_> {
             (price(place, a) * u128::from(rules.goods[b].kcal))
                 .cmp(&(price(place, b) * u128::from(rules.goods[a].kcal)))
         });
-        self.supplies_for_with_foods(timing, shape, vehicles, people, &foods)
+        let empty = vec![0; rules.goods.len()];
+        self.supplies_for_with_foods(timing, shape, vehicles, people, &foods, &empty)
     }
 
     fn supplies_for_with_foods(
@@ -486,6 +553,7 @@ impl Evaluation<'_, '_, '_> {
         vehicles: &[ExpeditionVehicle],
         people: u64,
         foods: &[usize],
+        empty: &[u64],
     ) -> Option<Supplies> {
         let suppers = self.meal_suppers(timing);
         let burn = self.food_plan(people, timing.days).ok()??.burn;
@@ -517,7 +585,6 @@ impl Evaluation<'_, '_, '_> {
             .into_iter()
             .chain(shape.modes_for(Way::Back))
             .collect();
-        let empty = vec![0; rules.goods.len()];
         for &good in foods {
             let food = &rules.goods[good];
             let lower = u64::try_from(need_kcal.div_ceil(u128::from(food.kcal))).ok()?;
@@ -526,7 +593,7 @@ impl Evaluation<'_, '_, '_> {
             let upper = modes
                 .iter()
                 .map(|mode| {
-                    room_for_more(rules, vehicles, people, &empty, &supplies, *mode, good)
+                    room_for_more(rules, vehicles, people, empty, &supplies, *mode, good)
                         .min(carrier_bound(rules, vehicles, people, good, *mode))
                 })
                 .min()
@@ -534,7 +601,7 @@ impl Evaluation<'_, '_, '_> {
             let mut fits = |count: u64| {
                 supplies[good] = count.checked_add(worn)?;
                 Some(modes.iter().all(|mode| {
-                    assign_leg(rules, vehicles, people, &empty, &supplies, *mode).is_some()
+                    assign_leg(rules, vehicles, people, empty, &supplies, *mode).is_some()
                 }))
             };
             let count = if food.spoil_ppm > 0 {
@@ -584,6 +651,7 @@ impl Evaluation<'_, '_, '_> {
             back,
             market_days,
             &scratch.sorted_foods,
+            &scratch.empty,
             &mut scratch.trial,
             None,
         )
@@ -602,6 +670,7 @@ impl Evaluation<'_, '_, '_> {
         back: &[u64],
         market_days: u64,
         sorted_foods: &[usize],
+        empty: &[u64],
         trial: &mut Vec<u64>,
         mut journeys: Option<&mut JourneyCache>,
     ) -> Result<Option<Settled>, DataError> {
@@ -624,7 +693,7 @@ impl Evaluation<'_, '_, '_> {
                 return Ok(None);
             };
             let Some(need) =
-                self.supplies_for_with_foods(&timing, shape, vehicles, people, sorted_foods)
+                self.supplies_for_with_foods(&timing, shape, vehicles, people, sorted_foods, empty)
             else {
                 return Ok(None);
             };
@@ -662,9 +731,14 @@ impl Evaluation<'_, '_, '_> {
                 else {
                     return Ok(None);
                 };
-                let Some(again) =
-                    self.supplies_for_with_foods(&timing, shape, vehicles, people, sorted_foods)
-                else {
+                let Some(again) = self.supplies_for_with_foods(
+                    &timing,
+                    shape,
+                    vehicles,
+                    people,
+                    sorted_foods,
+                    empty,
+                ) else {
                     return Ok(None);
                 };
                 let stable =
@@ -745,6 +819,7 @@ impl Evaluation<'_, '_, '_> {
                 &back,
                 market_days,
                 &scratch.sorted_foods,
+                &scratch.empty,
                 &mut scratch.trial,
                 Some(&mut scratch.journeys),
             )?
@@ -757,33 +832,25 @@ impl Evaluation<'_, '_, '_> {
                 self.observer.observe(LookEvent::Refused);
                 return Ok(None);
             }
-            let suppers = self.meal_suppers(&settled.timing);
             let Some(party) = self.food_plan(people, settled.timing.days)? else {
                 self.observer.observe(LookEvent::Refused);
                 return Ok(None);
             };
-            let groups = party.groups.clone();
-            let planning_food = party.roster.clone();
-            let planned_food_kcal = u128::from(party.burn) * u128::from(suppers);
-            let plan = Plan {
-                market_days: 1,
-                back_load: None,
-                planning_food,
-                planned_food_kcal,
-                destination: trade::convert(self.destination),
-                out: settled.timing.out.legs.clone(),
-                back: settled.timing.back.legs.clone(),
-                vehicles: shape.held().filter_map(|held| held.number).collect(),
-                people: groups,
-                cargo: settled.cargo.clone(),
-                wanted: settled.fitted.clone(),
-                supplies: settled.supplies.units.clone(),
-                arrival: Some(settled.timing.out.arrival),
-            };
-            let (forecast_cargo, forecast_age) = self.forecast_outbound(&plan, &settled.timing)?;
-            let (received, _gross_load, given) = self.exchange_with_scratch(
+            let party_people = party
+                .groups
+                .iter()
+                .fold(0_u64, |sum, (_, count)| sum.saturating_add(*count));
+            let (forecast_cargo, forecast_age) = self.forecast_outbound_parts(
+                &settled.cargo,
+                &settled.supplies.units,
+                &settled.timing.out_hours,
+            )?;
+            let (received, _gross_load, given) = self.exchange_with_scratch_parts(
                 &vehicles,
-                &plan,
+                party_people,
+                &settled.timing.back.legs,
+                &settled.fitted,
+                &settled.supplies.units,
                 &forecast_cargo,
                 &scratch.good_supplies,
                 &mut scratch.exchange_rows,
@@ -797,14 +864,17 @@ impl Evaluation<'_, '_, '_> {
                 self.observer.observe(LookEvent::Refused);
                 return Ok(None);
             };
-            let Some((loaded, unsold, unsold_age, live_bought)) = self.departure_load(
+            let Some((loaded, unsold, unsold_age, live_bought)) = self.departure_load_parts(
                 &vehicles,
-                &plan,
+                party_people,
+                &settled.timing.back.legs,
+                &settled.supplies.units,
                 &forecast_cargo,
                 &forecast_age,
                 &given,
                 &received,
                 next_days,
+                &scratch.empty,
             )?
             else {
                 self.observer.observe(LookEvent::Refused);
@@ -871,6 +941,7 @@ impl Evaluation<'_, '_, '_> {
                 &vehicles,
                 people,
                 &scratch.sorted_foods,
+                &scratch.empty,
             ) else {
                 return Ok(None);
             };
@@ -926,7 +997,7 @@ impl Evaluation<'_, '_, '_> {
         )
         .unwrap_or(i128::MAX);
         let cost = supplies_cost.saturating_add(wage_cost).saturating_add(own);
-        let out_ticks = ticks_of(&timing.out.hours(timing.paces.0))
+        let out_ticks = ticks_of(&timing.out_hours)
             .ok_or_else(|| missing_data("trade.look.spoilage".into(), "invalid outbound time"))?;
         let arrival = self
             .input
@@ -1152,13 +1223,12 @@ impl Evaluation<'_, '_, '_> {
     /// The trader's own people first, the rest from the cheapest other pop with enough at home; the value of the wage (r5 3.4).
     fn people_for(
         rules: &Rules,
-        state: &EconomyState,
-        home: usize,
+        home: &PlaceState,
         pop: usize,
         count: u64,
         days: u64,
+        locks: &crate::contracts::PlaceEstateLocks,
     ) -> Result<Option<Hired>, DataError> {
-        let home = &state.places[home];
         let at_home = |pop: usize| {
             home.pops[pop]
                 .workers
@@ -1186,10 +1256,8 @@ impl Evaluation<'_, '_, '_> {
             }
         }
         options.sort_unstable();
-        let locks = crate::contracts::PlaceEstateLocks::snapshot(home, &state.contracts)
-            .ok_or_else(|| missing_data("trade.wage".into(), "invalid estate locks"))?;
         for (wage, other) in options {
-            if trade::wage_goods_with_locks(rules, home, pop, other, wage, &locks)?.is_some() {
+            if trade::wage_goods_with_locks(rules, home, pop, other, wage, locks)?.is_some() {
                 groups.push((trade::convert(other), rest));
                 return Ok(Some((groups, i128::try_from(wage).unwrap_or(i128::MAX))));
             }
@@ -1299,23 +1367,32 @@ impl Evaluation<'_, '_, '_> {
     }
 
     /// Forecast the known outbound stock through each spoilage pass before the first market.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Source ages and travel timing are computed together. "
-    )]
+    #[cfg(test)]
     pub(super) fn forecast_outbound(
         &mut self,
         plan: &Plan,
         timing: &Timing,
     ) -> Result<(Vec<u64>, crate::spoilage::Ages), DataError> {
+        self.forecast_outbound_parts(&plan.cargo, &plan.supplies, &timing.out_hours)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Source ages and travel timing are computed together."
+    )]
+    fn forecast_outbound_parts(
+        &mut self,
+        cargo_in: &[u64],
+        supplies_in: &[u64],
+        out_hours: &Hours,
+    ) -> Result<(Vec<u64>, crate::spoilage::Ages), DataError> {
         let rules = self.input.rules;
         let place = &self.input.state.places[self.input.home];
-        let has_spoil = plan
-            .cargo
+        let has_spoil = cargo_in
             .iter()
             .enumerate()
             .any(|(index, &amount)| amount > 0 && rules.goods[index].spoil_ppm > 0);
-        let has_age = plan.cargo.iter().enumerate().any(|(index, &amount)| {
+        let has_age = cargo_in.iter().enumerate().any(|(index, &amount)| {
             if amount == 0 {
                 return false;
             }
@@ -1336,7 +1413,7 @@ impl Evaluation<'_, '_, '_> {
                 })
         });
         if !has_age && !has_spoil {
-            return Ok((plan.cargo.clone(), crate::spoilage::Ages::default()));
+            return Ok((cargo_in.to_vec(), crate::spoilage::Ages::default()));
         }
         let fail = || {
             missing_data(
@@ -1344,46 +1421,42 @@ impl Evaluation<'_, '_, '_> {
                 "invalid forecast stock or age",
             )
         };
-        let needs = plan
-            .cargo
+        let needs = cargo_in
             .iter()
-            .zip(&plan.supplies)
+            .zip(supplies_in)
             .map(|(&cargo, &supply)| cargo.checked_add(supply))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(fail)?;
         let no_age = crate::spoilage::Ages::default();
+        let mut computed_age = None;
         let age = if !has_age {
             &no_age
         } else if let Some(age) = self.outbound_ages.get(&needs) {
             age
         } else {
-            let mut age = crate::spoilage::Ages::default();
-            let mut home = place.clone();
-            let locks =
-                crate::contracts::PlaceEstateLocks::snapshot(&home, &self.input.state.contracts)
-                    .ok_or_else(fail)?;
-            let prices = home.prices_milli.clone();
-            let cultures = &self.input.state.culture_goods;
-            let latitude = self.input.home_snapshot.latitude_e4;
-            let mut store = crate::food_lots::FoodStore::now(
-                rules, &home, &locks, &prices, cultures, latitude,
-            )?;
-            trade::take(
+            let entry = self.input.home_entry;
+            let preview = entry.stock_preview(rules, place)?;
+            let supply_view = entry.supply_view(place);
+            let day = look_taste(rules, self.input.state, place, entry.snapshot.latitude_e4)?;
+            let taste = day.as_ref().map(super::LookTaste::snapshot);
+            let age = trade::preview_take_ages(
                 rules,
-                &mut home,
-                &prices,
+                place,
+                supply_view,
+                &place.prices_milli,
                 self.input.pop,
                 &needs,
-                &vec![0; rules.herd_species.len()],
-                &locks,
-                &vec![0; rules.goods.len()],
-                &mut age,
-                false,
-                &mut store,
+                &entry.locks,
+                &preview.sells,
+                &preview.resolved_ownership,
+                preview.status_herd_plan_ok,
+                &preview.building_herd_checks,
+                entry.snapshot.food(),
+                taste.as_ref(),
             )?;
-            self.outbound_ages.entry(needs.clone()).or_insert(age)
+            computed_age.insert(age)
         };
-        let out_ticks = ticks_of(&timing.out.hours(timing.paces.0)).ok_or_else(fail)?;
+        let out_ticks = ticks_of(out_hours).ok_or_else(fail)?;
         let first = self.input.now.saturating_add(1);
         let arrival = first.saturating_add(out_ticks).saturating_sub(1);
         let day = arrival / 24;
@@ -1405,8 +1478,7 @@ impl Evaluation<'_, '_, '_> {
             0
         };
         let mut forecast_age = crate::spoilage::Ages::default();
-        let cargo = plan
-            .cargo
+        let cargo = cargo_in
             .iter()
             .enumerate()
             .map(|(good, &units)| {
@@ -1428,6 +1500,9 @@ impl Evaluation<'_, '_, '_> {
                 Ok(remaining)
             })
             .collect::<Result<Vec<_>, DataError>>()?;
+        if let Some(age) = computed_age {
+            self.outbound_ages.insert(needs, age);
+        }
         Ok((cargo, forecast_age))
     }
 
@@ -1560,6 +1635,7 @@ impl Evaluation<'_, '_, '_> {
     }
 
     /// Pack the balances surviving the stay, keeping bought goods ahead of unsold cargo.
+    #[cfg(test)]
     #[expect(
         clippy::too_many_arguments,
         reason = "The forecast keeps gross receipts and both surviving holdings separate."
@@ -1573,6 +1649,42 @@ impl Evaluation<'_, '_, '_> {
         sold: &[u64],
         receipts: &[u64],
         noons: u64,
+    ) -> Result<Option<Departure>, DataError> {
+        let people = plan
+            .people
+            .iter()
+            .fold(0_u64, |sum, (_, count)| sum.saturating_add(*count));
+        let none_sold = vec![0; self.rules().goods.len()];
+        self.departure_load_parts(
+            vehicles,
+            people,
+            &plan.back,
+            &plan.supplies,
+            outbound,
+            outbound_age,
+            sold,
+            receipts,
+            noons,
+            &none_sold,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The forecast keeps gross receipts and both surviving holdings separate."
+    )]
+    fn departure_load_parts(
+        &self,
+        vehicles: &[ExpeditionVehicle],
+        people: u64,
+        back: &[Leg],
+        supplies: &[u64],
+        outbound: &[u64],
+        outbound_age: &crate::spoilage::Ages,
+        sold: &[u64],
+        receipts: &[u64],
+        noons: u64,
+        none_sold: &[u64],
     ) -> Result<Option<Departure>, DataError> {
         let rules = self.rules();
         let fail = || missing_data("trade.look.spoilage".into(), "invalid market projection");
@@ -1599,8 +1711,9 @@ impl Evaluation<'_, '_, '_> {
             unsold.push(remaining);
             unsold_age.set(key, age);
         }
-        let none_sold = vec![0; rules.goods.len()];
-        let loaded = self.pack_return(vehicles, plan, &bought, &unsold, &none_sold);
+        let loaded = self.pack_return_parts(
+            vehicles, people, back, supplies, &bought, &unsold, none_sold,
+        );
         Ok(Some((loaded, unsold, unsold_age, bought)))
     }
 
@@ -1620,13 +1733,33 @@ impl Evaluation<'_, '_, '_> {
             .map(|good| (crate::budget::Supplies::of(good), good.base_price))
             .collect();
         let mut rows = Vec::new();
-        self.exchange_with_scratch(vehicles, plan, forecast_cargo, &supplies, &mut rows)
+        let people = plan
+            .people
+            .iter()
+            .fold(0_u64, |sum, (_, count)| sum.saturating_add(*count));
+        self.exchange_with_scratch_parts(
+            vehicles,
+            people,
+            &plan.back,
+            &plan.wanted,
+            &plan.supplies,
+            forecast_cargo,
+            &supplies,
+            &mut rows,
+        )
     }
 
-    fn exchange_with_scratch(
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Borrowed plan slices avoid cloning a temporary Plan on every convergence round."
+    )]
+    fn exchange_with_scratch_parts(
         &self,
         vehicles: &[ExpeditionVehicle],
-        plan: &Plan,
+        people: u64,
+        back: &[Leg],
+        wanted: &[u64],
+        plan_supplies: &[u64],
         forecast_cargo: &[u64],
         supplies: &[(crate::budget::Supplies, u64)],
         rows: &mut Vec<Vec<crate::budget::Want>>,
@@ -1640,7 +1773,7 @@ impl Evaluation<'_, '_, '_> {
         }
         let allocated = forecast::allocate_for_classes(rows, forecast_cargo, prices, supplies);
         let weights = self.share_weights(
-            plan.wanted
+            wanted
                 .iter()
                 .enumerate()
                 .filter(|(good, amount)| {
@@ -1657,7 +1790,7 @@ impl Evaluation<'_, '_, '_> {
                 }),
         );
         let received = forecast::purchases(
-            &plan.wanted,
+            wanted,
             self.offer,
             self.spoken,
             &weights,
@@ -1671,35 +1804,36 @@ impl Evaluation<'_, '_, '_> {
                 sum.saturating_add(u128::from(*amount) * u128::from(*price))
             });
         let given = forecast::payment(&allocated, forecast_cargo, prices, received_worth);
-        let loaded = self.pack_return(vehicles, plan, &received, forecast_cargo, &given);
+        let loaded = self.pack_return_parts(
+            vehicles,
+            people,
+            back,
+            plan_supplies,
+            &received,
+            forecast_cargo,
+            &given,
+        );
         (received, loaded, given)
     }
 
-    fn pack_return(
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Return packing borrows the plan's legs and supplies directly."
+    )]
+    fn pack_return_parts(
         &self,
         vehicles: &[ExpeditionVehicle],
-        plan: &Plan,
+        people: u64,
+        back: &[Leg],
+        supplies: &[u64],
         received: &[u64],
         cargo: &[u64],
         given: &[u64],
     ) -> Vec<u64> {
         let rules = self.rules();
-        let people = plan
-            .people
-            .iter()
-            .fold(0_u64, |sum, (_, count)| sum.saturating_add(*count));
         let prices = &self.input.state.places[self.destination].prices_milli;
         pack_return(
-            rules,
-            vehicles,
-            people,
-            &plan.back,
-            &plan.supplies,
-            prices,
-            received,
-            cargo,
-            given,
-            assign_leg,
+            rules, vehicles, people, back, supplies, prices, received, cargo, given, assign_leg,
         )
     }
 }

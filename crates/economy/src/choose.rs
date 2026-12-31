@@ -39,11 +39,11 @@ mod market_choice;
 mod return_loads;
 mod trade_looks;
 
-use evaluation::Evaluation;
 #[cfg(test)]
 use evaluation::Timing;
+use evaluation::{Evaluation, FoodParty};
 #[cfg(test)]
-use evaluation::{FoodCount, perishable_count};
+use evaluation::{FoodCount, JourneyCache, perishable_count};
 
 pub use journeys::ConcurrentJourney;
 use journeys::Crew;
@@ -79,9 +79,10 @@ pub(crate) use look_search::trips_in_a_year;
 use look_search::worth;
 
 use makeable::Makeable;
+use makeable::PlaceStockPreview;
 use makeable::PlaceSupply;
 pub(crate) use makeable::VehicleParts;
-use makeable::heads_for_others;
+use makeable::heads_for_others_with_supply;
 
 use market_choice::choose_markets;
 

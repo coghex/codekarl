@@ -222,7 +222,7 @@ GUARDS_CORE: tuple[Guard, ...] = (
     ),
     # CK-432: the expedition route's tests time its legs against the shipped network's own itineraries.
     Guard(
-        "apps/codekarl/src/game/expedition_route.rs",
+        "apps/codekarl/src/game/expedition_route/tests.rs",
         "rust.app",
         ("assets/game/travel.toml", "assets/scenarios/ireland-768/"),
     ),

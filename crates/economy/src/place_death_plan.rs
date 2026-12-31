@@ -7,7 +7,8 @@ use crate::{
     place_disease::CellPlan,
     population::{Population, Sex, Stage},
 };
-use num_bigint::BigInt;
+use ck_sim::exact_ratio::ExactRatio;
+use std::collections::HashMap;
 
 pub(crate) fn fail() -> DataError {
     missing_data(
@@ -293,6 +294,10 @@ impl<'a> PopEligibilityPlan<'a> {
 ///
 /// # Errors
 /// Rejects malformed expectations, rosters, or an unfinished prior plan.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Applies steady, disease, nutrient vulnerability and per-cell day plans atomically."
+)]
 pub fn plan(
     rules: &Rules,
     place: &mut PlaceState,
@@ -300,39 +305,85 @@ pub fn plan(
     diseases: &[CellPlan],
 ) -> Result<(), DataError> {
     let mut expected = crate::place_steady::expectations(rules, place, named)?;
-    for disease in diseases {
-        let cause = rules
-            .causes
-            .cause
-            .iter()
-            .position(|c| c.id == disease.disease && c.category == "infectious")
-            .ok_or_else(fail)?;
-        let amount = expected
-            .get_mut(disease.pop)
-            .and_then(|p| p.get_mut(disease.cell))
-            .and_then(|c| c.get_mut(cause))
-            .ok_or_else(fail)?;
-        *amount += &disease.deaths * BigInt::from(1_000_000);
+    let million = ExactRatio::from(1_000_000_u64);
+    if !diseases.is_empty() {
+        let mut infectious_cause = HashMap::<&str, usize>::new();
+        for (index, cause) in rules.causes.cause.iter().enumerate() {
+            if cause.category == "infectious" {
+                infectious_cause.entry(cause.id.as_str()).or_insert(index);
+            }
+        }
+        for disease in diseases {
+            let cause = *infectious_cause
+                .get(disease.disease.as_str())
+                .ok_or_else(fail)?;
+            let amount = expected
+                .get_mut(disease.pop)
+                .and_then(|p| p.get_mut(disease.cell))
+                .and_then(|c| c.get_mut(cause))
+                .ok_or_else(fail)?;
+            if !disease.deaths.is_zero() {
+                *amount += &disease.deaths * &million;
+            }
+        }
     }
+    let has_causes = !rules.causes.cause.is_empty();
+    let mut rules_checked = false;
+    let thresh = rules.food_energy.vulnerability_threshold_pm;
+    let mut pop_vuln_factors = Vec::with_capacity(rules.causes.cause.len());
     for (pop_index, cells) in expected.iter_mut().enumerate() {
         let pop = place.pops.get(pop_index).ok_or_else(fail)?;
+        if !has_causes {
+            continue;
+        }
+        if !rules_checked {
+            if !rules.food_energy.valid() {
+                return Err(fail());
+            }
+            rules_checked = true;
+        }
+        let store = &pop.consumption.nutrients;
+        let a_m = store.millionths(1);
+        let c_m = store.millionths(0);
+        let d_m = store.millionths(4);
+        let well_fed = thresh[0] > 0
+            && thresh[1] > 0
+            && thresh[2] > 0
+            && (0..=1_000_000).contains(&a_m)
+            && (0..=1_000_000).contains(&c_m)
+            && (0..=1_000_000).contains(&d_m)
+            && a_m >= i64::from(thresh[0]) * 1000
+            && c_m >= i64::from(thresh[1]) * 1000
+            && d_m >= i64::from(thresh[2]) * 1000;
+        if well_fed {
+            continue;
+        }
+        pop_vuln_factors.clear();
+        for cause in &rules.causes.cause {
+            let vuln =
+                crate::food_energy::vulnerability_validated(&rules.food_energy, &cause.id, store)
+                    .ok_or_else(fail)?;
+            pop_vuln_factors.push(
+                (vuln != 1_000_000).then(|| ExactRatio::from_signed(i128::from(vuln), 1_000_000)),
+            );
+        }
         for causes in cells.iter_mut() {
-            for (amount, cause) in causes.iter_mut().zip(&rules.causes.cause) {
-                let vuln = crate::food_energy::vulnerability(
-                    &rules.food_energy,
-                    &cause.id,
-                    &pop.consumption.nutrients,
-                )
-                .ok_or_else(fail)?;
-                if !amount.is_zero() {
-                    *amount *=
-                        ck_sim::exact_ratio::ExactRatio::from_signed(i128::from(vuln), 1_000_000);
+            for (amount, factor) in causes.iter_mut().zip(&pop_vuln_factors) {
+                if let Some(factor) = factor
+                    && !amount.is_zero()
+                {
+                    *amount *= factor;
                 }
             }
         }
     }
     let mut next_plans = Vec::with_capacity(named.len());
     for (pop_index, census) in named.iter().enumerate() {
+        let pop = place.pops.get(pop_index).ok_or_else(fail)?;
+        let home = place
+            .trade
+            .anonymous_at_home(pop_index, &pop.cells, census)
+            .ok_or_else(fail)?;
         let mut pop_cells: [Option<DayPlan>; 10] = std::array::from_fn(|_| None);
         for stage in [
             Stage::Infant,
@@ -343,9 +394,8 @@ pub fn plan(
         ] {
             for sex in [Sex::Man, Sex::Woman] {
                 let cell = DeathPlans::index(sex, stage);
-                let eligible = eligible_counts(rules, place, pop_index, census, sex, stage)?;
-                let ledger = if let Some(previous) = &place.pops[pop_index].death_plans.cells[cell]
-                {
+                let eligible = eligible_counts_for_home(rules, pop, &home, sex, stage)?;
+                let ledger = if let Some(previous) = &pop.death_plans.cells[cell] {
                     previous
                         .clone()
                         .finish(&rules.causes, &eligible)
@@ -354,8 +404,12 @@ pub fn plan(
                     Ledger::new(rules.causes.cause.len())
                 };
                 pop_cells[cell] = Some(
-                    DayPlan::new(ledger, expected[pop_index][cell].clone(), &rules.causes)
-                        .ok_or_else(fail)?,
+                    DayPlan::new(
+                        ledger,
+                        std::mem::take(&mut expected[pop_index][cell]),
+                        &rules.causes,
+                    )
+                    .ok_or_else(fail)?,
                 );
             }
         }
@@ -375,7 +429,7 @@ pub fn hour(
     rules: &Rules,
     place: &mut PlaceState,
     named: &[Population],
-    cold: &[[ck_sim::exact_ratio::ExactRatio; 10]],
+    cold: &[[ExactRatio; 10]],
 ) -> Result<(), DataError> {
     let mut next = place.clone();
     hour_in_place(rules, &mut next, named, cold, None)?;
@@ -387,7 +441,7 @@ pub(crate) fn hour_in_place(
     rules: &Rules,
     place: &mut PlaceState,
     named: &[Population],
-    cold: &[[ck_sim::exact_ratio::ExactRatio; 10]],
+    cold: &[[ExactRatio; 10]],
     mut book: Option<&mut crate::contracts::ContractBook>,
 ) -> Result<(), DataError> {
     if named.len() != place.pops.len() || cold.len() != named.len() {
@@ -520,7 +574,7 @@ pub fn opening_pop(
         .iter()
         .position(|c| c.id == "cold")
         .ok_or_else(fail)?;
-    let zero = ck_sim::exact_ratio::ExactRatio::ZERO;
+    let zero = ExactRatio::ZERO;
     let mut next = pop.clone();
     for slot in &mut next.death_plans.cells {
         if slot.is_some() {
@@ -581,7 +635,7 @@ pub(crate) fn hour_at_temperature_in_place(
             .cold_state
             .hour(&rules.cold, temperature_tenths, clothing)
             .ok_or_else(fail)?;
-        let mut amounts = std::array::from_fn(|_| ck_sim::exact_ratio::ExactRatio::ZERO);
+        let mut amounts = std::array::from_fn(|_| ExactRatio::ZERO);
         for stage in [
             Stage::Infant,
             Stage::Child,
@@ -599,7 +653,7 @@ pub(crate) fn hour_at_temperature_in_place(
                     clothing,
                 )
                 .ok_or_else(fail)?
-                    * BigInt::from(1_000_000);
+                    * ExactRatio::from(1_000_000_u64);
             }
         }
         cold.push(amounts);

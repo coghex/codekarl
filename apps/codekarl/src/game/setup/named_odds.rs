@@ -1,9 +1,6 @@
 //! Hourly named mortality, prepared against immutable place snapshots.
 
-use std::{
-    collections::{BTreeMap, HashMap},
-    io,
-};
+use std::{collections::BTreeMap, io};
 
 use ck_characters::{Character, CharacterStore, cycle::HourlyDeathOdds, mortality};
 use ck_economy::{PlaceState, Rules, population::Population};
@@ -11,9 +8,9 @@ use ck_sim::{Date, GameTime, exact_ratio::ExactRatio};
 use rayon::prelude::{IntoParallelIterator, ParallelIterator};
 
 type OddsError = Box<dyn std::error::Error + Send + Sync>;
-type Group<'a> = (&'a str, Vec<(usize, &'a Character)>);
-type OddsRow = (usize, u64, Vec<(String, ExactRatio)>);
-type GroupResult = Result<Vec<OddsRow>, (usize, OddsError)>;
+type Group<'a> = (&'a str, Vec<&'a Character>);
+type OddsRow = (u64, Vec<(String, ExactRatio)>);
+type GroupResult = Result<Vec<OddsRow>, (u64, OddsError)>;
 
 pub(super) fn prepare(
     rules: &Rules,
@@ -24,20 +21,12 @@ pub(super) fn prepare(
     when: GameTime,
     seed: u64,
 ) -> Result<HourlyDeathOdds, OddsError> {
-    // CharacterStore itself stays on the caller. Retain the global traversal
-    // ordinal even when a person's place has no matching snapshot.
-    let mut groups = HashMap::<&str, Vec<(usize, &Character)>>::with_capacity(places.len());
-    for (ordinal, person) in characters.iter().enumerate() {
-        groups
-            .entry(person.pop.place.as_str())
-            .or_default()
-            .push((ordinal, person));
-    }
-    let count: usize = groups.values().map(Vec::len).sum();
+    // CharacterStore::live is ordered by ascending character ID, so `person.id` preserves
+    // the exact canonical traversal order for earliest-error selection without an ordinal map.
+    let groups = characters.live_groups_by_pop_place();
     let places = super::first_places_by_id(places);
     let rules_bound = mortality::HourlyRulesBound::new(rules);
     let today = when.date().ok();
-    let groups: Vec<_> = groups.into_iter().collect();
     let calculate = |group| {
         prepare_group(
             rules,
@@ -56,31 +45,27 @@ pub(super) fn prepare(
     } else {
         groups.into_par_iter().map(calculate).collect()
     };
-    // Join all groups, then preserve the first failure of the original walk.
-    // On success put every owned row in its original insertion position.
-    let mut earliest: Option<(usize, OddsError)> = None;
-    let mut ordered: Vec<_> = (0..count).map(|_| None).collect();
+    // Join all groups, preserving the earliest failure in ascending character-ID order.
+    let mut earliest: Option<(u64, OddsError)> = None;
+    let mut odds = HourlyDeathOdds::new();
     for result in results {
         match result {
             Ok(rows) => {
-                for (ordinal, id, chances) in rows {
-                    ordered[ordinal] = Some((id, chances));
+                if earliest.is_none() {
+                    for (id, chances) in rows {
+                        odds.insert(id, chances);
+                    }
                 }
             }
-            Err((ordinal, error)) => {
-                if earliest.as_ref().is_none_or(|(first, _)| ordinal < *first) {
-                    earliest = Some((ordinal, error));
+            Err((id, error)) => {
+                if earliest.as_ref().is_none_or(|(first, _)| id < *first) {
+                    earliest = Some((id, error));
                 }
             }
         }
     }
     if let Some((_, error)) = earliest {
         return Err(error);
-    }
-    let mut odds = HourlyDeathOdds::new();
-    for row in ordered {
-        let (id, chances) = row.expect("every live character has one odds row");
-        odds.insert(id, chances);
     }
     Ok(odds)
 }
@@ -100,9 +85,11 @@ fn prepare_group(
     seed: u64,
     (key, people): Group<'_>,
 ) -> GroupResult {
-    // A missing per-place input would fail at this group's first person.
-    let first = people[0].0;
-    let missing = |message| (first, io::Error::other(message).into());
+    // A missing per-place input fails at this group's lowest character ID.
+    let Some(first_id) = people.iter().map(|p| p.id).min() else {
+        return Ok(Vec::new());
+    };
+    let missing = |message| (first_id, io::Error::other(message).into());
     let place = places
         .get(key)
         .copied()
@@ -116,7 +103,8 @@ fn prepare_group(
     let mut rates =
         mortality::PopulationRates::with_rules_bound(rules, rules_bound, temperature, when, today);
     let mut rows = Vec::with_capacity(people.len());
-    for (ordinal, person) in people {
+    let mut earliest_error: Option<(u64, OddsError)> = None;
+    for person in people {
         let chances = if mortality::provably_misses(
             rules,
             place,
@@ -129,7 +117,7 @@ fn prepare_group(
         ) {
             Vec::new()
         } else {
-            mortality::hourly_odds_cached(
+            match mortality::hourly_odds_cached(
                 rules,
                 place,
                 place_census,
@@ -138,10 +126,23 @@ fn prepare_group(
                 temperature,
                 None,
                 &mut rates,
-            )
-            .map_err(|error| (ordinal, Box::new(error) as OddsError))?
+            ) {
+                Ok(chances) => chances,
+                Err(error) => {
+                    if earliest_error
+                        .as_ref()
+                        .is_none_or(|(first, _)| person.id < *first)
+                    {
+                        earliest_error = Some((person.id, Box::new(error) as OddsError));
+                    }
+                    continue;
+                }
+            }
         };
-        rows.push((ordinal, person.id, chances));
+        rows.push((person.id, chances));
+    }
+    if let Some(error) = earliest_error {
+        return Err(error);
     }
     Ok(rows)
 }

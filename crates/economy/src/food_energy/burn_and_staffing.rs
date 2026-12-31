@@ -270,6 +270,15 @@ pub fn household_staffing(
     place: &crate::PlaceState,
     pop_index: usize,
 ) -> Option<([u64; 10], Vec<StaffedActivity>)> {
+    household_staffing_with(rules, place, pop_index, true)
+}
+
+fn household_staffing_with(
+    rules: &crate::Rules,
+    place: &crate::PlaceState,
+    pop_index: usize,
+    include_expeditions: bool,
+) -> Option<([u64; 10], Vec<StaffedActivity>)> {
     use std::collections::BTreeMap;
     let pop = place.pops.get(pop_index)?;
     let mut counts = [0_u64; 10];
@@ -285,29 +294,31 @@ pub fn household_staffing(
         }
     }
     let mut away_jobs = BTreeMap::<(u32, String, usize), u64>::new();
-    for group in place
-        .trade
-        .expeditions
-        .iter()
-        .flat_map(|trip| &trip.groups)
-        .filter(|group| group.pop as usize == pop_index)
-    {
-        let mut total = 0_u64;
-        for row in &group.rows {
-            if row.flagged > row.count {
+    if include_expeditions {
+        for group in place
+            .trade
+            .expeditions
+            .iter()
+            .flat_map(|trip| &trip.groups)
+            .filter(|group| group.pop as usize == pop_index)
+        {
+            let mut total = 0_u64;
+            for row in &group.rows {
+                if row.flagged > row.count {
+                    return None;
+                }
+                let sex = usize::from(row.sex == Sex::Woman);
+                let cell = crate::deaths::DeathPlans::index(row.sex, Stage::Adult);
+                counts[cell] = counts[cell].checked_sub(row.count)?;
+                total = total.checked_add(row.count)?;
+                if let (Some(building), Some(job)) = (row.building, &row.job) {
+                    let entry = away_jobs.entry((building, job.clone(), sex)).or_default();
+                    *entry = entry.checked_add(row.count - row.flagged)?;
+                }
+            }
+            if total != group.count {
                 return None;
             }
-            let sex = usize::from(row.sex == Sex::Woman);
-            let cell = crate::deaths::DeathPlans::index(row.sex, Stage::Adult);
-            counts[cell] = counts[cell].checked_sub(row.count)?;
-            total = total.checked_add(row.count)?;
-            if let (Some(building), Some(job)) = (row.building, &row.job) {
-                let entry = away_jobs.entry((building, job.clone(), sex)).or_default();
-                *entry = entry.checked_add(row.count - row.flagged)?;
-            }
-        }
-        if total != group.count {
-            return None;
         }
     }
     let mut job_counts = BTreeMap::<(u32, String), [u64; 2]>::new();
@@ -393,9 +404,9 @@ pub fn household_burn(
 /// Burn to reserve for a household whose expedition members return.
 #[must_use]
 pub fn all_home_burn(rules: &crate::Rules, place: &crate::PlaceState, pop: usize) -> Option<u64> {
-    let mut at_home = place.clone();
-    at_home.trade.expeditions.clear();
-    Some(household_burn(rules, &at_home, pop)?.total)
+    let (counts, jobs) = household_staffing_with(rules, place, pop, false)?;
+    let pop = place.pops.get(pop)?;
+    Some(cohort_burn(&rules.food_energy, counts, &pop_grams(rules, pop)?, &jobs)?.total)
 }
 
 /// Move the man's weight by the whole balance of a day (CK-538 rule 15). The balance is the kcal carried plus the kcal

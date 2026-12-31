@@ -7,9 +7,8 @@ use crate::{
     population::{Population, Sex, Stage},
 };
 use ck_sim::exact_ratio::ExactRatio;
-use num_bigint::BigInt;
 use rayon::prelude::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 fn fail() -> DataError {
     missing_data(
@@ -44,51 +43,51 @@ pub struct Reintroduction {
     pub sea_access: bool,
 }
 
-fn disease_cell(
+fn plague_cell(
     pop: &crate::PopState,
-    id: &str,
+    form: usize,
     cell: usize,
     count: u64,
 ) -> Result<(DiseaseCell, u32), DataError> {
-    if id == "plague_bubonic" || id == "plague_pneumonic" {
-        let form = usize::from(id == "plague_pneumonic");
-        let source = &pop.disease_state.plague[cell];
-        let total = [
-            source.susceptible,
-            source.bubonic,
-            source.pneumonic,
-            source.immune,
-        ]
-        .into_iter()
-        .try_fold(0_u64, u64::checked_add)
+    let source = &pop.disease_state.plague[cell];
+    let total = source
+        .susceptible
+        .checked_add(source.bubonic)
+        .and_then(|s| s.checked_add(source.pneumonic))
+        .and_then(|s| s.checked_add(source.immune))
         .ok_or_else(fail)?;
-        if total != count {
-            return Err(fail());
-        }
-        Ok((
-            DiseaseCell::new(
-                source.susceptible,
-                if form == 0 {
-                    source.bubonic
-                } else {
-                    source.pneumonic
-                },
-                source.immune,
-            ),
-            pop.disease_state.plague_introduction_ppm[form],
-        ))
-    } else {
-        let track = pop.disease_state.diseases.get(id).ok_or_else(fail)?;
-        let source = &track.cells[cell];
-        let total = [source.susceptible, source.infected, source.immune]
-            .into_iter()
-            .try_fold(0_u64, u64::checked_add)
-            .ok_or_else(fail)?;
-        if total != count {
-            return Err(fail());
-        }
-        Ok((source.clone(), track.introduction_ppm))
+    if total != count {
+        return Err(fail());
     }
+    Ok((
+        DiseaseCell::new(
+            source.susceptible,
+            if form == 0 {
+                source.bubonic
+            } else {
+                source.pneumonic
+            },
+            source.immune,
+        ),
+        pop.disease_state.plague_introduction_ppm[form],
+    ))
+}
+
+fn track_cell(
+    track: &disease::DiseaseTrack,
+    cell: usize,
+    count: u64,
+) -> Result<(DiseaseCell, u32), DataError> {
+    let source = &track.cells[cell];
+    let total = source
+        .susceptible
+        .checked_add(source.infected)
+        .and_then(|s| s.checked_add(source.immune))
+        .ok_or_else(fail)?;
+    if total != count {
+        return Err(fail());
+    }
+    Ok((source.clone(), track.introduction_ppm))
 }
 
 /// Calculate all daily disease expectations without changing the place.
@@ -105,6 +104,21 @@ pub fn snapshot(
     crowding_pm: &[u64],
     imports: &BTreeMap<String, ExactRatio>,
 ) -> Result<Vec<CellPlan>, DataError> {
+    snapshot_with_home(rules, place, named, month, crowding_pm, imports).map(|(plans, _)| plans)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Computes disease pressure and per-cell expectations once alongside home totals."
+)]
+fn snapshot_with_home(
+    rules: &Rules,
+    place: &PlaceState,
+    named: &[Population],
+    month: u8,
+    crowding_pm: &[u64],
+    imports: &BTreeMap<String, ExactRatio>,
+) -> Result<(Vec<CellPlan>, Vec<u64>), DataError> {
     if named.len() != place.pops.len()
         || crowding_pm.len() != place.pops.len()
         || imports.values().any(|value| value < &ExactRatio::ZERO)
@@ -130,25 +144,31 @@ pub fn snapshot(
         Stage::Disabled,
         Stage::Elder,
     ];
-    let people = home
-        .iter()
-        .try_fold(0_u64, |total, pop| {
-            stages.iter().try_fold(total, |sum, &stage| {
-                [Sex::Man, Sex::Woman]
-                    .into_iter()
-                    .try_fold(sum, |sum, sex| sum.checked_add(pop.cell_count(sex, stage)))
-            })
-        })
-        .ok_or_else(fail)?;
-    let mut result = Vec::new();
+    let mut home_totals = Vec::with_capacity(home.len());
+    let mut people = 0_u64;
+    for pop in &home {
+        let mut pop_total = 0_u64;
+        for &stage in &stages {
+            for sex in [Sex::Man, Sex::Woman] {
+                pop_total = pop_total
+                    .checked_add(pop.cell_count(sex, stage))
+                    .ok_or_else(fail)?;
+            }
+        }
+        people = people.checked_add(pop_total).ok_or_else(fail)?;
+        home_totals.push(pop_total);
+    }
+    let mut pop_shares: Vec<Option<i64>> = vec![None; place.pops.len()];
+    let mut result = Vec::with_capacity(rules.diseases.disease.len() * place.pops.len() * 10);
     for row in &rules.diseases.disease {
         let plague = row.id == "plague_bubonic" || row.id == "plague_pneumonic";
         let form = usize::from(row.id == "plague_pneumonic");
         let mut pressure = imports.get(&row.id).cloned().unwrap_or(ExactRatio::ZERO);
+        let mut local_infected = 0_u128;
         for pop in &place.pops {
             if plague {
                 for cell in &pop.disease_state.plague {
-                    pressure += BigInt::from(if form == 0 {
+                    local_infected += u128::from(if form == 0 {
                         cell.bubonic
                     } else {
                         cell.pneumonic
@@ -157,24 +177,43 @@ pub fn snapshot(
             } else {
                 let track = pop.disease_state.diseases.get(&row.id).ok_or_else(fail)?;
                 for cell in &track.cells {
-                    pressure += BigInt::from(cell.infected);
+                    local_infected += u128::from(cell.infected);
                 }
             }
         }
+        if local_infected > 0 {
+            pressure += ExactRatio::from(local_infected);
+        }
         for (pop_index, pop) in place.pops.iter().enumerate() {
+            let track = if plague {
+                None
+            } else {
+                Some(pop.disease_state.diseases.get(&row.id).ok_or_else(fail)?)
+            };
             for stage in stages {
                 for sex in [Sex::Man, Sex::Woman] {
                     let cell_index = crate::deaths::DeathPlans::index(sex, stage);
                     let count = home[pop_index].cell_count(sex, stage);
-                    let (cell, introduction) = disease_cell(pop, &row.id, cell_index, count)?;
+                    let (cell, introduction) = match track {
+                        Some(track) => track_cell(track, cell_index, count)?,
+                        None => plague_cell(pop, form, cell_index, count)?,
+                    };
+                    let share = if let Some(cached) = pop_shares[pop_index] {
+                        cached
+                    } else {
+                        let computed =
+                            crate::body::share_billionths(rules, &pop.genetics, &pop.cell_weights)
+                                .ok_or_else(fail)?;
+                        pop_shares[pop_index] = Some(computed);
+                        computed
+                    };
                     let factors = disease::daily_factors_precise(
                         &rules.diseases,
                         row,
                         month,
                         sex,
                         stage,
-                        crate::body::share_billionths(rules, &pop.genetics, &pop.cell_weights)
-                            .ok_or_else(fail)?,
+                        share,
                         introduction,
                         crowding_pm[pop_index],
                         &pop.cold_state.cold_day,
@@ -199,37 +238,7 @@ pub fn snapshot(
     // The snapshot is built disease-first for pressure, but commits run pop then cell;
     // stable sorting keeps authored disease order within each cell.
     result.sort_by_key(|entry| (entry.pop, entry.cell));
-    Ok(result)
-}
-
-fn home_people(place: &PlaceState, named: &[Population]) -> Result<Vec<u64>, DataError> {
-    let stages = [
-        Stage::Infant,
-        Stage::Child,
-        Stage::Adult,
-        Stage::Disabled,
-        Stage::Elder,
-    ];
-    place
-        .pops
-        .iter()
-        .zip(named)
-        .enumerate()
-        .map(|(index, (pop, census))| {
-            let home = place
-                .trade
-                .anonymous_at_home(index, &pop.cells, census)
-                .ok_or_else(fail)?;
-            stages
-                .iter()
-                .try_fold(0_u64, |sum, &stage| {
-                    [Sex::Man, Sex::Woman]
-                        .into_iter()
-                        .try_fold(sum, |sum, sex| sum.checked_add(home.cell_count(sex, stage)))
-                })
-                .ok_or_else(fail)
-        })
-        .collect()
+    Ok((result, home_totals))
 }
 
 fn cell_parts(cell: usize) -> Option<(Sex, Stage)> {
@@ -519,18 +528,16 @@ pub(crate) fn apply_inner_in_place(
     imports: &BTreeMap<String, ExactRatio>,
     options: Option<&Reintroduction>,
 ) -> Result<Vec<CellPlan>, DataError> {
-    let plans = snapshot(rules, next, named, month, crowding_pm, imports)?;
-    let home = home_people(next, named)?;
+    let (plans, home) = snapshot_with_home(rules, next, named, month, crowding_pm, imports)?;
+    let mut disease_rows = HashMap::<&str, &crate::disease_data::Disease>::new();
+    for row in &rules.diseases.disease {
+        disease_rows.entry(row.id.as_str()).or_insert(row);
+    }
     let mut infected = BTreeMap::<(usize, String), u64>::new();
     let mut index = 0;
     while index < plans.len() {
         let plan = &plans[index];
-        let row = rules
-            .diseases
-            .disease
-            .iter()
-            .find(|row| row.id == plan.disease)
-            .ok_or_else(fail)?;
+        let row = *disease_rows.get(plan.disease.as_str()).ok_or_else(fail)?;
         let mut add = |pop: usize, id: &str, count: u64| -> Result<(), DataError> {
             let total = infected.entry((pop, id.to_owned())).or_default();
             *total = total.checked_add(count).ok_or_else(fail)?;
@@ -651,8 +658,10 @@ pub fn imports(
                 .ok_or_else(fail)?;
                 people = people.checked_add(count).ok_or_else(fail)?;
             }
-            *result.get_mut(&row.id).ok_or_else(fail)? +=
-                ExactRatio::new(BigInt::from(people) * share, 1000.into());
+            let entry = result.get_mut(&row.id).ok_or_else(fail)?;
+            if people > 0 {
+                *entry += ExactRatio::from_signed(i128::from(people) * i128::from(share), 1000);
+            }
         }
     }
     Ok(result)

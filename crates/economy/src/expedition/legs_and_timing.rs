@@ -29,6 +29,7 @@ pub enum Speed {
 
 impl Speed {
     /// [`Self::at`] as a fraction of machine whole numbers, or `None` when it cannot be held.
+    #[inline]
     fn at_whole(&self, pace_pm: u32) -> Option<Frac> {
         let scale = |speed: u64| {
             u128::from(speed)
@@ -38,19 +39,51 @@ impl Speed {
                 .max(1)
         };
         match self {
-            Self::Plain(speed) => Frac::new(scale(*speed), 1),
+            Self::Plain(speed) => Some(Frac {
+                n: scale(*speed),
+                d: 1,
+            }),
             Self::Road {
                 path,
                 road,
                 condition,
             } => {
-                let condition = u128::from((*condition).min(1000));
-                Frac::new(
-                    scale(*path)
-                        .checked_mul(1000 - condition)?
-                        .checked_add(scale(*road).checked_mul(condition)?)?,
-                    1000,
-                )
+                let condition = (*condition).min(1000);
+                if condition == 0 {
+                    return Some(Frac {
+                        n: scale(*path),
+                        d: 1,
+                    });
+                }
+                if condition == 1000 {
+                    return Some(Frac {
+                        n: scale(*road),
+                        d: 1,
+                    });
+                }
+                let c = u128::from(condition);
+                let num = scale(*path)
+                    .checked_mul(1000 - c)?
+                    .checked_add(scale(*road).checked_mul(c)?)?;
+                let rem = if let Ok(n64) = u64::try_from(num) {
+                    n64 % 1000
+                } else {
+                    u64::try_from(num % 1000).expect("remainder fits in u64")
+                };
+                let g = gcd_u64(rem, 1000);
+                if g == 1 {
+                    Some(Frac { n: num, d: 1000 })
+                } else if let Ok(n64) = u64::try_from(num) {
+                    Some(Frac {
+                        n: u128::from(n64 / g),
+                        d: u128::from(1000 / g),
+                    })
+                } else {
+                    Some(Frac {
+                        n: num / u128::from(g),
+                        d: u128::from(1000 / g),
+                    })
+                }
             }
         }
     }
@@ -408,7 +441,12 @@ impl Leg {
 
     /// [`Self::hours_whole`] as the fraction of machine whole numbers it is worked as.
     fn hours_frac(&self, pace_pm: u32) -> Option<Frac> {
-        let millionths = |value: &Hours| Frac::of(value).filter(|frac| 1_000_000 % frac.d == 0);
+        let millionths = |value: &Hours| {
+            Frac::of(value).filter(|frac| {
+                u32::try_from(frac.d)
+                    .is_ok_and(|d| d <= 1_000_000 && 1_000_000_u32.is_multiple_of(d))
+            })
+        };
         let mut sum = millionths(&self.fixed)?;
         for term in &self.terms {
             let part = millionths(&term.work)?.over(term.speed.at_whole(pace_pm)?)?;
@@ -483,49 +521,249 @@ struct Frac {
     d: u128,
 }
 
-fn gcd(mut a: u128, mut b: u128) -> u128 {
-    while b != 0 {
-        (a, b) = (b, a % b);
+#[inline]
+fn gcd_u64(mut u: u64, mut v: u64) -> u64 {
+    if u == 0 {
+        return v;
     }
-    a
+    if v == 0 {
+        return u;
+    }
+    let shift = (u | v).trailing_zeros();
+    u >>= u.trailing_zeros();
+    loop {
+        v >>= v.trailing_zeros();
+        if u > v {
+            std::mem::swap(&mut u, &mut v);
+        }
+        v -= u;
+        if v == 0 {
+            return u << shift;
+        }
+    }
+}
+
+#[inline]
+fn gcd_u128(mut u: u128, mut v: u128) -> u128 {
+    if u == 0 {
+        return v;
+    }
+    if v == 0 {
+        return u;
+    }
+    let shift = (u | v).trailing_zeros();
+    u >>= u.trailing_zeros();
+    loop {
+        v >>= v.trailing_zeros();
+        if let (Ok(u64_val), Ok(v64_val)) = (u64::try_from(u), u64::try_from(v)) {
+            return u128::from(gcd_u64(u64_val, v64_val)) << shift;
+        }
+        if u > v {
+            std::mem::swap(&mut u, &mut v);
+        }
+        v -= u;
+        if v == 0 {
+            return u << shift;
+        }
+    }
+}
+
+#[inline]
+fn div_exact_u128(value: u128, divisor: u128) -> u128 {
+    if divisor == 1 {
+        value
+    } else if let (Ok(v64), Ok(d64)) = (u64::try_from(value), u64::try_from(divisor)) {
+        u128::from(v64 / d64)
+    } else {
+        value / divisor
+    }
 }
 
 impl Frac {
-    fn new(n: u128, d: u128) -> Option<Self> {
-        if d == 0 {
-            return None;
-        }
-        let g = gcd(n, d).max(1);
-        Some(Self { n: n / g, d: d / g })
-    }
-
-    /// The fraction a value of unlimited size is, when it fits.
+    /// The fraction a value of unlimited size is, when it fits (already in lowest terms).
+    #[inline]
     fn of(value: &Hours) -> Option<Self> {
-        Self::new(
-            u128::try_from(value.numer()).ok()?,
-            u128::try_from(value.denom()).ok()?,
-        )
+        let (n, d) = value.unsigned_parts()?;
+        Some(Self { n, d })
     }
 
     /// The sum, or `None` when it cannot be held.
+    #[inline]
     fn plus(self, other: Self) -> Option<Self> {
-        let g = gcd(self.d, other.d).max(1);
-        let common = (self.d / g).checked_mul(other.d)?;
+        if other.n == 0 {
+            return Some(self);
+        }
+        if self.n == 0 {
+            return Some(other);
+        }
+        if self.d == other.d {
+            let n = self.n.checked_add(other.n)?;
+            if self.d == 1 {
+                return Some(Self { n, d: 1 });
+            }
+            let g = gcd_u128(n, self.d);
+            return Some(if g == 1 {
+                Self { n, d: self.d }
+            } else {
+                Self {
+                    n: div_exact_u128(n, g),
+                    d: div_exact_u128(self.d, g),
+                }
+            });
+        }
+        if other.d == 1 {
+            let n = self.n.checked_add(other.n.checked_mul(self.d)?)?;
+            return Some(Self { n, d: self.d });
+        }
+        if self.d == 1 {
+            let n = self.n.checked_mul(other.d)?.checked_add(other.n)?;
+            return Some(Self { n, d: other.d });
+        }
+        let g = gcd_u128(self.d, other.d);
+        if g == 1 {
+            let common = self.d.checked_mul(other.d)?;
+            let n = self
+                .n
+                .checked_mul(other.d)?
+                .checked_add(other.n.checked_mul(self.d)?)?;
+            return Some(Self { n, d: common });
+        }
+        let d1 = div_exact_u128(self.d, g);
+        let common = d1.checked_mul(other.d)?;
+        let d2 = div_exact_u128(other.d, g);
         let n = self
             .n
-            .checked_mul(common / self.d)?
-            .checked_add(other.n.checked_mul(common / other.d)?)?;
-        Self::new(n, common)
+            .checked_mul(d2)?
+            .checked_add(other.n.checked_mul(d1)?)?;
+        let rem = if let (Ok(n64), Ok(g64)) = (u64::try_from(n), u64::try_from(g)) {
+            u128::from(n64 % g64)
+        } else {
+            n % g
+        };
+        let g2 = gcd_u128(rem, g);
+        if g2 == 1 {
+            Some(Self { n, d: common })
+        } else {
+            Some(Self {
+                n: div_exact_u128(n, g2),
+                d: div_exact_u128(common, g2),
+            })
+        }
     }
 
     /// This over a speed (which is not zero), or `None` when the result cannot be held.
+    #[inline]
     fn over(self, speed: Self) -> Option<Self> {
         if speed.n == 0 {
             return None;
         }
-        Self::new(self.n.checked_mul(speed.d)?, self.d.checked_mul(speed.n)?)
+        if self.n == 0 {
+            return Some(Self { n: 0, d: 1 });
+        }
+        // Preserve the exact pre-reduction overflow contract for public `Leg::hours_whole`.
+        let _ = self.n.checked_mul(speed.d)?;
+        let _ = self.d.checked_mul(speed.n)?;
+        let g1 = gcd_u128(self.n, speed.n);
+        let g2 = if self.d == 1 || speed.d == 1 {
+            1
+        } else {
+            gcd_u128(self.d, speed.d)
+        };
+        let n = div_exact_u128(self.n, g1) * div_exact_u128(speed.d, g2);
+        let d = div_exact_u128(self.d, g2) * div_exact_u128(speed.n, g1);
+        Some(Self { n, d })
     }
 }
 
 /// A plan's leg list is as long as the longest itinerary a game can hold, and no more.
 pub(crate) const MOST_LEGS: usize = 4096;
+
+#[cfg(test)]
+mod frac_tests {
+    use super::{Delays, Frac, Leg, Mode, Speed, Term, ratio};
+
+    #[test]
+    fn frac_arithmetic_and_road_speed_match_exact_ratio() {
+        let samples = [
+            (0_u128, 1_u128),
+            (1, 1),
+            (5, 1),
+            (1, 2),
+            (3, 4),
+            (5, 6),
+            (7, 12),
+            (11, 18),
+            (13, 35),
+            (999_999, 1_000_000),
+            (1, 1_000_000_007),
+        ];
+        for &(an, ad) in &samples {
+            let ea = ratio(an, ad);
+            let fa = Frac::of(&ea).expect("fits");
+            assert_eq!(ratio(fa.n, fa.d), ea);
+            for &(bn, bd) in &samples {
+                let eb = ratio(bn, bd);
+                let fb = Frac::of(&eb).expect("fits");
+                let sum = fa.plus(fb).expect("sum fits");
+                assert_eq!(ratio(sum.n, sum.d), &ea + &eb);
+                assert_eq!(super::gcd_u128(sum.n, sum.d), 1);
+                if bn != 0 {
+                    let quot = fa.over(fb).expect("quot fits");
+                    assert_eq!(ratio(quot.n, quot.d), &ea / &eb);
+                    assert_eq!(super::gcd_u128(quot.n, quot.d), 1);
+                } else {
+                    assert!(fa.over(fb).is_none());
+                }
+            }
+        }
+        for condition in [0_u16, 1, 250, 500, 750, 999, 1000, 1200] {
+            let road = Speed::Road {
+                path: 2_345,
+                road: 4_567,
+                condition,
+            };
+            for pace in [250_u32, 750, 1000, 1500] {
+                let whole = road.at_whole(pace).expect("road speed fits");
+                assert_eq!(super::gcd_u128(whole.n, whole.d), 1);
+                assert_eq!(ratio(whole.n, whole.d), road.at(pace));
+            }
+        }
+    }
+
+    #[test]
+    fn hours_whole_preserves_pre_reduction_overflow_contract() {
+        // Cross-cancellation in `Frac::over`: `u128::MAX` is divisible by 3, and the road speed
+        // at pace 1000 is 3/2, so `u128::MAX * 2` overflows before reduction even though the
+        // reduced quotient `(u128::MAX / 3) * 2` fits in `u128`.
+        let leg = Leg {
+            mode: Mode::Land,
+            terms: vec![Term {
+                work: ratio(u128::MAX, 1),
+                speed: Speed::Road {
+                    path: 1,
+                    road: 2,
+                    condition: 500,
+                },
+            }],
+            fixed: ratio(0, 1),
+            delays: Delays::Along,
+            key: [0; 4],
+            path: Vec::new(),
+            along: Vec::new(),
+            tide: None,
+        };
+        assert_eq!(leg.hours_whole(1000), None);
+        assert_eq!(leg.hours(1000), leg.hours_exact(1000));
+
+        // Common denominator overflow in `Frac::plus`: `d1 * d2` (~2.25e38) fits in `u128`
+        // and `d1 + d2` is even (`g2 = g = 2` would cancel `g`), yet `common = d1 * (2 * d2)`
+        // (~4.50e38) overflows `u128`, matching the original pre-reduction contract.
+        let d1 = 15_000_000_000_000_000_001_u128;
+        let d2 = 15_000_000_000_000_000_003_u128;
+        assert!(d1.checked_mul(d2).is_some());
+        assert!(d1.checked_mul(d2 * 2).is_none());
+        let a = Frac { n: 1, d: d1 * 2 };
+        let b = Frac { n: 1, d: d2 * 2 };
+        assert!(a.plus(b).is_none());
+    }
+}

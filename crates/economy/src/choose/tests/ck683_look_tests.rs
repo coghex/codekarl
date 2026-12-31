@@ -84,6 +84,8 @@ pub(super) fn look_with<R>(
             available: None,
             makeable: None,
             home_snapshot: &home.snapshot,
+            home_entry: &home,
+            own_food_parties: &BTreeMap::new(),
         },
         journey: &mut journey,
         observer: &mut (),

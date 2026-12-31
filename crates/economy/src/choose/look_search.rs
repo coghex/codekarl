@@ -1,10 +1,10 @@
 //! Look inputs, trader wants, and selection among destinations and plans.
 
 use super::{
-    BTreeMap, BigInt, Crew, DataError, EconomyState, Held, Hours, JourneyQuery, LookCache,
-    LookObserver, Makeable, Mode, Paces, Party, PlaceState, Plan, Rules, Shape, Trip, VehicleParts,
-    Way, Ways, choose_markets, fastest_paces, gather_destinations, heads_for_others, missing_data,
-    species_of, swap, trade, work_destination,
+    BTreeMap, BigInt, CachedPlace, Crew, DataError, EconomyState, FoodParty, Held, Hours,
+    JourneyQuery, LookCache, LookObserver, Makeable, Mode, Paces, Party, PlaceState, Plan, Rules,
+    Shape, Trip, VehicleParts, Way, Ways, choose_markets, fastest_paces, gather_destinations,
+    heads_for_others_with_supply, missing_data, species_of, swap, trade, work_destination,
 };
 use rayon::prelude::*;
 use std::fmt::Write as _;
@@ -532,6 +532,11 @@ impl Looker<'_> {
             .forecasts
             .as_ref()
             .expect("forecasts were read above");
+        let own_food_parties =
+            super::evaluation::precompute_own_food_parties(rules, place, pop, &shapes);
+        let home_entry = self.cache.places[home]
+            .as_ref()
+            .expect("home was read above");
         let input = LookInputs {
             rules,
             state,
@@ -545,10 +550,9 @@ impl Looker<'_> {
             cargo_goods: &cargo_goods(rules, &view),
             available: available.as_ref(),
             makeable: makeable.as_ref(),
-            home_snapshot: &self.cache.places[home]
-                .as_ref()
-                .expect("home was read above")
-                .snapshot,
+            home_snapshot: &home_entry.snapshot,
+            home_entry,
+            own_food_parties: &own_food_parties,
         };
         let work = |destination, cache: &LookCache, journey: &mut JourneyQuery<'_>| {
             work_destination(
@@ -675,29 +679,29 @@ impl Looker<'_> {
         view: &swap::TraderView,
     ) -> Result<Available, DataError> {
         let place = &self.state.places[home];
-        let (offered, locks) = {
-            let entry = self.cache.place_entry(self.rules, self.state, home)?;
-            (
-                entry.snapshot.place_totals().1.to_vec(),
-                entry.locks.clone(),
-            )
-        };
+        let entry = self.cache.place_entry(self.rules, self.state, home)?;
+        let offered = entry.snapshot.place_totals().1;
         let goods = offered
             .iter()
             .zip(&view.spare)
             .zip(&place.pops[pop].stock)
             .enumerate()
             .map(|(good, ((offered, own_spare), stock))| {
-                let available = locks.personal_available(pop, good, *stock).ok_or_else(|| {
-                    missing_data("trade.look".into(), "invalid estate stock lock")
-                })?;
+                let available = entry
+                    .locks
+                    .personal_available(pop, good, *stock)
+                    .ok_or_else(|| {
+                        missing_data("trade.look".into(), "invalid estate stock lock")
+                    })?;
                 Ok(offered
                     .saturating_sub(*own_spare)
                     .saturating_add(u128::from(available)))
             })
             .collect::<Result<Vec<_>, DataError>>()?;
         let mut animals = vec![0_u64; self.rules.herd_species.len()];
-        for row in heads_for_others(self.rules, place, &locks)? {
+        for row in
+            heads_for_others_with_supply(self.rules, place, entry.supply_view(place), &entry.locks)?
+        {
             for (sum, heads) in animals.iter_mut().zip(row) {
                 *sum = sum.saturating_add(heads);
             }
@@ -828,6 +832,9 @@ pub(super) struct LookInputs<'a> {
     /// What the trader can make a vehicle of, in play.
     pub(super) makeable: Option<&'a Makeable>,
     pub(super) home_snapshot: &'a swap::PlaceMarketSnapshot,
+    pub(super) home_entry: &'a CachedPlace,
+    /// Precomputed own-pop food parties (when `rest == 0`), shared read-only across destinations.
+    pub(super) own_food_parties: &'a BTreeMap<u64, Option<FoodParty>>,
 }
 
 /// The goods a trader has to spare for a cargo, in rules order. A live animal is no cargo.

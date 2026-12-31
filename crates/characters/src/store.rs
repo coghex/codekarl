@@ -430,6 +430,60 @@ impl CharacterStore {
     pub fn iter(&self) -> impl Iterator<Item = &Character> {
         self.live.values()
     }
+
+    /// Group live records by home pop place using the maintained `by_pop` index, avoiding
+    /// per-hour string hashing while preserving exact coverage of `live`.
+    #[must_use]
+    pub fn live_groups_by_pop_place(&self) -> Vec<(&str, Vec<&Character>)> {
+        if self.live.is_empty() {
+            return Vec::new();
+        }
+        let mut groups: Vec<(&str, Vec<&Character>)> = Vec::new();
+        let mut current: Option<(&str, Vec<&Character>)> = None;
+        let mut counted = 0_usize;
+        let mut stale = false;
+        for (pop, ids) in &self.by_pop {
+            if ids.is_empty() {
+                continue;
+            }
+            let place = pop.place.as_str();
+            if let Some((last_place, _)) = &current
+                && *last_place != place
+                && let Some(group) = current.take()
+                && !group.1.is_empty()
+            {
+                groups.push(group);
+            }
+            let (_, list) = current.get_or_insert_with(|| (place, Vec::with_capacity(ids.len())));
+            for id in ids {
+                if let Some(character) = self.live.get(id)
+                    && character.pop == *pop
+                {
+                    list.push(character);
+                    counted += 1;
+                } else {
+                    stale = true;
+                }
+            }
+        }
+        if let Some(group) = current
+            && !group.1.is_empty()
+        {
+            groups.push(group);
+        }
+        if stale || counted != self.live.len() {
+            // Defensive fallback if an external test mutated `live` without `by_pop`.
+            let mut by_place: BTreeMap<&str, Vec<&Character>> = BTreeMap::new();
+            for character in self.live.values() {
+                by_place
+                    .entry(character.pop.place.as_str())
+                    .or_default()
+                    .push(character);
+            }
+            return by_place.into_iter().collect();
+        }
+        groups
+    }
     /// Count living named people by pop, sex and exact life stage.
     ///
     /// # Errors
@@ -1032,5 +1086,55 @@ mod census_tests {
         reversed.put(test_character(1, "zeta", invalid_birth, false));
         reversed.put(test_character(2, "alpha", adult_birth, true));
         assert_eq!(reversed.population_census(when), Err(Error::Event));
+    }
+
+    #[test]
+    fn live_groups_by_pop_place_covers_all_live_characters_across_pops() {
+        let birth = GameTime::from_date(Date {
+            year: 738,
+            month: 1,
+            day: 1,
+            hour: 0,
+        })
+        .unwrap();
+        let mut store = CharacterStore::default();
+        let mut c1 = test_character(1, "beta", birth, false);
+        c1.pop.slot = 1;
+        let mut c2 = test_character(2, "alpha", birth, false);
+        c2.pop.slot = 0;
+        let mut c3 = test_character(3, "beta", birth, false);
+        c3.pop.slot = 0;
+        let mut c4 = test_character(4, "alpha", birth, false);
+        c4.pop.slot = 2;
+        for c in [c1, c2, c3, c4] {
+            store.put(c);
+        }
+        let groups = store.live_groups_by_pop_place();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].0, "alpha");
+        let alpha_ids: Vec<u64> = groups[0].1.iter().map(|c| c.id).collect();
+        assert_eq!(alpha_ids, vec![2, 4]);
+        assert_eq!(groups[1].0, "beta");
+        let beta_ids: Vec<u64> = groups[1].1.iter().map(|c| c.id).collect();
+        assert_eq!(beta_ids, vec![3, 1]);
+
+        // Index drift where two same-place slots both index character 2 while character 4 is
+        // omitted keeps total indexed entries equal to `live.len()`; exact `PopLocator` check
+        // must detect the mismatch and fall back to returning every live character once.
+        let alpha_slot_2 = PopLocator {
+            place: "alpha".to_owned(),
+            slot: 2,
+        };
+        let drifted = store.by_pop.get_mut(&alpha_slot_2).unwrap();
+        drifted.remove(&4);
+        drifted.insert(2);
+        let fallback = store.live_groups_by_pop_place();
+        assert_eq!(fallback.len(), 2);
+        assert_eq!(fallback[0].0, "alpha");
+        let alpha_fallback: Vec<u64> = fallback[0].1.iter().map(|c| c.id).collect();
+        assert_eq!(alpha_fallback, vec![2, 4]);
+        assert_eq!(fallback[1].0, "beta");
+        let beta_fallback: Vec<u64> = fallback[1].1.iter().map(|c| c.id).collect();
+        assert_eq!(beta_fallback, vec![1, 3]);
     }
 }

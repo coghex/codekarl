@@ -2,24 +2,62 @@
 
 use super::{Big, BigInt, ExactRatio, Ordering};
 
-pub(crate) fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
-    if a == 0 {
-        return b;
+#[inline]
+fn gcd_u64(mut u: u64, mut v: u64) -> u64 {
+    if u == 0 {
+        return v;
     }
-    if b == 0 {
-        return a;
+    if v == 0 {
+        return u;
     }
-    while a > u128::from(u64::MAX) || b > u128::from(u64::MAX) {
-        (a, b) = (b, a % b);
-        if b == 0 {
-            return a;
+    let shift = (u | v).trailing_zeros();
+    u >>= u.trailing_zeros();
+    loop {
+        v >>= v.trailing_zeros();
+        if u > v {
+            std::mem::swap(&mut u, &mut v);
+        }
+        v -= u;
+        if v == 0 {
+            return u << shift;
         }
     }
-    let (mut x, mut y) = (u64::try_from(a).unwrap_or(0), u64::try_from(b).unwrap_or(0));
-    while y != 0 {
-        (x, y) = (y, x % y);
+}
+
+#[inline]
+pub(crate) fn gcd_u128(mut u: u128, mut v: u128) -> u128 {
+    if u == 0 {
+        return v;
     }
-    u128::from(x)
+    if v == 0 {
+        return u;
+    }
+    let shift = (u | v).trailing_zeros();
+    u >>= u.trailing_zeros();
+    loop {
+        v >>= v.trailing_zeros();
+        if let (Ok(u64_val), Ok(v64_val)) = (u64::try_from(u), u64::try_from(v)) {
+            return u128::from(gcd_u64(u64_val, v64_val)) << shift;
+        }
+        if u > v {
+            std::mem::swap(&mut u, &mut v);
+        }
+        v -= u;
+        if v == 0 {
+            return u << shift;
+        }
+    }
+}
+
+#[inline]
+fn div_exact_u128(value: u128, divisor: u128) -> u128 {
+    if divisor == 1 {
+        value
+    } else if let (Ok(v64), Ok(d64)) = (u64::try_from(value), u64::try_from(divisor)) {
+        u128::from(v64 / d64)
+    } else {
+        value / divisor
+    }
 }
 
 /// Exact 256-bit product `(hi, lo)` of two `u128` values, never overflowing.
@@ -67,11 +105,7 @@ impl Fraction {
         }
         // Most quantities fit 128 bits, where reduction avoids heap allocation altogether.
         if let (Some(n), Some(d)) = (numerator.to_u128(), denominator.to_u128()) {
-            let g = gcd_u128(n, d);
-            return Self {
-                numerator: Big::new(n / g),
-                denominator: Big::new(d / g),
-            };
+            return Self::ratio(n, d);
         }
         let mut a = numerator.clone();
         let mut b = denominator.clone();
@@ -131,15 +165,27 @@ impl Fraction {
             denominator: Big::new(1),
         }
     }
+    #[inline]
+    fn reduced(n: u128, d: u128) -> Self {
+        Self {
+            numerator: Big::new(n),
+            denominator: Big::new(d),
+        }
+    }
+
     pub(crate) fn ratio(n: u128, d: u128) -> Self {
         assert_ne!(d, 0, "zero denominator");
         if n == 0 {
             return Self::integer(0);
         }
+        if d == 1 {
+            return Self::reduced(n, 1);
+        }
         let g = gcd_u128(n, d);
-        Self {
-            numerator: Big::new(n / g),
-            denominator: Big::new(d / g),
+        if g == 1 {
+            Self::reduced(n, d)
+        } else {
+            Self::reduced(div_exact_u128(n, g), div_exact_u128(d, g))
         }
     }
     pub(crate) fn add(&self, other: &Self) -> Self {
@@ -163,15 +209,60 @@ impl Fraction {
             other.numerator.to_u128(),
             other.denominator.to_u128(),
         ) {
-            let g = gcd_u128(d1, d2);
-            let (d1_g, d2_g) = (d1 / g, d2 / g);
-            if let (Some(a), Some(b), Some(den)) = (
-                n1.checked_mul(d2_g),
-                n2.checked_mul(d1_g),
-                d1_g.checked_mul(d2),
-            ) && let Some(num) = a.checked_add(b)
-            {
-                return Self::ratio(num, den);
+            if d1 == d2 {
+                if let Some(num) = n1.checked_add(n2) {
+                    return if d1 == 1 {
+                        Self::reduced(num, 1)
+                    } else {
+                        Self::ratio(num, d1)
+                    };
+                }
+            } else if d2 == 1 {
+                if let Some(rhs) = n2.checked_mul(d1)
+                    && let Some(num) = n1.checked_add(rhs)
+                {
+                    return Self::reduced(num, d1);
+                }
+            } else if d1 == 1 {
+                if let Some(lhs) = n1.checked_mul(d2)
+                    && let Some(num) = lhs.checked_add(n2)
+                {
+                    return Self::reduced(num, d2);
+                }
+            } else {
+                let g = gcd_u128(d1, d2);
+                if g == 1 {
+                    if let (Some(a), Some(b), Some(den)) =
+                        (n1.checked_mul(d2), n2.checked_mul(d1), d1.checked_mul(d2))
+                        && let Some(num) = a.checked_add(b)
+                    {
+                        return Self::reduced(num, den);
+                    }
+                } else {
+                    let (d1_g, d2_g) = (div_exact_u128(d1, g), div_exact_u128(d2, g));
+                    if let (Some(a), Some(b), Some(den_no_g)) = (
+                        n1.checked_mul(d2_g),
+                        n2.checked_mul(d1_g),
+                        d1_g.checked_mul(d2_g),
+                    ) && let Some(num) = a.checked_add(b)
+                    {
+                        let rem = if let (Ok(n64), Ok(g64)) = (u64::try_from(num), u64::try_from(g))
+                        {
+                            u128::from(n64 % g64)
+                        } else {
+                            num % g
+                        };
+                        let g2 = gcd_u128(rem, g);
+                        let (n_red, g_rem) = if g2 == 1 {
+                            (num, g)
+                        } else {
+                            (div_exact_u128(num, g2), div_exact_u128(g, g2))
+                        };
+                        if let Some(den) = den_no_g.checked_mul(g_rem) {
+                            return Self::reduced(n_red, den);
+                        }
+                    }
+                }
             }
         }
         Self::new(
@@ -202,14 +293,58 @@ impl Fraction {
             other.numerator.to_u128(),
             other.denominator.to_u128(),
         ) {
-            let g = gcd_u128(d1, d2);
-            let (d1_g, d2_g) = (d1 / g, d2 / g);
-            if let (Some(a), Some(b), Some(den)) = (
-                n1.checked_mul(d2_g),
-                n2.checked_mul(d1_g),
-                d1_g.checked_mul(d2),
-            ) {
-                return a.checked_sub(b).map(|num| Self::ratio(num, den));
+            if d1 == d2 {
+                return n1.checked_sub(n2).map(|num| {
+                    if d1 == 1 {
+                        Self::reduced(num, 1)
+                    } else {
+                        Self::ratio(num, d1)
+                    }
+                });
+            } else if d2 == 1 {
+                if let Some(rhs) = n2.checked_mul(d1) {
+                    return n1.checked_sub(rhs).map(|num| Self::reduced(num, d1));
+                }
+            } else if d1 == 1 {
+                if let Some(lhs) = n1.checked_mul(d2) {
+                    return lhs.checked_sub(n2).map(|num| Self::reduced(num, d2));
+                }
+            } else {
+                let g = gcd_u128(d1, d2);
+                if g == 1 {
+                    if let (Some(a), Some(b), Some(den)) =
+                        (n1.checked_mul(d2), n2.checked_mul(d1), d1.checked_mul(d2))
+                    {
+                        return a.checked_sub(b).map(|num| Self::reduced(num, den));
+                    }
+                } else {
+                    let (d1_g, d2_g) = (div_exact_u128(d1, g), div_exact_u128(d2, g));
+                    if let (Some(a), Some(b), Some(den_no_g)) = (
+                        n1.checked_mul(d2_g),
+                        n2.checked_mul(d1_g),
+                        d1_g.checked_mul(d2_g),
+                    ) {
+                        let num = a.checked_sub(b)?;
+                        if num == 0 {
+                            return Some(Self::integer(0));
+                        }
+                        let rem = if let (Ok(n64), Ok(g64)) = (u64::try_from(num), u64::try_from(g))
+                        {
+                            u128::from(n64 % g64)
+                        } else {
+                            num % g
+                        };
+                        let g2 = gcd_u128(rem, g);
+                        let (n_red, g_rem) = if g2 == 1 {
+                            (num, g)
+                        } else {
+                            (div_exact_u128(num, g2), div_exact_u128(g, g2))
+                        };
+                        if let Some(den) = den_no_g.checked_mul(g_rem) {
+                            return Some(Self::reduced(n_red, den));
+                        }
+                    }
+                }
             }
         }
         self.numerator
@@ -236,13 +371,13 @@ impl Fraction {
             other.numerator.to_u128(),
             other.denominator.to_u128(),
         ) {
-            let g1 = gcd_u128(n1, d2);
-            let g2 = gcd_u128(n2, d1);
+            let g1 = if d2 == 1 { 1 } else { gcd_u128(n1, d2) };
+            let g2 = if d1 == 1 { 1 } else { gcd_u128(n2, d1) };
             if let (Some(num), Some(den)) = (
-                (n1 / g1).checked_mul(n2 / g2),
-                (d1 / g2).checked_mul(d2 / g1),
+                div_exact_u128(n1, g1).checked_mul(div_exact_u128(n2, g2)),
+                div_exact_u128(d1, g2).checked_mul(div_exact_u128(d2, g1)),
             ) {
-                return Self::ratio(num, den);
+                return Self::reduced(num, den);
             }
         }
         Self::new(
@@ -267,12 +402,16 @@ impl Fraction {
             other.denominator.to_u128(),
         ) {
             let g1 = gcd_u128(n1, n2);
-            let g2 = gcd_u128(d2, d1);
+            let g2 = if d1 == 1 || d2 == 1 {
+                1
+            } else {
+                gcd_u128(d2, d1)
+            };
             if let (Some(num), Some(den)) = (
-                (n1 / g1).checked_mul(d2 / g2),
-                (d1 / g2).checked_mul(n2 / g1),
+                div_exact_u128(n1, g1).checked_mul(div_exact_u128(d2, g2)),
+                div_exact_u128(d1, g2).checked_mul(div_exact_u128(n2, g1)),
             ) {
-                return Self::ratio(num, den);
+                return Self::reduced(num, den);
             }
         }
         Self::new(
@@ -364,4 +503,88 @@ impl SignedFraction {
 
 pub(crate) fn as_rational(value: &Fraction) -> ExactRatio {
     value.to_exact_ratio()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Big, Fraction, gcd_u128};
+    use ck_sim::exact_ratio::ExactRatio;
+
+    #[test]
+    fn fraction_fast_paths_and_big_fallback_match_exact_ratio() {
+        let pairs: &[(u128, u128)] = &[
+            (0, 1),
+            (1, 1),
+            (7, 1),
+            (1, 2),
+            (5, 6),
+            (7, 12),
+            (11, 18),
+            (13, 35),
+            (1_000_000_007, 1_000_000_009),
+            (u128::from(u64::MAX), 3),
+            (u128::MAX - 1, 2),
+            (u128::MAX, 1),
+            (1, u128::MAX),
+        ];
+        let items: Vec<(Fraction, ExactRatio)> = pairs
+            .iter()
+            .map(|&(n, d)| (Fraction::ratio(n, d), ExactRatio::from_unsigned(n, d)))
+            .collect();
+        for (a, ea) in &items {
+            assert_eq!(a.to_exact_ratio(), *ea);
+            for (b, eb) in &items {
+                let sum = a.add(b);
+                assert_eq!(sum.to_exact_ratio(), ea + eb);
+                if let (Some(n), Some(d)) = (sum.numerator.to_u128(), sum.denominator.to_u128()) {
+                    assert_eq!(gcd_u128(n, d), 1);
+                }
+                let diff = a.sub(b);
+                if ea >= eb {
+                    let diff = diff.expect("a >= b");
+                    assert_eq!(diff.to_exact_ratio(), ea - eb);
+                    if let (Some(n), Some(d)) =
+                        (diff.numerator.to_u128(), diff.denominator.to_u128())
+                    {
+                        assert_eq!(gcd_u128(n, d), 1);
+                    }
+                } else {
+                    assert!(diff.is_none());
+                }
+                let prod = a.mul(b);
+                assert_eq!(prod.to_exact_ratio(), ea * eb);
+                if let (Some(n), Some(d)) = (prod.numerator.to_u128(), prod.denominator.to_u128()) {
+                    assert_eq!(gcd_u128(n, d), 1);
+                }
+                if !eb.is_zero() {
+                    let quot = a.div(b);
+                    assert_eq!(quot.to_exact_ratio(), ea / eb);
+                    if let (Some(n), Some(d)) =
+                        (quot.numerator.to_u128(), quot.denominator.to_u128())
+                    {
+                        assert_eq!(gcd_u128(n, d), 1);
+                    }
+                }
+            }
+        }
+        // Explicitly exercise > u128 overflow fallback in add/sub/mul/div.
+        let huge = Fraction::new(Big::new(u128::MAX).mul(&Big::new(3)), Big::new(2));
+        let half = Fraction::ratio(1, 2);
+        assert_eq!(
+            huge.add(&half).to_exact_ratio(),
+            huge.to_exact_ratio() + half.to_exact_ratio()
+        );
+        assert_eq!(
+            huge.sub(&half).expect("huge > half").to_exact_ratio(),
+            huge.to_exact_ratio() - half.to_exact_ratio()
+        );
+        assert_eq!(
+            huge.mul(&half).to_exact_ratio(),
+            huge.to_exact_ratio() * half.to_exact_ratio()
+        );
+        assert_eq!(
+            huge.div(&half).to_exact_ratio(),
+            huge.to_exact_ratio() / half.to_exact_ratio()
+        );
+    }
 }

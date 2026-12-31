@@ -131,18 +131,20 @@ impl PrimingFixture {
         )
     }
 
-    fn cached(
+    fn cached<'a>(
         &self,
         def: &BuildingType,
+        records: &'a [LevelRecord],
         source: &mut BuildingState,
         month: u8,
         needed: &[bool],
-        rows: &mut MonthOutputRows,
+        rows: &mut MonthOutputRows<'a>,
     ) -> Result<(), DataError> {
         prime_forecast_raw_cached(
             &self.rules,
             &self.place,
             def,
+            records,
             source,
             month,
             &crate::FarmlandQuality::uniform(1000),
@@ -201,8 +203,15 @@ fn ck628_priming_sums_repeats_before_flooring_and_shares_exact_rows() {
     let mut cached = original.clone();
     let mut rows = MonthOutputRows::default();
     f.dense(f.def(), &mut dense, 12).unwrap();
-    f.cached(f.def(), &mut cached, 12, &needed, &mut rows)
-        .unwrap();
+    f.cached(
+        f.def(),
+        &original.level_records,
+        &mut cached,
+        12,
+        &needed,
+        &mut rows,
+    )
+    .unwrap();
     assert_eq!(cached, dense);
     assert_eq!(cached.stock[oats], 1); // each mature fraction alone floors to zero
     assert_eq!(cached.stock[peas], 0); // zero supply in the needed class
@@ -239,8 +248,15 @@ fn ck628_priming_sums_repeats_before_flooring_and_shares_exact_rows() {
     let mut next_month = MonthOutputRows::default();
     let mut next = original.clone();
     let mut next_dense = original.clone();
-    f.cached(f.def(), &mut next, 11, &needed, &mut next_month)
-        .unwrap();
+    f.cached(
+        f.def(),
+        &original.level_records,
+        &mut next,
+        11,
+        &needed,
+        &mut next_month,
+    )
+    .unwrap();
     f.dense(f.def(), &mut next_dense, 11).unwrap();
     assert_eq!(next, next_dense);
     let index = next_month
@@ -273,6 +289,7 @@ fn ck628_raw_priming_preserves_storehouse_accounts_and_partial_receipts() {
     f.dense(f.def(), &mut dense, 12).unwrap();
     f.cached(
         f.def(),
+        &source.level_records,
         &mut cached,
         12,
         &needed,
@@ -297,11 +314,12 @@ fn ck628_raw_priming_preserves_storehouse_accounts_and_partial_receipts() {
     assert!(oats < vegetables);
     source.method_levels = vec![1];
     let mut dense = source.clone();
-    let mut cached = source;
+    let mut cached = source.clone();
     let dense_error = f.dense(f.def(), &mut dense, 12).unwrap_err();
     let cache_error = f
         .cached(
             f.def(),
+            &source.level_records,
             &mut cached,
             12,
             &needed,
@@ -334,8 +352,15 @@ fn ck628_raw_priming_preserves_no_demand_and_paused_only_demand() {
     let mut dense = source.clone();
     let mut rows = MonthOutputRows::default();
     f.dense(f.def(), &mut dense, 12).unwrap();
-    f.cached(f.def(), &mut source, 12, &needed, &mut rows)
-        .unwrap();
+    f.cached(
+        f.def(),
+        &dense.level_records,
+        &mut source,
+        12,
+        &needed,
+        &mut rows,
+    )
+    .unwrap();
     assert_eq!(source, dense);
     assert!(source.stock.iter().all(|v| *v == 0));
     let index = rows
@@ -357,6 +382,7 @@ fn ck628_raw_priming_preserves_no_demand_and_paused_only_demand() {
     let before = source.clone();
     f.cached(
         &no_demand,
+        &before.level_records,
         &mut source,
         12,
         &needed,
@@ -382,7 +408,14 @@ fn ck628_unrelated_output_error_after_hit_precedes_any_receipt() {
     let mut rows = MonthOutputRows::default();
     let mut dense = source.clone();
     let cache_error = f
-        .cached(&def, &mut source, 12, &needed, &mut rows)
+        .cached(
+            &def,
+            &before.level_records,
+            &mut source,
+            12,
+            &needed,
+            &mut rows,
+        )
         .unwrap_err();
     assert_eq!(cache_error, f.dense(&def, &mut dense, 12).unwrap_err());
     assert_eq!(
@@ -408,6 +441,7 @@ fn ck628_unrelated_output_error_after_hit_precedes_any_receipt() {
     let error = f
         .cached(
             &def,
+            &dense.level_records,
             &mut source,
             12,
             &needed,
