@@ -219,6 +219,11 @@ GUARDS_APP: tuple[Guard, ...] = (
         ("assets/ui/font/", "scripts/ui/main.lua"),
     ),
     Guard(
+        "apps/codekarl/src/readout_tests/standin_refusals.rs",
+        "rust.app",
+        ("assets/ui/font/",),
+    ),
+    Guard(
         "apps/codekarl/src/vm.rs",
         "rust.app",
         ("scripts/gameplay/main.lua",),

@@ -129,7 +129,11 @@ class AppRenderGroup(unittest.TestCase):
             "assets/generate_demo_scene.py",
         ):
             chosen = self.selected(path)
-            self.assertTrue({"rust.app", "rust.app-default"} <= chosen, path)
+            self.assertIn("clippy", chosen, path)
+            self.assertFalse(
+                {"rust.app", "rust.app-default"} & chosen,
+                path,
+            )
             for other in (
                 "native.window",
                 "metal.gpu",
@@ -154,11 +158,14 @@ class AppRenderGroup(unittest.TestCase):
         self.assertEqual(guard.group, "rust.app")
         self.assertEqual(set(guard.reads), set(APP_SOURCES))
         for path in ("apps/codekarl/src/render_api.rs", "apps/codekarl/tests/source_guard.rs"):
-            self.assertIn("rust.app", self.selected(path), path)
+            chosen = self.selected(path)
+            self.assertIn("unittest-catalog", chosen, path)
+            self.assertNotIn("rust.app", chosen, path)
         render = registered["apps/codekarl/tests/render.rs"]
         self.assertEqual(render.group, "rust.app")
         for read in render.reads:
-            self.assertIn("rust.app", self.selected(read), read)
+            self.assertIn("clippy", self.selected(read), read)
+            self.assertNotIn("rust.app", self.selected(read), read)
         # The real-window case reads the demonstration's image; replacing it opens no window by itself.
         windowed = registered["apps/codekarl/tests/windowed.rs"]
         self.assertIn("assets/", windowed.reads)

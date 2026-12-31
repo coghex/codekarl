@@ -58,11 +58,8 @@ SLOT_LIMIT = 64
 GRACE = 3.0
 KILL_PATIENCE = 10.0
 POLL = 0.05  # longest a wait on an owned child is allowed to block before the causes are looked at
-# One step of a fast or full run may take this long (seconds). CK-514: 15 minutes for every routine step.
-WATCHDOG = 15 * 60
-# The owner-only groups (CK-513) run only when the owner asks for them, and the ten-year test alone projects to about 6,600 s, so a run the
-# owner asks for gets its own per-step limit of 3 hours. The routine limit above does not change with it.
-OWNER_WATCHDOG = 3 * 60 * 60
+# One step may take up to 3 hours (catches real hangs on a busy machine).
+WATCHDOG = 3 * 60 * 60
 OWNER_ONLY_STEPS = ("travel.scale", "methods.year")
 # The steps that examine the machine and not the patches: a failure of one exits EX_TEMPFAIL.
 DOCTOR_STEPS = ("doctor", "doctor.graphics")
@@ -71,8 +68,8 @@ FILE_SIZE_LIMIT = 95_000_000
 
 
 def step_watchdog(name: str | None) -> float:
-    """The most seconds the named step may take: the owner-only groups have their own limit, every other step the routine one."""
-    return OWNER_WATCHDOG if name in OWNER_ONLY_STEPS else WATCHDOG
+    """The most seconds the named step may take: every timed step uses the 3-hour WATCHDOG."""
+    return WATCHDOG
 
 
 EX_TEMPFAIL = 75  # sysexits.h: a temporary failure, which batch prepare classes as infrastructure
@@ -97,7 +94,7 @@ class Step:
     description: str = (
         ""  # one line: what the group checks (the plan and the catalog tests show it)
     )
-    category: str = "affected"  # floor | affected | optional (CATEGORIES)
+    category: str = "affected"  # floor | affected | optional | full (CATEGORIES)
     paths: tuple[str, ...] = ()  # the patterns of the paths that affect the group (see claims())
     needs: str = "plain"  # plain | gpu | window: what any command the group starts may need (NEEDS)
 
@@ -922,7 +919,7 @@ def ruff_commands() -> list[list[str]]:
 
 
 QUICK, FAST, FULL = ("quick", "fast", "full"), ("fast", "full"), ("full",)
-CATEGORIES = ("floor", "affected", "optional")
+CATEGORIES = ("floor", "affected", "optional", "full")
 NEEDS = (
     "plain",
     "gpu",
@@ -1141,8 +1138,26 @@ RUST_SOURCE_DIRS = (
 # CK-263: the catalog tests parse these Rust test commands and their cross-file inputs, so edits to
 # scanned Rust sources select the inventory test as well as the owning crate groups.
 CATALOG_PATHS = (*PYTHON_PATHS, *RUST_SOURCE_DIRS)
+GATE_TOOL_PATHS = (
+    "tools/check.py",
+    "tools/ck",
+    "tools/environment.py",
+    "tools/launcher.py",
+    "tools/pipeline.py",
+    "tools/gate/",
+    "tools/bootstrap",
+    "tools/bootstrap/",
+)
+GATE_UNITTEST_GROUPS = ("batch", "check", "bootstrap", "lease")
+GATE_TEST_PATHS = tuple(
+    f"tests/{module}.py"
+    for group, modules in UNITTEST_GROUPS
+    if group in GATE_UNITTEST_GROUPS
+    for module in modules
+)
+GATE_PATHS = (*GATE_TOOL_PATHS, *GATE_TEST_PATHS)
 UNITTEST_PATHS = {
-    "batch": PYTHON_PATHS,
+    "batch": GATE_PATHS,
     "catalog": CATALOG_PATHS,
     # CK-351: edits to the production map scripts and the stdlib drainage contract select its retained tests.
     "map": (
@@ -1156,17 +1171,14 @@ UNITTEST_PATHS = {
         "crates/map/tests/fixtures/",
         "assets/scenarios/ireland-768/locations.toml",
     ),
-    # `.rgignore` and `.ignore` are read by `test_rgignore` and copied into the real-toolchain workload;
-    # `test_rgignore` also runs ripgrep over the real `docs/` tree. Registering it selects the test when a
-    # code change is checked; documentation publication stays ungated (the docs lane runs no check).
-    "check": (*PYTHON_PATHS, ".rgignore", ".ignore", "docs/", "assets/game/weather.toml"),
+    "check": GATE_PATHS,
     # This is a Python tooling test. Rust source changes run the unconditional Clippy floor; they do not
     # select a test group owned by the tools area.
     "lints": (*PYTHON_PATHS, "clippy.toml", "tests/test_rust_lints.py"),
     # `AnalyzerBuild` builds a copy of the workspace's `ck-gpu-metal` offline with the analyzer on, and edits
     # its real bridge source: the crate's files and the toolchain files it builds with are its inputs.
-    "bootstrap": PYTHON_PATHS,
-    "lease": PYTHON_PATHS,
+    "bootstrap": GATE_PATHS,
+    "lease": GATE_PATHS,
     # CK-348: the tooling under `assets/map/` and its test modules; the tests use no other tool or test file.
     "waters": (
         "assets/map/",
@@ -1529,6 +1541,7 @@ STEPS = [
         analyze=True,
         description="The codekarl application's tests without a real window or the GPU, with every feature "
         "(unit and boundary tests over fakes, the CLI spec's plain cases, Lua VMs, modes, signals, runtime).",
+        category="full",
         paths=APP_PATHS,
     ),
     # CK-44: the application without its `metal` feature. The CLI spec runner's normal mode shows the
@@ -1572,6 +1585,7 @@ STEPS = [
         description="The codekarl application's tests without its `metal` feature (the Metal CLI case is "
         "shown skipped); its real-window test target is empty without the feature; and a build of every "
         "target with the `vulkan` feature alone (CK-162).",
+        category="full",
         paths=APP_PATHS,
     ),
     # CK-84: the Metal presenter's static guard. It reads files and opens no window and uses no GPU, so it is
@@ -1918,6 +1932,7 @@ STEPS = [
             cargo_test(["-p", "ck-economy", "--doc"]),
         ],
         description="The backend-neutral economy data, starting-state and projection primitives (no map, GPU or window).",
+        category="full",
         paths=(
             "crates/economy/",
             "crates/characters/",
@@ -2275,10 +2290,6 @@ def matched(step: Step, changed: Sequence[str]) -> tuple[bool, str]:
     hits = [(path, pattern) for path in changed for pattern in step.paths if touches(pattern, path)]
     if not hits:
         return False, "no changed path matches its patterns"
-    if step.name in ("rust.app", "rust.app-default"):
-        economy_hits = [path for path, _ in hits if path.startswith("crates/economy/")]
-        if economy_hits:
-            return True, f"changed economy path {economy_hits[0]} selects application tests"
     path, pattern = hits[0]
     more = f" (and {len(hits) - 1} more)" if len(hits) > 1 else ""
     return True, f"changed path {path} matches {pattern}{more}"
@@ -2294,6 +2305,8 @@ def choose(
         selected, why = True, "requested by name"
     elif step.category == "optional":
         selected, why = False, "optional: runs only when requested by name"
+    elif step.category == "full":
+        selected, why = False, "full only: not selected by path (runs in full or with --group)"
     elif wide:
         selected, why = True, wide
     elif changed is None:

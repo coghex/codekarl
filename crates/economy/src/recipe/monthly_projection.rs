@@ -638,6 +638,14 @@ pub(crate) fn monthly_recipe_values(
     )
 }
 
+fn is_pure_milk_method(method: &crate::Method) -> bool {
+    !method.recipes.is_empty()
+        && method
+            .recipes
+            .iter()
+            .all(|recipe| matches!(recipe.input, RecipeInput::Milk(_)))
+}
+
 // Put the month's own milk in the forecast's source stock before its recipes.
 // Only pure milk methods are primed; mixed-kind work ordering is handled by the
 // daily allocation and must not be guessed here.
@@ -662,16 +670,7 @@ pub(crate) fn prime_forecast_milk(
         .level_records
         .iter()
         .filter_map(|record| definition.methods.get(record.method as usize));
-    let has_milk = active_methods.clone().any(|method| {
-        method
-            .recipes
-            .iter()
-            .any(|recipe| matches!(recipe.input, RecipeInput::Milk(_)))
-            && method
-                .recipes
-                .iter()
-                .all(|recipe| matches!(recipe.input, RecipeInput::Milk(_)))
-    });
+    let has_milk = active_methods.clone().any(is_pure_milk_method);
     let has_stock_recipe = active_methods.any(|method| {
         method
             .recipes
@@ -679,49 +678,67 @@ pub(crate) fn prime_forecast_milk(
             .any(|recipe| matches!(recipe.input, RecipeInput::Good(_) | RecipeInput::Class(_)))
     });
     if !has_milk || !has_stock_recipe {
-        return Ok(vec![(0, 0); rules.goods.len()]);
+        return Ok(Vec::new());
     }
-    let mut milk_definition = definition.clone();
-    for method in &mut milk_definition.methods {
-        if !method
-            .recipes
-            .iter()
-            .all(|recipe| matches!(recipe.input, RecipeInput::Milk(_)))
-        {
-            method.recipes.clear();
-        }
-    }
-    let mut source = projected.clone();
-    source.recipe_state.output_milli.clear();
-    source.recipe_state.output_fractions.clear();
     let mut output = vec![0; rules.goods.len()];
     let mut opened = vec![0; rules.goods.len()];
     let mut slaughter = vec![0; rules.herd_species.len()];
     let mut head_months = heads.to_vec();
-    settle_all_exact_with_nominal(
-        rules,
-        &milk_definition,
-        &mut source,
-        pools,
-        staffed,
-        1,
-        month_days,
-        manager,
-        month,
-        prices,
-        &mut output,
-        &mut opened,
-        &mut slaughter,
-        &mut head_months,
-        limits,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-    )?;
+    let can_run_in_place = super::milk_stands_alone(definition, projected)
+        && !definition.methods.iter().any(|method| {
+            is_pure_milk_method(method)
+                && projected.recipe_state.work_in_hand.contains_key(&method.id)
+        });
+    if can_run_in_place {
+        let saved_milli = std::mem::take(&mut projected.recipe_state.output_milli);
+        let saved_fractions = std::mem::take(&mut projected.recipe_state.output_fractions);
+        let result = super::pooled_settlement::settle_all_exact_pure_milk(
+            rules,
+            definition,
+            projected,
+            pools,
+            staffed,
+            1,
+            month_days,
+            manager,
+            month,
+            prices,
+            &mut output,
+            &mut opened,
+            &mut slaughter,
+            &mut head_months,
+            limits,
+        );
+        projected.recipe_state.output_milli = saved_milli;
+        projected.recipe_state.output_fractions = saved_fractions;
+        result?;
+    } else {
+        let mut source = projected.clone();
+        source.recipe_state.output_milli.clear();
+        source.recipe_state.output_fractions.clear();
+        super::pooled_settlement::settle_all_exact_pure_milk(
+            rules,
+            definition,
+            &mut source,
+            pools,
+            staffed,
+            1,
+            month_days,
+            manager,
+            month,
+            prices,
+            &mut output,
+            &mut opened,
+            &mut slaughter,
+            &mut head_months,
+            limits,
+        )?;
+    }
+    if output.iter().all(|&units| units == 0) {
+        return Ok(Vec::new());
+    }
     let mut primed = vec![(0, 0); rules.goods.len()];
+    let mut any_inserted = false;
     for (good, units) in output.into_iter().enumerate() {
         if units == 0 {
             continue;
@@ -735,7 +752,14 @@ pub(crate) fn prime_forecast_milk(
         } else {
             crate::receive_building(rules, projected, good, units)?
         };
-        primed[good] = (before, units - remainder);
+        let inserted = units - remainder;
+        if inserted > 0 {
+            any_inserted = true;
+        }
+        primed[good] = (before, inserted);
+    }
+    if !any_inserted {
+        return Ok(Vec::new());
     }
     Ok(primed)
 }
@@ -746,7 +770,16 @@ pub(crate) fn clear_primed_milk(
     primed: &[(u64, u64)],
     opened: &[u64],
 ) -> Result<Vec<u64>, DataError> {
-    if primed.len() != opened.len() || building.stock.len() != opened.len() {
+    if building.stock.len() != opened.len() {
+        return Err(missing_data(
+            "recipe.forecast".into(),
+            "primed stock dimensions differ",
+        ));
+    }
+    if primed.is_empty() {
+        return Ok(Vec::new());
+    }
+    if primed.len() != opened.len() {
         return Err(missing_data(
             "recipe.forecast".into(),
             "primed stock dimensions differ",
@@ -1080,4 +1113,189 @@ pub(crate) fn monthly_projection_with_tools(
         pools,
         staffed: nominal_staffed,
     })
+}
+
+#[cfg(test)]
+mod prime_milk_tests {
+    use super::*;
+
+    fn milk_and_cheese_fixture() -> (Rules, BuildingType, BuildingState, Vec<u64>) {
+        let rules = crate::fixtures::shipped();
+        let def = rules
+            .buildings
+            .iter()
+            .find(|b| b.id == "farm")
+            .expect("farm definition")
+            .clone();
+        let milking_idx = def
+            .methods
+            .iter()
+            .position(|m| m.id == "milking")
+            .expect("milking method");
+        let cheese_idx = def
+            .methods
+            .iter()
+            .position(|m| m.id == "cheese_making")
+            .expect("cheese_making method");
+        let cattle_idx = rules
+            .herd_species
+            .iter()
+            .position(|s| s.animal == "cattle")
+            .expect("cattle species");
+        let mut place = crate::fixtures::place(&rules, 1);
+        crate::fixtures::fishery(&rules, &mut place);
+        let mut building = place.buildings.remove(0);
+        let make_rec = |number: u32, method: usize| crate::LevelRecord {
+            ore_claim: None,
+            ore_factor_pm: 1000,
+            weight_pm: 1000,
+            boat: None,
+            boat_wear: crate::boat_wear::BoatWear::default(),
+            paused: false,
+            number,
+            method: u32::try_from(method).unwrap(),
+            ground: None,
+            paydays: 13,
+            paydays_at_pause: None,
+            paused_month: None,
+            unpaid_work: BTreeMap::new(),
+            unpaid_month: BTreeMap::new(),
+            upkeep_year: BTreeMap::new(),
+            shear_month: crate::upkeep::ShearMonth::default(),
+            last_switch: None,
+            byproduct_carries: BTreeMap::new(),
+        };
+        building.levels = 2;
+        building.method_levels = vec![0; def.methods.len()];
+        building.method_levels[milking_idx] = 1;
+        building.method_levels[cheese_idx] = 1;
+        building.level_records = vec![make_rec(0, milking_idx), make_rec(1, cheese_idx)].into();
+        building.herds = vec![0; rules.herd_species.len()];
+        building.herds[cattle_idx] = 10;
+        assert!(rules.peoples.milks("ulaid", "cattle"));
+        building.recipe_state.culture = Some("ulaid".into());
+        let prices: Vec<u64> = rules.goods.iter().map(|g| g.base_price * 1000).collect();
+        (rules, def, building, prices)
+    }
+
+    #[test]
+    fn prime_forecast_milk_preserves_pantry_spoilage_overflow_and_bad_fraction_errors() {
+        let (rules, def, base_building, prices) = milk_and_cheese_fixture();
+        let pools = crate::building_job_pools(&def, &base_building).unwrap();
+        let staffed: Vec<ExactRatio> = pools.iter().map(|p| ExactRatio::from(p.places)).collect();
+        let limits = vec![None; rules.herd_species.len()];
+        let heads: Vec<ExactRatio> = base_building
+            .herds
+            .iter()
+            .map(|&h| ExactRatio::from(h))
+            .collect();
+        let run = |building: &mut BuildingState| {
+            prime_forecast_milk(
+                &rules, &def, building, &pools, &staffed, 1000, 6, 30, &prices, &limits, &heads,
+            )
+        };
+
+        // Case 1: stock-recipe pantry entry with u64::MAX already spoiled must fail with loss overflow.
+        let mut overflow = base_building.clone();
+        overflow
+            .recipe_state
+            .pantry_milli
+            .insert("cow_milk".into(), 1);
+        overflow
+            .recipe_state
+            .spoiled_milli
+            .insert("cow_milk".into(), u64::MAX);
+        let err = run(&mut overflow).unwrap_err();
+        assert_eq!(err.entry, "recipe.loss");
+        assert_eq!(err.problem, "loss overflow");
+
+        // Case 2: malformed pantry fraction (zero denominator) must fail with exact recipe.fraction error.
+        let mut bad_frac = base_building.clone();
+        bad_frac.recipe_state.pantry_fractions.insert(
+            "cow_milk".into(),
+            crate::RecipeFraction {
+                numerator: vec![1],
+                denominator: vec![0],
+            },
+        );
+        let err = run(&mut bad_frac).unwrap_err();
+        assert_eq!(err.entry, "recipe.fraction");
+        assert_eq!(err.problem, "invalid fractional remainder");
+
+        // Case 3: unknown pantry good must fail with exact recipe.loss / unknown pantry good error.
+        let mut unknown = base_building.clone();
+        unknown
+            .recipe_state
+            .pantry_milli
+            .insert("__unknown_pantry_good__".into(), 1);
+        let err = run(&mut unknown).unwrap_err();
+        assert_eq!(err.entry, "recipe.loss");
+        assert_eq!(err.problem, "unknown pantry good");
+
+        // Case 4: non-recipe inputs (containers like hardwood on cheese_making) remain protected
+        // during priming even though cheese_making's recipes are filtered out, so saturated
+        // spoiled_milli on hardwood must NOT fail.
+        let mut protected_container = base_building;
+        protected_container
+            .recipe_state
+            .pantry_milli
+            .insert("hardwood".into(), 1);
+        protected_container
+            .recipe_state
+            .spoiled_milli
+            .insert("hardwood".into(), u64::MAX);
+        let primed = run(&mut protected_container)
+            .expect("hardwood container remains protected by cheese_making during milk priming");
+        assert!(
+            primed.iter().any(|&(_, inserted)| inserted > 0),
+            "expected at least one positive inserted milk unit"
+        );
+        assert_eq!(
+            protected_container
+                .recipe_state
+                .pantry_milli
+                .get("hardwood")
+                .copied(),
+            Some(1),
+            "in-place priming must not mutate pantry_milli"
+        );
+    }
+
+    #[test]
+    fn prime_forecast_milk_returns_empty_when_storage_rejects_all_milk() {
+        let (rules, def, mut building, prices) = milk_and_cheese_fixture();
+        let pools = crate::building_job_pools(&def, &building).unwrap();
+        let staffed: Vec<ExactRatio> = pools.iter().map(|p| ExactRatio::from(p.places)).collect();
+        let limits = vec![None; rules.herd_species.len()];
+        let heads: Vec<ExactRatio> = building
+            .herds
+            .iter()
+            .map(|&h| ExactRatio::from(h))
+            .collect();
+        // Fill indoor storage beyond capacity so every produced unit of milk is rejected.
+        let filler = rules
+            .goods
+            .iter()
+            .position(|g| !g.stacked_outside && g.volume_ml > 0)
+            .expect("indoor good");
+        building.stock[filler] = 1_000_000_000;
+        let primed = prime_forecast_milk(
+            &rules,
+            &def,
+            &mut building,
+            &pools,
+            &staffed,
+            1000,
+            6,
+            30,
+            &prices,
+            &limits,
+            &heads,
+        )
+        .unwrap();
+        assert!(
+            primed.is_empty(),
+            "rejected storage receipts must return empty primed vector"
+        );
+    }
 }

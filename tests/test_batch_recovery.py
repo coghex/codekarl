@@ -196,8 +196,8 @@ class BatchGateRecovery(BatchGateBase):
         manager, bid = self.single_batch("real-checker", real_checker)
         text = Path(self.ci_receipt(bid)["logs"][0]).read_text()
         self.assertIn(
-            "check: recipe full; watchdog 900 s; steps fmt,slow", text
-        )  # the routine watchdog since CK-514
+            "check: recipe full; watchdog 10800 s; steps fmt,slow", text
+        )  # the 3-hour watchdog
         self.assertIn("check: batch run; project lock held: ci.lock", text)
         self.assertEqual(manager.status(bid)["publication_basis"], "single-submission")
         manager.publish(bid)

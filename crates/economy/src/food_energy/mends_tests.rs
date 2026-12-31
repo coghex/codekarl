@@ -466,3 +466,168 @@ fn check_missing_vegetables_turns_to_cheese() {
         }]
     );
 }
+
+#[test]
+fn fewest_linear_matches_binary_search_fewest_across_edge_cases() {
+    struct LinearCase {
+        most: u128,
+        base: Amounts,
+        content: Amounts,
+        kcal: u128,
+        enough: Enough,
+        feeds: [bool; STORES],
+    }
+    let cases = [
+        // Single-store exact division and ceiling rounding.
+        LinearCase {
+            most: 100,
+            base: [10, 0, 0, 0, 0, 0],
+            content: [3, 0, 0, 0, 0, 0],
+            kcal: 10,
+            enough: [Some(100), None, None, None, None, None],
+            feeds: [true, false, false, false, false],
+        },
+        // Already satisfied at 0 units.
+        LinearCase {
+            most: 50,
+            base: [200, 0, 0, 0, 0, 0],
+            content: [5, 0, 0, 0, 0, 0],
+            kcal: 10,
+            enough: [Some(100), None, None, None, None, None],
+            feeds: [true, false, false, false, false],
+        },
+        // FIFTH store satisfied by whichever of vitamin D or calcium arrives sooner.
+        LinearCase {
+            most: 50,
+            base: [0, 0, 0, 0, 10, 0],
+            content: [0, 0, 0, 0, 1, 7],
+            kcal: 10,
+            enough: [None, None, None, None, Some(200), Some(140)],
+            feeds: [false, false, false, false, true],
+        },
+        // Unfillable store (None enough or zero content) clamps to `most`.
+        LinearCase {
+            most: 25,
+            base: [0, 0, 0, 0, 0, 0],
+            content: [0, 2, 0, 0, 0, 0],
+            kcal: 10,
+            enough: [Some(100), Some(50), None, None, None, None],
+            feeds: [true, true, false, false, false],
+        },
+        // Multiple stores: max of required units, clamped by `most`.
+        LinearCase {
+            most: 10,
+            base: [0, 0, 0, 0, 0, 0],
+            content: [2, 1, 0, 0, 0, 0],
+            kcal: 10,
+            enough: [Some(50), Some(300), None, None, None, None],
+            feeds: [true, true, false, false, false],
+        },
+    ];
+    for case in cases {
+        let linear = fewest_linear(
+            case.most,
+            &case.base,
+            &case.content,
+            case.kcal,
+            &case.enough,
+            case.feeds,
+        )
+        .unwrap();
+        let binary = fewest(case.most, |units| {
+            let mut amounts = case.base;
+            let added = units.checked_mul(case.kcal)?;
+            for (slot, &c) in amounts.iter_mut().zip(&case.content) {
+                *slot = slot.checked_add(c.checked_mul(added)?)?;
+            }
+            Some(filled(&amounts, &case.enough, case.feeds))
+        })
+        .unwrap();
+        assert_eq!(linear, binary);
+    }
+    // Overflow returns None so caller falls back to binary search.
+    assert_eq!(
+        fewest_linear(
+            10,
+            &[u128::MAX - 5, 0, 0, 0, 0, 0],
+            &[1, 0, 0, 0, 0, 0],
+            10,
+            &[Some(u128::MAX), None, None, None, None, None],
+            [true, false, false, false, false],
+        ),
+        None
+    );
+}
+
+#[test]
+fn fewest_linear_overflow_falls_back_to_binary_search_and_propagates_midpoint_overflow() {
+    // Production fallback through Plan::helping: upper bound `most` overflows `base + most * step`,
+    // while smaller representable unit counts succeed via binary-search `fewest` (matching direct `fewest`).
+    let mut case = Case::new(0);
+    let veg = case.good("vegetables");
+    case.rules.goods[veg].spoil_ppm = 0; // non-spoiling so `lot.half.is_none()` takes the linear path
+    case.foods = Foods::new(&case.rules.goods).unwrap();
+    let kcal = u128::from(case.rules.goods[veg].kcal);
+    let content_c = case.foods.content(veg)[0];
+    assert!(content_c > 0 && kcal > 0);
+    let step = content_c * kcal;
+    // Choose `room` so `most * step` overflows u128, while `mid = most / 2` stays representable.
+    let overflow_most = (u128::MAX / step) + 1;
+    let huge_days = overflow_most
+        .checked_mul(kcal)
+        .unwrap()
+        .div_ceil(u128::from(BURN));
+    case.days = huge_days;
+    case.room[veg] = overflow_most;
+    // Pre-fill nearly all vitamin C so the true minimum is small, while `most * step` overflows.
+    let plan = case.plan();
+    let enough = plan.enough().unwrap();
+    let needed_c = enough[0].unwrap();
+    let held_units = needed_c.saturating_sub(step * 3) / step;
+    let mut held_kcal = vec![0; case.rules.goods.len()];
+    held_kcal[veg] = held_units * kcal;
+    let held = Held {
+        amounts: plan.amounts(&held_kcal).unwrap(),
+        kcal: held_kcal,
+    };
+    let covers = plan.covers(&held.amounts, plan.short).unwrap();
+    let lot = plan.lot(&held, veg).unwrap();
+    let mut base = lot.others;
+    plan.add(&mut base, veg, lot.kcal).unwrap();
+    assert_eq!(
+        fewest_linear(
+            overflow_most,
+            &base,
+            &case.foods.content(veg),
+            kcal,
+            &enough,
+            case.short
+        ),
+        None
+    );
+    let expected_units = fewest(overflow_most, |units| {
+        Some(filled(&plan.with(&lot, veg, units)?, &enough, case.short))
+    })
+    .unwrap();
+    let (got_units, _) = plan
+        .helping(&held, &covers, &enough, case.short, veg, plan.kcal)
+        .unwrap()
+        .unwrap();
+    assert_eq!(got_units, expected_units);
+
+    // Midpoint overflow: if `mid * step` overflows during binary search, Plan::helping propagates None.
+    let mid_overflow_most = (u128::MAX / step).saturating_mul(3);
+    case.room[veg] = mid_overflow_most;
+    let mut plan2 = case.plan();
+    plan2.kcal = mid_overflow_most.saturating_mul(kcal);
+    let enough2 = plan2.enough().unwrap();
+    let empty_held = Held {
+        amounts: [0; 6],
+        kcal: vec![0; case.rules.goods.len()],
+    };
+    let covers2 = plan2.covers(&empty_held.amounts, plan2.short).unwrap();
+    assert_eq!(
+        plan2.helping(&empty_held, &covers2, &enough2, case.short, veg, plan2.kcal),
+        None
+    );
+}

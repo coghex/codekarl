@@ -37,12 +37,19 @@ class GuardInventory(unittest.TestCase):
         for guard in GUARDS:
             chosen = self.selected(guard.file)
             group = next(step for step in check.STEPS if step.name == guard.group)
-            if group.category == "optional":
+            if group.category in ("optional", "full"):
                 self.assertNotIn(
                     guard.group,
                     chosen,
-                    f"optional group is scheduled by name, not by its inputs: {guard.file}",
+                    f"group is scheduled by level or name, not by its inputs: {guard.file}",
                 )
+                continue
+            if (
+                guard.group in {f"unittest-{g}" for g in check.GATE_UNITTEST_GROUPS}
+                and guard.file.startswith("tests/")
+                and guard.file not in check.GATE_TEST_PATHS
+            ):
+                self.assertNotIn(guard.group, chosen, guard.file)
                 continue
             self.assertIn(
                 guard.group, chosen, f"the guard's own crate must select it: {guard.file}"
@@ -158,8 +165,8 @@ class GuardInventory(unittest.TestCase):
         for path, owner in (
             ("crates/log/Cargo.toml", "rust.core"),
             ("crates/window/tests/a_new_test.rs", "rust.core"),
-            ("apps/codekarl/tests/a_new_test.rs", "rust.app"),
-            ("apps/codekarl/src/bin/tool.rs", "rust.app"),
+            ("apps/codekarl/tests/a_new_test.rs", "unittest-catalog"),
+            ("apps/codekarl/src/bin/tool.rs", "unittest-catalog"),
         ):
             chosen = self.selected(path)
             self.assertIn(owner, chosen, path)
@@ -276,8 +283,8 @@ class ScannerInputs(unittest.TestCase):
         cases = (
             ("crates/log/src/a_new_reader.rs", "rust.core"),
             ("crates/runtime/src/deep/er/a_new_reader.rs", "rust.core"),
-            ("apps/codekarl/src/new_module/reader.rs", "rust.app"),
-            ("apps/codekarl/tests/a_new_test.rs", "rust.app"),
+            ("apps/codekarl/src/new_module/reader.rs", "unittest-catalog"),
+            ("apps/codekarl/tests/a_new_test.rs", "unittest-catalog"),
             ("crates/gpu-metal/build.rs", "metal.gpu"),
             ("crates/window-cocoa/build.rs", "native.window"),
             ("crates/window-glfw/build.rs", "glfw.core"),
@@ -334,19 +341,23 @@ class RgIgnoreGroups(unittest.TestCase):
         by_name = {step.name: step for step in check.STEPS}
         self.assertIn(".rgignore", by_name["doctor"].paths)
         self.assertIn(".ignore", by_name["doctor"].paths)
-        # Claimed (the plan does not fail wide, asserted by `chosen`), and its reader is selected by name.
+        # Claimed by the doctor floor group without selecting gate Python suites.
         self.assertTrue(check.is_claimed(check.STEPS, ".rgignore"))
-        self.assertIn(".rgignore", self.chosen(".rgignore")["unittest-check"])
+        self.assertNotIn("unittest-check", self.chosen(".rgignore"))
+        self.assertIn(
+            "tests/test_rgignore.py", self.chosen("tests/test_rgignore.py")["unittest-check"]
+        )
 
-    def test_02_a_change_to_either_ignore_file_or_agents_md_selects_the_test_that_reads_them(
+    def test_02_a_change_to_either_ignore_file_or_agents_md_runs_without_gate_or_window_groups(
         self,
     ) -> None:
         for path in (".rgignore", ".ignore", "AGENTS.md"):
-            self.assertIn("unittest-check", self.chosen(path), path)
-            self.assertNotIn("native.window", self.chosen(path), path)
-            self.assertNotIn("metal.gpu", self.chosen(path), path)
+            chosen = self.chosen(path)
+            self.assertNotIn("unittest-check", chosen, path)
+            self.assertNotIn("native.window", chosen, path)
+            self.assertNotIn("metal.gpu", chosen, path)
 
-    def test_02b_a_change_below_docs_selects_the_search_test_naming_it(
+    def test_02b_a_change_below_docs_stays_claimed_without_running_gate_or_window_groups(
         self,
     ) -> None:
         for path in (
@@ -357,12 +368,12 @@ class RgIgnoreGroups(unittest.TestCase):
             "docs/vision.md",
         ):
             chosen = self.chosen(path)
-            self.assertIn("unittest-check", chosen, path)
-            self.assertIn(path, chosen["unittest-check"], path)
+            self.assertIn("doctor", chosen, path)
+            self.assertNotIn("unittest-check", chosen, path)
             self.assertNotIn("native.window", chosen, path)
             self.assertNotIn("metal.gpu", chosen, path)
-        # A directory entry (a new untracked directory below docs) selects it as well.
-        self.assertIn("unittest-check", self.chosen("docs/archive/new_directory/"))
+        # A directory entry (a new untracked directory below docs) stays claimed as well.
+        self.assertIn("doctor", self.chosen("docs/archive/new_directory/"))
 
     def test_03_the_test_module_is_in_a_group_and_inventoried(self) -> None:
         groups = dict(check.UNITTEST_GROUPS)

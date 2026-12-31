@@ -143,10 +143,31 @@ pub(crate) fn pop_position(
     })
 }
 
+/// Return `Some(index)` when `weights` has exactly one positive entry, allowing zero-allocation
+/// single-owner share assignment without sorting remainders.
+#[inline]
+pub(crate) fn single_owner_index(weights: &[u64]) -> Option<usize> {
+    let mut sole = None;
+    for (index, &weight) in weights.iter().enumerate() {
+        if weight > 0 {
+            if sole.is_some() {
+                return None;
+            }
+            sole = Some(index);
+        }
+    }
+    sole
+}
+
 /// `largest_remainder` for a total as wide as u128: each share is the total times its weight over the weights' sum, rounded down, and
 /// the units left over go one each to the largest remainders, the earlier pop on a tie. The product is never formed whole: the total
 /// is divided by the sum first, so any total and any weights that fit are shared exactly.
 pub(crate) fn wide_shares(total: u128, weights: &[u64]) -> Result<Vec<u128>, &'static str> {
+    if let Some(sole) = single_owner_index(weights) {
+        let mut shares = vec![0; weights.len()];
+        shares[sole] = total;
+        return Ok(shares);
+    }
     let sum = weights.iter().try_fold(0_u128, |sum, weight| {
         sum.checked_add(u128::from(*weight))
             .ok_or("weight sum overflow")
@@ -1035,9 +1056,14 @@ impl BuildingParts {
         for b in 0..place.buildings.len() {
             let weights =
                 crate::ownership_shares::owner_shares_readonly_cached(place, b, &mut owners_memo)?;
+            let sole_owner = single_owner_index(weights);
             for good in 0..rules.goods.len() {
                 let offer = sells[b][good];
                 if offer == 0 {
+                    continue;
+                }
+                if let Some(pop) = sole_owner {
+                    spare[b][pop][good] = offer;
                     continue;
                 }
                 let shares = wide_shares(offer, weights)
@@ -1086,10 +1112,8 @@ impl BuildingParts {
     }
 
     fn set_food(&mut self, rules: &Rules) {
-        let live = live_species(rules);
-        let foods = (0..rules.goods.len())
-            .filter(|&good| crate::food_lots::is_market_food(rules, &live, good));
-        for good in foods {
+        let foods = rules.market_foods();
+        for &good in foods.iter() {
             for (building, rows) in self.spare.iter_mut().enumerate() {
                 for (pop, row) in rows.iter_mut().enumerate().take(self.food.homes()) {
                     row[good] = u128::from(self.food.spare(building, pop, good));

@@ -806,17 +806,21 @@ impl Evaluation<'_, '_, '_> {
         }
         // The trip is timed with a return load, which is what the exchange then brings: the load wanted as far as it fits, worked again
         // with what the exchange gave until the load and the exchange agree (at most four times).
-        let mut back = vec![0_u64; goods];
         let mut market_days = 1_u64;
         let mut worked: Option<ProjectedWork> = None;
         let mut converged = false;
         for _ in 0..4 {
+            let back = worked
+                .as_ref()
+                .map_or(scratch.empty.as_slice(), |(_, (_, loaded, _), ..)| {
+                    loaded.as_slice()
+                });
             let Some(settled) = self.settle_inner(
                 shape,
                 &vehicles,
                 people,
                 &wanted,
-                &back,
+                back,
                 market_days,
                 &scratch.sorted_foods,
                 &scratch.empty,
@@ -882,14 +886,13 @@ impl Evaluation<'_, '_, '_> {
             };
             #[cfg(test)]
             self.observer.convergence_round(
-                &back,
+                back,
                 market_days,
                 &loaded,
                 next_days,
                 &settled.supplies.units,
             );
-            let agreed = loaded == back && next_days == market_days;
-            back.clone_from(&loaded);
+            let agreed = loaded.as_slice() == back && next_days == market_days;
             market_days = next_days;
             worked = Some((
                 settled,
@@ -1373,19 +1376,21 @@ impl Evaluation<'_, '_, '_> {
         plan: &Plan,
         timing: &Timing,
     ) -> Result<(Vec<u64>, crate::spoilage::Ages), DataError> {
-        self.forecast_outbound_parts(&plan.cargo, &plan.supplies, &timing.out_hours)
+        let (cargo, ages) =
+            self.forecast_outbound_parts(&plan.cargo, &plan.supplies, &timing.out_hours)?;
+        Ok((cargo.into_owned(), ages))
     }
 
     #[expect(
         clippy::too_many_lines,
         reason = "Source ages and travel timing are computed together."
     )]
-    fn forecast_outbound_parts(
+    fn forecast_outbound_parts<'b>(
         &mut self,
-        cargo_in: &[u64],
+        cargo_in: &'b [u64],
         supplies_in: &[u64],
         out_hours: &Hours,
-    ) -> Result<(Vec<u64>, crate::spoilage::Ages), DataError> {
+    ) -> Result<(std::borrow::Cow<'b, [u64]>, crate::spoilage::Ages), DataError> {
         let rules = self.input.rules;
         let place = &self.input.state.places[self.input.home];
         let has_spoil = cargo_in
@@ -1413,7 +1418,10 @@ impl Evaluation<'_, '_, '_> {
                 })
         });
         if !has_age && !has_spoil {
-            return Ok((cargo_in.to_vec(), crate::spoilage::Ages::default()));
+            return Ok((
+                std::borrow::Cow::Borrowed(cargo_in),
+                crate::spoilage::Ages::default(),
+            ));
         }
         let fail = || {
             missing_data(
@@ -1503,7 +1511,7 @@ impl Evaluation<'_, '_, '_> {
         if let Some(age) = computed_age {
             self.outbound_ages.insert(needs, age);
         }
-        Ok((cargo, forecast_age))
+        Ok((std::borrow::Cow::Owned(cargo), forecast_age))
     }
 
     #[cfg(test)]

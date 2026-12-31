@@ -400,17 +400,21 @@ fn log_within_does_not_wait_on_the_queue_mutex_after_it_starts_waiting_for_space
 
 #[test]
 fn the_non_waiting_admission_code_calls_no_blocking_lock_or_condition_variable_wait() {
-    let source = LOGGER_SOURCE;
-    let region = |begin: &str, end: &str| -> &str {
+    fn region<'a>(source: &'a str, begin: &str, end: &str) -> &'a str {
         let from = source.find(begin).expect("begin marker") + begin.len();
         let to = from + source[from..].find(end).expect("end marker");
         &source[from..to]
-    };
+    }
     let admission = region(
+        SHARED_SOURCE,
         "// BEGIN non-waiting admission",
         "// END non-waiting admission",
     );
-    let poll = region("fn poll<T>(", "/// What formatting a record produced.");
+    let poll = region(
+        LOGGER_SOURCE,
+        "fn poll<T>(",
+        "/// What formatting a record produced.",
+    );
     for (name, code) in [("admission", admission), ("poll", poll)] {
         for forbidden in [
             ".lock()",
