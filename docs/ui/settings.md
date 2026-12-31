@@ -115,7 +115,7 @@ can input whatever numbers they want, and it will clamp to minimums and maximums
     gives the presenter the frame-rate limit then in force. **Since CK-344** it gives it the vsync value then in force
     too.
   - Without an open resizable window it is a Lua error, and nothing is reset.
-- **The UI scale limit acts at once** (`crates/render-2d/src/bridge.rs`, `set_ui_scale_limit`). A set or a reset of
+- **The UI scale limit acts at once** (`crates/render-2d/src/bridge/scene_bridge.rs`, `set_ui_scale_limit`). A set or a reset of
   `[ui] scale` gives the scene bridge the new limit, and the scale in use is the lower of the limit and what the drawable
   allows (§3.3).
   - **When the scale in use changes,** the bridge sets its metrics again, with the same points and pixels and the new scale,

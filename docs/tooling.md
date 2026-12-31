@@ -73,11 +73,14 @@ A group's class covers every command it starts, nested checks included.
   selected only by that backend's own paths, so work on one backend never opens another's windows. A manual planned run calls itself
   `recipe planned`; batch validation uses the same planned recipe with `--batch`, binds the changed paths and selection to the CI receipt,
   and verifies them against the validated candidate before publication.
-- **Three links beyond a group's own paths** (CK-263; owner, 2026-11-10: "ok fine, add the three links"). They amend the owner's "tests
+- **Groups of the full level only** (CK-893; owner, 2026-12-31: lighter required tests). `rust.app`, `rust.app-default` and `economy.core` have
+  the category `full`: no planned check selects them, not even one that fails wide; `ck check`, `--fast` and `--group` run them. After each
+  publication ck-manager runs the three on the published copy in the background, nobody waits for them, and a fault is mended in the next
+  batch. `unittest-batch`, `-check`, `-bootstrap` and `-lease` are planned only when the gate's own tools or those groups' test modules change.
+- **Two links beyond a group's own paths** (CK-263; owner, 2026-11-10: "ok fine, add the three links"; the third, from
+  the economy to the application tests, ended with CK-893). They amend the owner's "tests
   by crate" rule (CK-186) and the rule that a change to the shared configuration or scripts selects no native window group, only as far
   as stated here:
-  - a change under `crates/economy/` also selects `rust.app`, `app.long` and `rust.app-default`, with the reason "changed economy path ... selects
-    application tests": the application's soak and save tests depend on economy behaviour;
   - a change under any Rust source directory the catalog test inventories (`RUST_SOURCE_DIRS`: the application and every crate) also
     selects `unittest-catalog`, whose guard inventory must list what such code reads;
   - a change to the shipped UI (`scripts/ui/`, `assets/ui/`, `apps/codekarl/src/ui_link.rs`, `apps/codekarl/src/ui_link/` or
@@ -124,9 +127,8 @@ A group's class covers every command it starts, nested checks included.
 - `--fast` runs the full level's groups without the build slot or `CK_REQUIRE_FULL_SPEC`.
 - `--quick` runs formatting, Ruff, ShellCheck and the file size check, which refuses a tracked file over 95,000,000 bytes.
 
-Each routine step has a 15-minute watchdog (CK-514). The owner-only
-groups (`methods.year`, `travel.scale`) have their own 3-hour limit per step, so a run the owner asks for can finish; the run header still carries the
-routine value. When a watchdog fires the check kills the
+Every step has a 3-hour watchdog (CK-893; 15 minutes before), the owner-only groups (`methods.year`, `travel.scale`) included. When a
+watchdog fires the check kills the
 step's process group and exits 75, which the gate treats as an infrastructure failure rather than a patch failure. A failed `doctor`
 or `doctor.graphics` step exits 75 too (CK-800): it examines the machine, not the patches. Where a patch changed a pinned tool version or the
 doctor itself, that patch is the cause. The exact catalog
