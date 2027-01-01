@@ -440,7 +440,7 @@ change the engine so that it can" (`owner-direction-designer-r2.md`). This slice
     `top_layer_has_its_own_fixed_quad_and_group_limits`;
   - `metal_scene.rs` beside it: `top_layer_is_placed_after_the_scene_and_alone_with_snapshot_metrics` and
     `metrics_update_replaces_top_placement_without_rewriting_its_frame`;
-  - `crates/gpu-metal/src/batch.rs`: `an_independent_top_layer_fits_after_a_full_scene_and_can_draw_without_one`,
+  - `crates/gpu-metal/src/batch/tests.rs`: `an_independent_top_layer_fits_after_a_full_scene_and_can_draw_without_one`,
     `full_scene_and_compat_leave_every_top_slot_available` and
     `compatibility_decision_uses_only_the_scene_when_a_top_layer_is_present`.
 
