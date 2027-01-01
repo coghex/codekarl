@@ -27,6 +27,13 @@ harvest rule. r16's `season_months` is withdrawn: crops are paid in their months
 Movement runs once a month per pop, after hiring. It visits only the pops with an open position to fill, so its cost is bounded by
 open positions, not by pops.
 
+**Changing jobs inside a building (CK-873).**
+- **Once a month** a better paid job in the same building is a job change like any other: the offer must be more than 20 % higher, and it uses one of the
+  household's leaves. Nobody changes jobs twice in a month. An owner who comes home from no work may still take a better job on the same day (CK-713).
+- **At once,** when a job loses its last worker, it takes one from the lowest paid job below it in the same building that has somebody eligible: at home, not on
+  harvest labour, of a kind the job takes, and paid at least the household's minimum. This uses no leave. A job emptied by such a move is not filled in its turn.
+- The comparison runs only in a place where somebody left a job, after that hour's or that day's losses are settled. There is no daily scan.
+
 ### 3.21 Suitability and grazing (C5; Proposal values for tuning)
 
 Per terrain, in the shared rules (`assets/game/economy.toml`, `[suitability.*]` and `[grazing.*]`; `rules_hash` covers that file and

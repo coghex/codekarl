@@ -102,6 +102,8 @@ for sale in its place and the places joined to it.
 The first list asks for the whole need in the cheaper good. Before the noon market that order is set against what others in reach offer: the cheaper good as far
 as it is on offer, the rest of the need in the next. The last unit is rounded up. The household's money is then shared once more.
 No other class of goods is ordered in this way.
+Before this, the household's other wishes for the same goods are counted off what is on offer: its funded food, clothing and heat, then the direct orders of its
+buildings (CK-872). So no unit on offer is counted for two uses, and a use that finds nothing left does not keep money from the others.
 
 **One day's work that several materials serve (CK-813):** a weaver's wool, flax and hemp and a tanner's hides and skins are one need too, counted in days of work.
 The first list asks for the material that leaves the most for a day's work. Before the noon market the order goes to that one as far as it is on offer in reach, and the days
@@ -289,6 +291,12 @@ labourers more meat.
    - Herd products follow the herd (§3.14), not the profile.
 2. **Demand:** the buy orders of §3.16.
 3. **The start-up projection** of §3.4.
+
+**Eating by taste, buying by price (CK-874).** What a home holds is opened, protected and eaten in the order of its taste. What a class (meat, dairy, fish)
+still lacks after that is bought by price per calorie alone among the foods of that class: the cheapest first, at equal price the one that keeps the shorter time, then the earlier in the table. The share of
+each class and of each food named by itself is as before. This holds for the noon market and for the yearly and the opening forecast.
+- At noon a class that is left short, because others bought the food or too little is on offer, is ordered once more from what is left, in the same order.
+- Its money is then shared out once more. A food that is nowhere on offer keeps its wish, so the money for it may pay a building that makes it.
 
 **Normalisation (R14-F3):**
 - **Meat:** the profile's meat share is split equally between beef, pork and mutton, `⌊share / 3⌋` each, with the remainder to beef.
