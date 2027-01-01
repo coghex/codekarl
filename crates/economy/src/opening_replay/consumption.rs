@@ -6,10 +6,14 @@ pub(super) mod food;
 pub(super) mod heat_and_clothing;
 pub(super) mod upkeep;
 
-use super::{PlaceLedger, calendar, error, make::MonthMake};
-use crate::{DataError, Date, PlaceState, Rules, food_energy, spoilage};
+use super::{
+    PlaceLedger, Receipts, add, calendar, caps::CapTable, error, make::MonthMake,
+    receipts::owners_of, surplus::Lot,
+};
+use crate::{DataError, Date, PlaceState, Rules, food_energy, night_soil, spoilage};
 use ck_sim::exact_ratio::ExactRatio as Q;
 use draw::DayDraw;
+use std::rc::Rc;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct FoodBucket {
@@ -26,6 +30,8 @@ pub(super) struct PopHistory {
     pub(super) set_aside: u128,
     pub(super) clothing: u128,
     pub(super) comfort: Vec<Q>,
+    /// The calories eaten that have not yet made a whole load of night soil (CK-875).
+    pub(super) night_soil: u64,
 }
 
 /// What works in the evening between the homes' plates and their second helpings. It returns what it put into each building's store. The last
@@ -60,6 +66,7 @@ impl Households {
                     set_aside: 0,
                     clothing: 0,
                     comfort: vec![Q::ZERO; goods],
+                    night_soil: 0,
                 })
                 .collect(),
             upkeep: upkeep::Upkeep::default(),
@@ -106,6 +113,7 @@ impl Households {
         Ok(())
     }
 
+    /// The homes' day. Returns the calories that each ate.
     pub(super) fn day(
         &mut self,
         rules: &Rules,
@@ -114,23 +122,24 @@ impl Households {
         ledger: &mut PlaceLedger,
         (day, latitude, degree_hours): (Date, i32, u64),
         keeper: &mut Keeper<'_>,
-    ) -> Result<(), DataError> {
+    ) -> Result<Vec<u64>, DataError> {
         let mut draw = DayDraw::new(rules, place, monthly_make, ledger, day.year)?;
-        self.meal(&mut draw, (latitude, day.month), keeper)?;
+        let eaten = self.meal(&mut draw, (latitude, day.month), keeper)?;
         self.passes(&mut draw, day, degree_hours)?;
         self.upkeep.day(&mut draw, day.year)?;
-        draw.light_services(day.month)
+        draw.light_services(day.month)?;
+        Ok(eaten)
     }
 
     /// The day's meal, over the households in the place's order (CK-793): each fills its plate, and salts it; then the keeper works on what
     /// they left; then come the second helpings of what will not keep, and each eats its plate; and last the hungry eat what would spoil in
-    /// the buildings (CK-832).
+    /// the buildings (CK-832). Returns the calories that each household ate.
     pub(super) fn meal(
         &mut self,
         draw: &mut DayDraw<'_>,
         sky: food::Sky,
         keeper: &mut Keeper<'_>,
-    ) -> Result<(), DataError> {
+    ) -> Result<Vec<u64>, DataError> {
         let eats = (0..self.pops.len())
             .map(|pop| Ok(people(draw.place, pop)? > 0))
             .collect::<Result<Vec<_>, DataError>>()?;
@@ -152,8 +161,40 @@ impl Households {
                 food::finish(draw, &self.kitchen, index, history, meal)?;
             }
         }
-        food::last_helping(draw, &self.kitchen, &meals)?;
+        let eaten = food::last_helping(draw, &self.kitchen, &meals)?;
         draw.end_meal();
+        Ok(eaten)
+    }
+
+    /// Makes night soil of what the homes ate today, in the place's order: into each home's store, then by the overflow route (CK-875).
+    pub(super) fn make_night_soil(
+        &mut self,
+        rules: &Rules,
+        place: &mut PlaceState,
+        eaten: &[u64],
+        caps: &Rc<CapTable>,
+        ledger: &mut PlaceLedger,
+    ) -> Result<(), DataError> {
+        let Some((good, per_unit)) = night_soil::output(rules) else {
+            return Ok(());
+        };
+        for (pop, &kcal) in eaten.iter().enumerate() {
+            let units = night_soil::whole_units(&mut self.pops[pop].night_soil, kcal, per_unit)?;
+            if units == 0 {
+                continue;
+            }
+            add(&mut ledger.gross_produced[good], units)?;
+            add(&mut ledger.gross_raw[good], units)?;
+            let mut loads = Lot::fresh(good, units)?;
+            loads.receive_pop(rules, &mut place.pops[pop])?;
+            if loads.is_placed() {
+                continue;
+            }
+            let receipts = Receipts::with_food_and_caps(rules, place, self, caps.clone());
+            let owners = owners_of(place)?;
+            let lost = loads.route(rules, place, &owners, pop, &receipts)?;
+            add(&mut ledger.overflow_loss[good], lost)?;
+        }
         Ok(())
     }
 

@@ -131,7 +131,8 @@ fn ck625_atomic_two_months_keep_opened_tool_and_protected_stock() {
             // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
             // CK-778 adds `local_tools` to each building's state. Nothing else moves.
             // CK-820 adds a good, soap.
-            [4_550_018_228_430_492_103, 13_964_825_847_258_478_089][month]
+            // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+            [3_246_360_386_386_097_651, 15_874_054_680_294_426_149][month]
         );
     }
 }
@@ -189,7 +190,8 @@ fn ck625_disposable_two_months_match_atomic_complete_state() {
     // CK-741 adds a boat's wear to each level's record and to the ledger. Nothing else moves.
     // CK-778 adds `local_tools` to each building's state. Nothing else moves.
     // CK-820 adds a good, soap.
-    for expected in [4_550_018_228_430_492_103, 13_964_825_847_258_478_089] {
+    // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+    for expected in [3_246_360_386_386_097_651, 15_874_054_680_294_426_149] {
         let staged = forecast_month_upkeep(
             &f.rules,
             &f.prices,

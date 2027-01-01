@@ -3991,13 +3991,15 @@ fn ck467_accepted_seed_768_reference() {
         // the logs are unchanged.
         // CK-839 gives Lagore four cells of shore wood and a wright's workshop, which change its levels and people from the start and, by
         // trade, some stocks elsewhere. The archive and the logs are unchanged.
+        // CK-875 has homes make night soil of what they eat, a new good, from the year before the start on. The archive and the logs are
+        // unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_608,
                 0x8d28_45be_d297_f93a,
-                0xe821_810f_9dbb_859d,
+                0x7f3a_483f_5bbc_1aa7,
             )
         } else {
             (
@@ -4005,7 +4007,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_872,
                 0xe8ef_c2a9_a3c6_45ed,
-                0x2342_6b5b_77e6_f7a4,
+                0xfae7_4c73_5892_d9a8,
             )
         };
         actuals.push((

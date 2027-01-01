@@ -654,7 +654,8 @@ fn a_day_with_no_swap_keeps_the_expected_stocks_and_prices() {
 // CK-786: the households plan to their leanest month, which lies further off than the year did, and eat a little less.
 // CK-696: each thousand people begin with a year of table salt, 9,125 pounds, and use 25 in the day.
 // CK-793: half of the fish past the day's share is eaten as a second helping, 222 and 230 pounds.
-const ACCEPTED_PEASANTS: [(&str, u64); 7] = [
+// CK-875: the day's meals give each thousand people their first load of night soil.
+const ACCEPTED_PEASANTS: [(&str, u64); 8] = [
     ("oats", 4961),
     ("barley", 1486),
     ("white_fish", 234),
@@ -662,9 +663,10 @@ const ACCEPTED_PEASANTS: [(&str, u64); 7] = [
     ("herbs", 11987),
     ("hardwood", 7280),
     ("sea_salt", 9100),
+    ("night_soil", 1),
 ];
 
-const ACCEPTED_CLERGYS: [(&str, u64); 7] = [
+const ACCEPTED_CLERGYS: [(&str, u64); 8] = [
     ("oats", 5132),
     ("barley", 1540),
     ("white_fish", 242),
@@ -672,6 +674,7 @@ const ACCEPTED_CLERGYS: [(&str, u64); 7] = [
     ("herbs", 11982),
     ("hardwood", 7280),
     ("sea_salt", 9100),
+    ("night_soil", 1),
 ];
 
 const ACCEPTED_PRICES: [(&str, u64); 23] = [

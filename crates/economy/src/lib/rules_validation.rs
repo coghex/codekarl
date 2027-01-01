@@ -1627,6 +1627,7 @@ impl Rules {
             self.herd_species.iter().map(|s| s.animal.as_str()),
         )?;
         crate::manure::validate(self).map_err(|(entry, problem)| refuse(entry, problem))?;
+        crate::night_soil::validate(self).map_err(|(entry, problem)| refuse(entry, problem))?;
         if self.butcher_units_per_month == 0 {
             return Err(refuse(
                 "butcher_units_per_month".to_owned(),

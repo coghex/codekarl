@@ -110,7 +110,7 @@ impl HomeDay {
 }
 
 /// Who owns what, by building and pop. Routing reads it and never changes it.
-fn owners_of(place: &PlaceState) -> Result<Rc<Vec<Vec<u64>>>, DataError> {
+pub(super) fn owners_of(place: &PlaceState) -> Result<Rc<Vec<Vec<u64>>>, DataError> {
     (0..place.buildings.len())
         .map(|building| owner_shares_readonly(place, building).map(|(shares, _)| shares))
         .collect::<Result<_, _>>()

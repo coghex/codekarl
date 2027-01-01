@@ -456,6 +456,8 @@ fn whole_checkpoint_preserves_replay_holdings_and_structural_live_fields() {
     for (pop, before) in replayed.pops.iter_mut().zip(&structural.pops) {
         pop.consumption.hearth_milli = 0;
         pop.clothing_state.balance_tenths = 0;
+        // Play goes on from the part of a load of night soil that the year leaves (CK-875).
+        pop.consumption.night_soil_kcal = 0;
         // The year's pay and own make are written to these two records (CK-685, CK-717, CK-786).
         pop.consumption
             .food_history

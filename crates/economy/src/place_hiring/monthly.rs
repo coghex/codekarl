@@ -117,14 +117,13 @@ pub fn fill_places(
 
 #[expect(
     clippy::too_many_lines,
-    clippy::type_complexity,
     reason = "The monthly phase shares leave, job budgets and movement flows across its ordered passes."
 )]
 fn fill_places_traced(
     rules: &Rules,
     economy: &mut crate::EconomyState,
     input: &FillInputs<'_>,
-) -> Result<(Vec<Vec<u64>>, Vec<(Vec<u64>, Vec<u64>)>), DataError> {
+) -> Result<(Vec<Vec<u64>>, crate::place_movement::StagedLedger), DataError> {
     let mut next = economy.clone();
     let mut named = next
         .places
@@ -365,12 +364,11 @@ fn fill_places_traced(
             error.problem = format!("{}; household settlement", error.problem);
             error
         })?;
-    let stock_flows = ledger.stock_flows().to_vec();
     if let Some(placement) = &input.placement {
         settle_vacated(rules, economy, &mut next, placement, &placements)?;
     }
     *economy = next;
-    Ok((movement, stock_flows))
+    Ok((movement, ledger))
 }
 
 /// Fill the jobs that the whole month's quits, hires and moves left without anybody. Who was placed this month stays.
@@ -505,7 +503,7 @@ pub(crate) fn monthly_phase_traced(
         rent_paid[index] = paid;
         rent_received[index] = received;
     }
-    let (movement, move_flows) = fill_places_traced(
+    let (movement, moves) = fill_places_traced(
         rules,
         &mut next,
         &FillInputs {
@@ -578,14 +576,14 @@ pub(crate) fn monthly_phase_traced(
         .par_iter()
         .enumerate()
         .map(|(index, place)| {
-            let segment = crate::daily_ledger::Segment {
+            let mut segment = crate::daily_ledger::Segment {
                 phase: crate::daily_ledger::Phase::Monthly,
                 opening: opening[index].clone(),
                 entered: std::collections::BTreeMap::from([
                     ("rent received".into(), rent_received[index].clone()),
                     (
                         "household goods arrived".into(),
-                        move_flows[index].0.clone(),
+                        moves.stock_flows()[index].0.clone(),
                     ),
                     ("fees received".into(), fee_flows[index].1.clone()),
                 ]),
@@ -593,12 +591,19 @@ pub(crate) fn monthly_phase_traced(
                     ("rent paid".into(), rent_paid[index].clone()),
                     (
                         "household goods departed".into(),
-                        move_flows[index].1.clone(),
+                        moves.stock_flows()[index].1.clone(),
                     ),
                     ("fees paid".into(), fee_flows[index].0.clone()),
                 ]),
                 closing: crate::total_stored_goods(rules, place)?,
             };
+            // A load that movers' parts make up is new, and nobody carried it here (CK-875).
+            if let Some([made, lost]) = moves.night_soil().get(&index) {
+                segment
+                    .entered
+                    .insert("made from meals".into(), made.clone());
+                segment.left.insert("moved goods lost".into(), lost.clone());
+            }
             if !segment.reconciles() {
                 return Err(fail());
             }

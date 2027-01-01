@@ -68,6 +68,7 @@ pub mod lifecycle;
 pub mod local_tools;
 mod manure;
 pub(crate) mod market;
+mod night_soil;
 mod opening;
 mod opening_recipes;
 pub mod opening_replay;
@@ -492,6 +493,7 @@ use household_rules::default_leave_pm;
 use household_rules::default_near_pm;
 use household_rules::default_security_points;
 use household_rules::default_status_points;
+pub use night_soil::MealOutput;
 
 pub use household_state::PopConsumption;
 pub use household_state::PopState;

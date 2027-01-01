@@ -238,13 +238,15 @@ fn ck621_linked_world_and_daily_plans_match_accepted() {
             0x8f16_e629_0dee_c867,
             // CK-778 adds `local_tools` to each building's state. Nothing else moves.
             // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-            0x581c_5a9f_f8f8_ca2f,
-            0xa0af_57ad_f5b4_b7ef,
+            // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+            0x7d03_88fa_b255_71db,
+            0x5cee_948b_dbb0_8e97,
             // B18 adds `pantry_left` to each place of the pending supper; the ledger is unchanged.
             // CK-792 adds `keeping` there; the ledger is unchanged.
             // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-            0x1003_7d3e_972f_fdbb,
-            0x6998_5f08_5e96_7eb8,
+            // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+            0xed8f_2626_f68d_5c0e,
+            0x7edc_ed43_04d6_a057,
         ]
     );
 }

@@ -386,7 +386,7 @@ full = {noble={cattle=[8,1], horses=[1,1], land=[1,8]}, peasant={cattle=[2,1], h
 sources = ["Welsh laws"]
 
 [culture_goods.isles]
-known = ["oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "butter", "buttermilk", "cow_cheese", "sheep_cheese", "sea_salt", "beef", "pork", "mutton", "white_fish", "oily_fish", "salmon", "eels", "freshwater_fish", "shellfish", "seaweed", "bird_game", "seabird_eggs", "feathers", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "tallow", "soap", "bone", "hides", "sheepskins", "linen", "hemp", "cattle", "pigs", "sheep", "hardwood", "peat", "horses", "straw", "brushwood", "hewn_timber_hard", "cured_fish", "salted_meat", "clay", "stone", "quarry_stone", "limestone", "bog_ore", "shells", "cut_stone", "lime", "charcoal", "wrought_iron", "iron_tools", "manure", "flax", "woollen_cloth", "leather"]
+known = ["oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "butter", "buttermilk", "cow_cheese", "sheep_cheese", "sea_salt", "beef", "pork", "mutton", "white_fish", "oily_fish", "salmon", "eels", "freshwater_fish", "shellfish", "seaweed", "bird_game", "seabird_eggs", "feathers", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "tallow", "soap", "bone", "hides", "sheepskins", "linen", "hemp", "cattle", "pigs", "sheep", "hardwood", "peat", "horses", "straw", "brushwood", "hewn_timber_hard", "cured_fish", "salted_meat", "clay", "stone", "quarry_stone", "limestone", "bog_ore", "shells", "cut_stone", "lime", "charcoal", "wrought_iron", "iron_tools", "manure", "night_soil", "flax", "woollen_cloth", "leather"]
 # The isles knew wine from the 450s (CK-463): its arrival shows that year, not the prehistoric mark.
 arrival = { wine = 450 }
 
@@ -425,6 +425,9 @@ id = "hides_wax"
 
 [[categories]]
 id = "fuel"
+
+[[categories]]
+id = "fertilizer"
 
 [[categories]]
 id = "livestock"
@@ -1457,8 +1460,8 @@ pop_limit_milli=30000
 id="manure"     # dung that herders gather and dry for two weeks: a fuel, with no extra comfort (CK-739)
 spoil_ppm=1900
 category = "fuel"
-tags=["fuel"]
-supplies={fuel=100}
+tags=["fuel", "fertilizer"]
+supplies={fuel=100, fertilizer=1000}
 unit="bundle"
 weight_g=10000
 volume_ml=40000
@@ -1468,6 +1471,22 @@ niceties_centi=0
 luxuries_centi=0
 base_price=1
 pop_limit_milli=20000
+
+[[goods]]
+id="night_soil"     # what homes make from their meals, for the fields (CK-875)
+spoil_ppm=1900
+category = "fertilizer"
+tags=["fertilizer"]
+supplies={fertilizer=1000}
+unit="load"
+weight_g=20000
+volume_ml=20000
+stacked_outside=true
+necessities_centi=0
+niceties_centi=0
+luxuries_centi=0
+base_price=1
+pop_limit_milli=4000
 
 [[pop_types]]
 fuel_need_milli_day=20
@@ -2952,6 +2971,14 @@ hunger = [[0, 6000], [500, 3000], [1000, 1000]]
 # the cheapest on offer at the market does not cover, and has room for each member alone (CK-802).
 [goods_class.handle]
 alternatives = true
+
+# What feeds a field. Its members are not alternatives of a recipe.
+[goods_class.fertilizer]
+
+# Every home makes this good from what it eats: one unit for so many calories, about 50 grams a head and day (CK-875).
+[meal_output]
+good = "night_soil"
+kcal_per_unit = 1000000
 
 [building_class_values]
 wood = { brushwood = 1000, hardwood = 3334 }

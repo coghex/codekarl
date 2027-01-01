@@ -112,6 +112,25 @@ fn the_second_time_begins_with_what_the_first_left_once() {
     }
 }
 
+/// The second year makes its own night soil, from nothing eaten before it, and hands the last part of a load to play (CK-875).
+#[test]
+fn both_years_make_night_soil_and_only_goods_pass_between_them() {
+    let years = &*YEARS;
+    let soil = good(&years.rules, "night_soil");
+    for ledger in [&years.once_ledger, &years.ledger] {
+        assert!(ledger.gross_produced[soil] > 0);
+        assert_eq!(ledger.gross_recipe[soil], 0);
+    }
+    let parts = |place: &PlaceState| -> Vec<u64> {
+        let pops = place.pops.iter();
+        pops.map(|pop| pop.consumption.night_soil_kcal).collect()
+    };
+    assert!(parts(&years.begun).iter().all(|&kcal| kcal == 0));
+    let left = parts(&years.start);
+    assert!(left.iter().any(|&kcal| kcal > 0));
+    assert!(left.iter().all(|&kcal| kcal < 1_000_000));
+}
+
 #[test]
 fn a_storehouses_accounts_are_carried_apart_and_counted_once() {
     let rules = shipped();

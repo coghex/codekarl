@@ -255,8 +255,9 @@ fn ck617_ordered_hiring_matches_accepted_transaction() {
     // CK-778 adds `local_tools` to each building's state. Nothing else moves.
     // CK-820 adds a good, soap.
     // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-    assert_eq!(f.economy_digest(), 0xf71e_9e62_020e_9870);
-    assert_eq!(f.ledger_digest(), 0x344c_b2d1_9b22_afb3);
+    // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+    assert_eq!(f.economy_digest(), 0xaf01_bcb1_618d_e6d8);
+    assert_eq!(f.ledger_digest(), 0xac61_38be_7442_5473);
     let movement = f
         .ledger
         .settle_with_movement(&f.rules, &mut f.economy, &f.named)
@@ -264,12 +265,14 @@ fn ck617_ordered_hiring_matches_accepted_transaction() {
     // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
     // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-    assert_eq!(f.economy_digest(), 0x2496_3144_0e0f_457a);
-    assert_eq!(f.ledger_digest(), 0xa321_7426_d860_7794);
+    // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+    assert_eq!(f.economy_digest(), 0x9715_4e63_9e27_9202);
+    assert_eq!(f.ledger_digest(), 0x506c_c2cc_ed97_b0e4);
     let flows = f.ledger.stock_flows();
     assert_eq!(
         ck_sim::fnv1a(format!("{movement:?}\n{flows:?}").as_bytes()),
-        0x8f4c_a0f3_5dad_18f6
+        // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+        0x8978_8325_51ab_6d8a
     );
     assert_eq!(movement, vec![vec![0, 4], vec![3]]);
     let oats = good(&f.rules, "oats");
@@ -541,7 +544,8 @@ fn ck619_second_pair_salt_failure_rolls_back_entire_settlement() {
         ),
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-        0x8b15_d21d_6be7_4818
+        // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+        0x4832_346e_3c19_7ea8
     );
 
     let salt = f.economy.places[1].pops[0].consumption.salt_pantry_milli;

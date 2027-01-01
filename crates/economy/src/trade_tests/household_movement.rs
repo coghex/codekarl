@@ -96,6 +96,17 @@ fn selected_worker_and_household_move_with_memberships_and_job() {
     assert_eq!(staged.pops[1].clothing_state.balance_tenths, 0);
     let mut ledger = place_movement::StagedLedger::default();
     let mut staged_economy = state_of(place.clone());
+    // One of four people takes a fourth of the part of a load, which fills the load of the pop that they join (CK-875).
+    let soil = good(&rules, "night_soil");
+    for (pop, kcal) in [(0, 150_000), (1, 980_000)] {
+        staged_economy.places[0].pops[pop]
+            .consumption
+            .night_soil_kcal = kcal;
+    }
+    let parts = |place: &PlaceState| -> Vec<u64> {
+        let pops = place.pops.iter();
+        pops.map(|pop| pop.consumption.night_soil_kcal).collect()
+    };
     ledger
         .begin_source(&rules, &staged_economy, (0, 0))
         .unwrap();
@@ -114,6 +125,12 @@ fn selected_worker_and_household_move_with_memberships_and_job() {
             &[vec![Population::default(); 2]],
         )
         .unwrap();
+    assert_eq!(parts(&staged_economy.places[0]), [112_500, 17_500]);
+    assert_eq!(staged_economy.places[0].pops[1].stock[soil], 1);
+    assert_eq!(staged_economy.places[0].counters.current.produced[soil], 1);
+    // The load is new: nobody brought it.
+    assert_eq!(ledger.stock_flows()[0].0[soil], 0);
+    assert_eq!(ledger.night_soil()[&0][0][soil], 1);
     assert_eq!(staged_economy.places[0].pops[0].stock[oats], 6);
     assert_eq!(staged_economy.places[0].pops[1].stock[oats], 2);
     assert_eq!(
@@ -172,6 +189,7 @@ fn selected_worker_and_household_move_with_memberships_and_job() {
     assert_eq!(grouped.places[0].pops[1].cells.men.children, 2);
     assert_eq!(grouped.places[0].pops[1].stock[oats], 8);
     let mut split = state_of(place.clone());
+    split.places[0].pops[0].consumption.night_soil_kcal = 50_001;
     let third = ensure_pop(
         &mut split.places[0],
         "labourer",
@@ -212,6 +230,9 @@ fn selected_worker_and_household_move_with_memberships_and_job() {
     assert_eq!(split.places[0].pops[third].cells.men.children, 1);
     assert_eq!(split.places[0].pops[1].stock[oats], 4);
     assert_eq!(split.places[0].pops[third].stock[oats], 4);
+    // Two equal households share it all, and the first has the odd calorie.
+    assert_eq!(parts(&split.places[0]), [0, 25_001, 25_000]);
+    alone.pops[0].consumption.night_soil_kcal = 150_000;
     assert_eq!(
         place_movement::move_local(&rules, &mut alone, &single).unwrap(),
         1
@@ -220,6 +241,7 @@ fn selected_worker_and_household_move_with_memberships_and_job() {
     assert_eq!(alone.pops[0].cells.men.children, 2);
     assert_eq!(alone.pops[1].cells.men.adults, 1);
     assert_eq!(alone.pops[1].cells.men.children, 0);
+    assert_eq!(parts(&alone), [112_500, 37_500]);
     assert_eq!(alone.buildings[source].employment[0].workers, 1);
     let selected = [place_movement::Primary {
         sex: Sex::Man,

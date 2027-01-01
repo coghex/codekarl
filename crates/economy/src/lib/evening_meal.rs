@@ -13,6 +13,8 @@ pub(super) struct Moves {
     pub(super) opened: Vec<u64>,
     pub(super) ticked: Vec<u64>,
     pub(super) butchered: Vec<u64>,
+    /// What the homes made from the day's meals.
+    pub(super) made: Vec<u64>,
     pub(super) lost: Vec<u64>,
 }
 
@@ -22,6 +24,7 @@ impl Moves {
             opened: ledger.opened.clone(),
             ticked: ledger.ticked.clone(),
             butchered: ledger.butchered.clone(),
+            made: ledger.made.clone(),
             lost: ledger.lost.clone(),
         }
     }
@@ -38,6 +41,7 @@ impl Moves {
             opened: less(&self.opened, &before.opened)?,
             ticked: less(&self.ticked, &before.ticked)?,
             butchered: less(&self.butchered, &before.butchered)?,
+            made: less(&self.made, &before.made)?,
             lost: less(&self.lost, &before.lost)?,
         })
     }
@@ -48,10 +52,14 @@ impl Moves {
         opening: Vec<u64>,
         closing: Vec<u64>,
     ) -> Option<daily_ledger::Segment> {
+        let mut entered = BTreeMap::from([("emergency butchering".into(), self.butchered)]);
+        if self.made.iter().any(|&units| units > 0) {
+            entered.insert("made from meals".into(), self.made);
+        }
         let segment = daily_ledger::Segment {
             phase,
             opening,
-            entered: BTreeMap::from([("emergency butchering".into(), self.butchered)]),
+            entered,
             left: BTreeMap::from([
                 ("goods opened".into(), self.opened),
                 ("goods ticked".into(), self.ticked),

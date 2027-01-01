@@ -151,7 +151,8 @@ fn ck626_repeated_levels_keep_individual_upkeep_and_projection() {
     // CK-812 adds three, flax, woollen cloth and leather.
     // CK-773 spreads the garden's season; the developing level's vegetables move.
     // CK-820 adds a good, soap.
-    assert_eq!(projection_digest(&projected), 11_934_967_042_946_632_758);
+    // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+    assert_eq!(projection_digest(&projected), 358_288_697_183_378_866);
 }
 
 #[test]

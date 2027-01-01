@@ -108,7 +108,8 @@ fn ck624_public_matching_late_policy_failure_rolls_back_and_retries() {
     // CK-778 adds `local_tools` to each building's state. Nothing else moves.
     // CK-820 adds a good, soap.
     // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-    assert_eq!(digest, 7_790_717_261_278_481_861);
+    // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+    assert_eq!(digest, 13_150_664_457_585_885_012);
 }
 
 #[test]
@@ -158,7 +159,8 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
         f.digest(&segments, stages.as_deref()),
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-        0x3c19_5a66_71ab_1ec6
+        // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+        0x8baf_4ed7_3737_07a7
     );
     assert_eq!(
         f.state.contracts.records[&2].directions[0].term[&f.resource()].arrears,
@@ -183,7 +185,8 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
         empty.digest(&segments, stages.as_deref()),
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-        0x466a_686d_e94f_e897
+        // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+        0x3d87_ec4c_f89b_9b3b
     );
 
     let mut estate = Fixture::new();
@@ -198,7 +201,8 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     assert_eq!(
         estate.digest(&segments, stages.as_deref()),
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-        0x3426_d34e_df21_92bb
+        // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+        0xcccd_0421_b673_2eb8
     );
 
     let mut forced = Fixture::new();
@@ -242,7 +246,8 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
         forced.digest(&segments, stages.as_deref()),
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-        0x0854_e625_48e6_9cc3
+        // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+        0xecd9_0542_fa06_de7c
     );
 }
 

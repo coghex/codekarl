@@ -89,6 +89,8 @@ pub struct DailyConsumptionLedger {
     pub stock_before: Vec<u64>,
     /// Units produced by emergency butchering, including units that did not fit.
     pub butchered: Vec<u64>,
+    /// Units that homes made from their meals, including units that did not fit (CK-875).
+    pub made: Vec<u64>,
     /// Whole units opened into their benefit and hunger balances.
     pub opened: Vec<u64>,
     /// Whole units consumed by zero-hunger ticking.
@@ -128,6 +130,7 @@ impl DailyConsumptionLedger {
     pub(super) fn place_totals(rules: &super::Rules) -> Self {
         Self {
             butchered: vec![0; rules.goods.len()],
+            made: vec![0; rules.goods.len()],
             opened: vec![0; rules.goods.len()],
             ticked: vec![0; rules.goods.len()],
             lost: vec![0; rules.goods.len()],
@@ -143,6 +146,7 @@ impl DailyConsumptionLedger {
             culture_used,
             stock_before: _,
             butchered,
+            made,
             opened,
             ticked,
             lost,
@@ -163,6 +167,7 @@ impl DailyConsumptionLedger {
         } = place;
         for (totals, amounts) in [
             (&mut self.butchered, butchered),
+            (&mut self.made, made),
             (&mut self.opened, opened),
             (&mut self.ticked, ticked),
             (&mut self.lost, lost),

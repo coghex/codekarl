@@ -168,13 +168,22 @@ pub(in crate::opening_replay) fn finish(
 }
 
 /// What would spoil in the buildings until the next morning feeds the homes that are still hungry (CK-832). It goes into no pantry: what the
-/// homes leave of the last unit of a food is thrown away.
+/// homes leave of the last unit of a food is thrown away. Returns the calories that each home ate that day, by pop.
 pub(in crate::opening_replay) fn last_helping(
     draw: &mut DayDraw<'_>,
     kitchen: &Kitchen,
     meals: &[Option<Meal>],
-) -> Result<(), DataError> {
+) -> Result<Vec<u64>, DataError> {
     let invalid = || error("invalid historical last helping");
+    let sum = |plate: &[u64]| {
+        plate
+            .iter()
+            .try_fold(0_u64, |sum, &kcal| sum.checked_add(kcal))
+    };
+    let on_plate =
+        |meal: &Option<Meal>| meal.as_ref().map_or(Some(0), |meal| sum(&meal.plate.kcal));
+    let eaten = meals.iter().map(on_plate).collect::<Option<Vec<_>>>();
+    let mut eaten = eaten.ok_or_else(invalid)?;
     let mut hungry = Vec::new();
     for (pop, meal) in meals.iter().enumerate() {
         if let Some(Meal { plate, burn }) = meal {
@@ -183,7 +192,7 @@ pub(in crate::opening_replay) fn last_helping(
         }
     }
     if hungry.is_empty() {
-        return Ok(());
+        return Ok(eaten);
     }
     let offers = draw.would_spoil(&kitchen.foods)?;
     let helpings = offers.serve(draw.rules, hungry).ok_or_else(invalid)?;
@@ -204,7 +213,11 @@ pub(in crate::opening_replay) fn last_helping(
             food.left.into(),
         )?;
     }
-    Ok(())
+    for (&pop, plate) in &helpings.plates {
+        let total = sum(plate).and_then(|kcal| eaten[pop].checked_add(kcal));
+        eaten[pop] = total.ok_or_else(invalid)?;
+    }
+    Ok(eaten)
 }
 
 /// The calories of a home's day, and its need of each nutrient. A home without cohorts has the reference need for its calories.

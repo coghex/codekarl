@@ -48,6 +48,7 @@ pub(crate) fn tiny_rules() -> Rules {
         goods_foundation: culture_goods::Parameters::default(),
         culture_goods: BTreeMap::new(),
         goods_class: BTreeMap::new(),
+        meal_output: None,
         status_profile: BTreeMap::new(),
         status_wanted: BTreeMap::new(),
         status_pts: default_status_points(),

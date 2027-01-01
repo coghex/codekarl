@@ -249,12 +249,8 @@ fn one_man_wanted_elsewhere() -> (Rules, EconomyState) {
     (rules, state)
 }
 
-/// The man becomes a field hand in `new`, and what he could not take leaves his slot: no unit is missing, and what `old` had no room for
-/// is counted as lost. The month checks its report against every place's stored goods itself, before anything here looks at the result.
-#[test]
-fn a_pop_emptied_by_the_monthly_hiring_leaves_nothing_in_its_slot() {
-    let (rules, before) = one_man_wanted_elsewhere();
-    let mut state = before.clone();
+/// The monthly step of 1 March, which people of `old` may leave for `new`.
+fn month(rules: &Rules, state: &mut EconomyState) -> Vec<daily_ledger::Segment> {
     let (goods, species) = (rules.goods.len(), rules.herd_species.len());
     let mut production = ProductionLedger::new(goods, species);
     let mut named = BTreeMap::new();
@@ -265,6 +261,11 @@ fn a_pop_emptied_by_the_monthly_hiring_leaves_nothing_in_its_slot() {
         let nobody = vec![population::Population::default(); place.pops.len()];
         named.insert(place.id.clone(), nobody);
     }
+    let prices: Vec<_> = state
+        .places
+        .iter()
+        .map(|place| place.prices_milli.clone())
+        .collect();
     let old = NearbyPlace {
         id: "old".into(),
         distance_m: 1,
@@ -279,16 +280,20 @@ fn a_pop_emptied_by_the_monthly_hiring_leaves_nothing_in_its_slot() {
         named: &named,
         shelter: &BTreeMap::new(),
         nearby: &BTreeMap::from([("new".into(), vec![old])]),
-        prices: &before
-            .places
-            .iter()
-            .map(|place| place.prices_milli.clone())
-            .collect::<Vec<_>>(),
+        prices: &prices,
         quality: &BTreeMap::new(),
         degree_hours: &BTreeMap::new(),
     };
-    let segments =
-        place_hiring::monthly_phase_traced(&rules, &mut state, &mut production, &input).unwrap();
+    place_hiring::monthly_phase_traced(rules, state, &mut production, &input).unwrap()
+}
+
+/// The man becomes a field hand in `new`, and what he could not take leaves his slot: no unit is missing, and what `old` had no room for
+/// is counted as lost. The month checks its report against every place's stored goods itself, before anything here looks at the result.
+#[test]
+fn a_pop_emptied_by_the_monthly_hiring_leaves_nothing_in_its_slot() {
+    let (rules, before) = one_man_wanted_elsewhere();
+    let mut state = before.clone();
+    let segments = month(&rules, &mut state);
     let (new, old) = (&state.places[0], &state.places[1]);
     assert_eq!((new.pops[1].workers, old.pops[0].workers), (1, 0));
     assert_left_nothing(old);
@@ -309,4 +314,133 @@ fn a_pop_emptied_by_the_monthly_hiring_leaves_nothing_in_its_slot() {
     assert_eq!(state.supper, before.supper);
     state.supper.finish_noon(&rules, &state.places).unwrap();
     assert_loads(&rules, &state);
+}
+
+/// The man's part of a load of night soil goes with him. In the new home it fills a load, which the count to supper knows (CK-875).
+#[test]
+fn a_last_person_brings_what_is_eaten_towards_a_load_of_night_soil() {
+    let (rules, mut before) = one_man_household();
+    before.places[0].pops[0].consumption.night_soil_kcal = 50_000;
+    before.places[1].pops[0].consumption.night_soil_kcal = 980_000;
+    let mut state = before.clone();
+    let undo = state
+        .move_character_head_named_with_rules(("old", 0), ("new", 0), MAN, &rules)
+        .unwrap();
+    assert_loads(&rules, &state);
+    let soil = fixtures::good(&rules, "night_soil");
+    let new = &state.places[1];
+    assert_eq!(state.places[0].pops[0].consumption.night_soil_kcal, 0);
+    assert_eq!(new.pops[0].consumption.night_soil_kcal, 30_000);
+    assert_eq!(
+        (new.pops[0].stock[soil], new.counters.current.produced[soil]),
+        (1, 1)
+    );
+    state.restore_character_move(&undo);
+    assert_eq!(state, before);
+}
+
+/// One of three takes a third of the unfinished load along, once, and what the new home has no room for is lost (CK-875).
+#[test]
+fn a_person_who_leaves_others_takes_their_part_of_a_load_of_night_soil() {
+    let (mut rules, mut before) = one_man_household();
+    let soil = fixtures::good(&rules, "night_soil");
+    rules.goods[soil].pop_limit_milli = 4_000;
+    people(&mut before.places[0].pops[0], 3);
+    before.places[0].pops[0].consumption.night_soil_kcal = 150_000;
+    before.places[1].pops[0].consumption.night_soil_kcal = 980_000;
+    // Three people keep twelve loads. With their account too full for more, nobody is there to have the next one.
+    for (held, lost) in [(0, 0), (12, 1)] {
+        let new = &mut before.places[1];
+        new.pops[0].stock[soil] = held;
+        if held > 0 {
+            swap_tests::account(new, 0, 0, soil, 100_000_000);
+        }
+        before.supper = SupperState::default();
+        initialize_supper(&rules, &mut before, 14).unwrap();
+        let mut state = before.clone();
+        let undo = state
+            .move_character_head_named_with_rules(("old", 0), ("new", 0), MAN, &rules)
+            .unwrap();
+        assert_loads(&rules, &state);
+        let (old, new) = (&state.places[0].pops[0], &state.places[1]);
+        assert_eq!((old.workers, new.pops[0].workers), (2, 3));
+        assert_eq!(old.consumption.night_soil_kcal, 100_000);
+        assert_eq!(new.pops[0].consumption.night_soil_kcal, 30_000);
+        assert_eq!(new.pops[0].stock[soil], held + 1 - lost);
+        let counters = &new.counters.current;
+        assert_eq!((counters.produced[soil], counters.lost[soil]), (1, lost));
+        // The household keeps its goods and its opened food, as ever.
+        assert_eq!(old.stock, before.places[0].pops[0].stock);
+        state.restore_character_move(&undo);
+        assert_eq!(state, before);
+    }
+}
+
+/// Two peasants become labourers where they live. The load that their part fills is reported as made there, not as brought (CK-875).
+#[test]
+fn a_load_filled_by_a_move_within_a_place_is_no_transport() {
+    let (mut rules, mut before) = one_man_wanted_elsewhere();
+    let soil = fixtures::good(&rules, "night_soil");
+    rules.goods[soil].pop_limit_milli = 4_000;
+    let mut field = before.places[0].buildings.pop().unwrap();
+    for pop in &mut before.places[0].pops {
+        pop.employment.pop();
+    }
+    let place = &mut before.places[1];
+    field.employment = vec![Employment::default(); place.pops.len()];
+    field.herds = vec![0; rules.herd_species.len()];
+    for pop in &mut place.pops {
+        pop.employment.push(Employment::default());
+    }
+    place.pops[0].kind = "peasant".into();
+    people(&mut place.pops[0], 2);
+    place.pops[0].consumption.night_soil_kcal = 37_500;
+    place.pops[2].kind = "labourer".into();
+    people(&mut place.pops[2], 0);
+    place.pops[2].cells.men.children = 2;
+    place.pops[2].dependents = 2;
+    place.pops[2].consumption.night_soil_kcal = 980_000;
+    place.buildings.push(field);
+    prepare_test_people(place);
+    for full in [false, true] {
+        let place = &mut before.places[1];
+        if full {
+            // The surplus may go to every other home and store, so all hold far more than they may, whatever goes in rent. The movers
+            // bring no load that was made before.
+            for pop in &mut place.pops[1..] {
+                pop.stock[soil] = 100_000_000;
+            }
+            for building in &mut place.buildings {
+                if building.storehouse_accounts.is_none() {
+                    building.stock[soil] = 100_000_000;
+                }
+            }
+            swap_tests::account(place, 1, 2, soil, 100_000_000);
+        }
+        let mut state = before.clone();
+        let segments = month(&rules, &mut state);
+        let place = &state.places[1];
+        let parts: Vec<_> = place
+            .pops
+            .iter()
+            .map(|pop| pop.consumption.night_soil_kcal)
+            .collect();
+        assert_eq!(parts, [0, 0, 17_500]);
+        let lost = u64::from(full);
+        let segment = &segments[1];
+        assert_eq!(segment.entered["made from meals"][soil], 1);
+        let homes: Vec<_> = place.pops.iter().map(|pop| pop.stock[soil]).collect();
+        let stores: Vec<_> = place.buildings.iter().map(|b| b.stock[soil]).collect();
+        let lost_now = segment.left["moved goods lost"][soil];
+        assert_eq!(lost_now, lost, "homes {homes:?}, stores {stores:?}");
+        assert_eq!(segment.entered["household goods arrived"][soil], 0);
+        assert_eq!(segment.left["household goods departed"][soil], 0);
+        // Rent and the storehouse's fee are taken of the great stocks, and nobody has room for them.
+        let paid = segment.left["rent paid"][soil] + segment.left["fees paid"][soil];
+        let received =
+            segment.entered["rent received"][soil] + segment.entered["fees received"][soil];
+        let closing = segment.opening[soil] + 1 + received - lost - paid;
+        assert_eq!(segment.closing[soil], closing);
+        assert_eq!(place.counters.current.lost[soil], lost + paid - received);
+    }
 }

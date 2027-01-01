@@ -23,15 +23,21 @@ pub(super) fn without_manure() -> Rules {
     let manure = at(&rules, MANURE);
     assert_eq!(
         manure,
-        rules.goods.len() - 1,
+        rules.goods.len() - 2,
         "older goods keep their index"
     );
+    // Night soil came after it, and nothing else feeds a field (CK-875).
+    assert_eq!(rules.goods.pop().unwrap().id, "night_soil");
     rules.goods.pop();
+    rules.meal_output = None;
+    rules.goods_class.remove("fertilizer");
     for species in &mut rules.herd_species {
         species.manure_bundles_year = None;
     }
     for culture in rules.culture_goods.values_mut() {
-        culture.known.retain(|id| id != MANURE);
+        culture
+            .known
+            .retain(|id| id != MANURE && id != "night_soil");
     }
     rules
 }
@@ -112,7 +118,7 @@ fn no_works_keeps_more_or_less_of_an_older_good_beside_manure() {
                 crate::building_good_cap(rules, building, good).unwrap()
             };
             let mut older = building.clone();
-            older.stock.pop();
+            older.stock.truncate(without.goods.len());
             crate::tests::sync_levels(&without, &mut older);
             for good in 0..without.goods.len() {
                 assert_eq!(

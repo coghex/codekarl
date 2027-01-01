@@ -107,6 +107,8 @@ pub struct PopConsumption {
     pub last_food_burn: u64,
     /// Food eaten at the last supper, in whole kcal.
     pub last_food_eaten: u64,
+    /// Calories eaten that have not yet made a whole load of night soil (CK-875).
+    pub night_soil_kcal: u64,
     /// Last sustainability value in whole millionths; absent with no food burn.
     pub sustainability: Option<u128>,
     /// Food part of necessities in per-mille.
@@ -202,6 +204,7 @@ pub(super) fn encode_pop_consumption(
     value.meal_salt_milli_g.encode(out)?;
     value.last_food_burn.encode(out)?;
     value.last_food_eaten.encode(out)?;
+    value.night_soil_kcal.encode(out)?;
     value.sustainability.encode(out)?;
     value.food_part_pm.encode(out)?;
     for part in value.necessity_parts_pm {
@@ -286,6 +289,7 @@ pub(super) fn decode_pop_consumption(
         meal_salt_milli_g: u64::decode(input)?,
         last_food_burn: u64::decode(input)?,
         last_food_eaten: u64::decode(input)?,
+        night_soil_kcal: u64::decode(input)?,
         sustainability: Option::<u128>::decode(input)?,
         food_part_pm: u16::decode(input)?,
         necessity_parts_pm: [

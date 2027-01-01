@@ -145,19 +145,23 @@ pub struct StagedLedger {
     /// before the next month (CK-873).
     incoming_jobs: PlacedJobs,
     stock_flows: Vec<(Vec<u64>, Vec<u64>)>,
+    /// Night soil that the parts of loads people brought made up in the last settlement, and what of it found no room, by place and
+    /// good (CK-875). Nobody carried it, so it is no flow of the movers' goods.
+    night_soil: BTreeMap<usize, [Vec<u64>; 2]>,
     /// Places where a primary was the last to leave a pop. A later arrival can fill the slot
     /// before the settlement, which then cannot see it from the head counts.
     emptied_places: BTreeSet<usize>,
 }
 
 impl std::fmt::Debug for StagedLedger {
-    /// As derived, but `emptied_places` is shown only when there are any: a test pins the text by digest.
+    /// As derived, but `night_soil` and `emptied_places` are shown only when there are any: a test pins the text by digest.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Self {
             sources,
             pairs,
             incoming_jobs,
             stock_flows,
+            night_soil,
             emptied_places,
         } = self;
         let mut out = f.debug_struct("StagedLedger");
@@ -165,6 +169,9 @@ impl std::fmt::Debug for StagedLedger {
             .field("pairs", pairs)
             .field("incoming_jobs", incoming_jobs)
             .field("stock_flows", stock_flows);
+        if !night_soil.is_empty() {
+            out.field("night_soil", night_soil);
+        }
         if !emptied_places.is_empty() {
             out.field("emptied_places", emptied_places);
         }
@@ -178,6 +185,12 @@ impl StagedLedger {
     pub(crate) fn stock_flows(&self) -> &[(Vec<u64>, Vec<u64>)] {
         &self.stock_flows
     }
+
+    /// The night soil that each place's new people completed in the last settlement, and what of it was lost.
+    pub(crate) fn night_soil(&self) -> &BTreeMap<usize, [Vec<u64>; 2]> {
+        &self.night_soil
+    }
+
     /// Mark a newly created destination for cold-cover initialization after all arrivals.
     ///
     /// # Errors
@@ -815,7 +828,7 @@ impl StagedLedger {
                 .iter()
                 .flat_map(|place| place.pops.iter().map(|pop| (pop.id, place.id.clone())))
                 .collect();
-            for (source, arrivals) in arrivals_by_source {
+            for (&source, arrivals) in &arrivals_by_source {
                 let source_pop = &next.places[source.0].pops[source.1];
                 if source_pop.workers != 0 || source_pop.dependents != 0 {
                     continue;
@@ -860,6 +873,25 @@ impl StagedLedger {
         for place in emptied_places {
             crate::resolve_place_ownership(&mut next.places[place])?;
         }
+        // Each source's part of a load of night soil is shared once, and only then joined to what the others brought (CK-875).
+        let mut brought = crate::night_soil::Brought::default();
+        for (&source, arrivals) in &arrivals_by_source {
+            let original = &sources.get(&source).ok_or_else(fail)?.snapshot.pop;
+            brought.share(&mut next.places, source, original, arrivals)?;
+        }
+        let mut night_soil = BTreeMap::<usize, [Vec<u64>; 2]>::new();
+        for ((place, pop), kcal) in brought.0 {
+            let rows = crate::night_soil::arrive(rules, &mut next.places[place], pop, kcal)?;
+            if rows[0].iter().all(|&units| units == 0) {
+                continue;
+            }
+            let totals = night_soil
+                .entry(place)
+                .or_insert_with(|| [vec![0; rules.goods.len()], vec![0; rules.goods.len()]]);
+            for (total, units) in totals.iter_mut().flatten().zip(rows.iter().flatten()) {
+                *total = total.checked_add(*units).ok_or_else(fail)?;
+            }
+        }
         // What the last movers of a pop could not take passes on once every arrival is in and the owners are settled.
         let left_by = self.pairs.keys().map(|&(_, _, place, pop)| (place, pop));
         for (place, pop) in left_by.collect::<BTreeSet<_>>() {
@@ -883,6 +915,7 @@ impl StagedLedger {
         self.incoming_jobs.clear();
         self.emptied_places.clear();
         self.stock_flows = stock_flows;
+        self.night_soil = night_soil;
         Ok((total_household, movement))
     }
 }

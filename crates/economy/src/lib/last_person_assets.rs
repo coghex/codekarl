@@ -1,4 +1,4 @@
-//! What a pop's last person takes along when they join another pop, and where what the pop leaves behind goes.
+//! What a named person takes along when they join another pop, and where what a pop leaves behind with its last person goes.
 
 use super::{
     BuildingState, DataError, EconomyState, PlaceState, PopState, Rules, SupperState, contracts,
@@ -41,13 +41,62 @@ impl EconomyState {
             return Err(fail());
         }
         let snapshot = staged_assets::Snapshot::capture(source, from.1)?.without_goods();
-        let mut places = vec![source.clone()];
-        if from.0 != to.0 {
-            places.push(destination.clone());
-        }
-        let before = Box::new((places, self.supper.clone()));
+        let before = self.asset_undo(from, to)?;
         self.end_jobs_of_last_person(rules, from.0, from.1)?;
         Ok(Some((snapshot, before)))
+    }
+
+    /// The places of both pops and the supper ledger as they are now.
+    fn asset_undo(&self, from: Slot<'_>, to: Slot<'_>) -> Result<AssetUndo, DataError> {
+        let mut places = vec![self.places[self.place_at(from.0)?].clone()];
+        if from.0 != to.0 {
+            places.push(self.places[self.place_at(to.0)?].clone());
+        }
+        Ok(Box::new((places, self.supper.clone())))
+    }
+
+    /// Before one of several people of `from` leaves for `to`: the state to put back, or none if they have no unfinished load of night
+    /// soil to take a part of (CK-875).
+    pub(super) fn prepare_unfinished_load(
+        &self,
+        from: Slot<'_>,
+        to: Slot<'_>,
+    ) -> Result<Option<AssetUndo>, DataError> {
+        let source = self.places[self.place_at(from.0)?].pops.get(from.1);
+        if source.ok_or_else(fail)?.consumption.night_soil_kcal == 0 {
+            return Ok(None);
+        }
+        self.asset_undo(from, to).map(Some)
+    }
+
+    /// Once one person of `from` has joined `to` and `staying` people are left: divides the unfinished load of night soil by heads. An
+    /// error can leave the economy half changed: the caller puts it back.
+    pub(super) fn carry_unfinished_load(
+        &mut self,
+        rules: &Rules,
+        from: Slot<'_>,
+        to: Slot<'_>,
+        staying: u64,
+    ) -> Result<(), DataError> {
+        let source = (self.place_at(from.0)?, from.1);
+        let destination = (self.place_at(to.0)?, to.1);
+        let kcal = self.places[source.0].pops[source.1]
+            .consumption
+            .night_soil_kcal;
+        let pieces = vec![(source, staying), (destination, 1)];
+        for (slot, kcal) in crate::night_soil::shares(kcal, pieces)? {
+            let place = &mut self.places[slot.0];
+            if slot == source {
+                place.pops[slot.1].consumption.night_soil_kcal = kcal;
+                continue;
+            }
+            let [made, lost] = crate::night_soil::arrive(rules, place, slot.1, kcal)?;
+            self.supper
+                .interval_flow(to.0, "made from meals", &made, true)?;
+            self.supper
+                .interval_flow(to.0, "moved goods lost", &lost, false)?;
+        }
+        Ok(())
     }
 
     /// Once the last person of `from` has joined `to`: they bring one vehicle, the goods that one pack and it carry, and the pop's
@@ -78,6 +127,7 @@ impl EconomyState {
             &mut snapshot,
             1,
         )?;
+        self.carry_unfinished_load(rules, from, to, 0)?;
         if let Some(index) = vehicle {
             let mut vehicle = self.places[source].trade.vehicles.remove(index);
             vehicle.pop = u32::try_from(to.1).map_err(|_| fail())?;
@@ -133,6 +183,7 @@ fn holds_nothing(place: &PlaceState, slot: usize) -> bool {
                 held.luxuries_centi,
                 held.food_niceties_centi,
                 held.comfort_milli,
+                held.night_soil_kcal,
                 pop.clothing_state.balance_tenths,
             ])
     }) && place.buildings.iter().all(|building| {

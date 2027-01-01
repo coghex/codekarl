@@ -95,6 +95,7 @@ fn validate_structural_place(rules: &Rules, place: &PlaceState) -> Result<(), Da
     for pop in &place.pops {
         if !clean_stock(rules, &pop.stock, &pop.consumption.stock_spoilage)
             || pop.consumption.hearth_milli != 0
+            || pop.consumption.night_soil_kcal != 0
             || pop.clothing_state.balance_tenths != 0
             || !clean_counters(&pop.counters.current)
             || pop
@@ -304,6 +305,7 @@ pub(super) fn persist_balances(
             u64::try_from(history.hearth).map_err(|_| error("hearth overflow"))?;
         pop.clothing_state.balance_tenths =
             u64::try_from(history.clothing).map_err(|_| error("clothing overflow"))?;
+        pop.consumption.night_soil_kcal = history.night_soil;
     }
     Ok(())
 }

@@ -314,6 +314,7 @@ fn known_flow(reason: &str, entering: bool) -> bool {
             "expedition supplies and cargo returned"
                 | "given-up job goods returned"
                 | "goods brought from another place"
+                | "made from meals"
         ) | (
             false,
             "new job goods collected"

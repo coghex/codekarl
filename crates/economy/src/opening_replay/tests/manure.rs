@@ -150,3 +150,36 @@ fn the_year_before_opens_no_manure_for_an_extra_fire() {
         assert_eq!(history.pops[0].hearth, hearth);
     }
 }
+
+/// The homes' night soil in the year before (CK-875): into the home's store, then where its surplus goes, and the rest is lost.
+#[test]
+fn the_year_before_makes_night_soil_of_what_the_homes_ate() {
+    let rules = shipped();
+    let soil = good(&rules, "night_soil");
+    // One person keeps four loads. The labourer takes what is given away.
+    for (theirs, lost) in [(0, 0), (4, 1)] {
+        let mut place = place(&rules, 2);
+        for (pop, units) in place.pops.iter_mut().zip([3, theirs]) {
+            (pop.workers, pop.dependents) = (1, 0);
+            pop.stock[soil] = units;
+        }
+        place.pops[1].kind = "labourer".into();
+        let mut ledger = PlaceLedger::new(&rules, &place).unwrap();
+        let mut households = Households::new(&rules, &place).unwrap();
+        let caps = std::rc::Rc::default();
+        for eaten in [[600_000, 0], [2_000_000, 7]] {
+            households
+                .make_night_soil(&rules, &mut place, &eaten, &caps, &mut ledger)
+                .unwrap();
+        }
+        let parts: Vec<_> = households.pops.iter().map(|home| home.night_soil).collect();
+        assert_eq!(parts, [600_000, 7]);
+        assert_eq!(place.pops[0].stock[soil], 4);
+        assert_eq!(place.pops[1].stock[soil], theirs + 1 - lost);
+        assert_eq!(ledger.gross_produced[soil], 2);
+        assert_eq!(
+            (ledger.gross_raw[soil], ledger.overflow_loss[soil]),
+            (2, lost)
+        );
+    }
+}

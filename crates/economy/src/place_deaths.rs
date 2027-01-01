@@ -19,6 +19,8 @@ pub(crate) struct LapsedWork {
     claims: Vec<(usize, [Option<u64>; 3])>,
     /// Worked-day rows, by building, pop slot and job.
     worked_days: Vec<((u32, u32, String), u64)>,
+    /// The part of a load of night soil that no one is left to finish (CK-875).
+    night_soil_kcal: u64,
 }
 
 /// What a building owes for work and what has been drawn of it (CK-796), by pop slot.
@@ -37,6 +39,9 @@ impl LapsedWork {
     /// payday pay a pop with no people; the employers keep the goods instead.
     pub(crate) fn clear(place: &mut PlaceState, pop_index: usize) -> Self {
         let mut lapsed = Self::default();
+        if let Some(pop) = place.pops.get_mut(pop_index) {
+            lapsed.night_soil_kcal = std::mem::take(&mut pop.consumption.night_soil_kcal);
+        }
         // Claims and worked days are keyed by `u32`, so a slot past it has none.
         let Ok(slot) = u32::try_from(pop_index) else {
             return lapsed;
@@ -59,6 +64,11 @@ impl LapsedWork {
 
     /// Put back exactly what [`clear`](Self::clear) removed from the pop.
     pub(crate) fn restore(&self, place: &mut PlaceState, pop_index: usize) {
+        if self.night_soil_kcal > 0
+            && let Some(pop) = place.pops.get_mut(pop_index)
+        {
+            pop.consumption.night_soil_kcal = self.night_soil_kcal;
+        }
         let Ok(slot) = u32::try_from(pop_index) else {
             return;
         };

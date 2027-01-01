@@ -57,7 +57,7 @@ pub use stage_a::{StageAInput, replay_world};
 use workers_part::WorkersPart;
 
 /// Version of the historical opening rules.
-pub const OPENING_STOCKS_RULE_VERSION: u32 = 45;
+pub const OPENING_STOCKS_RULE_VERSION: u32 = 46;
 
 /// Historical provenance in scenario place order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,7 +170,7 @@ pub struct PlaceLedger {
     pub start_stock: Vec<u64>,
     /// All whole units emitted, including units subsequently lost.
     pub gross_produced: Vec<u64>,
-    /// Whole units emitted during raw and herd production.
+    /// Whole units emitted during raw and herd production, and by the homes from their meals.
     pub gross_raw: Vec<u64>,
     /// Whole units emitted during goods and class recipe production.
     pub gross_recipe: Vec<u64>,
@@ -533,7 +533,7 @@ fn replay_place_inner(
                 on_plates,
             )
         };
-        households.day(
+        let eaten = households.day(
             rules,
             place,
             &mut monthly_make,
@@ -541,6 +541,8 @@ fn replay_place_inner(
             (day, latitude_e4, degree_hours),
             &mut keeper,
         )?;
+        // The loads of the day's meals first age with tomorrow's stock (CK-875).
+        households.make_night_soil(rules, place, &eaten, &caps, &mut ledger)?;
         monthly_make.firewood.release_all(boilers.done_on(day));
         if day == date {
             let receipts = Receipts::with_food_and_caps(rules, place, &households, caps.clone());
