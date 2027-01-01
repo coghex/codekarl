@@ -313,6 +313,15 @@ each class and of each food named by itself is as before. This holds for the noo
 - **Flour on order.** A mill can promise a home whole bags by a day. The promise claims its grain, so that nobody else can use it. Earlier days come first. If an earlier
   meal needs the same grain, the later promise is cut. Nothing makes such promises yet.
 - **Not saved.** Plan and promises are reckoned anew. Whoever plans the milling must save its own work and hand in the promises again after loading.
+- **The last resort (CK-895).** When all ordinary food of a day is eaten and a home still has less than half of what it burns, it eats its own grain unmilled, up to that half
+  and no more, once a day. Grain that waits to be brewed or ground goes too. Only after that may hunger cost it an animal. What is left of an opened bushel stays for the next last
+  resort. Example: a home burns 12,000 kcal and has nothing else. It eats 6,000 of a bushel of 67,600 and keeps 61,600.
+- **Grain for food.** A home may give kept grain for ready food, in one deal and for nothing else. Its free goods pay first, and then go so many whole bushels as the rest of the
+  price needs. The food goes into its own store. Example: 13 bushels for 50 bags of oatmeal where a bushel counts 100 and a bag costs 26. Nobody is offered the grain, and it pays for
+  no other good, no order of a job and no later delivery.
+- **A stock with several owners.** It is divided anew every day, so what one owner gives away is missing from the others' parts too. Of marked grain only so much leaves as lets the
+  next division still give every owner what it keeps or has promised to a mill. Example: two homes own a farm with 16 bushels in equal parts, and one of them needs 6. Then 12 have to
+  stay, and each may give 2.
 
 **Normalisation (R14-F3):**
 - **Meat:** the profile's meat share is split equally between beef, pork and mutton, `⌊share / 3⌋` each, with the remainder to beef.
