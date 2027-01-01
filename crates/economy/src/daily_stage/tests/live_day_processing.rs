@@ -357,14 +357,14 @@ fn ck519_place_morning_builds_reservations_from_effective_job_days() {
         exact[farm].level_work[method][0].1,
         plans[farm].level_work[method][0]
             .1
-            .mul(&crate::switching::Fraction::ratio(27, 50))
+            .mul(&crate::fractions::Fraction::ratio(27, 50))
     );
     assert_eq!(
         exact[farm].recipes.recipes[0].plan.batches,
         plans[farm].recipes.recipes[0]
             .plan
             .batches
-            .mul(&crate::switching::Fraction::ratio(27, 50))
+            .mul(&crate::fractions::Fraction::ratio(27, 50))
     );
     assert_eq!(plans[farm].recipes.reservation.stock[wood], 1);
     assert_eq!(

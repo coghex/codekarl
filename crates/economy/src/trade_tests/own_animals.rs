@@ -15,7 +15,7 @@ fn wants_cattle() -> status::Snapshot {
         wanted_pm: 900,
         culture: "ulaid".into(),
         components: Vec::new(),
-        targets: [Some(switching::Fraction::integer(100)), None],
+        targets: [Some(fractions::Fraction::integer(100)), None],
     }
 }
 
@@ -158,7 +158,7 @@ fn in_harness_it_counts(points: u32) {
         let cattle = status.components.iter().find(|part| part.kind == "cattle");
         cattle.unwrap().held.clone()
     };
-    let five = switching::Fraction::integer(5);
+    let five = fractions::Fraction::integer(5);
     assert_eq!(held(&state), five);
     let made = hours(at(2, 0));
     state

@@ -522,7 +522,7 @@ fn three_wright_levels(reload_after_day_two: bool) -> (u64, u64) {
     for level in 0..3 {
         assert_eq!(
             place.buildings[0].recipe_state.monthly_outputs[&level][&beam].as_fraction(),
-            Some(switching::Fraction::integer(400))
+            Some(fractions::Fraction::integer(400))
         );
     }
     (

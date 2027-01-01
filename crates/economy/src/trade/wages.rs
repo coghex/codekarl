@@ -1,143 +1,7 @@
 //! Hired-crew building positions, wage goods, payments, and accounting.
 
-use super::convert;
 use crate::home_goods::HomeParts;
-use crate::{BuildingState, DataError, PlaceState, Rules, missing_data, pop_market_holding};
-
-fn job_heads(rules: &Rules, building: &BuildingState, pop: usize, manager: bool) -> u64 {
-    let Some(definition) = rules.buildings.iter().find(|kind| kind.id == building.kind) else {
-        return 0;
-    };
-    let Some(employment) = building.employment.get(pop) else {
-        return 0;
-    };
-    employment
-        .jobs
-        .iter()
-        .filter(|(id, _)| {
-            definition
-                .jobs
-                .iter()
-                .chain(definition.methods.iter().flat_map(|method| &method.jobs))
-                .any(|job| job.id == **id && job.manager == manager)
-        })
-        .fold(0_u64, |sum, (id, count)| {
-            sum.saturating_add(count.saturating_sub(employment.labour_total(id)))
-        })
-}
-
-/// The committed offer of the most-held job at the building from which a hand is drawn.
-pub(crate) fn pop_wage(rules: &Rules, place: &PlaceState, pop: usize) -> u64 {
-    let ordinary = place
-        .buildings
-        .iter()
-        .any(|building| job_heads(rules, building, pop, false) > 0);
-    let building = place
-        .buildings
-        .iter()
-        .map(|building| job_heads(rules, building, pop, !ordinary))
-        .enumerate()
-        .filter(|(_, workers)| *workers > 0)
-        .max_by(|(a, left), (b, right)| left.cmp(right).then_with(|| b.cmp(a)))
-        .map(|(index, _)| &place.buildings[index]);
-    let Some(building) = building else {
-        return 0;
-    };
-    if building.storehouse_accounts.is_some() {
-        return building.posted_wage();
-    }
-    let Some(definition) = rules.buildings.iter().find(|item| item.id == building.kind) else {
-        return 0;
-    };
-    let Ok(pools) = crate::level_job_pools(definition, &vec![1; definition.methods.len()]) else {
-        return 0;
-    };
-    let Some(employment) = building.employment.get(pop) else {
-        return 0;
-    };
-    pools
-        .iter()
-        .enumerate()
-        .filter(|(_, pool)| pool.job.manager != ordinary)
-        .map(|(index, pool)| {
-            (
-                index,
-                employment.jobs.get(&pool.job.id).copied().unwrap_or(0),
-                &pool.job.id,
-            )
-        })
-        .filter(|(_, count, _)| *count > 0)
-        .max_by(|(a, left, _), (b, right, _)| left.cmp(right).then_with(|| b.cmp(a)))
-        .and_then(|(_, _, id)| building.wage_offers.get(id))
-        .copied()
-        .unwrap_or(0)
-}
-
-/// Allocate hands to ordinary jobs first, or managers when no ordinary job is held.
-pub(crate) fn hand_buildings(
-    rules: &Rules,
-    place: &PlaceState,
-    pop: usize,
-    count: u64,
-) -> Vec<(u32, u64)> {
-    let paid: Vec<u64> = place
-        .buildings
-        .iter()
-        .map(|building| job_heads(rules, building, pop, false))
-        .collect();
-    let mut left = if paid.iter().any(|workers| *workers > 0) {
-        paid
-    } else {
-        place
-            .buildings
-            .iter()
-            .map(|building| job_heads(rules, building, pop, true))
-            .collect()
-    };
-    // What the pop's hands held by other jobs already take of each building's positions.
-    for job in &place.trade.jobs {
-        if let Some(hands) = job.hands.as_ref().filter(|hands| hands.pop as usize == pop) {
-            for (building, held) in &hands.by_building {
-                if let Some(slot) = left.get_mut(*building as usize) {
-                    *slot = slot.saturating_sub(*held);
-                }
-            }
-        }
-    }
-    for group in place
-        .trade
-        .expeditions
-        .iter()
-        .flat_map(|expedition| &expedition.groups)
-        .filter(|group| group.pop as usize == pop)
-    {
-        for (building, held) in &group.by_building {
-            if let Some(slot) = left.get_mut(*building as usize) {
-                *slot = slot.saturating_sub(*held);
-            }
-        }
-    }
-    let mut hands = vec![0_u64; left.len()];
-    for _ in 0..count {
-        let mut best = 0;
-        for (index, workers) in left.iter().enumerate() {
-            if *workers > left[best] {
-                best = index;
-            }
-        }
-        if left.get(best).is_none_or(|workers| *workers == 0) {
-            break;
-        }
-        left[best] -= 1;
-        hands[best] += 1;
-    }
-    hands
-        .into_iter()
-        .enumerate()
-        .filter(|(_, count)| *count > 0)
-        .map(|(building, count)| (convert(building), count))
-        .collect()
-}
+use crate::{DataError, PlaceState, Rules, missing_data, pop_market_holding};
 
 /// The order in which goods are tried for a hired pop's wage. Both try the same goods.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,7 +49,7 @@ pub(crate) fn wage_goods_in(
     };
     let supply = view.as_ref().unwrap_or(place);
     let food_targets = crate::live_food_targets(rules, supply, hired)?;
-    let hungry = crate::swap::short_of_food(rules, place, supply, hired)?;
+    let hungry = crate::food_plan::short_of_food(rules, place, supply, hired)?;
     // Each good with its rank and the size of its lack: the least rank first, then the greatest lack, then the goods' order.
     let mut candidates = Vec::new();
     let groups = crate::comfort_groups::comfort_groups(rules, &place.pops[hired], None, &[])?;

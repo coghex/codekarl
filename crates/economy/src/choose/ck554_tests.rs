@@ -1556,11 +1556,17 @@ fn preview_take_ages_matches_reference_with_cultured_diet_and_nutrient_shortage(
     drawn_a[oats] = oats_day_a * 24;
     let deductions_a = drawn_from(&state_a.places[0], &drawn_a);
     assert_eq!(
-        swap::short_of_food_at_with_deductions(&rules, &state_a.places[0], CLERGY, burn_a, None),
+        crate::food_plan::short_of_food_at_with_deductions(
+            &rules,
+            &state_a.places[0],
+            CLERGY,
+            burn_a,
+            None
+        ),
         Ok(false)
     );
     assert_eq!(
-        swap::short_of_food_at_with_deductions(
+        crate::food_plan::short_of_food_at_with_deductions(
             &rules,
             &state_a.places[0],
             CLERGY,
@@ -1606,7 +1612,7 @@ fn preview_take_ages_matches_reference_with_cultured_diet_and_nutrient_shortage(
     drawn_b[cow_cheese] = 200;
     let deductions_b = drawn_from(&state_b.places[0], &drawn_b);
     assert_eq!(
-        swap::short_of_food_at_with_deductions(
+        crate::food_plan::short_of_food_at_with_deductions(
             &rules,
             &state_b.places[0],
             CLERGY,

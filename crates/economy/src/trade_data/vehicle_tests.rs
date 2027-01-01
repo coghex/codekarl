@@ -2,7 +2,7 @@ use super::*;
 use crate::fixtures;
 
 fn index(rules: &Rules, good: &str) -> u32 {
-    crate::trade::convert(rules.good_index_by_id(good).unwrap())
+    crate::trade_data::convert(rules.good_index_by_id(good).unwrap())
 }
 
 #[test]

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use super::{
     Canonical, CanonicalError, DataError, PlaceState, PopState, Reader, Rules,
     daily_production::{self, JobDays},
-    fuel, missing_data, ore_claims, receive_pop, resolve_owner_shares_for, scaled_share, trade,
+    fuel, missing_data, ore_claims, receive_pop, resolve_owner_shares_for, scaled_share,
 };
 
 /// A source record as identified when the building decided to move.
@@ -603,7 +603,7 @@ pub(super) fn transfer_last_work(
             // The load check takes no longer row.
             *total = total
                 .checked_add(amount)
-                .filter(|&total| total <= trade::MOST_DAYS_AWAY * 1_000_000)
+                .filter(|&total| total <= crate::trade_data::MOST_DAYS_AWAY * 1_000_000)
                 .ok_or_else(days_fail)?;
         }
     }

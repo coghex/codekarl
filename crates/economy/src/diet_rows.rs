@@ -144,9 +144,9 @@ pub(crate) fn disability_day_in_place(
     rules: &Rules,
     next: &mut crate::PlaceState,
     named: &[crate::population::Population],
-) -> Result<crate::switching::LostJobs, crate::DataError> {
+) -> Result<crate::lost_jobs::LostJobs, crate::DataError> {
     use crate::place_deaths::CausePool;
-    let mut lost = crate::switching::LostJobs::default();
+    let mut lost = crate::lost_jobs::LostJobs::default();
     let fail = || {
         crate::missing_data(
             "diet.disability".into(),

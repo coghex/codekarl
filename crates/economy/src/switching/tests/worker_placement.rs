@@ -198,7 +198,7 @@ fn switch_settlement_flags_the_newest_held_place_before_a_home_worker() {
     use crate::{
         away::AwayRow,
         population::Sex,
-        trade::{Hands, Job, JobKind},
+        trade_data::{Hands, Job, JobKind},
     };
     let (rules, mut place, mut def) = ranked_transfer_fixture();
     def.methods[2].jobs[0].places = 2;
@@ -453,7 +453,7 @@ fn completed_build_offers_its_flagged_hands_another_job() {
     use crate::{
         away::AwayRow,
         population::Sex,
-        trade::{Hands, Job, JobKind},
+        trade_data::{Hands, Job, JobKind},
     };
     let (rules, mut place, _) = ranked_transfer_fixture();
     for pop in &mut place.pops {

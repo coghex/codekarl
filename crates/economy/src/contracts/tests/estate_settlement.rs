@@ -783,7 +783,7 @@ fn a_released_estate_passes_its_free_vehicles_to_one_living_pop() {
             place
                 .trade
                 .vehicles
-                .push(crate::trade::Vehicle::given(&rules, (number, 0, 0), |_| true).unwrap());
+                .push(crate::trade_data::Vehicle::given(&rules, (number, 0, 0), |_| true).unwrap());
         }
         let mut book = ContractBook::default();
         book.capture_estate(&place, 0).unwrap();

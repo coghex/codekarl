@@ -60,7 +60,7 @@ pub(crate) fn open_market_reports(
 
 /// Checks the saved reports' dimensions. They are history, so their amounts are not compared with what the places hold now. A state
 /// that has not opened its first ordinary day has none.
-pub(super) fn validate_market_reports(
+pub(crate) fn validate_market_reports(
     rules: &Rules,
     state: &EconomyState,
 ) -> Result<(), DataError> {

@@ -2,12 +2,12 @@
 
 use super::attendance::count_job;
 use super::{
-    Hands, Job, JobKind, NOON, TradeCounters, Vehicle, convert, free_hand_count,
-    pay_from_with_locks, place_head, pop_wage, record_hired_wage, reserve_hands,
-    wage_goods_with_locks,
+    Hands, JobKind, NOON, TradeCounters, Vehicle, convert, free_hand_count, pay_from_with_locks,
+    pop_wage, record_hired_wage, reserve_hands, wage_goods_with_locks,
 };
 use crate::last_person_assets::nobody_left;
-use crate::{DataError, EconomyState, PlaceState, Rules, herd_rooms, missing_data, receive_pop};
+use crate::trade_data::{give_up, place_held_animals, return_goods, slaughter_held};
+use crate::{DataError, EconomyState, PlaceState, Rules, missing_data, receive_pop};
 use ck_sim::{Date, GameTime};
 use rayon::prelude::{IntoParallelIterator, ParallelIterator};
 use std::collections::BTreeMap;
@@ -277,7 +277,7 @@ fn free_hands(
             "cannot restore disease memberships",
         ));
     }
-    crate::switching::offer_flagged_returns(
+    crate::worker_settlement::offer_flagged_returns(
         rules,
         place,
         hands.pop as usize,
@@ -341,52 +341,6 @@ pub(crate) fn give_freed_boats(
     Ok(())
 }
 
-/// Gives up a job that was not started in time: it holds no people, a live animal goes back as 11b.1 says and the rest stays with it
-/// and is on offer, and its goods go back to the trader as room allows (r5 3.4).
-pub(super) fn give_up(
-    rules: &Rules,
-    place: &mut PlaceState,
-    index: usize,
-    now: u64,
-) -> Result<(), DataError> {
-    place.trade.jobs[index].given_up = Some(now);
-    // A trade job that is given up lets go of the vehicles it reserved (11b.2 rule 5).
-    if let JobKind::Trade { plan } = &place.trade.jobs[index].kind {
-        for number in &plan.vehicles {
-            if let Some(vehicle) = place
-                .trade
-                .vehicles
-                .iter_mut()
-                .find(|vehicle| vehicle.number == *number)
-            {
-                vehicle.free = true;
-            }
-        }
-    }
-    place_held_animals(rules, place, index)
-}
-
-/// Offers what a given-up job holds of animals to its trader as an arriving head is (11b.1 rule 1), each with its share of the fleece.
-/// What finds no place stays with the job (CK-719).
-fn place_held_animals(
-    rules: &Rules,
-    place: &mut PlaceState,
-    index: usize,
-) -> Result<(), DataError> {
-    for species in 0..rules.herd_species.len() {
-        let job = &mut place.trade.jobs[index];
-        let pop = job.pop as usize;
-        let held = job.animals[species];
-        if held == 0 {
-            continue;
-        }
-        let arriving = job.herd(rules, species).take(held)?;
-        let left = place_head(rules, place, pop, species, arriving)?;
-        place.trade.jobs[index].herd(rules, species).put(left)?;
-    }
-    Ok(())
-}
-
 /// Returns what a given-up job holds of goods to its trader's store as room allows, nothing destroyed, and ends the job when it holds
 /// nothing at all.
 fn settle_given_up(
@@ -398,125 +352,6 @@ fn settle_given_up(
     let returned = return_goods(rules, place, index, false)?;
     interval.interval_flow(&place.id, "given-up job goods returned", &returned, true)?;
     Ok(())
-}
-
-/// Moves what a job holds of goods, with their age, to its trader's store: as its room allows, or `whole` whatever its room. Returns
-/// what the store took.
-fn return_goods(
-    rules: &Rules,
-    place: &mut PlaceState,
-    index: usize,
-    whole: bool,
-) -> Result<Vec<u64>, DataError> {
-    let mut returned = vec![0; rules.goods.len()];
-    let pop = place.trade.jobs[index].pop as usize;
-    let number = place.trade.jobs[index].number;
-    let mut age = place.trade.job_spoilage.remove(&number).unwrap_or_default();
-    for (good, returned_units) in returned.iter_mut().enumerate() {
-        let units = place.trade.jobs[index].stock[good];
-        if units == 0 {
-            continue;
-        }
-        let left = if whole {
-            let stock = &mut place.pops[pop].stock[good];
-            *stock = stock
-                .checked_add(units)
-                .ok_or_else(|| missing_data("trade.estate".into(), "stock addition overflow"))?;
-            0
-        } else {
-            receive_pop(rules, &mut place.pops[pop], good, units)?
-        };
-        let accepted = units - left;
-        *returned_units = accepted;
-        let before = place.pops[pop].stock[good]
-            .checked_sub(accepted)
-            .ok_or_else(|| missing_data("trade.spoilage".into(), "invalid return receipt"))?;
-        let key = u32::try_from(good)
-            .map_err(|_| missing_data("trade.spoilage".into(), "good index overflow"))?;
-        age.transfer(
-            &mut place.pops[pop].consumption.stock_spoilage,
-            key,
-            units,
-            accepted,
-            before,
-            1,
-        )
-        .ok_or_else(|| missing_data("trade.spoilage".into(), "invalid return age"))?;
-        place.trade.jobs[index].stock[good] = left;
-    }
-    if !age.is_empty() {
-        place.trade.job_spoilage.insert(number, age);
-    }
-    Ok(returned)
-}
-
-/// Ends the jobs of a pop that have not started, when its last person dies (before its estate is captured) or leaves: they are given up, the
-/// animals no herd takes are slaughtered at once, and all their goods join the pop's store. Returns the goods that joined it, or none
-/// if there was no such job. An error can leave the place half changed, so the caller passes a staged one.
-pub(crate) fn end_unstarted_jobs(
-    rules: &Rules,
-    place: &mut PlaceState,
-    pop: usize,
-) -> Result<Option<Vec<u64>>, DataError> {
-    let unstarted = |job: &Job| job.pop as usize == pop && job.hands.is_none();
-    if !place.trade.jobs.iter().any(unstarted) {
-        return Ok(None);
-    }
-    check_lengths(rules, place, pop)?;
-    for index in 0..place.trade.jobs.len() {
-        let job = &place.trade.jobs[index];
-        if unstarted(job) && job.waiting() {
-            // The hour is not kept: the job ends below.
-            let hour = job.made;
-            give_up(rules, place, index, hour)?;
-        }
-    }
-    let mut joined = vec![0_u64; rules.goods.len()];
-    while let Some(index) = place.trade.jobs.iter().position(unstarted) {
-        slaughter_held(rules, place, index)?;
-        for (total, units) in joined
-            .iter_mut()
-            .zip(return_goods(rules, place, index, true)?)
-        {
-            *total = total
-                .checked_add(units)
-                .ok_or_else(|| missing_data("trade.estate".into(), "job goods overflow"))?;
-        }
-        let job = place.trade.jobs.remove(index);
-        place.trade.job_spoilage.remove(&job.number);
-    }
-    Ok(Some(joined))
-}
-
-/// Refuses a place whose goods or animals do not match the rules, before the unstarted jobs of `pop` end: the pop's store, all its
-/// jobs, and what `place_head` reads, which is the unstarted jobs of the other pops and the herds.
-fn check_lengths(rules: &Rules, place: &PlaceState, pop: usize) -> Result<(), DataError> {
-    let (goods, species) = (rules.goods.len(), rules.herd_species.len());
-    let mut matching = place.pops[pop].stock.len() == goods
-        && place
-            .trade
-            .jobs
-            .iter()
-            .filter(|job| job.pop as usize == pop || job.hands.is_none())
-            .all(|job| {
-                [job.need_goods.len(), job.stock.len()] == [goods; 2]
-                    && [job.need_animals.len(), job.animals.len()] == [species; 2]
-            });
-    for building in &place.buildings {
-        // A building that keeps no herd may have no counts at all.
-        if building.herds.len() != species {
-            matching &= building.herds.is_empty()
-                && herd_rooms(rules, building)?.iter().all(Option::is_none);
-        }
-    }
-    if matching {
-        Ok(())
-    } else {
-        Err(missing_data(
-            "trade.estate".into(),
-            "goods and animals do not match the rules",
-        ))
-    }
 }
 
 /// Slaughters the animals a given-up job still holds once the set time since it was given up has passed: their meat, hide and wool go to
@@ -534,22 +369,6 @@ fn slaughter(
         return Ok(());
     }
     slaughter_held(rules, place, index)
-}
-
-/// Turns the animals a job holds into what they give in its stock.
-fn slaughter_held(rules: &Rules, place: &mut PlaceState, index: usize) -> Result<(), DataError> {
-    let job = &mut place.trade.jobs[index];
-    for species in 0..rules.herd_species.len() {
-        let heads = job.animals[species];
-        let animals = job.herd(rules, species).take(heads)?;
-        for (good, units) in crate::herd_condition::carcasses(rules, species, &animals)? {
-            job.stock[good] = job.stock[good]
-                .checked_add(units)
-                .ok_or_else(|| missing_data("trade.slaughter".to_owned(), "yield overflow"))?;
-        }
-    }
-    job.fleece.clear();
-    Ok(())
 }
 
 /// One game hour of the trade systems, after the day's step where it is noon (11c.1 rule 2): builds that are done complete, ready jobs

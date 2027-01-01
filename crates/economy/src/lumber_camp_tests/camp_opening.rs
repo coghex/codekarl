@@ -391,7 +391,7 @@ fn a_camps_owners_are_its_owner_types_pops_and_it_passes_to_its_fellers_or_is_ab
         .unwrap();
     let job = &definition.methods[0].jobs[0];
     assert_eq!(
-        switching::paid_share(&place.pops, &place.buildings[index], job, &[0, 1000, 0]),
+        wage_offers::paid_share(&place.pops, &place.buildings[index], job, &[0, 1000, 0]),
         switching_fraction(1, 1)
     );
     // The clergy pop is gone: the pop with the most fellers employed there inherits.
@@ -414,8 +414,8 @@ fn a_camps_owners_are_its_owner_types_pops_and_it_passes_to_its_fellers_or_is_ab
     assert_eq!(place.buildings[index].heir, Some(0));
 }
 
-fn switching_fraction(numerator: u128, denominator: u128) -> switching::Fraction {
-    switching::Fraction::ratio(numerator, denominator)
+fn switching_fraction(numerator: u128, denominator: u128) -> fractions::Fraction {
+    fractions::Fraction::ratio(numerator, denominator)
 }
 
 /// A peasant camp's own fellers cost its owners no wages: the owners' pop works it.
@@ -449,7 +449,7 @@ fn a_peasant_camps_own_fellers_cost_its_owners_no_wages() {
         .unwrap();
     let job = &definition.methods[0].jobs[0];
     assert_eq!(
-        switching::paid_share(&place.pops, &place.buildings[index], job, &owners),
+        wage_offers::paid_share(&place.pops, &place.buildings[index], job, &owners),
         switching_fraction(0, 1)
     );
 }

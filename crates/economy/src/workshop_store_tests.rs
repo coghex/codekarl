@@ -7,9 +7,9 @@ use ck_sim::Canonical;
 use crate::{
     DataError, Date, EconomyState, Employment, ForgottenOwner, PlaceState, Rules,
     building_good_cap, building_target_cap, contracts, craft_workshop, daily_capacity,
-    daily_production, daily_recipe, daily_stage, fixtures, place_deaths, population,
-    receipt_capacity_ml, receive_building, record_workshop_owners, resolve_owner_shares,
-    swap_tests::add_building, switching::Fraction, tests::prepare_test_people,
+    daily_production, daily_recipe, daily_stage, fixtures, fractions::Fraction, place_deaths,
+    population, receipt_capacity_ml, receive_building, record_workshop_owners,
+    resolve_owner_shares, swap_tests::add_building, tests::prepare_test_people,
     validate_level_records, volume_used, workshop_earnings,
 };
 

@@ -326,7 +326,7 @@ impl StagedLedger {
         &mut self,
         place: usize,
         building: usize,
-        moves: &[crate::switching::InternalMove],
+        moves: &[crate::worker_settlement::InternalMove],
     ) -> Result<(), DataError> {
         for step in moves {
             if self.placed(place, step.pop, building, &step.source, step.sex) > step.left {

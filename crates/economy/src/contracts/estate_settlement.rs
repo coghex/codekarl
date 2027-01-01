@@ -441,7 +441,7 @@ pub(crate) fn release_vehicles(
         .map(|vehicle| vehicle.number)
         .collect();
     for job in place.trade.jobs.iter().filter(|job| job.pop == slot) {
-        if let crate::trade::JobKind::Trade { plan } = &job.kind {
+        if let crate::trade_data::JobKind::Trade { plan } = &job.kind {
             passed.retain(|number| !plan.vehicles.contains(number));
         }
     }

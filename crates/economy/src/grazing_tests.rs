@@ -173,13 +173,13 @@ fn ck886_the_access_table_refuses_what_it_cannot_mean() {
 }
 
 /// Animals that a household holds for a job.
-pub(crate) fn job(rules: &Rules, number: u64, pop: u32, cattle: u64) -> crate::trade::Job {
+pub(crate) fn job(rules: &Rules, number: u64, pop: u32, cattle: u64) -> crate::trade_data::Job {
     let mut animals = vec![0; rules.herd_species.len()];
     animals[species(rules, "cattle")] = cattle;
-    crate::trade::Job {
+    crate::trade_data::Job {
         number,
         pop,
-        kind: crate::trade::JobKind::Build {
+        kind: crate::trade_data::JobKind::Build {
             vehicle: 0,
             trip: None,
             parts: Vec::new(),
@@ -210,7 +210,7 @@ fn ck886_held_animals_graze_what_the_herds_leave_of_their_owners_part() {
             .map(|lot| lot[cattle].clone())
             .collect::<Vec<_>>()
     };
-    let loose = |rules: &Rules, number, pop, cattle| crate::trade::Job {
+    let loose = |rules: &Rules, number, pop, cattle| crate::trade_data::Job {
         given_up: Some(0),
         ..job(rules, number, pop, cattle)
     };
@@ -277,10 +277,10 @@ fn ck882_teams_and_animals_held_for_one_graze_before_the_herd_and_those_away_do_
     let ox_cart = rules.vehicles.iter().position(|kind| kind.id == "ox_cart");
     let cart = |number, pop| {
         let kind = ox_cart.unwrap();
-        crate::trade::Vehicle::given(&rules, (number, kind, pop), |_| true).unwrap()
+        crate::trade_data::Vehicle::given(&rules, (number, kind, pop), |_| true).unwrap()
     };
     // The pasture feeds 25. The first household owns the farm, the second nothing, and the third cart is away.
-    let away = crate::trade::Vehicle {
+    let away = crate::trade_data::Vehicle {
         free: false,
         ..cart(3, 0)
     };
@@ -306,7 +306,7 @@ fn ck882_teams_and_animals_held_for_one_graze_before_the_herd_and_those_away_do_
     // Ten held for a cart and twenty of a given-up job have the same ground: the ten first, then the herd, then the twenty.
     place.trade.vehicles.clear();
     place.buildings[0].herds[cattle] = 8;
-    let given_up = crate::trade::Job {
+    let given_up = crate::trade_data::Job {
         given_up: Some(0),
         ..job(&rules, 2, 0, 20)
     };
@@ -331,7 +331,7 @@ fn ck882_a_team_counts_its_dead_by_their_own_month_also_when_it_was_away_on_the_
         let of = of.unwrap();
         rules.vehicles[of].animals[0].count = 1 + left;
         let species = species(&rules, animal);
-        let mut team = crate::trade::Vehicle::given(&rules, (1, of, 0), |_| true).unwrap();
+        let mut team = crate::trade_data::Vehicle::given(&rules, (1, of, 0), |_| true).unwrap();
         team.animals[species] = left;
         let june = Condition {
             fed_on: day_number(fixtures::noon(768, 6, 20)),

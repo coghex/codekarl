@@ -879,7 +879,7 @@ fn consume_in_transaction(
         )
         .into());
     }
-    super::trade::number_held(&mut next.places, &mut next.trade)?;
+    super::trade_data::number_held(&mut next.places, &mut next.trade)?;
     credit_culture_use(next, &ledger.culture_used, date.year)?;
     ledger.stock_after = total_state_stored_goods(rules, next)?;
     ledger.herds_after = total_state_herds(next, rules.herd_species.len())?;
@@ -1039,7 +1039,7 @@ impl PlaceConsumptionInputs<'_> {
             let when = ck_sim::GameTime::from_date(self.date)
                 .map_err(|_| missing_data("supper.boundary".into(), "invalid date"))?
                 .hours();
-            for (number, meal) in crate::expedition::feed(rules, place, when)? {
+            for (number, meal) in crate::food_expedition::feed(rules, place, when)? {
                 if ledger
                     .expedition_meals
                     .insert((place.id.clone(), number), meal)

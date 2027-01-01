@@ -19,9 +19,9 @@ use crate::{
         self,
         keeping::{Hour, has_keeping, is_keeping, keeping_main_good, plan_to_fit},
     },
+    fractions::Fraction,
     fuel::Origin,
     salting::{self, salts},
-    switching::Fraction,
 };
 use ck_sim::exact_ratio::ExactRatio as Q;
 

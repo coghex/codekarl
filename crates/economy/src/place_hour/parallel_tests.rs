@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     Employment, PlaceState, SexCounts, conditions, deaths, disease, fixtures, place_death_plan,
     population::{Memberships, Sex},
-    trade::{Hands, Job, JobKind},
+    trade_data::{Hands, Job, JobKind},
 };
 use ck_sim::{Canonical, Date, GameTime, exact_ratio::ExactRatio};
 
@@ -473,9 +473,9 @@ fn waiting_trader() -> (Rules, EconomyState) {
     };
     place.buildings[farm].employment[1] = employment.clone();
     place.pops[1].employment[farm] = employment;
-    place.trade.vehicles.push(crate::trade::Vehicle {
+    place.trade.vehicles.push(crate::trade_data::Vehicle {
         free: false,
-        ..crate::trade::Vehicle::given(rules, (1, 0, 0), |_| true).unwrap()
+        ..crate::trade_data::Vehicle::given(rules, (1, 0, 0), |_| true).unwrap()
     });
     let made = when(6).hours();
     let mut animals = vec![0; rules.herd_species.len()];

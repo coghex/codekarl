@@ -571,7 +571,7 @@ fn a_pop_with_nobody_left_puts_nothing_on_account() {
         (gone.workers, gone.dependents) = (0, 0);
         let lost = if cargo {
             let mut age = spoilage::Ages::default();
-            expedition::receive_goods(&rules, &mut place, 0, oats, 20, &mut age).unwrap()
+            receive_goods(&rules, &mut place, 0, oats, 20, &mut age).unwrap()
         } else {
             place.pops[0].stock[oats] = 12;
             account(&mut place, house, 0, oats, 8);

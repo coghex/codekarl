@@ -7,7 +7,7 @@ use super::{BTreeMap, BuildingMorning, DataError, Rules, daily_production, recip
 use crate::{
     BuildingState, BuildingType, PlaceProductionLedger, PlaceState,
     daily_recipe::MorningPlan,
-    switching::Fraction,
+    fractions::Fraction,
     to_order::{Promised, keep_what_fits, note_homes, release},
 };
 

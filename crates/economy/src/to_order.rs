@@ -11,9 +11,10 @@ use ck_sim::{Canonical, CanonicalError, Reader, exact_ratio::ExactRatio};
 
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, LevelRecord, Method, Recipe, RecipeFraction,
-    RecipeInput, RecipeState, Rules, missing_data,
+    RecipeInput, RecipeState, Rules,
+    fractions::Fraction,
+    missing_data,
     recipe::{fraction_value, split_fraction},
-    switching::Fraction,
 };
 
 mod room;

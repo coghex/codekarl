@@ -9,8 +9,8 @@ use crate::{
         mends::{Mend, Plan, short_of},
         plate::{Foods, Needs},
     },
+    fractions::Fraction,
     start_formulas::{KEEPS_DAYS, MONTH_DAYS, YEAR_DAYS},
-    switching::Fraction,
 };
 
 /// One entry of a pop's diet: a good, or a class with the goods that fill it, the cheapest first.

@@ -221,7 +221,7 @@ fn the_wide_shares_are_the_narrow_ones_where_both_fit() {
         (12, vec![0, 0]),
     ] {
         let narrow = largest_remainder(total, &weights).unwrap();
-        let wide = swap::wide_shares(u128::from(total), &weights).unwrap();
+        let wide = ownership_shares::wide_shares(u128::from(total), &weights).unwrap();
         assert_eq!(
             wide,
             narrow.iter().map(|&v| u128::from(v)).collect::<Vec<_>>()

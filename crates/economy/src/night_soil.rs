@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use crate::{
-    DataError, PlaceState, PopState, Rules, add_counter_units, expedition, largest_remainder,
-    missing_data, spoilage::Ages,
+    DataError, PlaceState, PopState, Rules, add_counter_units, largest_remainder, missing_data,
+    spoilage::Ages,
 };
 
 /// The class of goods that feed a field.
@@ -84,7 +84,7 @@ fn add_kcal(
         made,
         "counters.produced",
     )?;
-    let lost = expedition::receive_goods(rules, place, pop, good, made, &mut Ages::default())?;
+    let lost = crate::receive_goods(rules, place, pop, good, made, &mut Ages::default())?;
     Ok(Loads { made, lost })
 }
 

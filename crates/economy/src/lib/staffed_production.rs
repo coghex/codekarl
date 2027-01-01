@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use super::{
-    BTreeMap, BuildingState, BuildingType, DataError, Employment, Method, ProductionJob,
+    BTreeMap, BuildingState, BuildingType, DataError, Employment, Method, ProductionJob, Rules,
     largest_remainder, missing_data,
 };
 
@@ -554,4 +554,15 @@ pub(super) fn manager_factor(
             u128::from(definition.penalty_pm) * u128::from(missing) / u128::from(capacity),
         )
         .expect("penalty fits"))
+}
+
+pub(crate) fn definition<'a>(
+    rules: &'a Rules,
+    building: &BuildingState,
+) -> Result<&'a BuildingType, DataError> {
+    rules
+        .buildings
+        .iter()
+        .find(|item| item.id == building.kind)
+        .ok_or_else(|| missing_data(format!("buildings.{}", building.kind), "definition missing"))
 }

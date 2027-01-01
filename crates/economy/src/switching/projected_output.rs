@@ -2,8 +2,8 @@
 
 use super::{
     BuildingState, BuildingType, DataError, Fraction, LevelRecord, Method, PlaceState, Rules,
-    amount, building_job_pools, forecast_staffing_crew, herd_supplies, method_suitability_pm,
-    missing_data, projected_staffing_candidate, staffing,
+    add_weight_byproducts, amount, building_job_pools, forecast_staffing_crew, herd_supplies,
+    method_suitability_pm, missing_data, projected_staffing_candidate, staffing,
 };
 
 #[expect(
@@ -198,37 +198,4 @@ pub(super) fn output(
         }
     }
     Ok(values)
-}
-
-/// The goods a method makes of the weight of the grain it harvests (CK-495: straw), added to the values of its output: the weight of each
-/// grain's value at the ratio, in units of the good.
-pub(super) fn add_weight_byproducts(
-    rules: &Rules,
-    method: &Method,
-    values: &mut [Fraction],
-) -> Result<(), DataError> {
-    for byproduct in &method.weight_byproducts {
-        let index = rules
-            .goods
-            .iter()
-            .position(|good| good.id == byproduct.good)
-            .ok_or_else(|| missing_data(format!("goods.{}", byproduct.good), "missing good"))?;
-        let weight = u128::from(rules.goods[index].weight_g);
-        if weight == 0 {
-            continue;
-        }
-        for from in &byproduct.from {
-            let from_index = rules
-                .goods
-                .iter()
-                .position(|good| good.id == *from)
-                .ok_or_else(|| missing_data(format!("goods.{from}"), "missing good"))?;
-            let made = values[from_index].mul(&Fraction::ratio(
-                u128::from(rules.goods[from_index].weight_g) * u128::from(byproduct.ratio_pm),
-                1000 * weight,
-            ));
-            values[index] = values[index].add(&made);
-        }
-    }
-    Ok(())
 }

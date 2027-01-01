@@ -20,7 +20,7 @@ fn settle(rules: &Rules, place: &mut PlaceState, farm: usize, order: &[u32]) {
     let mut ledger =
         crate::PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
     let mut book = crate::contracts::ContractBook::default();
-    crate::switching::settle_lost_units(
+    crate::structural_losses::settle_lost_units(
         rules,
         place,
         farm,
@@ -66,7 +66,7 @@ fn the_order_takes_unused_units_then_paused_records_then_the_poorest_per_unit() 
     // 15 units: a 5-unit level (4,000), six beekeepers (one at 500), one paused beekeeper and 3 unused units.
     let (rules, place, farm) = farm(7, true, 15);
     let building = &place.buildings[farm];
-    let def = crate::switching::definition(&rules, building).unwrap();
+    let def = crate::staffed_production::definition(&rules, building).unwrap();
     let mut figures = vec![figure(0, 5, 5_000)];
     figures.extend((1..=6).map(|number| figure(number, 1, 1_000)));
     figures[3] = figure(3, 1, 500);
@@ -80,7 +80,7 @@ fn the_order_takes_unused_units_then_paused_records_then_the_poorest_per_unit() 
 fn a_record_larger_than_needed_goes_whole_and_leaves_its_surplus_unused() {
     // Seven beekeepers at 1,000 and mixed farming at 800 a unit: the 5-unit level is the poorest per unit.
     let (rules, mut place, farm) = farm(7, false, 15);
-    let def = crate::switching::definition(&rules, &place.buildings[farm]).unwrap();
+    let def = crate::staffed_production::definition(&rules, &place.buildings[farm]).unwrap();
     let mut figures = vec![figure(0, 5, 4_000)];
     figures.extend((1..=7).map(|number| figure(number, 1, 1_000)));
     let order = removal_order(def, &place.buildings[farm], &figures);
@@ -116,7 +116,7 @@ fn a_downsize_takes_the_unused_units_then_the_ordered_records_and_a_ruin() {
     assert_eq!(building.condition.ruins.len(), 1);
     assert_eq!(building.condition.ruins[0].units, 5);
     // Every remaining unit is used: five of mixed farming and five beekeepers.
-    let def = crate::switching::definition(&rules, building).unwrap();
+    let def = crate::staffed_production::definition(&rules, building).unwrap();
     let used = building
         .level_records
         .iter()
@@ -141,7 +141,7 @@ fn the_saved_order_is_applied_as_it_stands() {
     let (rules, mut place, farm) = farm(3, false, 8);
     let building = &mut place.buildings[farm];
     building.level_records[3].paused = true;
-    let def = crate::switching::definition(&rules, building).unwrap();
+    let def = crate::staffed_production::definition(&rules, building).unwrap();
     let sizes = building
         .level_records
         .iter()
@@ -182,7 +182,7 @@ fn a_plan_that_a_change_would_rescue_is_judged_on_one_demand_snapshot() {
         .position(|good| good.id == "oats")
         .unwrap();
     let quality = rules.fertility_reference_pm;
-    let def = crate::switching::definition(&rules, &place.buildings[farm]).unwrap();
+    let def = crate::staffed_production::definition(&rules, &place.buildings[farm]).unwrap();
     let upkeep = structural_upkeep(&rules, def, &place.buildings[farm], &prices_base).unwrap();
     let standing = place.buildings[farm].clone();
     let mut opened = standing.clone();
@@ -258,7 +258,7 @@ fn the_saved_order_is_applied_after_a_pause_and_a_reload() {
         record.ground = Some(format!("g{index}"));
     }
     let building = &place.buildings[farm];
-    let def = crate::switching::definition(&rules, building).unwrap();
+    let def = crate::staffed_production::definition(&rules, building).unwrap();
     // All four work at the look; record 3 earns least per unit, then record 1.
     let figures = [
         figure(0, 5, 5_000),

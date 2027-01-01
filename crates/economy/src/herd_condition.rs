@@ -518,7 +518,7 @@ pub(crate) fn validate(
     let live = |goods: &[u64]| {
         let mut heads = vec![0; rules.herd_species.len()];
         for (good, &units) in goods.iter().enumerate() {
-            if let Some(species) = crate::expedition::species_of(rules, good) {
+            if let Some(species) = crate::trade_data::expedition::species_of(rules, good) {
                 heads[species] = units;
             }
         }
@@ -847,8 +847,8 @@ pub(crate) fn record_starved(
         .good_index_by_id(&rules.herd_species[species].animal)
         .ok_or_else(|| missing_data("herds.starved".into(), "the animal is no good"))?;
     match pop {
-        Some(pop) => crate::expedition::record_loss(rules, place, pop, good, dead),
-        None => crate::expedition::record_place_loss(rules, place, good, dead),
+        Some(pop) => crate::record_loss(rules, place, pop, good, dead),
+        None => crate::record_place_loss(rules, place, good, dead),
     }
 }
 
@@ -949,7 +949,7 @@ impl crate::BuildingState {
     }
 }
 
-impl crate::trade::Job {
+impl crate::trade_data::Job {
     /// The animals of a species that the job holds.
     pub(crate) fn herd<'a>(&'a mut self, rules: &'a Rules, species: usize) -> Group<'a> {
         Group {

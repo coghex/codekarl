@@ -3,9 +3,9 @@
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, Date, Day, LevelGroup, LevelRecord,
     PlaceState, PopState, Rules, add_counter_units, definition, derive_level_sums, fill_emptied,
-    is_land, level_claim, level_job_pools, missing_data, monthly_forecast_values,
-    seasonal_accounts, settle_overflow, settle_sex_jobs, switching_heads_for,
-    trim_and_rank_jobs_for_days,
+    is_land, level_claim, missing_data, monthly_forecast_values, seasonal_accounts,
+    settle_overflow, settle_sex_jobs, switching_heads_for, trim_and_rank_jobs_for_days,
+    validate_carries_across_levels,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,7 +27,7 @@ pub(super) fn validate_carries_for_levels(
 }
 
 pub(super) struct SettlementContext<'a> {
-    pub(super) trade: &'a mut crate::trade::PlaceTrade,
+    pub(super) trade: &'a mut crate::trade_data::PlaceTrade,
     pub(super) place: &'a str,
     pub(super) when: ck_sim::GameTime,
     pub(super) seed: u64,
@@ -485,30 +485,6 @@ pub(super) fn make_move(
             &mut place.counters,
             ledger,
         )?;
-    }
-    Ok(())
-}
-
-pub(crate) fn validate_carries_across_levels(
-    rules: &Rules,
-    building: &mut BuildingState,
-    definition: &BuildingType,
-    old_levels: &[u32],
-    levels: &[u32],
-) -> Result<(), DataError> {
-    // Fixed ticks do not depend on the number of active places (CK-519 §5.1).
-    level_job_pools(definition, old_levels)?;
-    level_job_pools(definition, levels)?;
-    if building.production_carries.len() > definition.methods.len()
-        || building
-            .production_carries
-            .iter()
-            .any(|row| row.len() > rules.goods.len())
-    {
-        return Err(missing_data(
-            "production.carries".into(),
-            "dimensions do not match",
-        ));
     }
     Ok(())
 }

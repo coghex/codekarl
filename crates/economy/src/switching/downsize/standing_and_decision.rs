@@ -93,7 +93,7 @@ pub(super) fn demand_snapshot(
     _prices: &[u64],
 ) -> Result<Wanted, DataError> {
     let building = &place.buildings[building_index];
-    let def = crate::switching::definition(rules, building)?;
+    let def = crate::staffed_production::definition(rules, building)?;
     let mut own = vec![Fraction::integer(0); rules.goods.len()];
     for record in building
         .level_records
@@ -118,7 +118,7 @@ pub(super) fn demand_snapshot(
     }
     crate::switching::add_quantities(
         &mut own,
-        &crate::switching::herd_output(rules, place, building, def, &building.herds, None)?,
+        &crate::wage_offers::herd_output(rules, place, building, def, &building.herds, None)?,
     );
     if let Some(joint) = &base.joint_by_building[building_index] {
         crate::switching::add_quantities(&mut own, &joint.output);
@@ -287,7 +287,7 @@ impl Standing {
             return Ok(None);
         }
         let building = &place.buildings[building_index];
-        let def = crate::switching::definition(rules, building)?;
+        let def = crate::staffed_production::definition(rules, building)?;
         Ok(Some(downsize_move(def, building, &self.earned.figures)))
     }
 }

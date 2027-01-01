@@ -106,7 +106,7 @@ fn refresh_reports_at_close(
         .iter()
         .map(|place| place.stock_after.as_slice())
         .collect();
-    trade::refresh_market_reports(rules, &mut next.places, &closing)
+    crate::trade_data::refresh_market_reports(rules, &mut next.places, &closing)
 }
 
 /// Install the whole successful attempt before releasing its displaced originals.
@@ -457,7 +457,7 @@ fn run_daily_economy_attempt(
                 .ok_or_else(|| missing_data("building.month".into(), "missing estate snapshot"))?
                 .clone();
             let quality = quality_by_place.get(&place.id).unwrap_or(&scale);
-            let month = daily_stage::structural_month(
+            let month = crate::structural_month::structural_month(
                 rules,
                 place,
                 &mut local_book,
@@ -604,7 +604,7 @@ fn run_daily_economy_attempt(
                     }
                 }
                 // The homes are asked once, before any work, for the day's work and for its looks (CK-809).
-                let looked = switching::weighed_today(rules, place, date)?;
+                let looked = crate::look_days::weighed_today(rules, place, date)?;
                 let asked = fuel::after_homes::to_ask(rules, place, &looked);
                 if asked.contains(&true) {
                     let locks = contracts::PlaceEstateLocks::snapshot(place, contracts)
@@ -743,9 +743,9 @@ fn run_daily_economy_attempt(
                             })?;
                     }
                     let exact = |factor: &ck_sim::exact_ratio::ExactRatio| {
-                        switching::Fraction::from_nonnegative_rational(factor).ok_or_else(|| {
-                            missing_data("production.tools".into(), "invalid tool factor")
-                        })
+                        crate::fractions::Fraction::from_nonnegative_rational(factor).ok_or_else(
+                            || missing_data("production.tools".into(), "invalid tool factor"),
+                        )
                     };
                     let factors = allocation
                         .effective
@@ -1281,12 +1281,12 @@ fn run_daily_economy_attempt(
             condition_start::apply_food_onsets(rules, place)?;
             let named = vec![population::Population::default(); place.pops.len()];
             let lost = diet_rows::disability_day_in_place(rules, place, &named)?;
-            let day = switching::Day {
+            let day = crate::vacated_jobs::Day {
                 year: date.year,
                 month: date.month,
                 quality: quality_by_place.get(&place.id),
             };
-            switching::fill_vacated_jobs(rules, place, &lost, &day, |_, _, _, _| 0)?;
+            crate::vacated_jobs::fill_vacated_jobs(rules, place, &lost, &day, |_, _, _, _| 0)?;
             trade::accumulate_sick_days(rules, place)
         })
         .collect();

@@ -7,7 +7,7 @@ use super::{GrainPlace, GrainSource, HomePlan, home::fail};
 use crate::{
     DataError, PlaceState, Rules,
     food_lots::FoodLots,
-    swap::{may_leave, single_owner_index, wide_shares},
+    ownership_shares::{may_leave, single_owner_index, wide_shares},
 };
 
 /// The owners of every building by their shares, where a building has several. None for one owner and for an abandoned building.

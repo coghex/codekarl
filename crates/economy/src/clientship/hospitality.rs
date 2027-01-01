@@ -309,7 +309,7 @@ pub(crate) fn feed_hospitality_lord(
     let total_whole = u128::from(requested);
 
     let groups = hospitality_groups(people, client_ids.len());
-    let group_shares = crate::swap::wide_shares(total_whole, &groups).ok()?;
+    let group_shares = crate::ownership_shares::wide_shares(total_whole, &groups).ok()?;
 
     let mut total_eaten = vec![0_u128; rules.goods.len()];
     let mut total_supplied = 0_u128;

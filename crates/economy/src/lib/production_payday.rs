@@ -611,7 +611,7 @@ pub(super) fn monthly_production(
             days_in_month(date.year, date.month)
                 .map_err(|error| missing_data("wages.month".into(), &error.to_string()))?,
         );
-        let forecasts = switching::commit_wage_offers_for_days(
+        let forecasts = crate::wage_offers::commit_wage_offers_for_days(
             rules,
             place,
             land,

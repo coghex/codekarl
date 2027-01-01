@@ -129,7 +129,7 @@ fn ck519_morning_stage_commits_and_records_slaughter() {
             &prices,
             4,
             &[1000],
-            &[crate::switching::Fraction::integer(1)],
+            &[crate::fractions::Fraction::integer(1)],
             &rates,
         )
         .unwrap()
@@ -166,7 +166,7 @@ fn ck519_morning_stage_commits_and_records_slaughter() {
             &prices,
             4,
             &[1000],
-            &[crate::switching::Fraction::integer(1)],
+            &[crate::fractions::Fraction::integer(1)],
             &rates,
         )
         .unwrap()
@@ -343,8 +343,8 @@ fn ck519_first_morning_uses_the_herd_after_payday_death() {
             4,
             &[1000, 1000],
             &[
-                crate::switching::Fraction::integer(1),
-                crate::switching::Fraction::integer(1),
+                crate::fractions::Fraction::integer(1),
+                crate::fractions::Fraction::integer(1),
             ],
             &rates,
         )
@@ -411,7 +411,7 @@ fn status_births_between_market_reads_protect_the_new_heads() {
         wanted_pm: 900,
         culture: "connachta".into(),
         components: Vec::new(),
-        targets: [Some(crate::switching::Fraction::integer(20)), None],
+        targets: [Some(crate::fractions::Fraction::integer(20)), None],
     });
     let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 2);
     crate::swap_tests::own(&mut place, farm, 0, 2);
@@ -527,8 +527,8 @@ fn status_births_between_market_reads_protect_the_new_heads() {
             4,
             &[1000, 1000],
             &[
-                crate::switching::Fraction::integer(1),
-                crate::switching::Fraction::integer(1),
+                crate::fractions::Fraction::integer(1),
+                crate::fractions::Fraction::integer(1),
             ],
             &rates,
         )

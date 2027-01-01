@@ -463,7 +463,7 @@ impl BusinessMonth<'_> {
                 .methods
                 .get(record.method as usize)
                 .ok_or_else(|| missing_data("business.upkeep".into(), "unknown method"))?;
-            let raw = crate::switching::normal_forecast_value(
+            let raw = crate::forecast::monthly_forecasts::normal_forecast_value(
                 rules,
                 definition,
                 prices,

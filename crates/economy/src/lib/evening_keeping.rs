@@ -5,7 +5,7 @@ use super::{
     Rules, contracts, daily_ledger, daily_recipe, daily_stage, is_craft_workshop, missing_data,
     total_stored_goods,
 };
-use crate::{RecipeFraction, switching::Fraction};
+use crate::{RecipeFraction, fractions::Fraction};
 
 #[cfg(test)]
 #[path = "evening_keeping_tests.rs"]

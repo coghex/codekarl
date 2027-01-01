@@ -4,7 +4,7 @@ use super::{
     BTreeMap, BuildingState, DataError, EconomyState, PlaceState, PopGenetics, PopState, Rules,
     births, building_condition, building_job_pools, contracts, deaths, food_energy,
     last_person_assets::AssetUndo, missing_data, place_deaths, population, population_transfer,
-    resolve_place_ownership, security, trade, transfer_last_work, transfer_wage_claims, weight,
+    resolve_place_ownership, security, transfer_last_work, transfer_wage_claims, weight,
 };
 
 /// What a removed character head took from a pop, so that it can be put back if the death it belongs to does not commit (CK-364).
@@ -443,7 +443,7 @@ impl EconomyState {
             return Ok(None);
         }
         let mut next = state.clone();
-        let Some(joined) = trade::end_unstarted_jobs(rules, &mut next, slot)? else {
+        let Some(joined) = crate::trade_data::end_unstarted_jobs(rules, &mut next, slot)? else {
             return Ok(None);
         };
         let mut supper = self.supper.clone();
@@ -1187,7 +1187,8 @@ pub(super) fn select_provisional_release(
                     population::Sex::Woman => s.women,
                     population::Sex::Man => s.men,
                 });
-                let held = trade::held_job_counts(place, index, pop_index, &pool.job.id)?;
+                let held =
+                    crate::trade_data::held_job_counts(place, index, pop_index, &pool.job.id)?;
                 let reserved = match sex {
                     population::Sex::Woman => held.women,
                     population::Sex::Man => held.men,

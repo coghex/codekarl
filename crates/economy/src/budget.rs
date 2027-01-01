@@ -649,7 +649,7 @@ fn add_building_inputs(
     supply: &PlaceState,
     prices: &[u64],
     budgets: &[u128],
-    cover: &crate::own_workshops::Cover,
+    cover: &crate::market::own_workshops::Cover,
     rows: &mut [Vec<Want>],
 ) -> Result<(Vec<ClassOrder>, Vec<PaidPlan>), DataError> {
     if budgets.len() != place.pops.len()
@@ -955,7 +955,7 @@ fn prepare_budget_pop_order(
     let pop = &place.pops[pop_index];
     let supply_pop = supply.pops.get(pop_index).ok_or_else(overflow)?;
     let short_of_food =
-        swap::short_of_food_with(rules, place, supply, pop_index, Some(food.left()))?;
+        crate::food_plan::short_of_food_with(rules, place, supply, pop_index, Some(food.left()))?;
     let food_targets = home.targets.clone();
     let comfort_targets = match taste {
         Some(snapshot) => {

@@ -5,7 +5,7 @@ use super::{
     clientship, culture_goods, culture_populations, days_in_month, fuel, good_market,
     initialize_cold_coverage, missing_data,
     opening_house_places::{OpeningPeople, fill_house_places, opening_staffing_report},
-    security, status, switching,
+    security, status,
 };
 use crate::opening_replay::{PlaceLedger, StageAHandoff, StageAInput, replay_world};
 
@@ -16,7 +16,7 @@ pub(super) fn finish_wages(
     start_year: u16,
     start_month: u8,
 ) -> Result<(), DataError> {
-    switching::commit_wage_offers_for_days(
+    crate::wage_offers::commit_wage_offers_for_days(
         rules,
         place,
         Some(&location.land),
@@ -99,7 +99,7 @@ pub fn complete_stage_a(
     fill_house_places(rules, data, locations, start, people, &mut next)?;
     for place in &mut next.places {
         // Salting goes by this order through the year before the start, and in play until the place's first look (CK-835).
-        place.salted_meat_orders = switching::opening_salted_orders(rules, place)?;
+        place.salted_meat_orders = crate::opening_fresh_food::opening_salted_orders(rules, place)?;
         place.opening_food.clear();
     }
     let mut result = replay_world(rules, &mut next, start, &inputs)?;

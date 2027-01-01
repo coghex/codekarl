@@ -158,7 +158,7 @@ fn ck626_repeated_levels_keep_individual_upkeep_and_projection() {
 
 #[test]
 fn ck626_month_rows_hit_only_on_exact_inputs_and_start_fresh() {
-    use crate::switching::joint_projection::{MonthOutputRows, sparse_output};
+    use crate::forecast::joint_projection::{MonthOutputRows, sparse_output};
     let (rules, place) = repeated_fixture();
     let building = &place.buildings[0];
     let mut def = definition(&rules, building).unwrap().clone();
@@ -250,7 +250,7 @@ fn ck626_month_rows_hit_only_on_exact_inputs_and_start_fresh() {
 
 #[test]
 fn ck626_month_rows_preserve_first_error_after_hit() {
-    use crate::switching::joint_projection::MonthOutputRows;
+    use crate::forecast::joint_projection::MonthOutputRows;
     let (mut rules, place) = repeated_fixture();
     let building = &place.buildings[0];
     let mut def = definition(&rules, building).unwrap().clone();

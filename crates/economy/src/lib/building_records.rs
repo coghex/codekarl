@@ -553,7 +553,7 @@ pub(super) fn encode_level_records(
         record.weight_pm.encode(out)?;
         record.boat.encode(out)?;
         if record.boat.is_some() {
-            crate::expedition::encode_ratio(&record.boat_wear.days, out)?;
+            crate::trade_data::expedition::encode_ratio(&record.boat_wear.days, out)?;
         }
     }
     Ok(())
@@ -598,7 +598,7 @@ pub(super) fn decode_level_records(
             boat_wear: crate::boat_wear::BoatWear::default(),
         };
         if record.boat.is_some() {
-            record.boat_wear.days = crate::expedition::decode_ratio(input)?;
+            record.boat_wear.days = crate::trade_data::expedition::decode_ratio(input)?;
         }
         records.push(record);
     }

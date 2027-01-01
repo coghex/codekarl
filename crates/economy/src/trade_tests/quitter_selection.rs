@@ -580,7 +580,7 @@ fn ck873_who_was_placed_this_month_is_not_recruited_again() {
     ];
     // Moved by the building itself before the turns.
     let mut farm = Farm::new(1, offers);
-    let moved = |source: &str, destination: &str| switching::InternalMove {
+    let moved = |source: &str, destination: &str| worker_settlement::InternalMove {
         pop: 0,
         source: source.into(),
         destination: destination.into(),

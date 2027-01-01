@@ -1,6 +1,7 @@
 //! Collapse geometry, ruin expiry, and retained owners and stock.
 
 use super::*;
+use crate::structural_month::remove_expired_ruins;
 
 #[test]
 fn ck499_ruins_only_farm_keeps_snapshotted_owners_after_workers_leave() {
@@ -248,7 +249,7 @@ fn ck518_removed_storehouse_writes_off_unpaid_fees() {
 
 #[test]
 fn ck499_ruin_guard_detects_an_away_build_hand_until_the_job_ends() {
-    use crate::trade::{Hands, Job, JobKind, PlaceTrade};
+    use crate::trade_data::{Hands, Job, JobKind, PlaceTrade};
     let mut trade = PlaceTrade::default();
     trade.jobs.push(Job {
         number: 1,
@@ -288,7 +289,7 @@ fn ck499_ruin_guard_detects_an_away_build_hand_until_the_job_ends() {
     reason = "The witness retains the away hand, estate and saved-slot transition together."
 )]
 fn ck499_expired_ruin_waits_for_away_hands_then_reindexes_and_records_pantry() {
-    use crate::trade::{Hands, Job, JobKind};
+    use crate::trade_data::{Hands, Job, JobKind};
     let rules = crate::fixtures::shipped();
     let mut place = crate::fixtures::place(&rules, 1);
     place.pops[0].id = 42;

@@ -9,8 +9,8 @@ use crate::{
         CuttingSpeeds, cutting_capacity,
         keeping::{EveningSalting, Hour, Keeper},
     },
+    fractions::Fraction,
     fuel::{LookFuel, SpareFuel, SpareTallow},
-    switching::Fraction,
     workers_part::Theirs,
 };
 

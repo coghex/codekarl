@@ -1,5 +1,6 @@
 //! Anonymous hourly work, delivery, cold and death phases.
 
+use crate::vacated_jobs::{Day, fill_vacated_jobs};
 use crate::{DataError, EconomyState, Rules, missing_data, population::Population};
 use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 use std::collections::BTreeMap;
@@ -143,13 +144,13 @@ pub fn apply(
                     temperature,
                     Some(contracts),
                 )?;
-                let day = crate::switching::Day {
+                let day = Day {
                     year: date.year,
                     month: date.month,
                     quality: inputs.quality.get(&place.id),
                 };
-                let lost = crate::switching::LostJobs::between(place, &next);
-                crate::switching::fill_vacated_jobs(rules, &mut next, &lost, &day, |_, _, _, _| 0)?;
+                let lost = crate::lost_jobs::LostJobs::between(place, &next);
+                fill_vacated_jobs(rules, &mut next, &lost, &day, |_, _, _, _| 0)?;
                 if let Some(joined) = estate_job_goods(rules, place, &next)? {
                     supper
                         .get_or_insert_with(|| economy.supper.clone())

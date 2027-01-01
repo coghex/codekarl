@@ -8,9 +8,8 @@ use ck_sim::exact_ratio::ExactRatio as Q;
 use crate::{
     BuildingState, BuildingType, DataError, JobPool, Method, PlaceState, Recipe, Rules,
     contracts::{PlaceEstateLocks, Resource},
-    missing_data,
-    switching::Fraction,
-    workshop_store,
+    fractions::Fraction,
+    missing_data, workshop_store,
 };
 
 /// What the work makes.

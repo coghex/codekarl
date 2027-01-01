@@ -1,8 +1,8 @@
 //! CK-628 raw recipe-input priming shares only exact monthly output rows.
 
 use super::*;
-use crate::switching::joint_projection::{MonthOutputRows, raw_gross, sparse_output};
-use crate::switching::monthly_forecasts::{needed_raw_goods, prime_forecast_raw_cached};
+use crate::forecast::joint_projection::{MonthOutputRows, raw_gross, sparse_output};
+use crate::forecast::monthly_forecasts::{needed_raw_goods, prime_forecast_raw_cached};
 
 struct PrimingFixture {
     rules: Rules,

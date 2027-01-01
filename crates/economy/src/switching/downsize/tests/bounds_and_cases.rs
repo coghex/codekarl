@@ -417,7 +417,7 @@ fn the_filed_fifteen_unit_farm_decides_from_its_own_earnings() {
     assert!(low.total.is_neg());
     assert!(plans_downsize(&low.total, None));
     let building = &place.buildings[farm];
-    let def = crate::switching::definition(&rules, building).unwrap();
+    let def = crate::staffed_production::definition(&rules, building).unwrap();
     let order = removal_order(def, building, &low.figures);
     // 15 units, 12 used: 3 unused, then the paused level (record 7), then one working beekeeper.
     assert_eq!(order.len(), 2);

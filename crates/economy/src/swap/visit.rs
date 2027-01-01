@@ -2,8 +2,8 @@
 
 #[cfg(test)]
 use super::Book;
-use crate::expedition::Expedition;
 use crate::herd_condition::{Conditions, Group};
+use crate::trade_data::expedition::Expedition;
 use crate::{DataError, PlaceState, Rules, missing_data};
 #[cfg(test)]
 use crate::{building_market_sells, live_species, pop_market_holding};
@@ -39,10 +39,10 @@ pub(crate) struct Visit {
 /// The most units, up to `most`, for which `fits` holds, where `fits` is not known to hold below the largest amount that does: a
 /// first-fit assignment can take three units of a good and refuse two, and the amounts that fit can be runs with gaps between them
 /// (11c.2 rule 5 makes the placement depend on the amounts). So the amounts are tried from `most` down, one by one, until one fits:
-/// the first to do so is the largest, exactly. No plan holds more than [`crate::expedition::MOST_UNITS`] of a good, which bounds the
+/// the first to do so is the largest, exactly. No plan holds more than [`crate::trade_data::expedition::MOST_UNITS`] of a good, which bounds the
 /// amounts tried; `most` above it is brought down to it.
 pub(crate) fn max_fitting(most: u128, fits: &dyn Fn(u128) -> bool) -> u128 {
-    let most = most.min(u128::from(crate::expedition::MOST_UNITS));
+    let most = most.min(u128::from(crate::trade_data::expedition::MOST_UNITS));
     let mut units = most;
     loop {
         if fits(units) {
@@ -76,7 +76,7 @@ pub(crate) fn capacity_bound(rules: &Rules, expedition: &Expedition, good: usize
         }
     }
     let by = |room: u128, each: u128| room.checked_div(each);
-    if crate::expedition::species_of(rules, good).is_some() {
+    if crate::trade_data::expedition::species_of(rules, good).is_some() {
         // On land it walks, one drover for each `animals_per_drover` of the people; on water it is carried by its weight.
         let driven = people * u128::from(rules.expedition.animals_per_drover);
         return driven.max(by(weight_room, weight).unwrap_or(u128::MAX));

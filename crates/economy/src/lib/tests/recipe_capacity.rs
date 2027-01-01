@@ -120,7 +120,7 @@ fn milking_shares_monthly_work_by_output_value_and_keeps_the_herd() {
         day: 1,
         hour: 12,
     };
-    let with_milk = switching::business_value_at(
+    let with_milk = wage_offers::business_value_at(
         &rules,
         place,
         &place.buildings[0],
@@ -129,7 +129,7 @@ fn milking_shares_monthly_work_by_output_value_and_keeps_the_herd() {
         date,
     )
     .unwrap();
-    let without_milk = switching::business_value_at(
+    let without_milk = wage_offers::business_value_at(
         &rules,
         place,
         &no_culture,

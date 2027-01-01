@@ -34,7 +34,7 @@ fn forced_creditor_closeout_can_collect_heads_below_status_reserve() {
         wanted_pm: 900,
         culture: "ulaid".into(),
         components: Vec::new(),
-        targets: [Some(crate::switching::Fraction::integer(10)), None],
+        targets: [Some(crate::fractions::Fraction::integer(10)), None],
     });
     let farm = crate::swap_tests::cattle_farm(&rules, &mut source, 10, &[(0, 1)]);
     let mut destination = crate::fixtures::place(&rules, 1);

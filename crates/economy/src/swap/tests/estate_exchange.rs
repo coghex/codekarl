@@ -501,7 +501,7 @@ fn live_exchange_with_buildings_and_visitor_preserves_visitor_rows() {
         received_conditions: crate::herd_condition::Conditions::default(),
         cargo_spoilage: crate::spoilage::Ages::default(),
         leg: 0,
-        done: crate::expedition::ratio(0, 1),
+        done: trade_data::expedition::ratio(0, 1),
         pace_pm: 1000,
         limiter: crate::Limiter::Walkers,
         reckoned: vec![0; goods],

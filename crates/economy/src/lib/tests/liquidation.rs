@@ -130,7 +130,7 @@ fn business_value_counts_herd_heads_at_base_prices_without_automatic_products() 
     def.methods[0].annual_output = BTreeMap::from([("food".into(), 600)]);
     let place = &mut state.places[0];
     place.buildings[1].herds = vec![12, 0, 0];
-    let value = switching::business_value(
+    let value = wage_offers::business_value(
         &rules,
         place,
         &place.buildings[1],
@@ -140,7 +140,7 @@ fn business_value_counts_herd_heads_at_base_prices_without_automatic_products() 
     .unwrap();
     let mut without_herd = place.buildings[1].clone();
     without_herd.herds.fill(0);
-    let empty_value = switching::business_value(
+    let empty_value = wage_offers::business_value(
         &rules,
         place,
         &without_herd,
@@ -470,7 +470,7 @@ fn liquidate_and_read_held_places(rules: &Rules, state: &mut EconomyState, debto
         .unwrap();
         assert_eq!(place.buildings[building].abandoned, building == debtor);
     }
-    switching::commit_wage_offers(
+    wage_offers::commit_wage_offers(
         rules,
         place,
         None,

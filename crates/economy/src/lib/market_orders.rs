@@ -174,7 +174,7 @@ pub(super) fn live_pop_target_units(
     good_index: usize,
 ) -> Result<u128, DataError> {
     let food = live_food_target_units(rules, place, pop_index, good_index)?;
-    let short_of_food = swap::short_of_food(rules, place, place, pop_index)?;
+    let short_of_food = crate::food_plan::short_of_food(rules, place, place, pop_index)?;
     pop_target_from_food(
         rules,
         &place.pops[pop_index],
@@ -310,7 +310,7 @@ fn household_offers_at_prices(
         .ok_or_else(|| missing_data("market.supply".into(), "population missing"))?;
     let home = food.home(pop_index)?;
     let short_of_food =
-        swap::short_of_food_with(rules, place, supply, pop_index, Some(food.left()))?;
+        crate::food_plan::short_of_food_with(rules, place, supply, pop_index, Some(food.left()))?;
     let food_targets = home.targets.clone();
     let comfort_targets = match taste {
         Some(snapshot) => {

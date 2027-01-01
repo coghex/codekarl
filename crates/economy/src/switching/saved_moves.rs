@@ -3,80 +3,10 @@
 use super::{
     BuildingState, BuildingType, DataError, Date, LandCounts, LevelGroup, LevelRecord, Method,
     PlaceState, Rules, Usage, cells_of, cutting_reach, definition, free_capacity, joint_budget,
-    make_move, missing_data, new_level, own_cells, own_ground_across, own_ground_fits, saved_cuts,
-    settle_lost_units,
+    make_move, missing_data, new_level, own_ground_across, own_ground_fits, release_saved_sources,
+    saved_cuts, settle_lost_units,
 };
 use crate::workshop_earnings::WorkshopEarnings;
-
-pub(super) fn planned_ore_claims(
-    land: &LandCounts,
-    released_usage: &Usage,
-    sources: &[&LevelRecord],
-    count: usize,
-) -> Option<Vec<crate::ore_claims::OreClaim>> {
-    let reach = land.ore_reach.as_ref()?;
-    let candidates = reach.grid.nearby(reach.site)?;
-    let total = land.material_pm.get("iron_ore").copied().unwrap_or(0);
-    let used = released_usage
-        .materials
-        .get("iron_ore")
-        .copied()
-        .unwrap_or(0);
-    let mut held: std::collections::BTreeSet<usize> = reach
-        .holders
-        .cells
-        .keys()
-        .filter_map(|cell| usize::try_from(*cell).ok())
-        .collect();
-    for source in sources {
-        if let Some(claim) = &source.ore_claim {
-            for &cell in &claim.cells {
-                held.remove(&usize::try_from(cell).ok()?);
-            }
-        }
-    }
-    crate::ore_claims::plan_claims(total.saturating_sub(used), &candidates, &held, count)
-}
-
-pub(super) fn release_saved_sources(
-    def: &BuildingType,
-    sources: &[&LevelRecord],
-    usage: &mut Usage,
-) {
-    for source in sources {
-        let method = &def.methods[source.method as usize];
-        if method.herding.is_some() || method.resource == "usable_land" {
-            if let Some(ground) = &source.ground {
-                let cost = if method.herding.is_some() {
-                    u64::from(method.herding_land_size.unwrap_or(0))
-                } else {
-                    u64::from(def.land_per_level)
-                } * 1000;
-                let used = usage.by_ground.entry(ground.clone()).or_default();
-                *used = used.saturating_sub(cost);
-            }
-        } else if ["forest", "bog"].contains(&method.resource.as_str()) {
-            let used = usage.cells.entry(method.resource.clone()).or_default();
-            *used = used.saturating_sub(own_cells(method, source));
-        } else if crate::land_claims::MATERIALS.contains(&method.resource.as_str()) {
-            let used = usage.materials.entry(method.resource.clone()).or_default();
-            if method.id == "bog_ore_digging" {
-                let local = source
-                    .ore_claim
-                    .as_ref()
-                    .map_or(cells_of(method) * 1000, |claim| claim.local_pm);
-                *used = used.saturating_sub(local);
-            } else {
-                let mut claim = crate::land_claims::MaterialClaims {
-                    total: 0,
-                    used: *used,
-                };
-                claim.release(cells_of(method));
-                *used = claim.used;
-            }
-        }
-    }
-}
 
 fn saved_ore_claims_fit(
     land: &LandCounts,

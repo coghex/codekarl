@@ -178,7 +178,7 @@ fn unavailable_funded_livestock_good_still_propagates_spare_error() {
         wanted_pm: 0,
         culture: String::new(),
         components: Vec::new(),
-        targets: [Some(crate::switching::Fraction::integer(1)), None],
+        targets: [Some(crate::fractions::Fraction::integer(1)), None],
     });
     capacity(&mut rules, &mut place, PEASANT, 1_000_000);
     let mut day = PlaceDay::new_with(&rules, &place, &place.prices_milli, vec![]).unwrap();

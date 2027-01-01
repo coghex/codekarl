@@ -2,8 +2,7 @@
 
 use super::{
     BuildingState, DataError, EconomyState, PlaceState, PopState, Rules, SupperState, contracts,
-    debit_storehouse, expedition, missing_data, route_past_account, spoilage, staged_assets,
-    stored_feed, trade,
+    debit_storehouse, missing_data, route_past_account, spoilage, staged_assets, stored_feed,
 };
 
 /// A pop's place and slot.
@@ -116,7 +115,7 @@ impl EconomyState {
         for (good, units) in carried_goods(rules, &self.places[source], from.1, vehicle)? {
             let mut age = draw(&mut self.places[source], from.1, good, units)?;
             let place = &mut self.places[destination];
-            lost[good] = expedition::receive_goods(rules, place, to.1, good, units, &mut age)?;
+            lost[good] = crate::receive_goods(rules, place, to.1, good, units, &mut age)?;
             taken[good] = units;
         }
         let pantry = snapshot.pop.consumption.pantry_kcal.clone();
@@ -289,7 +288,7 @@ fn carried_goods(
         let held = held(place, slot, good)?;
         // A good no trip can load stays.
         if held > 0
-            && let Some(load) = expedition::unit_load(rules, good)
+            && let Some(load) = crate::trade_data::expedition::unit_load(rules, good)
         {
             let price = *place.prices_milli.get(good).ok_or_else(fail)?;
             goods.push((good, held, u128::from(price), load));
@@ -375,7 +374,7 @@ pub(super) fn pass_on_after_move(
         return Ok([vec![0; rules.goods.len()], vec![0; rules.goods.len()]]);
     }
     check_lengths(rules, place, slot)?;
-    let returned = trade::end_unstarted_jobs(rules, place, slot)?;
+    let returned = crate::trade_data::end_unstarted_jobs(rules, place, slot)?;
     let lost = pass_on_left_assets(rules, place, slot)?;
     Ok([returned.unwrap_or_else(|| vec![0; lost.len()]), lost])
 }
@@ -410,7 +409,7 @@ pub(super) fn pass_on_left_assets(
             units,
             &mut age,
         )?;
-        expedition::record_loss(rules, place, slot, good, *lost)?;
+        crate::record_loss(rules, place, slot, good, *lost)?;
     }
     Ok(lost)
 }

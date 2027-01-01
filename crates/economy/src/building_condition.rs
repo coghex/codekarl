@@ -82,7 +82,6 @@ pub use repair_reserves::split_repair_debits;
 
 pub use ruins::Ruin;
 pub use ruins::decay_ruins;
-pub use ruins::remove_expired_ruins;
 pub use ruins::ruin_expired;
 pub use ruins::ruin_has_away_reference;
 
@@ -104,6 +103,7 @@ pub use upkeep_draw::PreparedStructuralUpkeep;
 pub use upkeep_draw::StructuralClassDraw;
 pub use upkeep_draw::StructuralDraw;
 pub use upkeep_draw::StructuralMaterials;
+pub use upkeep_draw::StructuralUpkeepOutcome;
 pub use upkeep_draw::UpkeepPrepaid;
 pub use upkeep_draw::draw_building_maintenance;
 pub use upkeep_draw::draw_building_structural_class;

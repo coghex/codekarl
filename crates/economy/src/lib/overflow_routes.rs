@@ -9,7 +9,7 @@ use super::{
     receive_building, receive_pop, receive_storehouse, resolve_owner_shares_for,
     resolved_owner_shares_readonly, settle_own_output, split_with_caps, spoilage,
     stock_receipts::storehouse_room,
-    store_capacity_ml, switching,
+    store_capacity_ml,
     workshop_earnings::makes,
     workshop_store::made_room_ml,
 };
@@ -1041,7 +1041,7 @@ pub fn route_daily_recipe(
     place: &mut PlaceState,
     source: usize,
     output: &[u64],
-    rates: &[Option<switching::Fraction>],
+    rates: &[Option<crate::fractions::Fraction>],
     date: ck_sim::Date,
     ledger: &mut PlaceProductionLedger,
 ) -> Result<(), DataError> {

@@ -132,7 +132,7 @@ fn waiting_collection_respects_the_live_status_reserve() {
         wanted_pm: 900,
         culture: "ulaid".into(),
         components: Vec::new(),
-        targets: [Some(crate::switching::Fraction::integer(20)), None],
+        targets: [Some(crate::fractions::Fraction::integer(20)), None],
     });
     let mut animals = vec![0; rules.herd_species.len()];
     animals[cattle] = 1;
@@ -187,7 +187,7 @@ fn waiting_collection_respects_the_estate_aware_reserve() {
         wanted_pm: 900,
         culture: "ulaid".into(),
         components: Vec::new(),
-        targets: [Some(crate::switching::Fraction::integer(10)), None],
+        targets: [Some(crate::fractions::Fraction::integer(10)), None],
     });
     let mut book = crate::contracts::ContractBook::default();
     book.capture_estate(&place, 1).unwrap();

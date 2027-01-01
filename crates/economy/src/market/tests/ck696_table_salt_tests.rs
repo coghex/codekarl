@@ -4,7 +4,7 @@
 use super::*;
 use crate::budget::Destination;
 use crate::fixtures::{place, rules, set_price, settle_the_rest, target};
-use crate::swap::short_of_food;
+use crate::food_plan::short_of_food;
 use crate::swap_tests::{capacity, small};
 
 const SALT: &str = "sea_salt";

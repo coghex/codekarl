@@ -905,7 +905,7 @@ fn home_mends_with_plan(
     };
     if burn.total == 0
         || !short.contains(&true)
-        || crate::swap::short_of_food_at_with_deductions(
+        || crate::food_plan::short_of_food_at_with_deductions(
             rules, place, pop_index, burn.total, deductions,
         )?
     {

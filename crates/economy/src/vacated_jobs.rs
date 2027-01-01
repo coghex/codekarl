@@ -1,15 +1,17 @@
 //! A job that lost its last worker takes one from less valuable work in the same building at once (CK-873, owner r54).
 
-use super::{
-    BTreeMap, BuildingState, BuildingType, DataError, PlaceState, PopState, Rules,
-    building_job_pools, definition, job_ranking::RankedJob, job_ranking::job_values, missing_data,
-    ranking_owners, worker_settlement::transfer_one,
-};
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::{
-    SexCounts,
-    population::{EmploymentChoice, Sex},
+    BuildingState, BuildingType, DataError, PlaceState, PopState, Rules, SexCounts,
+    building_job_pools,
+    job_ranking::{RankedJob, job_values, ranking_owners},
+    lost_jobs::{LostJobs, occupied},
+    missing_data,
+    population::Sex,
+    staffed_production::definition,
+    worker_settlement::transfer_one,
 };
-use std::collections::BTreeSet;
 
 fn fail() -> DataError {
     missing_data(
@@ -19,63 +21,13 @@ fn fail() -> DataError {
 }
 
 /// How many of each pop, by job, may not be moved: those away who hold their place, and those who took it just now.
-pub(super) type Kept = Vec<BTreeMap<String, SexCounts>>;
+pub(crate) type Kept = Vec<BTreeMap<String, SexCounts>>;
 
 /// The open jobs of a building that a settlement left without anybody, and who may not be moved into them.
 #[derive(Debug)]
 pub(crate) struct Emptied {
-    pub(super) jobs: BTreeSet<String>,
-    pub(super) kept: Kept,
-}
-
-/// The jobs of a place that an operation took somebody from. Those that are empty when it commits are filled together.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct LostJobs(BTreeMap<usize, BTreeSet<String>>);
-
-impl LostJobs {
-    /// One job of a building.
-    pub(crate) fn add(&mut self, building: usize, job: String) {
-        self.0.entry(building).or_default().insert(job);
-    }
-
-    /// The job, if any, of somebody who died, aged or fell ill for good.
-    pub(crate) fn add_choice(&mut self, choice: EmploymentChoice) {
-        if let EmploymentChoice::Job { building, job } = choice
-            && let Ok(building) = usize::try_from(building)
-        {
-            self.add(building, job);
-        }
-    }
-
-    /// Also those of another step of the same operation.
-    pub(crate) fn join(&mut self, other: Self) {
-        for (building, jobs) in other.0 {
-            self.0.entry(building).or_default().extend(jobs);
-        }
-    }
-
-    /// The jobs that had somebody before an operation and have nobody after it.
-    pub(crate) fn between(before: &PlaceState, after: &PlaceState) -> Self {
-        let mut lost = Self::default();
-        for (index, (old, new)) in before.buildings.iter().zip(&after.buildings).enumerate() {
-            if old.employment == new.employment {
-                continue;
-            }
-            for job in occupied(old).difference(&occupied(new)) {
-                lost.add(index, (*job).clone());
-            }
-        }
-        lost
-    }
-}
-
-/// The jobs of a building that somebody holds, at home or away.
-pub(super) fn occupied(building: &BuildingState) -> BTreeSet<&String> {
-    let entries = building.employment.iter().flat_map(|entry| &entry.jobs);
-    entries
-        .filter(|(_, count)| **count > 0)
-        .map(|(job, _)| job)
-        .collect()
+    pub(crate) jobs: BTreeSet<String>,
+    pub(crate) kept: Kept,
 }
 
 /// The day and the ground by which a vacated job is weighed against the others.
@@ -107,7 +59,7 @@ pub(crate) fn fill_vacated_jobs(
         let mut kept = vec![BTreeMap::new(); place.pops.len()];
         for (pop, rows) in kept.iter_mut().enumerate() {
             for job in building.employment[pop].jobs.keys() {
-                let mut held = crate::trade::held_job_counts(place, index, pop, job)?;
+                let mut held = crate::trade_data::held_job_counts(place, index, pop, job)?;
                 for (count, sex) in [(&mut held.men, Sex::Man), (&mut held.women, Sex::Woman)] {
                     *count = count
                         .checked_add(placed(index, pop, job, sex))
@@ -164,7 +116,7 @@ pub(crate) fn fill_emptied(
 }
 
 /// Whether one of the jobs is still there, open and without anybody, and the building has other workers.
-pub(super) fn could_fill(
+pub(crate) fn could_fill(
     building: &BuildingState,
     definition: &BuildingType,
     jobs: &BTreeSet<String>,

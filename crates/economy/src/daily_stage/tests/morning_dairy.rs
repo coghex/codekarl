@@ -115,7 +115,7 @@ fn ck519_same_day_milk_supplies_butter_without_double_counting_food() {
             &prices,
             4,
             &raw.level_factors_pm[farm],
-            &vec![crate::switching::Fraction::integer(1); raw.level_factors_pm[farm].len()],
+            &vec![crate::fractions::Fraction::integer(1); raw.level_factors_pm[farm].len()],
             &rates,
         )
         .unwrap()
@@ -366,7 +366,7 @@ fn ck519_raw_stage_milks_daily_using_the_fixed_tools_factor() {
             &prices,
             4,
             &result.level_factors_pm,
-            &vec![crate::switching::Fraction::integer(1); result.level_factors_pm.len()],
+            &vec![crate::fractions::Fraction::integer(1); result.level_factors_pm.len()],
             &rates,
         )
         .unwrap()
@@ -483,8 +483,8 @@ fn ck519_morning_milk_pays_containers_before_routing() {
             4,
             &[1000, 1000],
             &[
-                crate::switching::Fraction::integer(1),
-                crate::switching::Fraction::integer(1),
+                crate::fractions::Fraction::integer(1),
+                crate::fractions::Fraction::integer(1),
             ],
             &rates,
         )

@@ -51,8 +51,8 @@ impl ck_sim::Canonical for StructuralCondition {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), ck_sim::CanonicalError> {
         self.validate()?;
         self.value.encode(out)?;
-        crate::expedition::encode_ratio(&self.fall_carry, out)?;
-        crate::expedition::encode_ratio(&self.recovery_carry, out)?;
+        crate::trade_data::expedition::encode_ratio(&self.fall_carry, out)?;
+        crate::trade_data::expedition::encode_ratio(&self.recovery_carry, out)?;
         self.production_value.encode(out)?;
         self.upkeep_prepaid.encode(out)?;
         self.repair_reserve.encode(out)?;
@@ -65,8 +65,8 @@ impl ck_sim::Canonical for StructuralCondition {
     fn decode(input: &mut ck_sim::Reader<'_>) -> Result<Self, ck_sim::CanonicalError> {
         let state = Self {
             value: u32::decode(input)?,
-            fall_carry: crate::expedition::decode_ratio(input)?,
-            recovery_carry: crate::expedition::decode_ratio(input)?,
+            fall_carry: crate::trade_data::expedition::decode_ratio(input)?,
+            recovery_carry: crate::trade_data::expedition::decode_ratio(input)?,
             production_value: ProductionValueRing::decode(input)?,
             upkeep_prepaid: std::collections::BTreeMap::decode(input)?,
             repair_reserve: std::collections::BTreeMap::decode(input)?,

@@ -2,7 +2,7 @@
 
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, Deserialize, JobPool, PlaceState, Rules,
-    attributed_job_days_exact, building_job_pools, contracts, missing_data, status, swap,
+    attributed_job_days_exact, building_job_pools, contracts, missing_data, status,
 };
 
 /// One good received for each slaughtered animal.
@@ -398,7 +398,7 @@ pub(crate) fn herd_wants(
             if shortfall == 0 {
                 continue;
             }
-            let shares = swap::wide_shares(u128::from(shortfall), weights)
+            let shares = crate::ownership_shares::wide_shares(u128::from(shortfall), weights)
                 .map_err(|problem| missing_data("market.herd_want".to_owned(), problem))?;
             for (pop, share) in shares.into_iter().enumerate() {
                 wants[b][pop][s] = u64::try_from(share).map_err(|_| {

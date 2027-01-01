@@ -3,9 +3,9 @@
 use super::ck762_fuel_sale_tests::merchant;
 use super::ck789_input_tests::{Dairy, dairy};
 use super::*;
+use crate::Date;
 use crate::budget::HandedOn;
 use crate::swap_tests::{add_building, own};
-use crate::{Date, switching};
 
 const SALT: &str = "sea_salt";
 
@@ -161,8 +161,9 @@ fn ck790_lots_are_left_on_the_look_day_alone_and_forgotten_after_it() {
                 day,
                 hour: 12,
             };
-            assert!(!switching::looks_today(&dairy.rules, &place, monastery, date).unwrap());
-            let due = switching::looks_today(&dairy.rules, &offer[0], dairy.farm, date).unwrap();
+            assert!(!crate::look_days::looks_today(&dairy.rules, &place, monastery, date).unwrap());
+            let due =
+                crate::look_days::looks_today(&dairy.rules, &offer[0], dairy.farm, date).unwrap();
             looks += usize::from(due);
             if !due && day > 2 {
                 continue;

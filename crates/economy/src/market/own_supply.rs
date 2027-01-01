@@ -86,7 +86,7 @@ impl Home {
             return Ok(units);
         };
         let limit = u64::try_from(units).unwrap_or(u64::MAX);
-        let most = plan.most(crate::swap::FOOD_DAYS_KEPT, &self.sent, good, limit)?;
+        let most = plan.most(crate::food_plan::FOOD_DAYS_KEPT, &self.sent, good, limit)?;
         Ok(most.into())
     }
 }
@@ -218,7 +218,7 @@ impl<'a> OwnSupply<'a> {
             return Ok(Home::default());
         }
         let overflow = || missing_data("supply.own".into(), "home total overflow");
-        let (food, line) = crate::swap::food_and_line(
+        let (food, line) = crate::food_plan::food_and_line(
             self.rules,
             place,
             supply_ref,
@@ -475,7 +475,7 @@ impl<'a> OwnSupply<'a> {
     /// Holds back what the workshops still want of one another, from the parts and the counts as the deliveries left them (CK-712).
     fn keep_for_workshops(self, place: &PlaceState) -> Result<BuildingParts, DataError> {
         let mut parts = self.parts;
-        let claims = crate::own_workshops::Claims::new(
+        let claims = crate::market::own_workshops::Claims::new(
             self.rules,
             place,
             self.prices,

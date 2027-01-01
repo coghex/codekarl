@@ -133,8 +133,8 @@ pub(crate) fn advance_in_place(
     rules: &Rules,
     next: &mut PlaceState,
     named: &[Population],
-) -> Result<crate::switching::LostJobs, DataError> {
-    let mut lost = crate::switching::LostJobs::default();
+) -> Result<crate::lost_jobs::LostJobs, DataError> {
+    let mut lost = crate::lost_jobs::LostJobs::default();
     if named.len() != next.pops.len() {
         return Err(fail());
     }

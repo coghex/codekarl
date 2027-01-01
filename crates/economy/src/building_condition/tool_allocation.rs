@@ -129,10 +129,10 @@ pub fn production_level_factor(
     need: &ck_sim::exact_ratio::ExactRatio,
     iron: &ck_sim::exact_ratio::ExactRatio,
     pairs: &ck_sim::exact_ratio::ExactRatio,
-) -> Result<crate::switching::Fraction, &'static str> {
+) -> Result<crate::fractions::Fraction, &'static str> {
     let tool = production_tool_factor(need, iron, pairs)?;
     let combined = combine_production_factors(other_pm, &tool)?;
-    crate::switching::Fraction::from_nonnegative_rational(&combined)
+    crate::fractions::Fraction::from_nonnegative_rational(&combined)
         .ok_or("invalid production factor")
 }
 

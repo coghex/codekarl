@@ -6,7 +6,7 @@ use crate::expedition_tests::{at, hours, the_plan, tick, two_places};
 use crate::fixtures::{
     CLERGY, PEASANT, THIRD, good, herd_rules, place, rules, set_price, settle_the_rest, want,
 };
-use crate::swap::{FOOD_DAYS_KEPT, short_of_food};
+use crate::food_plan::{FOOD_DAYS_KEPT, short_of_food};
 use crate::swap_tests::{account, storehouse};
 use crate::{PlaceState, Rules};
 

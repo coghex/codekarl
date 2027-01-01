@@ -1,57 +1,62 @@
 //! Joint annual forecasts, input carries and monthly output.
 
-use super::monthly_forecasts::{needed_raw_goods, prime_forecast_raw_cached};
-use super::{
-    Allocations, BTreeMap, BuildingState, BuildingType, DataError, ExactRatio, Fraction,
-    LevelRecord, PlaceState, Rules, SignedFraction, add_weight_byproducts, amount,
-    building_job_pools, crew_production_staffing, herd_supplies, manager_factor,
-    method_suitability_pm, missing_data, pool_staffing,
+use ck_sim::exact_ratio::ExactRatio;
+use std::collections::{BTreeMap, HashMap};
+
+use crate::{
+    BuildingState, BuildingType, DataError, LevelRecord, PlaceState, Rules, building_job_pools,
+    forecast::allocations::Allocations,
+    forecast::crew_staffing::crew_production_staffing,
+    forecast::monthly_forecasts::{
+        add_weight_byproducts, needed_raw_goods, prime_forecast_raw_cached,
+    },
+    fractions::{Fraction, SignedFraction, amount},
+    herd_supplies, manager_factor, method_suitability_pm, missing_data, pool_staffing,
 };
-use std::collections::HashMap;
 
 #[derive(Clone)]
-pub(super) struct JointProjection {
-    pub(super) output: Vec<Fraction>,
+pub(crate) struct JointProjection {
+    pub(crate) output: Vec<Fraction>,
     /// The part of `output` that comes from cutting carcasses. It is worth its price whether ordered or not (CK-783).
-    pub(super) cut: Vec<Fraction>,
-    pub(super) lost_mature: Vec<Fraction>,
-    pub(super) lost_mature_by_level: Vec<Vec<Fraction>>,
-    pub(super) lost_ramped: Vec<Fraction>,
-    pub(super) lost_ramped_by_level: Vec<Vec<Fraction>>,
-    pub(super) debit: Fraction,
+    pub(crate) cut: Vec<Fraction>,
+    pub(crate) lost_mature: Vec<Fraction>,
+    pub(crate) lost_mature_by_level: Vec<Vec<Fraction>>,
+    pub(crate) lost_ramped: Vec<Fraction>,
+    pub(crate) lost_ramped_by_level: Vec<Vec<Fraction>>,
+    pub(crate) debit: Fraction,
     /// The heat burnt by work on spare fuel (CK-809).
-    pub(super) burnt_heat: Fraction,
+    pub(crate) burnt_heat: Fraction,
     /// The whole units of each good that the recipes took from the building's stock, which `debit` holds at their prices.
-    pub(super) used: Vec<u64>,
+    pub(crate) used: Vec<u64>,
     /// The salted meat that it made, and the most that it had made at any time (CK-835).
-    pub(super) salting: crate::salting::Forecast,
+    pub(crate) salting: crate::salting::Forecast,
     /// The goods that recipes both made and used up within the building, which `output` leaves out.
-    pub(super) used_as_made: Vec<bool>,
-    pub(super) growth: SignedFraction,
+    pub(crate) used_as_made: Vec<bool>,
+    pub(crate) growth: SignedFraction,
     /// The summed tool need the projection scheduled, which follows the nominal staffed days (CK-459 §2.4).
     #[cfg(test)]
-    pub(super) tool_need: ExactRatio,
+    pub(crate) tool_need: ExactRatio,
 }
 
-pub(super) struct LookUpkeep<'a> {
-    pub(super) place: &'a PlaceState,
-    pub(super) quality: &'a crate::FarmlandQuality,
-    pub(super) reserved: &'a [u64],
+pub(crate) struct LookUpkeep<'a> {
+    pub(crate) place: &'a PlaceState,
+    pub(crate) quality: &'a crate::FarmlandQuality,
+    pub(crate) reserved: &'a [u64],
     /// What the other buildings have to spare of each good for this building's work; empty where a forecast receives nothing.
-    pub(super) spare: &'a [Fraction],
+    pub(crate) spare: &'a [Fraction],
     /// The pounds of salted meat that the building may make in the year (CK-835). `None` for a forecast that goes by no orders.
-    pub(super) salting: Option<&'a ExactRatio>,
+    pub(crate) salting: Option<&'a ExactRatio>,
 }
 
 // Carry only nonzero quantities, in the original rules order.
-pub(super) fn sparse_output(row: Vec<Fraction>) -> Vec<(usize, Fraction)> {
+pub(crate) fn sparse_output(row: Vec<Fraction>) -> Vec<(usize, Fraction)> {
     row.into_iter()
         .enumerate()
         .filter(|(_, amount)| !amount.numerator.is_zero())
         .collect()
 }
 
-pub(super) fn raw_gross(row: &[(usize, Fraction)], prices: &[u64]) -> ExactRatio {
+pub(crate) fn raw_gross(row: &[(usize, Fraction)], prices: &[u64]) -> ExactRatio {
     row.iter()
         .filter_map(|(good, amount)| prices.get(*good).map(|price| (amount, *price)))
         .fold(ExactRatio::ZERO, |sum, (amount, price)| {
@@ -84,22 +89,22 @@ impl MonthOutputKey<'_> {
     }
 }
 
-pub(super) struct MonthOutput {
-    pub(super) sparse: Vec<(usize, Fraction)>,
-    pub(super) gross: ExactRatio,
+pub(crate) struct MonthOutput {
+    pub(crate) sparse: Vec<(usize, Fraction)>,
+    pub(crate) gross: ExactRatio,
 }
 
 #[derive(Default)]
-pub(super) struct MonthOutputRows<'a> {
+pub(crate) struct MonthOutputRows<'a> {
     entries: Vec<(MonthOutputKey<'a>, MonthOutput)>,
 }
 
 impl<'a> MonthOutputRows<'a> {
-    pub(super) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.entries.clear();
     }
 
-    pub(super) fn get_or_compute(
+    pub(crate) fn get_or_compute(
         &mut self,
         record: &'a LevelRecord,
         count: u8,
@@ -109,7 +114,7 @@ impl<'a> MonthOutputRows<'a> {
         self.get_or_compute_with_ground(record, record.ground.as_deref(), count, prices, compute)
     }
 
-    pub(super) fn get_or_compute_with_ground(
+    pub(crate) fn get_or_compute_with_ground(
         &mut self,
         record: &LevelRecord,
         ground: Option<&'a str>,
@@ -140,7 +145,7 @@ impl<'a> MonthOutputRows<'a> {
         Ok(index)
     }
 
-    pub(super) fn row(&self, index: usize) -> &MonthOutput {
+    pub(crate) fn row(&self, index: usize) -> &MonthOutput {
         &self.entries[index].1
     }
 }
@@ -562,7 +567,7 @@ impl<'src> LookMonth<'_, 'src> {
     clippy::too_many_arguments,
     reason = "Tests exercise the joint projection without upkeep context."
 )]
-pub(super) fn joint_projection(
+pub(crate) fn joint_projection(
     rules: &Rules,
     building: &BuildingState,
     def: &BuildingType,
@@ -583,7 +588,7 @@ pub(super) fn joint_projection(
     clippy::too_many_lines,
     reason = "The projection advances one frozen staffing, herd and input snapshot month by month."
 )]
-pub(super) fn joint_projection_with_upkeep(
+pub(crate) fn joint_projection_with_upkeep(
     rules: &Rules,
     building: &BuildingState,
     def: &BuildingType,
@@ -1086,7 +1091,7 @@ pub(super) fn joint_projection_with_upkeep(
     })
 }
 
-pub(super) fn current_joint_projection(
+pub(crate) fn current_joint_projection(
     rules: &Rules,
     building: &BuildingState,
     def: &BuildingType,

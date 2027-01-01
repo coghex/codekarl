@@ -972,7 +972,7 @@ fn pop_order_prep_preserves_caller_error_mapping_and_per_pop_ordering() {
     let mut sell_place = crate::fixtures::place(&sell_rules, 2);
     sell_place.pops[1].stock.clear();
     // Confirm pop 0's non-sell preparation steps succeed on their own.
-    assert!(swap::short_of_food(&sell_rules, &sell_place, &sell_place, 0).is_ok());
+    assert!(crate::food_plan::short_of_food(&sell_rules, &sell_place, &sell_place, 0).is_ok());
     assert!(fuel::fuel_year_target(&sell_rules, &sell_place, &sell_place.pops[0]).is_ok());
     // Now run daily_market_orders_with_pop_orders: pop 0's sell-loop `market.good` error must
     // precede pop 1's `market.pop.stock` error.

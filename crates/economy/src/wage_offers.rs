@@ -1,11 +1,20 @@
 //! Wage offers, paid owner shares and business valuation.
 
-use super::{
-    BTreeMap, BuildingState, CrewFactors, DataError, Date, ExactRatio, Fraction, LandCounts,
-    LevelForecast, Method, Ordering, PlaceState, PopState, Rules, SignedFraction, Span, Usage,
-    amount, at_their_distance, building_job_pools, capacity_grounds, definition, free_capacity,
-    herd_output, level_job_pools, method_units, missing_data, monthly_herding_value,
-    monthly_level_forecasts, monthly_level_value,
+use ck_sim::exact_ratio::ExactRatio;
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
+use crate::{
+    BuildingState, BuildingType, DataError, Date, LandCounts, Method, PlaceState, PopState, Rules,
+    building_job_pools,
+    forecast::monthly_forecasts::{
+        CrewFactors, LevelForecast, Span, at_their_distance, method_units, monthly_herding_value,
+        monthly_level_forecasts, monthly_level_value,
+    },
+    fractions::{Fraction, SignedFraction, amount},
+    ground_capacity::{Usage, capacity_grounds, free_capacity},
+    level_job_pools, missing_data,
+    staffed_production::definition,
 };
 
 pub(crate) fn paid_share(
@@ -554,4 +563,19 @@ pub(crate) fn business_value_at(
             .ok_or_else(|| missing_data("business.value".into(), "value exceeds u128"))?,
     )
     .map_err(|_| missing_data("business.value".into(), "value exceeds u64"))
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "Forecast callers share a fallible interface"
+)]
+pub(crate) fn herd_output(
+    rules: &Rules,
+    _place: &PlaceState,
+    _building: &BuildingState,
+    _def: &BuildingType,
+    _heads: &[u64],
+    _candidate_factor: Option<&Fraction>,
+) -> Result<Vec<Fraction>, DataError> {
+    Ok(vec![Fraction::integer(0); rules.goods.len()])
 }

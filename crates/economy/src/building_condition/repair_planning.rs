@@ -18,11 +18,11 @@ impl ck_sim::Canonical for RepairAmount {
                 tag: 0,
             });
         }
-        crate::expedition::encode_ratio(&self.0, out)
+        crate::trade_data::expedition::encode_ratio(&self.0, out)
     }
 
     fn decode(input: &mut ck_sim::Reader<'_>) -> Result<Self, ck_sim::CanonicalError> {
-        let value = crate::expedition::decode_ratio(input)?;
+        let value = crate::trade_data::expedition::decode_ratio(input)?;
         if value < ck_sim::exact_ratio::ExactRatio::ZERO {
             return Err(ck_sim::CanonicalError::BadTag {
                 ty: "repair amount",

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{DataError, PlaceState, Rules, swap::wide_shares};
+use crate::{DataError, PlaceState, Rules, ownership_shares::wide_shares};
 
 /// How much of what a workshop wants its owners keep for it in their other workshops, by receiving building and good.
 pub(crate) type Cover = BTreeMap<(usize, usize), u128>;

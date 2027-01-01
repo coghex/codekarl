@@ -118,9 +118,9 @@ impl Canonical for ShearMonth {
                 tag: 0,
             });
         }
-        crate::expedition::encode_ratio(&self.exact_tools.need, out)?;
-        crate::expedition::encode_ratio(&self.exact_tools.iron, out)?;
-        crate::expedition::encode_ratio(&self.exact_tools.pairs, out)
+        crate::trade_data::expedition::encode_ratio(&self.exact_tools.need, out)?;
+        crate::trade_data::expedition::encode_ratio(&self.exact_tools.iron, out)?;
+        crate::trade_data::expedition::encode_ratio(&self.exact_tools.pairs, out)
     }
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
         let value = Self {
@@ -128,9 +128,9 @@ impl Canonical for ShearMonth {
             supplied_micro: u128::decode(input)?,
             worked_days: crate::daily_rounding::MonthlyRound::decode(input)?,
             exact_tools: ShearTools {
-                need: crate::expedition::decode_ratio(input)?,
-                iron: crate::expedition::decode_ratio(input)?,
-                pairs: crate::expedition::decode_ratio(input)?,
+                need: crate::trade_data::expedition::decode_ratio(input)?,
+                iron: crate::trade_data::expedition::decode_ratio(input)?,
+                pairs: crate::trade_data::expedition::decode_ratio(input)?,
             },
         };
         if value.exact_tools.factor().is_err() {
@@ -167,7 +167,7 @@ impl ShearMonth {
 
     /// Accumulate one day's exact effective shearer work.
     #[must_use]
-    pub fn add_work(&mut self, work: &crate::switching::Fraction) -> Option<()> {
+    pub fn add_work(&mut self, work: &crate::fractions::Fraction) -> Option<()> {
         self.worked_days
             .add_fraction(work, crate::daily_rounding::Direction::Down)?;
         Some(())
@@ -175,7 +175,7 @@ impl ShearMonth {
 
     /// Exact accumulated work for the closing month's clip.
     #[must_use]
-    pub fn work(&self) -> Option<crate::switching::Fraction> {
+    pub fn work(&self) -> Option<crate::fractions::Fraction> {
         self.worked_days.as_fraction()
     }
 
@@ -207,14 +207,14 @@ impl Canonical for YearToDate {
             });
         }
         self.worker_days_micro.encode(out)?;
-        crate::expedition::encode_ratio(&self.worker_days_fraction, out)?;
+        crate::trade_data::expedition::encode_ratio(&self.worker_days_fraction, out)?;
         self.scheduled_milli.encode(out)
     }
 
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
         let value = Self {
             worker_days_micro: u64::decode(input)?,
-            worker_days_fraction: crate::expedition::decode_ratio(input)?,
+            worker_days_fraction: crate::trade_data::expedition::decode_ratio(input)?,
             scheduled_milli: u64::decode(input)?,
         };
         if value.worker_days_fraction >= ExactRatio::ONE {

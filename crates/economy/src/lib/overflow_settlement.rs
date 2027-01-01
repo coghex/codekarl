@@ -2,12 +2,15 @@
 
 use super::{
     BuildingState, CounterBuckets, DataError, Landing, LiveSurplus, PlaceProductionLedger,
-    PopState, Reach, Route, Rules, Surplus, add_counter_units, daily_production, food_credit,
+    PlaceState, PopState, Reach, Route, Rules, Surplus, add_counter_units, daily_production,
+    food_credit,
     food_plan::AlmsDay,
     fuel::{Homes, SurplusDay, is_home_fuel},
-    give_away, largest_remainder, missing_data, place_surplus, receive_building, record_food_kcal,
-    record_shared_food_kcal, record_shared_food_payment, resolve_all_shares, spoilage,
-    take_food_credit, workshop_earnings,
+    give_away, largest_remainder,
+    last_person_assets::nobody_left,
+    missing_data, place_surplus, receive_building, receive_pop, record_food_kcal, record_loss,
+    record_shared_food_kcal, record_shared_food_payment, resolve_all_shares, route_past_account,
+    route_pop_surplus_aged, spoilage, take_food_credit, workshop_earnings,
 };
 
 #[expect(
@@ -486,4 +489,54 @@ impl Settlement<'_> {
             .ok_or_else(|| missing_data("ledger.loss".to_owned(), "loss total overflow"))?;
         Ok(())
     }
+}
+
+/// Brings units of a good from outside a pop to its store and, beyond its room, on by the overflow route with the pop as giver, past
+/// its own account when nobody is left in it. Returns the units that nothing took, recorded as lost.
+pub(crate) fn receive_goods(
+    rules: &Rules,
+    place: &mut PlaceState,
+    pop: usize,
+    good: usize,
+    units: u64,
+    age: &mut spoilage::Ages,
+) -> Result<u64, DataError> {
+    let key = u32::try_from(good)
+        .map_err(|_| missing_data("trade.unload".into(), "good index overflow"))?;
+    let held = place.pops[pop].stock[good];
+    let mut left = receive_pop(rules, &mut place.pops[pop], good, units)?;
+    age.transfer(
+        &mut place.pops[pop].consumption.stock_spoilage,
+        key,
+        units,
+        units - left,
+        held,
+        1,
+    )
+    .ok_or_else(|| missing_data("trade.unload".into(), "invalid returning stock age"))?;
+    left = if nobody_left(&place.pops[pop]) {
+        route_past_account(
+            rules,
+            &AlmsDay::of(rules, place)?,
+            &mut place.pops,
+            &mut place.buildings,
+            pop,
+            good,
+            left,
+            age,
+        )?
+    } else {
+        route_pop_surplus_aged(
+            rules,
+            &AlmsDay::of(rules, place)?,
+            &mut place.pops,
+            &mut place.buildings,
+            pop,
+            good,
+            left,
+            age,
+        )?
+    };
+    record_loss(rules, place, pop, good, left)?;
+    Ok(left)
 }

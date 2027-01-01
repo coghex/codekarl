@@ -2,8 +2,8 @@
 
 use super::BuildingMorning;
 use crate::{
-    DataError, Rules, daily_recipe::MilkLot, grazing::Grass, herd_condition, stored_feed,
-    switching::Fraction,
+    DataError, Rules, daily_recipe::MilkLot, fractions::Fraction, grazing::Grass, herd_condition,
+    stored_feed,
 };
 
 fn fail() -> DataError {

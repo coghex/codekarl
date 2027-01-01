@@ -68,10 +68,6 @@ pub(crate) fn plan_ticks(
     Some((arrival, departure, home))
 }
 
-/// The most units of one good a plan may take, bring back or carry as supplies: with a good's smallest weight a cart's load is far
-/// below it, and it bounds the search for what fits (11c.2 rule 5) to a few million amounts at the most.
-pub(crate) const MOST_UNITS: u64 = 1 << 22;
-
 /// Whether every leg of both ways of a plan assigns with what it takes out and what it is to bring back (11c.2 rule 7).
 fn plan_assigns(rules: &Rules, vehicles: &[ExpeditionVehicle], people: u64, plan: &Plan) -> bool {
     let ways = [
@@ -454,7 +450,7 @@ pub(crate) fn complete_return(
     locks: &crate::contracts::PlaceEstateLocks,
     released: &mut BTreeMap<(u32, u32), u64>,
 ) -> Result<(Vec<u64>, Vec<u64>), DataError> {
-    let mut together = crate::switching::ReturnsTogether::default();
+    let mut together = crate::worker_settlement::ReturnsTogether::default();
     for group in &expedition.groups {
         let pop_index = group.pop as usize;
         // The people at home: the pop's people less every party away, this one included (CK-538 rule 11).
@@ -499,7 +495,7 @@ pub(crate) fn complete_return(
                 "cannot restore disease memberships",
             ));
         }
-        crate::switching::offer_each_return(
+        crate::worker_settlement::offer_each_return(
             rules,
             place,
             group.pop as usize,

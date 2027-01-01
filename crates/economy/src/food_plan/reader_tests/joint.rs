@@ -30,13 +30,16 @@ pub(crate) fn nobody_home(case: &mut Case, pop: usize) {
         conditions: BTreeMap::new(),
         plague: [1, 0, 0, 0],
     };
-    case.place.trade.staged_away.push(crate::expedition::Group {
-        pop: u32::try_from(pop).unwrap(),
-        count: 1,
-        by_building: Vec::new(),
-        rows: vec![row],
-        paid: Vec::new(),
-    });
+    case.place
+        .trade
+        .staged_away
+        .push(crate::trade_data::expedition::Group {
+            pop: u32::try_from(pop).unwrap(),
+            count: 1,
+            by_building: Vec::new(),
+            rows: vec![row],
+            paid: Vec::new(),
+        });
     let burn = crate::food_energy::household_burn(&case.rules, &case.place, pop);
     assert_eq!(burn.unwrap().total, 0);
 }

@@ -6,7 +6,7 @@ use super::*;
 fn wages_are_charged_by_paid_share_and_decide_the_sign() {
     let (rules, place, farm) = farm(0, false, 5);
     let building = &place.buildings[farm];
-    let def = crate::switching::definition(&rules, building).unwrap();
+    let def = crate::staffed_production::definition(&rules, building).unwrap();
     let want = ample(&rules);
     let prices = prices(&rules);
     let figure = |owners: &[u64]| {
@@ -91,7 +91,7 @@ fn herd_increase_is_shared_by_grazing_room_and_the_poorer_ground_earns_less() {
     let (pasture, mountain) = (&earned.figures[0], &earned.figures[1]);
     // Two thirds and one third of the same flock, at the same running costs.
     assert!(pasture.earnings > mountain.earnings);
-    let def = crate::switching::definition(&rules, building).unwrap();
+    let def = crate::staffed_production::definition(&rules, building).unwrap();
     // With one unit to go the poorer ground is saved first.
     let mut small = building.clone();
     small.units = 2;
@@ -734,7 +734,7 @@ fn a_huge_committed_offer_neither_wraps_nor_panics() {
     };
     let own = figure(&[1000, 1000]);
     let hired = figure(&[0, 0]);
-    let def = crate::switching::definition(&rules, &place.buildings[farm]).unwrap();
+    let def = crate::staffed_production::definition(&rules, &place.buildings[farm]).unwrap();
     let places = def.methods[place.buildings[farm].level_records[0].method as usize]
         .jobs
         .iter()

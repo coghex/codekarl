@@ -504,7 +504,7 @@ fn storage_keeper_offer_uses_highest_eligible_household_minimum() {
         method: "timber_wattle".into(),
     };
     place.buildings = vec![opening_storage(&rules, &place.pops, &row, "test", 0).unwrap()];
-    switching::commit_wage_offers(
+    wage_offers::commit_wage_offers(
         &rules,
         place,
         None,
@@ -521,7 +521,7 @@ fn storage_keeper_offer_uses_highest_eligible_household_minimum() {
         pop.workers = 0;
         pop.dependents = 0;
     }
-    switching::commit_wage_offers(
+    wage_offers::commit_wage_offers(
         &rules,
         place,
         None,

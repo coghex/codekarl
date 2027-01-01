@@ -76,7 +76,7 @@ fn midmonth_herd_purchase_keeps_the_saved_status_sample_through_reload() {
         )]),
         sources: Vec::new(),
     };
-    let holdings = BTreeMap::from([("cattle".into(), switching::Fraction::integer(4))]);
+    let holdings = BTreeMap::from([("cattle".into(), fractions::Fraction::integer(4))]);
     let snapshot = status::sample(&profile, "noble", "ulaid", 1, 900, &holdings, 500)
         .unwrap()
         .unwrap();

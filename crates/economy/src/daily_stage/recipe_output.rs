@@ -2,9 +2,9 @@
 
 use super::{BTreeMap, DataError, Rules, daily_production, upkeep};
 
-pub(super) fn valid_tool_factors(tools: &[crate::switching::Fraction], levels: usize) -> bool {
-    let low = crate::switching::Fraction::ratio(1, 2);
-    let high = crate::switching::Fraction::integer(1);
+pub(super) fn valid_tool_factors(tools: &[crate::fractions::Fraction], levels: usize) -> bool {
+    let low = crate::fractions::Fraction::ratio(1, 2);
+    let high = crate::fractions::Fraction::integer(1);
     tools.len() == levels
         && tools.iter().all(|value| {
             value.cmp(&low) != std::cmp::Ordering::Less
@@ -14,8 +14,8 @@ pub(super) fn valid_tool_factors(tools: &[crate::switching::Fraction], levels: u
 
 /// Add what each level made to `target`.
 fn add_level_outputs(
-    target: &mut BTreeMap<u32, BTreeMap<String, crate::switching::Fraction>>,
-    made: &BTreeMap<u32, BTreeMap<String, crate::switching::Fraction>>,
+    target: &mut BTreeMap<u32, BTreeMap<String, crate::fractions::Fraction>>,
+    made: &BTreeMap<u32, BTreeMap<String, crate::fractions::Fraction>>,
 ) {
     for (&level, goods) in made {
         let target = target.entry(level).or_default();
@@ -42,14 +42,14 @@ pub(super) fn finish_recipe_output(
     index: usize,
     prices: &[u64],
     daily_factors_pm: &[u16],
-    exact_tools: Option<&[crate::switching::Fraction]>,
-    rates: &[Option<crate::switching::Fraction>],
+    exact_tools: Option<&[crate::fractions::Fraction]>,
+    rates: &[Option<crate::fractions::Fraction>],
     estate: &[daily_production::HoldSplit],
     reserved_stock: &[u64],
     reserved_pantry: &[u64],
-    nominal: &BTreeMap<u32, BTreeMap<String, crate::switching::Fraction>>,
-    cuts: &BTreeMap<u32, BTreeMap<String, crate::switching::Fraction>>,
-    milk_nominal: &[BTreeMap<u32, BTreeMap<String, crate::switching::Fraction>>],
+    nominal: &BTreeMap<u32, BTreeMap<String, crate::fractions::Fraction>>,
+    cuts: &BTreeMap<u32, BTreeMap<String, crate::fractions::Fraction>>,
+    milk_nominal: &[BTreeMap<u32, BTreeMap<String, crate::fractions::Fraction>>],
     inputs: &[u64],
     theirs: &crate::workers_part::Theirs,
     date: ck_sim::Date,
@@ -68,7 +68,7 @@ pub(super) fn finish_recipe_output(
     }
     // Work to order has booked its goods already, whole and to the last fraction. Here they only count for what they are worth.
     let to_order = crate::to_order::levels(definition, building);
-    let mut ordered = BTreeMap::<String, crate::switching::Fraction>::new();
+    let mut ordered = BTreeMap::<String, crate::fractions::Fraction>::new();
     let kept;
     let nominal = if to_order.is_empty() {
         nominal
@@ -140,15 +140,15 @@ pub(super) fn finish_recipe_output(
         let mut exact = BTreeMap::new();
         for (i, record) in building.level_records.iter().enumerate() {
             let tool = &tools[i];
-            if tool.cmp(&crate::switching::Fraction::ratio(1, 2)) == std::cmp::Ordering::Less
-                || tool.cmp(&crate::switching::Fraction::integer(1)) == std::cmp::Ordering::Greater
+            if tool.cmp(&crate::fractions::Fraction::ratio(1, 2)) == std::cmp::Ordering::Less
+                || tool.cmp(&crate::fractions::Fraction::integer(1)) == std::cmp::Ordering::Greater
             {
                 return Err(fail());
             }
             let other = *factors.get(&record.number).ok_or_else(fail)?;
             exact.insert(
                 record.number,
-                tool.mul(&crate::switching::Fraction::ratio(u128::from(other), 1000)),
+                tool.mul(&crate::fractions::Fraction::ratio(u128::from(other), 1000)),
             );
         }
         Some(exact)
@@ -218,12 +218,12 @@ pub(super) fn finish_recipe_output(
     crate::workshop_earnings::materials(rules, building, &ledger.recipe_inputs_opened, prices)?;
     let mut milk_output = vec![0_u64; rules.goods.len()];
     for (method, levels) in milk_nominal.iter().enumerate() {
-        let mut totals = BTreeMap::<usize, crate::switching::Fraction>::new();
+        let mut totals = BTreeMap::<usize, crate::fractions::Fraction>::new();
         for (level, goods) in levels {
             let factor = if let Some(exact) = &exact_factors {
                 exact.get(level).ok_or_else(fail)?.clone()
             } else {
-                crate::switching::Fraction::ratio(
+                crate::fractions::Fraction::ratio(
                     u128::from(*factors.get(level).ok_or_else(fail)?),
                     1000,
                 )
@@ -234,13 +234,13 @@ pub(super) fn finish_recipe_output(
                     .iter()
                     .position(|good| good.id == *id)
                     .ok_or_else(fail)?;
-                let adjusted = amount.mul(&factor).mul(&crate::switching::Fraction::ratio(
+                let adjusted = amount.mul(&factor).mul(&crate::fractions::Fraction::ratio(
                     u128::from(building.condition.value.min(60_000)),
                     60_000,
                 ));
                 let prior = totals
                     .remove(&good)
-                    .unwrap_or_else(|| crate::switching::Fraction::integer(0));
+                    .unwrap_or_else(|| crate::fractions::Fraction::integer(0));
                 totals.insert(good, prior.add(&adjusted));
             }
         }
@@ -252,7 +252,7 @@ pub(super) fn finish_recipe_output(
                 .ok_or_else(fail)?;
             let (whole, remaining) = daily_production::accrue_fraction(
                 *carry,
-                &milli.div(&crate::switching::Fraction::integer(1000)),
+                &milli.div(&crate::fractions::Fraction::integer(1000)),
             )
             .ok_or_else(fail)?;
             *carry = remaining;

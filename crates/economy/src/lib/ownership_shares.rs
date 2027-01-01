@@ -7,6 +7,10 @@ use super::{
     missing_data, workshop_earnings::WorkshopEarnings,
 };
 
+#[path = "ownership_shares/may_leave.rs"]
+mod may_leave;
+pub(crate) use may_leave::may_leave;
+
 /// The kind of people that owns a building of this `kind`, if one does.
 pub(crate) fn owner_kind(kind: &str) -> Option<&'static str> {
     match kind {
@@ -968,4 +972,56 @@ fn owner_shares_readonly_with_memo(
     } else {
         Ok((shares, true))
     }
+}
+
+/// Return `Some(index)` when `weights` has exactly one positive entry, allowing zero-allocation
+/// single-owner share assignment without sorting remainders.
+#[inline]
+pub(crate) fn single_owner_index(weights: &[u64]) -> Option<usize> {
+    let mut sole = None;
+    for (index, &weight) in weights.iter().enumerate() {
+        if weight > 0 {
+            if sole.is_some() {
+                return None;
+            }
+            sole = Some(index);
+        }
+    }
+    sole
+}
+
+/// `largest_remainder` for a total as wide as u128: each share is the total times its weight over the weights' sum, rounded down, and
+/// the units left over go one each to the largest remainders, the earlier pop on a tie. The product is never formed whole: the total
+/// is divided by the sum first, so any total and any weights that fit are shared exactly.
+pub(crate) fn wide_shares(total: u128, weights: &[u64]) -> Result<Vec<u128>, &'static str> {
+    if let Some(sole) = single_owner_index(weights) {
+        let mut shares = vec![0; weights.len()];
+        shares[sole] = total;
+        return Ok(shares);
+    }
+    let sum = weights.iter().try_fold(0_u128, |sum, weight| {
+        sum.checked_add(u128::from(*weight))
+            .ok_or("weight sum overflow")
+    })?;
+    if sum == 0 {
+        return Ok(vec![0; weights.len()]);
+    }
+    let (whole, rest) = (total / sum, total % sum);
+    let mut shares = Vec::with_capacity(weights.len());
+    let mut remainders = Vec::with_capacity(weights.len());
+    let mut assigned = 0_u128;
+    for (index, weight) in weights.iter().enumerate() {
+        let weight = u128::from(*weight);
+        let part = rest.checked_mul(weight).ok_or("share product overflow")?;
+        let share = whole * weight + part / sum;
+        assigned += share;
+        shares.push(share);
+        remainders.push((part % sum, index));
+    }
+    remainders.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let left = usize::try_from(total - assigned).map_err(|_| "remainder too large")?;
+    for (_, index) in remainders.into_iter().take(left) {
+        shares[index] += 1;
+    }
+    Ok(shares)
 }

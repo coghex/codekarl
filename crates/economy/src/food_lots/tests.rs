@@ -7,7 +7,7 @@ use crate::contracts::{ContractBook, EstateHold, PlaceEstateLocks, Resource};
 use crate::fixtures::good;
 use crate::swap::{BuildingParts, PlaceMarketSnapshot};
 use crate::swap_tests::{account, add_building, own, storehouse};
-use crate::trade::{Job, JobKind};
+use crate::trade_data::{Job, JobKind};
 
 /// Rules where everybody eats eels alone, 100 kcal each and never bad.
 pub(crate) fn eel_rules() -> (Rules, usize) {
@@ -273,7 +273,7 @@ fn a_look_a_preview_and_a_load_give_an_owner_the_same() {
         .map(|item| item.herds.clone())
         .collect();
     let harness: Vec<Vec<u64>> = (0..rules.herd_species.len())
-        .map(|species| crate::trade::in_harness(&place, species))
+        .map(|species| crate::trade_data::in_harness(&place, species))
         .collect();
     let mut want = vec![0; rules.goods.len()];
     want[eels] = u64::MAX / 4;
@@ -341,7 +341,7 @@ fn a_job_that_takes_the_homes_beef_leaves_the_pork_in_the_barn() {
     let prices = place.prices_milli.clone();
     let none = vec![0; rules.herd_species.len()];
     let harness: Vec<Vec<u64>> = (0..none.len())
-        .map(|species| crate::trade::in_harness(&place, species))
+        .map(|species| crate::trade_data::in_harness(&place, species))
         .collect();
     // The beef may lie in the home's store, or in its accounts in two storehouses (CK-831).
     let houses = [0, 1].map(|_| storehouse(&rules, &mut place));

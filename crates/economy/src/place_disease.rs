@@ -3,9 +3,9 @@
 use crate::{
     DataError, PlaceState, Rules,
     disease::{self, DailyFlows, DiseaseCell},
+    lost_jobs::LostJobs,
     missing_data,
     population::{Population, Sex, Stage},
-    switching::LostJobs,
 };
 use ck_sim::exact_ratio::ExactRatio;
 use rayon::prelude::*;

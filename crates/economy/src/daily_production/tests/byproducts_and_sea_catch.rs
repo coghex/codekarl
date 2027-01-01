@@ -300,7 +300,7 @@ fn ck499_catch_retains_exact_level_tools_before_tick_floor() {
     let mut full = old.clone();
     let old_units = catch.accrue(&mut old).unwrap();
     let exact_units = catch
-        .accrue_with_exact_factors(&mut exact, None, &[crate::switching::Fraction::ratio(4, 5)])
+        .accrue_with_exact_factors(&mut exact, None, &[crate::fractions::Fraction::ratio(4, 5)])
         .unwrap();
     assert_eq!(old_units, exact_units);
     assert_eq!(old.production_carries, exact.production_carries);
@@ -309,7 +309,7 @@ fn ck499_catch_retains_exact_level_tools_before_tick_floor() {
         exact.condition.production_value.current_milli
     );
     catch
-        .accrue_with_exact_factors(&mut full, None, &[crate::switching::Fraction::ratio(1, 1)])
+        .accrue_with_exact_factors(&mut full, None, &[crate::fractions::Fraction::ratio(1, 1)])
         .unwrap();
     assert!(full.condition.production_value.current_milli > R::ZERO);
     assert_eq!(

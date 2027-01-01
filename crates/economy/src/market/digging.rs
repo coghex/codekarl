@@ -274,7 +274,7 @@ impl GroupMarket<'_> {
         }
         for ((place, digger, dug), units) in fresh {
             let (weights, _) = crate::owner_shares_readonly(&self.places[place], digger)?;
-            let shares = crate::swap::wide_shares(u128::from(units), &weights)
+            let shares = crate::ownership_shares::wide_shares(u128::from(units), &weights)
                 .map_err(|problem| missing_data("digging.shares".into(), problem))?;
             let good = self.rules.dug_goods[dug].good;
             for (pop, share) in shares.into_iter().enumerate() {

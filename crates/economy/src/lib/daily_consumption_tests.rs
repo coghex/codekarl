@@ -552,7 +552,7 @@ fn ck622_departure_and_return_meal_boundaries_and_noon_freshness() {
         (18, 42, 1),
         (17, 42, 2),
     ] {
-        assert_eq!(crate::expedition::supper_count(left, home), meals);
+        assert_eq!(crate::food_expedition::supper_count(left, home), meals);
     }
     assert_eq!(
         crate::food_expedition::fresh_supplies_feed(good, 1, 9, 18, 1000),

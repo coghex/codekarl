@@ -1,10 +1,17 @@
 //! Held workers, released jobs and placement across sex-specific pools.
 
-use super::{
-    BTreeMap, BuildingState, BuildingType, DataError, ExactRatio, PlaceState, PopState, Rules,
-    building_job_pools, definition, give, had_as_later_kind, missing_data, ranked_jobs,
-    ranking_owners, resolve_alone, resolve_alone_in_place,
-    vacated_jobs::{Emptied, Kept, could_fill, occupied},
+use ck_sim::exact_ratio::ExactRatio;
+use std::collections::BTreeMap;
+
+use crate::{
+    BuildingState, BuildingType, DataError, PlaceState, PopState, Rules, building_job_pools, give,
+    job_ranking::{
+        had_as_later_kind, ranked_jobs, ranking_owners, resolve_alone, resolve_alone_in_place,
+    },
+    lost_jobs::occupied,
+    missing_data,
+    staffed_production::definition,
+    vacated_jobs::{Emptied, Kept, could_fill},
 };
 
 #[derive(Clone, Copy)]
@@ -21,7 +28,11 @@ struct HeldPlace {
     row: crate::away::AwayRow,
 }
 
-fn held_places(trade: &crate::trade::PlaceTrade, building: usize, job: &str) -> Vec<HeldPlace> {
+fn held_places(
+    trade: &crate::trade_data::PlaceTrade,
+    building: usize,
+    job: &str,
+) -> Vec<HeldPlace> {
     let mut rows = Vec::new();
     for (index, task) in trade.jobs.iter().enumerate() {
         if let Some(hands) = &task.hands {
@@ -61,7 +72,7 @@ fn held_places(trade: &crate::trade::PlaceTrade, building: usize, job: &str) -> 
 
 /// Who stays where they are when a job is filled after a trim: those away, and those who were just offered their place.
 fn kept_after_offers(
-    trade: &crate::trade::PlaceTrade,
+    trade: &crate::trade_data::PlaceTrade,
     building: &BuildingState,
     index: usize,
     before_offers: &[crate::Employment],
@@ -92,7 +103,7 @@ fn kept_after_offers(
 }
 
 /// Apply the sex and held-place rule to a changed building, then try the released home workers in transfer order. Returns the open
-/// jobs that lost everybody by it, for [`super::vacated_jobs::fill_emptied`] once the building is complete.
+/// jobs that lost everybody by it, for [`crate::vacated_jobs::fill_emptied`] once the building is complete.
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -103,7 +114,7 @@ pub(crate) fn settle_sex_jobs(
     prices: &[u64],
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
-    trade: &mut crate::trade::PlaceTrade,
+    trade: &mut crate::trade_data::PlaceTrade,
     definition: &BuildingType,
     building_index: usize,
     place_id: &str,
@@ -280,10 +291,10 @@ pub(crate) fn settle_sex_jobs(
 
 /// One worker without a place who may take another in the same building, and the job they had there, where it is known.
 #[derive(Clone)]
-pub(super) struct Freed {
-    pub(super) pop: usize,
-    pub(super) sex: crate::population::Sex,
-    pub(super) job: Option<String>,
+pub(crate) struct Freed {
+    pub(crate) pop: usize,
+    pub(crate) sex: crate::population::Sex,
+    pub(crate) job: Option<String>,
 }
 
 /// Offer freed workers the building's open jobs, best first. `owners` holds the households that owned the building before the
@@ -294,7 +305,7 @@ pub(super) struct Freed {
     clippy::too_many_arguments,
     reason = "Returns and switches share the dated building context."
 )]
-pub(super) fn offer_released(
+pub(crate) fn offer_released(
     rules: &Rules,
     prices: &[u64],
     pops: &[PopState],
@@ -618,7 +629,7 @@ fn settle_returns(
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum TransferSex {
+pub(crate) enum TransferSex {
     Legacy,
     Known(crate::population::Sex),
 }
@@ -630,7 +641,7 @@ impl From<crate::population::Sex> for TransferSex {
 }
 
 // A missing source split is accepted only for legacy aggregate fixtures.
-pub(super) fn transfer_sex(
+pub(crate) fn transfer_sex(
     building: &BuildingState,
     source_id: &str,
     destination: &crate::JobPool,
@@ -771,7 +782,7 @@ pub(crate) struct InternalMove {
 }
 
 /// Move one worker of a pop between two jobs of a building. `away` counts those of the source who hold it from a journey.
-pub(super) fn transfer_one(
+pub(crate) fn transfer_one(
     entry: &mut crate::Employment,
     away: Option<&crate::SexCounts>,
     pop: usize,

@@ -4,8 +4,8 @@ use super::*;
 use crate::budget::Destination;
 use crate::comfort_groups::{comfort_groups, draw_with_locks, group_of};
 use crate::contracts::PlaceEstateLocks;
+use crate::fractions::Fraction;
 use crate::market::PlaceDay;
-use crate::switching::Fraction;
 
 fn soap_household(rules: &Rules, kind: &str, people: u64, soap_stock: u64) -> EconomyState {
     let mut state = shipped_production_fixture(rules);

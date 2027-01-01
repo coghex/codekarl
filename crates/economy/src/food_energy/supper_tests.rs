@@ -5,9 +5,8 @@ use crate::{
     evening_keeping::{EveningWork, work_left, work_place},
     fixtures,
     food_energy::MealDiet,
-    swap_tests,
-    switching::Fraction,
-    tests as support, total_stored_goods,
+    fractions::Fraction,
+    swap_tests, tests as support, total_stored_goods,
 };
 use ck_sim::Date;
 
