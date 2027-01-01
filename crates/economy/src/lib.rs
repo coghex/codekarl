@@ -18,7 +18,7 @@ use ck_sim::{Canonical, CanonicalError, Date, Reader, days_in_month, encode_leng
 use rayon::prelude::*;
 use serde::Deserialize;
 
-use start_levels::{Candidate, LevelOutput, StartDemand};
+use start_levels::{Candidate, StartDemand};
 
 pub mod animal_lots;
 pub mod away;
@@ -331,6 +331,8 @@ mod scenario_rules;
 mod seasonal_accounts;
 #[path = "lib/staffed_production.rs"]
 mod staffed_production;
+#[path = "lib/start_formulas.rs"]
+mod start_formulas;
 #[path = "lib/start_requests.rs"]
 mod start_requests;
 #[path = "lib/starting_state_builder.rs"]
@@ -406,7 +408,6 @@ pub use supper_state::{run_supper, run_supper_staged};
 
 pub use daily_requests::JointDailyInputs;
 use daily_requests::OrderedProduction;
-pub use daily_requests::initialize_cold_coverage;
 use daily_requests::record_degree_hours;
 use daily_requests::replay_ordered_production;
 pub use daily_requests::run_daily_economy_with_climate;
@@ -422,6 +423,8 @@ pub use daily_requests::{run_daily_economy, run_noon_economy};
 use daily_sequence::run_daily_economy_impl;
 
 pub use economy_state::EconomyState;
+#[doc(hidden)]
+pub use economy_state::HeldPeasant;
 #[doc(hidden)]
 pub use economy_state::OpeningPeasantReservations;
 pub use economy_state::PlaceState;
@@ -464,6 +467,8 @@ use food_targets::tier_target_units;
 #[cfg(test)]
 use food_targets::tier_target_units_for_days;
 
+pub use fuel::initialize_cold_coverage;
+
 pub use herd_capacity::HerdCapacity;
 pub use herd_capacity::HerdProduct;
 pub use herd_capacity::HerdSpecies;
@@ -479,10 +484,8 @@ use herd_capacity::herding_soft_maximums_exact;
 pub(crate) use herd_capacity::live_species;
 use herd_capacity::{active_herd_rooms, herding_care_exact};
 
-pub use herd_opening::HerdOpening;
 #[cfg(test)]
 use herd_opening::herd_counts;
-pub(crate) use herd_opening::herd_draw;
 use herd_opening::horse_keep_chance;
 use herd_opening::opening_herds;
 use herd_opening::owned_horse_grazing;
@@ -620,6 +623,8 @@ use movement_assets::transfer_wage_claims;
 
 pub use named_population::HeadUndo;
 pub use named_population::MoveUndo;
+#[cfg(test)]
+use named_population::select_provisional_release;
 
 use opening_buildings::assign_opening_owners;
 use opening_buildings::camp_building;
@@ -627,13 +632,10 @@ pub use opening_buildings::craft_workshop;
 use opening_buildings::place_camp;
 pub use opening_buildings::wright_workshop;
 
-#[doc(hidden)]
-pub use opening_employment::HeldPeasant;
 use opening_employment::fill_starting_employment;
 pub use opening_employment::reconcile_named_staff;
-use opening_employment::select_provisional_release;
 
-use opening_free_ground::{CampsByNeed, FreeGround, camp_owner, carried, own_level};
+use opening_free_ground::{CampsByNeed, FreeGround, camp_owner, own_level};
 
 use opening_level_selection::Placing;
 #[cfg(test)]
@@ -643,11 +645,10 @@ use opening_level_selection::{
     BuildingAssignment, Ground, KeptLevels, Opening, Site, counts_hands,
 };
 use opening_level_selection::{
-    Clothing, LaterCamps, divide_clothed, empty_crafts, makes_clothing, stands_settled,
-    year_of_wear,
+    Clothing, LaterCamps, divide_clothed, empty_crafts, stands_settled, year_of_wear,
 };
 use opening_level_selection::{
-    PlaceNeed, burns_only_fuel, cheapest_pan, divide_place, has_salt_pans, with_dairy_herds,
+    PlaceNeed, cheapest_pan, divide_place, has_salt_pans, with_dairy_herds,
 };
 use opening_level_selection::{Short, keeps_sheep, kept_levels};
 
@@ -661,9 +662,7 @@ use opening_population::merge_into_cohort;
 use opening_shearing::place_opening_shearing;
 use opening_shearing::report_unstaffed_shearers;
 use opening_shearing::settle_shearers;
-use opening_shearing::starting_method_output;
 use opening_shearing::trade_food_for_opening_shearing;
-use opening_shearing::{opening_output_for_records, opening_output_of_herds};
 
 use overflow_routes::alms_order;
 use overflow_routes::open_to_surplus;
@@ -738,7 +737,6 @@ use production_payday::monthly_production;
 #[cfg(test)]
 use production_payday::payday_groups;
 pub use production_payday::run_closing_payday;
-use production_payday::tools_goods;
 
 use production_validation::check_level_records;
 use production_validation::check_production_carries;
@@ -774,6 +772,7 @@ use rent_collection::rent_basket_milli;
 use rent_collection::rent_payment_units;
 
 pub use rules_data::DataError;
+pub use rules_data::HerdOpening;
 pub use rules_data::Rules;
 use rules_data::load_demographic_rules;
 use rules_data::load_travel;
@@ -823,8 +822,8 @@ pub(crate) use staffed_production::{
     BorrowedJobPool, borrowed_building_job_pools_into, working_method_levels_cow,
 };
 
+use opening_house_places::place_staffing_report;
 pub use opening_house_places::{NamedPeople, OpeningPeople, opening_staffing_report};
-use opening_house_places::{food_shares, place_staffing_report};
 pub use opening_operations::{complete_stage_a, finalize_opening_cold};
 pub use start_requests::StartFuelClimate;
 pub use start_requests::StartLocation;
@@ -836,6 +835,11 @@ pub use start_requests::starting_state_at_seed;
 pub use start_requests::starting_state_at_seed_with_fuel_climate;
 pub use start_requests::{
     build_structural_state, build_structural_state_with_ways, starting_state_for_opening,
+};
+
+use start_formulas::{
+    LevelOutput, burns_only_fuel, carried, food_shares, fuel_credit, herd_draw, makes_clothing,
+    opening_output_for_records, opening_output_of_herds, starting_method_output,
 };
 
 use starting_state_builder::starting_state_with_payday;
@@ -898,6 +902,8 @@ use storehouse_payments::pay_storehouse_fee;
 use storehouse_payments::pay_storehouse_fee_with_locks;
 pub use storehouse_payments::storage_keeper_claims;
 use storehouse_payments::storage_keeper_claims_with_days;
+
+use upkeep::tools_goods;
 
 use wage_payments::WAGE_HISTORY_MONTHS;
 #[cfg(test)]

@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::opening_level_selection::{direct_output, opening_level};
 use super::{
     BuildingAssignment, BuildingType, DataError, LandCounts, LevelOutput, Method, PopState, Rules,
-    StartDemand, derive_level_sums, land_claims, missing_data, opening_output_for_records,
-    seasonal_accounts,
+    StartDemand, carried, derive_level_sums, fuel_credit, land_claims, missing_data,
+    opening_output_for_records, seasonal_accounts,
 };
 use crate::opening_hands::{FreeHands, LevelHands};
 use crate::ore_claims::SavedOreClaim;
@@ -28,11 +28,6 @@ pub(super) struct FreeGround {
     reaches: Vec<(CutGround, Method, CutReach)>,
     /// The fuel that camps by need could give the place, as reckoned before its buildings are filled.
     pub(super) wood_in_reach: u128,
-}
-
-/// A yearly amount at a level's factor.
-pub(super) fn carried(units: u128, factor_pm: u16) -> u128 {
-    units.saturating_mul(u128::from(factor_pm)) / 1000
 }
 
 impl FreeGround {
@@ -265,8 +260,7 @@ impl CampsByNeed<'_> {
                 break;
             };
             free.take(method, &level, &mut budget)?;
-            let credit =
-                StartDemand::fuel_credit(self.rules, &self.output(level.carriage.factor_pm)?);
+            let credit = fuel_credit(self.rules, &self.output(level.carriage.factor_pm)?);
             if credit == 0 {
                 break;
             }
@@ -354,7 +348,7 @@ impl CampsByNeed<'_> {
                 break;
             };
             let output = self.output(level.carriage.factor_pm)?;
-            let fuel = StartDemand::fuel_credit(self.rules, &output);
+            let fuel = fuel_credit(self.rules, &output);
             if fuel == 0 {
                 break;
             }

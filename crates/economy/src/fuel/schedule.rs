@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     BuildingState, DataError, FarmlandQuality, LandCounts, PlaceState, PopState, Rules,
-    StartDemand, is_craft_workshop, missing_data, opening_output_for_records, production_season,
+    fuel_credit, is_craft_workshop, missing_data, opening_output_for_records, production_season,
     supply::reserve::workshop_month,
 };
 
@@ -139,7 +139,7 @@ impl Schedule {
                 .filter(|building| !building.abandoned)
             {
                 for made in level_fuels(rules, building, &quality, start)? {
-                    let heat = StartDemand::fuel_credit(rules, &vec![(made.good, made.units)]);
+                    let heat = fuel_credit(rules, &vec![(made.good, made.units)]);
                     credits.push((made.season.to_vec(), heat));
                 }
             }

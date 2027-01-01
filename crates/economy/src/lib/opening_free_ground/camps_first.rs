@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     Clothing, Ground, KeptLevels, LaterCamps, Opening, Placing, cheapest_pan, divide_clothed,
-    divide_place, has_salt_pans,
+    divide_place, fuel_credit, has_salt_pans,
     opening_hands::{FreeHands, LevelHands},
     opening_output_of_herds, stands_settled,
 };
@@ -404,7 +404,7 @@ impl CampsByNeed<'_> {
             return Ok(None);
         };
         let output = self.output(level.carriage.factor_pm)?;
-        Ok((StartDemand::fuel_credit(self.rules, &output) > 0).then_some(level))
+        Ok((fuel_credit(self.rules, &output) > 0).then_some(level))
     }
 
     /// Let the `level` more stand in the `place` with the camps by need.

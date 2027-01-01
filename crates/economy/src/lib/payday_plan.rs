@@ -4,8 +4,8 @@
 //! inputs only when no more whole units of the rest fit. They may always take food. Working owners leave the whole month in the store.
 
 use super::{
-    BuildingState, DataError, Rules, church_light, contracts::PlaceEstateLocks, daily_production,
-    missing_data, opening_replay, supply, wages,
+    BuildingState, DataError, Rules, building_records, church_light, contracts::PlaceEstateLocks,
+    daily_production, missing_data, supply, wages,
 };
 
 /// Where the units of a payment come from.
@@ -250,7 +250,7 @@ pub(super) fn month_of_inputs(
     lamps: Option<u64>,
 ) -> Result<Vec<u64>, DataError> {
     let nothing = vec![0; rules.goods.len()];
-    if !opening_replay::keeps_a_month(building) {
+    if !building_records::keeps_a_month(building) {
         return Ok(nothing);
     }
     let lots = Lots::of(rules, building, building_index, &nothing, locks)?;

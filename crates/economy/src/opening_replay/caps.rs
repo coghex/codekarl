@@ -14,7 +14,8 @@ use crate::{
 };
 use ck_sim::exact_ratio::ExactRatio;
 
-use super::pans::{seen_by, unclaimed};
+use super::pans::seen_by;
+use crate::building_records::unclaimed;
 
 #[derive(Debug)]
 pub(super) struct BuildingCaps {

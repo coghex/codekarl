@@ -7,7 +7,7 @@ use num_bigint::BigInt;
 
 use super::{BuildingAssignment, Crew, Ground, Opening, Placing, Site};
 use crate::{
-    Candidate, DataError, Method, PopState, RecipeInput, Rules, clothing, missing_data,
+    Candidate, DataError, Method, PopState, RecipeInput, clothing, makes_clothing, missing_data,
     opening_hands::Levels, opening_output_of_herds, opening_replay, recipe,
 };
 
@@ -26,20 +26,6 @@ pub(crate) fn year_of_wear(pops: &[PopState]) -> Result<u128, DataError> {
             total.checked_add(u128::from(day).checked_mul(DAYS.into())?)
         })
         .ok_or_else(|| missing_data("projection".into(), "clothing need overflow"))
-}
-
-/// Whether a level of `method` makes clothing of goods that lie there.
-pub(crate) fn makes_clothing(rules: &Rules, method: &Method) -> bool {
-    let clothes = |id: &String| {
-        let mut goods = rules.goods.iter();
-        goods.any(|good| good.id == *id && good.clothing_person_days > 0)
-    };
-    !method.recipes.is_empty()
-        && method.recipes.iter().all(|recipe| {
-            matches!(recipe.input, RecipeInput::Good(_))
-                && recipe.extra_inputs.is_empty()
-                && recipe.outputs_milli.keys().all(clothes)
-        })
 }
 
 /// The crafts of `placing` that have a level and nobody to work it.

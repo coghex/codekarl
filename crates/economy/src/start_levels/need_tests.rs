@@ -308,7 +308,7 @@ fn the_food_step_ends_when_the_calories_are_met() {
 /// A recipe that makes one unit of `good` of each head it butchers.
 fn butchers(good: &str) -> Recipe {
     Recipe {
-        input: RecipeInput::Butcher("cattle".to_owned()),
+        input: crate::RecipeInput::Butcher("cattle".to_owned()),
         input_units: 1,
         input_denominator: 1,
         extra_inputs: Vec::new(),

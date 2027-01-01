@@ -1,9 +1,7 @@
 //! What the people of a place can eat of a year's food (CK-715).
 
-use super::{DataError, Rules, missing_data};
-use crate::{
-    spoilage,
-    start_levels::{KEEPS_DAYS, MONTH_DAYS, YEAR_DAYS, month_part},
+use super::{
+    DataError, KEEPS_DAYS, MONTH_DAYS, Rules, YEAR_DAYS, missing_data, month_part, spoilage,
 };
 
 /// The food a person needs in a year.

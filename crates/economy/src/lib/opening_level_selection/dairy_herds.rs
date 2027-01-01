@@ -6,10 +6,13 @@ use super::{
     Placing, Rules, Site, StartDemand, budget_copy, buildings_for_choosing, divide_place,
     herd_ground,
     kept_hands::{can_staff, staff_kept},
-    months_food::{Division, YEAR_KCAL},
     opening_output_of_herds, openings_with, shearing_method,
 };
-use crate::{PopState, opening_population::demesne_household_heads};
+use crate::{
+    PopState,
+    opening_population::demesne_household_heads,
+    start_formulas::{Division, YEAR_KCAL},
+};
 
 /// What the people of a place need in a year, in kcal.
 pub(crate) struct PlaceNeed {

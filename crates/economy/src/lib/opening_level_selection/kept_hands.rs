@@ -1,8 +1,8 @@
 //! The people of the kept levels: they are counted before those of any other work (CK-815).
 
-use super::{KeptLevels, Opening, Placing, salt_pans::burns_only_fuel, shearing_method};
+use super::{KeptLevels, Opening, Placing, shearing_method};
 use crate::{
-    BuildingType,
+    BuildingType, burns_only_fuel,
     opening_hands::{FreeHands, LevelHands, crew},
 };
 

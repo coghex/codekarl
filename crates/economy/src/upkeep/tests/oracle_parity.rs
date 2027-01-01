@@ -167,7 +167,7 @@ fn oracle_forestry_own_wood(
         if record.paused {
             continue;
         }
-        for tools_good in crate::tools_goods(rules, method) {
+        for tools_good in tools_goods(rules, method) {
             if need.amount == zero {
                 break;
             }
@@ -504,7 +504,7 @@ fn forestry_own_wood_and_factors_after_own_wood_match_oracle() {
     building.method_levels[method] = 1;
     crate::tests::sync_levels(&rules, building);
     let building = building.clone();
-    let eligible = crate::tools_goods(&rules, &def.methods[method]);
+    let eligible = tools_goods(&rules, &def.methods[method]);
     assert!(
         eligible.len() >= 2,
         "expected multiple eligible tools goods"

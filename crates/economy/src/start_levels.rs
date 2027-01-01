@@ -12,32 +12,22 @@
 use std::{cmp::Ordering, collections::BTreeMap};
 
 use super::{
-    BuildingType, DataError, FOOD_NEED, FUEL_NEED, Good, Method, PopState, RecipeInput, Rules,
-    bigint::product, diet_classes, food_energy, missing_data, production_season, spoilage,
+    BuildingType, DataError, FOOD_NEED, FUEL_NEED, Good, Method, PopState, Rules,
+    bigint::product,
+    food_energy, missing_data, production_season,
+    start_formulas::{
+        FOOD, FUEL, LevelOutput, MONTH_DAYS, YEAR_DAYS, contribution, fresh_goods, from_herds,
+        fuel_credit, month_part,
+    },
 };
 
 pub(crate) mod clothing;
 pub(crate) mod keeping;
 use keeping::Keeping;
 
-/// The yearly count of days the opening's needs and orders are worked for.
-pub(super) const YEAR_DAYS: u128 = 365;
-
-const FOOD: usize = 0;
-const FUEL: usize = 1;
-
 /// The nutrients the meal tracks, in its order: vitamin C, vitamin A, iron, iodine, vitamin D and calcium.
 const NUTRIENTS: usize = 6;
 const VITAMIN_D: usize = 4;
-
-/// The days of each month of the opening's 365-day year.
-pub(super) const MONTH_DAYS: [u16; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-
-/// A food that keeps fewer days than this is fresh.
-pub(crate) const KEEPS_DAYS: u16 = 30;
-
-/// One level's yearly output as the start works it out, by good index, in whole units.
-pub(super) type LevelOutput = Vec<(usize, u128)>;
 
 /// A method that has room for the next level, with what that level would make.
 #[derive(Clone)]
@@ -171,9 +161,6 @@ struct OwnPart {
     year_kcal: u128,
 }
 
-/// The fresh goods, by good index, each with the index of its one room, and the diet entry of each room.
-type FreshGoods = (Vec<(usize, usize)>, Vec<String>);
-
 /// The food need as the division of the food work counts it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Nourishment {
@@ -209,15 +196,6 @@ fn nutrients_of(good: &Good) -> [u64; NUTRIENTS] {
     ]
 }
 
-/// The part of a year that falls in a month, counted from 0, and the whole it is a part of: by the season of that name, else
-/// by the days.
-pub(super) fn month_part(rules: &Rules, season: &str, month: usize) -> (u128, u128) {
-    match rules.seasons.get(season) {
-        Some(shares) => (u128::from(shares[month]), 1000),
-        None => (u128::from(MONTH_DAYS[month]), YEAR_DAYS),
-    }
-}
-
 /// The part of a year's `units` that arrives in each month: by the season of that name, else evenly by the days.
 pub(super) fn by_month(rules: &Rules, season: &str, units: u128) -> [u128; 12] {
     std::array::from_fn(|month| {
@@ -243,41 +221,6 @@ fn share(before: u128, after: u128, cap: u128, need: u128) -> i128 {
     (capped(after) - capped(before))
         .saturating_mul(1_000_000)
         .div_euclid(i128::try_from(need).unwrap_or(i128::MAX))
-}
-
-/// The fresh goods with their rooms, and the diet entry of each room. A good's room is the entry
-/// that names it, else the first class entry by id that holds it.
-pub(super) fn fresh_goods(rules: &Rules) -> Result<FreshGoods, DataError> {
-    let mut entry_of = vec![None::<(bool, String)>; rules.goods.len()];
-    for (kind, profile) in &rules.diet_profiles {
-        let invalid = || missing_data(format!("diet_profiles.{kind}"), "invalid entry");
-        let order = diet_classes::profile_order(rules, profile).ok_or_else(invalid)?;
-        let weights = diet_classes::profile_weights(rules, profile).ok_or_else(invalid)?;
-        for (entry, weight) in order.into_iter().zip(weights) {
-            for good in weight.members {
-                let found = (entry.class, entry.id.clone());
-                if entry_of[good].as_ref().is_none_or(|held| found < *held) {
-                    entry_of[good] = Some(found);
-                }
-            }
-        }
-    }
-    let mut fresh = Vec::new();
-    let mut entries = Vec::<String>::new();
-    for (index, (good, entry)) in rules.goods.iter().zip(entry_of).enumerate() {
-        let Some((_, entry)) = entry else { continue };
-        let keeps = spoilage::keep_days(good.spoil_ppm)
-            .ok_or_else(|| missing_data(format!("goods.{}.spoil_ppm", good.id), "invalid rate"))?;
-        if good.kcal == 0 || keeps.is_none_or(|days| days >= KEEPS_DAYS) {
-            continue;
-        }
-        let room = entries.iter().position(|held| *held == entry);
-        fresh.push((index, room.unwrap_or(entries.len())));
-        if room.is_none() {
-            entries.push(entry);
-        }
-    }
-    Ok((fresh, entries))
 }
 
 impl Nourishment {
@@ -534,19 +477,6 @@ impl Nourishment {
     }
 }
 
-/// Whether a herd gives the good: butchering or milking an animal makes it.
-pub(super) fn from_herds(rules: &Rules, good: &str) -> bool {
-    rules
-        .buildings
-        .iter()
-        .flat_map(|building| &building.methods)
-        .flat_map(|method| &method.recipes)
-        .any(|recipe| {
-            matches!(recipe.input, RecipeInput::Butcher(_) | RecipeInput::Milk(_))
-                && recipe.outputs_milli.contains_key(good)
-        })
-}
-
 /// The job places of one level of `method`.
 fn job_places(method: &Method) -> u64 {
     method.jobs.iter().map(|job| u64::from(job.places)).sum()
@@ -753,7 +683,7 @@ impl StartDemand {
         let fuel = self
             .held
             .iter()
-            .map(|output| Self::fuel_credit(rules, output))
+            .map(|output| fuel_credit(rules, output))
             .fold(0, u128::saturating_add);
         (fuel, containers)
     }
@@ -950,29 +880,9 @@ impl StartDemand {
         &self.provided_goods
     }
 
-    /// What a level with `output` provides towards a need.
-    fn contribution(rules: &Rules, need: usize, output: &LevelOutput) -> u128 {
-        output
-            .iter()
-            .map(|(good_index, units)| {
-                let good = &rules.goods[*good_index];
-                if need == FOOD {
-                    units.saturating_mul(u128::from(good.kcal))
-                } else {
-                    good.category_supplied("fuel", *units)
-                }
-            })
-            .fold(0_u128, u128::saturating_add)
-    }
-
     /// Calories contributed by the opening's expected annual output.
     pub(super) fn food_credit(rules: &Rules, output: &LevelOutput) -> u128 {
-        Self::contribution(rules, FOOD, output)
-    }
-
-    /// Fuel contributed by the opening's expected annual output.
-    pub(super) fn fuel_credit(rules: &Rules, output: &LevelOutput) -> u128 {
-        Self::contribution(rules, FUEL, output)
+        contribution(rules, FOOD, output)
     }
 
     /// What the levels placed so far give beyond one year's fuel; none where that is not met (CK-794).
@@ -1219,8 +1129,8 @@ impl StartDemand {
             .filter(|(_, candidate)| {
                 need_index(&building.methods[candidate.index].serves) == Some(need)
                     && candidate.keeps.is_none()
-                    && Self::contribution(rules, need, &candidate.output)
-                        > Self::contribution(rules, need, &candidate.removed)
+                    && contribution(rules, need, &candidate.output)
+                        > contribution(rules, need, &candidate.removed)
             })
             .min_by_key(|(_, candidate)| (levels[candidate.index], candidate.index))
             .map(|(position, _)| position)
@@ -1281,8 +1191,8 @@ impl StartDemand {
                 && candidate.keeps.is_none()
                 && candidate.has_hands_for_food(rules, &building.methods[candidate.index])
                 && (building.methods[candidate.index].herding.is_none()
-                    || Self::contribution(rules, FOOD, &candidate.output)
-                        > Self::contribution(rules, FOOD, &candidate.removed))
+                    || contribution(rules, FOOD, &candidate.output)
+                        > contribution(rules, FOOD, &candidate.removed))
         })
     }
 
@@ -1339,7 +1249,7 @@ impl StartDemand {
         for need in [FOOD, FUEL] {
             apply(
                 &mut self.provided_need[need],
-                Self::contribution(rules, need, output),
+                contribution(rules, need, output),
             );
         }
         for (good_index, units) in output {

@@ -32,7 +32,7 @@ impl Reserve {
                 for (key, units) in from {
                     let row = rows.entry(key).or_insert_with(|| vec![0; units.len()]);
                     for ((kept, units), good) in row.iter_mut().zip(units).zip(&rules.goods) {
-                        if crate::opening_replay::unclaimed(good) == fuel {
+                        if crate::building_records::unclaimed(good) == fuel {
                             *kept += units;
                         }
                     }

@@ -5,7 +5,7 @@ use super::calendar_production::{method_mut, only_output};
 use super::local_materials::staffed;
 use super::recipes::stock;
 use super::*;
-use crate::{ReceiptCaps, fuel::surplus::tests::flat_rules};
+use crate::{ReceiptCaps, building_records::unclaimed, fuel::surplus::tests::flat_rules};
 
 /// What a farm with one salt level makes of salt in the year before, and what the homes then hold of it.
 fn boiled(camps: usize) -> (u64, u64) {

@@ -2,7 +2,7 @@
 
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, Date, EconomyState, LandCounts,
-    MATURE_PAYDAYS, Method, PendingOverflow, PlaceProductionLedger, ProductionLedger, Rules,
+    MATURE_PAYDAYS, PendingOverflow, PlaceProductionLedger, ProductionLedger, Rules,
     WAGE_HISTORY_MONTHS, add_counter_units, building_job_pools, church_light, contracts,
     daily_recipe, daily_sequence, days_in_month, food_credit, herd, herd_maximums, herd_rooms,
     herding_care, liquidate_insolvent_with_locks, manager_factor, missing_data, ore_claims,
@@ -28,23 +28,6 @@ pub fn run_closing_payday(
     let ledger = monthly_production(rules, state, date, &BTreeMap::new(), None, 0)?;
     daily_sequence::forget_resumes(&mut state.places);
     Ok(ledger)
-}
-
-/// The goods a method's annual output makes that supply the `tools` class (CK-454, CK-498), in the rules' good order: its levels meet
-/// their tools need from that nominal output first, counted once in forecasts, drawing the goods one after another in this order.
-/// By-products do not count, and neither does a water method's catch, which is not debited from a nominal output.
-pub(super) fn tools_goods(rules: &Rules, method: &Method) -> Vec<usize> {
-    rules
-        .goods
-        .iter()
-        .enumerate()
-        .filter(|(_, good)| {
-            method.annual_output.contains_key(&good.id)
-                && good.category_supplied("tools", 1) > 0
-                && water::spread(&method.id).is_none()
-        })
-        .map(|(index, _)| index)
-        .collect()
 }
 
 #[expect(

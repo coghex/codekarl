@@ -1,7 +1,7 @@
 //! Building records.
 
 use super::{
-    BTreeMap, BuildingForm, Canonical, CanonicalError, Employment, PlannedMove, Reader,
+    BTreeMap, BuildingForm, Canonical, CanonicalError, Employment, Good, PlannedMove, Reader,
     WAGE_HISTORY_MONTHS, bigint, building_condition, daily_rounding, encode_length, ore_claims,
     population, spoilage, upkeep, workshop_earnings,
 };
@@ -603,4 +603,19 @@ pub(super) fn decode_level_records(
         records.push(record);
     }
     Ok(records)
+}
+
+/// Whether a pan has no claim on a good: any that gives heat. Of these it burns the fuel of the homes, above the floor of the store, and
+/// nothing else, for tallow is their light.
+pub(crate) fn unclaimed(good: &Good) -> bool {
+    good.category_supplied("fuel", 1) > 0
+}
+
+/// Whether step R1 reserves for this building: one with standing level records, or a storehouse, barn or granary with levels
+/// and no records.
+pub(crate) fn keeps_a_month(building: &BuildingState) -> bool {
+    !building.abandoned
+        && (!building.level_records.is_empty()
+            || (building.levels > 0
+                && (building.storehouse_accounts.is_some() || building.storage.is_some())))
 }

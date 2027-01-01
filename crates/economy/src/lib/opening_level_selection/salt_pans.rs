@@ -6,24 +6,12 @@ use super::{
     BuildingType, Candidate, DataError, LandCounts, Method, Rules, missing_data, water_access,
 };
 use crate::{
-    RecipeInput, daily_recipe,
+    burns_only_fuel, daily_recipe,
     opening_hands::{Crew, FreeHands, LevelHands, working_crew},
     recipe_batch,
-    start_levels::{Burnt, MONTH_DAYS},
+    start_formulas::MONTH_DAYS,
+    start_levels::Burnt,
 };
-
-/// Whether each recipe of `method` takes fuel and no other input, and there is no other work in it.
-pub(crate) fn burns_only_fuel(method: &Method) -> bool {
-    !method.recipes.is_empty()
-        && method.resource == "none"
-        && method.herding.is_none()
-        && method.dug_by_the_day.is_none()
-        && crate::to_order::judged(method)
-        && method.recipes.iter().all(|recipe| {
-            recipe.extra_inputs.is_empty()
-                && matches!(&recipe.input, RecipeInput::Class(class) if class == "fuel")
-        })
-}
 
 /// Whether `building` has a method that burns only fuel and can work on `land`.
 pub(crate) fn has_salt_pans(building: &BuildingType, land: &LandCounts) -> bool {

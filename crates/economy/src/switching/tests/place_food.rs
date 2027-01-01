@@ -4,7 +4,7 @@ use super::chain_support::{FarmOf, method_at, place_of};
 use super::chains::coast;
 use super::fresh_food::{made, people};
 use super::*;
-use crate::opening_level_selection::YEAR_KCAL;
+use crate::start_formulas::YEAR_KCAL;
 use crate::tests::good_at;
 
 /// The kcal the people of a place eat of so much, less what work uses up.

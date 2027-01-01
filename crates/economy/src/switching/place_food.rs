@@ -4,7 +4,7 @@ use super::{
     BuildingState, DataError, Fraction, JointProjection, Making, Meals, PlaceState, Rules, Wanted,
     WantedBase, add_quantities, missing_data,
 };
-use crate::opening_level_selection::{Food, Room, YEAR_KCAL, foods};
+use crate::start_formulas::{Food, Room, YEAR_KCAL, foods};
 
 /// The people of a place as they eat a year's food.
 pub(super) struct Eaters {

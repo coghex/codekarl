@@ -427,7 +427,7 @@ fn a_level_makes_its_factor_from_the_choice_to_the_projection_and_the_capacity()
         calendar: (768, 9),
         people: None,
     };
-    let credit = |factor| StartDemand::fuel_credit(&rules, &by_need.output(factor).unwrap());
+    let credit = |factor| fuel_credit(&rules, &by_need.output(factor).unwrap());
     assert_eq!((credit(1000), credit(500)), (12_000_000, 6_000_000));
 
     let project = |kind: &str, method: &str, ground: &str, good: &str, factor: u16| {
@@ -564,7 +564,7 @@ fn a_listed_camp_on_own_forest_across_the_water_has_a_boat() {
         people: None,
     };
     let made = by_need.output(811).unwrap();
-    assert_eq!(StartDemand::fuel_credit(&rules, &made), 9_732_000);
+    assert_eq!(fuel_credit(&rules, &made), 9_732_000);
 }
 
 fn fellers(people: u64) -> BTreeMap<String, u64> {

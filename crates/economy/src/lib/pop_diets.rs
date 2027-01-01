@@ -9,7 +9,7 @@ use crate::{
         mends::{Mend, Plan, short_of},
         plate::{Foods, Needs},
     },
-    start_levels::{KEEPS_DAYS, MONTH_DAYS, YEAR_DAYS},
+    start_formulas::{KEEPS_DAYS, MONTH_DAYS, YEAR_DAYS},
     switching::Fraction,
 };
 

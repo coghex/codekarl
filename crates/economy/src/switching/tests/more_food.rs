@@ -2,7 +2,7 @@
 
 use super::place_food::{field, river};
 use super::*;
-use crate::opening_level_selection::foods;
+use crate::start_formulas::foods;
 use crate::tests::good_at;
 
 const JANUARY: usize = 0;
@@ -51,7 +51,7 @@ fn more_with<'a>(
     ordered: &[&str],
 ) -> Vec<(&'a str, u128)> {
     let units = |made: &[(&str, u128)]| {
-        let of = |food: &crate::opening_level_selection::Food| {
+        let of = |food: &crate::start_formulas::Food| {
             let made = made.iter().find(|(id, _)| good_at(rules, id) == food.good);
             made.map_or(0, |(_, units)| *units)
         };
