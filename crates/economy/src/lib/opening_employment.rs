@@ -1,22 +1,11 @@
 //! Opening employment.
 
 use super::{
-    BuildingState, DataError, Employment, OpeningTurn, PlaceState, PopState, Rules, SexCounts,
-    building_job_pools, is_craft_workshop, is_workshop_or_camp, missing_data,
+    BuildingState, DataError, Employment, HeldPeasant, OpeningTurn, PlaceState, PopState, Rules,
+    SexCounts, building_job_pools, is_craft_workshop, is_workshop_or_camp, missing_data,
     place_hiring::{Idle, most_idle},
-    population, resolve_owner_shares_for, trade,
+    population, resolve_owner_shares_for,
 };
-
-/// A peasant without work whom the start keeps for a place of a workshop or camp (CK-821). In the opening's last turn of hiring, once the
-/// named people are known, the peasant becomes a labourer and takes it.
-#[doc(hidden)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HeldPeasant {
-    pub(crate) building: usize,
-    pub(crate) job: String,
-    pub(crate) giver_slot: usize,
-    pub(crate) sex: population::Sex,
-}
 
 /// Whom a job asks in a stage of the opening's hiring.
 #[derive(Clone, Copy)]
@@ -199,62 +188,6 @@ pub fn reconcile_named_staff(
         }
     }
     Ok(())
-}
-
-pub(super) fn select_provisional_release(
-    rules: &Rules,
-    place: &PlaceState,
-    pop_index: usize,
-    preferred: population::Sex,
-) -> Result<Option<(usize, String, population::Sex)>, DataError> {
-    let other = if preferred == population::Sex::Woman {
-        population::Sex::Man
-    } else {
-        population::Sex::Woman
-    };
-    for sex in [preferred, other] {
-        let mut choices = Vec::new();
-        for (index, building) in place.buildings.iter().enumerate() {
-            let entry = building
-                .employment
-                .get(pop_index)
-                .ok_or_else(|| missing_data("employment".into(), "pop dimension missing"))?;
-            let definition = rules
-                .buildings
-                .iter()
-                .find(|d| d.id == building.kind)
-                .ok_or_else(|| missing_data("employment".into(), "building missing"))?;
-            for (order, pool) in building_job_pools(definition, building)?
-                .into_iter()
-                .enumerate()
-            {
-                let count = entry.sex_jobs.get(&pool.job.id).map_or(0, |s| match sex {
-                    population::Sex::Woman => s.women,
-                    population::Sex::Man => s.men,
-                });
-                let held = trade::held_job_counts(place, index, pop_index, &pool.job.id)?;
-                let reserved = match sex {
-                    population::Sex::Woman => held.women,
-                    population::Sex::Man => held.men,
-                };
-                if count.checked_sub(reserved).ok_or_else(|| {
-                    missing_data("employment".into(), "held workers exceed job sex count")
-                })? > 0
-                {
-                    choices.push((
-                        building.wage_offers.get(&pool.job.id).copied().unwrap_or(0),
-                        index,
-                        order,
-                        pool.job.id,
-                    ));
-                }
-            }
-        }
-        if let Some((_, building, _, job)) = choices.into_iter().min() {
-            return Ok(Some((building, job, sex)));
-        }
-    }
-    Ok(None)
 }
 
 /// The women among the people whom a job without a target may take, in thousandths; none where there is nobody.

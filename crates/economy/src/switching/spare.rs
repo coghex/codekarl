@@ -6,7 +6,7 @@ use super::{
     BuildingState, BuildingType, DataError, Fraction, Method, Rules, SignedFraction, WantedBase,
     missing_data, wants_of_others,
 };
-use crate::start_levels::KEEPS_DAYS;
+use crate::start_formulas::KEEPS_DAYS;
 use crate::supply::Input;
 
 /// The yearly output of the other buildings that neither the households nor those buildings' own work want, by good. Fresh food

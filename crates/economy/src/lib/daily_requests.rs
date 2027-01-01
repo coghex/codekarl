@@ -2,7 +2,7 @@
 
 use super::{
     BTreeMap, DataError, Date, EconomyState, LandCounts, NearbyPlace, PlaceProductionLedger,
-    PlaceState, ProductionLedger, Rules, daily_stage, fuel, missing_data, population,
+    PlaceState, ProductionLedger, Rules, daily_stage, missing_data, population,
     run_daily_economy_impl,
 };
 
@@ -170,35 +170,6 @@ pub fn run_daily_economy_with_trade_neighbours(
         trade_by_place,
         &BTreeMap::new(),
     )
-}
-
-/// Set opening cold coverage from the fuel held for the first day's survival need.
-///
-/// # Errors
-/// Rejects invalid fuel data or arithmetic overflow without changing the state.
-pub fn initialize_cold_coverage(
-    rules: &Rules,
-    state: &mut EconomyState,
-    degree_hours: &BTreeMap<String, u64>,
-) -> Result<(), DataError> {
-    let coverage = state
-        .places
-        .iter()
-        .map(|place| {
-            let hours = *degree_hours.get(&place.id).unwrap_or(&0);
-            place
-                .pops
-                .iter()
-                .map(|pop| fuel::initial_cold_coverage(rules, pop, hours))
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    for (place, rows) in state.places.iter_mut().zip(coverage) {
-        for (pop, value) in place.pops.iter_mut().zip(rows) {
-            pop.cold_state.cover_pm = value;
-        }
-    }
-    Ok(())
 }
 
 /// Run a whole economy day with each place's noon-to-noon heating degree-hours.

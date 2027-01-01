@@ -3,7 +3,7 @@
 use super::{
     BTreeMap, BuildingState, Canonical, CanonicalError, CounterBuckets, DailyMarketOrders,
     DataError, PlaceTrade, PopState, Reader, TradeCounters, contracts, culture_goods, fmt,
-    good_market, missing_data, security, supply,
+    good_market, missing_data, population, security, supply,
 };
 
 /// A location's economy state and saved local prices.
@@ -158,11 +158,22 @@ impl Canonical for Waters {
     }
 }
 
+/// A peasant without work whom the start keeps for a place of a workshop or camp (CK-821). In the opening's last turn of hiring, once the
+/// named people are known, the peasant becomes a labourer and takes it.
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldPeasant {
+    pub(crate) building: usize,
+    pub(crate) job: String,
+    pub(crate) giver_slot: usize,
+    pub(crate) sex: population::Sex,
+}
+
 /// The peasants whom the start keeps for the places of workshops and camps, by place, until the opening's last turn of hiring (CK-821).
 /// Never saved, and no part of what makes two states equal.
 #[doc(hidden)]
 #[derive(Clone, Debug, Default)]
-pub struct OpeningPeasantReservations(pub(crate) Vec<Vec<crate::HeldPeasant>>);
+pub struct OpeningPeasantReservations(pub(crate) Vec<Vec<HeldPeasant>>);
 
 impl PartialEq for OpeningPeasantReservations {
     fn eq(&self, _other: &Self) -> bool {

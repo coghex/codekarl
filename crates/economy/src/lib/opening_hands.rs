@@ -6,7 +6,7 @@ use ck_sim::exact_ratio::ExactRatio;
 
 use crate::{
     BTreeMap, BuildingType, DataError, LevelRecord, Method, PopState, Rules, opening_recipes,
-    start_levels::LevelOutput,
+    start_formulas::LevelOutput,
 };
 
 /// The adults of a place that no level has taken yet, by kind.

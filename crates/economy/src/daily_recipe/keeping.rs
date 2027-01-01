@@ -4,7 +4,7 @@ use super::{Plan, Requirement, Rules};
 use crate::{
     DataError, Good, Method, PlaceState, Recipe, RecipeInput, missing_data, room_past_store,
     salting, spoilage,
-    start_levels::KEEPS_DAYS,
+    start_formulas::KEEPS_DAYS,
     stock_receipts::{own_store_room, own_store_room_without},
     switching::Fraction,
     workshop_store,

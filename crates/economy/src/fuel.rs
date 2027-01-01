@@ -1,6 +1,7 @@
 //! Fuel accounting and ordering for the daily economy.
 use super::{
-    DailyConsumptionLedger, DataError, PlaceState, PopState, Rules, missing_data, receive_pop,
+    DailyConsumptionLedger, DataError, EconomyState, PlaceState, PopState, Rules, missing_data,
+    receive_pop,
 };
 use std::collections::BTreeMap;
 
@@ -375,6 +376,35 @@ pub(super) fn initial_cold_coverage(
         .ok_or_else(|| missing_data("cold.people".to_owned(), "population overflow"))?;
     crate::cold::coverage_pm(need, burned, people, rules.cold.hearth_capacity_milli_day)
         .ok_or_else(|| missing_data("cold.coverage".to_owned(), "invalid opening coverage"))
+}
+
+/// Set opening cold coverage from the fuel held for the first day's survival need.
+///
+/// # Errors
+/// Rejects invalid fuel data or arithmetic overflow without changing the state.
+pub fn initialize_cold_coverage(
+    rules: &Rules,
+    state: &mut EconomyState,
+    degree_hours: &BTreeMap<String, u64>,
+) -> Result<(), DataError> {
+    let coverage = state
+        .places
+        .iter()
+        .map(|place| {
+            let hours = *degree_hours.get(&place.id).unwrap_or(&0);
+            place
+                .pops
+                .iter()
+                .map(|pop| initial_cold_coverage(rules, pop, hours))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for (place, rows) in state.places.iter_mut().zip(coverage) {
+        for (pop, value) in place.pops.iter_mut().zip(rows) {
+            pop.cold_state.cover_pm = value;
+        }
+    }
+    Ok(())
 }
 
 // Degree-hours are in tenths; heat is in millionths per degree-day.

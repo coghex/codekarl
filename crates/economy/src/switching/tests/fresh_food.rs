@@ -2,7 +2,7 @@
 
 use super::chain_support::{FarmOf, place_of};
 use super::*;
-use crate::opening_level_selection::YEAR_KCAL;
+use crate::start_formulas::YEAR_KCAL;
 use crate::tests::good_at;
 
 const PEOPLE: u64 = 2000;

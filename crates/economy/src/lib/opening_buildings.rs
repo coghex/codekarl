@@ -1,12 +1,13 @@
 //! Opening buildings.
 
-use super::opening_free_ground::{FreeGround, carried};
+use super::opening_free_ground::FreeGround;
 use super::opening_level_selection::{direct_output, opening_level};
 use super::{
     BTreeMap, BuildingAssignment, BuildingForm, BuildingState, CampStart, DataError, Employment,
     LandCounts, LevelRecord, MATURE_PAYDAYS, PopState, RecipeState, Rules, StartDemand,
-    WAGE_HISTORY_MONTHS, building_condition, derive_level_sums, is_craft_workshop, land_claims,
-    level_candidates, missing_data, opening_output_for_records, seasonal_accounts, upkeep,
+    WAGE_HISTORY_MONTHS, building_condition, carried, derive_level_sums, is_craft_workshop,
+    land_claims, level_candidates, missing_data, opening_output_for_records, seasonal_accounts,
+    upkeep,
 };
 
 /// A wright's workshop of `levels` levels of its one method, standing unstaffed (CK-495).

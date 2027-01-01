@@ -1,58 +1,6 @@
 //! Herd opening.
 
-use super::{BuildingType, DataError, Deserialize, LandCounts, Rules, missing_data};
-
-/// Parameters for the seeded opening herd distribution.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct HerdOpening {
-    /// Chance per mille of keeping pigs and sheep.
-    pub keep_pm: u16,
-    /// Court sizes separating the three chances.
-    pub court_thresholds: [u64; 2],
-    /// Horse keeping chances by court size.
-    pub court_chances: [u16; 3],
-    /// Divisor of the grazing bonus.
-    pub grazing_divisor: i64,
-    /// Inclusive per-mille spread bounds.
-    pub spread: [u64; 2],
-    /// Demesne rank multiplier per mille.
-    pub demesne_rank_pm: u64,
-    /// Minimum head per farming level.
-    pub floor_per_level: u64,
-}
-
-impl Default for HerdOpening {
-    fn default() -> Self {
-        Self {
-            keep_pm: 750,
-            court_thresholds: [40, 80],
-            court_chances: [250, 500, 750],
-            grazing_divisor: 4,
-            spread: [500, 1500],
-            demesne_rank_pm: 1500,
-            floor_per_level: 1,
-        }
-    }
-}
-
-// Length-prefix each identifier to keep keys independent of list order and unambiguous.
-pub(crate) fn herd_draw(seed: u64, keys: &[&str]) -> u64 {
-    let mut h = seed ^ 0xcbf2_9ce4_8422_2325;
-    for key in keys {
-        for byte in (key.len() as u64)
-            .to_le_bytes()
-            .iter()
-            .chain(key.as_bytes())
-        {
-            h = (h ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
-        }
-    }
-    h = h.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    h = (h ^ (h >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    h = (h ^ (h >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    h ^ (h >> 31)
-}
+use super::{BuildingType, DataError, HerdOpening, LandCounts, Rules, herd_draw, missing_data};
 
 pub(super) fn owned_horse_grazing(rules: &Rules, land: &LandCounts) -> Option<u64> {
     let (weighted, cells) =

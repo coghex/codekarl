@@ -16,7 +16,7 @@ mod losses;
 mod make;
 mod material;
 mod pans;
-pub(crate) use pans::{seen_by, unclaimed, without_pans};
+pub(crate) use pans::{seen_by, without_pans};
 mod pantry;
 mod payday;
 mod production;
@@ -43,7 +43,6 @@ use make::MonthMake;
 use pantry::{Pantries, Withdrawal};
 use payday::Payday;
 use production::Production;
-pub(crate) use protection::keeps_a_month;
 pub use protection::{
     Holding, Household, Protection, Rows, climate_degree_hours, compute_protection, stock_rows,
 };

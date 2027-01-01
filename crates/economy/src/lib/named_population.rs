@@ -2,9 +2,9 @@
 
 use super::{
     BTreeMap, BuildingState, DataError, EconomyState, PlaceState, PopGenetics, PopState, Rules,
-    births, building_condition, contracts, deaths, food_energy, last_person_assets::AssetUndo,
-    missing_data, place_deaths, population, population_transfer, resolve_place_ownership, security,
-    select_provisional_release, trade, transfer_last_work, transfer_wage_claims, weight,
+    births, building_condition, building_job_pools, contracts, deaths, food_energy,
+    last_person_assets::AssetUndo, missing_data, place_deaths, population, population_transfer,
+    resolve_place_ownership, security, trade, transfer_last_work, transfer_wage_claims, weight,
 };
 
 /// What a removed character head took from a pop, so that it can be put back if the death it belongs to does not commit (CK-364).
@@ -1154,4 +1154,60 @@ impl EconomyState {
         }
         self.restore_character_head(&staged.head);
     }
+}
+
+pub(super) fn select_provisional_release(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+    preferred: population::Sex,
+) -> Result<Option<(usize, String, population::Sex)>, DataError> {
+    let other = if preferred == population::Sex::Woman {
+        population::Sex::Man
+    } else {
+        population::Sex::Woman
+    };
+    for sex in [preferred, other] {
+        let mut choices = Vec::new();
+        for (index, building) in place.buildings.iter().enumerate() {
+            let entry = building
+                .employment
+                .get(pop_index)
+                .ok_or_else(|| missing_data("employment".into(), "pop dimension missing"))?;
+            let definition = rules
+                .buildings
+                .iter()
+                .find(|d| d.id == building.kind)
+                .ok_or_else(|| missing_data("employment".into(), "building missing"))?;
+            for (order, pool) in building_job_pools(definition, building)?
+                .into_iter()
+                .enumerate()
+            {
+                let count = entry.sex_jobs.get(&pool.job.id).map_or(0, |s| match sex {
+                    population::Sex::Woman => s.women,
+                    population::Sex::Man => s.men,
+                });
+                let held = trade::held_job_counts(place, index, pop_index, &pool.job.id)?;
+                let reserved = match sex {
+                    population::Sex::Woman => held.women,
+                    population::Sex::Man => held.men,
+                };
+                if count.checked_sub(reserved).ok_or_else(|| {
+                    missing_data("employment".into(), "held workers exceed job sex count")
+                })? > 0
+                {
+                    choices.push((
+                        building.wage_offers.get(&pool.job.id).copied().unwrap_or(0),
+                        index,
+                        order,
+                        pool.job.id,
+                    ));
+                }
+            }
+        }
+        if let Some((_, building, _, job)) = choices.into_iter().min() {
+            return Ok(Some((building, job, sex)));
+        }
+    }
+    Ok(None)
 }

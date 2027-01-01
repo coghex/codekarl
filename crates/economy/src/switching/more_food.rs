@@ -2,7 +2,7 @@
 //! the levels given up, is worth its price as far as it finds room beside that.
 
 use super::{Counted, Eaters, Fraction, Rules, Wanted, less};
-use crate::opening_level_selection::{FoodYear, Room};
+use crate::start_formulas::{FoodYear, Room};
 
 /// What a side of a move makes in one way: a yearly output, and what of it is made without the side's levels.
 pub(super) struct Making<'a> {

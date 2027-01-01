@@ -6,7 +6,8 @@ use super::{Home, Run, error};
 use crate::choose::Ways;
 use crate::{
     BuildingState, DataError, EconomyState, Rules,
-    opening_replay::{seen_by, unclaimed, without_pans},
+    building_records::unclaimed,
+    opening_replay::{seen_by, without_pans},
     spoilage, supply,
 };
 use ck_sim::exact_ratio::ExactRatio;

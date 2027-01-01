@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ck_sim::exact_ratio::ExactRatio;
 
 use super::{DataError, PlaceState, Rules, calendar, error};
+use crate::building_records::keeps_a_month;
 use crate::daily_recipe::keeping::is_fresh;
 pub use climate::climate_degree_hours;
 pub use household::Household;
@@ -139,15 +140,6 @@ fn account(place: &PlaceState, building: usize) -> Result<&crate::StorehouseAcco
         .storehouse_accounts
         .as_ref()
         .ok_or_else(|| error("storehouse accounts missing"))
-}
-
-/// Whether step R1 reserves for this building: one with standing level records, or a storehouse, barn or granary with levels
-/// and no records.
-pub(crate) fn keeps_a_month(building: &crate::BuildingState) -> bool {
-    !building.abandoned
-        && (!building.level_records.is_empty()
-            || (building.levels > 0
-                && (building.storehouse_accounts.is_some() || building.storage.is_some())))
 }
 
 /// Compute the ledger for `stock`, the rows that count for this call, at a reserve date in `year`.

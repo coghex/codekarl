@@ -8,7 +8,9 @@ use super::{
     make::MonthMake,
 };
 use crate::{
-    BuildingState, Good, Method, RecipeInput, building_supply_protection,
+    BuildingState, Method, RecipeInput,
+    building_records::unclaimed,
+    building_supply_protection,
     fuel::{fuel_daily_need_at, fuel_holding, is_home_fuel},
     is_craft_workshop, owner_shares_readonly, recipe_batch,
     supply::{Input, walk_purposes},
@@ -40,12 +42,6 @@ fn burns(rules: &Rules, method: &Method) -> Result<bool, DataError> {
         }
     }
     Ok(false)
-}
-
-/// Whether a pan has no claim on a good: any that gives heat. Of these it burns the fuel of the homes, above the floor of the store, and
-/// nothing else, for tallow is their light.
-pub(crate) fn unclaimed(good: &Good) -> bool {
-    good.category_supplied("fuel", 1) > 0
 }
 
 /// Take from what a pan may use every good that it may not burn, such as tallow that another recipe has opened.

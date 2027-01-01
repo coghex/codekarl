@@ -4,11 +4,11 @@
 //! of a job that asks labourers first take the places still empty (CK-818).
 
 use super::{
-    BTreeMap, BuildingState, DataError, Date, EconomyState, JobPool, OpeningTurn, PlaceState,
-    PopState, Rules, ScenarioEconomy, SexCounts, StartLocation, allocate_pop_id,
-    assign_opening_owners, building_job_pools, first_payday_for_start, is_craft_workshop,
-    labourer_household_heads, make_pop, missing_data,
-    opening_employment::{HeldPeasant, call_next, opening_space, women_share},
+    BTreeMap, BuildingState, DataError, Date, EconomyState, HeldPeasant, JobPool, OpeningTurn,
+    PlaceState, PopState, Rules, ScenarioEconomy, SexCounts, StartLocation, allocate_pop_id,
+    assign_opening_owners, building_job_pools, first_payday_for_start, food_shares,
+    is_craft_workshop, labourer_household_heads, make_pop, missing_data,
+    opening_employment::{call_next, opening_space, women_share},
     place_hiring::{Idle, most_idle},
     population::{PersonCell, Population, Sex, Stage},
     population_moves::append_pop,
@@ -556,22 +556,6 @@ fn settle(
         employ(place, slot, (*building, job), hired)?;
     }
     Ok(())
-}
-
-/// The owners' shares of the buildings whose make a household is forecast to eat from.
-pub(crate) fn food_shares(place: &PlaceState) -> Result<Vec<(usize, Vec<u64>)>, DataError> {
-    place
-        .buildings
-        .iter()
-        .enumerate()
-        .filter(|(_, building)| {
-            matches!(
-                building.kind.as_str(),
-                "monastery" | "nunnery" | "demesne" | "farm"
-            )
-        })
-        .map(|(index, _)| Ok((index, super::owner_shares_readonly(place, index)?.0)))
-        .collect()
 }
 
 /// Settle who owns what once everybody has moved (CK-821). A workshop nobody works in gets another opening owner where its own household is

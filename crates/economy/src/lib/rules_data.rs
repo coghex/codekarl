@@ -2,11 +2,11 @@
 
 use super::{
     BTreeMap, BuildingCost, BuildingType, Deserialize, Error, EventRules, ExpeditionRules,
-    Genetics, Good, GoodsClass, HerdOpening, HerdSpecies, LifeCycle, Path, Peoples, Personality,
-    PopType, VehicleKind, births, body, cold, contracts, culture_goods, deaths,
-    default_clothing_near_pm, default_hire_pm, default_leave_pm, default_near_pm,
-    default_security_points, default_status_points, disease_data, fmt, food_energy, fs,
-    good_categories, status, supply, weight,
+    Genetics, Good, GoodsClass, HerdSpecies, LifeCycle, Path, Peoples, Personality, PopType,
+    VehicleKind, births, body, cold, contracts, culture_goods, deaths, default_clothing_near_pm,
+    default_hire_pm, default_leave_pm, default_near_pm, default_security_points,
+    default_status_points, disease_data, fmt, food_energy, fs, good_categories, status, supply,
+    weight,
 };
 
 /// A fully qualified data error: its source file, entry and problem.
@@ -254,6 +254,40 @@ pub struct Rules {
     /// What the same travel rules say of a crossing over water (CK-740); none when none lie beside this file.
     #[serde(skip)]
     pub crossings: Option<crate::ore_claims::across_water::CrossingRules>,
+}
+
+/// Parameters for the seeded opening herd distribution.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct HerdOpening {
+    /// Chance per mille of keeping pigs and sheep.
+    pub keep_pm: u16,
+    /// Court sizes separating the three chances.
+    pub court_thresholds: [u64; 2],
+    /// Horse keeping chances by court size.
+    pub court_chances: [u16; 3],
+    /// Divisor of the grazing bonus.
+    pub grazing_divisor: i64,
+    /// Inclusive per-mille spread bounds.
+    pub spread: [u64; 2],
+    /// Demesne rank multiplier per mille.
+    pub demesne_rank_pm: u64,
+    /// Minimum head per farming level.
+    pub floor_per_level: u64,
+}
+
+impl Default for HerdOpening {
+    fn default() -> Self {
+        Self {
+            keep_pm: 750,
+            court_thresholds: [40, 80],
+            court_chances: [250, 500, 750],
+            grazing_divisor: 4,
+            spread: [500, 1500],
+            demesne_rank_pm: 1500,
+            floor_per_level: 1,
+        }
+    }
 }
 
 const fn default_job_giveup_hours() -> u64 {

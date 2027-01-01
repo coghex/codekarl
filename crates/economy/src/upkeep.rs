@@ -62,6 +62,7 @@ use level_needs::need_order;
 pub use level_needs::reduce_outputs;
 pub use level_needs::schedule_levels_exact;
 pub use level_needs::tools_for_days;
+pub(crate) use level_needs::tools_goods;
 
 pub(crate) use monthly_forecast::ForecastMonthUpkeep;
 pub(crate) use monthly_forecast::forecast_month_upkeep;
