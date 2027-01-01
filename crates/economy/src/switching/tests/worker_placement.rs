@@ -472,6 +472,7 @@ fn completed_build_offers_its_flagged_hands_another_job() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: now - 1,
         need_goods: vec![],

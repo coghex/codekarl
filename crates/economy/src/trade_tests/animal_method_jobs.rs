@@ -461,6 +461,7 @@ fn dairy(offer: u64, away: bool) -> (Rules, EconomyState, usize) {
             kind: JobKind::Build {
                 vehicle: 0,
                 trip: None,
+                parts: Vec::new(),
             },
             made: 0,
             need_goods: vec![],

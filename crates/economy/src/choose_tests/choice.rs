@@ -192,13 +192,9 @@ fn two_traders_in_one_hour_the_first_ones_forecast_changes_the_seconds_choice() 
     // A second trader, the labourers, wants the same fish with the same barley to give, and has a cart of its own.
     want(&rules, &mut home, THIRD, "white_fish", 40);
     spare(&rules, &mut home, THIRD, "barley", 40);
-    home.trade.vehicles.push(Vehicle {
-        number: 2,
-        kind: 0,
-        pop: u32::try_from(THIRD).unwrap(),
-        free: true,
-        materials: None,
-    });
+    home.trade
+        .vehicles
+        .push(Vehicle::given(&rules, (2, 0, THIRD), |_| true).unwrap());
     let build = |home: PlaceState| {
         let mut state = world(vec![
             home,

@@ -457,13 +457,19 @@ pub(crate) fn sample_place(
             }
         }
     }
-    // The animals a household has in harness are its own and count beside its share of the herds (CK-731).
+    // The animals a household has in harness are its own and count beside its share of the herds, at home or away (CK-731, CK-882). So do
+    // those of its jobs that were given up, until somebody takes them.
     for (species, definition) in rules.herd_species.iter().enumerate() {
         let id = &definition.animal;
         if id == "cattle" || id == "horses" {
             for (holding, heads) in holdings
                 .iter_mut()
                 .zip(crate::trade::in_harness(place, species))
+                .enumerate()
+                .map(|(pop, (holding, heads))| {
+                    let loose = place.trade.offered(pop, species);
+                    (holding, heads.saturating_add(loose))
+                })
                 .filter(|(_, heads)| *heads > 0)
             {
                 let entry = holding

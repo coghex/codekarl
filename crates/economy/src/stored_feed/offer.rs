@@ -9,15 +9,36 @@ use super::{
     ration::{self, Ask, Lack},
     unit_ticks,
 };
-use crate::{DataError, Rules, food_plan::GrainSource};
+use crate::{DataError, Job, PlaceState, Rules, food_plan::GrainSource};
 
 /// Whose animals a group are.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Home {
     /// The herd of a building.
     Building(usize),
     /// Animals held for a job of this pop, by the order of the job.
     Lot { job: usize, pop: usize },
+    /// The team of a vehicle of this pop, by the order of the vehicle (CK-882).
+    Team { vehicle: usize, pop: usize },
+}
+
+impl Home {
+    /// Whether these animals are fed before the others: those of a vehicle, and those held to pull one.
+    pub(crate) fn in_harness(self, place: &PlaceState) -> bool {
+        match self {
+            Self::Building(_) => false,
+            Self::Lot { job, .. } => place.trade.jobs.get(job).is_some_and(Job::for_harness),
+            Self::Team { .. } => true,
+        }
+    }
+
+    /// The pop whose animals they are, if they are of one.
+    pub(crate) fn pop(self) -> Option<usize> {
+        match self {
+            Self::Building(_) => None,
+            Self::Lot { pop, .. } | Self::Team { pop, .. } => Some(pop),
+        }
+    }
 }
 
 /// The animals of one species in one place to stand, which grazing has left hungry.

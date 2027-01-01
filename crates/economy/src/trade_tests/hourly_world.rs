@@ -108,6 +108,7 @@ fn hourly_work_accidents_select_distinct_rostered_workers() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: vec![],

@@ -134,8 +134,7 @@ const PAYMENTS: [Payment; 2] = [
             accounts: true,
             kept: Kept::default(),
         };
-        let paid = exchange.pay_source(place, 0, 0, case.oats, units);
-        paid.map(|(_, age)| age)
+        exchange.pay_source(place, 0, 0, case.oats, units)
     },
 ];
 

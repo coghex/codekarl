@@ -79,6 +79,45 @@ local function list_section(title, goods, width, suffix)
     end
   end)
 end
+-- The animals that pull a vehicle, how they are, and what it waits for when it lacks one.
+local function team_section(vehicle, width)
+  local team = vehicle.team
+  if #team == 0 then return nil end
+  return item(12 + #team * 22, function(view, group, y)
+    heading(view, group, y, width, 'team')
+    for i, animal in ipairs(team) do
+      local top = y + i * 22 - 11
+      good_icon(view, group, animal.species, 0, top)
+      local short = animal.heads < animal.full
+      local figure = animal.heads .. ' of ' .. animal.full
+      draw.text(view, group, 12, top, draw.clip(name(animal.species), math.max(0, width - 16 - draw.width(figure))), theme.colour('term'))
+      draw.text(view, group, width, top, figure, theme.colour(short and 'over_limit' or 'text'), nil, 'right')
+      if animal.heads == 0 then
+        draw.text(view, group, 12, top + 11, draw.clip('cannot leave without', width - 12), theme.colour('over_limit'))
+      else
+        line(view, group, top + 11, width, 'condition ' .. animal.condition_pm // 10 .. '%', animal.fed_pm and ('fed ' .. animal.fed_pm // 10 .. '%') or 'not fed yet')
+      end
+    end
+  end)
+end
+-- What became of a vehicle that is not in its owner's list any more. `taken` tells of one that was taken apart.
+local function gone_items(vehicle, taken, home, width)
+  local items = {item(44, function(v, g, y)
+    heading(v, g, y, width, 'vehicle')
+    line(v, g, y + 11, width, 'kind', name(vehicle.kind))
+    line(v, g, y + 22, width, taken and 'owner' or 'once of', name(vehicle.owner) .. ' of ' .. place(home))
+    line(v, g, y + 33, width, 'status', taken and 'taken apart' or 'no longer theirs')
+  end)}
+  if taken then
+    items[#items + 1] = item(22, function(v, g, y)
+      line(v, g, y, width, 'for', taken.why)
+      line(v, g, y + 11, width, 'when', taken.when)
+    end)
+    local parts = list_section('came back', taken.parts, width)
+    if parts then items[#items + 1] = parts end
+  end
+  return items
+end
 local function add(items, value) if value then items[#items + 1] = value end end
 local function overview(data, width)
   local items = {}
@@ -206,6 +245,19 @@ function panel.vehicle_items(data, width, open)
   if #data.vehicles == 0 then return {} end
   return vehicles(data, width, open)
 end
+-- The vehicles that a home took apart in the last month, and what each gave it.
+function panel.taken_items(taken, width)
+  local items = {}
+  for _, one in ipairs(taken or {}) do
+    local parts = {}
+    for _, good in ipairs(one.parts) do parts[#parts + 1] = good.amount .. ' ' .. name(good.id) end
+    items[#items + 1] = item(22, function(v, g, y)
+      line(v, g, y, width, name(one.kind) .. ' for ' .. one.why, one.when)
+      line(v, g, y + 11, width, 'came back', table.concat(parts, ', '))
+    end)
+  end
+  return items
+end
 function panel.new(spec) return setmetatable({view = spec.view, top = spec.top, on_close = spec.on_close, on_go = spec.on_go, on_follow = spec.on_follow, on_child = spec.on_child or function() end}, panel) end
 function panel:is_open() return self.window ~= nil and not self.window.closed end
 function panel:close() if self:is_open() then self.window:close() end end
@@ -224,7 +276,7 @@ function panel:refresh(data)
   if self.mode == 'vehicle' then
     local vehicle = self.vehicle
     for _, candidate in ipairs(data.vehicles) do if candidate.number == vehicle.number then vehicle = candidate; self.vehicle = candidate end end
-    items = {item(154, function(v, g, y)
+    items = self.gone and gone_items(vehicle, self.gone.taken, data.home, width) or {item(154, function(v, g, y)
       heading(v, g, y, width, 'vehicle')
       line(v, g, y + 11, width, 'kind', name(vehicle.kind))
       line(v, g, y + 22, width, 'owner', name(vehicle.owner) .. ' of ' .. place(data.home))
@@ -240,9 +292,11 @@ function panel:refresh(data)
       line(v, g, y + 121, width, 'build', vehicle.build_hours .. ' h · ' .. vehicle.build_hands .. ' hands')
       line(v, g, y + 132, width, 'wear', name(vehicle.wear))
     end)}
-    if vehicle.materials == false then
-      items[#items + 1] = item(22, function(v, g, y) heading(v, g, y, width, 'built from'); draw.text(v, g, 0, y + 11, 'given at the start', theme.colour('text')) end)
-    else add(items, list_section('built from', vehicle.materials, width)) end
+    if not self.gone then
+      add(items, team_section(vehicle, width))
+      add(items, list_section(vehicle.given and 'given, made of' or 'built from', vehicle.materials, width))
+      add(items, list_section('gives when taken apart', vehicle.gives_back, width))
+    end
   else
     items = self.tab == 'crew' and crew(data, width) or self.tab == 'vehicles' and vehicles(data, width, function(n)
       pointer.defer(function() if self:is_open() and self.mode == 'expedition' then self:open_vehicle(n) end end)
@@ -282,7 +336,7 @@ function panel:open_vehicle(number)
   if not vehicle then return end
   self.on_child()
   self.switching = true; self:close(); self.switching = false
-  self.mode, self.vehicle = 'vehicle', vehicle
+  self.mode, self.vehicle, self.gone = 'vehicle', vehicle, nil
   local top, width, height = location.slot(self.view, ui.snap(self.top()))
   local made
   made = windows.new{title = name(vehicle.kind), kind = 'expedition', expedition_owned = true, outer_width = width, outer_height = height, x = 0, y = top, draggable = false,
@@ -301,6 +355,19 @@ function panel:open_from_pop(vehicle, home, world, return_to_pop)
   self.id, self.world, self.origin_pop, self.return_to_pop, self.ended = vehicle.expedition or '', world, true, return_to_pop, false
   self.data = {home = home, vehicles = {vehicle}}
   self:open_vehicle(vehicle.number)
+end
+-- Show the open vehicle as its owner's list `row` has it now, or what became of it when it is not there any more.
+function panel:follow_vehicle(row, data)
+  for _, vehicle in ipairs(row.vehicles) do
+    if vehicle.number == self.vehicle.number then
+      self.gone, data.vehicles = nil, {vehicle}
+      self:refresh(data)
+      return
+    end
+  end
+  self.gone, data.vehicles = {}, {}
+  for _, taken in ipairs(row.taken or {}) do if taken.number == self.vehicle.number then self.gone.taken = taken end end
+  self:refresh(data)
 end
 function panel:trip_ended()
   if self:is_vehicle() then self.ended = true end

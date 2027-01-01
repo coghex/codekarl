@@ -192,11 +192,15 @@ impl GroupMarket<'_> {
             order.payer,
             order.floors,
         )?;
-        let offered = purse
-            .iter()
-            .flat_map(|purse| purse.all.iter().copied().enumerate())
-            .filter(|&(good, units)| good != order.good && units > 0)
-            .collect();
+        let mut offered = Vec::new();
+        if let Some(purse) = &purse {
+            let goods = purse.all.iter().zip(&purse.own).enumerate();
+            for (good, (&units, &own)) in goods {
+                if good != order.good && units > 0 {
+                    offered.extend(self.household_wares((lp, order.payer), good, units, own)?);
+                }
+            }
+        }
         let mut valuation = self.value_surpluses(*buyer, seller, order.good, offered)?;
         valuation.purse = purse;
         Ok(valuation)
@@ -216,7 +220,7 @@ impl GroupMarket<'_> {
             return Ok(None);
         }
         let sale = &self.sales[sale_idx];
-        let spare = self.participant_surplus(sale.seller, sale.good)?;
+        let spare = self.sale_surplus(sale)?;
         let most = u128::from(self.repairs[index].order.units)
             .min(sale.amount)
             .min(spare);
@@ -255,16 +259,21 @@ impl GroupMarket<'_> {
         let place = &self.places[lp];
         let lots = Some(self.days[lp].parts.food.left());
         let floors = &order.floors;
-        if purse.is_some() && !floors.allow(self.rules, place, order.payer, basket, lots)? {
+        let goods: Vec<_> = basket
+            .iter()
+            .map(|&(ware, units)| (ware.good, units))
+            .collect();
+        if purse.is_some() && !floors.allow(self.rules, place, order.payer, &goods, lots)? {
             return Ok(None);
         }
         let mut debits = Vec::with_capacity(basket.len());
-        for &(good, units) in basket {
+        for &(ware, units) in basket {
             let debit = match purse {
                 Some(purse) => {
-                    self.plan_household_debit(lp, order.payer, good, units, purse.own[good])?
+                    let own = purse.own[ware.good];
+                    self.plan_household_debit(lp, order.payer, ware, units, own)?
                 }
-                None => self.plan_source_debit(*buyer, good, units)?,
+                None => self.plan_source_debit(*buyer, ware, units)?,
             };
             let Some(debit) = debit else {
                 return Ok(None);
@@ -303,7 +312,7 @@ impl GroupMarket<'_> {
         &self,
         index: usize,
         q: u64,
-        basket: &[(usize, u64)],
+        basket: &[(super::Ware, u64)],
         debits: &[SourceDebit],
         used_ml: &mut [u128],
         stocks: &mut [Vec<u64>],
@@ -318,7 +327,8 @@ impl GroupMarket<'_> {
             };
             u128::from(units).saturating_mul(each.into())
         };
-        for (&(good, _), debit) in basket.iter().zip(debits) {
+        for (&(ware, _), debit) in basket.iter().zip(debits) {
+            let good = ware.good;
             // Animals are not in a building's stock.
             if self.live[good].is_some() {
                 continue;
@@ -339,7 +349,10 @@ impl GroupMarket<'_> {
     pub(super) fn building_deliveries(&self, plan: &TradePlan) -> Vec<Delivery> {
         let sale = &self.sales[plan.sale_idx];
         let bought = (self.participants[plan.buyer].local_place, sale.good);
-        let paid = plan.payments.iter().map(|leg| (sale.local_place, leg.good));
+        let paid = plan
+            .payments
+            .iter()
+            .map(|leg| (sale.local_place, leg.ware.good));
         let routes = std::iter::once(&plan.buyer_deliveries)
             .chain(plan.payments.iter().map(|leg| &leg.seller_deliveries));
         let mut found = Vec::new();

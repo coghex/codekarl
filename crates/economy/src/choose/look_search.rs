@@ -734,20 +734,20 @@ impl Looker<'_> {
                 if !moves {
                     continue;
                 }
-                let free = place
-                    .trade
-                    .vehicles
-                    .iter()
-                    .filter(|vehicle| {
+                let mine = || {
+                    place.trade.vehicles.iter().filter(|vehicle| {
                         vehicle.pop as usize == pop && vehicle.kind as usize == kind && vehicle.free
                     })
-                    .map(|vehicle| vehicle.number)
-                    .min();
+                };
+                let whole = mine().filter(|vehicle| vehicle.complete(rules));
+                let free = whole.map(|vehicle| vehicle.number).min();
                 if let Some(number) = free {
                     found.push(Held {
                         kind,
                         number: Some(number),
                     });
+                } else if mine().next().is_some() {
+                    // One that lacks an animal waits for that, and no second one is built.
                 } else if (definition.cultures.is_empty() || definition.cultures.contains(culture))
                     && available.is_none_or(|available| available.makes(rules, definition))
                     && match makeable {
@@ -959,54 +959,63 @@ impl LookInputs<'_> {
     fn parts_price(&self, parts: &VehicleParts) -> Result<i128, DataError> {
         let place = &self.state.places[self.home];
         let mut cost = 0_u128;
-        for part in &parts.goods {
+        for (_, part) in &parts.goods {
             cost = cost.saturating_add(u128::from(part.units) * price(place, part.index));
         }
         for part in &parts.animals {
-            let good = trade::good_index(self.rules, &self.rules.herd_species[part.index].animal)?;
-            cost = cost.saturating_add(u128::from(part.units) * price(place, good));
+            let good =
+                trade::good_index(self.rules, &self.rules.herd_species[part.species].animal)?;
+            cost = cost.saturating_add(part.worth(price(place, good)));
         }
         Ok(i128::try_from(cost).unwrap_or(i128::MAX))
     }
 
-    /// A vehicle's price once: its inputs and its animal at home prices, with no wages (the opening's ranking, r141).
+    /// As [`vehicle_price`], at home.
     pub(super) fn vehicle_price(&self, kind: usize) -> Result<i128, DataError> {
-        let rules = self.rules;
-        let place = &self.state.places[self.home];
-        let definition = &rules.vehicles[kind];
-        let mut cost = 0_i128;
-        for input in &definition.inputs {
-            let (good, units) = match (&input.category, &input.good) {
-                (Some(category), _) => {
-                    let mut best: Option<(u128, usize, u128)> = None;
-                    for (index, item) in rules.goods.iter().enumerate() {
-                        let Some(units) = item.units_for_category(category, input.amount) else {
-                            continue;
-                        };
-                        let value = units.saturating_mul(price(place, index));
-                        if best.is_none_or(|(least, _, _)| value < least) {
-                            best = Some((value, index, units));
-                        }
-                    }
-                    let Some((_, index, units)) = best else {
-                        return Ok(i128::MAX);
-                    };
-                    (index, units)
-                }
-                (None, Some(good)) => (trade::good_index(rules, good)?, u128::from(input.amount)),
-                (None, None) => return Ok(i128::MAX),
-            };
-            cost = cost.saturating_add(
-                i128::try_from(units.saturating_mul(price(place, good))).unwrap_or(i128::MAX),
-            );
-        }
-        for animal in &definition.animals {
-            let good = trade::good_index(rules, &animal.species)?;
-            cost = cost.saturating_add(
-                i128::try_from(u128::from(animal.count).saturating_mul(price(place, good)))
-                    .unwrap_or(i128::MAX),
-            );
-        }
-        Ok(cost)
+        vehicle_price(self.rules, &self.state.places[self.home], kind)
     }
+}
+
+/// A vehicle's price once: its inputs and its animal at home prices, with no wages (the opening's ranking, r141). No animal is chosen
+/// for it yet, so it counts as a healthy one.
+pub(crate) fn vehicle_price(
+    rules: &Rules,
+    place: &PlaceState,
+    kind: usize,
+) -> Result<i128, DataError> {
+    let definition = &rules.vehicles[kind];
+    let mut cost = 0_i128;
+    for input in &definition.inputs {
+        let (good, units) = match (&input.category, &input.good) {
+            (Some(category), _) => {
+                let mut best: Option<(u128, usize, u128)> = None;
+                for (index, item) in rules.goods.iter().enumerate() {
+                    let Some(units) = item.units_for_category(category, input.amount) else {
+                        continue;
+                    };
+                    let value = units.saturating_mul(price(place, index));
+                    if best.is_none_or(|(least, _, _)| value < least) {
+                        best = Some((value, index, units));
+                    }
+                }
+                let Some((_, index, units)) = best else {
+                    return Ok(i128::MAX);
+                };
+                (index, units)
+            }
+            (None, Some(good)) => (trade::good_index(rules, good)?, u128::from(input.amount)),
+            (None, None) => return Ok(i128::MAX),
+        };
+        cost = cost.saturating_add(
+            i128::try_from(units.saturating_mul(price(place, good))).unwrap_or(i128::MAX),
+        );
+    }
+    for animal in &definition.animals {
+        let good = trade::good_index(rules, &animal.species)?;
+        cost = cost.saturating_add(
+            i128::try_from(u128::from(animal.count).saturating_mul(price(place, good)))
+                .unwrap_or(i128::MAX),
+        );
+    }
+    Ok(cost)
 }

@@ -285,6 +285,7 @@ fn steady_death_expectations_use_anonymous_cells_and_cause_order() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: vec![],

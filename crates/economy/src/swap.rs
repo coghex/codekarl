@@ -2,6 +2,7 @@
 //!
 //! The noon market core itself lives in [`crate::market`] (CK-473).
 
+use crate::animal_lots::{AnimalLot, Stand};
 use crate::food_lots::{KeptAgain, PlaceFood};
 use crate::{
     DataError, EconomyState, PlaceState, Rules, comfort_groups, fuel, live_species, missing_data,
@@ -15,7 +16,7 @@ pub(crate) use may_leave::may_leave;
 mod under_year;
 pub(crate) use under_year::Unpaid;
 mod visit;
-pub(crate) use exchange::Exchange;
+pub(crate) use exchange::{Coming, Exchange};
 pub(crate) use visit::{Visit, capacity_bound, max_fitting};
 #[cfg(test)]
 pub(crate) use visit::{stage_departure, take_spoken};
@@ -1474,6 +1475,25 @@ impl PlaceMarketSnapshot {
             };
             spare[good] = self.parts.total(&self.book, pop, good);
         }
+        let mut spare_animals = vec![Vec::new(); rules.herd_species.len()];
+        for (good, species) in live.iter().enumerate() {
+            let Some(species) = *species else { continue };
+            let own = self.book.position(pop, good).spare;
+            let lots = &mut spare_animals[species];
+            *lots = crate::animal_lots::of_given_up_jobs(place, (pop, species), own);
+            for (index, (parts, building)) in
+                self.parts.spare.iter().zip(&place.buildings).enumerate()
+            {
+                let heads = u64::try_from(parts[pop][good]).unwrap_or(u64::MAX);
+                if heads > 0 {
+                    lots.push(AnimalLot {
+                        from: Stand::Building(index),
+                        points: building.recipe_state.conditions.points(species),
+                        heads,
+                    });
+                }
+            }
+        }
         TraderView {
             deficit,
             target,
@@ -1481,6 +1501,7 @@ impl PlaceMarketSnapshot {
                 .map(|good| self.book.price_target(rules, pop, good))
                 .collect(),
             spare,
+            spare_animals,
             heat_lacking,
             hungry: self.book.hungry[pop],
         }
@@ -1520,6 +1541,8 @@ pub(crate) struct TraderView {
     pub(crate) price_target: Vec<u128>,
     /// What it could offer, by good.
     pub(crate) spare: Vec<u128>,
+    /// The animals among that as they stand, by species, in the order in which the market takes them (CK-881).
+    pub(crate) spare_animals: Vec<Vec<AnimalLot>>,
     /// Whether it lacks heat: a fuel is then a necessity, and otherwise wanted only as a comfort (CK-729).
     pub(crate) heat_lacking: bool,
     /// Whether it holds less than [`FOOD_DAYS_KEPT`] days of food.

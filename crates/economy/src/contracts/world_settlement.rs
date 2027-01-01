@@ -1,7 +1,9 @@
 //! Payment hosts and settlement stages in the world.
 
 use super::{
-    CloseoutHost, ContractBook, ContractKind, Date, FoodReference, GameTime, Resource, WorldAssets,
+    AnimalLot, CloseoutHost, ContractBook, ContractKind, Date, FoodReference, GameTime, Resource,
+    WorldAssets,
+    closeout::transfer_counted,
     contract_price_milli,
     estate_settlement::{release_settled_estates_in_transaction, settle_held_contracts_owned},
     term_end::TermRules,
@@ -101,26 +103,7 @@ impl SettlementHost for WorldAssets<'_> {
                 self.receive_good_payment(receiver, good, paid, &mut age)?;
                 Ok(paid)
             }
-            Resource::Herd(index) => {
-                let species = usize::try_from(index).map_err(|_| "invalid contract herd")?;
-                let requested = if self.heads_aside(payer, resource) > 0 {
-                    requested.min(self.available(payer, resource)?)
-                } else {
-                    requested
-                };
-                let taken = self.stages[source]
-                    .draw_herd(
-                        self.rules,
-                        &mut self.state.places[source],
-                        pop,
-                        species,
-                        requested,
-                        &self.locks[source],
-                    )
-                    .ok_or("contract herd draw failed")?;
-                self.receive_herd_payment(receiver, species, taken)?;
-                Ok(taken.heads)
-            }
+            Resource::Herd(index) => self.transfer_herd(payer, receiver, index, requested),
         }
     }
 
@@ -292,13 +275,44 @@ impl CloseoutHost for WorldAssets<'_> {
                     u64::MAX,
                     &self.locks[place],
                 )
-                .map(|taken| {
-                    taken
-                        .heads
-                        .saturating_sub(self.heads_aside(payer, resource))
-                }),
+                .and_then(|taken| taken.heads().ok())
+                .map(|heads| heads.saturating_sub(self.heads_aside(payer, resource))),
         }
         .ok_or("contract availability check failed")
+    }
+
+    fn lots(&self, payer: u64, resource: Resource) -> Result<Vec<AnimalLot>, &'static str> {
+        let available = self.available(payer, resource)?;
+        let Resource::Herd(index) = resource else {
+            return Ok(vec![AnimalLot::counted(available)]);
+        };
+        let species = usize::try_from(index).map_err(|_| "invalid contract herd")?;
+        let (place, pop) = self.location(payer).ok_or("contract payer missing")?;
+        let taken = self.stages[place]
+            .clone()
+            .draw_herd(
+                self.rules,
+                &mut self.state.places[place].clone(),
+                pop,
+                species,
+                available,
+                &self.locks[place],
+            )
+            .ok_or("contract availability check failed")?;
+        Ok(taken.lots())
+    }
+
+    fn transfer_lots(
+        &mut self,
+        payer: u64,
+        receiver: u64,
+        resource: Resource,
+        lots: &[AnimalLot],
+    ) -> Result<(), &'static str> {
+        match resource {
+            Resource::Good(_) => transfer_counted(self, payer, receiver, resource, lots),
+            Resource::Herd(index) => self.transfer_herd_lots(payer, receiver, index, lots),
+        }
     }
 }
 

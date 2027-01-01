@@ -555,13 +555,9 @@ pub fn home_place_for_good(
     let mut home = place(rules, 3);
     // The peasant has a free vehicle of the first kind the case's rules hold (the ox-cart in the common rules).
     if !rules.vehicles.is_empty() {
-        home.trade.vehicles.push(Vehicle {
-            number: 1,
-            kind: 0,
-            pop: u32::try_from(PEASANT).unwrap(),
-            free: true,
-            materials: None,
-        });
+        home.trade
+            .vehicles
+            .push(Vehicle::given(rules, (1, 0, PEASANT), |_| true).unwrap());
     }
     id.clone_into(&mut home.id);
     for item in ["oats", "barley"] {
@@ -1009,13 +1005,9 @@ pub fn household_meal_life() -> (Rules, Vec<MealMoment>) {
     let pool = away.buildings.last_mut().unwrap();
     (pool.levels, pool.units) = (0, 1);
     pool.method_levels.fill(0);
-    home.trade.vehicles.push(Vehicle {
-        number: 1,
-        kind: 0,
-        pop: u32::try_from(PEASANT).unwrap(),
-        free: true,
-        materials: None,
-    });
+    home.trade
+        .vehicles
+        .push(Vehicle::given(&rules, (1, 0, PEASANT), |_| true).unwrap());
     let mut state = world(vec![home, away]);
     for (id, pop) in (1_u64..).zip(state.places.iter_mut().flat_map(|place| &mut place.pops)) {
         pop.id = ck_sim::pop_id(id);

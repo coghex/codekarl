@@ -5,7 +5,7 @@
 
 use super::{
     Basket, Bid, BuyerReceiptPlan, DataError, GrainPlace, GroupMarket, ParticipantKind, Sale,
-    SellerValuation, SourceDebit, TradePlan, Want, missing_data,
+    SellerValuation, SourceDebit, TradePlan, Want, Ware, missing_data,
 };
 use crate::budget::{food_need, needs_food};
 use crate::food_plan::Kept;
@@ -59,7 +59,7 @@ impl GroupMarket<'_> {
         &self,
         sale: &Sale,
         buyer: usize,
-        free: &[(u128, usize, u128)],
+        free: &[(u128, Ware, u128)],
     ) -> Result<SellerValuation, DataError> {
         let mut units = std::collections::BTreeMap::<usize, u128>::new();
         for &(_, good, held) in self.held(buyer) {
@@ -68,16 +68,16 @@ impl GroupMarket<'_> {
         let units = units.into_iter().filter(|row| row.1 > 0);
         let value = |good, units: u128| units.saturating_mul(self.day_price(buyer, good));
         let mut held: Vec<_> = units
-            .map(|(good, units)| (value(good, units), good, units))
+            .map(|(good, units)| (value(good, units), Ware::from(good), units))
             .collect();
-        held.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        held.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.good.cmp(&b.1.good)));
         let all: Vec<_> = free.iter().chain(&held).copied().collect();
         let mut valuation = self.value_sorted_surpluses(sale.seller, sale.good, &all, false)?;
         // Of a good that it has both of, the free units come first. The seller takes no kept ones where it does not take all of those.
         for at in 0..valuation.goods.len() {
-            let good = valuation.goods[at].good;
-            let second = valuation.goods[..at].iter().any(|item| item.good == good);
-            let kept = second || !free.iter().any(|row| row.1 == good);
+            let ware = valuation.goods[at].ware;
+            let second = valuation.goods[..at].iter().any(|item| item.ware == ware);
+            let kept = second || !free.iter().any(|row| row.1 == ware);
             valuation.goods[at].held = kept;
             valuation.held |= kept;
         }
@@ -92,17 +92,18 @@ impl GroupMarket<'_> {
     ) -> Result<Option<Vec<SourceDebit>>, DataError> {
         let with_held = self.has_held(buyer);
         let mut debits: Vec<SourceDebit> = Vec::with_capacity(basket.len());
-        for (at, &(good, units)) in basket.iter().enumerate() {
+        for (at, &(ware, units)) in basket.iter().enumerate() {
+            let good = ware.good;
             let kept = self.held(buyer).iter().filter(|row| row.1 == good);
             let mut kept: Vec<_> = kept.map(|row| (row.0, row.2)).collect();
             let mut free = units;
             if with_held && !kept.is_empty() {
-                let spent = basket[..at].iter().filter(|row| row.0 == good);
+                let spent = basket[..at].iter().filter(|row| row.0 == ware);
                 let spent = spent.map(|row| u128::from(row.1)).sum();
                 let left = self.participant_surplus(buyer, good)?.saturating_sub(spent);
                 free = units.min(u64::try_from(left).unwrap_or(u64::MAX));
             }
-            let Some(mut debit) = self.plan_source_debit(buyer, good, free)? else {
+            let Some(mut debit) = self.plan_source_debit(buyer, ware, free)? else {
                 return Ok(None);
             };
             let mut open = units - free;
@@ -183,7 +184,7 @@ impl GroupMarket<'_> {
         let paid: Vec<_> = plan
             .payments
             .iter()
-            .map(|leg| (leg.good, &leg.buyer_debit))
+            .map(|leg| (leg.ware.good, &leg.buyer_debit))
             .collect();
         [
             of(sale.seller, &[(sale.good, &plan.seller_debit)]),
@@ -258,7 +259,7 @@ impl GroupMarket<'_> {
             let here = part.local_place == lp && grains.contains(&good);
             if here && matches!(part.kind, ParticipantKind::Pop(pop) if again.homes.contains(&pop))
             {
-                let limit = self.sale_limit(seller, good)?;
+                let limit = self.sale_limit(&self.sales[sale])?;
                 self.sales[sale].amount = self.sales[sale].amount.min(limit);
             }
         }

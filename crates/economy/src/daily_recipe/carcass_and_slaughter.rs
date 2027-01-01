@@ -187,8 +187,10 @@ pub fn commit_carcass(
         .iter()
         .position(|good| good.id == *animal)
         .ok_or_else(fail)?;
+    let points = building.recipe_state.conditions.points(species);
+    let gives = crate::herd_condition::carcass_milli(rules, &recipe.outputs_milli, points);
     let mut value = crate::bigint::Big::default();
-    for (id, amount) in &recipe.outputs_milli {
+    for (id, amount) in &gives {
         let good = rules
             .goods
             .iter()
@@ -199,7 +201,7 @@ pub fn commit_carcass(
         ));
     }
     if value.cmp(&crate::bigint::Big::new(
-        u128::from(prices[animal_good]) * 1000,
+        u128::from(crate::herd_condition::worth(prices[animal_good], points)) * 1000,
     )) != Ordering::Greater
     {
         return Ok(false);

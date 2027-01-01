@@ -543,6 +543,7 @@ fn live_exchange_with_buildings_and_visitor_preserves_visitor_rows() {
 
 #[test]
 fn ck886_one_payment_joins_each_herd_and_job_once() {
+    use crate::animal_lots::{Arrivals, Stand};
     use crate::budget::{Destination, Route};
     use crate::herd_condition::{Condition, HerdTransfer};
     let rules = crate::fixtures::herd_rules();
@@ -577,7 +578,11 @@ fn ck886_one_payment_joins_each_herd_and_job_once() {
         deliveries: vec![(herd, 1), (herd, 1)],
         units: 2,
     };
-    let animals = HerdTransfer::standing(2, 0, 200_003, 1_300_000);
+    let mut animals = Arrivals::of(
+        Stand::Apart,
+        HerdTransfer::standing(2, 0, 200_003, 1_300_000),
+    );
+    let mut coming = Coming::new();
     let age = crate::spoilage::Ages::default();
     exchange
         .receive_funded(
@@ -587,12 +592,14 @@ fn ck886_one_payment_joins_each_herd_and_job_once() {
             0,
             cattle,
             2,
-            animals,
+            &mut animals,
+            &mut coming,
             age,
             None,
             Some(route),
         )
         .unwrap();
+    exchange.join_herds(&mut place, 0, coming).unwrap();
     // 200,000 and twice 200,003 are 200,002 on average, and the deaths that they owe make one.
     let condition = place.buildings[farm].recipe_state.conditions.of(0);
     assert_eq!(place.buildings[farm].herds[0], 2);

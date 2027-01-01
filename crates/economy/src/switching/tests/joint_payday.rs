@@ -208,6 +208,7 @@ fn ck480_eight_place_payday_reference() {
         // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
         // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
         // CK-886 adds `herd_starved` and `held_starved` to the ledgers. Nothing else moves.
+        // CK-882 adds `taken_apart` to the ledgers, here nothing. Nothing else moves.
         assert_eq!(
             dates,
             vec![
@@ -229,9 +230,9 @@ fn ck480_eight_place_payday_reference() {
                 // CK-877 adds three, oatmeal, barley flour and husks.
                 // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
                 // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-                (3_469_876_866_820_908_946, 1_677_661_790_723_884_687),
+                (3_469_876_866_820_908_946, 10_183_420_444_431_839_295),
                 // Noon-market price step on days 2..31 moves day-2 state prices while keeping day-1 and all ledgers identical.
-                (6_900_155_960_320_264_097, 14_745_239_649_824_048_324),
+                (6_900_155_960_320_264_097, 17_284_206_654_099_564_186),
             ]
         );
     }

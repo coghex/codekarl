@@ -271,13 +271,10 @@ fn ordered_trip(
         for pop in 0..start.places[place].pops.len() {
             let mut before = start.clone();
             before.places[place].pops[pop].stock[oats] += 20;
-            before.places[place].trade.vehicles.push(Vehicle {
-                number: cart,
-                kind: u32::try_from(ox_cart).unwrap(),
-                pop: u32::try_from(pop).unwrap(),
-                free: true,
-                materials: None,
-            });
+            before.places[place]
+                .trade
+                .vehicles
+                .push(Vehicle::given(rules, (cart, ox_cart, pop), |_| true).unwrap());
             for (index, species) in rules.herd_species.iter().enumerate() {
                 let mut ordered = before.clone();
                 let destination = usize::from(place == 0);

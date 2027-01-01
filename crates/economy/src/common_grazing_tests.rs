@@ -284,9 +284,50 @@ fn ck880_among_equals_the_lower_owner_goes_before_the_lower_job() {
     let eaters = grass[0].eaters(&west).into_iter();
     let found = eaters.map(|eater| match eater.home {
         crate::stored_feed::Home::Lot { job, .. } => (job, eater.grazed),
-        crate::stored_feed::Home::Building(_) => unreachable!("there is no herd"),
+        other => unreachable!("{other:?}"),
     });
     let found = found.collect::<Vec<_>>();
     assert_eq!(found.iter().map(|row| row.0).collect::<Vec<_>>(), [2, 0, 1]);
     assert!(found[0].1 > found[2].1);
+}
+
+#[test]
+fn ck882_teams_find_common_ground_before_the_herds_also_when_a_month_is_shared_again() {
+    let (rules, _) = place_with(&[], &[]);
+    let cattle = species(&rules, "cattle");
+    let ground = [(1, 400), (11, 800)];
+    let lands = lands(commons(&rules, "..P.................", &ground, 19));
+    let kind = rules.vehicles.iter().position(|kind| kind.id == "ox_cart");
+    let with_teams = |id, herd, carts: u64, held| {
+        let mut place = named(id, &[("cattle", herd)]);
+        let given = |number| crate::Vehicle::given(&rules, (number, kind.unwrap(), 0), |_| true);
+        place.trade.vehicles = (1..=carts).map(|number| given(number).unwrap()).collect();
+        place.trade.jobs = vec![grazing::tests::job(&rules, 1, 0, held)];
+        place
+    };
+    let places = [with_teams(WEST, 10, 2, 3), with_teams(EAST, 15, 1, 1)];
+    let month = Month::new(&rules, &places, &lands, july()).unwrap();
+    // The one place gets more animals in harness, and then only a larger herd. Nobody else's shares may be wrong by it.
+    for (carts, held, herd) in [(3, 30, 15), (1, 1, 40), (1, 1, 15)] {
+        let changed = [places[0].clone(), with_teams(EAST, herd, carts, held)];
+        let groups = Month::new(&rules, &changed, &lands, july()).unwrap().asked;
+        let again = month.with(1, groups[1].clone()).unwrap();
+        let access = GrazingAccess::all_open();
+        let anew = allot(&rules, &changed, &lands, july(), access).unwrap();
+        for ((place, again), anew) in changed.iter().zip(&again).zip(&anew) {
+            // None has ground of its own, so all that it grazed is common.
+            let grazed = anew.eaters(place).into_iter();
+            let grazed: BTreeMap<_, _> = grazed.map(|eater| (eater.home, eater.grazed)).collect();
+            for group in again {
+                let whole = &group.found + &group.unfed;
+                assert_eq!(group.found, *grazed.get(&group.home).unwrap_or(&whole));
+                let first = group.home != crate::stored_feed::Home::Building(0);
+                let herd_found = &again.iter().find(|row| !row.first).unwrap().found;
+                let hungry = group.unfed > ExactRatio::ZERO;
+                assert!(!first || !hungry || *herd_found == ExactRatio::ZERO);
+            }
+            assert_eq!(again.len(), place.trade.vehicles.len() + 2);
+        }
+    }
+    assert!(month.asked[0].iter().all(|group| group.species == cattle));
 }

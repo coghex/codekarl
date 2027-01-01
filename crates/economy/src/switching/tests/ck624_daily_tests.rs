@@ -128,7 +128,8 @@ fn ck624_joint_daily_active_contract_late_error_retry_and_thread_parity() {
     // CK-886 adds `herd_starved` and `held_starved` to the ledgers. Nothing else moves.
     // CK-887 adds a good, hay, `open_feed` to each home and `feed_opened` to the ledgers, all empty. Nothing else moves.
     // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-    assert_eq!(one, (8_028_001_625_958_527_210, 18_335_356_879_641_512_477));
+    // CK-882 adds `taken_apart` to the ledgers, here nothing. Nothing else moves.
+    assert_eq!(one, (8_028_001_625_958_527_210, 11_530_981_604_296_410_239));
 }
 
 #[test]
@@ -158,6 +159,7 @@ fn ck624_non_joint_daily_active_contract_matches_accepted() {
             digest(&format!("{state:?}")),
             digest(&format!("{actual:?}"))
         ),
+        // CK-882 adds `taken_apart` to the ledgers, here nothing. Nothing else moves.
         // B18 adds `pantry_left` to each place of the pending supper; the ledger is unchanged.
         // CK-724 adds a good, tallow, to every list kept by good.
         // CK-802 adds two more, bone and sheepskins.
@@ -172,6 +174,6 @@ fn ck624_non_joint_daily_active_contract_matches_accepted() {
         // CK-886 adds `herd_starved` and `held_starved` to the ledgers. Nothing else moves.
         // CK-887 adds a good, hay, `open_feed` to each home and `feed_opened` to the ledgers, all empty. Nothing else moves.
         // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-        (1_542_068_728_801_172_260, 18_335_356_879_641_512_477)
+        (1_542_068_728_801_172_260, 11_530_981_604_296_410_239)
     );
 }

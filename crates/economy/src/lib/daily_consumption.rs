@@ -563,6 +563,7 @@ fn consume_in_transaction(
     let mut opened_by_place = Vec::with_capacity(place_count);
     let mut ticked_by_place = Vec::with_capacity(place_count);
     let mut butchered_by_place = Vec::with_capacity(place_count);
+    let mut parts_by_place = Vec::with_capacity(place_count);
     let mut lost_by_place = Vec::with_capacity(place_count);
     let mut fuel_deltas = Vec::with_capacity(place_count);
     let mut intake_by_place = Vec::with_capacity(place_count);
@@ -605,6 +606,7 @@ fn consume_in_transaction(
         opened_by_place.push(result.moved.opened);
         ticked_by_place.push(result.moved.ticked);
         butchered_by_place.push(result.moved.butchered);
+        parts_by_place.push(result.moved.taken_apart);
         lost_by_place.push(result.moved.lost);
         fuel_deltas.push(result.fuel);
         intake_by_place.push(result.intake);
@@ -614,6 +616,7 @@ fn consume_in_transaction(
         &mut opened_by_place,
         &mut ticked_by_place,
         &mut butchered_by_place,
+        &mut parts_by_place,
         &mut lost_by_place,
     ] {
         rows.resize_with(place_count, || vec![0; good_count]);
@@ -724,6 +727,7 @@ fn consume_in_transaction(
             let opened_before = ledger.opened.clone();
             let ticked_before = ledger.ticked.clone();
             let butchered_before = ledger.butchered.clone();
+            let parts_before = ledger.taken_apart.clone();
             let lost_before = ledger.lost.clone();
             let intake_pm = if phase == ConsumptionPhase::Supper {
                 crate::food_energy::record_childhood_meal(
@@ -773,6 +777,11 @@ fn consume_in_transaction(
                     &mut butchered_by_place[lord_place_index],
                     &butchered_before,
                     &ledger.butchered,
+                ),
+                (
+                    &mut parts_by_place[lord_place_index],
+                    &parts_before,
+                    &ledger.taken_apart,
                 ),
                 (
                     &mut lost_by_place[lord_place_index],
@@ -843,6 +852,7 @@ fn consume_in_transaction(
                 ticked: ticked_by_place[place_index].clone(),
                 butchered: butchered_by_place[place_index].clone(),
                 made,
+                taken_apart: parts_by_place[place_index].clone(),
                 lost: lost_by_place[place_index].clone(),
             };
             if let Some(first) = first_rows[place_index].take() {
@@ -869,6 +879,7 @@ fn consume_in_transaction(
         )
         .into());
     }
+    super::trade::number_held(&mut next.places, &mut next.trade)?;
     credit_culture_use(next, &ledger.culture_used, date.year)?;
     ledger.stock_after = total_state_stored_goods(rules, next)?;
     ledger.herds_after = total_state_herds(next, rules.herd_species.len())?;

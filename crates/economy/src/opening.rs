@@ -642,7 +642,8 @@ fn give_fleets(
             if !may_build(rules, kind, &state.places[place].pops[pop].culture) {
                 continue;
             }
-            trade::give_vehicle(&mut state.places[place], &mut counters, pop, kind)?;
+            let home = &mut state.places[place];
+            trade::give_vehicle(rules, home, &mut counters, pop, kind)?;
             report.fleets.push((place, trade::convert(pop), kind));
         }
     }

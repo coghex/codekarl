@@ -21,17 +21,21 @@ fn a_game_saved_in_the_middle_of_a_build_loads_and_goes_on_as_the_unbroken_game_
         ..at(14, 12)
     };
     let noons = (14..=31).map(|day| at(day, 12)).chain([april]);
+    let mut apart = [0; 2];
     for date in noons {
-        for game in [&mut state, &mut loaded] {
-            run_daily_economy(&rules, game, date).unwrap();
+        for (game, apart) in [&mut state, &mut loaded].into_iter().zip(&mut apart) {
+            let ledger = run_daily_economy(&rules, game, date).unwrap();
+            *apart += ledger.daily_consumption.unwrap().taken_apart[wood(&rules)];
         }
     }
     assert_eq!(loaded, state);
     assert_eq!(
-        state.places[0].trade.vehicles.len(),
-        3,
+        state.trade.vehicles, 3,
         "each of the three builds went through, one after another, on the one hand"
     );
+    // The cold homes have no fuel, so each burns its cart in the end (CK-882). Of its two wood one comes back.
+    assert!(state.places[0].trade.vehicles.is_empty());
+    assert_eq!(apart, [3, 3]);
     assert!(
         state.places[0].trade.days_away.is_empty(),
         "the payday counted the days away and cleared them"
@@ -109,7 +113,8 @@ fn a_saved_trade_state_that_names_what_does_not_exist_is_refused() {
     assert!(broken(&|s| s.places[0].trade.jobs[0].kind =
         JobKind::Build {
             vehicle: kinds,
-            trip: None
+            trip: None,
+            parts: Vec::new(),
         }));
     assert!(broken(&|s| s.places[0].trade.jobs[0].pop = 99));
     assert!(broken(&|s| s.places[0].trade.jobs[0]
@@ -131,12 +136,10 @@ fn a_saved_trade_state_that_names_what_does_not_exist_is_refused() {
         });
     }));
     assert!(broken(&|s| {
+        s.trade.vehicles = 1;
         s.places[0].trade.vehicles.push(Vehicle {
-            number: 1,
             kind: kinds,
-            pop: 0,
-            free: true,
-            materials: None,
+            ..Vehicle::given(&rules, (1, 0, 0), |_| true).unwrap()
         });
     }));
     assert!(broken(&|s| {
@@ -209,13 +212,10 @@ fn saved_trade_state() -> (Rules, EconomyState) {
             .unwrap();
     }
     run_trade_hour(&rules, &mut state, at(14, 8)).unwrap();
-    state.places[0].trade.vehicles.push(Vehicle {
-        number: 1,
-        kind: 0,
-        pop: 0,
-        free: true,
-        materials: None,
-    });
+    state.places[0]
+        .trade
+        .vehicles
+        .push(Vehicle::given(&rules, (1, 0, 0), |_| true).unwrap());
     state.trade.vehicles = 1;
     trade::count_days_away(&mut state.places[0]);
     validate_trade_state(&rules, &state).unwrap();
@@ -244,35 +244,45 @@ fn every_saved_trade_field_is_checked_against_its_whole_domain() {
     assert!(refused(&|s| s.trade.vehicles = 0));
     assert!(refused(&|s| s.trade.jobs = 1));
     // Numbers: unique across the economy, in range, increasing.
-    assert!(refused(&|s| s.places[0].trade.vehicles.push(Vehicle {
-        number: 1,
-        kind: 0,
-        pop: 0,
-        free: true,
-        materials: None
-    })));
+    assert!(refused(&|s| s.places[0]
+        .trade
+        .vehicles
+        .push(Vehicle::given(&rules, (1, 0, 0), |_| true).unwrap())));
     assert!(refused(&|s| jobs_of(s)[1].number = jobs_of(s)[0].number));
     assert!(refused(&|s| jobs_of(s)[0].number = 0));
     // Indices and dimensions.
     let kinds = u32::try_from(rules.vehicles.len()).unwrap();
     assert!(refused(&|s| jobs_of(s)[0].kind = JobKind::Build {
         vehicle: kinds,
-        trip: None
+        trip: None,
+        parts: Vec::new(),
     }));
     assert!(refused(&|s| jobs_of(s)[0].pop = 99));
     assert!(refused(&|s| s.places[0].trade.vehicles[0].kind = kinds));
     assert!(refused(&|s| s.places[0].trade.vehicles[0].pop = 99));
-    assert!(refused(&|s| s.places[0].trade.vehicles[0].materials =
-        Some(VehicleMaterials {
-            goods: vec![],
-            animals: vec![]
-        })));
+    // What a vehicle is made of, and its team: the kind's own, each animal at most once.
+    assert!(refused(&|s| s.places[0].trade.vehicles[0].parts.clear()));
+    assert!(refused(
+        &|s| s.places[0].trade.vehicles[0].parts[0][0].1 += 1
+    ));
+    assert!(refused(&|s| s.places[0].trade.vehicles[0].animals.clear()));
+    assert!(refused(&|s| s.places[0].trade.vehicles[0].animals[0] += 1));
+    assert!(refused(&|s| {
+        let fleece = &mut s.places[0].trade.vehicles[0].fleece;
+        fleece.insert("sheep".into(), 1);
+    }));
     assert!(refused(&|s| {
         jobs_of(s)[0].need_goods.pop();
     }));
     // What a build needs is what its kind is built with; a job holds no more than it needs.
     assert!(refused(&|s| jobs_of(s)[1].need_animals[0] = 1));
     assert!(refused(&|s| jobs_of(s)[1].stock[0] = 1));
+    assert!(refused(&|s| {
+        let JobKind::Build { parts, .. } = &mut jobs_of(s)[1].kind else {
+            unreachable!();
+        };
+        parts.clear();
+    }));
     // Hands: the build's own count, in buildings that exist, ordered, each within what the pop works there, paid in real goods.
     let with_hands = |change: &dyn Fn(&mut Hands)| {
         refused(&|s| {

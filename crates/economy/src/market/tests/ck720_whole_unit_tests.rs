@@ -1,5 +1,6 @@
 //! CK-720: a payment in whole units is also fair when it is worth no more than the buyer's bid.
 
+use super::ck656_fair_payment_tests::{Paid, plain};
 use super::*;
 use crate::fixtures::settle_the_rest;
 use crate::market::fair_payment::{Basket, PayGood, Terms, search};
@@ -13,12 +14,12 @@ fn find(
     (price, bid): (u128, u128),
     start: u64,
     check: impl Fn(u64, &Basket) -> bool,
-) -> (Option<(u64, Basket, u128)>, Vec<u64>) {
+) -> (Option<(u64, Paid, u128)>, Vec<u64>) {
     let goods = goods
         .iter()
         .enumerate()
         .map(|(good, &(worth, most))| PayGood {
-            good,
+            ware: good.into(),
             worth,
             most,
             held: false,
@@ -32,7 +33,7 @@ fn find(
         false,
         |q, basket, value| {
             checked.push(q);
-            Ok(check(q, basket).then(|| (q, basket.clone(), value)))
+            Ok(check(q, basket).then(|| (q, plain(basket), value)))
         },
     );
     (found.unwrap(), checked)
@@ -84,11 +85,15 @@ fn ck720_a_payment_may_reach_the_bid_where_none_is_within_a_tenth() {
 #[test]
 fn ck720_one_payment_decides_an_amount_and_the_tries_stay_bounded() {
     let dear_honey: &[_] = &[(173, 10), (80, 5)];
-    let (found, checked) = find(dear_honey, (50, 150), 4, |_, basket| *basket != [(1, 3)]);
+    let (found, checked) = find(dear_honey, (50, 150), 4, |_, basket| {
+        plain(basket) != [(1, 3)]
+    });
     assert_eq!(found, Some((3, vec![(1, 2)], 150)));
     assert_eq!(checked, [4, 3]);
     // Two units for five are refused, and the four that one unit pays for exactly are still found.
-    let (found, checked) = find(&[(100, 2)], (25, 60), 5, |_, basket| *basket != [(0, 2)]);
+    let (found, checked) = find(&[(100, 2)], (25, 60), 5, |_, basket| {
+        plain(basket) != [(0, 2)]
+    });
     assert_eq!(found, Some((4, vec![(0, 1)], 100)));
     assert_eq!(checked, [5, 4]);
 
@@ -217,6 +222,8 @@ fn offer(group: &mut GroupMarket<'_>, seller: usize, good: usize, bids: Vec<Bid>
         seller: resident(group, seller),
         local_place: 0,
         good,
+        pm: 1000,
+        animals: Vec::new(),
         ask: 50,
         amount: 4,
         bids,
@@ -235,7 +242,7 @@ fn visitor(group: &GroupMarket<'_>) -> usize {
 }
 
 /// A deal's amount, price, value and payment.
-type Deal = (u64, u128, u128, Basket);
+type Deal = (u64, u128, u128, Paid);
 
 fn deals(group: &GroupMarket<'_>) -> Vec<Deal> {
     let fills = group.trace.iter();

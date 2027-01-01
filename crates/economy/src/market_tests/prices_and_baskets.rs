@@ -437,6 +437,7 @@ fn non_monotone_quantity_from_bid_turn_through_fill() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: need,
@@ -525,6 +526,7 @@ fn infeasible_runner_up_dropped_before_setting_price() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: need,
@@ -699,6 +701,7 @@ fn hardwood_for_funded_cart_job_beside_heat_order_in_tier_order() {
             kind: JobKind::Build {
                 vehicle: 0,
                 trip: None,
+                parts: Vec::new(),
             },
             made: 0,
             need_goods: need,
@@ -866,6 +869,7 @@ fn two_buyers_different_baskets_one_partly_used_earlier_and_requoted_lower() {
             kind: JobKind::Build {
                 vehicle: 0,
                 trip: None,
+                parts: Vec::new(),
             },
             made: 0,
             need_goods: need,

@@ -17,6 +17,18 @@ pub(crate) struct PersonView {
     pub paid: Vec<(String, u64)>,
     pub roles: Vec<(String, u64)>,
 }
+/// The animals of one species that pull a vehicle (CK-882).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TeamView {
+    pub species: String,
+    pub heads: u64,
+    /// How many the vehicle needs to leave.
+    pub full: u64,
+    /// Whole points out of a thousand, of those that live.
+    pub condition: u32,
+    /// The part of their need that they ate on their last day, in thousandths; none before their first day.
+    pub fed_pm: Option<u16>,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct VehicleView {
     pub number: u64,
@@ -29,7 +41,13 @@ pub(crate) struct VehicleView {
     pub capacity_ml: u64,
     pub carrier: Option<u64>,
     pub owner: String,
-    pub materials: Option<Vec<(String, u64)>>,
+    /// Whether it was given complete, so that nobody spent what it is made of.
+    pub given: bool,
+    /// What it is made of.
+    pub materials: Vec<(String, u64)>,
+    /// What of that comes back when it is taken apart.
+    pub gives_back: Vec<(String, u64)>,
+    pub team: Vec<TeamView>,
     pub carried_g: Option<u64>,
     pub carried_ml: Option<u64>,
     pub crew_fewest: u64,
@@ -111,24 +129,34 @@ pub(crate) fn vehicle_base_cached(
 ) -> Option<VehicleView> {
     let kind_index = owned.kind as usize;
     let kind = rules.vehicles.get(kind_index)?;
-    let materials = owned.materials.as_ref().map(|m| {
-        let mut items: Vec<_> = rules
-            .goods
-            .iter()
-            .zip(&m.goods)
-            .filter(|(_, n)| **n > 0)
-            .map(|(good, n)| (good.id.clone(), *n))
-            .collect();
-        items.extend(
-            rules
-                .herd_species
-                .iter()
-                .zip(&m.animals)
-                .filter(|(_, n)| **n > 0)
-                .map(|(animal, n)| (animal.animal.clone(), *n)),
-        );
-        items
-    });
+    let goods = |units: &[u64]| {
+        let named = rules.goods.iter().zip(units);
+        let some = named.filter(|(_, units)| **units > 0);
+        some.map(|(good, units)| (good.id.clone(), *units))
+            .collect::<Vec<_>>()
+    };
+    let mut spent = vec![0_u64; rules.goods.len()];
+    for &(good, units) in owned.parts.iter().flatten() {
+        *spent.get_mut(good as usize)? += units;
+    }
+    let team = rules
+        .herd_species
+        .iter()
+        .zip(&owned.animals)
+        .zip(owned.missing(rules))
+        .enumerate()
+        .filter(|(_, ((_, heads), lacks))| **heads > 0 || *lacks > 0)
+        .map(|(index, ((species, heads), lacks))| {
+            let condition = owned.conditions.of(index);
+            TeamView {
+                species: species.animal.clone(),
+                heads: *heads,
+                full: *heads + lacks,
+                condition: condition.points / 1000,
+                fed_pm: (condition.fed_on > 0).then_some(condition.fed_pm),
+            }
+        })
+        .collect();
     let wear = cache
         .and_then(|c| c.wear.get(kind_index))
         .cloned()
@@ -151,7 +179,10 @@ pub(crate) fn vehicle_base_cached(
         capacity_ml: kind.carries_ml,
         carrier: None,
         owner: place.pops.get(owned.pop as usize)?.kind.clone(),
-        materials,
+        given: owned.gift,
+        materials: goods(&spent),
+        gives_back: goods(&owned.gives_back(rules)),
+        team,
         carried_g: kind.carried_g,
         carried_ml: kind.carried_ml,
         crew_fewest: kind.crew_fewest,

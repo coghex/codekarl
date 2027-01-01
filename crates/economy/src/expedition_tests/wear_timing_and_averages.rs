@@ -550,8 +550,11 @@ fn ck480_waiting_and_away_daily_reference() {
         // CK-886 adds `herd_starved` and `held_starved` to the ledger. Nothing else moves.
         // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
         // CK-887 adds a good, hay, `open_feed` to each home and `feed_opened` to the ledger, all empty. Nothing else moves.
-        assert_eq!(hash(&format!("{candidate:?}")), 7_285_718_452_809_332_187);
-        assert_eq!(hash(&format!("{ledger:?}")), 5_912_223_704_547_839_824);
+        // CK-882 replaces the one `materials` of a vehicle by its `parts` and `gift`, and adds its `animals`, `fleece` and `conditions`.
+        // Nothing else moves.
+        assert_eq!(hash(&format!("{candidate:?}")), 2_275_077_259_313_492_488);
+        // CK-882 adds `taken_apart` to the ledger, here nothing. Nothing else moves.
+        assert_eq!(hash(&format!("{ledger:?}")), 14_298_064_871_012_552_268);
     }
 }
 

@@ -249,6 +249,7 @@ fn funded_household_oats_are_received_before_a_waiting_jobs_oats() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: needs,
@@ -301,6 +302,7 @@ fn a_full_household_is_skipped_for_the_funded_part_of_a_job() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: needs,

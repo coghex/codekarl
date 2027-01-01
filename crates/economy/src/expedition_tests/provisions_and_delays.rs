@@ -12,13 +12,7 @@ fn three_carrier_convoy() -> (Rules, EconomyState, Plan) {
     let fleet = vehicles(&rules, &["hand_cart", "ox_cart", "covered_wagon"]);
     state.places[0].trade.vehicles = fleet
         .iter()
-        .map(|v| Vehicle {
-            number: v.number,
-            kind: v.kind,
-            pop: u32::try_from(PEASANT).unwrap(),
-            free: true,
-            materials: None,
-        })
+        .map(|v| Vehicle::given(&rules, (v.number, v.kind as usize, PEASANT), |_| true).unwrap())
         .collect();
     state.trade.vehicles = 3;
     state.places[0].pops[PEASANT].workers = 3;

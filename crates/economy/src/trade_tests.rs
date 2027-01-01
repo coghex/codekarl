@@ -38,6 +38,7 @@ mod population_accounting;
 mod quitter_selection;
 mod save_validation;
 mod support;
+mod teams;
 mod vehicle_builds;
 
 use support::{

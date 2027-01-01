@@ -558,8 +558,12 @@ pub(super) fn settle_batch_method(
                     .iter()
                     .position(|good| good.id == *animal)
                     .ok_or_else(|| missing_data("recipe.forecast".into(), "unknown animal good"))?;
-                let output_value = priced_outputs(rules, prices, &item.outputs_milli)?;
-                if output_value <= ExactRatio::from(prices[animal_good]) {
+                let condition = building.recipe_state.conditions.points(species);
+                let gives =
+                    crate::herd_condition::carcass_milli(rules, &item.outputs_milli, condition);
+                let alive = crate::herd_condition::worth(prices[animal_good], condition);
+                let output_value = priced_outputs(rules, prices, &gives)?;
+                if output_value <= ExactRatio::from(alive) {
                     continue;
                 }
                 let work_per_head = ExactRatio::new(
@@ -567,10 +571,6 @@ pub(super) fn settle_batch_method(
                     BigInt::from(1000) * BigInt::from(item.input_units),
                 );
                 let line = herd_standard_level(rules, soft_limits[species].unwrap_or(0));
-                let condition = building.recipe_state.conditions.points(species);
-                let healthy = condition == crate::herd_condition::FULL;
-                let gives =
-                    crate::herd_condition::carcass_milli(rules, &item.outputs_milli, condition);
                 while *capacity > zero()
                     && building.herds[species] > 0
                     && business_surplus.as_ref().map_or_else(
@@ -606,7 +606,7 @@ pub(super) fn settle_batch_method(
                     {
                         crate::daily_recipe::add_fleece(definition, &mut carcass, taken)?;
                     }
-                    let output_value = if taken == 0 && healthy {
+                    let output_value = if taken == 0 {
                         output_value.clone()
                     } else {
                         carcass_value(rules, prices, &carcass)?
@@ -629,7 +629,7 @@ pub(super) fn settle_batch_method(
                     )?;
                     if let Some(trace) = trace.as_deref_mut() {
                         let fraction = &spent / &work_per_head;
-                        let price = ExactRatio::from(prices[animal_good]);
+                        let price = ExactRatio::from(alive);
                         let last = trace.consume_cut(
                             method_index,
                             &spent,

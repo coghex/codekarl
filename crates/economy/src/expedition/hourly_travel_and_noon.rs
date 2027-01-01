@@ -478,7 +478,7 @@ pub(super) fn unload(
             .iter_mut()
             .find(|home| home.number == vehicle.number)
         {
-            home.free = true;
+            home.back_home();
         }
     }
     if nobody {

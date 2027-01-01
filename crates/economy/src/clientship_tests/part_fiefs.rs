@@ -118,3 +118,35 @@ fn a_new_fief_is_the_least_of_size_spare_and_room_and_an_empty_lord_is_passed_ov
         );
     }
 }
+
+#[test]
+fn ck881_the_render_of_a_fief_is_measured_on_what_the_given_animals_are_worth() {
+    let rules = fixtures::shipped();
+    let cattle = species_index(&rules, "cattle");
+    let today = date(768, 11, 1);
+    let now = GameTime::from_date(today).unwrap().hours();
+    let render = |points| {
+        let mut state = world(&rules, [8, 0], 30, 1);
+        let condition = crate::herd_condition::Condition {
+            points,
+            ..Default::default()
+        };
+        let conditions = &mut state.places[0].buildings[0].recipe_state.conditions;
+        conditions.set(cattle, condition);
+        contracts::run_noon_stage(&rules, &mut state, today, &BTreeMap::new(), now).unwrap();
+        let record = state.contracts.records.values().next().unwrap();
+        let heads = record.directions[0].initial.iter().map(|row| row.value);
+        assert_eq!(heads.collect::<Vec<_>>(), [8]);
+        let term = record.directions[1].term.iter();
+        term.map(|row| row.value.base_millionths)
+            .collect::<Vec<_>>()
+    };
+    let (healthy, half) = (render(1_000_000), render(500_000));
+    assert!(!healthy.is_empty());
+    for (healthy, half) in healthy.iter().zip(&half) {
+        assert!(
+            (healthy * 3 / 4).abs_diff(*half) <= healthy / 10_000 + 1,
+            "{healthy} {half}"
+        );
+    }
+}

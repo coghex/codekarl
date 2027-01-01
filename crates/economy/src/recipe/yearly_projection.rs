@@ -200,7 +200,9 @@ pub(crate) fn yearly_butcher_value(
                 .iter()
                 .position(|good| good.id == rules.herd_species[index].animal)
                 .ok_or_else(|| missing_data("recipe.forecast".into(), "animal price missing"))?;
-            value -= BigInt::from(count) * BigInt::from(prices[animal]);
+            let points = projected.recipe_state.conditions.points(index);
+            let live = crate::herd_condition::worth(prices[animal], points);
+            value -= BigInt::from(count) * BigInt::from(live);
         }
         if month == 12 {
             month = 1;
@@ -713,7 +715,9 @@ pub(super) fn yearly_recipe_projection_inner(
                 .iter()
                 .position(|good| good.id == rules.herd_species[index].animal)
                 .ok_or_else(|| missing_data("recipe.forecast".into(), "animal price missing"))?;
-            value -= BigInt::from(count) * BigInt::from(prices[animal]);
+            let points = projected.recipe_state.conditions.points(index);
+            let live = crate::herd_condition::worth(prices[animal], points);
+            value -= BigInt::from(count) * BigInt::from(live);
         }
         if month == 12 {
             month = 1;

@@ -898,35 +898,38 @@ pub(super) fn draw_and_burn_with_locks(
         }
     }
     assign_comfort_with_locks(rules, place, locks)?;
-    let pop = &mut place.pops[pop_index];
-    let mut balance = u128::from(pop.consumption.hearth_milli);
-    for &index in &ranking {
-        if balance >= need {
+    let mut balance = u128::from(place.pops[pop_index].consumption.hearth_milli);
+    open_for_fire(
+        rules,
+        place,
+        pop_index,
+        &ranking,
+        (need, &mut balance),
+        ledger,
+        locks,
+    )?;
+    // With nothing else left to burn today, a home burns the wood of its vehicles, one after the other (CK-882).
+    while balance < need {
+        let fire = crate::trade::Need::Fire;
+        let found = crate::trade::to_take_apart(rules, place, pop_index, fire, need - balance)?;
+        let Some(vehicle) = found else {
             break;
-        }
-        let supply = rules.goods[index].category_supplied("fuel", 1);
-        let available = locks
-            .personal_available(pop_index, index, pop.stock[index])
-            .ok_or_else(|| missing_data("fuel.estate".into(), "invalid personal lock"))?;
-        let opened = (need - balance).div_ceil(supply).min(u128::from(available));
-        let opened = u64::try_from(opened)
-            .map_err(|_| missing_data("fuel.burn".to_owned(), "opened exceeds u64"))?;
-        let mut consumed_age = crate::spoilage::Ages::default();
-        let key = u32::try_from(index)
-            .map_err(|_| missing_data("fuel.spoilage".into(), "good index overflow"))?;
-        pop.consumption
-            .stock_spoilage
-            .transfer(&mut consumed_age, key, pop.stock[index], opened, 0, 1)
-            .ok_or_else(|| missing_data("fuel.spoilage".into(), "invalid opened fuel age"))?;
-        pop.stock[index] -= opened;
-        ledger.opened[index] = ledger.opened[index]
-            .checked_add(opened)
-            .ok_or_else(|| missing_data("fuel.burn".to_owned(), "ledger overflow"))?;
-        ledger.record_culture_opening(&pop.culture, index, opened)?;
-        balance = balance
-            .checked_add(u128::from(opened) * supply)
-            .ok_or_else(|| missing_data("fuel.burn".to_owned(), "balance overflow"))?;
+        };
+        let now = place.now.hours();
+        let (parts, team) = crate::trade::take_apart(rules, place, vehicle, fire, now)?;
+        ledger.count_taken_apart(&parts)?;
+        crate::trade::let_go(rules, place, pop_index, team, now)?;
+        open_for_fire(
+            rules,
+            place,
+            pop_index,
+            &ranking,
+            (need, &mut balance),
+            ledger,
+            locks,
+        )?;
     }
+    let pop = &mut place.pops[pop_index];
     let burned = balance.min(need);
     pop.consumption.hearth_milli = u64::try_from(balance - burned)
         .map_err(|_| missing_data("fuel.hearth".to_owned(), "balance exceeds u64"))?;
@@ -952,6 +955,49 @@ pub(super) fn draw_and_burn_with_locks(
         .checked_add(burned)
         .ok_or_else(|| missing_data("fuel.burned_month".to_owned(), "total overflow"))?;
     burn_comfort(rules, pop, &ranking, ledger, degree_hours)
+}
+
+/// Opens fuel of a pop's own store, in the order of `ranking`, until `balance` covers today's `need` or none is left.
+fn open_for_fire(
+    rules: &Rules,
+    place: &mut PlaceState,
+    pop_index: usize,
+    ranking: &[usize],
+    (need, balance): (u128, &mut u128),
+    ledger: &mut DailyConsumptionLedger,
+    locks: &crate::contracts::PlaceEstateLocks,
+) -> Result<(), DataError> {
+    let pop = &mut place.pops[pop_index];
+    for &index in ranking {
+        if *balance >= need {
+            break;
+        }
+        let supply = rules.goods[index].category_supplied("fuel", 1);
+        let available = locks
+            .personal_available(pop_index, index, pop.stock[index])
+            .ok_or_else(|| missing_data("fuel.estate".into(), "invalid personal lock"))?;
+        let opened = (need - *balance)
+            .div_ceil(supply)
+            .min(u128::from(available));
+        let opened = u64::try_from(opened)
+            .map_err(|_| missing_data("fuel.burn".to_owned(), "opened exceeds u64"))?;
+        let mut consumed_age = crate::spoilage::Ages::default();
+        let key = u32::try_from(index)
+            .map_err(|_| missing_data("fuel.spoilage".into(), "good index overflow"))?;
+        pop.consumption
+            .stock_spoilage
+            .transfer(&mut consumed_age, key, pop.stock[index], opened, 0, 1)
+            .ok_or_else(|| missing_data("fuel.spoilage".into(), "invalid opened fuel age"))?;
+        pop.stock[index] -= opened;
+        ledger.opened[index] = ledger.opened[index]
+            .checked_add(opened)
+            .ok_or_else(|| missing_data("fuel.burn".to_owned(), "ledger overflow"))?;
+        ledger.record_culture_opening(&pop.culture, index, opened)?;
+        *balance = balance
+            .checked_add(u128::from(opened) * supply)
+            .ok_or_else(|| missing_data("fuel.burn".to_owned(), "balance overflow"))?;
+    }
+    Ok(())
 }
 
 /// What each building protects of its stock from the homes, with what estates hold in it left out.

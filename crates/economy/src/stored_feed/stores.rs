@@ -27,8 +27,9 @@ pub(crate) struct Reserved {
     eaters: Vec<Eater>,
     lots: Vec<Lot>,
     pools: Vec<Pool>,
-    /// How many of the pools, the first ones, are the feed of one building for its own herd.
-    own: usize,
+    /// How many of the pools, the first ones, give no more than was promised out of each lot: those for the teams of vehicles, and the
+    /// feed of one building for its own herd.
+    promised: usize,
     awards: Vec<Vec<Award>>,
     /// What each pool was to give by lot.
     given: Vec<BTreeMap<usize, u128>>,
@@ -90,9 +91,9 @@ fn any_feed(place: &PlaceState, table: &Table) -> bool {
             .any(|pop| some(&pop.stock) || !pop.consumption.open_feed.is_empty())
 }
 
-/// Set feed aside for the animals that grazing leaves hungry. Each building's own free feed goes to its own herd first. Then what is left
-/// of the owners' shares in buildings, of their accounts and of their own stores goes to all the herds and lots that are theirs, and what
-/// the fewest groups may have goes first.
+/// Set feed aside for the animals that grazing leaves hungry. What a pop has goes to the teams of its vehicles first (CK-882). Then each
+/// building's own free feed goes to its own herd. What is left of the owners' shares in buildings, of their accounts and of their own
+/// stores goes to all the herds and lots that are theirs, and what the fewest groups may have goes first.
 ///
 /// `place` has nothing that is held for another use. Its `free` units count for every feed but grain. Of grain only what the homes' own
 /// plans leave free is offered, and only if it is `with_grain`.
@@ -120,7 +121,9 @@ pub(crate) fn reserve(
     let mut theirs = vec![Vec::new(); place.pops.len()];
     for (index, eater) in eaters.iter().enumerate() {
         match eater.home {
-            Home::Lot { pop, .. } => theirs.get_mut(pop).ok_or_else(fail)?.push(index),
+            Home::Lot { pop, .. } | Home::Team { pop, .. } => {
+                theirs.get_mut(pop).ok_or_else(fail)?.push(index);
+            }
             Home::Building(building) => {
                 for (pop, groups) in theirs.iter_mut().enumerate() {
                     if share(building, pop) > 0 {
@@ -136,14 +139,14 @@ pub(crate) fn reserve(
         BTreeMap::new()
     };
     let lots = lots(rules, place, &table, &theirs, &owners, (free, &grain))?;
-    let (pools, own) = pools(rules, place, &eaters, &theirs, &lots)?;
+    let (pools, promised) = pools(rules, place, &eaters, &theirs, &lots)?;
     let (awards, given) = offer::offer(rules, &table, prices, &eaters, &pools, &lots)?;
     Ok(Some(Reserved {
         table,
         eaters,
         lots,
         pools,
-        own,
+        promised,
         awards,
         given,
     }))
@@ -225,8 +228,8 @@ fn lots(
     Ok(lots)
 }
 
-/// The pools in the order in which they are offered, and how many of them are a building's feed for its own herd. Each gives what is open
-/// first, and then whole units out of the store where they spoil fastest.
+/// The pools in the order in which they are offered, and how many of them are for teams or are a building's feed for its own herd. Each
+/// gives what is open first, and then whole units out of the store where they spoil fastest.
 fn pools(
     rules: &Rules,
     place: &PlaceState,
@@ -234,6 +237,7 @@ fn pools(
     theirs: &[Vec<usize>],
     lots: &[Lot],
 ) -> Result<(Vec<Pool>, usize), DataError> {
+    let (first, theirs) = by_turn(place, eaters, theirs);
     let mut herds = BTreeMap::<usize, Vec<usize>>::new();
     for (index, eater) in eaters.iter().enumerate() {
         if let Home::Building(building) = eater.home {
@@ -259,8 +263,37 @@ fn pools(
         }
         Pool { eaters, rows }
     });
-    let mut pools = own.collect::<Vec<_>>();
-    let own = pools.len();
+    let own = own.collect::<Vec<_>>();
+    let mut pools = shared_pools(rules, place, &first, lots)?;
+    pools.extend(own);
+    let promised = pools.len();
+    pools.extend(shared_pools(rules, place, &theirs, lots)?);
+    Ok((pools, promised))
+}
+
+/// The groups that each pop's feed may go to, parted into those in harness, which come first, and the others.
+fn by_turn(
+    place: &PlaceState,
+    eaters: &[Eater],
+    theirs: &[Vec<usize>],
+) -> (Vec<Vec<usize>>, Vec<Vec<usize>>) {
+    let parted = theirs.iter().map(|groups| {
+        let groups = groups.iter().copied();
+        groups.partition(|&group| eaters[group].home.in_harness(place))
+    });
+    parted.unzip()
+}
+
+/// The feed of each pop for the groups that are `theirs`, that of pops with the same groups together.
+fn shared_pools(
+    rules: &Rules,
+    place: &PlaceState,
+    theirs: &[Vec<usize>],
+    lots: &[Lot],
+) -> Result<Vec<Pool>, DataError> {
+    if theirs.iter().all(Vec::is_empty) {
+        return Ok(Vec::new());
+    }
     let place_of = |at| match at {
         GrainPlace::Share(building) => (building, 0),
         GrainPlace::Account(building) => (building, 1),
@@ -290,6 +323,7 @@ fn pools(
         let first = lots.iter().map(|((_, _, at, pop), _)| (*at, *pop)).min();
         (eaters.len(), first)
     });
+    let mut pools = Vec::with_capacity(shared.len());
     for (eaters, lots_of) in shared {
         let mut rows = BTreeMap::<usize, Rows>::new();
         for (_, index) in lots_of {
@@ -299,7 +333,7 @@ fn pools(
         let eaters = eaters.to_vec();
         pools.push(Pool { eaters, rows });
     }
-    Ok((pools, own))
+    Ok(pools)
 }
 
 /// What a store loses of a good in a day, in millionths.
@@ -354,7 +388,7 @@ impl Reserved {
         for ((number, good), ticks) in wanted {
             let (pool, given) = (&self.pools[number], &self.given[number]);
             let (rows, unit) = (&pool.rows[&good], unit_ticks(rules, good)?.into());
-            let from = if number < self.own {
+            let from = if number < self.promised {
                 let promised = |lot| given.get(&lot).copied().unwrap_or(0);
                 offer::draw_promised(&self.lots, rows, unit, ticks, promised)?
             } else {

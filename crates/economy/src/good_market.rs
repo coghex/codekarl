@@ -678,6 +678,7 @@ mod tests {
             kind: crate::JobKind::Build {
                 vehicle: 0,
                 trip: None,
+                parts: Vec::new(),
             },
             made: 0,
             need_goods: vec![0; rules.goods.len()],

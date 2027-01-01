@@ -97,6 +97,8 @@ pub struct DailyConsumptionLedger {
     pub butchered: Vec<u64>,
     /// Units that homes made from their meals, including units that did not fit (CK-875).
     pub made: Vec<u64>,
+    /// Units that came out of vehicles that homes took apart (CK-882).
+    pub taken_apart: Vec<u64>,
     /// Whole units opened into their benefit and hunger balances.
     pub opened: Vec<u64>,
     /// Whole units consumed by zero-hunger ticking.
@@ -137,12 +139,22 @@ impl DailyConsumptionLedger {
         Self {
             butchered: vec![0; rules.goods.len()],
             made: vec![0; rules.goods.len()],
+            taken_apart: vec![0; rules.goods.len()],
             opened: vec![0; rules.goods.len()],
             ticked: vec![0; rules.goods.len()],
             lost: vec![0; rules.goods.len()],
             herd_slaughter: vec![0; rules.herd_species.len()],
             ..Self::default()
         }
+    }
+
+    /// Count what came out of a vehicle that was taken apart, by good.
+    pub(super) fn count_taken_apart(&mut self, parts: &[u64]) -> Result<(), DataError> {
+        for (good, &units) in parts.iter().enumerate().filter(|(_, units)| **units > 0) {
+            let entry = "ledger.daily.taken_apart";
+            super::add_daily_good(&mut self.taken_apart, good, units, entry)?;
+        }
+        Ok(())
     }
 
     /// Add a place's contributions to a speculative running ledger.
@@ -153,6 +165,7 @@ impl DailyConsumptionLedger {
             stock_before: _,
             butchered,
             made,
+            taken_apart,
             opened,
             ticked,
             lost,
@@ -174,6 +187,7 @@ impl DailyConsumptionLedger {
         for (totals, amounts) in [
             (&mut self.butchered, butchered),
             (&mut self.made, made),
+            (&mut self.taken_apart, taken_apart),
             (&mut self.opened, opened),
             (&mut self.ticked, ticked),
             (&mut self.lost, lost),

@@ -1,7 +1,8 @@
 //! Held contracts, keeper debts, alms, and release of settled estates.
 
+use super::closeout::{lot_value, pay_taken, transfer_counted};
 use super::{
-    CloseoutHost, ContractBook, EstateHold, Resource, SettlementHost, WorldAssets,
+    AnimalLot, CloseoutHost, ContractBook, EstateHold, Resource, SettlementHost, WorldAssets,
     settle_estate_direction,
 };
 
@@ -123,23 +124,10 @@ impl SettlementHost for EstateAssets<'_> {
                 units
             }
             Resource::Herd(index) => {
-                let taken = next
-                    .hold
-                    .draw_herd(
-                        next.world.rules,
-                        &mut next.world.state.places[place],
-                        index,
-                        requested,
-                    )
-                    .ok_or("estate herd draw failed")?;
-                next.reconcile_spent_locks(&before, place)
-                    .ok_or("estate locks inconsistent")?;
-                next.world.receive_herd_payment(
-                    receiver,
-                    usize::try_from(index).map_err(|_| "invalid contract herd")?,
-                    taken,
-                )?;
-                taken.heads
+                let taken = self.held_herd(index, requested)?;
+                self.transfer_herd(receiver, index, &taken)?;
+                let heads = crate::animal_lots::heads(&taken);
+                return u64::try_from(heads).map_err(|_| "contract herd overflow");
             }
         };
         *self = next;
@@ -168,15 +156,80 @@ impl CloseoutHost for EstateAssets<'_> {
             Resource::Good(good) => hold.draw_good(&mut next, good, u64::MAX),
             Resource::Herd(species) => hold
                 .draw_herd(self.world.rules, &mut next, species, u64::MAX)
-                .map(|taken| taken.heads),
+                .and_then(|taken| taken.heads().ok()),
         }
         .ok_or("estate availability check failed")
+    }
+    fn lots(&self, payer: u64, resource: Resource) -> Result<Vec<AnimalLot>, &'static str> {
+        match resource {
+            Resource::Good(_) => Ok(vec![AnimalLot::counted(self.available(payer, resource)?)]),
+            Resource::Herd(_) if payer != self.hold.pop => Err("invalid estate payer"),
+            Resource::Herd(species) => self.held_herd(species, u64::MAX),
+        }
+    }
+    fn transfer_lots(
+        &mut self,
+        payer: u64,
+        receiver: u64,
+        resource: Resource,
+        lots: &[AnimalLot],
+    ) -> Result<(), &'static str> {
+        match resource {
+            Resource::Good(_) => transfer_counted(self, payer, receiver, resource, lots),
+            Resource::Herd(_) if payer != self.hold.pop => Err("invalid estate payer"),
+            Resource::Herd(index) => self.transfer_herd(receiver, index, lots),
+        }
+    }
+}
+
+impl EstateAssets<'_> {
+    /// The first `most` animals that are held for the estate, in the order in which they are drawn.
+    fn held_herd(&self, species: u32, most: u64) -> Result<Vec<AnimalLot>, &'static str> {
+        let (place, _) = self
+            .world
+            .location(self.hold.pop)
+            .ok_or("estate payer missing")?;
+        let mut next = self.world.state.places[place].clone();
+        let taken = self
+            .hold
+            .clone()
+            .draw_herd(self.world.rules, &mut next, species, most)
+            .ok_or("estate availability check failed")?;
+        Ok(taken.lots())
+    }
+
+    /// These animals that are held for the estate to its creditor, who gets them all at once.
+    fn transfer_herd(
+        &mut self,
+        receiver: u64,
+        index: u32,
+        lots: &[AnimalLot],
+    ) -> Result<(), &'static str> {
+        let mut next = self.clone();
+        let payer = self.hold.pop;
+        let (place, _) = self.world.location(payer).ok_or("estate payer missing")?;
+        let before = self.hold.clone();
+        let taken = next
+            .hold
+            .draw_herd_lots(
+                next.world.rules,
+                &mut next.world.state.places[place],
+                index,
+                lots,
+            )
+            .ok_or("estate herd draw failed")?;
+        next.reconcile_spent_locks(&before, place)
+            .ok_or("estate locks inconsistent")?;
+        let species = usize::try_from(index).map_err(|_| "invalid contract herd")?;
+        next.world.receive_herd_payment(receiver, species, taken)?;
+        *self = next;
+        Ok(())
     }
 }
 
 // Keeper debts are valued claims, so exhaust each estate source before trying
 // the next, ranking the goods in that source by unit value.
-fn settle_keeper_debt_estate(
+pub(super) fn settle_keeper_debt_estate(
     assets: &mut EstateAssets<'_>,
     debtor: u64,
     creditor: u64,
@@ -196,35 +249,44 @@ fn settle_keeper_debt_estate(
         if source != 2 {
             assets.hold.accounts.clear();
         }
-        let mut goods = assets
-            .substitutable()
-            .into_iter()
-            .enumerate()
-            .map(|(order, resource)| Ok((resource, assets.unit_value(debtor, resource)?, order)))
-            .collect::<Result<Vec<_>, &'static str>>()?;
-        goods.sort_by_key(|(_, value, order)| (std::cmp::Reverse(*value), *order));
-        for (resource, value, _) in goods {
+        let mut goods = Vec::new();
+        for resource in assets.substitutable() {
+            let value = assets.unit_value(debtor, resource)?;
+            for lot in assets.lots(debtor, resource)? {
+                let value = lot_value(value, lot.pm()).ok_or("debt value overflow")?;
+                goods.push(((resource, lot), value));
+            }
+        }
+        goods.sort_by_key(|(_, value)| std::cmp::Reverse(*value));
+        let mut taken = Vec::new();
+        for ((resource, lot), value) in goods {
             if left == 0 {
                 break;
             }
             if value == 0 {
                 continue;
             }
-            let available = assets.available(debtor, resource)?;
-            let amount = u64::try_from((left / value).min(u128::from(available)))
+            let amount = u64::try_from((left / value).min(u128::from(lot.heads)))
                 .map_err(|_| "debt unit overflow")?;
             if amount == 0 {
                 continue;
             }
-            let paid = assets.transfer(debtor, creditor, resource, amount)?;
+            taken.push((
+                resource,
+                AnimalLot {
+                    heads: amount,
+                    ..lot
+                },
+            ));
             left = left
                 .checked_sub(
-                    u128::from(paid)
+                    u128::from(amount)
                         .checked_mul(value)
                         .ok_or("debt value overflow")?,
                 )
                 .ok_or("debt overpayment")?;
         }
+        pay_taken(assets, debtor, creditor, taken)?;
         let filtered = std::mem::replace(&mut assets.hold, full);
         match source {
             0 => assets.hold.personal = filtered.personal,

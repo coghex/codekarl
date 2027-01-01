@@ -279,6 +279,7 @@ pub(super) fn monthly_herding_value(
     let price = *prices
         .get(good)
         .ok_or_else(|| missing_data("herds.value".into(), "animal price missing"))?;
+    let price = crate::herd_condition::worth(price, conditions.points(index));
     let magnitude = amount(
         &[
             u128::from(room),

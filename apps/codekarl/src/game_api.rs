@@ -2226,6 +2226,8 @@ fn building_table(building: &BuildingView) -> ConfigValue {
                             ("starved", integer(u64::from(herd.state.starved))),
                             ("common_pm", integer(u64::from(herd.state.common_pm))),
                             ("stored_pm", integer(u64::from(herd.state.stored_pm))),
+                            ("healthy_price_milli", integer(herd.prices_milli[0])),
+                            ("price_milli", integer(herd.prices_milli[1])),
                             (
                                 "fed_pm",
                                 fed_pm.map_or(ConfigValue::Bool(false), |fed| {
@@ -4397,6 +4399,7 @@ mod tests {
                         gives_pm: [750, 625, 875, 740],
                         starved: 2,
                     },
+                    prices_milli: [24_000, 19_500],
                 }],
                 store_used_ml: 1_500,
                 store_capacity_ml: 3_500_000,
@@ -4620,6 +4623,8 @@ mod tests {
             ("fed_pm", 812),
             ("common_pm", 112),
             ("stored_pm", 300),
+            ("healthy_price_milli", 24_000),
+            ("price_milli", 19_500),
             ("milk_pm", 750),
             ("births_pm", 625),
             ("meat_pm", 875),

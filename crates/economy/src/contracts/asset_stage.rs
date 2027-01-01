@@ -1,6 +1,9 @@
 //! Stage allowances, stock receipts, and transfers at a place.
 
-use super::{ContractBook, EstateHold, HerdTransfer, PlaceEstateLocks, Resource, whole_share};
+use super::{
+    AnimalLot, Arrivals, ContractBook, EstateHold, HerdTransfer, PlaceEstateLocks, Resource, Stand,
+    whole_share,
+};
 use crate::{
     food_lots::FoodLots,
     food_plan::{GrainPlace, Kept},
@@ -516,7 +519,7 @@ impl PlaceAssetStage {
         Some(self.allowances.remaining(pop_slot, building_slot, resource))
     }
 
-    /// Draw live animals with an extra per-building cap (used by clientship fiefs so herds never drop
+    /// Draw live animals with an extra cap for each building, if there is one (used by clientship fiefs so herds never drop
     /// below their ordinary line or status reserve while still observing stage allowances).
     #[expect(
         clippy::too_many_arguments,
@@ -530,13 +533,13 @@ impl PlaceAssetStage {
         species: usize,
         requested: u64,
         locks: &std::collections::BTreeMap<(u32, Resource), u64>,
-        per_building_cap: &[u64],
-    ) -> Option<HerdTransfer> {
+        per_building_cap: Option<&[u64]>,
+    ) -> Option<Arrivals> {
         let mut next = place.clone();
         let mut stage = self.clone();
         if pop >= next.pops.len()
             || stage.shares.len() != next.buildings.len()
-            || per_building_cap.len() != next.buildings.len()
+            || per_building_cap.is_some_and(|caps| caps.len() != next.buildings.len())
             || stage
                 .shares
                 .iter()
@@ -548,7 +551,7 @@ impl PlaceAssetStage {
         rules.herd_species.get(species)?;
         let pop_slot = u64::try_from(pop).ok()?;
         let mut remaining = requested;
-        let mut leaving = HerdTransfer::default();
+        let mut leaving = Arrivals::default();
         let mut ordered: Vec<_> = next
             .buildings
             .iter()
@@ -570,13 +573,12 @@ impl PlaceAssetStage {
             let building = &mut next.buildings[index];
             let heads = building.herds.get(species)?;
             let unlocked = heads.checked_sub(*locks.get(&(slot, resource)).unwrap_or(&0))?;
-            let capped = unlocked.min(per_building_cap[index]);
+            let capped = per_building_cap.map_or(unlocked, |caps| unlocked.min(caps[index]));
             let amount = stage
                 .allowances
                 .draw(pop_slot, slot, resource, remaining, capped)?;
-            leaving
-                .join(building.take_heads(rules, species, amount).ok()?)
-                .ok()?;
+            let taken = building.take_heads(rules, species, amount).ok()?;
+            leaving.push(Stand::Building(index), taken);
             remaining -= amount;
         }
         *place = next;
@@ -781,51 +783,47 @@ impl PlaceAssetStage {
         species: usize,
         requested: u64,
         locks: &std::collections::BTreeMap<(u32, Resource), u64>,
-    ) -> Option<HerdTransfer> {
+    ) -> Option<Arrivals> {
+        self.draw_herd_capped(rules, place, pop, species, requested, locks, None)
+    }
+
+    /// Draw these animals of an earlier draw, each from where it stood. Nothing is drawn if a herd has come into another condition or can no
+    /// longer give so many (CK-881).
+    pub(super) fn draw_herd_lots(
+        &mut self,
+        rules: &crate::Rules,
+        place: &mut crate::PlaceState,
+        pop: usize,
+        species: usize,
+        lots: &[AnimalLot],
+        locks: &std::collections::BTreeMap<(u32, Resource), u64>,
+    ) -> Option<Arrivals> {
         let mut next = place.clone();
         let mut stage = self.clone();
-        if pop >= next.pops.len()
-            || stage.shares.len() != next.buildings.len()
-            || stage
-                .shares
-                .iter()
-                .any(|shares| shares.len() != next.pops.len())
-        {
-            return None;
-        }
         let resource = Resource::Herd(u32::try_from(species).ok()?);
-        rules.herd_species.get(species)?;
         let pop_slot = u64::try_from(pop).ok()?;
-        let mut remaining = requested;
-        let mut leaving = HerdTransfer::default();
-        let mut ordered: Vec<_> = next
-            .buildings
-            .iter()
-            .enumerate()
-            .filter_map(|(index, building)| {
-                let share = stage.shares[index][pop];
-                (share > 0
-                    && building.storehouse_accounts.is_none()
-                    && species < building.herds.len())
-                .then_some((index, share))
-            })
-            .collect();
-        ordered.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        for (index, _) in ordered {
-            if remaining == 0 {
-                break;
-            }
+        let mut leaving = Arrivals::default();
+        for lot in lots {
+            let Stand::Building(index) = lot.from else {
+                return None;
+            };
             let slot = u32::try_from(index).ok()?;
-            let building = &mut next.buildings[index];
+            let building = next.buildings.get_mut(index)?;
+            if *stage.shares.get(index)?.get(pop)? == 0
+                || building.storehouse_accounts.is_some()
+                || building.recipe_state.conditions.points(species) != lot.points
+            {
+                return None;
+            }
             let heads = building.herds.get(species)?;
             let unlocked = heads.checked_sub(*locks.get(&(slot, resource)).unwrap_or(&0))?;
             let amount = stage
                 .allowances
-                .draw(pop_slot, slot, resource, remaining, unlocked)?;
-            leaving
-                .join(building.take_heads(rules, species, amount).ok()?)
-                .ok()?;
-            remaining -= amount;
+                .draw(pop_slot, slot, resource, lot.heads, unlocked)?;
+            if amount != lot.heads {
+                return None;
+            }
+            leaving.push(lot.from, building.take_heads(rules, species, amount).ok()?);
         }
         *place = next;
         *self = stage;
@@ -993,7 +991,7 @@ impl PlaceAssetStage {
         place: &mut crate::PlaceState,
         pop: usize,
         species: usize,
-        offered: HerdTransfer,
+        mut offered: Arrivals,
     ) -> Option<HerdReceipt> {
         let mut next = place.clone();
         if pop >= next.pops.len()
@@ -1006,13 +1004,13 @@ impl PlaceAssetStage {
             return None;
         }
         rules.herd_species.get(species)?;
-        let mut unplaced = offered;
+        let mut left = offered.heads().ok()?;
         let mut held = HerdTransfer::default();
         // What goes to one herd goes there at once, whether below its standard level or above it.
         let mut coming = vec![HerdTransfer::default(); next.buildings.len()];
         for to_standard in [true, false] {
             for (index, building) in next.buildings.iter().enumerate() {
-                if unplaced.heads == 0 {
+                if left == 0 {
                     break;
                 }
                 if self.shares[index][pop] == 0 {
@@ -1033,8 +1031,9 @@ impl PlaceAssetStage {
                     continue;
                 }
                 let heads = *building.herds.get(species)? + coming[index].heads;
-                let amount = unplaced.heads.min(limit.saturating_sub(heads));
-                let part = unplaced.split(amount).ok()?;
+                let amount = left.min(limit.saturating_sub(heads));
+                let part = offered.take(amount).ok()?;
+                left -= amount;
                 coming[index].join(part).ok()?;
                 held.join(part).ok()?;
             }
@@ -1048,7 +1047,7 @@ impl PlaceAssetStage {
         *place = next;
         Some(HerdReceipt {
             held,
-            unplaced,
+            unplaced: offered.rest().ok()?,
             starved,
         })
     }

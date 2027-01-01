@@ -153,14 +153,11 @@ fn a_hand_cart_is_built_from_the_pops_own_wood_and_people_in_four_hours_and_it_o
             kind: kind(&rules, "hand_cart"),
             pop: u32::try_from(PEASANT).unwrap(),
             free: true,
-            materials: Some(VehicleMaterials {
-                goods: {
-                    let mut goods = vec![0; rules.goods.len()];
-                    goods[wood(&rules)] = 2;
-                    goods
-                },
-                animals: vec![0; rules.herd_species.len()]
-            }),
+            parts: vec![vec![(u32::try_from(wood(&rules)).unwrap(), 2)]],
+            gift: false,
+            animals: vec![0; rules.herd_species.len()],
+            fleece: BTreeMap::new(),
+            conditions: herd_condition::Conditions::default(),
         }]
     );
     assert!(state.places[0].trade.jobs.is_empty(), "the job ends");

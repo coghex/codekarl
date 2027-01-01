@@ -334,20 +334,7 @@ pub(super) fn butcher_emergency_with_locks(
     locks: &contracts::PlaceEstateLocks,
     turn: &mut OwnerTurn<'_>,
 ) -> Result<(), DataError> {
-    let drawable = |rules: &Rules, pop: &PopState| {
-        if locks.is_empty() {
-            return food_energy::drawable_kcal(rules, pop)
-                .ok_or_else(|| missing_data("food.drawable".into(), "invalid food holdings"));
-        }
-        let mut copy = pop.clone();
-        for (good, stock) in copy.stock.iter_mut().enumerate() {
-            *stock = locks
-                .personal_available(pop_index, good, *stock)
-                .ok_or_else(|| missing_data("food.estate".into(), "invalid personal lock"))?;
-        }
-        food_energy::drawable_kcal(rules, &copy)
-            .ok_or_else(|| missing_data("food.drawable".into(), "invalid food holdings"))
-    };
+    let drawable = |rules: &Rules, pop: &PopState| drawable_kcal(rules, pop, pop_index, locks);
     let food = place.pops[pop_index].consumption.food_part_pm;
     let waive_floor = food < 300;
     let mut owner_buildings = Vec::new();
@@ -437,50 +424,9 @@ pub(super) fn butcher_emergency_with_locks(
                     1,
                     "ledger.daily.herd_slaughter",
                 )?;
-                for (good_index, units) in herd_condition::carcasses(rules, species, &animal)? {
-                    add_daily_good(
-                        &mut ledger.butchered,
-                        good_index,
-                        units,
-                        "ledger.daily.butchered",
-                    )?;
-                    let extra = receive_pop(rules, &mut place.pops[pop_index], good_index, units)?;
-                    let lost = route_pop_surplus(
-                        rules,
-                        &crate::food_plan::AlmsDay::of(rules, place)?,
-                        &mut place.pops,
-                        &mut place.buildings,
-                        pop_index,
-                        good_index,
-                        extra,
-                    )?;
-                    if lost != 0 {
-                        add_daily_good(&mut ledger.lost, good_index, lost, "ledger.daily.lost")?;
-                        add_counter_units(
-                            &mut place.counters.current.lost,
-                            rules.goods.len(),
-                            good_index,
-                            lost,
-                            "counters.lost",
-                        )?;
-                        place.pops[pop_index].counters.current.losses = place.pops[pop_index]
-                            .counters
-                            .current
-                            .losses
-                            .checked_add(lost)
-                            .ok_or_else(|| {
-                                missing_data("butchering.loss".to_owned(), "loss counter overflow")
-                            })?;
-                        place.counters.current.losses = place
-                            .counters
-                            .current
-                            .losses
-                            .checked_add(lost)
-                            .ok_or_else(|| {
-                                missing_data("butchering.loss".to_owned(), "loss counter overflow")
-                            })?;
-                    }
-                }
+                take_carcass(
+                    rules, place, pop_index, species, &animal, threshold, ledger, locks,
+                )?;
                 if drawable(rules, &place.pops[pop_index])? == before {
                     break;
                 }
@@ -490,5 +436,196 @@ pub(super) fn butcher_emergency_with_locks(
             break;
         }
     }
+    eat_other_animals(
+        rules,
+        place,
+        pop_index,
+        threshold,
+        &species_order,
+        ledger,
+        locks,
+    )
+}
+
+/// What a pop can eat of its own store, without what an estate holds there.
+fn drawable_kcal(
+    rules: &Rules,
+    pop: &PopState,
+    pop_index: usize,
+    locks: &contracts::PlaceEstateLocks,
+) -> Result<u128, DataError> {
+    if locks.is_empty() {
+        return food_energy::drawable_kcal(rules, pop)
+            .ok_or_else(|| missing_data("food.drawable".into(), "invalid food holdings"));
+    }
+    let mut copy = pop.clone();
+    for (good, stock) in copy.stock.iter_mut().enumerate() {
+        *stock = locks
+            .personal_available(pop_index, good, *stock)
+            .ok_or_else(|| missing_data("food.estate".into(), "invalid personal lock"))?;
+    }
+    food_energy::drawable_kcal(rules, &copy)
+        .ok_or_else(|| missing_data("food.drawable".into(), "invalid food holdings"))
+}
+
+/// Takes what animals that were slaughtered for a meal give into a pop's store. What does not fit there is sent on, but never what the
+/// pop needs to have `threshold` kcal that it can eat: that goes into the pot, however full the store may be (CK-882).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The animal and the meal that it is for, at a place whose store may be locked."
+)]
+fn take_carcass(
+    rules: &Rules,
+    place: &mut PlaceState,
+    pop_index: usize,
+    species: usize,
+    animal: &herd_condition::HerdTransfer,
+    threshold: u128,
+    ledger: &mut DailyConsumptionLedger,
+    locks: &contracts::PlaceEstateLocks,
+) -> Result<(), DataError> {
+    for (good_index, units) in herd_condition::carcasses(rules, species, animal)? {
+        add_daily_good(
+            &mut ledger.butchered,
+            good_index,
+            units,
+            "ledger.daily.butchered",
+        )?;
+        let mut extra = receive_pop(rules, &mut place.pops[pop_index], good_index, units)?;
+        let kcal = u128::from(rules.goods[good_index].kcal);
+        if extra > 0 && kcal > 0 {
+            let pop = &mut place.pops[pop_index];
+            let missing = threshold.saturating_sub(drawable_kcal(rules, pop, pop_index, locks)?);
+            let eaten =
+                u64::try_from(missing.div_ceil(kcal)).map_or(extra, |units| units.min(extra));
+            pop.stock[good_index] = pop.stock[good_index]
+                .checked_add(eaten)
+                .ok_or_else(|| missing_data("pop.stock".into(), "stock addition overflow"))?;
+            extra -= eaten;
+        }
+        let lost = route_pop_surplus(
+            rules,
+            &crate::food_plan::AlmsDay::of(rules, place)?,
+            &mut place.pops,
+            &mut place.buildings,
+            pop_index,
+            good_index,
+            extra,
+        )?;
+        if lost != 0 {
+            add_daily_good(&mut ledger.lost, good_index, lost, "ledger.daily.lost")?;
+            add_counter_units(
+                &mut place.counters.current.lost,
+                rules.goods.len(),
+                good_index,
+                lost,
+                "counters.lost",
+            )?;
+            place.pops[pop_index].counters.current.losses = place.pops[pop_index]
+                .counters
+                .current
+                .losses
+                .checked_add(lost)
+                .ok_or_else(|| {
+                    missing_data("butchering.loss".to_owned(), "loss counter overflow")
+                })?;
+            place.counters.current.losses = place
+                .counters
+                .current
+                .losses
+                .checked_add(lost)
+                .ok_or_else(|| {
+                    missing_data("butchering.loss".to_owned(), "loss counter overflow")
+                })?;
+        }
+    }
     Ok(())
+}
+
+/// Feeds a home that its own herds left short of half a day's food: first from its animals that are held on offer, in the order of the
+/// jobs and then of emergency slaughter, one head at a time, and then from the teams of its vehicles, which it takes apart for that
+/// (CK-882). What it does not need of such a team goes on living.
+fn eat_other_animals(
+    rules: &Rules,
+    place: &mut PlaceState,
+    pop: usize,
+    threshold: u128,
+    species_order: &[usize],
+    ledger: &mut DailyConsumptionLedger,
+    locks: &contracts::PlaceEstateLocks,
+) -> Result<(), DataError> {
+    let short = |place: &PlaceState| -> Result<u128, DataError> {
+        let there = drawable_kcal(rules, &place.pops[pop], pop, locks)?;
+        Ok(threshold.saturating_sub(there))
+    };
+    let edible = |species: &&usize| {
+        let mut yields = rules.herd_species[**species].yields.iter();
+        yields.any(|item| {
+            let good = rules.good_index_by_id(&item.good);
+            item.units > 0 && good.is_some_and(|good| rules.goods[good].kcal > 0)
+        })
+    };
+    let species_order = species_order.iter().filter(edible).copied();
+    let species_order = species_order.collect::<Vec<_>>();
+    let mut missing = short(place)?;
+    while missing > 0 {
+        for job in 0..place.trade.jobs.len() {
+            let held = &place.trade.jobs[job];
+            if held.pop as usize != pop || held.given_up.is_none() {
+                continue;
+            }
+            for &species in &species_order {
+                while missing > 0 && place.trade.jobs[job].animals[species] > 0 {
+                    let held = &mut place.trade.jobs[job];
+                    let animal = held.herd(rules, species).take(1)?;
+                    take_carcass(
+                        rules, place, pop, species, &animal, threshold, ledger, locks,
+                    )?;
+                    let before = std::mem::replace(&mut missing, short(place)?);
+                    if before == missing {
+                        break;
+                    }
+                }
+            }
+        }
+        end_empty_jobs(place, pop);
+        let food = crate::trade::Need::Food;
+        let found = crate::trade::to_take_apart(rules, place, pop, food, missing)?;
+        let Some(vehicle) = found.filter(|_| missing > 0) else {
+            break;
+        };
+        let before = missing;
+        let now = place.now.hours();
+        let (parts, mut team) = crate::trade::take_apart(rules, place, vehicle, food, now)?;
+        ledger.count_taken_apart(&parts)?;
+        for &species in &species_order {
+            while missing > 0 && team[species].heads > 0 {
+                let animal = team[species].split(1)?;
+                take_carcass(
+                    rules, place, pop, species, &animal, threshold, ledger, locks,
+                )?;
+                missing = short(place)?;
+            }
+        }
+        crate::trade::let_go(rules, place, pop, team, now)?;
+        if missing == before {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Ends the given-up jobs of a pop that hold nothing any more.
+fn end_empty_jobs(place: &mut PlaceState, pop: usize) {
+    let trade = &mut place.trade;
+    trade.jobs.retain(|job| {
+        let held = job.stock.iter().chain(&job.animals);
+        let ended = job.pop as usize == pop
+            && job.given_up.is_some()
+            && held.into_iter().all(|units| *units == 0);
+        if ended {
+            trade.job_spoilage.remove(&job.number);
+        }
+        !ended
+    });
 }

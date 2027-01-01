@@ -249,7 +249,8 @@ fn ck621_linked_world_and_daily_plans_match_accepted() {
             // CK-886 adds `herd_starved` and `held_starved` to the ledgers. Nothing else moves.
             // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
             0x61d2_1d40_0463_17a4,
-            0x234e_c5f5_2cf3_cdd9,
+            // CK-882 adds `taken_apart` to the ledger, here nothing. Nothing else moves.
+            0x5a19_c09b_578b_0c9d,
         ]
     );
 }

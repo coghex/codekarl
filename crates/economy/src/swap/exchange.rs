@@ -1,12 +1,16 @@
 //! Exchange settlement, inventory movement and funded receipts.
 
 use super::{Book, HerdWants, RoutedReceipt};
+use crate::animal_lots::{AnimalLot, Arrivals, Stand};
 use crate::herd_condition::HerdTransfer;
 use crate::home_goods::HomeParts;
 use crate::{
     DataError, PlaceState, Rules, missing_data, pop_store_limits, receive_building, receive_pop,
     trade,
 };
+
+/// What one side of a trade brings to the herds, where the first part of a key is set, and to the jobs, by index and species.
+pub(crate) type Coming = std::collections::BTreeMap<(bool, usize, usize), HerdTransfer>;
 
 pub(crate) struct Exchange<'a> {
     pub(crate) rules: &'a Rules,
@@ -86,12 +90,15 @@ impl Exchange<'_> {
         pop: usize,
         good: usize,
         units: u64,
-        animals: HerdTransfer,
+        animals: &mut Arrivals,
+        coming: &mut Coming,
         mut age: crate::spoilage::Ages,
         to_building: Option<usize>,
         route: Option<crate::budget::Route>,
     ) -> Result<RoutedReceipt, DataError> {
+        let live = self.live(good).is_some();
         let Some(route) = route else {
+            let animals = animals.take(if live { units } else { 0 })?;
             if !age.is_empty() {
                 return Err(missing_data(
                     "swap.spoilage".into(),
@@ -114,12 +121,6 @@ impl Exchange<'_> {
                     building_input: 0,
                 });
         };
-        if animals.heads != if self.live(good).is_some() { units } else { 0 } {
-            return Err(missing_data(
-                "swap.fleece".into(),
-                "the animals are not those of the good",
-            ));
-        }
         if route.units != u128::from(units) {
             return Err(missing_data(
                 "swap.route".into(),
@@ -130,18 +131,11 @@ impl Exchange<'_> {
         let mut remaining_age_units = units;
         let age_key = u32::try_from(good)
             .map_err(|_| missing_data("swap.spoilage".into(), "good index overflow"))?;
-        let mut arriving = animals;
-        // What one payment brings to one herd or job joins it at once.
-        let mut coming = std::collections::BTreeMap::<(bool, usize, usize), HerdTransfer>::new();
         for (destination, amount) in route.deliveries {
             let amount = u64::try_from(amount)
                 .map_err(|_| missing_data("swap.route".into(), "receipt exceeds u64"))?;
-            let carried = if self.live(good).is_some() {
-                arriving.split(amount)?
-            } else {
-                HerdTransfer::default()
-            };
-            if self.live(good).is_none() {
+            let carried = animals.take(if live { amount } else { 0 })?;
+            if !live {
                 match &destination {
                     crate::budget::Destination::Fuel
                     | crate::budget::Destination::ComfortFuel
@@ -310,12 +304,23 @@ impl Exchange<'_> {
                 }
             }
         }
-        if arriving.heads != 0 {
+        if live && remaining_age_units != 0 {
             return Err(missing_data(
                 "swap.fleece".into(),
                 "animal route did not deliver the whole hold",
             ));
         }
+        book.funded.as_mut().expect("funded route has a book")[pop] = route.rows;
+        Ok(routed)
+    }
+
+    /// Ends one side of a trade: what all its deliveries brought to one herd or job joins it at once (CK-881).
+    pub(crate) fn join_herds(
+        &self,
+        place: &mut PlaceState,
+        pop: usize,
+        coming: Coming,
+    ) -> Result<(), DataError> {
         for ((herd, index, species), coming) in coming {
             let starved = if herd {
                 place.buildings[index].put_heads(self.rules, species, coming)?
@@ -325,8 +330,7 @@ impl Exchange<'_> {
             };
             crate::herd_condition::record_starved(self.rules, place, Some(pop), species, starved)?;
         }
-        book.funded.as_mut().expect("funded route has a book")[pop] = route.rows;
-        Ok(routed)
+        Ok(())
     }
 
     /// The herd species a good is the live animal of.
@@ -386,10 +390,71 @@ impl Exchange<'_> {
         Ok(nominal.min(u128::from(ordinary.min(free))))
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Each source and its estate lock are debited in one path."
-    )]
+    /// Takes animals of a household from where they stand, if they are still as they were priced and no lock holds them (CK-881).
+    pub(crate) fn pay_animals(
+        &self,
+        place: &mut PlaceState,
+        pop: usize,
+        species: usize,
+        lot: &AnimalLot,
+    ) -> Result<HerdTransfer, DataError> {
+        let changed = || {
+            missing_data(
+                "swap.pair".into(),
+                "animals are not in the condition they were priced at",
+            )
+        };
+        match lot.from {
+            Stand::Apart => Err(missing_data(
+                "swap.pair".to_owned(),
+                "a pop offers an animal no given-up job holds",
+            )),
+            Stand::Job(number) => {
+                let job = place.trade.jobs.iter_mut().find(|job| {
+                    job.number == number && job.given_up.is_some() && job.pop as usize == pop
+                });
+                let job = job.ok_or_else(|| {
+                    missing_data("swap.pair".into(), "an offered job is no longer given up")
+                })?;
+                if job.conditions.points(species) != lot.points {
+                    return Err(changed());
+                }
+                job.herd(self.rules, species).take(lot.heads)
+            }
+            Stand::Building(index) => {
+                // The herd keeps the head count, which only a building holds.
+                let building = place.buildings.get_mut(index).ok_or_else(|| {
+                    missing_data(
+                        "swap.pair".to_owned(),
+                        "a pop gives an animal it has no herd for",
+                    )
+                })?;
+                if building.recipe_state.conditions.points(species) != lot.points {
+                    return Err(changed());
+                }
+                let heads = *building
+                    .herds
+                    .get(species)
+                    .ok_or_else(|| missing_data("swap.parts".into(), "missing herd"))?;
+                let available = self
+                    .estate_locks
+                    .map_or(Some(heads), |locks| {
+                        let herd = crate::contracts::Resource::Herd(u32::try_from(species).ok()?);
+                        locks.building_available(index, herd, heads)
+                    })
+                    .ok_or_else(|| missing_data("swap.estate".into(), "invalid herd lock"))?;
+                if lot.heads > available {
+                    return Err(missing_data(
+                        "swap.estate".into(),
+                        "held herd cannot be spent",
+                    ));
+                }
+                building.take_heads(self.rules, species, lot.heads)
+            }
+        }
+    }
+
+    /// Takes units of a good that is no animal out of one source of a household.
     pub(crate) fn pay_source(
         &self,
         place: &mut PlaceState,
@@ -397,63 +462,12 @@ impl Exchange<'_> {
         pop: usize,
         good: usize,
         units: u64,
-    ) -> Result<(HerdTransfer, crate::spoilage::Ages), DataError> {
-        if let Some(species) = self.live(good) {
-            let mut leaving = HerdTransfer::default();
-            if source == 0 {
-                // An animal the pop's given-up jobs have on offer, the oldest job's first (11b.1).
-                let mut left = units;
-                for job in &mut place.trade.jobs {
-                    let taken = if job.given_up.is_some() && job.pop as usize == pop {
-                        job.animals[species].min(left)
-                    } else {
-                        0
-                    };
-                    if taken > 0 {
-                        leaving.join(job.herd(self.rules, species).take(taken)?)?;
-                    }
-                    left -= taken;
-                }
-                if left != 0 {
-                    return Err(missing_data(
-                        "swap.pair".to_owned(),
-                        "a pop offers an animal no given-up job holds",
-                    ));
-                }
-                return Ok((leaving, crate::spoilage::Ages::default()));
-            }
-            // An animal given leaves its herd, which only a building holds; the herd keeps the head count.
-            let building = source
-                .checked_sub(1)
-                .and_then(|building| place.buildings.get_mut(building))
-                .ok_or_else(|| {
-                    missing_data(
-                        "swap.pair".to_owned(),
-                        "a pop gives an animal it has no herd for",
-                    )
-                })?;
-            let heads = *building
-                .herds
-                .get(species)
-                .ok_or_else(|| missing_data("swap.parts".into(), "missing herd"))?;
-            let available = self
-                .estate_locks
-                .map_or(Some(heads), |locks| {
-                    locks.building_available(
-                        source - 1,
-                        crate::contracts::Resource::Herd(u32::try_from(species).ok()?),
-                        heads,
-                    )
-                })
-                .ok_or_else(|| missing_data("swap.estate".into(), "invalid herd lock"))?;
-            if units > available {
-                return Err(missing_data(
-                    "swap.estate".into(),
-                    "held herd cannot be spent",
-                ));
-            }
-            let leaving = building.take_heads(self.rules, species, units)?;
-            return Ok((leaving, crate::spoilage::Ages::default()));
+    ) -> Result<crate::spoilage::Ages, DataError> {
+        if self.live(good).is_some() {
+            return Err(missing_data(
+                "swap.pair".into(),
+                "an animal leaves only from where it stands",
+            ));
         }
         if source == 0 {
             // Its store first, then its accounts (rule 13).
@@ -466,7 +480,7 @@ impl Exchange<'_> {
             }
             let mut age = crate::spoilage::Ages::default();
             parts.take(place, pop, good, 0, &mut age)?;
-            return Ok((HerdTransfer::default(), age));
+            return Ok(age);
         }
         let building = &mut place.buildings[source - 1];
         let held = building
@@ -520,7 +534,7 @@ impl Exchange<'_> {
         } else {
             building.recipe_state.stock_spoilage = source_age;
         }
-        Ok((HerdTransfer::default(), age))
+        Ok(age)
     }
 
     /// Receives one side of a trade at that side's place. What the pop gets for its jobs goes straight to the oldest job that lacks it

@@ -610,7 +610,7 @@ pub(super) fn prepare_meal(
             cache.as_deref_mut(),
         )?
     };
-    let floor = u128::from(burn.div_ceil(2));
+    let floor = u128::from(super::last_resort::emergency_half(rules, burn));
     let mut drawable = if locks.is_empty() {
         drawable_kcal(rules, &next.pops[pop])?
     } else if cache.as_deref().is_some_and(|cache| cache.homes_first) {

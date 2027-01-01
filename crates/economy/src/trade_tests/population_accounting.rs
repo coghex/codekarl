@@ -29,6 +29,7 @@ fn home_census_excludes_named_people_and_each_away_sex_including_flagged() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: vec![],
@@ -177,6 +178,7 @@ fn daily_sick_work_combines_conditions_and_reduces_payday_days() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: vec![],
@@ -245,6 +247,7 @@ fn ck519_attendance_keeps_job_days_sickness_and_reload() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: vec![],
@@ -394,6 +397,7 @@ fn heavy_work_uses_pooled_sex_rates_and_excludes_held_hands() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: vec![],

@@ -253,8 +253,8 @@ fn living_animals(rules: &Rules, economy: &EconomyState) -> BTreeMap<String, u64
             }
         }
         for vehicle in &place.trade.vehicles {
-            for animal in &rules.vehicles[vehicle.kind as usize].animals {
-                add(&animal.species, animal.count);
+            for (species, head) in rules.herd_species.iter().zip(&vehicle.animals) {
+                add(&species.animal, *head);
             }
         }
     }

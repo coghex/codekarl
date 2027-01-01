@@ -201,6 +201,12 @@ fn a_held_jobs_states_are_checked_against_the_saved_clock() {
 // ---- Review 3 (CK-432): the reviewer's probes ----
 #[test]
 fn unsold_livestock_can_walk_home_with_an_expedition_on_foot() {
+    for points in [herd_condition::FULL, 500_000] {
+        unsold_it_walks_home(points);
+    }
+}
+
+fn unsold_it_walks_home(points: u32) {
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
     let cattle = good(&rules, "cattle");
@@ -216,11 +222,21 @@ fn unsold_livestock_can_walk_home_with_an_expedition_on_foot() {
     state.order_trade(&rules, 0, PEASANT, plan, made).unwrap();
     // A local swap delivers the head to its reserved job, as in the shipped cattle-trip fixture.
     state.places[0].trade.jobs[0].animals[species] = 1;
+    let condition = herd_condition::Condition {
+        points,
+        ..Default::default()
+    };
+    let job = &mut state.places[0].trade.jobs[0];
+    job.conditions.set(species, condition);
     for hour in 5..=11 {
         tick(&rules, &mut state, at(10, hour));
     }
     let visitor = trip_expedition(&state);
     assert_eq!(visitor.phase, Phase::Waiting);
+    // What it is worth to the one who brought it is known from the animal itself, on the way and back at home (CK-881).
+    let worth = herd_condition::price_pm(visitor.conditions.points(species));
+    let left = herd_condition::price_pm(points);
+    assert!(worth <= left && left - worth <= 5, "{left} {worth}");
     assert_eq!(visitor.cargo[cattle], 1);
     assert!(visitor.assigns_home(&rules, &visitor.cargo));
     tick(&rules, &mut state, at(10, 12));
@@ -230,6 +246,9 @@ fn unsold_livestock_can_walk_home_with_an_expedition_on_foot() {
         tick(&rules, &mut state, at(10, hour));
     }
     assert_eq!(state.places[0].trade.offered(PEASANT, species), 1);
+    let job = &state.places[0].trade.jobs[0];
+    let now = herd_condition::price_pm(job.conditions.points(species));
+    assert!(now <= worth && worth - now <= 5, "{worth} {now}");
 }
 
 #[test]
@@ -364,6 +383,20 @@ fn a_pending_yield_saved_after_the_slaughter_hour_ran_reloads_and_the_state_befo
 
 #[test]
 fn a_driven_head_is_kept_and_one_can_be_bought_to_drive_home_by_an_expedition_on_foot() {
+    // Its one measure is worth 9. That is too much for a healthy head at 2, and for one at three quarters of 3.
+    for (points, price, bought) in [
+        (herd_condition::FULL, 2, 0),
+        (herd_condition::FULL, 3, 1),
+        (500_000, 3, 0),
+        (500_000, 4, 1),
+    ] {
+        assert_eq!(drives_home(points, price), bought, "{points} at {price}");
+    }
+}
+
+/// How many heads a visitor with one measure of barley at 9 buys in this condition, where a healthy one costs `price`. The price moves
+/// after the order, and a save is made before the market.
+fn drives_home(points: u32, price: u64) -> u64 {
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
     let (cattle, fish) = (good(&rules, "cattle"), good(&rules, "white_fish"));
@@ -381,16 +414,33 @@ fn a_driven_head_is_kept_and_one_can_be_bought_to_drive_home_by_an_expedition_on
     state
         .order_trade(&rules, 0, PEASANT, plan, hours(at(10, 5)))
         .unwrap();
-    cattle_farm(&rules, &mut state.places[1], 10, &[(CLERGY, 1)]);
-    set_price(&rules, &mut state.places[1], "cattle", 1);
-    set_price(&rules, &mut state.places[1], "barley", 3);
+    let farm = cattle_farm(&rules, &mut state.places[1], 10, &[(CLERGY, 1)]);
+    let condition = herd_condition::Condition {
+        points,
+        ..Default::default()
+    };
+    let conditions = &mut state.places[1].buildings[farm].recipe_state.conditions;
+    conditions.set(0, condition);
+    set_price(&rules, &mut state.places[1], "cattle", 2);
+    set_price(&rules, &mut state.places[1], "barley", 9);
     want(&rules, &mut state.places[1], CLERGY, "barley", 1);
-    for hour in 5..=12 {
+    for hour in 5..=11 {
         tick(&rules, &mut state, at(10, hour));
     }
+    set_price(&rules, &mut state.places[1], "cattle", price);
+    // The prices of the test are no part of a save.
+    let prices = state.places.iter().map(|place| place.prices_milli.clone());
+    let prices = prices.collect::<Vec<_>>();
+    let mut state = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+    for (place, prices) in state.places.iter_mut().zip(prices) {
+        place.prices_milli = prices;
+    }
+    tick(&rules, &mut state, at(10, 12));
     let visitor = trip_expedition(&state);
-    assert_eq!(visitor.cargo[cattle], 1, "it took a head to drive home");
+    // As thin as the herd it was bought from.
+    assert!(visitor.conditions.points(0) <= points || visitor.cargo[cattle] == 0);
     assert!(visitor.assigns_home(&rules, &visitor.cargo));
+    visitor.cargo[cattle]
 }
 
 #[test]
@@ -514,13 +564,7 @@ fn a_valid_load_still_reloads_after_consuming_one_unit_of_provisions() {
     let fleet = vehicles(&rules, &["hand_cart", "ox_cart", "covered_wagon"]);
     state.places[0].trade.vehicles = fleet
         .iter()
-        .map(|v| Vehicle {
-            number: v.number,
-            kind: v.kind,
-            pop: u32::try_from(PEASANT).unwrap(),
-            free: true,
-            materials: None,
-        })
+        .map(|v| Vehicle::given(&rules, (v.number, v.kind as usize, PEASANT), |_| true).unwrap())
         .collect();
     state.trade.vehicles = 3;
     state.places[0].pops[PEASANT].workers = 3;

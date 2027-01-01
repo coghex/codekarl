@@ -5,10 +5,31 @@ use crate::DataError;
 /// Payments one search may work out, fair or not.
 const TRIES: u32 = 24;
 
-/// One good the buyer can pay with, in payment order.
+/// What is on sale or given in payment: a good, or animals that all fetch the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Ware {
+    pub(super) good: usize,
+    /// What one unit fetches, in thousandths of the good's price. Less than all only for animals in poor condition (CK-881).
+    pub(super) pm: u16,
+}
+
+impl Ware {
+    /// The price of one unit, from the price of the good.
+    pub(super) fn worth(self, price: u128) -> u128 {
+        crate::herd_condition::worth_at(price, self.pm)
+    }
+}
+
+impl From<usize> for Ware {
+    fn from(good: usize) -> Self {
+        Self { good, pm: 1000 }
+    }
+}
+
+/// One ware the buyer can pay with, in payment order.
 #[derive(Clone, Copy)]
 pub(super) struct PayGood {
-    pub(super) good: usize,
+    pub(super) ware: Ware,
     /// What the seller counts one unit as worth. Never zero.
     pub(super) worth: u128,
     /// The most units the seller would take.
@@ -24,8 +45,8 @@ pub(super) struct Terms {
     pub(super) bid: u128,
 }
 
-/// Units of each good that pay for one amount.
-pub(super) type Basket = Vec<(usize, u64)>;
+/// Units of each ware that pay for one amount.
+pub(super) type Basket = Vec<(Ware, u64)>;
 
 enum Payment {
     /// The basket is worth the price of the amount to within a tenth.
@@ -92,7 +113,7 @@ fn basket_of(goods: &[PayGood], units: &[u128]) -> Option<Basket> {
         .iter()
         .zip(goods)
         .filter(|&(&units, _)| units > 0)
-        .map(|(&units, item)| Some((item.good, u64::try_from(units).ok()?)))
+        .map(|(&units, item)| Some((item.ware, u64::try_from(units).ok()?)))
         .collect()
 }
 
@@ -222,8 +243,8 @@ mod tests {
     #[test]
     fn ck895_all_that_is_free_pays_before_the_first_held_unit() {
         let pay = |free: u128, held: u128, bags: u64| {
-            let good = |good, worth, most, held| PayGood {
-                good,
+            let good = |good: usize, worth, most, held| PayGood {
+                ware: good.into(),
                 worth,
                 most,
                 held,
@@ -240,19 +261,22 @@ mod tests {
             .unwrap()
         };
         // 13 bushels and 50 bags are both worth 1,300.
-        assert_eq!(pay(0, 13, 50), Some((50, vec![(1, 13)])));
+        assert_eq!(pay(0, 13, 50), Some((50, vec![(1.into(), 13)])));
         // The free ones first, and then no more bushels than the rest of the price needs.
-        assert_eq!(pay(4, 13, 50), Some((50, vec![(0, 4), (1, 12)])));
+        assert_eq!(
+            pay(4, 13, 50),
+            Some((50, vec![(0.into(), 4), (1.into(), 12)]))
+        );
         for free in 0..40 {
             for held in 0..14 {
                 for bags in 0..60 {
                     let Some((bags, basket)) = pay(free, held, bags) else {
                         continue;
                     };
-                    let units = |good| {
+                    let units = |good: usize| {
                         basket
                             .iter()
-                            .find(|row| row.0 == good)
+                            .find(|row| row.0.good == good)
                             .map_or(0, |row| u128::from(row.1))
                     };
                     let cost = u128::from(bags) * 26;

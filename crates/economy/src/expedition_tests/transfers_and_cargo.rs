@@ -169,7 +169,7 @@ fn a_cart_and_a_boat_change_what_moves_at_a_transfer_and_the_return_load_sets_th
 }
 
 /// Sets the job's animals as a swap would have, since the fixture has no seller of sheep.
-fn give_the_job_its_sheep(rules: &Rules, state: &mut EconomyState, head: u64) {
+pub(super) fn give_the_job_its_sheep(rules: &Rules, state: &mut EconomyState, head: u64) {
     let species = rules
         .herd_species
         .iter()
@@ -219,7 +219,8 @@ fn twenty_sheep_start_with_one_crew_and_one_drover_and_twenty_one_never_start_an
             0,
             "and no hands were ever held"
         );
-        validate_trade_state(&rules, &state).unwrap();
+        let after = made + rules.job_giveup_hours + 1;
+        validate_trade_state_at(&rules, &state, after).unwrap();
     }
 }
 

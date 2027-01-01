@@ -163,6 +163,7 @@ fn ck713_only_the_owners_free_people_come() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: vec![],

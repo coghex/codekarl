@@ -256,6 +256,7 @@ fn ck499_ruin_guard_detects_an_away_build_hand_until_the_job_ends() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: Vec::new(),
@@ -317,6 +318,7 @@ fn ck499_expired_ruin_waits_for_away_hands_then_reindexes_and_records_pantry() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: Vec::new(),

@@ -442,7 +442,8 @@ game.pop_trade = function(place, slot, world)
   return {vehicles={{number='7',kind='hand_cart',free=true,expedition=false,carrier=false,load_g=0,load_ml=0,
     capacity_g=150000,capacity_ml=500000,crew=0,full_crew=1,pace_pm=false}},
     jobs={{label='building ox_cart',state='gathering',hours_left=false,lacks={{id='hardwood',amount=2}}},
-      {label='trip to elsewhere',state='outbound',hours_left=false,lacks={}}}}
+      {label='trip to elsewhere',state='outbound',hours_left=false,lacks={}}},
+    taken={{number='6',kind='ox_cart',when='768-01-02 12:00',why='fuel',parts={{id='hardwood',amount=3}}}}}
 end
 colour_watch = true
 panel_detail = require('lib.location_detail').new{view = {width = 1800, height = 900}, top = function() return 0 end,
@@ -450,7 +451,7 @@ panel_detail = require('lib.location_detail').new{view = {width = 1800, height =
   open_vehicle = function(vehicle, place, index, world) note('vehicle_open ' .. vehicle.number .. ' ' .. place .. ' ' .. index .. ' ' .. world) end}
 panel_detail:open('pop', 'cards', 'Cards', 1, 1, 1, 0)
 local items = panel_detail.stack.items
-local card = items[#items - 1]
+local card = items[#items - 3]
 assert(card.on_click, 'vehicle card is clickable')
 card.on_click(); require('lib.pointer').dispatch({})
 note('pop_trade_ok')
@@ -473,6 +474,12 @@ note('pop_trade_ok')
             .any(|line| line.contains("building ox cart")),
         "{captured:?}"
     );
+    for shown in ["ox cart for fuel", "3 hardwood"] {
+        assert!(
+            captured.iter().any(|line| line.contains(shown)),
+            "{captured:?}"
+        );
+    }
     assert!(
         captured
             .iter()

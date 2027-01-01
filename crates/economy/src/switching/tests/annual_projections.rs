@@ -654,7 +654,8 @@ fn ck886_a_thin_flock_is_worth_its_own_births_in_growth_profit_and_wages() {
         conditions.set(sheep, condition);
         conditions
     };
-    // A thousand sheep gain 720, 120 and lose 80 a year.
+    // A thousand sheep gain 720, 120 and lose 80 a year. Those at half of full condition are worth three quarters of the price, and those at
+    // a quarter five eighths (CK-881).
     let prices = vec![1000; rules.goods.len()];
     let value = |points| {
         let method = &farm.methods[index];
@@ -664,8 +665,8 @@ fn ck886_a_thin_flock_is_worth_its_own_births_in_growth_profit_and_wages() {
     let (healthy, thin, starved) = (value(1_000_000), value(500_000), value(250_000));
     assert!(!healthy.negative && !thin.negative && starved.negative);
     let times = |value: &SignedFraction, by| value.magnitude.mul(&Fraction::integer(by));
-    assert_eq!(times(&thin, 6), healthy.magnitude);
-    assert_eq!(times(&starved, 9), healthy.magnitude);
+    assert_eq!(times(&thin, 8), healthy.magnitude);
+    assert_eq!(times(&starved, 72), times(&healthy, 5));
     let quality = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
     let earns = |points| {
         let mut place = crate::fixtures::place(&rules, 1);

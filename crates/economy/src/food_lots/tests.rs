@@ -68,6 +68,7 @@ fn job(rules: &Rules, place: &mut PlaceState, pop: usize, food: usize, units: u6
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods,

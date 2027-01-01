@@ -104,6 +104,8 @@ fn closing_requotes_against_opening_pool_without_mutating_the_market() {
             seller,
             local_place: 0,
             good,
+            pm: 1000,
+            animals: Vec::new(),
             ask,
             amount,
             bids: vec![Bid::new(buyer, quote, amount)],
@@ -166,21 +168,13 @@ fn ck474_successful_trade_sweep_records_a_pending_caravan_sale() {
         let mut group =
             GroupMarket::new(&rules, 1, &[1], vec![place], vec![day], vec![vec![false]]);
         group.suppress_barred_record = suppress;
-        let caravan = group
-            .participants
-            .iter()
-            .position(|p| p.is_caravan())
-            .unwrap();
-        let seller = group
-            .participants
-            .iter()
-            .position(|p| p.kind == ParticipantKind::Pop(CLERGY))
-            .unwrap();
-        let buyer = group
-            .participants
-            .iter()
-            .position(|p| p.kind == ParticipantKind::Pop(THIRD))
-            .unwrap();
+        let caravan = group.participants.iter().position(|p| p.is_caravan());
+        let caravan = caravan.unwrap();
+        let pop = |slot| {
+            let mut participants = group.participants.iter();
+            participants.position(|p| p.kind == ParticipantKind::Pop(slot))
+        };
+        let (seller, buyer) = (pop(CLERGY).unwrap(), pop(THIRD).unwrap());
         let caravan_amount = group.participant_surplus(caravan, barley).unwrap();
         let caravan_ask = group.participant_asking_price(caravan, barley, caravan_amount);
         group.sales.push(Sale {
@@ -188,6 +182,8 @@ fn ck474_successful_trade_sweep_records_a_pending_caravan_sale() {
             seller: caravan,
             local_place: 0,
             good: barley,
+            pm: 1000,
+            animals: Vec::new(),
             ask: caravan_ask,
             amount: caravan_amount,
             bids: vec![Bid::new(seller, u128::MAX, caravan_amount)],
@@ -199,6 +195,8 @@ fn ck474_successful_trade_sweep_records_a_pending_caravan_sale() {
             seller,
             local_place: 0,
             good: fish,
+            pm: 1000,
+            animals: Vec::new(),
             ask,
             amount,
             bids: Vec::new(),

@@ -973,7 +973,7 @@ fn deliver(
         accounts: false,
         kept,
     };
-    let (_, mut age) = exchange.pay_source(place, from, pop, good, moved)?;
+    let mut age = exchange.pay_source(place, from, pop, good, moved)?;
     let building = &mut place.buildings[receiver];
     let ages = if building.storehouse_accounts.is_some() {
         &mut building.recipe_state.communal_spoilage
