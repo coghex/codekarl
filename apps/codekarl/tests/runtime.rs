@@ -11,17 +11,40 @@
 use std::{
     ffi::OsStr,
     fmt::Write as _,
+    io::Read as _,
     os::fd::OwnedFd,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
-    sync::mpsc,
+    sync::{PoisonError, RwLock, RwLockReadGuard, mpsc},
     thread,
     time::{Duration, Instant},
 };
 
 mod common;
 
-use common::{CHILD_DEADLINE, Run, STALLED_DEADLINE, Scratch, full_pipe, run_in};
+use common::{CHILD_DEADLINE, Run, STALLED_DEADLINE, Scratch, full_pipe};
+
+/// Isolates `the_guard_proof_names_the_target_waiter_and_detects_a_bypass`, whose negative control
+/// calls raw `Command::spawn()` without `SPAWN_LOCK` and would otherwise briefly hold open
+/// concurrent tests' pipe descriptors across `drop(reader)`. Always acquire before
+/// `common::spawn_guard()` or `common::full_pipe()`, and never nest on the same thread.
+static GUARD_PROOF_ISOLATION: RwLock<()> = RwLock::new(());
+
+fn guard_proof_read() -> RwLockReadGuard<'static, ()> {
+    GUARD_PROOF_ISOLATION
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+fn run_in_isolated(
+    cwd: Option<&Path>,
+    args: &[&OsStr],
+    stdout: Option<Stdio>,
+    deadline: Duration,
+) -> Run {
+    let _isolated = guard_proof_read();
+    common::run_in(cwd, args, stdout, deadline)
+}
 
 const FEATURES: &str = match (cfg!(feature = "metal"), cfg!(feature = "vulkan")) {
     (false, false) => "none",
@@ -38,7 +61,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Runs the binary with `args` and `stdout` (a pipe the test reads when `None`), and kills and reaps it
 /// at `deadline`.
 fn run_with(args: &[&OsStr], stdout: Option<Stdio>, deadline: Duration) -> Run {
-    run_in(None, args, stdout, deadline)
+    run_in_isolated(None, args, stdout, deadline)
 }
 
 fn run(args: &[&OsStr]) -> Run {
@@ -417,9 +440,10 @@ fn a_missing_file_is_reported_with_the_os_error() {
 
 #[test]
 fn a_stalled_stdout_ends_the_process_with_status_3_within_the_deadline() {
+    let _isolated = guard_proof_read();
     let (reader, writer) = full_pipe();
     // The read end stays open (and unread) until the child is gone.
-    let run = run_with(&[], Some(Stdio::from(writer)), STALLED_DEADLINE);
+    let run = common::run_in(None, &[], Some(Stdio::from(writer)), STALLED_DEADLINE);
     drop(reader);
     assert!(
         !run.timed_out,
@@ -431,9 +455,13 @@ fn a_stalled_stdout_ends_the_process_with_status_3_within_the_deadline() {
 
 #[test]
 fn a_closed_stdout_ends_the_process_with_status_3_without_a_panic() {
-    let (reader, writer) = common::pipe_locked(&common::spawn_guard()).expect("a pipe");
-    drop(reader); // the read end is closed before the child starts
-    let run = run_with(
+    let _isolated = guard_proof_read();
+    let guard = common::spawn_guard();
+    let (reader, writer) = common::pipe_locked(&guard).expect("a pipe");
+    drop(reader); // the read end is closed before the guard drops and before any child starts
+    drop(guard);
+    let run = common::run_in(
+        None,
         &[],
         Some(Stdio::from(OwnedFd::from(writer))),
         STALLED_DEADLINE,
@@ -449,37 +477,49 @@ struct HeldChild {
 }
 
 impl HeldChild {
-    fn release_and_reap(&mut self) -> Result<(), String> {
-        self.release.take();
-        let deadline = Instant::now() + STALLED_DEADLINE;
+    fn reap_within(&mut self, timeout: Duration, timeout_message: &str) -> Result<(), String> {
+        let deadline = Instant::now() + timeout;
         loop {
             match self.child.try_wait() {
                 Ok(Some(_)) => return Ok(()),
-                Ok(None) => {}
-                Err(error) => return Err(format!("could not poll the holder: {error}")),
-            }
-            if Instant::now() >= deadline {
-                self.child
-                    .kill()
-                    .map_err(|error| format!("could not kill the holder: {error}"))?;
-                let reap_deadline = Instant::now() + STALLED_DEADLINE;
-                loop {
-                    match self.child.try_wait() {
-                        Ok(Some(_)) => {
-                            return Err("the holder exceeded its release bound".to_owned());
+                Ok(None) if Instant::now() < deadline => thread::yield_now(),
+                Ok(None) => {
+                    self.child
+                        .kill()
+                        .map_err(|error| format!("could not kill the holder: {error}"))?;
+                    let reap_deadline = Instant::now() + STALLED_DEADLINE;
+                    loop {
+                        match self.child.try_wait() {
+                            Ok(Some(_)) => return Err(timeout_message.to_owned()),
+                            Ok(None) if Instant::now() < reap_deadline => thread::yield_now(),
+                            Ok(None) => {
+                                return Err(
+                                    "the killed holder was not reaped within its bound".to_owned()
+                                );
+                            }
+                            Err(error) => {
+                                return Err(format!("could not reap the holder: {error}"));
+                            }
                         }
-                        Ok(None) if Instant::now() < reap_deadline => thread::yield_now(),
-                        Ok(None) => {
-                            return Err(
-                                "the killed holder was not reaped within its bound".to_owned()
-                            );
-                        }
-                        Err(error) => return Err(format!("could not reap the holder: {error}")),
                     }
                 }
+                Err(error) => return Err(format!("could not poll the holder: {error}")),
             }
-            thread::yield_now();
         }
+    }
+
+    fn release_and_reap(&mut self) -> Result<(), String> {
+        self.release.take();
+        self.reap_within(STALLED_DEADLINE, "the holder exceeded its release bound")
+    }
+
+    fn kill_and_reap(&mut self) -> Result<(), String> {
+        self.release.take();
+        let _ = self.child.kill();
+        self.reap_within(
+            STALLED_DEADLINE,
+            "the killed holder was not reaped within its bound",
+        )
     }
 }
 
@@ -492,19 +532,68 @@ impl Drop for HeldChild {
 fn hold_until_released(guard: &common::SpawnGuard) -> HeldChild {
     let mut command = Command::new("sh");
     command
-        .args(["-c", "read -r _"])
+        .args(["-c", "printf ok; read -r _"])
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut child = common::spawn_locked(guard, &mut command).expect("the holder starts");
-    let release = child.stdin.take().expect("the holder has a release pipe");
-    HeldChild {
+    let child = common::spawn_locked(guard, &mut command).expect("the holder starts");
+    let mut holder = HeldChild {
         child,
-        release: Some(release),
+        release: None,
+    };
+    let Some(release) = holder.child.stdin.take() else {
+        let cleanup = holder.kill_and_reap();
+        panic!("the holder has no release pipe; cleanup={cleanup:?}");
+    };
+    holder.release = Some(release);
+    let Some(mut ready_pipe) = holder.child.stdout.take() else {
+        let cleanup = holder.kill_and_reap();
+        panic!("the holder has no ready pipe; cleanup={cleanup:?}");
+    };
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let reader_thread = thread::spawn(move || {
+        let mut ready = [0_u8; 2];
+        let result = ready_pipe.read_exact(&mut ready).map(|()| ready);
+        let _ = ready_tx.send(result);
+    });
+    match ready_rx.recv_timeout(STALLED_DEADLINE) {
+        Ok(Ok(ready)) if &ready == b"ok" => {
+            let _ = reader_thread.join();
+            holder
+        }
+        other => {
+            let cleanup = holder.kill_and_reap();
+            if cleanup.is_ok() {
+                let join_deadline = Instant::now() + Duration::from_millis(200);
+                while !reader_thread.is_finished() && Instant::now() < join_deadline {
+                    thread::yield_now();
+                }
+            }
+            if reader_thread.is_finished() {
+                let _ = reader_thread.join();
+            }
+            match other {
+                Ok(Ok(ready)) => {
+                    panic!("unexpected holder readiness bytes: {ready:?}; cleanup={cleanup:?}");
+                }
+                Ok(Err(error)) => panic!(
+                    "the holder exited or closed its readiness pipe before becoming ready: \
+                     {error}; cleanup={cleanup:?}"
+                ),
+                Err(mpsc::RecvTimeoutError::Timeout) => panic!(
+                    "the holder did not emit its readiness marker within {STALLED_DEADLINE:?}; \
+                     cleanup={cleanup:?}"
+                ),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    panic!("the holder readiness thread stopped early; cleanup={cleanup:?}");
+                }
+            }
+        }
     }
 }
 
 fn run_with_pipe_reader(expose_to_exec: bool) -> (Run, usize) {
+    let _isolated = guard_proof_read();
     let scratch = Scratch::new();
     let config = scratch.file(
         "config.toml",
@@ -527,7 +616,8 @@ fn run_with_pipe_reader(expose_to_exec: bool) -> (Run, usize) {
     drop(reader);
     drop(guard);
 
-    let run = run_with(
+    let run = common::run_in(
+        None,
         &[OsStr::new("--config"), config.as_os_str()],
         Some(Stdio::from(writer)),
         STALLED_DEADLINE,
@@ -641,6 +731,9 @@ fn prove_guard_decision_detects_bypass(bypass: bool) -> (bool, Run) {
 
 #[test]
 fn the_guard_proof_names_the_target_waiter_and_detects_a_bypass() {
+    let _exclusive = GUARD_PROOF_ISOLATION
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
     let (guarded_bypass, guarded_run) = prove_guard_decision_detects_bypass(false);
     assert!(
         !guarded_bypass,
@@ -723,7 +816,7 @@ fn a_command_flag_after_config_is_unknown_arguments_even_if_a_file_of_that_name_
         scratch.file(flag, VALID_CONFIG);
     }
     for flag in ["--help", "--version", "--metal-smoke"] {
-        let run = run_in(
+        let run = run_in_isolated(
             Some(&scratch.0),
             &[OsStr::new("--config"), OsStr::new(flag)],
             None,
@@ -743,7 +836,7 @@ fn a_command_flag_after_config_is_unknown_arguments_even_if_a_file_of_that_name_
 fn an_explicit_path_that_looks_like_a_flag_is_still_a_path() {
     let scratch = Scratch::new();
     scratch.file("--version", VALID_CONFIG);
-    let run = run_in(
+    let run = run_in_isolated(
         Some(&scratch.0),
         &[OsStr::new("--config"), OsStr::new("./--version")],
         None,
@@ -790,7 +883,7 @@ fn a_headless_save_reports_the_path_it_wrote_whatever_the_log_level_and_loads_ag
         let config = game_configuration(&scratch, level);
         let _ = std::fs::remove_file(&out);
         let _ = std::fs::remove_file(&again);
-        let run = run_in(
+        let run = run_in_isolated(
             None,
             &[
                 OsStr::new("--config"),
@@ -814,7 +907,7 @@ fn a_headless_save_reports_the_path_it_wrote_whatever_the_log_level_and_loads_ag
         );
         assert!(out.is_file());
         // The file loads headless, and a save of the loaded game to another path is reported the same way.
-        let run = run_in(
+        let run = run_in_isolated(
             None,
             &[
                 OsStr::new("--config"),
@@ -848,7 +941,7 @@ fn a_headless_save_over_a_file_that_is_there_exits_1_reports_no_save_and_leaves_
     let scratch = Scratch::new();
     let config = game_configuration(&scratch, "warn");
     let there = scratch.file("there.cksave", "not a save");
-    let run = run_in(
+    let run = run_in_isolated(
         None,
         &[
             OsStr::new("--config"),

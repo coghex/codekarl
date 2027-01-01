@@ -4007,7 +4007,8 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_872,
                 0xe8ef_c2a9_a3c6_45ed,
-                0xfae7_4c73_5892_d9a8,
+                // Noon-market perf batch moves daily price step into noon Book and posts all surplus up front.
+                0x0310_7ffa_ea24_aa4f,
             )
         };
         actuals.push((

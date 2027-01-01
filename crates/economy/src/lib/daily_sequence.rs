@@ -381,12 +381,27 @@ fn run_daily_economy_attempt(
         result?;
     }
     record_trial_contacts(rules, &mut next, date.year)?;
-    update_daily_prices_at(rules, &mut next, now, latitudes)?;
-    let committed_prices: Vec<Vec<u64>> = next
-        .places
-        .iter()
-        .map(|place| place.prices_milli.clone())
-        .collect();
+    // On day 1, run the pre-morning price step so closing payday settlement, counter rollover,
+    // committed wage offers, and afternoon monthly hiring all share one consistent day-1 price
+    // basis. On days 2..31, skip the duplicate pre-pass and step daily prices from the noon Book.
+    if date.day == 1 {
+        update_daily_prices_at(rules, &mut next, now, latitudes)?;
+    } else {
+        rules.validate("economy rules")?;
+        if next.culture_goods.is_empty() {
+            for place in &next.places {
+                crate::validate_saved_prices_for_step(rules, place, false)?;
+            }
+        }
+    }
+    let committed_prices: Vec<Vec<u64>> = if date.day == 1 {
+        next.places
+            .iter()
+            .map(|place| place.prices_milli.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
     // December's daily upkeep is complete; every level starts a new upkeep
     // year before payday forecasts, including levels that remain paused.
     if date.month == 1 && date.day == 1 {

@@ -171,9 +171,24 @@ fn ck874_a_food_that_the_people_may_not_take_is_no_offer_to_them() {
 #[test]
 fn ck874_a_class_is_ordered_again_beside_another_mend() {
     let mut noon = noon();
+    // With upfront interleaved posting, CLERGY buys herbs in round 1 up to its funded herbs
+    // demand (previously capped at 53 by 2 oats + 9 barley). Keep PEASANT's 5-person fixture
+    // unchanged while giving CLERGY 15 workers and 20 barley spare so it still wants herbs
+    // enough to clear the entire re-ordered [2 oats, class - 2 barley, 1 apples] basket.
+    noon.place.pops[CLERGY].workers = 15;
+    noon.place.pops[CLERGY].cells.men.adults = 15;
+    settle_the_rest(&noon.rules, &mut noon.place, &[]);
+    let [a, b, herbs] = [A, B, "herbs"].map(|id| good(&noon.rules, id));
+    let all =
+        target(&noon.rules, &noon.place, PEASANT, A) + target(&noon.rules, &noon.place, PEASANT, B);
+    noon.place.pops[PEASANT].stock[a] = all - 5;
+    noon.place.pops[PEASANT].stock[b] = 0;
+    spare(&noon.rules, &mut noon.place, PEASANT, "herbs", 500);
+    noon.place.pops[CLERGY].stock[herbs] = 0;
+    noon.place.pops[THIRD].stock[herbs] = 0;
     noon.latitude_e4 = Some(530_000);
     noon.place.pops[PEASANT].consumption.nutrients.units[0] = FULL_STORE / 2;
-    let [first, second, bought] = noon.sold(&[(A, 2), (B, 9), ("apples", 1)]);
+    let [first, second, bought] = noon.sold(&[(A, 2), (B, 20), ("apples", 1)]);
     assert_eq!(first[1], 0, "the first list has none of the dearer food");
     let apples = u128::from(noon.rules.goods[good(&noon.rules, "apples")].kcal);
 

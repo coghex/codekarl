@@ -164,6 +164,7 @@ pub(crate) struct PlaceDay {
     pub(super) status_unmet: Vec<[bool; 2]>,
     pub(super) visitors: Vec<Visit>,
     pub(super) pool: PlacePool,
+    pub(super) collected_orders: Option<(crate::DailyMarketOrders, Vec<crate::PopMarketOrders>)>,
 }
 
 impl PlaceDay {
@@ -208,6 +209,7 @@ impl PlaceDay {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn new_with_locks(
         rules: &Rules,
         place: &PlaceState,
@@ -216,6 +218,32 @@ impl PlaceDay {
         taste: Option<&TasteSnapshot<'_>>,
         estate_locks: PlaceEstateLocks,
         parts: Option<BuildingParts>,
+    ) -> Result<Self, DataError> {
+        Self::new_with_locks_and_orders(
+            rules,
+            place,
+            opening,
+            visitors,
+            taste,
+            estate_locks,
+            parts,
+            false,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Builds one place's noon market snapshot with optional daily order collection."
+    )]
+    pub(crate) fn new_with_locks_and_orders(
+        rules: &Rules,
+        place: &PlaceState,
+        opening: &[u64],
+        visitors: Vec<Visit>,
+        taste: Option<&TasteSnapshot<'_>>,
+        estate_locks: PlaceEstateLocks,
+        parts: Option<BuildingParts>,
+        collect_orders: bool,
     ) -> Result<Self, DataError> {
         if place.prices_milli.len() != rules.goods.len() || opening.len() != rules.goods.len() {
             return Err(missing_data(
@@ -242,16 +270,18 @@ impl PlaceDay {
             )
         };
         let supply = view.as_ref().unwrap_or(place);
-        let (book, parts) = crate::swap::Book::new_with_views_and_parts(
-            rules,
-            place,
-            supply,
-            opening,
-            &visitors,
-            taste,
-            Some(&estate_locks),
-            parts,
-        )?;
+        let (book, parts, collected_orders) =
+            crate::swap::Book::new_with_views_and_parts_and_orders(
+                rules,
+                place,
+                supply,
+                opening,
+                &visitors,
+                taste,
+                Some(&estate_locks),
+                parts,
+                collect_orders,
+            )?;
         let (status_rows, status_room, status_unmet) = crate::status::funded_status_rows(
             rules,
             place,
@@ -269,6 +299,7 @@ impl PlaceDay {
             status_unmet,
             visitors,
             pool,
+            collected_orders,
         })
     }
 }

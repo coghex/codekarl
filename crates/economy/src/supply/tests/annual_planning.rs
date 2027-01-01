@@ -426,3 +426,140 @@ fn cheese_caps_stay_full_year_and_other_methods_keep_their_own_year() {
         );
     }
 }
+
+#[test]
+fn repairs_first_matches_filtered_annual_targets() {
+    let (rules, place, farm, prices) = cheese_plan_fixture();
+    let building = &place.buildings[farm];
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|def| def.id == building.kind)
+        .unwrap();
+    let fast = repairs_first(&rules, building, building, 768, &prices).unwrap();
+    let mut full = annual_targets(&rules, definition, building, 768, &prices).unwrap();
+    full.retain(|purpose| matches!(purpose.input, Input::BuildingClass(_)));
+    let reference = plan_stock(&rules, building, &prices, &full).unwrap();
+    assert_eq!(fast, reference);
+}
+
+#[test]
+fn repairs_first_preserves_order_purposes_validation_errors() {
+    let (rules, place, farm, prices) = cheese_plan_fixture();
+    let building = &place.buildings[farm];
+    // 1. Malformed price dimensions.
+    let short_prices = &prices[..prices.len() - 1];
+    assert_eq!(
+        repairs_first(&rules, building, building, 768, short_prices).unwrap_err(),
+        missing_data("supply.targets".into(), "price dimensions differ")
+    );
+    // 2. Out-of-range level method index.
+    let mut bad_method = building.clone();
+    bad_method.level_records[0].method = 999;
+    assert_eq!(
+        repairs_first(&rules, &bad_method, &bad_method, 768, &prices).unwrap_err(),
+        missing_data("supply.targets".into(), "unknown method")
+    );
+    // 3. Invalid boat vehicle reference when under_way > 0.
+    let mut bad_boat = building.clone();
+    bad_boat.level_records[0].boat = Some(999);
+    bad_boat.level_records[0].boat_wear.way = Some(crate::boat_wear::BoatWay {
+        under_way: 1,
+        cycle: 10,
+    });
+    assert_eq!(
+        repairs_first(&rules, &bad_boat, &bad_boat, 768, &prices).unwrap_err(),
+        missing_data("supply.boats".into(), "unknown vehicle")
+    );
+}
+
+#[test]
+fn repairs_first_matches_full_purposes_error_precedence_for_competing_malformed_recipes() {
+    let (base_rules, place, farm, base_prices) = cheese_plan_fixture();
+    let building = &place.buildings[farm];
+    let method_idx = usize::try_from(building.level_records[0].method).unwrap();
+    let oats_idx = crate::fixtures::good(&base_rules, "oats");
+    let barley_idx = crate::fixtures::good(&base_rules, "barley");
+    let template = base_rules
+        .buildings
+        .iter()
+        .find(|def| def.id == building.kind)
+        .unwrap()
+        .methods[method_idx]
+        .recipes[0]
+        .clone();
+
+    let run_case = |r0: crate::Recipe, r1: crate::Recipe, prices: &[u64]| {
+        let mut rules = base_rules.clone();
+        let def = rules
+            .buildings
+            .iter_mut()
+            .find(|def| def.id == building.kind)
+            .unwrap();
+        def.methods[method_idx].recipes = vec![r0, r1];
+        let def_ref = rules
+            .buildings
+            .iter()
+            .find(|def| def.id == building.kind)
+            .unwrap();
+        let full_err = annual_targets(&rules, def_ref, building, 768, prices).unwrap_err();
+        let fast_err = repairs_first(&rules, building, building, 768, prices).unwrap_err();
+        assert_eq!(fast_err, full_err);
+        fast_err
+    };
+
+    let mut bad_season = template.clone();
+    bad_season.season = Some("no_such_season".into());
+    bad_season.work_milli = 1_000;
+    bad_season.outputs_milli = BTreeMap::from([("oats".into(), 1_000)]);
+
+    let mut bad_input = template;
+    bad_input.season = None;
+    bad_input.input = crate::RecipeInput::Good("no_such_input_good".into());
+    bad_input.work_milli = 1_000;
+    bad_input.outputs_milli = BTreeMap::from([("oats".into(), 5_000)]);
+
+    // 1. Reversed u128 ranking: recipe 1 has higher value/work than recipe 0, so recipe 1's error wins.
+    let mut prices = base_prices.clone();
+    prices[oats_idx] = 1_000;
+    prices[barley_idx] = 1_000;
+    let err_reversed = run_case(bad_season.clone(), bad_input.clone(), &prices);
+    assert_ne!(
+        err_reversed,
+        missing_data("supply.targets".into(), "unknown season")
+    );
+
+    // 2. Equal u128 ranking: tie breaks by declaration order, so recipe 0's unknown season wins.
+    let mut eq_r1 = bad_input.clone();
+    eq_r1.outputs_milli = BTreeMap::from([("oats".into(), 2_000)]);
+    eq_r1.work_milli = 2_000;
+    let err_equal = run_case(bad_season.clone(), eq_r1, &prices);
+    assert_eq!(
+        err_equal,
+        missing_data("supply.targets".into(), "unknown season")
+    );
+
+    // 3. BigInt cross-multiply fallback: each recipe value fits in u128, but value * work_milli overflows u128.
+    let mut huge_prices = base_prices;
+    huge_prices[oats_idx] = u64::MAX;
+    huge_prices[barley_idx] = u64::MAX;
+    let mut big_cross_r0 = bad_season.clone();
+    big_cross_r0.outputs_milli = BTreeMap::from([("oats".into(), u64::MAX)]);
+    big_cross_r0.work_milli = 10;
+    let mut big_cross_r1 = bad_input.clone();
+    big_cross_r1.outputs_milli = BTreeMap::from([("oats".into(), u64::MAX)]);
+    big_cross_r1.work_milli = 5;
+    let err_big_cross = run_case(big_cross_r0, big_cross_r1, &huge_prices);
+    assert_eq!(err_big_cross, err_reversed);
+
+    // 4. BigInt value-overflow (`any_overflow`) branch: summing two max outputs overflows u128.
+    let mut big_val_r0 = bad_season;
+    big_val_r0.outputs_milli = BTreeMap::from([("oats".into(), u64::MAX)]);
+    big_val_r0.work_milli = 10;
+    let mut big_val_r1 = bad_input;
+    big_val_r1.outputs_milli =
+        BTreeMap::from([("oats".into(), u64::MAX), ("barley".into(), u64::MAX)]);
+    big_val_r1.work_milli = 10;
+    let err_big_val = run_case(big_val_r0, big_val_r1, &huge_prices);
+    assert_eq!(err_big_val, err_reversed);
+}

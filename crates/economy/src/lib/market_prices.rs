@@ -129,10 +129,130 @@ pub(super) fn update_daily_prices_at(
     update_daily_prices_selected(rules, state, now, None, None, Some(latitudes))
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "Each place's order snapshot and price caches are updated together."
-)]
+/// Validate one place's saved price dimensions (and dense price clamps) before daily price stepping.
+pub(crate) fn validate_saved_prices_for_step(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    sparse: bool,
+) -> Result<(), DataError> {
+    let goods = rules.goods.len();
+    if place.prices_milli.len() != goods || place.price_drift_carries.len() != goods {
+        return Err(missing_data(
+            format!("places.{}.prices", place.id),
+            "saved price dimensions do not match goods",
+        ));
+    }
+    if !sparse {
+        for (index, good) in rules.goods.iter().enumerate() {
+            let current = place.prices_milli[index];
+            let maximum = good.base_price.checked_mul(5000).ok_or_else(|| {
+                missing_data(
+                    format!("goods.{}.base_price", good.id),
+                    "price clamp overflow",
+                )
+            })?;
+            if current == 0 || current > maximum {
+                return Err(missing_data(
+                    format!("places.{}.prices.{}", place.id, good.id),
+                    "saved local price is outside its clamp",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Apply one place's daily price drift and save its display order caches from `orders` and `pop_orders`.
+pub(crate) fn apply_daily_price_step(
+    rules: &Rules,
+    place: &mut crate::PlaceState,
+    sparse: bool,
+    orders: crate::DailyMarketOrders,
+    pop_orders: Vec<crate::PopMarketOrders>,
+) -> Result<(), DataError> {
+    let goods = rules.goods.len();
+    validate_saved_prices_for_step(rules, place, sparse)?;
+    if orders.buy_units.len() != goods || orders.sell_units.len() != goods {
+        return Err(missing_data(
+            "market.prices".into(),
+            "invalid market prices or dimensions",
+        ));
+    }
+    if pop_orders.len() != place.pops.len()
+        || pop_orders
+            .iter()
+            .any(|row| row.buy_orders.len() != goods || row.sell_orders.len() != goods)
+    {
+        return Err(missing_data(
+            format!("places.{}.market_orders", place.id),
+            "pop order dimensions do not match place or goods",
+        ));
+    }
+    if sparse {
+        good_market::step_prices(rules, &mut place.market, &orders)?;
+        for (&good, entry) in &place.market.0 {
+            let index = usize::try_from(good)
+                .map_err(|_| missing_data("market.good".into(), "index overflow"))?;
+            let price = place
+                .prices_milli
+                .get_mut(index)
+                .ok_or_else(|| missing_data("market.good".into(), "index outside prices"))?;
+            *price = entry.price_milli;
+            place.price_drift_carries[index] = entry.drift_carry;
+        }
+        for (pop, saved) in place.pops.iter_mut().zip(pop_orders) {
+            pop.consumption.market_orders = Some(saved);
+        }
+        place.last_market_orders = Some(orders);
+        return Ok(());
+    }
+    let mut next_prices = place.prices_milli.clone();
+    let mut next_carries = place.price_drift_carries.clone();
+    for (index, good) in rules.goods.iter().enumerate() {
+        let current = next_prices[index];
+        let maximum = good.base_price.checked_mul(5000).ok_or_else(|| {
+            missing_data(
+                format!("goods.{}.base_price", good.id),
+                "price clamp overflow",
+            )
+        })?;
+        if current == 0 || current > maximum {
+            return Err(missing_data(
+                format!("places.{}.prices.{}", place.id, good.id),
+                "saved local price is outside its clamp",
+            ));
+        }
+        let target = daily_price_target(
+            rules,
+            good,
+            current,
+            orders.buy_units[index],
+            orders.sell_units[index],
+        )?;
+        let value = i64::try_from(current)
+            .map_err(|_| missing_data("market.price".to_owned(), "current price exceeds i64"))?;
+        let target = i64::try_from(target)
+            .map_err(|_| missing_data("market.price".to_owned(), "target price exceeds i64"))?;
+        next_prices[index] = u64::try_from(drift_value(
+            value,
+            target,
+            100,
+            1000,
+            &mut next_carries[index],
+            1,
+            i64::try_from(maximum).unwrap_or(i64::MAX),
+        )?)
+        .map_err(|_| missing_data("market.price".to_owned(), "drifted price is negative"))?;
+    }
+    place.prices_milli = next_prices;
+    place.price_drift_carries = next_carries;
+    for (pop, saved) in place.pops.iter_mut().zip(pop_orders) {
+        pop.consumption.market_orders = Some(saved);
+    }
+    place.last_market_orders = Some(orders);
+    Ok(())
+}
+
 pub(super) fn update_daily_prices_selected(
     rules: &Rules,
     state: &mut EconomyState,
@@ -207,65 +327,7 @@ pub(super) fn update_daily_prices_selected(
                 taste.as_ref(),
                 Some(&locks),
             )?;
-            for (pop, saved) in place.pops.iter_mut().zip(pop_orders) {
-                pop.consumption.market_orders = Some(saved);
-            }
-            if sparse {
-                good_market::step_prices(rules, &mut place.market, &orders)?;
-                for (&good, entry) in &place.market.0 {
-                    let index = usize::try_from(good)
-                        .map_err(|_| missing_data("market.good".into(), "index overflow"))?;
-                    let price = place.prices_milli.get_mut(index).ok_or_else(|| {
-                        missing_data("market.good".into(), "index outside prices")
-                    })?;
-                    *price = entry.price_milli;
-                    place.price_drift_carries[index] = entry.drift_carry;
-                }
-                place.last_market_orders = Some(orders);
-                return Ok(());
-            }
-            for (index, good) in rules.goods.iter().enumerate() {
-                let current = place.prices_milli[index];
-                let maximum = good.base_price.checked_mul(5000).ok_or_else(|| {
-                    missing_data(
-                        format!("goods.{}.base_price", good.id),
-                        "price clamp overflow",
-                    )
-                })?;
-                if current == 0 || current > maximum {
-                    return Err(missing_data(
-                        format!("places.{}.prices.{}", place.id, good.id),
-                        "saved local price is outside its clamp",
-                    ));
-                }
-                let target = daily_price_target(
-                    rules,
-                    good,
-                    current,
-                    orders.buy_units[index],
-                    orders.sell_units[index],
-                )?;
-                let value = i64::try_from(current).map_err(|_| {
-                    missing_data("market.price".to_owned(), "current price exceeds i64")
-                })?;
-                let target = i64::try_from(target).map_err(|_| {
-                    missing_data("market.price".to_owned(), "target price exceeds i64")
-                })?;
-                place.prices_milli[index] = u64::try_from(drift_value(
-                    value,
-                    target,
-                    100,
-                    1000,
-                    &mut place.price_drift_carries[index],
-                    1,
-                    i64::try_from(maximum).unwrap_or(i64::MAX),
-                )?)
-                .map_err(|_| {
-                    missing_data("market.price".to_owned(), "drifted price is negative")
-                })?;
-            }
-            place.last_market_orders = Some(orders);
-            Ok(())
+            apply_daily_price_step(rules, place, sparse, orders, pop_orders)
         })
         .collect();
     for result in results {

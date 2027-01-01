@@ -89,6 +89,8 @@ pub(super) struct TradePlan {
 pub(super) struct GroupMarket<'a> {
     #[cfg(test)]
     pub(super) suppress_barred_record: bool,
+    #[cfg(test)]
+    pub(super) rounds_run: usize,
     pub(super) rules: &'a Rules,
     live: Vec<Option<usize>>,
     good_supplies: Vec<crate::budget::Supplies>,
@@ -108,6 +110,8 @@ pub(super) struct GroupMarket<'a> {
     posted_goods: Vec<Vec<bool>>,
     /// The buildings' orders in the repair step. Empty during the ordinary market.
     repairs: Vec<StepOrder>,
+    /// Local places whose buildings gained stock during `dig_for_paying_orders`.
+    pub(super) dug_places: Vec<bool>,
     pub(super) trace: Vec<MarketFill>,
 }
 
@@ -226,6 +230,7 @@ impl<'a> GroupMarket<'a> {
             .map(crate::budget::Supplies::of)
             .collect();
         let beside = vec![Vec::new(); places.len()];
+        let dug_places = vec![false; places.len()];
         let pop_buildings: Vec<Vec<Vec<usize>>> = places
             .iter()
             .zip(&days)
@@ -245,6 +250,8 @@ impl<'a> GroupMarket<'a> {
         Self {
             #[cfg(test)]
             suppress_barred_record: false,
+            #[cfg(test)]
+            rounds_run: 0,
             rules,
             live: live_species(rules),
             good_supplies,
@@ -261,6 +268,7 @@ impl<'a> GroupMarket<'a> {
             pop_buildings,
             posted_goods,
             repairs: Vec::new(),
+            dug_places,
             trace: Vec::new(),
         }
     }
@@ -523,15 +531,19 @@ impl<'a> GroupMarket<'a> {
         !has_want || self.whole_wish_fits_pool(lp, seller, good)
     }
 
-    /// Runs market rounds until a full round posts no new sale and makes zero trades
-    /// (CK-473 rule 21 as clarified by owner to match r189/r191 'no transactions').
+    /// Runs market rounds by posting all eligible surplus up front (interleaved by rank for fair
+    /// round-robin settlement order), then bidding and settling until a round makes zero trades.
     pub(super) fn run(&mut self) -> Result<(), DataError> {
         let mut round = 0_usize;
         let mut wants = vec![0; self.rules.goods.len()];
         let mut tiers = vec![None; self.rules.goods.len()];
         loop {
             round += 1;
-            let mut sales_posted = 0_usize;
+            #[cfg(test)]
+            {
+                self.rounds_run += 1;
+            }
+            let _sales_posted = self.post_all_sales_interleaved(&mut wants, &mut tiers)?;
             for part in 0..self.participants.len() {
                 let participant = self.participants[part];
                 let (turn_wants, turn_tiers) = match participant.kind {
@@ -543,22 +555,22 @@ impl<'a> GroupMarket<'a> {
                     }
                     ParticipantKind::Caravan { .. } => (None, None),
                 };
-                if self.post_sale_turn(part, turn_wants)? {
-                    sales_posted += 1;
-                }
                 self.place_bid_turn_with_tiers(round, part, turn_wants, turn_tiers)?;
             }
             let trades = self.settle_round(round)?;
-            if sales_posted == 0 && trades == 0 {
+            if trades == 0 {
                 break;
             }
         }
         Ok(())
     }
 
-    /// Posts the participant's biggest unposted surplus good (rule 13), a fuel with what a home offers of it under its year (CK-762).
-    /// Returns `true` if a new sale was posted.
-    fn post_sale_turn(&mut self, part: usize, wants: Option<&[u128]>) -> Result<bool, DataError> {
+    /// Collects all unposted eligible surplus goods for `part`, sorted by descending value then good index.
+    fn collect_part_sales(
+        &self,
+        part: usize,
+        wants: Option<&[u128]>,
+    ) -> Result<Vec<(usize, usize, u128, u128)>, DataError> {
         let lp = self.participants[part].local_place;
         let goods_count = self.rules.goods.len();
         let pool = self.days[lp].pool;
@@ -569,7 +581,7 @@ impl<'a> GroupMarket<'a> {
                 wanted_sizes.push((g, u128::from(item.volume_ml), u128::from(item.weight_g)));
             }
         }
-        let mut best: Option<(u128, usize, u128, u128)> = None;
+        let mut candidates: Vec<(u128, usize, u128, u128)> = Vec::new();
         for good in 0..goods_count {
             if self.posted_goods[part][good] {
                 continue;
@@ -602,13 +614,19 @@ impl<'a> GroupMarket<'a> {
                 continue;
             }
             let value = amount.saturating_mul(self.day_price(part, good));
-            if best.is_none_or(|(best_val, best_good, _, _)| {
-                value > best_val || (value == best_val && good < best_good)
-            }) {
-                best = Some((value, good, surplus, amount));
-            }
+            candidates.push((value, good, surplus, amount));
         }
-        if let Some((_, good, surplus, amount)) = best {
+        candidates.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        Ok(candidates
+            .into_iter()
+            .map(|(_, g, s, a)| (lp, g, s, a))
+            .collect())
+    }
+
+    #[cfg(test)]
+    fn post_sale_turn(&mut self, part: usize, wants: Option<&[u128]>) -> Result<bool, DataError> {
+        let candidates = self.collect_part_sales(part, wants)?;
+        if let Some(&(lp, good, surplus, amount)) = candidates.first() {
             let ask = self.participant_asking_price(part, good, surplus);
             let id = self.sales.len();
             self.sales.push(Sale {
@@ -625,6 +643,57 @@ impl<'a> GroupMarket<'a> {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Posts all unposted eligible surplus goods across all participants, interleaved by rank
+    /// (every participant's #1 surplus first, then #2, etc.) to preserve fair round-robin posting order.
+    fn post_all_sales_interleaved(
+        &mut self,
+        wants: &mut [u128],
+        tiers: &mut [Option<usize>],
+    ) -> Result<usize, DataError> {
+        let mut per_part: Vec<Vec<(usize, usize, u128, u128)>> =
+            Vec::with_capacity(self.participants.len());
+        let mut max_rank = 0_usize;
+        for part in 0..self.participants.len() {
+            let participant = self.participants[part];
+            let turn_wants = match participant.kind {
+                ParticipantKind::Pop(pop) => {
+                    self.days[participant.local_place]
+                        .book
+                        .fill_turn_wants_and_tiers(pop, wants, tiers);
+                    Some(wants as &[u128])
+                }
+                ParticipantKind::Caravan { .. } => None,
+            };
+            let list = self.collect_part_sales(part, turn_wants)?;
+            max_rank = max_rank.max(list.len());
+            per_part.push(list);
+        }
+        let mut posted = 0_usize;
+        for rank in 0..max_rank {
+            for (part, list) in per_part.iter().enumerate() {
+                if let Some(&(lp, good, surplus, amount)) = list.get(rank) {
+                    let ask = self.participant_asking_price(part, good, surplus);
+                    let id = self.sales.len();
+                    self.sales.push(Sale {
+                        id,
+                        seller: part,
+                        local_place: lp,
+                        good,
+                        ask,
+                        amount,
+                        bids: Vec::new(),
+                    });
+                    self.posted_goods[part][good] = true;
+                    posted += 1;
+                }
+            }
+        }
+        if posted > 0 {
+            self.sync_sales_index();
+        }
+        Ok(posted)
     }
 
     /// Record that `building` in `lp` now holds a positive share for `pop` (e.g. after digging),
@@ -678,7 +747,7 @@ impl<'a> GroupMarket<'a> {
 
     fn place_bid_turn_with_tiers(
         &mut self,
-        round: usize,
+        _round: usize,
         buyer: usize,
         wants: Option<&[u128]>,
         tiers: Option<&[Option<usize>]>,
@@ -687,7 +756,6 @@ impl<'a> GroupMarket<'a> {
         let goods_count = self.rules.goods.len();
         let hungry = self.participant_hungry(buyer);
         let use_index = self.sales_indexed_len == self.sales.len();
-        let mut has_non_comfort = false;
         let mut candidates: Vec<(usize, usize, u128, usize, u128)> = Vec::new();
         for good in 0..goods_count {
             if hungry && self.rules.goods[good].kcal == 0 {
@@ -703,9 +771,6 @@ impl<'a> GroupMarket<'a> {
             ) else {
                 continue;
             };
-            if tier < 4 {
-                has_non_comfort = true;
-            }
             if use_index
                 && !self.sales_by_good[good]
                     .iter()
@@ -723,7 +788,6 @@ impl<'a> GroupMarket<'a> {
             let gap_val = gap.saturating_mul(self.day_price(buyer, good));
             candidates.push((tier, self.mend_place(buyer, good), gap_val, good, want));
         }
-        let hold_comforts = round == 1 && has_non_comfort;
         if candidates.is_empty() {
             return Ok(());
         }
@@ -736,8 +800,12 @@ impl<'a> GroupMarket<'a> {
         });
 
         let mut buyer_surpluses: Option<Vec<(u128, usize, u128)>> = None;
-        for (tier, _, _, good, want) in candidates {
-            if hold_comforts && tier >= 4 {
+        let mut has_zero_ask: Option<bool> = None;
+        for (_, _, _, good, want) in candidates {
+            if buyer_surpluses.as_ref().is_some_and(Vec::is_empty)
+                && !*has_zero_ask
+                    .get_or_insert_with(|| self.sales.iter().any(|s| s.amount > 0 && s.ask == 0))
+            {
                 break;
             }
             let w = self.turn_willing_price(buyer, good, wants);

@@ -511,7 +511,7 @@ fn paying_from_own_open_sale_in_both_settle_orders() {
             want(&r, &mut p, 1, "white_fish", 10);
             spare(&r, &mut p, 2, "oats", 0);
             want(&r, &mut p, 2, "white_fish", 10);
-            spare(&r, &mut p, 2, "barley", 20);
+            spare(&r, &mut p, 2, "barley", 40);
             ample_pool(&mut r, &mut p);
 
             let fills = run_single(&r, &mut p);
@@ -531,12 +531,16 @@ fn paying_from_own_open_sale_in_both_settle_orders() {
             spare(&r, &mut p, 0, "oats", 100);
             spare(&r, &mut p, 0, "barley", 0);
             want(&r, &mut p, 0, "white_fish", 4);
+            // Oats gap (10 * 100 = 1000) exceeds barley gap (12 * 78 = 936) so Pop 1 bids on
+            // Pop 0's oats even with Pop 2's barley already posted in Round 1; give salt base_price 200
+            // so Pop 1's budget (2000) fully funds both wants (1000 + 600) and Pop 2 buys all remaining salt.
+            r.goods[salt].base_price = 200;
             spare(&r, &mut p, 1, "white_fish", 10);
-            want(&r, &mut p, 1, "oats", 4);
-            want(&r, &mut p, 1, "barley", 10);
+            want(&r, &mut p, 1, "oats", 10);
+            want(&r, &mut p, 1, "barley", 12);
             spare(&r, &mut p, 2, "oats", 0);
             want(&r, &mut p, 2, "white_fish", 10);
-            spare(&r, &mut p, 2, "barley", 20);
+            spare(&r, &mut p, 2, "barley", 40);
             ample_pool(&mut r, &mut p);
 
             let fills = run_single(&r, &mut p);

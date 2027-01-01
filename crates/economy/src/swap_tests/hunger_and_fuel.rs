@@ -334,19 +334,27 @@ fn a_household_without_fuel_buys_turf_from_20_days_of_food_on_and_only_food_belo
             .total;
         let held = (burn * days).div_ceil(rules.goods[fish].kcal);
         place.pops[PEASANT].stock[fish] = held;
+        // Raise annual fuel need so one peat payment on herbs does not fill the whole year in Round 1;
+        // a non-hungry household (>= 20 days food) still bids directly for turf, while a hungry one (< 20 days) bids only for food.
+        for kind in &mut rules.pop_types {
+            kind.fuel_need_milli_day = 10;
+        }
+        for pop in [CLERGY, THIRD] {
+            let target = fuel::fuel_year_target(&rules, &place, &place.pops[pop]).unwrap();
+            place.pops[pop].consumption.hearth_milli = u64::try_from(target).unwrap();
+        }
         place.pops[PEASANT].consumption.hearth_milli = 0;
-        // It pays with herbs. One neighbour takes them for turf and the other for oats. Each neighbour's first sale is that good, and the
-        // household's is its wool, which nobody wants: so it can bid for turf and oats before anyone can bid for its herbs.
         for (id, price) in [("herbs", 1), ("wool", 1), ("peat", 5), ("oats", 1)] {
             set_price(&rules, &mut place, id, price);
         }
         spare(&rules, &mut place, PEASANT, "wool", 5000);
         spare(&rules, &mut place, PEASANT, "herbs", 200);
+        want(&rules, &mut place, CLERGY, "herbs", 30);
+        want(&rules, &mut place, THIRD, "herbs", 20);
         for pop in [CLERGY, THIRD] {
-            want(&rules, &mut place, pop, "herbs", 20);
             spare(&rules, &mut place, pop, "wool", 20);
         }
-        place.pops[CLERGY].stock[peat] = 10;
+        place.pops[CLERGY].stock[peat] = 20;
         spare(&rules, &mut place, CLERGY, "oats", 0);
         spare(&rules, &mut place, THIRD, "oats", 30);
         capacity(&mut rules, &mut place, PEASANT, 10_000_000);

@@ -270,6 +270,13 @@ fn food_held_with_deductions(
 
 /// What every pop of the place holds and aims at for the day's exchange. Targets do not change in it; monastery follow the swaps, a
 /// pop's holding being its store and its account together, which a swap moves goods into and out of but never between.
+/// A built noon `Book`, its `BuildingParts`, and optional collected daily market orders.
+pub(crate) type BookBuild = (
+    Book,
+    BuildingParts,
+    Option<(crate::DailyMarketOrders, Vec<crate::PopMarketOrders>)>,
+);
+
 pub(crate) struct Book {
     fuel_round: u8,
     /// How many rows are the place's pops; the rows after them are the waiting expeditions' (CK-432).
@@ -401,7 +408,6 @@ impl Book {
     /// them, or those of the place as it stands.
     #[expect(
         clippy::too_many_arguments,
-        clippy::too_many_lines,
         reason = "The physical and spendable views build one consistent market snapshot."
     )]
     pub(crate) fn new_with_views_and_parts(
@@ -414,6 +420,36 @@ impl Book {
         locks: Option<&crate::contracts::PlaceEstateLocks>,
         building_parts: Option<BuildingParts>,
     ) -> Result<(Self, BuildingParts), DataError> {
+        let (book, parts, _) = Self::new_with_views_and_parts_and_orders(
+            rules,
+            place,
+            supply,
+            opening,
+            visits,
+            taste,
+            locks,
+            building_parts,
+            false,
+        )?;
+        Ok((book, parts))
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "The physical and spendable views build one consistent market snapshot and optional daily order totals."
+    )]
+    pub(crate) fn new_with_views_and_parts_and_orders(
+        rules: &Rules,
+        place: &PlaceState,
+        supply: &PlaceState,
+        opening: &[u64],
+        visits: &[Visit],
+        taste: Option<&crate::TasteSnapshot<'_>>,
+        locks: Option<&crate::contracts::PlaceEstateLocks>,
+        building_parts: Option<BuildingParts>,
+        collect_orders: bool,
+    ) -> Result<BookBuild, DataError> {
         let rows = place.pops.len() + visits.len();
         let empty_locks = crate::contracts::PlaceEstateLocks::default();
         let parts_locks = locks.unwrap_or(&empty_locks);
@@ -428,6 +464,35 @@ impl Book {
                 parts_locks,
                 taste,
             )?,
+        };
+        let (mut collected_orders, precomputed_pops) = if collect_orders {
+            let goods = rules.goods.len();
+            let mut orders = crate::DailyMarketOrders {
+                buy_units: vec![0; goods],
+                sell_units: vec![0; goods],
+                status_rows: Vec::new(),
+                status_room: Vec::new(),
+                status_unmet: Vec::new(),
+            };
+            let mut pop_orders: Vec<crate::PopMarketOrders> = (0..place.pops.len())
+                .map(|_| crate::PopMarketOrders {
+                    buy_orders: vec![0; goods],
+                    sell_orders: vec![0; goods],
+                })
+                .collect();
+            let preps = crate::build_market_sell_preps_at_prices(
+                rules,
+                place,
+                supply,
+                opening,
+                taste,
+                &building_parts.food,
+                &mut pop_orders,
+                &mut orders.sell_units,
+            )?;
+            (Some((orders, pop_orders)), Some(preps))
+        } else {
+            (None, None)
         };
         let crate::budget::OrdersWithParts {
             funded,
@@ -446,8 +511,23 @@ impl Book {
             taste,
             locks,
             Some(building_parts),
-            None,
+            precomputed_pops,
         )?;
+        if let Some((ref mut orders, ref mut pop_orders)) = collected_orders {
+            crate::finalize_market_orders(
+                rules,
+                place,
+                supply,
+                opening,
+                locks,
+                &building_parts,
+                &funded,
+                &budgets,
+                Some(&plans),
+                pop_orders,
+                orders,
+            )?;
+        }
         let mut book = Self {
             fuel_round: 0,
             pops: place.pops.len(),
@@ -582,7 +662,12 @@ impl Book {
         for pop in 0..place.pops.len() {
             book.refresh_fuel(rules, place, pop, locks)?;
         }
-        Ok((book, building_parts))
+        Ok((book, building_parts, collected_orders))
+    }
+
+    /// Opening prices that this book's plans and fuel targets were built with.
+    pub(crate) fn opening_prices(&self) -> &[u64] {
+        &self.fuel_prices
     }
 
     pub(crate) fn refresh_fuel(

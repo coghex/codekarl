@@ -154,15 +154,13 @@ fn option_a_holds_niceties_on_round_1_until_necessities_are_posted() {
     ample_pool(&mut r, &mut p);
 
     let fills = run_single(&r, &mut p);
-    assert!(
-        fills.iter().all(|f| f.round >= 2),
-        "Pop 1 should hold off on herbs in Round 1: {fills:?}"
-    );
+    // With all surplus goods posted up front before Round 1 bidding, Pop 2's oats are already
+    // open in Round 1, so Pop 1 buys all 5 oats in Round 1 and still does not buy herbs before oats.
     assert!(
         fills.iter().any(|f| {
-            f.round == 2 && f.buyer == ParticipantKind::Pop(1) && f.good == oats && f.quantity == 5
+            f.round == 1 && f.buyer == ParticipantKind::Pop(1) && f.good == oats && f.quantity == 5
         }),
-        "Pop 1 should buy all 5 oats on Round 2: {fills:?}"
+        "Pop 1 should buy all 5 oats on Round 1: {fills:?}"
     );
     assert!(
         !fills
@@ -202,15 +200,13 @@ fn option_a_buys_nicety_on_round_2_when_missing_necessity_has_no_sale() {
     ample_pool(&mut r, &mut p);
 
     let fills = run_single(&r, &mut p);
-    assert!(
-        fills.iter().all(|f| f.round >= 2),
-        "Pop 1 should hold off on herbs in Round 1: {fills:?}"
-    );
+    // With all surplus posted up front before Round 1 bidding, Pop 1 sees immediately on Round 1
+    // that oats has no open sale and skips down to funded herbs in Round 1.
     assert!(
         fills.iter().any(|f| {
-            f.round == 2 && f.buyer == ParticipantKind::Pop(1) && f.good == herbs && f.quantity > 0
+            f.round == 1 && f.buyer == ParticipantKind::Pop(1) && f.good == herbs && f.quantity > 0
         }),
-        "Pop 1 should hold off on Round 1 and buy herbs on Round 2 when oats has no sale: {fills:?}"
+        "Pop 1 should skip unavailable oats and buy herbs on Round 1: {fills:?}"
     );
 }
 
