@@ -39,10 +39,10 @@ pub struct HomeSize {
 }
 
 impl HomeSize {
-    /// The size of the home of `pop`.
+    /// The size of a home as it stands.
     ///
     /// # Errors
-    /// Returns an error when the number of its people or the volume of its open feed overflows.
+    /// Returns an error if a total overflows.
     pub fn of(rules: &Rules, pop: &PopState) -> Result<Self, DataError> {
         let people = pop.workers.checked_add(pop.dependents);
         Ok(Self {
@@ -72,10 +72,10 @@ impl From<u64> for HomeSize {
     }
 }
 
-/// How much of `offered` a home has room for, by its limit for the good and by its space.
+/// How many of the offered units the store of a home has room for.
 ///
 /// # Errors
-/// Returns an error when the good or the stock does not fit the rules.
+/// Returns an error for stock that does not match the goods.
 pub fn pop_store_accepts(
     rules: &Rules,
     home: impl Into<HomeSize>,
@@ -90,7 +90,10 @@ pub fn pop_store_accepts(
 }
 
 /// Validate and read a pop's physical store occupancy.
-pub(super) fn pop_occupied_stock<'a>(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn pop_occupied_stock<'a>(
     rules: &Rules,
     pop: &'a PopState,
 ) -> Result<Cow<'a, [u64]>, DataError> {
@@ -103,10 +106,10 @@ pub(super) fn pop_occupied_stock<'a>(
     Ok(Cow::Borrowed(&pop.stock))
 }
 
-/// Put a good into the store of a home and give what found no room.
+/// Puts offered units in the store of a home, as far as there is room, and returns how many.
 ///
 /// # Errors
-/// Returns an error when the good or the stock does not fit the rules, or a number overflows.
+/// Returns an error for stock that does not match the goods.
 pub fn receive_pop(
     rules: &Rules,
     pop: &mut PopState,

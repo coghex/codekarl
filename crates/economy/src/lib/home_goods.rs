@@ -14,15 +14,18 @@ use crate::{
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HomeParts {
     /// Out of its own store.
-    pub(crate) store: u64,
+    pub store: u64,
     /// Out of its account in each of these buildings, in their order. None is empty.
-    pub(crate) accounts: Vec<(usize, u64)>,
+    pub accounts: Vec<(usize, u64)>,
 }
 
 impl HomeParts {
     /// Up to `units` of a good, as far as the home holds them and no estate does, and without what it has `kept` in each place of a grain
     /// that must be milled. A source whose age cannot be right is an error, also where it gives nothing.
-    pub(crate) fn of(
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules.
+    pub fn of(
         place: &PlaceState,
         locks: Option<&PlaceEstateLocks>,
         pop: usize,
@@ -78,14 +81,19 @@ impl HomeParts {
         Ok(parts)
     }
 
-    pub(crate) fn units(&self) -> u64 {
+    /// The units in all.
+    #[must_use]
+    pub fn units(&self) -> u64 {
         // They are no more than was asked for.
         self.store + self.accounts.iter().map(|&(_, units)| units).sum::<u64>()
     }
 
     /// Moves the units out of the home with their age, `into` what holds `held` units of the good already. An error leaves the place
     /// and that age as they were.
-    pub(crate) fn take(
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules.
+    pub fn take(
         &self,
         place: &mut PlaceState,
         pop: usize,
@@ -156,7 +164,7 @@ impl HomeParts {
     }
 
     /// For each source, the units and the age there before the units leave it, and the units that do.
-    pub(crate) fn sources(
+    pub fn sources(
         &self,
         place: &PlaceState,
         pop: usize,

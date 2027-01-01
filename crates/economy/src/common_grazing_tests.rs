@@ -274,7 +274,7 @@ fn ck880_among_equals_the_lower_owner_goes_before_the_lower_job() {
     let (rules, _) = place_with(&[], &[]);
     let mut west = named(WEST, &[]);
     // Three equal groups cannot share the ground evenly. The last of the jobs is the first household's.
-    let job = |number, pop| grazing::tests::job(&rules, number, pop, 20);
+    let job = |number, pop| crate::fixtures::held_job(&rules, number, pop, 20);
     west.trade.jobs = vec![job(1, 1), job(2, 1), job(3, 0)];
     let mut lands = lands(commons(&rules, "P.......", &[(3, 400)], 7));
     lands.remove(EAST);
@@ -302,7 +302,7 @@ fn ck882_teams_find_common_ground_before_the_herds_also_when_a_month_is_shared_a
         let mut place = named(id, &[("cattle", herd)]);
         let given = |number| crate::Vehicle::given(&rules, (number, kind.unwrap(), 0), |_| true);
         place.trade.vehicles = (1..=carts).map(|number| given(number).unwrap()).collect();
-        place.trade.jobs = vec![grazing::tests::job(&rules, 1, 0, held)];
+        place.trade.jobs = vec![crate::fixtures::held_job(&rules, 1, 0, held)];
         place
     };
     let places = [with_teams(WEST, 10, 2, 3), with_teams(EAST, 15, 1, 1)];

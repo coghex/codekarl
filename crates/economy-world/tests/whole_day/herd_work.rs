@@ -538,6 +538,7 @@ fn roomless_herds_die_without_automatic_products_or_slaughter() {
             luxuries_centi: 0,
             base_price: 100,
             pop_limit_milli: 1_000_000,
+            ..tiny_rules().goods.remove(0)
         });
     }
     rules.buildings[0].methods[0]

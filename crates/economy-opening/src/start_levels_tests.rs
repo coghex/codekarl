@@ -59,6 +59,7 @@ fn good(id: &str, hunger: u32, niceties: u32, base_price: u64, fuel: bool) -> Go
         base_price,
         // More of each than a person eats in years: these cases are not about what people can store (CK-660).
         pop_limit_milli: 1_000_000,
+        ..tiny_rules().goods.remove(0)
     }
 }
 

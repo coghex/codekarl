@@ -1,6 +1,7 @@
 //! Economy ledger integration and deterministic marriage wishes.
 
 use super::*;
+use ck_economy_trade::{TradeOrders as _, validate_trade_state_at};
 
 // --- Through the economy ----------------------------------------------------------------------------------------------------
 
@@ -226,14 +227,14 @@ fn a_ledger_with_rules_ends_the_waiting_jobs_of_a_pop_whose_last_character_dies(
     let mut state = ck_economy::fixtures::world(vec![home]);
     state.order_build(&rules, 0, 0, "hand_cart", 0).unwrap();
     assert_ne!(state.places[0].pops[0].stock, stock, "the job holds goods");
-    ck_economy::validate_trade_state_at(&rules, &state, 0).unwrap();
+    validate_trade_state_at(&rules, &state, 0).unwrap();
     Ledger::new(&mut state)
         .with_economy_rules(&rules)
         .remove_head_person(&locator, false, man, "age")
         .unwrap();
     assert!(state.places[0].trade.jobs.is_empty());
     assert_eq!(state.places[0].pops[0].stock, stock);
-    ck_economy::validate_trade_state_at(&rules, &state, 0).unwrap();
+    validate_trade_state_at(&rules, &state, 0).unwrap();
 }
 
 #[test]

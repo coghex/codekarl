@@ -695,7 +695,12 @@ fn the_boats_of_lost_levels_go_to_the_owners_kind_of_pop() {
         )
         .unwrap();
         assert!(ledger.boat_wear.iter().all(|&units| units == 0));
-        crate::trade::give_freed_boats(&rules, std::slice::from_mut(place), &mut counters).unwrap();
+        crate::trade::lifecycle::give_freed_boats(
+            &rules,
+            std::slice::from_mut(place),
+            &mut counters,
+        )
+        .unwrap();
     };
     // What it holds pays nothing when a level is lost.
     let wood = crate::tests::good_at(&rules, "hardwood");
@@ -745,8 +750,12 @@ fn a_level_that_becomes_a_field_gives_its_boat_up() {
     assert_eq!((level.method, level.boat), (0, None));
     let before = place.trade.vehicles.len();
     let mut counters = crate::trade_data::TradeCounters::default();
-    crate::trade::give_freed_boats(&rules, std::slice::from_mut(&mut place), &mut counters)
-        .unwrap();
+    crate::trade::lifecycle::give_freed_boats(
+        &rules,
+        std::slice::from_mut(&mut place),
+        &mut counters,
+    )
+    .unwrap();
     assert_eq!(place.trade.vehicles.len(), before + 1);
     assert_eq!(place.trade.vehicles[before].kind, 0);
 }

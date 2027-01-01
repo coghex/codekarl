@@ -1,8 +1,8 @@
 //! Whole days: a trip that began before the start.
 
 use super::*;
-use ck_economy::internal::opening::start_new_job;
 use ck_economy_opening::internal::{draw, place_outbound_histories};
+use ck_economy_trade::internal::trade::start_new_job;
 
 #[test]
 fn ck477_first_payday_counts_only_live_days_for_a_placed_trip() {

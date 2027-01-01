@@ -409,19 +409,20 @@ impl FoodAhead {
     }
 
     /// One day a year on, with nothing coming but this cargo.
-    #[cfg(test)]
-    pub(crate) fn year(cargo: u128) -> Self {
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub fn year(cargo: u128) -> Self {
         Self::by_day(365, cargo)
     }
 
     /// One day this many days on, with nothing coming but this cargo.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) fn by_day(days: u64, cargo: u128) -> Self {
         Self {
             points: vec![Point {
                 days,
                 flow: Flow::default(),
-                cargo: i128::try_from(cargo).unwrap(),
+                cargo: i128::try_from(cargo).expect("the cargo fits"),
             }],
         }
     }

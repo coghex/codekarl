@@ -263,7 +263,8 @@ impl ExpeditionRules {
     }
 
     /// The numbers of one herd species.
-    pub(crate) fn driven(&self, animal: &str) -> Option<&DrivenAnimal> {
+    #[must_use]
+    pub fn driven(&self, animal: &str) -> Option<&DrivenAnimal> {
         self.animals.iter().find(|item| item.animal == animal)
     }
 }
@@ -276,6 +277,7 @@ const MOST_RATIO_BYTES: usize = 2048;
 
 /// A whole number as an exact ratio.
 #[must_use]
+#[inline]
 pub fn whole(value: u64) -> Hours {
     ExactRatio::from(value)
 }
@@ -286,12 +288,22 @@ pub fn ratio(numer: u128, denom: u128) -> Hours {
     ExactRatio::from_unsigned(numer, denom)
 }
 
-pub(crate) fn encode_ratio(value: &Hours, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+/// Writes a ratio as it is saved.
+///
+/// # Errors
+/// Returns an error for a number too long to save.
+#[inline]
+pub fn encode_ratio(value: &Hours, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
     value.numer().magnitude().to_bytes_be().encode(out)?;
     value.denom().magnitude().to_bytes_be().encode(out)
 }
 
-pub(crate) fn decode_ratio(input: &mut Reader<'_>) -> Result<Hours, CanonicalError> {
+/// Reads a saved ratio.
+///
+/// # Errors
+/// Returns an error for a ratio that no game saves.
+#[inline]
+pub fn decode_ratio(input: &mut Reader<'_>) -> Result<Hours, CanonicalError> {
     let numer = Vec::<u8>::decode(input)?;
     let denom = Vec::<u8>::decode(input)?;
     if numer.len() > MOST_RATIO_BYTES || denom.len() > MOST_RATIO_BYTES {

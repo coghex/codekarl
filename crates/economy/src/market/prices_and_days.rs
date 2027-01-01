@@ -7,14 +7,16 @@ use super::{
 
 /// A place's remaining market pool for the day, in millilitres and grams (CK-473 rules 1–3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PlacePool {
-    pub(crate) volume_ml: u128,
-    pub(crate) weight_g: u128,
+pub struct PlacePool {
+    /// The volume that is left.
+    pub volume_ml: u128,
+    /// The weight that is left.
+    pub weight_g: u128,
 }
 
 impl PlacePool {
     /// Computes a place's opening pool from its buildings' units and per-unit allowances.
-    pub(crate) fn for_place(rules: &Rules, place: &PlaceState) -> Self {
+    pub fn for_place(rules: &Rules, place: &PlaceState) -> Self {
         let mut volume_ml = 0_u128;
         let mut weight_g = 0_u128;
         for building in &place.buildings {
@@ -49,7 +51,8 @@ impl PlacePool {
 
 /// Asking price in thousandths (CK-473 rule 8):
 /// `D * (1000 - 500 * min(1, S / T)) / 1000`, and `D * 500 / 1000` when `T == 0`.
-pub(crate) fn asking_price(day_price: u128, target: u128, spare: u128) -> u128 {
+#[must_use]
+pub fn asking_price(day_price: u128, target: u128, spare: u128) -> u128 {
     if target == 0 || spare >= target {
         day_price / 2
     } else if let Some(den) = target.checked_mul(2) {
@@ -61,7 +64,8 @@ pub(crate) fn asking_price(day_price: u128, target: u128, spare: u128) -> u128 {
 
 /// Willing price in thousandths (CK-473 rule 9):
 /// `D * (1000 + 500 * W / max(T, W)) / 1000` when `W > 0`, and `0` when `W == 0`.
-pub(crate) fn willing_price(day_price: u128, target: u128, want: u128) -> u128 {
+#[must_use]
+pub fn willing_price(day_price: u128, target: u128, want: u128) -> u128 {
     if want == 0 {
         return 0;
     }

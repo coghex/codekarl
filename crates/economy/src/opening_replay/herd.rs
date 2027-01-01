@@ -525,7 +525,7 @@ impl HerdMethod<'_> {
                 .ok_or_else(|| error("unknown historical recipe good"))?;
             value +=
                 ExactRatio::from(u128::from(amount) * u128::from(self.rules.goods[g].base_price));
-            if crate::expedition::species_of(self.rules, g).is_none() {
+            if crate::trade_data::expedition::species_of(self.rules, g).is_none() {
                 outputs.push((g, amount));
             }
         }

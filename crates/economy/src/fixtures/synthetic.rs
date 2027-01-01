@@ -105,7 +105,7 @@ pub fn tiny_rules() -> Rules {
             stacked_outside: false,
             stack_spoil_ppm: None,
             clothing_person_days: 0,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "legacy-hunger"))]
             hunger_centi: 100,
             necessities_centi: 0,
             niceties_centi: 0,
@@ -395,7 +395,7 @@ pub fn add_fixture_maintenance_goods(rules: &mut Rules) {
         good.id = id.into();
         good.tags = vec![class.into()];
         good.kcal = 0;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "legacy-hunger"))]
         {
             good.hunger_centi = 0;
         }
@@ -448,7 +448,7 @@ pub fn daily_accounting_fixture() -> (Rules, EconomyState) {
             stacked_outside: false,
             stack_spoil_ppm: None,
             clothing_person_days: 0,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "legacy-hunger"))]
             hunger_centi: hunger,
             necessities_centi: necessities,
             niceties_centi: niceties,
@@ -494,7 +494,7 @@ pub fn daily_accounting_fixture() -> (Rules, EconomyState) {
         employment: vec![Employment::default(); 2],
         stock: vec![0; goods],
         consumption: PopConsumption {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "legacy-hunger"))]
             pantry_hunger_centi: vec![0; goods],
             ticking_carries: vec![0; goods],
             necessities_pm,
@@ -987,7 +987,7 @@ pub fn inland_pop(rules: &Rules, kind: &str, people: u64, held: &[(&str, u64)]) 
         employment: Vec::new(),
         stock,
         consumption: PopConsumption {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "legacy-hunger"))]
             pantry_hunger_centi: vec![0; goods],
             ticking_carries: vec![0; goods],
             ..PopConsumption::default()

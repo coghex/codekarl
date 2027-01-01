@@ -2,7 +2,9 @@
 //! saved at named points and loaded both ways, each loaded game stepped in lockstep with the unbroken one.
 
 use super::*;
-use ck_economy::{ScenarioEconomy, StartDefaults, StartLocation, StartOverride, starting_state};
+use ck_economy::{
+    ScenarioEconomy, StartDefaults, StartLocation, StartOverride, TradeOrders as _, starting_state,
+};
 use ck_sim::{GameTime, Scheduler};
 use std::{fs, time::Duration};
 

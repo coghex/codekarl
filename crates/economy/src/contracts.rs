@@ -11,7 +11,7 @@ mod contract_book;
 pub(crate) mod contract_records;
 mod credit_and_rewards;
 mod estate_locks;
-mod estate_settlement;
+pub(crate) mod estate_settlement;
 pub(crate) mod keeper_payments;
 mod kinds;
 pub(crate) mod noon_stage;

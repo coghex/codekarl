@@ -332,7 +332,7 @@ fn ck882_a_team_and_a_job_of_one_owner_share_one_ration_before_the_herd() {
     let (rules, mut place) = place_with(&[], &[("cattle", 10)]);
     let straw = good(&rules, "straw");
     let cattle = species(&rules, "cattle");
-    place.trade.jobs = vec![crate::grazing::tests::job(&rules, 1, 0, 3)];
+    place.trade.jobs = vec![crate::fixtures::held_job(&rules, 1, 0, 3)];
     place.trade.vehicles = vec![crate::Vehicle::given(&rules, (1, 0, 0), |_| true).unwrap()];
     let held = |home, heads| Eater {
         home,

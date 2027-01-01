@@ -496,7 +496,10 @@ impl Settlement<'_> {
 
 /// Brings units of a good from outside a pop to its store and, beyond its room, on by the overflow route with the pop as giver, past
 /// its own account when nobody is left in it. Returns the units that nothing took, recorded as lost.
-pub(crate) fn receive_goods(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn receive_goods(
     rules: &Rules,
     place: &mut PlaceState,
     pop: usize,

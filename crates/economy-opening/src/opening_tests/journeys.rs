@@ -61,7 +61,7 @@ fn a_trip_put_part_way_out_is_where_the_unbroken_game_would_have_it_at_draws_0_a
                         spoilage::spoil_expedition(&rules, trip).unwrap();
                     }
                 }
-                expeditions::tick(&rules, &mut unbroken, date_of(hour));
+                clock::tick(&rules, &mut unbroken, date_of(hour));
             }
             assert_eq!(
                 trade_of(&opened),

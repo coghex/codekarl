@@ -1,7 +1,8 @@
 //! Opening market caravans, upkeep reservations, and return-capacity tests.
 
 use super::*;
-use crate::fixtures::expeditions::{at, hours, the_plan, tick, two_places};
+use crate::clock::tick;
+use crate::fixtures::expeditions::{at, hours, the_plan, two_places};
 
 fn assert_ck477_settling_keeps_market_membership(rules: &Rules, state: &EconomyState) {
     let membership: Vec<Vec<u32>> = state

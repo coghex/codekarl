@@ -9,7 +9,7 @@ use super::{
     StageAHandoff, StageAPlace, add, compute_protection, error, recipes, replay_place_inner,
     stock_rows,
 };
-use crate::{EconomyState, expedition::species_of, spoilage::Ages};
+use crate::{EconomyState, spoilage::Ages, trade_data::expedition::species_of};
 
 /// One place's structural replay inputs, in scenario place order.
 #[derive(Clone, Debug)]

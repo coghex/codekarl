@@ -130,12 +130,14 @@ pub struct DailyConsumptionLedger {
     /// This transaction's per-person cell meals, keyed by place and population slot.
     pub cell_energy: std::sync::Arc<CellEnergyLedger>,
     /// Legacy hunger accounting retained by older isolated tests.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "legacy-hunger"))]
     pub hunger_eaten_centi: u128,
 }
 
 impl DailyConsumptionLedger {
-    pub(super) fn place_totals(rules: &super::Rules) -> Self {
+    /// An empty ledger for the totals of a place.
+    #[must_use]
+    pub fn place_totals(rules: &super::Rules) -> Self {
         Self {
             butchered: vec![0; rules.goods.len()],
             made: vec![0; rules.goods.len()],
@@ -181,7 +183,7 @@ impl DailyConsumptionLedger {
             pantry_meals,
             pantry_intervals: _,
             cell_energy,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "legacy-hunger"))]
             hunger_eaten_centi,
         } = place;
         for (totals, amounts) in [
@@ -218,7 +220,7 @@ impl DailyConsumptionLedger {
                 return None;
             }
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "legacy-hunger"))]
         {
             self.hunger_eaten_centi = self.hunger_eaten_centi.checked_add(hunger_eaten_centi)?;
         }

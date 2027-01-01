@@ -7,16 +7,18 @@ publish.workspace = true
 
 [features]
 # What the tests of the crates above need of the opening. Only [dev-dependencies] may enable it.
-test-fixtures = ["ck-economy/test-fixtures"]
+test-fixtures = ["ck-economy/test-fixtures", "ck-economy-trade/test-fixtures"]
 
 [dependencies]
 ck-economy = { path = "../economy" }
+ck-economy-trade = { path = "../economy-trade" }
 ck-sim = { path = "../sim" }
 num-bigint = "0.4"
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 ck-economy-test-support = { path = "../economy-test-support" }
+ck-economy-trade = { path = "../economy-trade", features = ["test-fixtures"] }
 rayon = "1"
 toml = { version = "1.1.8", default-features = false, features = ["parse", "serde", "std"] }
 

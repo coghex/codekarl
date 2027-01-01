@@ -147,7 +147,5 @@ pub(crate) use crate::fixtures::{
     shipped_production_fixture, stock_fixture_upkeep, sync_levels, two_method_staffing_fixture,
     with_farm_wood,
 };
-pub(crate) use crate::fixtures::{
-    good_at, prepare_test_people, seed_test_worked_days, shipped_rules, tiny_rules,
-};
+pub(crate) use crate::fixtures::{good_at, prepare_test_people, shipped_rules, tiny_rules};
 use recruitment::monastery_movement_fixture;

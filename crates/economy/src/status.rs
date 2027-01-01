@@ -590,8 +590,9 @@ pub(crate) fn place_targets(
 
 /// Status-only additions and protected heads by building and species.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct HerdPlan {
-    pub(crate) reserve: Vec<Vec<u64>>,
+pub struct HerdPlan {
+    /// The heads that stay for their standing.
+    pub reserve: Vec<Vec<u64>>,
     pub(crate) increments: Vec<Vec<Vec<u64>>>,
     pub(crate) room: Vec<[bool; 2]>,
     pub(crate) unmet: Vec<[bool; 2]>,

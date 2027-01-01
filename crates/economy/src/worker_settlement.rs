@@ -426,7 +426,10 @@ fn has_a_mixed_job(definition: &BuildingType, building: &BuildingState) -> Resul
 }
 
 /// Offer the returning workers of one pop whose held places were released the current jobs of those buildings.
-pub(crate) fn offer_flagged_returns(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn offer_flagged_returns(
     rules: &Rules,
     place: &mut PlaceState,
     pop_index: usize,
@@ -452,11 +455,14 @@ pub(crate) fn offer_flagged_returns(
 /// Those who come home in one hour to buildings with a job of several kinds, by building. There the order among them counts, over all
 /// the pops of the party (CK-818).
 #[derive(Default)]
-pub(crate) struct ReturnsTogether(BTreeMap<usize, Vec<Freed>>);
+pub struct ReturnsTogether(BTreeMap<usize, Vec<Freed>>);
 
 impl ReturnsTogether {
     /// Offer them the jobs of their buildings.
-    pub(crate) fn offer(
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules.
+    pub fn offer(
         self,
         rules: &Rules,
         place: &mut PlaceState,
@@ -524,11 +530,14 @@ fn days_of_return(now: u64, month: u8) -> Result<u64, DataError> {
 
 /// Offer each returning worker of one pop whose held place was released the current building's jobs, one after the other. Those whose
 /// building has a job of several kinds are put with `together` instead.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
 #[expect(
     clippy::too_many_arguments,
     reason = "A return is offered with the dated building context and the party's others."
 )]
-pub(crate) fn offer_each_return(
+pub fn offer_each_return(
     rules: &Rules,
     place: &mut PlaceState,
     pop_index: usize,
@@ -768,17 +777,17 @@ pub(crate) fn place_internal(
 
 /// One worker moved to a better job of the same building.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct InternalMove {
+pub struct InternalMove {
     /// The mover's pop.
-    pub(crate) pop: usize,
+    pub pop: usize,
     /// The job left.
-    pub(crate) source: String,
+    pub source: String,
     /// The job taken.
-    pub(crate) destination: String,
+    pub destination: String,
     /// The mover's sex.
-    pub(crate) sex: crate::population::Sex,
+    pub sex: crate::population::Sex,
     /// How many of the pop and sex who may move are left in the job.
-    pub(crate) left: u64,
+    pub left: u64,
 }
 
 /// Move one worker of a pop between two jobs of a building. `away` counts those of the source who hold it from a journey.

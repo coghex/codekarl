@@ -2,8 +2,8 @@
 
 use super::{StageAHandoff, error, herd::work_budgets};
 use crate::{
-    DataError, EconomyState, Method, PlaceState, RecipeInput, Rules, expedition::species_of,
-    food_energy, fuel,
+    DataError, EconomyState, Method, PlaceState, RecipeInput, Rules, food_energy, fuel,
+    trade_data::expedition::species_of,
 };
 use std::collections::BTreeSet;
 

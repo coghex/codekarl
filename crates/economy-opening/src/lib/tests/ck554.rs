@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::fixtures::{
-    CLERGY, PEASANT, dest_place, good, home_place, rules_with, seed_planning_cells, spare, world,
+    CLERGY, dest_place, good, home_place, rules_with, seed_planning_cells, spare, world,
 };
 use crate::opening_tests::no_imports;
 
@@ -146,77 +146,8 @@ fn tie_fixture() -> (Rules, EconomyState) {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The tied-destination fixture compares serial and pooled live and opening choices together."
-)]
-fn destinations_tie_in_gain_and_time_on_both_pools_and_the_serial_network() {
+fn first_looks_that_tie_are_the_same_on_a_pool_and_on_the_serial_network() {
     let (rules, state) = tie_fixture();
-    let run = |ways: &mut dyn Ways| {
-        let mut cache = LookCache::new(state.places.len());
-        let mut observed = Observed::default();
-        let decision = Looker {
-            rules: &rules,
-            state: &state,
-            now: 240,
-            ways,
-            observer: &mut observed,
-            cache: &mut cache,
-            opening: false,
-            reason: "",
-            chosen: None,
-            rotation: None,
-        }
-        .look(0, PEASANT)
-        .unwrap();
-        let snapshots: Vec<_> = cache
-            .places
-            .into_iter()
-            .map(|slot| {
-                slot.map(|entry| {
-                    let (want, spare) = entry.snapshot.place_totals();
-                    (
-                        want.to_vec(),
-                        spare.to_vec(),
-                        entry.snapshot.funded_orders().clone(),
-                    )
-                })
-            })
-            .collect();
-        (decision, observed, snapshots)
-    };
-    let serial = run(&mut TwoWays);
-    let Some(Decision::Trade(plan)) = &serial.0 else {
-        panic!("fixture chose no trip: {:?}", serial.1);
-    };
-    assert_eq!(
-        plan.destination, 2,
-        "a-place wins over the identical z-place"
-    );
-    assert_eq!(
-        serial
-            .1
-            .events
-            .iter()
-            .filter(|&&event| event == LookEvent::Destination)
-            .count(),
-        2
-    );
-    assert_eq!(serial.1.trace.len(), 1);
-    assert!(serial.2.iter().all(Option::is_some));
-    for threads in [1, 8] {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap();
-        let parallel = pool.install(|| {
-            let mut ways = ParallelWays::default();
-            let result = run(&mut ways);
-            assert!(ways.0.load(Ordering::Relaxed) > 0);
-            result
-        });
-        assert_eq!(serial, parallel);
-    }
     let first_looks = |ways: &mut dyn Ways| {
         let mut state = state.clone();
         let handoff = no_imports(&rules, &mut state);

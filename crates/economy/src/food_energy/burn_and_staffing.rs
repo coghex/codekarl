@@ -4,7 +4,8 @@ use super::{FoodEnergyRules, Sex, Stage};
 
 /// `numerator / denominator` to the nearest whole number, halves away from zero, or none for a denominator that is not
 /// positive (CK-538 rule 2: one rounding, never wrapped).
-pub(crate) fn nearest(numerator: i128, denominator: i128) -> Option<i128> {
+#[must_use]
+pub fn nearest(numerator: i128, denominator: i128) -> Option<i128> {
     (denominator > 0).then(|| crate::genetics::round_div(numerator, denominator))
 }
 

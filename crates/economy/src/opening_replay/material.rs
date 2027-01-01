@@ -256,7 +256,7 @@ impl Fetching<'_> {
         let goods = rules
             .vehicles
             .iter()
-            .map(|kind| crate::trade::good_index(rules, &kind.wear.good))
+            .map(|kind| crate::trade_data::good_index(rules, &kind.wear.good))
             .collect::<Result<BTreeSet<_>, _>>()?;
         let mut lacks = BTreeMap::<usize, ExactRatio>::new();
         for building in self.place.buildings.iter().filter(|item| !item.abandoned) {

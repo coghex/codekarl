@@ -7,6 +7,9 @@ publish.workspace = true
 
 [features]
 test-fixtures = []
+# The hunger figures of old isolated tests, in the rules, the state and the ledger. Only the [dev-dependencies] of the crates above may enable it: the application's tests hash the text of the state without them.
+# A workspace build turns it on for all crates, so a test outside this crate that writes a whole `Good` ends it with `..tiny_rules().goods.remove(0)`.
+legacy-hunger = []
 
 [dependencies]
 ck-sim = { path = "../sim" }

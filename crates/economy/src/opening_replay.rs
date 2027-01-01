@@ -266,7 +266,7 @@ impl PlaceLedger {
             return Err(error("goods dimensions do not match"));
         }
         for (g, &begun) in begun.iter().enumerate() {
-            if crate::expedition::species_of(rules, g).is_some() {
+            if crate::trade_data::expedition::species_of(rules, g).is_some() {
                 if self.start_stock[g] != self.end_stock[g] || self.gross_produced[g] != 0 {
                     return Err(error("Stage A changed structural herd stock"));
                 }

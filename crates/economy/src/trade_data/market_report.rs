@@ -46,10 +46,7 @@ pub fn refresh_market_reports(
 ///
 /// # Errors
 /// Rejects malformed stock or herd dimensions and totals that overflow.
-pub(crate) fn open_market_reports(
-    rules: &Rules,
-    places: &mut [PlaceState],
-) -> Result<(), DataError> {
+pub fn open_market_reports(rules: &Rules, places: &mut [PlaceState]) -> Result<(), DataError> {
     let stored = places
         .iter()
         .map(|place| total_stored_goods(rules, place))
@@ -60,10 +57,10 @@ pub(crate) fn open_market_reports(
 
 /// Checks the saved reports' dimensions. They are history, so their amounts are not compared with what the places hold now. A state
 /// that has not opened its first ordinary day has none.
-pub(crate) fn validate_market_reports(
-    rules: &Rules,
-    state: &EconomyState,
-) -> Result<(), DataError> {
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn validate_market_reports(rules: &Rules, state: &EconomyState) -> Result<(), DataError> {
     let required = state.supper.opened_at.is_some()
         || state
             .places

@@ -3,11 +3,14 @@
 use crate::{DataError, PlaceState, Rules, missing_data, pop_market_holding};
 
 /// With fewer days of food than this, a household bids for food only, plans trips for food only and pays for no repairs.
-pub(crate) const FOOD_DAYS_KEPT: u64 = 20;
+pub const FOOD_DAYS_KEPT: u64 = 20;
 
 /// Whether a pop of `place` has less than [`FOOD_DAYS_KEPT`] days of food: what its store and its account hold in the market's
 /// `supply` view, and its opened food.
-pub(crate) fn short_of_food(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn short_of_food(
     rules: &Rules,
     place: &PlaceState,
     supply: &PlaceState,
@@ -29,7 +32,10 @@ pub(crate) fn short_of_food_with(
 }
 
 /// The same for a pop whose day's burn is known, after subtracting already-drawn whole units (`deductions`) from the pop's food holdings.
-pub(crate) fn short_of_food_at_with_deductions(
+///
+/// # Errors
+/// Returns an error for a pop that the place has not, or if a total overflows.
+pub fn short_of_food_at_with_deductions(
     rules: &Rules,
     place: &PlaceState,
     pop: usize,

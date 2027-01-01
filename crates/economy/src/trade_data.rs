@@ -19,21 +19,21 @@ pub(crate) mod market_report;
 mod vehicle;
 
 pub use apart::TakenApart;
-pub(crate) use apart::{Need, let_go, number_held, take_apart, to_take_apart, valid_taken_apart};
+pub(crate) use apart::to_take_apart;
+pub use apart::{Need, let_go, number_held, take_apart, valid_taken_apart};
 #[cfg(test)]
 pub(crate) use hands::hand_buildings;
-pub(crate) use hands::{
-    free_hand_count, held_job_counts, plan_reserve_hands, pop_wage, reserve_hands,
+pub use hands::{free_hand_count, pop_wage, reserve_hands};
+pub(crate) use hands::{held_job_counts, plan_reserve_hands};
+pub(crate) use jobs::{deliver_good, end_unstarted_jobs, lack_of};
+pub use jobs::{
+    give_up, in_harness, lacks, place_head, place_held_animals, return_goods, slaughter_held,
 };
-pub(crate) use jobs::{
-    deliver_good, end_unstarted_jobs, give_up, in_harness, lack_of, lacks, place_head,
-    place_held_animals, return_goods, slaughter_held,
-};
-pub(crate) use market_report::{
-    open_market_reports, refresh_market_reports, validate_market_reports,
-};
+pub(crate) use market_report::refresh_market_reports;
+pub use market_report::{open_market_reports, validate_market_reports};
+pub(crate) use vehicle::recovered;
 pub use vehicle::{BuildParts, Vehicle};
-pub(crate) use vehicle::{is_here, recovered, units_of, vehicle_price};
+pub use vehicle::{is_here, units_of, vehicle_price};
 
 /// One thing a vehicle is built from: a category any of whose goods may supply it (the cheapest at the place is taken), or one good.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -314,7 +314,8 @@ pub struct Job {
 
 impl Job {
     /// What the job still lacks of a good: its trader's buy order. A job that has started or been given up lacks nothing.
-    pub(crate) fn lack(&self, good: usize) -> u64 {
+    #[must_use]
+    pub fn lack(&self, good: usize) -> u64 {
         if self.hands.is_some() || self.given_up.is_some() {
             return 0;
         }
@@ -322,23 +323,29 @@ impl Job {
     }
 
     /// What the job still lacks of an animal species.
-    pub(crate) fn animal_lack(&self, species: usize) -> u64 {
+    #[must_use]
+    pub fn animal_lack(&self, species: usize) -> u64 {
         if self.hands.is_some() || self.given_up.is_some() {
             return 0;
         }
         self.need_animals[species].saturating_sub(self.animals[species])
     }
 
-    pub(crate) fn waiting(&self) -> bool {
+    /// Whether the job has neither started nor been given up.
+    #[must_use]
+    pub fn waiting(&self) -> bool {
         self.hands.is_none() && self.given_up.is_none()
     }
 
     /// Whether a build has lost animals to hunger since it started.
-    pub(crate) fn lost_animals(&self) -> bool {
+    #[must_use]
+    pub fn lost_animals(&self) -> bool {
         self.hands.is_some() && self.animals != self.need_animals
     }
 
-    pub(crate) fn ready(&self) -> bool {
+    /// Whether a waiting job has all that it needs.
+    #[must_use]
+    pub fn ready(&self) -> bool {
         self.waiting()
             && self
                 .need_goods
@@ -373,15 +380,15 @@ pub struct PlaceTrade {
     /// Saved.
     pub looks: BTreeMap<u32, Look>,
     /// Saved spoilage age of each waiting job's stock, keyed by job number.
-    pub(crate) job_spoilage: BTreeMap<u64, crate::spoilage::Ages>,
+    pub job_spoilage: BTreeMap<u64, crate::spoilage::Ages>,
     /// What the place held when the last noon closed, or at the start: units of each good in rules order, with the heads in its building
     /// herds for a live animal good. Every place has one or none has. Saved, and never compared with what is held now (CK-653).
-    pub(crate) market_report: Option<Vec<u64>>,
+    pub market_report: Option<Vec<u64>>,
     /// The vehicles that homes took apart in the last 30 days, in that order, for their panels. Saved.
     pub taken_apart: Vec<TakenApart>,
     /// Boats of levels that are gone, by the kind of pop they fall to and the kind of vehicle, until the step that took the levels
     /// stands and they are numbered (CK-740). Always empty between steps, and not saved.
-    pub(crate) freed_boats: Vec<(&'static str, u32)>,
+    pub freed_boats: Vec<(&'static str, u32)>,
     /// Animals of vehicles that the meals took apart which found no room, held on offer, until the meals stand and [`apart::number_held`]
     /// numbers them. Always empty between steps, and not saved.
     unnumbered: Vec<Job>,
@@ -506,7 +513,8 @@ impl PlaceTrade {
     }
 
     /// The people of a pop who are away with an expedition: they eat from its supplies and not at home (r5 3.6).
-    pub(crate) fn away(&self, pop: usize) -> u64 {
+    #[must_use]
+    pub fn away(&self, pop: usize) -> u64 {
         self.expeditions
             .iter()
             .flat_map(|expedition| &expedition.groups)
@@ -515,7 +523,8 @@ impl PlaceTrade {
     }
 
     /// The animals of a species that given-up jobs of a pop offer at the place, and no herd of the pop could take back (11b.1).
-    pub(crate) fn offered(&self, pop: usize, species: usize) -> u64 {
+    #[must_use]
+    pub fn offered(&self, pop: usize, species: usize) -> u64 {
         self.jobs
             .iter()
             .filter(|job| job.given_up.is_some() && job.pop as usize == pop)
@@ -523,17 +532,18 @@ impl PlaceTrade {
     }
 }
 
-/// An index of a pop, a building or a kind, as a job keeps it.
+/// The index of a pop, building or kind as it is saved.
 ///
 /// # Panics
 /// Panics when the index does not fit 32 bits.
 #[must_use]
+#[inline]
 pub fn convert(value: usize) -> u32 {
     u32::try_from(value).expect("a pop, building or kind index fits 32 bits")
 }
 
 /// The most person-days a building's pop can have been away between two paydays: 31 days of 2^32 people.
-pub(crate) const MOST_DAYS_AWAY: u64 = 31 << 32;
+pub const MOST_DAYS_AWAY: u64 = 31 << 32;
 
 /// The last hour the game calendar reaches: 23:00 on 31 December 9999.
 ///
@@ -551,7 +561,12 @@ pub fn last_hour() -> u64 {
     .hours()
 }
 
-pub(crate) fn good_index(rules: &Rules, id: &str) -> Result<usize, DataError> {
+/// The index of the good `id`.
+///
+/// # Errors
+/// Returns an error for a good that the rules do not know.
+#[inline]
+pub fn good_index(rules: &Rules, id: &str) -> Result<usize, DataError> {
     rules
         .goods
         .iter()

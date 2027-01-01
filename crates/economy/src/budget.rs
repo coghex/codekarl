@@ -15,29 +15,47 @@ pub(crate) use food_alone::{food_need, fund_food, needs_food};
 pub(crate) use noon_food::{NoonFood, Portion, food_rows, noon_food};
 pub(crate) use second_sharing::{Fewer, HandedOn, fund_again, input_parts, up_to};
 
+/// What a wish is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Destination {
+pub enum Destination {
+    /// A good that the home keeps, by its index.
     Household(usize),
     /// A food that the home buys before the rest of its second step, for what its body is short of (CK-799). Rows of one rank are equal.
     Mend {
+        /// The food.
         good: usize,
+        /// Its rank: the lowest comes first.
         rank: usize,
     },
+    /// Heat against the cold.
     Fuel,
+    /// Heat of an extra fire.
     ComfortFuel,
+    /// Clothing.
     Clothing,
+    /// Animals for a building's herd.
     Herd {
+        /// The building.
         building: usize,
+        /// The species in rules order.
         species: usize,
+        /// The live animal good.
         good: usize,
     },
+    /// Materials for a building.
     BuildingInput {
+        /// The building.
         building: usize,
+        /// The material.
         good: usize,
     },
+    /// What a trade job lacks.
     Job {
+        /// The job's place in the list of jobs.
         job: usize,
+        /// The good, or the live animal good of a species.
         good: usize,
+        /// The species, where animals are wanted.
         species: Option<usize>,
     },
 }
@@ -49,15 +67,21 @@ impl Destination {
     }
 }
 
-/// One line of what a home orders.
+/// One line of the list of what a pop wants today.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Want {
-    pub(super) tier: usize,
-    pub(super) units: u128,
-    pub(super) value: u128,
-    pub(super) funded: u128,
-    pub(super) funded_value: u128,
-    pub(super) destination: Destination,
+    /// The step of the list that it belongs to.
+    pub tier: usize,
+    /// The units wanted.
+    pub units: u128,
+    /// What they cost, in thousandths.
+    pub value: u128,
+    /// The units that the money pays for.
+    pub funded: u128,
+    /// What those units cost, in thousandths.
+    pub funded_value: u128,
+    /// What it is for.
+    pub destination: Destination,
 }
 
 /// Food, fuel and clothing are the first steps of the day's list. Herds, trips and comforts come after them.
@@ -148,7 +172,8 @@ pub(super) fn fund(rows: &mut [Want], mut remaining: u128) -> Result<(), DataErr
 pub(crate) type PaidPlan = Option<(usize, std::sync::Arc<crate::supply::StockPlan>)>;
 
 /// Whole fuel loads bounded by both funded heat and funded base value.
-pub(super) fn fuel_loads(heat: u128, value: u128, supply: u128, base: u64) -> u128 {
+#[must_use]
+pub fn fuel_loads(heat: u128, value: u128, supply: u128, base: u64) -> u128 {
     if supply == 0 || base == 0 {
         return 0;
     }
@@ -157,17 +182,19 @@ pub(super) fn fuel_loads(heat: u128, value: u128, supply: u128, base: u64) -> u1
 
 /// What a unit of a good supplies to the wishes that are for a class of goods.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Supplies {
+pub struct Supplies {
     /// Heat against the cold.
-    pub(super) fuel: u128,
+    pub fuel: u128,
     /// Heat of an extra fire.
-    pub(super) comfort: u128,
+    pub comfort: u128,
     /// Clothing, in tenths of person-days.
-    pub(super) clothing: u128,
+    pub clothing: u128,
 }
 
 impl Supplies {
-    pub(super) fn of(good: &crate::Good) -> Self {
+    /// What a unit of `good` supplies.
+    #[must_use]
+    pub fn of(good: &crate::Good) -> Self {
         Self {
             fuel: good.category_supplied("fuel", 1),
             comfort: fuel::comfort_heat(good, 1),
@@ -519,7 +546,8 @@ fn heat_reference(rules: &Rules, destination: Destination) -> Option<(usize, u12
 
 #[cfg(any(test, feature = "test-fixtures"))]
 type FoodTargets = Vec<Vec<u128>>;
-pub(crate) type FundedOrders = Vec<Vec<Want>>;
+/// What each pop of a place wants, with what it can pay for.
+pub type FundedOrders = Vec<Vec<Want>>;
 
 /// Read-only variant of [`building_plan`] that uses `supply`'s shared `SupplyCache` directly
 /// without cloning `PlaceState` whenever the building needs no storehouse-communal or repair-reserve

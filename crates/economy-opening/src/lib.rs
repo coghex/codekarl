@@ -18,12 +18,20 @@ use ck_economy::internal::opening::*;
     )
 )]
 use ck_economy::*;
+#[cfg(test)]
+use ck_economy_trade::{
+    internal::{
+        expedition::advance_opening,
+        trade::{count_days_away, start_new_job, start_ready, take_waiting},
+    },
+    *,
+};
 
 // lower modules
 use ck_economy::internal::opening::{
-    building_records, choose, expedition, fresh_food, herd, land_claims, market, meal_energy,
-    opening_hands, ownership_shares, population_moves, salting, start_formulas, storage_capacity,
-    swap, to_order, trade, wage_offers,
+    building_records, fresh_food, herd, land_claims, market, meal_energy, opening_hands,
+    ownership_shares, population_moves, salting, start_formulas, storage_capacity, to_order,
+    wage_offers,
 };
 use ck_sim::{Date, days_in_month};
 use std::collections::BTreeMap;
@@ -53,6 +61,25 @@ mod contracts {
 mod daily_recipe {
     pub(crate) use ck_economy::daily_recipe::*;
     pub(crate) use ck_economy::internal::opening::daily_recipe::*;
+}
+mod choose {
+    pub(crate) use ck_economy_trade::internal::choose::*;
+    pub(crate) use ck_economy_trade::{FirstLooks, LookObserver, Party, Ways};
+}
+mod expedition {
+    pub(crate) use ck_economy::internal::opening::expedition::*;
+    #[cfg(test)]
+    pub(crate) use ck_economy::internal::trade_tests::food_expedition::feed;
+    pub(crate) use ck_economy_trade::internal::expedition::*;
+}
+mod swap {
+    pub(crate) use ck_economy::internal::opening::swap::*;
+    #[cfg(test)]
+    pub(crate) use ck_economy::internal::testing::run_noon_exchange;
+}
+mod trade {
+    pub(crate) use ck_economy::internal::opening::trade::*;
+    pub(crate) use ck_economy_trade::internal::trade::*;
 }
 mod food_energy {
     pub(crate) use ck_economy::food_energy::*;
@@ -94,6 +121,10 @@ mod upkeep {
 }
 // end of lower modules
 
+/// The clock of the trip tests, which the tests of trade keep.
+#[cfg(test)]
+#[path = "../../economy-trade/src/expedition_tests/clock.rs"]
+mod clock;
 #[path = "lib/herd_opening.rs"]
 mod herd_opening;
 #[cfg(test)]

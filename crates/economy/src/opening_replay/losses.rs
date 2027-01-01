@@ -23,7 +23,7 @@ fn spoil_holding(
 ) -> Result<Vec<(usize, NightLoss)>, DataError> {
     let mut nights = Vec::new();
     for (g, (units, &rate)) in stock.iter_mut().zip(rates).enumerate() {
-        if crate::expedition::species_of(rules, g).is_some() {
+        if crate::trade_data::expedition::species_of(rules, g).is_some() {
             continue;
         }
         let id = u32::try_from(g).map_err(|_| error("good index exceeds u32"))?;

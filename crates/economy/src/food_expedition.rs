@@ -11,6 +11,7 @@ pub use meals::SUPPER;
 pub(crate) use meals::feed;
 pub use meals::feed_one;
 pub(crate) use meals::last_supper_before;
+#[cfg(test)]
 pub(crate) use meals::supper_count;
 
 /// The people one contributing pop sent: its men and women, and what the party's body is (CK-538 rule 21). A party

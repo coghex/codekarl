@@ -75,7 +75,8 @@ pub fn herd_supplies(_rules: &Rules, _building: &BuildingType, _good_id: &str) -
 }
 
 /// The herd species each good is the live animal of (CK-430), by good index: a species' animal is a good of the same id.
-pub(crate) fn live_species(rules: &Rules) -> Vec<Option<usize>> {
+#[must_use]
+pub fn live_species(rules: &Rules) -> Vec<Option<usize>> {
     rules
         .goods
         .iter()

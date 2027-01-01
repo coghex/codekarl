@@ -1044,8 +1044,8 @@ pub(crate) fn warm_by_turf(rules: &Rules, place: &mut PlaceState) {
 }
 
 /// Has the farm shear its cattle as it shears sheep in the shipped rules, for cases about the wool on an animal.
-#[cfg(test)]
-pub(crate) fn shear_cattle(rules: &mut Rules) {
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn shear_cattle(rules: &mut Rules) {
     let shipped = shipped();
     let methods = shipped.buildings.iter().flat_map(|kind| &kind.methods);
     let mut recipes = methods.flat_map(|method| &method.recipes);
@@ -1054,4 +1054,38 @@ pub(crate) fn shear_cattle(rules: &mut Rules) {
     recipe.input = crate::RecipeInput::Shear("cattle".into());
     let farm = rules.buildings.iter_mut().find(|kind| kind.id == "farm");
     farm.unwrap().methods[0].recipes.push(recipe);
+}
+
+/// Animals that a household holds for a job.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn held_job(rules: &Rules, number: u64, pop: u32, cattle: u64) -> crate::trade_data::Job {
+    let mut animals = vec![0; rules.herd_species.len()];
+    let species = &mut rules.herd_species.iter();
+    animals[species
+        .position(|species| species.animal == "cattle")
+        .unwrap()] = cattle;
+    crate::trade_data::Job {
+        number,
+        pop,
+        kind: crate::trade_data::JobKind::Build {
+            vehicle: 0,
+            trip: None,
+            parts: Vec::new(),
+        },
+        made: 0,
+        need_goods: vec![0; rules.goods.len()],
+        need_animals: animals.clone(),
+        stock: vec![0; rules.goods.len()],
+        animals,
+        fleece: BTreeMap::default(),
+        conditions: crate::herd_condition::Conditions::default(),
+        hands: None,
+        given_up: None,
+    }
+}
+
+/// Makes a grain one that must be milled before people can eat it.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn mark_unmilled(good: &mut crate::Good) {
+    good.unmilled_kcal = std::mem::take(&mut good.kcal);
 }

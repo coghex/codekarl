@@ -21,7 +21,8 @@ pub(crate) const fn allowance(burn: u64, eaten: u64) -> u64 {
 
 /// The kcal a home must have eaten today for no animal to be killed for its food, and no vehicle taken apart for its team. Half of an odd burn is rounded down where grain must be
 /// milled, as it is for the last resort, or a home would kill an animal for the one calorie that this leaves. Elsewhere it is rounded up.
-pub(crate) fn emergency_half(rules: &Rules, burn: u64) -> u64 {
+#[must_use]
+pub fn emergency_half(rules: &Rules, burn: u64) -> u64 {
     if rules.milling_active() {
         burn / 2
     } else {

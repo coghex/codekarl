@@ -59,7 +59,11 @@ pub struct StatusOrder {
     pub heads: u64,
 }
 
-pub(super) fn pop_market_holding(
+/// What a pop has of a good, at home and in storehouses.
+///
+/// # Errors
+/// Returns an error for a pop or good outside the place.
+pub fn pop_market_holding(
     place: &PlaceState,
     pop_index: usize,
     good_index: usize,
@@ -146,7 +150,10 @@ pub(super) fn live_food_target_units(
 
 /// What a pop wishes to hold of a good: the largest of its `food` target, its comforts and, unless it is short of food, a year of
 /// table salt.
-pub(super) fn pop_target_from_food(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn pop_target_from_food(
     rules: &Rules,
     pop: &PopState,
     good_index: usize,
@@ -167,7 +174,11 @@ pub(super) fn pop_target_from_food(
     Ok(food.max(comfort).max(salt))
 }
 
-pub(super) fn live_pop_target_units(
+/// How much of a good a home wants to hold.
+///
+/// # Errors
+/// Returns an error for an inconsistent place.
+pub fn live_pop_target_units(
     rules: &Rules,
     place: &PlaceState,
     pop_index: usize,
@@ -186,16 +197,18 @@ pub(super) fn live_pop_target_units(
 
 /// Cultural tastes and actual goods present at one price or exchange snapshot.
 pub struct TasteSnapshot<'a> {
-    pub(super) cultures: &'a BTreeMap<String, Vec<culture_goods::CultureGood>>,
-    pub(super) present: &'a [bool],
+    /// What each culture knows and likes of the goods.
+    pub cultures: &'a BTreeMap<String, Vec<culture_goods::CultureGood>>,
+    /// Whether the place has each good.
+    pub present: &'a [bool],
     /// The place's latitude, for the sun on its homes. None in the opening's market, which does not ask what a body lacks (CK-799).
-    pub(super) latitude_e4: Option<i32>,
+    pub latitude_e4: Option<i32>,
 }
 
-/// What the pops of a place order on one day.
+/// What a place wants to buy and sell today, without tastes.
 ///
 /// # Errors
-/// Returns an error for a pop that does not fit the rules.
+/// Returns an error for an inconsistent place.
 #[cfg(any(test, feature = "test-fixtures"))]
 pub fn daily_market_orders(
     rules: &Rules,

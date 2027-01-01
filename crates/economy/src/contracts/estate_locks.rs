@@ -564,7 +564,7 @@ impl PlaceEstateLocks {
     /// Validate all place locks and return a supply view for a single building without cloning
     /// [`crate::PlaceState`]. Matches `self.supply_view(place, rules).map(|v| v.buildings[building_index])`.
     #[must_use]
-    pub(crate) fn building_supply_view<'a>(
+    pub fn building_supply_view<'a>(
         &self,
         place: &'a crate::PlaceState,
         building_index: usize,

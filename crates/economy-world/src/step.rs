@@ -18,10 +18,11 @@ use crate::internal::{
     reconcile_intervening_stock, record_trial_contacts, record_workshop_owners, roll_counter_month,
     roll_counter_month_preserving_demography, run_noon_consumption_in_transaction,
     settle_overflow_credited, spoilage, status, storage_keeper_claims_with_days, stored_feed, swap,
-    switching, to_order, total_herds, total_stored_goods, trade, trade_data,
-    update_daily_prices_at, upkeep, vacated_jobs, validate_saved_prices_for_step, wage_offers,
-    water, workers_part, workshop_earnings,
+    switching, to_order, total_herds, total_stored_goods, trade_data, update_daily_prices_at,
+    upkeep, vacated_jobs, validate_saved_prices_for_step, wage_offers, water, workers_part,
+    workshop_earnings,
 };
+use crate::trade_step::trade;
 use crate::{
     BuildingState, BuildingType, DataError, EconomyState, LandCounts, MATURE_PAYDAYS, NearbyPlace,
     PlaceProductionLedger, PlaceState, ProductionLedger, Rules, building_job_pools,

@@ -154,7 +154,8 @@ impl WorkersPart {
     }
 
     /// Whether the counts fit a building with this store and these homes.
-    pub(crate) fn valid_for(&self, store: &[u64], pops: usize) -> bool {
+    #[must_use]
+    pub fn valid_for(&self, store: &[u64], pops: usize) -> bool {
         self.foods.iter().all(|(&good, food)| {
             food.carry < UNIT
                 && food.counts <= food.units

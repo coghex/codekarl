@@ -616,7 +616,7 @@ pub fn resolved_owner_shares_readonly(
 /// Per-place memo for read-only ownership resolution across buildings and storehouse chains.
 /// Tracks the cumulative `served` bitmap over `0..served_prefix` so in-order traversals resolve
 /// every building at most once (`O(N)`) with zero repeated predecessor scans or cached clones.
-pub(crate) struct ReadonlyMemo {
+pub struct ReadonlyMemo {
     entries: Vec<Option<(Vec<u64>, bool)>>,
     served: Vec<bool>,
     served_prefix: usize,
@@ -625,7 +625,9 @@ pub(crate) struct ReadonlyMemo {
 }
 
 impl ReadonlyMemo {
-    pub(crate) fn new(building_count: usize, pop_count: usize) -> Self {
+    /// An empty memo for a place with so many buildings and pops.
+    #[must_use]
+    pub fn new(building_count: usize, pop_count: usize) -> Self {
         Self {
             entries: vec![None; building_count],
             served: vec![false; pop_count],
@@ -642,7 +644,12 @@ impl ReadonlyMemo {
             .collect()
     }
 
-    pub(crate) fn into_shares(self) -> Vec<Vec<u64>> {
+    /// The shares of every building.
+    ///
+    /// # Panics
+    /// For a memo that has not been filled.
+    #[must_use]
+    pub fn into_shares(self) -> Vec<Vec<u64>> {
         self.entries
             .into_iter()
             .map(|entry| entry.expect("all buildings resolved").0)
@@ -652,15 +659,20 @@ impl ReadonlyMemo {
 
 /// Resolves every building's read-only shares under `OwnershipRead::Existing` in place order,
 /// sharing one `ReadonlyMemo` so storehouse chains stay `O(N)` with zero extra vector clones.
-pub(crate) fn owner_shares_readonly_all(
-    place: &PlaceState,
-) -> Result<Vec<(Vec<u64>, bool)>, DataError> {
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn owner_shares_readonly_all(place: &PlaceState) -> Result<Vec<(Vec<u64>, bool)>, DataError> {
     let mut memo = ReadonlyMemo::new(place.buildings.len(), place.pops.len());
     owner_shares_readonly_all_into(place, OwnershipRead::Existing, &mut memo)?;
     Ok(memo.into_entries())
 }
 
-pub(crate) fn owner_shares_readonly_all_into(
+/// Resolves every building's read-only shares in place order into `memo`.
+///
+/// # Errors
+/// Returns an error for a memo of another place or impossible owners.
+pub fn owner_shares_readonly_all_into(
     place: &PlaceState,
     mode: OwnershipRead,
     memo: &mut ReadonlyMemo,
@@ -757,9 +769,12 @@ pub(crate) fn contract_owner_shares(
         .map(|(shares, _)| shares)
 }
 
+/// Whose shares a reader wants.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OwnershipRead {
+pub enum OwnershipRead {
+    /// The owners of a building as it stands.
     Existing,
+    /// The owners for a contract, with the saved ones of a ruin.
     Contract,
 }
 
@@ -1009,7 +1024,10 @@ pub(crate) fn single_owner_index(weights: &[u64]) -> Option<usize> {
 /// `largest_remainder` for a total as wide as u128: each share is the total times its weight over the weights' sum, rounded down, and
 /// the units left over go one each to the largest remainders, the earlier pop on a tie. The product is never formed whole: the total
 /// is divided by the sum first, so any total and any weights that fit are shared exactly.
-pub(crate) fn wide_shares(total: u128, weights: &[u64]) -> Result<Vec<u128>, &'static str> {
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn wide_shares(total: u128, weights: &[u64]) -> Result<Vec<u128>, &'static str> {
     if let Some(sole) = single_owner_index(weights) {
         let mut shares = vec![0; weights.len()];
         shares[sole] = total;

@@ -67,17 +67,19 @@ pub(super) fn release_excess_employment(place: &mut PlaceState) -> Result<(), Da
     Ok(())
 }
 
-/// The places still open in one job.
+/// The places of a job that the month may still fill.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JobBudget {
-    pub(super) id: String,
-    pub(super) remaining: u64,
+    /// The job.
+    pub id: String,
+    /// Its places that are left.
+    pub remaining: u64,
 }
 
-/// Fills the empty places of a place's buildings on the first of the month.
+/// Lets workers leave and hires others for the month, and returns the places of each job that are left.
 ///
 /// # Errors
-/// Returns an error for a job that no pop of the rules may hold.
+/// Returns an error for an inconsistent place.
 pub fn fill_monthly_hiring(
     rules: &Rules,
     place: &mut PlaceState,
@@ -460,8 +462,12 @@ pub fn fill_local_hiring(rules: &Rules, place: &mut PlaceState) -> Result<(), Da
     Ok(())
 }
 
+/// How many workers of a job may leave it in a month.
+///
+/// # Errors
+/// Returns an error if the number is too large.
 #[cfg(any(test, feature = "test-fixtures"))]
-pub(super) fn leave_allowance(workers: u64, away: u64, leave_pm: u16) -> Result<u64, DataError> {
+pub fn leave_allowance(workers: u64, away: u64, leave_pm: u16) -> Result<u64, DataError> {
     u64::try_from(u128::from(workers.saturating_sub(away)) * u128::from(leave_pm) / 1000)
         .map_err(|_| missing_data("employment.leave_pm".to_owned(), "leave budget exceeds u64"))
 }

@@ -1,6 +1,7 @@
 //! Assets protected from draws, from cargo to repair earmarks.
 
 use super::*;
+use crate::TradeOrders as _;
 
 #[test]
 fn contract_cannot_draw_food_held_by_a_trade_job() {

@@ -24,7 +24,7 @@ impl Ages {
         self.0.get(&good).copied().unwrap_or(0)
     }
 
-    /// Set the age of a good. An age of 0 is not kept.
+    /// Sets the age of a good.
     pub fn set(&mut self, good: u32, value: u128) {
         if value == 0 {
             self.0.remove(&good);
@@ -35,7 +35,7 @@ impl Ages {
 
     /// Move age proportionally, converting its units when a whole good is opened.
     /// The caller moves the stock only after this operation succeeds.
-    pub(crate) fn transfer(
+    pub fn transfer(
         &mut self,
         destination: &mut Self,
         good: u32,
@@ -56,7 +56,8 @@ impl Ages {
     }
 
     /// Validate a sparse age against the holding's live stock and good dimension.
-    pub(crate) fn valid_for(&self, stock: &[u64]) -> bool {
+    #[must_use]
+    pub fn valid_for(&self, stock: &[u64]) -> bool {
         self.0.iter().all(|(&good, &age)| {
             usize::try_from(good)
                 .ok()

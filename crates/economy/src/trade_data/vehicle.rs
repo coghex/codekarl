@@ -53,7 +53,8 @@ impl VehicleKind {
     }
 
     /// Whether a vehicle of this kind can be made of these parts. A line of a category has no unit that it could do without.
-    pub(crate) fn can_be_made_of(&self, rules: &Rules, parts: &BuildParts) -> bool {
+    #[must_use]
+    pub fn can_be_made_of(&self, rules: &Rules, parts: &BuildParts) -> bool {
         self.inputs.len() == parts.len()
             && self.inputs.iter().zip(parts).all(|(input, line)| {
                 let goods = line
@@ -125,7 +126,8 @@ impl VehicleKind {
 }
 
 /// The units of each good in these parts.
-pub(crate) fn units_of(rules: &Rules, parts: &BuildParts) -> Option<Vec<u64>> {
+#[must_use]
+pub fn units_of(rules: &Rules, parts: &BuildParts) -> Option<Vec<u64>> {
     let mut goods = vec![0_u64; rules.goods.len()];
     for &(good, units) in parts.iter().flatten() {
         let sum = goods.get_mut(good as usize)?;
@@ -196,7 +198,7 @@ impl Vehicle {
     }
 
     /// The animals of a species that pull it.
-    pub(crate) fn herd<'a>(&'a mut self, rules: &'a Rules, species: usize) -> Group<'a> {
+    pub fn herd<'a>(&'a mut self, rules: &'a Rules, species: usize) -> Group<'a> {
         Group {
             species,
             name: &rules.herd_species[species].animal,
@@ -242,7 +244,7 @@ impl Vehicle {
     }
 
     /// It is back from a trip on which its team was not fed as those at home were.
-    pub(crate) fn back_home(&mut self) {
+    pub fn back_home(&mut self) {
         for (species, heads) in self.animals.iter().enumerate() {
             if *heads > 0 {
                 let condition = self.conditions.of(species);
@@ -259,7 +261,8 @@ impl Vehicle {
 
 impl Job {
     /// Whether its animals are to pull a vehicle: those of a build, and those that replace lost ones.
-    pub(crate) fn for_harness(&self) -> bool {
+    #[must_use]
+    pub fn for_harness(&self) -> bool {
         self.given_up.is_none()
             && matches!(self.kind, JobKind::Build { .. } | JobKind::Replace { .. })
     }
@@ -268,7 +271,8 @@ impl Job {
 impl PlaceTrade {
     /// Which of the vehicles are at home: those that are free, and those that wait for a trip that a job prepares. The others are away,
     /// also while a market has taken their trips out of the list.
-    pub(crate) fn at_home(&self) -> Vec<bool> {
+    #[must_use]
+    pub fn at_home(&self) -> Vec<bool> {
         let waiting = self.jobs.iter().filter(|job| job.given_up.is_none());
         let reserved = waiting
             .filter_map(|job| match &job.kind {
@@ -283,7 +287,8 @@ impl PlaceTrade {
 }
 
 /// Whether there is any of a good at a place, in its buildings or its homes.
-pub(crate) fn is_here(place: &PlaceState, good: usize) -> bool {
+#[inline]
+pub fn is_here(place: &PlaceState, good: usize) -> bool {
     let some = |stock: &[u64]| stock.get(good).is_some_and(|units| *units > 0);
     place.buildings.iter().any(|building| some(&building.stock))
         || place.pops.iter().any(|pop| some(&pop.stock))
@@ -291,11 +296,10 @@ pub(crate) fn is_here(place: &PlaceState, good: usize) -> bool {
 
 /// A vehicle's price once: its inputs and its animal at home prices, with no wages (the opening's ranking, r141). No animal is chosen
 /// for it yet, so it counts as a healthy one.
-pub(crate) fn vehicle_price(
-    rules: &Rules,
-    place: &PlaceState,
-    kind: usize,
-) -> Result<i128, DataError> {
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn vehicle_price(rules: &Rules, place: &PlaceState, kind: usize) -> Result<i128, DataError> {
     let price = |good: usize| u128::from(place.prices_milli[good]);
     let definition = &rules.vehicles[kind];
     let mut cost = 0_i128;

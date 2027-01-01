@@ -501,7 +501,7 @@ fn ck894_a_new_job_takes_what_its_preview_says() {
         let animals = vec![0; case.rules.herd_species.len()];
         let prices = place.prices_milli.clone();
         let homes = PlaceFood::now(&case.rules, &place, &prices, None).unwrap();
-        let (told, ages) = trade::try_take(
+        let (told, ages) = trade::stock::try_take(
             &case.rules,
             &place,
             &prices,
@@ -929,7 +929,7 @@ fn ck894_bags_of_one_good_count_as_one_store() {
         goods[case.oats] = 1;
         let animals = vec![0; case.rules.herd_species.len()];
         let locks = PlaceEstateLocks::default();
-        let (told, _) = trade::try_take(
+        let (told, _) = trade::stock::try_take(
             &case.rules,
             &case.place,
             &prices,

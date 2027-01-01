@@ -114,7 +114,10 @@ impl FoodLots {
     }
 
     /// Takes units that leave a building off their owner's lot.
-    pub(crate) fn take(
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules.
+    pub fn take(
         &mut self,
         building: usize,
         pop: usize,
@@ -221,7 +224,8 @@ impl FoodLots {
 }
 
 /// Whether a good is divided and held as food, grain that must be milled first included.
-pub(crate) fn is_market_food(rules: &Rules, live: &[Option<usize>], good: usize) -> bool {
+#[must_use]
+pub fn is_market_food(rules: &Rules, live: &[Option<usize>], good: usize) -> bool {
     let item = &rules.goods[good];
     item.food_value() > 0 && live[good].is_none() && rules.fuel_supply(good) == 0
 }
@@ -256,7 +260,7 @@ pub(crate) struct KeptAgain {
 
 /// Every home's food at one moment, with what each can spare in the buildings.
 #[derive(Clone, Debug)]
-pub(crate) struct PlaceFood {
+pub struct PlaceFood {
     homes: Vec<HomeFood>,
     spare: FoodLots,
     /// The lots that the homes were read against.
@@ -267,7 +271,10 @@ pub(crate) struct PlaceFood {
 
 impl PlaceFood {
     /// Reads the place as it stands in `supply`, less what estates hold, with the lots divided now.
-    pub(crate) fn now(
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules.
+    pub fn now(
         rules: &Rules,
         supply: &PlaceState,
         prices: &[u64],
@@ -371,6 +378,15 @@ impl PlaceFood {
         })
     }
 
+    /// Whether one home eats to mend a shortage. For tests.
+    ///
+    /// # Errors
+    /// Returns an error for a pop that the place has not.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub fn mends(&self, pop: usize) -> Result<bool, DataError> {
+        self.home(pop).map(|home| !home.mends.is_empty())
+    }
+
     pub(crate) fn home(&self, pop: usize) -> Result<&HomeFood, DataError> {
         self.homes
             .get(pop)
@@ -472,13 +488,17 @@ impl PlaceFood {
     }
 
     /// What a household can part with of a food in a building.
-    pub(crate) fn spare(&self, building: usize, pop: usize, good: usize) -> u64 {
+    #[must_use]
+    pub fn spare(&self, building: usize, pop: usize, good: usize) -> u64 {
         self.spare.of(building, pop, good)
     }
 
     /// What a household can part with, by building and good, after deducting already-drawn personal/account whole units
     /// (`deductions`) without cloning `PlaceState`: the same lots, read again as [`FoodStore::spare_of`] reads them for a load.
-    pub(crate) fn spare_after_deductions(
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules.
+    pub fn spare_after_deductions(
         &self,
         rules: &Rules,
         supply: &PlaceState,
@@ -498,7 +518,7 @@ impl PlaceFood {
     }
 
     /// The lots that the homes were read against, as the store of a load.
-    pub(crate) fn store<'a>(&self, taste: Option<&TasteSnapshot<'a>>) -> FoodStore<'a> {
+    pub fn store<'a>(&self, taste: Option<&TasteSnapshot<'a>>) -> FoodStore<'a> {
         static NONE: Cultures = BTreeMap::new();
         FoodStore {
             lots: self.lots.clone(),
@@ -509,7 +529,7 @@ impl PlaceFood {
     }
 
     /// What all the owners together can part with of a food in a building.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) fn offered(&self, building: usize, good: usize) -> u128 {
         (0..self.homes.len())
             .map(|pop| u128::from(self.spare(building, pop, good)))
@@ -587,7 +607,10 @@ impl<'a> FoodStore<'a> {
     }
 
     /// What one household can part with now, by building and good, with its own stores and accounts as `supply` has them.
-    pub(crate) fn spare_of(
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules.
+    pub fn spare_of(
         &self,
         rules: &Rules,
         supply: &PlaceState,

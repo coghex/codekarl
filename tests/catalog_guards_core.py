@@ -581,7 +581,7 @@ GUARDS_CORE: tuple[Guard, ...] = (
     # The registry's shipped-data tests read the registry outside the economy crate.
     Guard("crates/economy/src/peoples.rs", "economy.core", ("assets/game/peoples.toml",)),
     # CK-493: the tide tests load a copy of the shipped game rules, with the travel and weather rules changed, as the game loads them.
-    Guard("crates/economy/src/tide_tests.rs", "economy.core", ("assets/game/",)),
+    Guard("crates/economy-trade/src/tide_tests.rs", "economy.core", ("assets/game/",)),
     # CK-495: the cases of straw, brushwood, hewn timber and the wright's workshop load the shipped economy rules.
     Guard("crates/economy/src/building_materials_tests.rs", "economy.core", ("assets/game/",)),
     Guard(
@@ -708,11 +708,18 @@ GUARDS_CORE: tuple[Guard, ...] = (
         )
         for topic in ("iron_start", "smithy_start")
     ),
-    # CK-913: the tests of `ck-economy` that run whole days compile the step of `ck-economy-world` by path until they move out.
+    # CK-917: the tests of the start of the economy that wait for a trip share the clock of the trip tests by path.
+    Guard(
+        "crates/economy-opening/src/lib.rs",
+        "economy.core",
+        ("crates/economy-trade/src/expedition_tests/clock.rs",),
+    ),
+    # CK-913, CK-917: the tests of `ck-economy` that run whole days compile the step of `ck-economy-world`, and the trade that it calls, by
+    # path until they move out.
     Guard(
         "crates/economy/src/lib.rs",
         "economy.core",
-        ("crates/economy-world/src/step.rs",),
+        ("crates/economy-trade/src/", "crates/economy-world/src/step.rs"),
     ),
     *(
         Guard(

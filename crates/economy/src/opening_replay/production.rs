@@ -357,7 +357,7 @@ impl MethodFactors<'_> {
         };
         let mut raw = vec![ExactRatio::ZERO; self.rules.goods.len()];
         for (g, good) in self.rules.goods.iter().enumerate() {
-            if crate::expedition::species_of(self.rules, g).is_some() {
+            if crate::trade_data::expedition::species_of(self.rules, g).is_some() {
                 continue;
             }
             if let Some(&base) = self.method.annual_output.get(&good.id) {
@@ -386,7 +386,7 @@ impl MethodFactors<'_> {
         }
         let mut total = raw.clone();
         for (g, good) in self.rules.goods.iter().enumerate() {
-            if crate::expedition::species_of(self.rules, g).is_some() {
+            if crate::trade_data::expedition::species_of(self.rules, g).is_some() {
                 continue;
             }
             if let Some(&base) = self.method.byproducts.get(&good.id) {
@@ -400,7 +400,7 @@ impl MethodFactors<'_> {
         }
         for wb in &self.method.weight_byproducts {
             let g = good_index(self.rules, &wb.good)?;
-            if crate::expedition::species_of(self.rules, g).is_some() {
+            if crate::trade_data::expedition::species_of(self.rules, g).is_some() {
                 continue;
             }
             let weight = self.rules.goods[g].weight_g;

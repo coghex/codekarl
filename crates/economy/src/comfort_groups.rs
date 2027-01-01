@@ -65,7 +65,7 @@ pub(crate) fn comfort_rows(
 
 /// What a class in a household's list asks of it. Amounts of the class are in thousandths of its unit, as the goods' supplies are.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ComfortGroup {
+pub struct ComfortGroup {
     /// What the household keeps.
     pub(crate) store: u128,
     /// Every member with what a unit supplies, in the order they are burned at the day's prices.
@@ -135,7 +135,8 @@ impl ComfortGroup {
 }
 
 /// The group a good belongs to among a household's.
-pub(crate) fn group_of(groups: &[ComfortGroup], good: usize) -> Option<&ComfortGroup> {
+#[must_use]
+pub fn group_of(groups: &[ComfortGroup], good: usize) -> Option<&ComfortGroup> {
     groups.iter().find(|group| group.supply(good).is_some())
 }
 
@@ -156,7 +157,10 @@ pub(crate) fn cap_spare(
 
 /// The classes in a household's list with a store, at its culture's knowledge and taste and these prices, or with every
 /// member known and the rules' prices where there is no culture.
-pub(crate) fn comfort_groups(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn comfort_groups(
     rules: &Rules,
     pop: &PopState,
     taste: Option<&TasteSnapshot<'_>>,
@@ -258,7 +262,10 @@ pub(crate) fn comfort_groups(
 
 /// Sets each member's target so that, against the household's spendable holding, the chosen one is wanted for what the store lacks and
 /// each is spare for what is held beyond it.
-pub(crate) fn set_member_targets(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn set_member_targets(
     groups: &[ComfortGroup],
     place: &PlaceState,
     supply: &PlaceState,

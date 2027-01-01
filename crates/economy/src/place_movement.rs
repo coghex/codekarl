@@ -182,12 +182,14 @@ impl std::fmt::Debug for StagedLedger {
 impl StagedLedger {
     /// The goods that entered each place's stores in the last settlement, and those that left them: carried by movers to and from
     /// other places, returned by the ended jobs of an emptied pop, and lost when nothing took what it left.
-    pub(crate) fn stock_flows(&self) -> &[(Vec<u64>, Vec<u64>)] {
+    #[must_use]
+    pub fn stock_flows(&self) -> &[(Vec<u64>, Vec<u64>)] {
         &self.stock_flows
     }
 
     /// The night soil that each place's new people completed in the last settlement, and what of it was lost.
-    pub(crate) fn night_soil(&self) -> &BTreeMap<usize, [Vec<u64>; 2]> {
+    #[must_use]
+    pub fn night_soil(&self) -> &BTreeMap<usize, [Vec<u64>; 2]> {
         &self.night_soil
     }
 
@@ -301,14 +303,8 @@ impl StagedLedger {
     }
 
     /// How many of a pop's workers in a job took their place there this month.
-    pub(crate) fn placed(
-        &self,
-        place: usize,
-        pop: usize,
-        building: usize,
-        job: &str,
-        sex: Sex,
-    ) -> u64 {
+    #[must_use]
+    pub fn placed(&self, place: usize, pop: usize, building: usize, job: &str, sex: Sex) -> u64 {
         marked(&self.incoming_jobs, place, pop, building, job, sex)
     }
 
@@ -322,7 +318,7 @@ impl StagedLedger {
     ///
     /// # Errors
     /// Rejects an overflowing count.
-    pub(crate) fn record_internal(
+    pub fn record_internal(
         &mut self,
         place: usize,
         building: usize,

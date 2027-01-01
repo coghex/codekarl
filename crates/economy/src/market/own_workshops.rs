@@ -9,7 +9,7 @@ pub(crate) type Cover = BTreeMap<(usize, usize), u128>;
 
 /// What each craft workshop of a place still wants of the goods another one may keep for it, divided among its owners.
 #[derive(Default)]
-pub(crate) struct Claims {
+pub struct Claims {
     /// The craft workshops, in the order of the list of buildings.
     workshops: Vec<usize>,
     /// By good, each receiver in the order of the list with each household's part of its want.
@@ -72,7 +72,10 @@ impl Claims {
     }
 
     /// The claims as the place stands, with the workshops' plans for the stock in `supply`.
-    pub(crate) fn standing(
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules.
+    pub fn standing(
         rules: &Rules,
         place: &PlaceState,
         supply: &PlaceState,
@@ -102,7 +105,7 @@ impl Claims {
     }
 
     /// What one household keeps of every good that is claimed, by source and good, out of its `part` of each source.
-    pub(crate) fn kept_by(
+    pub fn kept_by(
         &self,
         pop: usize,
         part: impl Fn(usize, usize) -> u128,

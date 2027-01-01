@@ -173,39 +173,51 @@ GUARDS_APP: tuple[Guard, ...] = (
     ),
     # CK-561: register each trade test topic that directly reads shipped game inputs.
     Guard(
-        "crates/economy/src/trade_tests/crew_attendance.rs",
-        "economy.core",
-        ("assets/game/economy.toml",),
-    ),
-    Guard(
-        "crates/economy/src/trade_tests/death_plans.rs",
+        "crates/economy-trade/src/trade_tests/death_plans.rs",
         "economy.core",
         ("assets/game/causes.toml", "assets/game/diseases.toml"),
     ),
     Guard(
-        "crates/economy/src/trade_tests/disease_disability.rs",
+        "crates/economy-trade/src/trade_tests/disease_disability.rs",
         "economy.core",
         ("assets/game/diseases.toml",),
     ),
     Guard(
-        "crates/economy/src/trade_tests/disease_imports.rs",
+        "crates/economy-trade/src/trade_tests/disease_imports.rs",
         "economy.core",
         ("assets/game/diseases.toml",),
     ),
     Guard(
-        "crates/economy/src/trade_tests/disease_onsets.rs",
+        "crates/economy-trade/src/trade_tests/disease_onsets.rs",
         "economy.core",
         ("assets/game/diseases.toml",),
     ),
     Guard(
-        "crates/economy/src/trade_tests/hourly_world.rs",
+        "crates/economy-trade/src/trade_tests/hourly_world.rs",
         "economy.core",
         ("assets/game/causes.toml",),
     ),
+    # CK-917: the trade cases that run whole days, with the rigs that they share with `ck-economy-trade` by path.
+    *(
+        Guard(
+            f"crates/economy-world/tests/trade_daily/{topic}.rs",
+            "economy.core",
+            (read,),
+        )
+        for topic, read in (
+            ("crew_attendance", "assets/game/economy.toml"),
+            ("eight_markets", "crates/economy-trade/src/choose/tests/market_rig.rs"),
+            ("hourly_world", "assets/game/causes.toml"),
+            ("save_validation", "assets/game/economy.toml"),
+        )
+    ),
     Guard(
-        "crates/economy/src/trade_tests/save_validation.rs",
+        "crates/economy-world/tests/trade_daily/main.rs",
         "economy.core",
-        ("assets/game/economy.toml",),
+        (
+            "crates/economy-trade/src/choose_tests/table.rs",
+            "crates/economy-trade/src/trade_tests/orders.rs",
+        ),
     ),
     # CK-391: the game-boundary witness of the swap loads the same shipped rules and runs the game's own noon step.
     Guard(

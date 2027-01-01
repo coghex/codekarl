@@ -7,13 +7,15 @@ use crate::{DataError, PlaceState, Rules, missing_data, trade_data::expedition::
 pub const SUPPER: u64 = 18;
 
 /// The last completed meal when the clock is about to run `now`.
-pub(crate) fn last_supper_before(now: u64) -> Option<u64> {
+#[must_use]
+pub fn last_supper_before(now: u64) -> Option<u64> {
     now.checked_sub(SUPPER + 1)
         .map(|from| from - from % 24 + SUPPER)
 }
 
 /// Count meals strictly after departure and through the actual home tick.
-pub(crate) fn supper_count(left: u64, home: u64) -> u64 {
+#[must_use]
+pub fn supper_count(left: u64, home: u64) -> u64 {
     let through = |hour: u64| hour.checked_sub(SUPPER).map_or(0, |offset| offset / 24 + 1);
     through(home).saturating_sub(through(left))
 }

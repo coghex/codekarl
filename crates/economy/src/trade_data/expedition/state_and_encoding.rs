@@ -631,7 +631,9 @@ impl Expedition {
         })
     }
 
-    pub(crate) fn packed_cargo(&self) -> &[u64] {
+    /// The cargo as it was packed for the way that the trip is on.
+    #[must_use]
+    pub fn packed_cargo(&self) -> &[u64] {
         if self.phase == Phase::Homeward {
             &self.homeward_load
         } else {
@@ -639,7 +641,9 @@ impl Expedition {
         }
     }
 
-    pub(crate) fn assignment_for(
+    /// How the given cargo and supplies lie on the vehicles, or `None` where they do not fit.
+    #[must_use]
+    pub fn assignment_for(
         &self,
         rules: &Rules,
         cargo: &[u64],
@@ -676,7 +680,8 @@ impl Expedition {
         }
     }
 
-    pub(crate) fn commit_market_packing(&mut self, bought: &[u64]) {
+    /// Notes what was bought, as it was packed for the way home.
+    pub fn commit_market_packing(&mut self, bought: &[u64]) {
         self.market_packed_cargo = bought.to_vec();
         self.market_packed_supplies.clone_from(&self.supplies);
         self.market_appended.fill(0);
@@ -776,7 +781,8 @@ impl Expedition {
     }
 
     /// The legs of the way it is on.
-    pub(crate) fn way(&self) -> &[Leg] {
+    #[must_use]
+    pub fn way(&self) -> &[Leg] {
         match self.phase {
             Phase::Homeward => &self.plan.back,
             Phase::Outbound | Phase::Waiting => &self.plan.out,
@@ -810,7 +816,8 @@ impl Expedition {
 
     /// Whether the load it would carry home still makes every leg of the way back with these vehicles and people (11b.3 rule 9): at
     /// most the two kinds of leg need to be tried, since a leg's assignment depends only on what moves it.
-    pub(crate) fn assigns_home(&self, rules: &Rules, cargo: &[u64]) -> bool {
+    #[must_use]
+    pub fn assigns_home(&self, rules: &Rules, cargo: &[u64]) -> bool {
         let people = self.people();
         [Mode::Land, Mode::Water]
             .into_iter()
@@ -827,7 +834,8 @@ impl Expedition {
 
     /// Its pace on a leg of the given kind were `left` the supplies aboard: the one reckoning the simulation makes when it fixes a pace
     /// and the saved-state check makes to see that the pace held is one the simulation gave.
-    pub(crate) fn reckon_with(
+    #[must_use]
+    pub fn reckon_with(
         &self,
         rules: &Rules,
         mode: Mode,
@@ -855,7 +863,9 @@ impl Expedition {
                 .any(|(good, units)| good.kcal > 0 && *units > 0)
     }
 
-    pub(crate) fn gone_by_feeding(&self, rules: &Rules) -> bool {
+    /// Whether the people have eaten once and have nothing left to eat.
+    #[must_use]
+    pub fn gone_by_feeding(&self, rules: &Rules) -> bool {
         self.fed.is_some() && !self.food.cells.is_empty() && self.out_of_food(rules)
     }
 
@@ -871,7 +881,10 @@ impl Expedition {
     }
 
     /// Fixes its pace for the leg it is on, when it leaves home, starts back or runs out of supplies.
-    pub(crate) fn set_pace(&mut self, rules: &Rules) -> Result<(), DataError> {
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules.
+    pub fn set_pace(&mut self, rules: &Rules) -> Result<(), DataError> {
         let mode = self
             .way()
             .get(self.leg as usize)

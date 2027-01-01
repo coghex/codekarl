@@ -18,6 +18,7 @@ test-fixtures = []
 
 [dev-dependencies]
 ck-characters = { path = ".", features = ["test-fixtures"] }
+ck-economy-trade = { path = "../economy-trade" }
 
 [lints]
 workspace = true
