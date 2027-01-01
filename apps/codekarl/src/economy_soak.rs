@@ -373,6 +373,7 @@ fn simulate_with_supply(
                     rules,
                     &mut state,
                     &ck_economy::place_hour::Inputs {
+                        quality: quality_by_place,
                         named: &named,
                         temperature: &temperature,
                         seed,
@@ -569,6 +570,7 @@ fn looks_hour(
     date: Date,
     seed: u64,
     weather: Option<&crate::game::setup::WeatherData>,
+    quality: &BTreeMap<String, ck_economy::FarmlandQuality>,
 ) -> Result<(), String> {
     if date.hour == 18 {
         ck_economy::run_supper(
@@ -595,6 +597,7 @@ fn looks_hour(
         rules,
         state,
         &ck_economy::place_hour::Inputs {
+            quality,
             named: &named,
             temperature: &temperature,
             seed,
@@ -843,7 +846,14 @@ fn looks_report(
                     )?);
                 }
             }
-            looks_hour(&rules, &mut alone, at, seed, weather)?;
+            looks_hour(
+                &rules,
+                &mut alone,
+                at,
+                seed,
+                weather,
+                &tables.quality_by_place,
+            )?;
             step_date(&mut at)?;
         }
         Some((
@@ -913,7 +923,14 @@ fn looks_report(
             // After the noon exchange and before the hour's travel: the load an expedition that has just traded starts home with.
             moved.see(&rules, &state);
         }
-        looks_hour(&rules, &mut state, date, seed, weather)?;
+        looks_hour(
+            &rules,
+            &mut state,
+            date,
+            seed,
+            weather,
+            &tables.quality_by_place,
+        )?;
         ways.begin(states.clone())?;
         let started = Instant::now();
         let mut hour = Watcher {
@@ -2061,7 +2078,15 @@ mod tests {
                 .unwrap();
                 days += 1;
             }
-            looks_hour(&rules, &mut state, date, 42, Some(&weather)).unwrap();
+            looks_hour(
+                &rules,
+                &mut state,
+                date,
+                42,
+                Some(&weather),
+                &tables.quality_by_place,
+            )
+            .unwrap();
             step_date(&mut date).unwrap();
         }
         text
@@ -2135,7 +2160,15 @@ mod tests {
             Some(&weather),
         )
         .unwrap();
-        looks_hour(&rules, &mut state, date, 768, Some(&weather)).unwrap();
+        looks_hour(
+            &rules,
+            &mut state,
+            date,
+            768,
+            Some(&weather),
+            &tables.quality_by_place,
+        )
+        .unwrap();
         for pop in state.places.iter().flat_map(|place| &place.pops) {
             assert_eq!(
                 (pop.workers, pop.dependents),

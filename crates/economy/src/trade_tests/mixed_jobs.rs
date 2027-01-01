@@ -95,6 +95,7 @@ impl Village {
             offer: 100_000,
             pass,
             carry: &HireCarry::default(),
+            placed: None,
         };
         place_hiring::next_hire(&self.rules, &self.place, &input).unwrap()
     }
@@ -422,11 +423,13 @@ fn ck818_monks_never_leave_for_pay_and_others_leave_in_the_jobs_order() {
         let input = place_hiring::QuitterInputs {
             named: &nobody(),
             destination_building: village.farm,
+            destination_job: "peasant_labour",
             offer: 100_000,
             leave: &[1; 3],
             eligible: &[true; 3],
             pass: 2,
             pop_types: &order.map(str::to_owned),
+            placed: None,
         };
         let quitters = place_hiring::quitters(&village.rules, &village.place, &input).unwrap();
         quitters.iter().map(|row| row.pop).collect::<Vec<_>>()

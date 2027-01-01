@@ -1,18 +1,21 @@
 //! Before the first round, money set aside for goods that nobody sells goes to the household's other wishes (CK-678), a home
 //! short of a nutrient replaces missing first foods with the next offered ones (CK-834), and an order for a class whose members may
-//! each fill it is split by what is on offer of each (CK-802). Money for a food that nobody sells pays first for what the
-//! household's own work makes it from (CK-789).
+//! each fill it is split by what is on offer of each (CK-802) after the household's earlier uses (CK-872). The classes of its diet are
+//! filled so too, the cheapest calories first (CK-874). Money for a food that nobody sells pays first for what the household's own
+//! work makes it from (CK-789).
 
 use super::{DataError, Destination, GroupMarket, ParticipantKind, missing_data};
-use crate::budget::{fund, fund_again, input_parts, rebuild_mend_rows};
-use std::collections::BTreeMap;
+use crate::budget::{
+    ClassOrder, NoonFood, Portion, food_rows, fund, fund_again, input_parts, noon_food, plan_noon,
+    rebuild_food_rows, up_to,
+};
+use crate::food_lots::HomeFood;
 
 impl GroupMarket<'_> {
     /// Shares out every household's budget again among the wishes that some other participant has goods for. The books hold the
     /// result for this noon only, and prices and the traders' looks go on reading the day's first list.
     pub(in crate::market) fn share_out_again(&mut self) -> Result<(), DataError> {
         let offers = self.offers()?;
-        let goods = self.rules.goods.len();
         let at_place = self.offers_at_place(&offers)?;
         for (day, place) in self.days.iter_mut().zip(&self.places) {
             day.book.handed_on = vec![crate::budget::HandedOn::default(); place.pops.len()];
@@ -34,19 +37,9 @@ impl GroupMarket<'_> {
             {
                 continue;
             }
-            let in_reach = |good: usize| {
-                at_place
-                    .iter()
-                    .enumerate()
-                    .filter(|&(place, _)| place == home || self.local_adj[home][place])
-                    .try_fold(0_u128, |sum, (_, offers)| sum.checked_add(offers[good]))
-                    .ok_or_else(|| missing_data("market.budget".into(), "offers overflow"))
-            };
-            let offered = (0..goods)
-                .map(|good| Ok(in_reach(good)? - own[good]))
-                .collect::<Result<Vec<_>, DataError>>()?;
-            let mend_changed =
-                self.revise_pop_mends(home, pop, &offered, &mut foods, &mut views)?;
+            let offered = self.offered_to(home, own, &at_place)?;
+            let (food_changed, portions) =
+                self.revise_pop_food(home, pop, &offered, &mut foods, &mut views)?;
             let on_offer: Vec<bool> = offered.iter().map(|&units| units > 0).collect();
             let any = |supplies: &dyn Fn(&crate::Good) -> bool| {
                 self.rules
@@ -63,12 +56,15 @@ impl GroupMarket<'_> {
             let Some(rows) = book.funded.as_mut().and_then(|rows| rows.get_mut(pop)) else {
                 continue;
             };
-            let mut split = BTreeMap::new();
-            for order in book.class_orders.iter().filter(|order| order.payer == pop) {
-                for (good, units) in order.split(self.rules, rows, &offered)? {
-                    split.insert((order.building, good), units);
-                }
-            }
+            let orders: Vec<&ClassOrder> = book
+                .class_orders
+                .iter()
+                .filter(|order| order.payer() == pop)
+                .collect();
+            // Rows for buildings stand behind those for food, so these keep their places.
+            let food = food_rows(rows, &portions, &offered)?;
+            let prices = &book.fuel_prices;
+            let noon = plan_noon(self.rules, prices, &orders, rows, &offered, &food.taken)?;
             let mut inputs = Vec::new();
             for (at, row) in rows.iter().enumerate() {
                 let Destination::BuildingInput { building, good } = row.destination else {
@@ -77,7 +73,11 @@ impl GroupMarket<'_> {
                 let Some(Some((_, plan))) = book.plans.get(building) else {
                     continue;
                 };
-                let parts = input_parts(plan, good, row, split.get(&(building, good)).copied());
+                let wish = match noon.limits.get(&at) {
+                    Some(&units) => up_to(row, units)?,
+                    None => *row,
+                };
+                let parts = input_parts(plan, good, &wish, noon.for_class(at, building, good));
                 let standing = &self.places[home].buildings[building];
                 if on_offer[good]
                     && !parts.is_empty()
@@ -86,10 +86,13 @@ impl GroupMarket<'_> {
                     inputs.push((at, parts));
                 }
             }
+            let mut fewer = food.fewer;
+            fewer.units.extend(noon.limits);
             let handed_on = fund_again(
                 rows,
                 budget,
-                mend_changed || !split.is_empty(),
+                food_changed || noon.changed,
+                &fewer,
                 &inputs,
                 |destination| match destination {
                     Destination::Fuel => fuel,
@@ -107,6 +110,30 @@ impl GroupMarket<'_> {
         Ok(())
     }
 
+    /// How much of each good the others at a place and next to it have to sell, beside a participant's `own`.
+    fn offered_to(
+        &self,
+        home: usize,
+        own: &[u128],
+        at_place: &[Vec<u128>],
+    ) -> Result<Vec<u128>, DataError> {
+        let mut offered = vec![0_u128; own.len()];
+        for (place, offers) in at_place.iter().enumerate() {
+            if place != home && !self.local_adj[home][place] {
+                continue;
+            }
+            for (sum, &units) in offered.iter_mut().zip(offers) {
+                *sum = sum
+                    .checked_add(units)
+                    .ok_or_else(|| missing_data("market.budget".into(), "offers overflow"))?;
+            }
+        }
+        for (sum, own) in offered.iter_mut().zip(own) {
+            *sum -= own;
+        }
+        Ok(offered)
+    }
+
     // How much of each good there is to sell at each place.
     fn offers_at_place(&self, offers: &[Vec<u128>]) -> Result<Vec<Vec<u128>>, DataError> {
         let mut at_place = vec![vec![0_u128; self.rules.goods.len()]; self.places.len()];
@@ -120,111 +147,106 @@ impl GroupMarket<'_> {
         Ok(at_place)
     }
 
-    fn revise_pop_mends(
+    /// Orders a home's food again by what is on offer: first what mends a body (CK-834), and then the classes of its diet beside all
+    /// else that it orders (CK-874). Its list is made again and funded once. Returns whether it is, with the portions of the food.
+    fn revise_pop_food(
         &mut self,
         home: usize,
         pop: usize,
         offered: &[u128],
         foods: &mut Option<crate::food_energy::plate::Foods>,
         views: &mut [Option<crate::PlaceState>],
-    ) -> Result<bool, DataError> {
-        let (first_mends, plan_data, ctx) = {
-            let day = &self.days[home];
-            let first_home = day.parts.food.home(pop)?;
-            if first_home.mends.is_empty()
-                || first_home
-                    .mends
-                    .iter()
-                    .all(|mend| offered[mend.good] >= mend.units)
-            {
-                return Ok(false);
+    ) -> Result<(bool, Vec<Portion>), DataError> {
+        let day = &self.days[home];
+        let first = day.parts.food.home(pop)?;
+        let Some(ctx) = day.book.food_contexts.get(pop).and_then(Option::as_ref) else {
+            return Ok((false, noon_food(self.rules, first, offered)?.portions));
+        };
+        let short = |mend: &crate::food_energy::mends::Mend| offered[mend.good] < mend.units;
+        let may_mend = first.mend_plan.is_some() && first.mends.iter().any(short);
+        let revised = match &first.mend_plan {
+            Some(plan) if may_mend => {
+                let foods = match foods {
+                    Some(foods) => foods,
+                    None => foods.insert(
+                        crate::food_energy::plate::Foods::new(&self.rules.goods).ok_or_else(
+                            || missing_data("market.food".into(), "invalid food rules"),
+                        )?,
+                    ),
+                };
+                crate::food_targets::revised_home_food(
+                    self.rules,
+                    unlocked(self.rules, &self.places[home], day, &mut views[home])?,
+                    pop,
+                    foods,
+                    day.parts.food.lots(),
+                    plan,
+                    &first.mends,
+                    offered,
+                )?
             }
-            let Some(plan_data) = first_home.mend_plan.as_ref() else {
-                return Ok(false);
-            };
-            let Some(ctx) = day.book.mend_contexts.get(pop).and_then(Option::as_ref) else {
-                return Ok(false);
-            };
-            (
-                first_home.mends.clone(),
-                plan_data.as_ref().clone(),
-                ctx.clone(),
-            )
+            _ => None,
         };
-        let supply = if self.days[home].estate_locks.is_empty() {
-            &self.places[home]
-        } else {
-            if views[home].is_none() {
-                let view = self.days[home]
-                    .estate_locks
-                    .supply_view(&self.places[home], self.rules)
-                    .ok_or_else(|| missing_data("swap.estate".into(), "invalid estate locks"))?;
-                views[home] = Some(view);
-            }
-            views[home].as_ref().expect("inserted above")
-        };
-        let foods_ref = match foods {
-            Some(foods) => foods,
-            None => foods.insert(
-                crate::food_energy::plate::Foods::new(&self.rules.goods)
-                    .ok_or_else(|| missing_data("market.food".into(), "invalid food rules"))?,
-            ),
-        };
-        let Some(revised_home) = crate::food_targets::revised_home_food(
-            self.rules,
-            supply,
-            pop,
-            foods_ref,
-            self.days[home].parts.food.lots(),
-            &plan_data,
-            &first_mends,
-            offered,
-        )?
-        else {
-            return Ok(false);
-        };
-        let day = &mut self.days[home];
-        let extra_mends: Vec<usize> = {
-            let first_goods = &day.parts.food.home(pop)?.mends;
-            revised_home
-                .mends
-                .iter()
-                .map(|mend| mend.good)
-                .filter(|&g| !first_goods.iter().any(|first| first.good == g))
-                .collect()
-        };
-        if let Some(slot) = day.parts.revised_mends.get_mut(pop) {
-            *slot = extra_mends;
+        let mended = revised.is_some();
+        let NoonFood { portions, targets } =
+            noon_food(self.rules, revised.as_ref().unwrap_or(first), offered)?;
+        if !mended && targets.is_none() {
+            return Ok((false, portions));
         }
+        let first_mends = first.mends.clone();
+        let mut last = revised.unwrap_or_else(|| HomeFood {
+            targets: Vec::new(),
+            mend_plan: None,
+            known: None,
+            ..first.clone()
+        });
+        match targets {
+            Some(targets) => last.targets = targets,
+            None => debug_assert!(mended),
+        }
+        let ctx = ctx.clone();
+        let supply = unlocked(self.rules, &self.places[home], day, &mut views[home])?;
+        let day = &mut self.days[home];
+        if mended && let Some(slot) = day.parts.revised_mends.get_mut(pop) {
+            let mends = last.mends.iter().map(|mend| mend.good);
+            *slot = mends
+                .filter(|&good| !first_mends.iter().any(|first| first.good == good))
+                .collect();
+        }
+        // The classes leave what the home counts on in the buildings as it is.
+        let buildings = if mended {
+            self.places[home].buildings.len()
+        } else {
+            0
+        };
         let new_targets = apply_revised_home_protection(
             self.rules,
             day,
-            self.places[home].buildings.len(),
+            buildings,
             pop,
             &ctx,
             &first_mends,
-            &revised_home,
+            &last,
         )?;
         let book = &mut day.book;
-        let live = book.live.clone();
         let budget = book.budgets[pop];
         let rows = book
             .funded
             .as_mut()
             .and_then(|rows| rows.get_mut(pop))
             .ok_or_else(|| missing_data("market.budget".into(), "missing funded rows"))?;
-        rebuild_mend_rows(
+        rebuild_food_rows(
             self.rules,
             supply,
             pop,
-            &live,
-            &revised_home,
+            &book.live,
+            &last,
             &new_targets,
             &ctx.group_members,
             rows,
         )?;
         fund(rows, budget)?;
-        Ok(true)
+        Ok((true, portions))
     }
 
     /// How much of each good each participant has to sell, by its first list.
@@ -250,18 +272,41 @@ impl GroupMarket<'_> {
     }
 }
 
+/// The place less what estates hold in it, made in `view` when it is first asked for.
+fn unlocked<'a>(
+    rules: &crate::Rules,
+    place: &'a crate::PlaceState,
+    day: &super::PlaceDay,
+    view: &'a mut Option<crate::PlaceState>,
+) -> Result<&'a crate::PlaceState, DataError> {
+    if day.estate_locks.is_empty() {
+        return Ok(place);
+    }
+    if view.is_none() {
+        let supply = day.estate_locks.supply_view(place, rules);
+        *view =
+            Some(supply.ok_or_else(|| missing_data("swap.estate".into(), "invalid estate locks"))?);
+    }
+    Ok(view.as_ref().unwrap_or(place))
+}
+
 /// Applies the greater protection across pass-1 and pass-2 food holdings (barns, personal stock,
-/// first-food sale bans) and subtracts newly withheld spare once from `day.book.budgets[pop]`.
+/// first-food sale bans) and subtracts newly withheld spare once from `day.book.budgets[pop]`. `buildings` is how many of the place's
+/// buildings to look at, or 0 where the home counts on the same food in them.
 fn apply_revised_home_protection(
     rules: &crate::Rules,
     day: &mut super::PlaceDay,
     buildings: usize,
     pop: usize,
-    ctx: &crate::budget::MendPopContext,
+    ctx: &crate::budget::FoodPopContext,
     first_mends: &[crate::food_energy::mends::Mend],
-    revised_home: &crate::food_lots::HomeFood,
+    revised_home: &HomeFood,
 ) -> Result<Vec<u128>, DataError> {
-    let revised_barn = day.parts.food.spare_with(rules, pop, revised_home)?;
+    let revised_barn = if buildings == 0 {
+        Vec::new()
+    } else {
+        day.parts.food.spare_with(rules, pop, revised_home)?
+    };
     let mut withheld_value = 0_u128;
     let overflow = || missing_data("market.budget".into(), "value overflow");
     let mut add_withheld = |units: u128, base_price: u64| -> Result<(), DataError> {

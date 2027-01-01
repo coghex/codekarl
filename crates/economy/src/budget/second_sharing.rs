@@ -19,6 +19,15 @@ pub(crate) struct HandedOn {
     pub(crate) later: u128,
 }
 
+/// The rows of which a household can count on fewer units than it asks for, because other uses come first (CK-872, CK-874).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Fewer {
+    /// The units that it can count on, by the rows' places in the list.
+    pub(crate) units: BTreeMap<usize, u128>,
+    /// What the first sharing gave the other units of each food.
+    pub(crate) unsold: BTreeMap<usize, u128>,
+}
+
 /// What an input takes of the money for a food.
 struct Draw {
     food: usize,
@@ -70,24 +79,65 @@ pub(crate) fn input_parts<'a>(
 /// it, and what later steps get is only what all needs, also those nobody can fill, leave over. A list as `fund` left it stays if
 /// all of it is on offer. One with a `changed` order is shared out in any case.
 ///
+/// Of a row in `fewer` only the units that the household can count on are paid for, and the row keeps its whole wish. The parts of such
+/// an input are those of the units it can count on. The other units of a food are food that nobody sells.
+///
 /// `inputs` are the rows that the money for foods nobody sells may pay for, in the order of the list, with their parts (CK-789).
 pub(crate) fn fund_again(
     rows: &mut [Want],
     budget: u128,
     changed: bool,
+    fewer: &Fewer,
     inputs: &[(usize, Vec<InputPart<'_>>)],
     on_offer: impl Fn(Destination) -> bool,
 ) -> Result<HandedOn, DataError> {
-    let offered: Vec<bool> = rows.iter().map(|row| on_offer(row.destination)).collect();
     let needs = rows
         .iter()
         .filter(|row| row.tier < NEED_TIERS)
         .try_fold(0_u128, |sum, row| sum.checked_add(row.value))
         .ok_or_else(overflow)?;
-    let mut later = budget.saturating_sub(needs);
+    let later = budget.saturating_sub(needs);
+    let mut wishes = Vec::with_capacity(fewer.units.len());
+    for (&at, &units) in &fewer.units {
+        wishes.push((at, rows[at].units, rows[at].value));
+        rows[at] = up_to(&rows[at], units)?;
+    }
+    let unsold = (changed || !fewer.units.is_empty()).then_some(&fewer.unsold);
+    let handed_on = share_again(rows, (budget, later), unsold, inputs, on_offer)?;
+    for (at, units, value) in wishes {
+        (rows[at].units, rows[at].value) = (units, value);
+    }
+    Ok(handed_on)
+}
+
+/// A wish for no more than this many of its units, at what they are worth.
+pub(crate) fn up_to(row: &Want, units: u128) -> Result<Want, DataError> {
+    let units = units.min(row.units);
+    let value = mul_div_floor(row.value, units, row.units.max(1)).ok_or_else(overflow)?;
+    Ok(Want {
+        units,
+        value,
+        ..*row
+    })
+}
+
+/// The same with the rows cut to what can be counted on. `later` is what all needs leave of the budget. `unsold` has the money for the
+/// units of foods that were cut, if anything changed.
+fn share_again(
+    rows: &mut [Want],
+    (budget, mut later): (u128, u128),
+    unsold: Option<&BTreeMap<usize, u128>>,
+    inputs: &[(usize, Vec<InputPart<'_>>)],
+    on_offer: impl Fn(Destination) -> bool,
+) -> Result<HandedOn, DataError> {
+    let offered: Vec<bool> = rows.iter().map(|row| on_offer(row.destination)).collect();
     let mut money = BTreeMap::new();
-    if changed || offered.contains(&false) {
+    if unsold.is_some() || offered.contains(&false) {
         money = unsold_food(rows, &offered)?;
+        for (&food, &more) in unsold.into_iter().flatten() {
+            let sum = money.entry(food).or_default();
+            *sum = sum.checked_add(more).ok_or_else(overflow)?;
+        }
         let draws = draw(&money, inputs);
         share(rows, &offered, NEED_TIERS..usize::MAX, later, &draws)?;
         let mut paid = 0_u128;

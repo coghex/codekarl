@@ -181,6 +181,7 @@ fn ck480_two_days(
                 rules,
                 &mut state,
                 &crate::place_hour::Inputs {
+                    quality: &BTreeMap::new(),
                     named: &named,
                     temperature: &temperature,
                     seed: 0,

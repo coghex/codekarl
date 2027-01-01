@@ -492,6 +492,7 @@ fn harvest_labour_preserves_ordinary_monthly_intake_budget_while_counting_agains
             named: &named,
             nearby: &nearby,
             placement: Some(crate::place_hiring::FillPlacement {
+                year: 768,
                 month: 8,
                 month_days: 31,
                 prices: &prices,

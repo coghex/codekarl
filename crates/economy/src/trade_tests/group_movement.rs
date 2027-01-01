@@ -539,11 +539,13 @@ fn monthly_arrival_memberships_cannot_be_selected_as_outgoing_people() {
     let input = place_hiring::QuitterInputs {
         named: &named_all,
         destination_building: second,
-        offer: 100,
+        destination_job: "peasant_labour",
+        offer: 100_000,
         leave: &leave_all,
         eligible: &eligibility,
         pass: 1,
         pop_types: &kinds,
+        placed: Some((0, &local_ledger)),
     };
     let quitter = place_hiring::quitters(&rules, &local.places[0], &input)
         .unwrap()
@@ -574,23 +576,28 @@ fn monthly_arrival_memberships_cannot_be_selected_as_outgoing_people() {
             &local_ledger
         )
         .unwrap(),
-        Some(EmploymentChoice::Job {
-            building: u32::try_from(second).unwrap(),
-            job: "peasant_labour".into()
-        })
+        None,
+        "the arrival and the one who quit both took their places this month"
     );
-    local_ledger
-        .move_local_quitter(
-            &rules,
-            &mut local.places[0],
-            0,
-            &named,
-            &quitter,
-            second,
-            "peasant_labour",
-            &mut leave,
-        )
-        .unwrap();
+    let (kept, kept_ledger) = (local.clone(), format!("{local_ledger:?}"));
+    assert!(
+        local_ledger
+            .move_local_quitter(
+                &rules,
+                &mut local.places[0],
+                0,
+                &named,
+                &quitter,
+                second,
+                "peasant_labour",
+                &mut leave,
+            )
+            .is_err(),
+        "only the arrival is left at the first farm"
+    );
+    assert_eq!(leave, 1);
+    assert_eq!(local, kept);
+    assert_eq!(format!("{local_ledger:?}"), kept_ledger);
     let both = vec![
         place_movement::Primary {
             sex: Sex::Man,

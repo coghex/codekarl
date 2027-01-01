@@ -1,4 +1,5 @@
-//! CK-802: a smithy's need of handles is one need, asked for in wood as far as wood is on offer and in bone for the rest.
+//! CK-802: a smithy's need of handles is one need, asked for in wood as far as wood is on offer and in bone for the rest. CK-872: what
+//! its household needs of the wood before is not on offer to the smithy as well.
 
 use super::*;
 use crate::budget::{Destination, Want};
@@ -73,12 +74,15 @@ fn spare_herbs(rules: &Rules, place: &PlaceState) -> u64 {
 
 /// The smithy's orders of wood and bone, each as units and units paid for, wood first.
 fn orders(noon: &Noon, group: &GroupMarket<'_>) -> Orders {
-    let rows: &[Want] = &group.days[0].book.funded.as_ref().unwrap()[PEASANT];
+    orders_of(&noon.rules, group, (PEASANT, noon.smithy))
+}
+
+/// The same for any household and smithy.
+fn orders_of(rules: &Rules, group: &GroupMarket<'_>, (pop, building): (usize, usize)) -> Orders {
+    let rows: &[Want] = &group.days[0].book.funded.as_ref().unwrap()[pop];
     [WOOD, BONE].map(|id| {
-        let of = Destination::BuildingInput {
-            building: noon.smithy,
-            good: good(&noon.rules, id),
-        };
+        let good = good(rules, id);
+        let of = Destination::BuildingInput { building, good };
         let rows = rows.iter().filter(|row| row.destination == of);
         rows.map(|row| (row.units, row.funded)).collect()
     })
@@ -279,4 +283,193 @@ fn ck802_a_smithys_wood_for_its_fire_is_asked_for_as_before() {
     group.share_out_again().unwrap();
     let units = |orders: &Orders| orders.clone().map(|rows| rows.first().map(|row| row.0));
     assert_eq!(units(&orders(&unmarked, &group)), units(&first));
+}
+
+/// The place at noon with these offers of (seller, good, units).
+fn offering(noon: &Noon, offers: &[(usize, &str, u64)]) -> PlaceState {
+    let mut place = noon.place.clone();
+    for &(seller, id, units) in offers {
+        place.pops[seller].stock[good(&noon.rules, id)] += units;
+    }
+    place
+}
+
+/// The loads and pounds that a smithy received.
+fn received(
+    rules: &Rules,
+    before: &PlaceState,
+    group: &GroupMarket<'_>,
+    smithy: usize,
+) -> [u64; 2] {
+    let stock = |place: &PlaceState, id: &str| place.buildings[smithy].stock[good(rules, id)];
+    [WOOD, BONE].map(|id| stock(&group.places[0], id) - stock(before, id))
+}
+
+const ONE_LOAD: (usize, &str, u64) = (CLERGY, WOOD, 1);
+
+#[test]
+fn ck872_a_load_for_another_use_is_not_made_into_handles() {
+    // A load for another use and 20 handles.
+    let input = crate::RecipeInput::Good(WOOD.into());
+    let noon = with_another_use(noon(20, 20), input, 1, 1_000_000);
+    assert_eq!(wood_for_the_other_use(&noon), 1);
+    let place = offering(&noon, &[ONE_LOAD, (THIRD, BONE, 40)]);
+    let mut group = open(&noon.rules, &place);
+    assert_eq!(orders(&noon, &group), [vec![(2, 2)], vec![]]);
+    group.share_out_again().unwrap();
+    // The load costs 10 and the bone 40, so 20 pay for no load and 16 pounds. That the load came first does not pay for it.
+    assert_eq!(orders(&noon, &group), [vec![(1, 0)], vec![(40, 16)]]);
+    group.run().unwrap();
+    assert_eq!(received(&noon.rules, &place, &group, noon.smithy), [0, 16]);
+}
+
+/// The same noon with a second smithy like the first, that this household owns.
+fn with_a_second_smithy(mut noon: Noon, owner: usize) -> (Noon, usize) {
+    let mut second = noon.place.buildings[noon.smithy].clone();
+    second.opening_owner = Some(u32::try_from(owner).unwrap());
+    noon.place.buildings.push(second);
+    for pop in &mut noon.place.pops {
+        let job = pop.employment[noon.smithy].clone();
+        pop.employment.push(job);
+    }
+    let second = noon.place.buildings.len() - 1;
+    (noon, second)
+}
+
+#[test]
+fn ck872_one_load_is_planned_for_one_of_a_households_two_smithies() {
+    let (noon, second) = with_a_second_smithy(noon(20, 10), PEASANT);
+    let place = offering(&noon, &[ONE_LOAD]);
+    let mut group = open(&noon.rules, &place);
+    let both = |group: &GroupMarket<'_>| {
+        [noon.smithy, second].map(|smithy| orders_of(&noon.rules, group, (PEASANT, smithy)))
+    };
+    let wood = |paid| [vec![(1, paid)], vec![]];
+    // Ten pay for neither of two loads.
+    assert_eq!(both(&group), [wood(0), wood(0)]);
+    group.share_out_again().unwrap();
+    assert_eq!(both(&group), [wood(1), wood(0)]);
+    group.run().unwrap();
+    let got = [noon.smithy, second].map(|at| received(&noon.rules, &place, &group, at));
+    assert_eq!(got, [[1, 0], [0, 0]]);
+}
+
+/// A workshop that is given the smithy's work, with bone in the place of handles.
+const CARVER: &str = "masons_yard";
+
+/// The same noon with a workshop that this household owns, after its smithy. It puts bone itself into its goods, has no choice of
+/// another, and lacks a pound of it.
+fn with_a_bone_carver(mut noon: Noon) -> (Noon, usize) {
+    let bone = good(&noon.rules, BONE);
+    let kinds = &mut noon.rules.buildings;
+    let mut kind_of = |id: &str| kinds.iter().position(|kind| kind.id == id).unwrap();
+    let [smithy, workshop] = ["smithy", CARVER].map(&mut kind_of);
+    let mut methods = kinds[smithy].methods.clone();
+    for input in &mut methods[0].recipes[0].extra_inputs {
+        if matches!(input.input, crate::RecipeInput::Class(_)) {
+            input.input = crate::RecipeInput::Good(BONE.into());
+            (input.quantity.numerator, input.quantity.denominator) = (1, 1000);
+        }
+    }
+    kinds[workshop].methods = methods;
+    kinds[workshop].market_capacity_ml_per_unit = 1_000_000_000;
+    kinds[workshop].market_capacity_g_per_unit = 1_000_000_000;
+    noon.rules = noon.rules.clone();
+    let (mut noon, carver) = with_a_second_smithy(noon, PEASANT);
+    noon.place.buildings[carver].kind = CARVER.into();
+    noon.place.buildings[carver].stock[good(&noon.rules, WOOD)] = 0;
+    noon.place.buildings[carver].stock[bone] = 0;
+    let plan = building_wants(&noon.rules, &noon.place, carver);
+    assert!(plan.choices.is_empty());
+    noon.place.buildings[carver].stock[bone] = plan.wants[bone] - 1;
+    let wants = building_wants(&noon.rules, &noon.place, carver).wants;
+    assert_eq!((wants[bone], wants.iter().sum::<u64>()), (1, 1));
+    (noon, carver)
+}
+
+#[test]
+fn ck872_a_pound_is_paid_for_in_one_of_two_workshops_without_a_choice() {
+    // The load for the smithy costs 10 and a pound of bone 1. With 12 the first list pays for all three orders.
+    for purse in [11, 12] {
+        let (noon, first) = with_a_bone_carver(noon(20, purse));
+        let (noon, second) = with_a_bone_carver(noon);
+        let shops = [noon.smithy, first, second];
+        let place = offering(&noon, &[ONE_LOAD, (THIRD, BONE, 1)]);
+        let mut group = open(&noon.rules, &place);
+        group.share_out_again().unwrap();
+        // The smithy's own order stays as it was. Both workshops still want their pound, and only the first can bid for it.
+        assert_eq!(
+            shops.map(|shop| orders_of(&noon.rules, &group, (PEASANT, shop))),
+            [
+                [vec![(1, 1)], vec![]],
+                [vec![], vec![(1, 1)]],
+                [vec![], vec![(1, 0)]]
+            ],
+            "{purse}"
+        );
+        group.run().unwrap();
+        let got = shops.map(|shop| received(&noon.rules, &place, &group, shop));
+        assert_eq!(got, [[1, 0], [0, 1], [0, 0]], "{purse}");
+    }
+}
+
+#[test]
+fn ck872_another_household_counts_the_same_load() {
+    let (mut noon, second) = with_a_second_smithy(noon(20, 10), THIRD);
+    spare(&noon.rules, &mut noon.place, THIRD, HERBS, 10);
+    let place = offering(&noon, &[ONE_LOAD]);
+    let mut group = open(&noon.rules, &place);
+    group.share_out_again().unwrap();
+    let smithies = [(PEASANT, noon.smithy), (THIRD, second)];
+    for smithy in smithies {
+        let asked = orders_of(&noon.rules, &group, smithy);
+        assert_eq!(asked, [vec![(1, 1)], vec![]]);
+    }
+    group.run().unwrap();
+    let got = smithies.map(|(_, at)| received(&noon.rules, &place, &group, at)[0]);
+    assert_eq!(got.iter().sum::<u64>(), 1);
+}
+
+#[test]
+fn ck872_wood_that_the_home_burns_is_not_on_offer_to_its_smithy() {
+    // The household lacks five loads of its year's turf, and nobody sells any.
+    let asked = |purse: u64, offers: &[(usize, &str, u64)]| {
+        let mut noon = noon(20, purse);
+        noon.place.pops[PEASANT].stock[good(&noon.rules, "peat")] -= 5;
+        let place = offering(&noon, offers);
+        let mut group = open(&noon.rules, &place);
+        let first = orders(&noon, &group);
+        assert_eq!((first[0][0].0, first[1].len()), (1, 0));
+        group.share_out_again().unwrap();
+        orders(&noon, &group)
+    };
+    let bone = (THIRD, BONE, 40);
+    assert_eq!(asked(200, &[ONE_LOAD, bone]), [vec![], vec![(40, 40)]]);
+    // Without bone the smithy still wants the load, and cannot bid for it against its own hearth.
+    assert_eq!(asked(200, &[ONE_LOAD]), [vec![(1, 0)], vec![]]);
+    // A household that can pay for no fuel leaves the load to the smithy's plan.
+    assert_eq!(asked(0, &[ONE_LOAD, bone]), [vec![(1, 0)], vec![]]);
+    // With a second load there is one for each.
+    let two = [(CLERGY, WOOD, 2)];
+    assert_eq!(asked(200, &two)[0][0].0, 1);
+}
+
+#[test]
+fn ck872_of_two_goods_at_one_price_a_handle_the_earlier_is_asked_for() {
+    // A load makes 20 handles and a pound of bone half of one.
+    for (load, expected) in [(40, [vec![], vec![(40, 40)]]), (39, [vec![(1, 1)], vec![]])] {
+        let mut noon = noon(20, 50);
+        let [wood, bone] = [WOOD, BONE].map(|id| good(&noon.rules, id));
+        assert!(bone < wood);
+        // The wood spoils fast and the bone not at all, which decides nothing.
+        noon.rules.goods[wood].spoil_ppm = 20_000;
+        noon.rules.goods[bone].spoil_ppm = 0;
+        noon.rules = noon.rules.clone();
+        set_price(&noon.rules, &mut noon.place, WOOD, load);
+        set_price(&noon.rules, &mut noon.place, BONE, 1);
+        let place = offering(&noon, &[ONE_LOAD, (THIRD, BONE, 80)]);
+        let mut group = open(&noon.rules, &place);
+        group.share_out_again().unwrap();
+        assert_eq!(orders(&noon, &group), expected);
+    }
 }

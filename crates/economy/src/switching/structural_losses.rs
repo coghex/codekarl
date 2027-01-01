@@ -1,9 +1,9 @@
 //! Settlement of structural collapse, upkeep and ruin.
 
 use super::{
-    DataError, Date, ExactRatio, PlaceState, Rules, add_counter_units, definition, missing_data,
-    settle_overflow, settle_sex_jobs, switching_heads_for, trim_and_rank_jobs_for_days,
-    validate_carries_across_levels,
+    DataError, Date, Day, ExactRatio, PlaceState, Rules, add_counter_units, definition,
+    fill_emptied, missing_data, settle_overflow, settle_sex_jobs, switching_heads_for,
+    trim_and_rank_jobs_for_days, validate_carries_across_levels,
 };
 
 pub(super) type HerdSwitch = (Vec<u64>, Vec<u64>, Vec<u64>, Vec<u64>);
@@ -114,12 +114,13 @@ pub(super) fn settle_lost_units(
     let spare =
         crate::fuel::after_homes::weighed(rules, &staged, building_index, date.year, prices)?;
     crate::fuel::after_homes::set_weighed(&mut staged.buildings[building_index], spare);
+    let mut emptied = None;
     if staged
         .pops
         .iter()
         .any(|pop| !pop.disease_state.diseases.is_empty())
     {
-        settle_sex_jobs(
+        emptied = settle_sex_jobs(
             rules,
             prices,
             &mut staged.pops,
@@ -150,8 +151,14 @@ pub(super) fn settle_lost_units(
             &staged.waters,
         )?;
     }
+    crate::fuel::after_homes::set_weighed(&mut staged.buildings[building_index], None);
+    let day = Day {
+        year: date.year,
+        month: date.month,
+        quality: Some(quality),
+    };
+    fill_emptied(rules, &mut staged, building_index, prices, &day, emptied)?;
     let building = &mut staged.buildings[building_index];
-    crate::fuel::after_homes::set_weighed(building, None);
     let (_, gone, founders, dead) =
         switching_heads_for(rules, building, def, &building.method_levels, false, None)?;
     let mut output = vec![0_u64; rules.goods.len()];
@@ -272,6 +279,7 @@ pub fn release_ruin_employment(
         .iter()
         .any(|pop| !pop.disease_state.diseases.is_empty())
     {
+        // A building of ruins alone has no job left to fill.
         settle_sex_jobs(
             rules,
             prices,

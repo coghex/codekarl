@@ -1054,6 +1054,7 @@ pub struct StockPlan {
 }
 
 mod allocation;
+mod fill;
 mod planning;
 pub(crate) mod recipe_month;
 pub(crate) mod reserve;
@@ -1081,6 +1082,8 @@ use targets::annual_work_tools;
 use targets::boat_purposes;
 pub(crate) use targets::monthly_batches;
 pub(crate) use targets::yearly_batches;
+
+pub use fill::{Filled, fill};
 
 pub use allocation::assign;
 pub use allocation::choose_payer;

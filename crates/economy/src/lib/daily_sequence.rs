@@ -1147,6 +1147,7 @@ fn run_daily_economy_attempt(
                 named: &named,
                 shelter: shelter_by_place,
                 neighbours: input.disease_neighbours,
+                quality: quality_by_place,
                 sea_neighbours: input.disease_sea_neighbours,
                 land: land_by_place,
                 seed: input.seed,
@@ -1232,7 +1233,13 @@ fn run_daily_economy_attempt(
             condition_start::apply_environmental_onsets(rules, place)?;
             condition_start::apply_food_onsets(rules, place)?;
             let named = vec![population::Population::default(); place.pops.len()];
-            diet_rows::disability_day_in_place(rules, place, &named)?;
+            let lost = diet_rows::disability_day_in_place(rules, place, &named)?;
+            let day = switching::Day {
+                year: date.year,
+                month: date.month,
+                quality: quality_by_place.get(&place.id),
+            };
+            switching::fill_vacated_jobs(rules, place, &lost, &day, |_, _, _, _| 0)?;
             trade::accumulate_sick_days(rules, place)
         })
         .collect();

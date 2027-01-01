@@ -225,7 +225,7 @@ fn ck813_a_workshop_with_little_room_buys_what_fits() {
     noon.rules = noon.rules.clone();
     let offers = [(CLERGY, "hides", 2), (THIRD, "sheepskins", 50)];
     let [_, second, got] = sold(&noon, SKINS, &offers);
-    assert_eq!((second, got), ([2, 4], [2, 1]));
+    assert_eq!((second, got), ([2, 1], [2, 1]));
 }
 
 #[test]
@@ -251,8 +251,8 @@ fn ck813_two_tanners_never_get_the_same_hide() {
     let got = [*shop, shop + 1].map(|at| {
         [hides, skins].map(|id| after.buildings[at].stock[id] - place.buildings[at].stock[id])
     });
-    // Both ask for the one hide. Who does not get it orders no second time that noon.
-    assert_eq!(got, [[1, 4], [0, 4]]);
+    // One household pays for both. The first tanner's order takes the one hide, and the second asks for skins alone (CK-872).
+    assert_eq!(got, [[1, 4], [0, 8]]);
     assert_eq!(
         after.pops[CLERGY].stock[hides],
         place.pops[CLERGY].stock[hides] - 1

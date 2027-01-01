@@ -86,6 +86,22 @@ pub struct PreparedDiet {
     pub entries: Vec<Entry>,
 }
 
+impl PreparedDiet {
+    /// How each entry is bought for at these prices. The entries' own order goes by taste too, and is for the food that the home has.
+    #[must_use]
+    pub fn to_buy(&self, kcal: &[u64], rates: &[u32], prices: &[u64]) -> Option<Vec<Purchase>> {
+        let entries = self.entries.iter().zip(&self.weights);
+        entries
+            .map(|(entry, weight)| {
+                Some(Purchase {
+                    class: weight.class,
+                    members: buying_order(kcal, rates, prices, &entry.members)?,
+                })
+            })
+            .collect()
+    }
+}
+
 /// Mark known members and unknown present members under trial as wanted.
 #[must_use]
 pub fn wanted_members(
@@ -678,6 +694,8 @@ pub struct FoodConversion<'a> {
     pub entries: &'a [Entry],
     /// Unknown-good trials, before deducting held energy.
     pub trials: &'a [Trial],
+    /// How each entry is bought for, once the food at hand is assigned.
+    pub buying: &'a [Purchase],
 }
 
 /// Convert assigned units and pantry energy to whole-kcal meal rows.
@@ -729,6 +747,10 @@ pub struct FoodUse {
     pub other: Vec<u128>,
     /// The kcal that both together earn. Food beyond the targets, or beyond the days it keeps, earns nothing.
     pub counted: u128,
+    /// The orders by their uses, in the order in which the uses are served.
+    pub by_use: Vec<FoodOrder>,
+    /// What the known entries had to order by.
+    pub known: Option<KnownRoom>,
 }
 
 impl FoodUse {
@@ -751,7 +773,30 @@ impl FoodUse {
                 .iter()
                 .flatten()
                 .try_fold(0_u128, |sum, counted| sum.checked_add(*counted))?,
+            by_use: Vec::new(),
+            known: None,
         })
+    }
+
+    /// Adds the orders of the trials, by good.
+    fn order_trials(&mut self, units: &[u128]) -> Option<()> {
+        for (good, &units) in units.iter().enumerate().filter(|(_, units)| **units > 0) {
+            self.orders[good] = self.orders[good].checked_add(units)?;
+            let kind = FoodUseKind::Trial;
+            self.by_use.push(FoodOrder { kind, good, units });
+        }
+        Some(())
+    }
+
+    /// Adds what the known entries order.
+    fn order_known(&mut self, known: KnownRoom, kcal: &[u64], rates: &[u32]) -> Option<()> {
+        for order in known.orders(kcal, rates)? {
+            self.orders[order.good] = self.orders[order.good].checked_add(order.units)?;
+            self.by_use.push(order);
+        }
+        self.by_use.sort_by_key(|order| order.kind);
+        self.known = Some(known);
+        Some(())
     }
 }
 
@@ -767,13 +812,15 @@ pub fn food_without_trials(input: &FoodConversion<'_>, keep: KeepRoom<'_>) -> Op
         Some(keep),
     )?;
     let mut food = FoodUse::assigned(&allocation, input.kcal.len())?;
-    food.orders = orders_with_keep_days(
+    let known = room_with_keep_days(
         input.kcal,
         keep.rates,
         &allocation.limits,
         keep.daily,
         &allocation,
+        input.buying,
     )?;
+    food.order_known(known, input.kcal, keep.rates)?;
     Some(food)
 }
 
@@ -789,11 +836,15 @@ pub fn convert_food(input: &FoodConversion<'_>) -> Option<FoodUse> {
         None,
     )?;
     let mut food = FoodUse::assigned(&allocation, input.kcal.len())?;
+    let rates = vec![0; input.kcal.len()];
     if input.trials.is_empty() {
-        food.orders = orders_without_trials(input.kcal, &allocation.limits, &allocation.entries)?;
+        let none = vec![0; input.entries.len()];
+        let limits = &allocation.limits;
+        let known = KnownRoom::new(&allocation.entries, input.buying, &none, &none, limits)?;
+        food.order_known(known, input.kcal, &rates)?;
         return Some(food);
     }
-    let trials = input
+    let mut trials = input
         .trials
         .iter()
         .map(|trial| {
@@ -801,14 +852,17 @@ pub fn convert_food(input: &FoodConversion<'_>) -> Option<FoodUse> {
             Some(trial)
         })
         .collect::<Option<Vec<_>>>()?;
-    let room = input.total.saturating_sub(food.counted);
-    food.orders = joint_orders(
-        room,
+    trials.sort_by_key(|trial| trial.good);
+    let (orders, known) = joint_room(
+        input.total.saturating_sub(food.counted),
         input.kcal,
         &allocation.limits,
         &trials,
         &allocation.entries,
+        input.buying,
     )?;
+    food.order_trials(&orders)?;
+    food.order_known(known, input.kcal, &rates)?;
     Some(food)
 }
 
@@ -950,11 +1004,16 @@ pub fn meal_distribution(
     (left == 0).then_some(eaten)
 }
 
+mod known_room;
 mod orders;
+pub use known_room::{
+    FoodOrder, FoodUseKind, KnownRoom, OnOffer, OrderedAgain, Purchase, buying_order,
+};
 pub use orders::{
     Member, joint_orders, orders_with_keep_days, orders_without_trials, rank_members,
     trial_orders_with_keep_days,
 };
+use orders::{joint_room, room_with_keep_days};
 
 #[cfg(test)]
 mod tests;

@@ -210,6 +210,7 @@ fn hourly_world_transaction_matches_atomic_place_phases_and_rolls_back() {
     let census_by_place = BTreeMap::from([(initial.id.clone(), named)]);
     let temperatures = BTreeMap::from([(initial.id.clone(), -100)]);
     let inputs = place_hour::Inputs {
+        quality: &BTreeMap::new(),
         named: &census_by_place,
         temperature: &temperatures,
         seed: 42,
@@ -261,6 +262,7 @@ fn hourly_world_preserves_cold_state_for_empty_and_populated_pops() {
         &rules,
         &mut world,
         &place_hour::Inputs {
+            quality: &BTreeMap::new(),
             named: &census,
             temperature: &temperatures,
             seed: 42,
@@ -325,6 +327,7 @@ fn hourly_world_transaction_matches_place_phases_when_a_death_is_due() {
         &rules,
         &mut world,
         &place_hour::Inputs {
+            quality: &BTreeMap::new(),
             named: &census,
             temperature: &temperatures,
             seed: 42,
@@ -398,6 +401,7 @@ fn ck457_a_three_am_death_on_the_first_belongs_to_the_new_month_after_reload() {
             &rules,
             &mut world,
             &place_hour::Inputs {
+                quality: &BTreeMap::new(),
                 named: &named,
                 temperature: &temperatures,
                 seed: 42,

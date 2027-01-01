@@ -44,6 +44,7 @@ mod saved_moves;
 mod single_level_look;
 mod spare;
 mod structural_losses;
+mod vacated_jobs;
 mod wage_offers;
 mod work_given_up;
 mod work_made;
@@ -261,6 +262,7 @@ use work_given_up::vacant_year;
 use work_made::goods_made;
 use work_made::makes_more;
 
+pub(crate) use vacated_jobs::{Day, LostJobs, fill_emptied, fill_vacated_jobs};
 use work_wants::SaltingWants;
 use work_wants::WorkWants;
 use work_wants::goods_at_hand;
@@ -278,7 +280,7 @@ pub(super) use worker_settlement::offer_flagged_returns;
 use worker_settlement::offer_released;
 #[cfg(test)]
 pub(super) use worker_settlement::place_internal;
-pub(super) use worker_settlement::place_internal_for_days;
 pub(crate) use worker_settlement::settle_sex_jobs;
 #[cfg(test)]
 use worker_settlement::transfer_sex;
+pub(super) use worker_settlement::{InternalMove, place_internal_for_days};

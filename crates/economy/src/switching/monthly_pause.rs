@@ -1,8 +1,8 @@
 //! Monthly pause and reopening decisions.
 
 use super::{
-    Big, BuildingState, BuildingType, DataError, Date, ExactRatio, LandCounts, LevelRecord,
-    PlaceState, Rules, SignedFraction, definition, derive_level_sums, missing_data,
+    Big, BuildingState, BuildingType, DataError, Date, Day, ExactRatio, LandCounts, LevelRecord,
+    PlaceState, Rules, SignedFraction, definition, derive_level_sums, fill_emptied, missing_data,
     monthly_forecast_values, monthly_level_profit, settle_sex_jobs, trim_and_rank_jobs_for_days,
     validate_carries_across_levels,
 };
@@ -195,7 +195,7 @@ pub(crate) fn monthly_pause_seeded(
             .iter()
             .any(|pop| !pop.disease_state.diseases.is_empty())
         {
-            settle_sex_jobs(
+            let emptied = settle_sex_jobs(
                 rules,
                 &place.prices_milli,
                 &mut place.pops,
@@ -211,6 +211,13 @@ pub(crate) fn monthly_pause_seeded(
                 Some(&recipe_values),
                 &place.waters,
             )?;
+            let day = Day {
+                year: date.year,
+                month,
+                quality: Some(quality),
+            };
+            let prices = place.prices_milli.clone();
+            fill_emptied(rules, place, building_index, &prices, &day, emptied)?;
         } else {
             trim_and_rank_jobs_for_days(
                 rules,

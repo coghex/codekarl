@@ -361,6 +361,23 @@ impl<'a> BuildingRoomContext<'a> {
             .max(workshop_store::made_room(rules, building, good_index)?))
     }
 
+    /// The volume still free in a building that is not a storehouse.
+    pub(crate) fn free_ml(&mut self, rules: &Rules) -> Result<u128, DataError> {
+        let building = &self.place.buildings[self.building_index];
+        let used_volume = if let Some(used) = self.used_volume {
+            used
+        } else {
+            let used = volume_used(rules, &building.stock, None)?;
+            self.used_volume = Some(used);
+            used
+        };
+        let net_capacity_ml = *self.net_capacity_ml.get_or_insert_with(|| {
+            self.capacity_ml
+                .saturating_sub(workshop_store::held_ml(rules, building))
+        });
+        Ok(net_capacity_ml.saturating_sub(used_volume))
+    }
+
     pub(crate) fn room(
         &mut self,
         rules: &Rules,
@@ -391,18 +408,7 @@ impl<'a> BuildingRoomContext<'a> {
             )
         })?;
         let cap_room = good_cap.saturating_sub(stored_good);
-        let used_volume = if let Some(used) = self.used_volume {
-            used
-        } else {
-            let used = volume_used(rules, &building.stock, None)?;
-            self.used_volume = Some(used);
-            used
-        };
-        let net_capacity_ml = *self.net_capacity_ml.get_or_insert_with(|| {
-            self.capacity_ml
-                .saturating_sub(workshop_store::held_ml(rules, building))
-        });
-        let volume_room = net_capacity_ml.saturating_sub(used_volume);
+        let volume_room = self.free_ml(rules)?;
         let by_volume = if good.stacked_outside || good.volume_ml == 0 {
             units
         } else {

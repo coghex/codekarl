@@ -122,17 +122,19 @@ pub fn advance(
     named: &[Population],
 ) -> Result<(), DataError> {
     let mut next = place.clone();
-    advance_in_place(rules, &mut next, named)?;
+    let _ = advance_in_place(rules, &mut next, named)?;
     *place = next;
     Ok(())
 }
 
 /// Mutates `place` directly inside a caller-owned transaction. On error `place` may be partially modified.
+/// Returns the jobs that somebody aged out of, which the caller settles.
 pub(crate) fn advance_in_place(
     rules: &Rules,
     next: &mut PlaceState,
     named: &[Population],
-) -> Result<(), DataError> {
+) -> Result<crate::switching::LostJobs, DataError> {
+    let mut lost = crate::switching::LostJobs::default();
     if named.len() != next.pops.len() {
         return Err(fail());
     }
@@ -202,6 +204,7 @@ pub(crate) fn advance_in_place(
                             .employment
                             .get_mut(building)
                             .ok_or_else(fail)? = employment.clone();
+                        lost.add(building, job);
                     }
                 }
             }
@@ -222,5 +225,5 @@ pub(crate) fn advance_in_place(
             })
             .ok_or_else(fail)?;
     }
-    Ok(())
+    Ok(lost)
 }

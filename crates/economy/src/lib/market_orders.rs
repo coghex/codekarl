@@ -351,6 +351,7 @@ pub(crate) fn household_offers(
         clothing_target,
         clothing_spare,
         mends: home.mends.clone(),
+        by_class: home.known.is_some(),
     };
     Ok((offers, prep))
 }

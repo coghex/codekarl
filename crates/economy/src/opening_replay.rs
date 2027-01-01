@@ -57,7 +57,7 @@ pub use stage_a::{StageAInput, replay_world};
 use workers_part::WorkersPart;
 
 /// Version of the historical opening rules.
-pub const OPENING_STOCKS_RULE_VERSION: u32 = 44;
+pub const OPENING_STOCKS_RULE_VERSION: u32 = 45;
 
 /// Historical provenance in scenario place order.
 #[derive(Clone, Debug, PartialEq, Eq)]

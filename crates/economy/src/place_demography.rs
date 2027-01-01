@@ -14,6 +14,8 @@ pub struct Inputs<'a> {
     pub shelter: &'a BTreeMap<String, u64>,
     /// Disease travel neighbours by place.
     pub neighbours: &'a BTreeMap<String, Vec<NearbyPlace>>,
+    /// Farmland by place, for a job that loses its last worker today.
+    pub quality: &'a BTreeMap<String, crate::FarmlandQuality>,
     /// Direct map-position neighbours for sea spread.
     pub sea_neighbours: &'a BTreeMap<String, Vec<NearbyPlace>>,
     /// Land and sea access by place.
@@ -52,7 +54,7 @@ pub(crate) fn apply_in_transaction(
     next: &mut EconomyState,
     inputs: &Inputs<'_>,
 ) -> Result<(), DataError> {
-    let ageing: Vec<Result<(), DataError>> = next
+    let ageing: Vec<Result<_, DataError>> = next
         .places
         .par_iter_mut()
         .map(|place| {
@@ -60,8 +62,9 @@ pub(crate) fn apply_in_transaction(
             crate::place_ageing::advance_in_place(rules, place, named)
         })
         .collect();
+    let mut aged = Vec::with_capacity(ageing.len());
     for result in ageing {
-        result?;
+        aged.push(result?);
     }
     let mut crowding = BTreeMap::new();
     let fills: Vec<Result<_, DataError>> = next
@@ -97,16 +100,27 @@ pub(crate) fn apply_in_transaction(
             month: inputs.month,
         },
     )?;
+    let year = inputs.when.date().map_err(|_| fail())?.year;
     let onsets: Vec<Result<(), DataError>> = next
         .places
         .par_iter_mut()
-        .map(|place| {
+        .zip(aged)
+        .map(|(place, mut lost)| {
             crate::condition_start::apply_genetic_onsets(rules, place)?;
             crate::condition_start::apply_environmental_onsets(rules, place)?;
             crate::condition_start::apply_food_onsets(rules, place)?;
             let named = inputs.named.get(&place.id).ok_or_else(fail)?;
-            crate::diet_rows::disability_day_in_place(rules, place, named)?;
-            let disease = plans.get(&place.id).ok_or_else(fail)?;
+            lost.join(crate::diet_rows::disability_day_in_place(
+                rules, place, named,
+            )?);
+            let (disease, disabled) = plans.get(&place.id).ok_or_else(fail)?;
+            lost.join(disabled.clone());
+            let day = crate::switching::Day {
+                year,
+                month: inputs.month,
+                quality: inputs.quality.get(&place.id),
+            };
+            crate::switching::fill_vacated_jobs(rules, place, &lost, &day, |_, _, _, _| 0)?;
             crate::place_death_plan::plan(rules, place, named, disease)?;
             let shelter = *inputs.shelter.get(&place.id).ok_or_else(fail)?;
             crate::place_births::plan(rules, place, named, shelter, inputs.marriage_law)

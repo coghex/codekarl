@@ -316,6 +316,7 @@ fn ck635_interleaved_events_and_quiet_places_match_serial_in_both_work_windows()
     };
     for hour in [5, 12] {
         let inputs = Inputs {
+            quality: &BTreeMap::new(),
             named: &named,
             temperature: &temperatures,
             seed: 42,
@@ -382,6 +383,7 @@ fn ck635_earlier_event_failure_beats_later_preparation_and_rolls_back() {
             ..EconomyState::default()
         };
         let inputs = Inputs {
+            quality: &BTreeMap::new(),
             named: &named,
             temperature: &temperatures,
             seed: 42,
@@ -406,6 +408,7 @@ fn ck635_earlier_event_failure_beats_later_preparation_and_rolls_back() {
         ..EconomyState::default()
     };
     let inputs = Inputs {
+        quality: &BTreeMap::new(),
         named: &named,
         temperature: &temperatures,
         seed: 42,
@@ -426,6 +429,7 @@ fn ck635_empty_and_singleton_worlds_match_serial() {
             ..EconomyState::default()
         };
         let inputs = Inputs {
+            quality: &BTreeMap::new(),
             named: &named,
             temperature: &temperatures,
             seed: 42,
@@ -558,6 +562,7 @@ fn an_unnamed_last_death_puts_the_traders_jobs_in_its_estate() {
         &rules,
         &mut after,
         &Inputs {
+            quality: &BTreeMap::new(),
             named: &named,
             temperature: &temperature,
             seed: 42,
@@ -655,6 +660,7 @@ fn quiet_path_matches_full_non_quiet_oracle_for_cold_and_ineligible_due() {
         "nonzero cold below threshold must take the quiet preview path"
     );
     let cold_inputs = Inputs {
+        quality: &BTreeMap::new(),
         named: &named,
         temperature: &temperature,
         seed: 42,
@@ -674,6 +680,7 @@ fn quiet_path_matches_full_non_quiet_oracle_for_cold_and_ineligible_due() {
         &rules,
         &mut warm,
         &Inputs {
+            quality: &BTreeMap::new(),
             named: &named,
             temperature: &warm_temp,
             seed: 42,
@@ -722,6 +729,7 @@ fn quiet_path_matches_full_non_quiet_oracle_for_cold_and_ineligible_due() {
         "due carry with nobody eligible must fall back to full event path"
     );
     let inputs = Inputs {
+        quality: &BTreeMap::new(),
         named: &named,
         temperature: &temperature,
         seed: 42,
@@ -770,6 +778,7 @@ fn quiet_path_matches_full_non_quiet_oracle_for_malformed_disease_and_condition_
         let state = fixtures::world(vec![ok_place, bad_place]);
         let (named, temperature) = inputs_for(&state.places);
         let inputs = Inputs {
+            quality: &BTreeMap::new(),
             named: &named,
             temperature: &temperature,
             seed: 42,

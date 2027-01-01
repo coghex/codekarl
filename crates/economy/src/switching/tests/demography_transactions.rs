@@ -118,6 +118,7 @@ impl Fixture {
 
     fn demography_inputs(&self) -> place_demography::Inputs<'_> {
         place_demography::Inputs {
+            quality: &NO_GROUND,
             named: &self.named,
             shelter: &self.shelter,
             neighbours: &self.neighbours,
@@ -157,6 +158,9 @@ impl Fixture {
         )
     }
 }
+
+/// No place's farmland: the fixtures have no land of their own.
+static NO_GROUND: BTreeMap<String, crate::FarmlandQuality> = BTreeMap::new();
 
 fn digest(text: &str) -> u64 {
     // CK-776 lists the feeders of a planned move, of which these have none.
@@ -368,3 +372,91 @@ fn ck621_daily_late_disease_error_preserves_world_and_retries() {
 
 #[path = "ck624_daily_tests.rs"]
 mod ck624_daily_tests;
+
+#[test]
+fn ck873_ageing_out_of_a_job_at_noon_fills_it_from_a_lower_one() {
+    // An adult year has so many that one of them ages out in a day.
+    const MEN: u64 = 16_425;
+    let mut f = Fixture::new();
+    let farm = f.rules.buildings.iter_mut().find(|b| b.id == "farm");
+    let method = &mut farm.unwrap().methods[0];
+    let mut overseer = method.jobs[0].clone();
+    overseer.id = "overseer".into();
+    overseer.manager = true;
+    overseer.places = 1;
+    overseer.sex_max = None;
+    overseer.sex_target = None;
+    overseer.pop_types = vec!["peasant".into()];
+    let labour = method.jobs[0].id.clone();
+    f.rules.causes.work_risk.push(crate::deaths::WorkRisk {
+        method: method.id.clone(),
+        job: overseer.id.clone(),
+        death_ppm_year: [0; 2],
+        injury_ppm_year: [0; 2],
+    });
+    method.jobs.push(overseer);
+    f.state.places.truncate(1);
+    let place = &mut f.state.places[0];
+    f.neighbours.insert(place.id.clone(), Vec::new());
+    for (index, pop) in place.pops.iter_mut().enumerate() {
+        pop.workers = [MEN, 1].get(index).copied().unwrap_or(0);
+        pop.dependents = 0;
+        pop.employment.fill(crate::Employment::default());
+        pop.disease_state = crate::disease::DiseaseStates::default();
+    }
+    place.pops[0].kind = "peasant".into();
+    place.pops[1].kind = "peasant".into();
+    let building = &mut place.buildings[0];
+    building.employment.fill(crate::Employment::default());
+    for job in ["overseer", labour.as_str()] {
+        building.wage_offers.insert(job.into(), 1_000_000);
+    }
+    crate::tests::prepare_test_people(place);
+    let cells = place.pops.iter().map(|pop| pop.cells.clone());
+    let diseases = crate::disease::seed_place(
+        &f.rules.diseases.disease,
+        &cells.collect::<Vec<_>>(),
+        &mut ck_sim::Stream::new(0, "disease.place", ck_sim::GameTime::from_hours(0)),
+        false,
+    )
+    .unwrap();
+    for (pop, disease) in place.pops.iter_mut().zip(diseases) {
+        pop.disease_state = disease;
+    }
+    for (pop, job) in [(0, "overseer"), (1, labour.as_str())] {
+        let entry = &mut place.buildings[0].employment[pop];
+        assert!(entry.add_sex_job(job, Sex::Man, 1));
+        place.pops[pop].employment[0] = entry.clone();
+    }
+    // The turn to leave is the overseer's.
+    let jobs = [crate::population::EmploymentJob {
+        building: 0,
+        job: "overseer".into(),
+        count: 1,
+    }];
+    place.pops[0].employment_allocations[0]
+        .take(1, &jobs)
+        .unwrap();
+
+    let mut world = f.state.clone();
+    place_demography::apply(&f.rules, &mut world, &f.demography_inputs()).unwrap();
+    let place = &world.places[0];
+    assert_eq!(place.pops[0].cells.men.adults, MEN - 1);
+    assert_eq!(place.buildings[0].employment[0].workers, 0);
+    let entry = &place.buildings[0].employment[1];
+    assert_eq!(
+        entry.jobs,
+        BTreeMap::from([("overseer".to_owned(), 1)]),
+        "the labourer took over at once"
+    );
+    assert_eq!(place.pops[1].employment[0], *entry);
+
+    let restored = EconomyState::from_bytes(&world.to_bytes().unwrap()).unwrap();
+    for (old, new) in place.pops.iter().zip(&restored.places[0].pops) {
+        assert_eq!(old.employment, new.employment);
+    }
+    assert_eq!(
+        restored.places[0].buildings[0].employment,
+        place.buildings[0].employment
+    );
+}

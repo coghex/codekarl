@@ -21,18 +21,25 @@ soak CSV), report which reference and why, and leave it as it is.
 Each group in `tools/check.py` has an ID, category and affected paths. The
 doctor claims docs and editor files.
 
-- **Floor** groups always run and open no windows. They are fmt, Ruff,
-  ShellCheck, the file size check, the doctor, Clippy, rustdoc and mypy.
+- **Floor** groups always run and open no windows. When selected (all
+  levels except `--quick`), the doctor runs first, before every other step; the
+  remaining floor groups are fmt, Ruff, ShellCheck, the file size check,
+  Clippy, rustdoc and mypy.
 - **Affected** groups run for matching paths. These include backend-neutral
-  Rust tests (`rust.core`), application tests without a real window
-  (`rust.app`, `rust.app-default`), Metal GPU tests without a window
+  Rust tests (`rust.core`, `input.core`, `map.core`, `sim.core`,
+  `render2d.core`, `resources.core`), Metal GPU tests without a window
   (`metal.gpu`, `app.metal-gpu`), Python test groups and chat CI. Native
   window groups open real windows and ignore keyboard and mouse input
-  (`native.window` for Cocoa, `app.native-window` and the presenter's
-  `metal.window-*`). The shipped places-list and time-bar cases
-  (`app.ui-witness`) are covered by `app.native-window` when selected.
-  Economy changes also run `rust.app` and `rust.app-default`.
+  (`native.window` for Cocoa, `app.native-window`, `render2d.metal-window`
+  and the presenter's `metal.window-*`). The shipped places-list and time-bar
+  cases (`app.ui-witness`) are covered by `app.native-window` when selected.
   Rust source changes also run `unittest-catalog` to inventory those sources.
+- **Full**-level groups (`rust.app`, `rust.app-default` and `economy.core`)
+  do not run in ordinary planned checks (`--changed` or batches), even when
+  failing wide; they run only in a full run, `--fast` or when named with
+  `--group`. After each publication, the manager runs these three on the
+  published copy in the background; nobody waits for them, and any fault is
+  mended in the next batch.
 - **Optional** groups run only when named. These include the owner-only
   groups, the scale runs, GLFW focus cases (`glfw.window-focus`) and the
   [Vulkan GPU and window groups](#rendering-and-architecture).
@@ -56,7 +63,8 @@ its own `target/ck-full/<n>` slot. Batch validation uses the same selection
 against the candidate with `--batch`, holds `ci.lock` and binds its plan and
 log to the CI receipt. Manual checks hold no project lock.
 
-The **full** level (no flag) runs every floor and affected group once. It uses
+The **full** level (no flag) runs every floor, full-level and affected group once
+(except `app.ui-witness`, covered by `app.native-window`). It uses
 a dedicated `target/ck-full/<n>` slot and sets `CK_REQUIRE_FULL_SPEC=1` for the
 all-features Rust groups. The Metal case must run, so a skip or unavailable
 GPU fails. At milestone completion the manager runs this level once on a
@@ -67,7 +75,8 @@ run it directly and use the existing empty-batch refusal.
 hook. `--fast` runs the full level's groups without the dedicated slot or `CK_REQUIRE_FULL_SPEC`.
 
 Exit status is 0 for pass, 1 for failure, 2 for a refused command line and 75
-for a step that reached the 15-minute infrastructure watchdog.
+for a step that reached the 3-hour infrastructure watchdog or failed `doctor`
+or `doctor.graphics`.
 
 ## Rendering and architecture
 

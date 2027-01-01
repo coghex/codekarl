@@ -139,11 +139,15 @@ def _clonefile(source: Path, destination: Path) -> None:
         raise OSError(number, os.strerror(number), str(source))
 
 
+DATABASE_WAIT = 300.0  # waiting minutes for a busy database beats a 20-minute ordinary clone
+
+
 @contextlib.contextmanager
 def _no_writer(pristine: Path) -> Iterator[None]:
     """Keep every Pijul write out of a repository's database, as a reader of Pijul's own does."""
     descriptors: list[int] = []
-    deadline = time.monotonic() + lease.WAIT
+    deadline = time.monotonic() + DATABASE_WAIT
+    announced = False
     try:
         for name in ("db.lock0", "db.lock1"):
             flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK  # opening a pipe would wait
@@ -155,9 +159,17 @@ def _no_writer(pristine: Path) -> Iterator[None]:
                     fcntl.flock(descriptors[-1], fcntl.LOCK_SH | fcntl.LOCK_NB)
                     break
                 except BlockingIOError:
+                    if not announced:
+                        print(
+                            f"ck: waiting up to {DATABASE_WAIT:g} s for a Pijul database lock on "
+                            f"{pristine.parent.parent}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        announced = True
                     if time.monotonic() >= deadline:
                         raise _NoFastCopy(
-                            f"its database stayed locked for {lease.WAIT:g} s"
+                            f"its database stayed locked for {DATABASE_WAIT:g} s"
                         ) from None
                     time.sleep(lease.POLL)
         yield
