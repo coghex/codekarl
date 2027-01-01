@@ -343,6 +343,7 @@ then "you can add a tag for 'herd' too for the cattle, pigs, and sheep herbs and
   | `light` | tallow (also `fuel`), beeswax (CK-728) |
   | `washing` | soap (CK-820) |
   | `handle` | hardwood (20 handles a load), bone (2 lb a handle) (CK-802) |
+  | `fertilizer` | manure (also `fuel`) and night soil, of equal worth by the unit (CK-875) |
   | none | herbs, wool, sheepskins, flax |
 
   A test (`crates/economy/src/lib.rs`, `shipped_goods_have_the_owner_approved_tags`) holds the shipped file to this table.
