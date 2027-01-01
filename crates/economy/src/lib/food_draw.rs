@@ -302,8 +302,12 @@ fn draw_pop_with_owners(
     Ok(())
 }
 
-#[cfg(test)]
-pub(super) fn butcher_emergency(
+/// Slaughters for a hungry household, with nothing held by a contract.
+///
+/// # Errors
+/// Returns an error for stock or herds that do not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn butcher_emergency(
     rules: &Rules,
     place: &mut PlaceState,
     pop_index: usize,

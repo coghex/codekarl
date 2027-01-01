@@ -37,14 +37,21 @@ mod production;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod replay;
 #[cfg(any(test, feature = "test-fixtures"))]
+pub mod security_world;
+#[cfg(any(test, feature = "test-fixtures"))]
 pub mod swaps;
 #[cfg(any(test, feature = "test-fixtures"))]
 mod synthetic;
 #[cfg(any(test, feature = "test-fixtures"))]
+pub use crate::supper_state::{
+    clear_pending_supper, has_pending_supper, seed_supper_state, set_supper_last_completed,
+    supper_last_completed,
+};
+#[cfg(any(test, feature = "test-fixtures"))]
 pub use production::{
     FLAT, SEPTEMBER_DAY, farm_with, flatten_pasture, homes_keep_none, level, level_rules,
-    set_monastery_staffing, shipped_production_fixture, stock_fixture_upkeep, sync_all_levels,
-    sync_levels, two_method_staffing_fixture, with_farm_wood, without_horses,
+    production_fixture, set_monastery_staffing, shipped_production_fixture, stock_fixture_upkeep,
+    sync_all_levels, sync_levels, two_method_staffing_fixture, with_farm_wood, without_horses,
 };
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use synthetic::{

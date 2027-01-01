@@ -10,12 +10,16 @@ use super::{
 /// The calendar months of wages offered, wages paid and years that a building keeps.
 pub const WAGE_HISTORY_MONTHS: usize = 12;
 
+/// Pays the month's wages of one building, with nothing held by a contract.
+///
+/// # Errors
+/// Returns an error for a building that does not fit its people or the rules.
 #[expect(
     clippy::too_many_arguments,
     reason = "Payday settles a building against its workers, owners, output and opening prices."
 )]
-#[cfg(test)]
-pub(super) fn pay_committed_wages(
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn pay_committed_wages(
     rules: &Rules,
     prices: &[u64],
     pops: &mut [PopState],

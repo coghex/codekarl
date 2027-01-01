@@ -699,8 +699,7 @@ fn ck834_own_supply_noon_keeps_mend_plan_for_unchanged_and_changed_homes() {
     let look = PlaceMarketSnapshot::new(&rules, &buyer, Some(&taste), &locks).unwrap();
     assert!(look.food().home(PEASANT).unwrap().mend_plan.is_none());
     let parts =
-        own_supply::supply_own_buildings(&rules, &mut buyer, &prices, &locks, Some(&taste), None)
-            .unwrap();
+        supply_own_buildings(&rules, &mut buyer, &prices, &locks, Some(&taste), None).unwrap();
     // Own supply moved barley for CLERGY (forcing `again` to re-read) while leaving PEASANT's food untouched.
     assert!(buyer.pops[CLERGY].stock[barley] < clergy_barley_before);
     assert!(buyer.buildings[monastery].stock[barley] > 0);

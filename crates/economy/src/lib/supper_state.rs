@@ -38,6 +38,51 @@ pub(crate) struct SupperPlace {
     pub(crate) keeping: Vec<EveningWork>,
 }
 
+/// Sets the clocks of supper, and a noon still waiting for its supper, without running a noon step. It is for tests of the daily
+/// transaction: no place has anything in the pending supper.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn seed_supper_state(
+    state: &mut EconomyState,
+    opened_at: Option<u64>,
+    last_completed: Option<u64>,
+    pending_noon: Option<u64>,
+) {
+    state.supper.opened_at = opened_at;
+    state.supper.last_completed = last_completed;
+    if let Some(noon) = pending_noon {
+        state.supper.pending = Some(PendingSupper {
+            noon,
+            places: BTreeMap::new(),
+        });
+    }
+}
+
+/// Whether a noon waits for its supper.
+#[cfg(any(test, feature = "test-fixtures"))]
+#[must_use]
+pub fn has_pending_supper(state: &EconomyState) -> bool {
+    state.supper.pending.is_some()
+}
+
+/// Drops the noon that waits for its supper.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn clear_pending_supper(state: &mut EconomyState) {
+    state.supper.pending = None;
+}
+
+/// The hour of the last completed supper.
+#[cfg(any(test, feature = "test-fixtures"))]
+#[must_use]
+pub fn supper_last_completed(state: &EconomyState) -> Option<u64> {
+    state.supper.last_completed
+}
+
+/// Sets the hour of the last completed supper.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn set_supper_last_completed(state: &mut EconomyState, value: Option<u64>) {
+    state.supper.last_completed = value;
+}
+
 impl SupperPlace {
     /// What the hours since noon moved, up to a place's stock now; nothing where that does not reconcile.
     pub(crate) fn interval(&self, closing: Vec<u64>) -> Option<daily_ledger::Segment> {

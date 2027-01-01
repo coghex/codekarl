@@ -30,6 +30,8 @@ mod group_dispatch_and_finishing;
 mod group_market;
 pub(crate) mod opening_and_dispatch;
 mod own_supply;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub(crate) use own_supply::supply_own_buildings;
 pub(crate) mod own_workshops;
 pub(crate) mod prices_and_days;
 mod repair_orders;

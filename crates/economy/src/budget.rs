@@ -598,8 +598,11 @@ pub(crate) fn building_plan_for_view(
 /// What a building sets aside and wants to buy, before anyone's budget or its own room limits it, or nothing for one that does not
 /// stand.
 /// The building's `view` is left as the stock those wants were planned from.
+///
+/// # Errors
+/// Returns an error for a building or a stock that does not fit the rules.
 #[cfg(any(test, feature = "test-fixtures"))]
-pub(crate) fn building_plan(
+pub fn building_plan(
     rules: &Rules,
     place: &PlaceState,
     view: &mut PlaceState,

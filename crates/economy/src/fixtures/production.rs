@@ -692,3 +692,12 @@ pub const SEPTEMBER_DAY: Date = Date {
     day: 1,
     hour: 12,
 };
+
+/// The shipped production fixture with every building's upkeep stocked, so that no level is short of its tools (CK-454).
+pub fn production_fixture(rules: &Rules) -> EconomyState {
+    let mut state = shipped_production_fixture(rules);
+    for building in &mut state.places[0].buildings {
+        stock_fixture_upkeep(rules, building);
+    }
+    state
+}

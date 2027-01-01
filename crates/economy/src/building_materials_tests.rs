@@ -5,20 +5,12 @@
 
 use std::path::Path;
 
+use super::fixtures::production_fixture;
 use super::tests::{
     farm_with, flatten_pasture, level, set_monastery_staffing, shipped_production_fixture,
     stock_fixture_upkeep, sync_levels, two_method_staffing_fixture,
 };
 use super::*;
-
-/// The shipped production fixture with every building's upkeep stocked, so that no level is short of its tools (CK-454).
-fn production_fixture(rules: &Rules) -> EconomyState {
-    let mut state = shipped_production_fixture(rules);
-    for building in &mut state.places[0].buildings {
-        stock_fixture_upkeep(rules, building);
-    }
-    state
-}
 
 fn shipped() -> Rules {
     let mut rules =
