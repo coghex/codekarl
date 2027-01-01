@@ -1,12 +1,9 @@
 use super::*;
+pub(crate) use crate::fixtures::mark_unmilled as mark;
 use crate::fixtures::{good, shipped};
 
 const GRAINS: [&str; 2] = ["oats", "barley"];
 pub(crate) const OAT_MEAL: &str = "test_oat_meal";
-
-pub(crate) fn mark(good: &mut Good) {
-    good.unmilled_kcal = std::mem::take(&mut good.kcal);
-}
 
 /// Adds a flour of each grain, a fifth of its food in each bag, and its recipe wherever ale is brewed.
 fn add_meals(rules: &mut Rules) {

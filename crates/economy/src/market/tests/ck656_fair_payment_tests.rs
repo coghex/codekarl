@@ -1,6 +1,7 @@
 //! Fair payments: the bounded search, and one noon with a visiting merchant.
 
 use super::*;
+use crate::TradeOrders as _;
 use crate::market::fair_payment::{Basket, PayGood, Terms, search};
 
 type Check = fn(u64, &Basket) -> bool;

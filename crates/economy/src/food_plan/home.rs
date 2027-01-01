@@ -842,7 +842,7 @@ impl Facts {
 
 /// The whole units of unmilled grain that a home keeps, by where they lie. Nothing else may take them. Empty where no grain must be milled.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Kept {
+pub struct Kept {
     rows: Vec<(GrainPlace, usize, u64)>,
     /// Those of them for its last resort that it may still give for ready food, in the same exchange alone (CK-895).
     for_food: Vec<(GrainPlace, usize, u64)>,
@@ -865,7 +865,8 @@ impl Kept {
     }
 
     /// What is kept of a good in all places, or in its own store and accounts alone.
-    pub(crate) fn of(&self, good: usize, own: bool) -> u64 {
+    #[must_use]
+    pub fn of(&self, good: usize, own: bool) -> u64 {
         let rows = self.rows.iter().filter(|row| row.1 == good);
         let rows = rows.filter(|row| !(own && matches!(row.0, GrainPlace::Share(_))));
         // They are no more than what the home holds.
@@ -944,7 +945,10 @@ pub(crate) fn rate_in(
 }
 
 /// The grain that a home keeps, by source, with its `lots` in the buildings as a stage has divided them and drawn from them since.
-pub(crate) fn kept_with(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn kept_with(
     rules: &Rules,
     place: &PlaceState,
     pop: usize,
@@ -995,7 +999,10 @@ fn kept_for_others(
 }
 
 /// The same with the lots divided now, without what `locks` hold for estates.
-pub(crate) fn kept_at(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn kept_at(
     rules: &Rules,
     place: &PlaceState,
     pop: usize,

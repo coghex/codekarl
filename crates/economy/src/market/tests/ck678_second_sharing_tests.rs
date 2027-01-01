@@ -1,6 +1,7 @@
 //! CK-678: money set aside for goods that nobody sells goes to the household's other wishes.
 
 use super::*;
+use crate::TradeOrders as _;
 use crate::budget::{Destination, Want, fund};
 use crate::fixtures::{place, rules, set_price, settle_the_rest};
 use crate::swap_tests::capacity;

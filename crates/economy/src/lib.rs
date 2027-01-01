@@ -26,7 +26,6 @@ pub mod boat_wear;
 pub mod body;
 mod budget;
 pub mod building_condition;
-mod choose;
 mod church_light;
 pub mod clientship;
 pub mod clothing;
@@ -52,7 +51,6 @@ mod digging;
 pub mod disease;
 pub mod disease_data;
 pub mod events;
-mod expedition;
 mod food_credit;
 pub mod food_energy;
 pub mod food_expedition;
@@ -119,7 +117,6 @@ mod swap;
 /// Read-only comparisons of production methods.
 pub mod switching;
 mod to_order;
-mod trade;
 mod trade_data;
 pub mod upkeep;
 mod vacated_jobs;
@@ -130,6 +127,7 @@ pub mod weight;
 mod worker_settlement;
 pub mod workshop_earnings;
 mod workshop_store;
+#[cfg(test)]
 pub use choose::{
     ConcurrentJourney, FirstLooks, Journey, LookEvent, LookObserver, LookReport, LookTrace, Modes,
     Paces, Party, Way, Ways, fastest_paces,
@@ -139,8 +137,9 @@ pub use genetics::{Genetics, PopGenetics};
 pub use lifecycle::LifeCycle;
 pub use peoples::Peoples;
 pub use personality::Personality;
+#[cfg(test)]
 pub use trade::{
-    run_trade_hour, run_trade_hour_with_looks, run_trade_hour_with_looks_and_quality,
+    TradeOrders, run_trade_hour, run_trade_hour_with_looks, run_trade_hour_with_looks_and_quality,
     run_trade_hour_with_quality, validate_trade_state, validate_trade_state_at,
 };
 pub use trade_data::expedition::{
@@ -155,15 +154,47 @@ pub use trade_data::{
 #[cfg(test)]
 mod building_materials_tests;
 #[cfg(test)]
-mod choose_tests;
-#[cfg(test)]
 mod clientship_tests;
 #[cfg(test)]
 mod culture_arrival_tests;
 #[cfg(test)]
 mod events_tests;
+// Trade lives in `ck-economy-trade`, above this crate. The tests here that run whole days take its sources by path, until each has moved
+// out (CK-917).
 #[cfg(test)]
-mod expedition_tests;
+#[path = "../../economy-trade/src"]
+#[expect(
+    unreachable_pub,
+    dead_code,
+    reason = "what trade opens to the crates above it has no reader here"
+)]
+mod trade_source {
+    pub(crate) mod choose;
+    #[path = "expedition_tests/clock.rs"]
+    pub(crate) mod clock;
+    pub(crate) mod expedition;
+    pub(crate) mod trade;
+}
+#[cfg(test)]
+use trade_source::{choose, expedition, trade};
+/// What the step takes of trade, as `ck_economy_trade::internal` names it.
+#[cfg(test)]
+mod trade_step {
+    pub(crate) mod trade {
+        pub(crate) use crate::trade::attendance::{
+            accumulate_sick_days, count_days_away, take_days_away,
+        };
+        pub(crate) use crate::trade::lifecycle::{give_freed_boats, start_ready_with_locks};
+        pub(crate) use crate::trade::stock::take_waiting_with_locks;
+    }
+}
+
+/// What the tests here still use of the trips.
+#[cfg(test)]
+mod expedition_tests {
+    pub(crate) use crate::fixtures::expeditions::*;
+    pub(crate) use crate::trade_source::clock::tick;
+}
 /// The fixture places and rules of the economy's own tests, which the application's tests of what reads the economy share (CK-433).
 #[doc(hidden)]
 pub mod fixtures;
@@ -181,10 +212,6 @@ mod personality_tests;
 mod stone_iron_tests;
 #[cfg(test)]
 mod swap_tests;
-#[cfg(test)]
-mod tide_tests;
-#[cfg(test)]
-mod trade_tests;
 #[cfg(test)]
 mod workshop_store_tests;
 
@@ -591,8 +618,6 @@ pub use method_rules::RecipeIngredient;
 pub use method_rules::RecipeInput;
 pub use method_rules::SpoilageModifiers;
 pub use method_rules::WeightByproduct;
-#[cfg(test)]
-use method_rules::ordinary_places_per_level;
 
 pub use movement_assets::PlannedLevels;
 pub use movement_assets::PlannedMove;
@@ -604,8 +629,6 @@ use movement_assets::transfer_wage_claims;
 
 pub use named_population::HeadUndo;
 pub use named_population::MoveUndo;
-#[cfg(test)]
-use named_population::select_provisional_release;
 
 use overflow_routes::alms_order;
 use overflow_routes::open_to_surplus;

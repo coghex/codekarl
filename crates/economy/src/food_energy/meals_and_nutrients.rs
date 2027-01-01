@@ -1183,7 +1183,8 @@ fn frac_millionths(value: Fraction) -> Option<i64> {
 }
 
 /// How short a store is of its threshold, exactly: zero at or above it, one at nothing.
-pub(crate) fn shortage_fraction(status_millionths: i64, threshold_pm: u16) -> Option<Fraction> {
+#[must_use]
+pub fn shortage_fraction(status_millionths: i64, threshold_pm: u16) -> Option<Fraction> {
     if threshold_pm == 0 || !(0..=1_000_000).contains(&status_millionths) {
         return None;
     }

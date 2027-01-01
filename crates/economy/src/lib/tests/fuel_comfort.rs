@@ -2,6 +2,25 @@
 
 use super::*;
 
+/// Takes `units` of a good from a pop that holds nothing for others.
+fn pay_from(
+    rules: &Rules,
+    place: &mut PlaceState,
+    pop: usize,
+    good: usize,
+    units: u64,
+) -> Result<(), DataError> {
+    trade::pay_from_with_locks(
+        rules,
+        place,
+        pop,
+        good,
+        units,
+        &contracts::PlaceEstateLocks::default(),
+    )
+    .map(|_| ())
+}
+
 #[test]
 fn degree_hours_roll_months_and_reject_invalid_or_overflowing_records() {
     let (rules, mut state) = daily_accounting_fixture();
@@ -271,7 +290,7 @@ fn partial_job_fuel_debit_spends_the_700_heat_comfort_balance() {
     pop.stock[peat] = 1;
     pop.consumption.hearth_milli = 1000;
     pop.consumption.comfort_milli = 700;
-    trade::pay_from(&rules, place, 0, peat, 1).unwrap();
+    pay_from(&rules, place, 0, peat, 1).unwrap();
     let pop = &place.pops[0];
     assert_eq!(
         fuel::fuel_holding(&rules, &pop.stock, pop.consumption.hearth_milli).unwrap(),
@@ -292,7 +311,7 @@ fn job_fuel_debit_spends_comfort_first_and_remains_loadable() {
     pop.stock[wood] = 1;
     pop.consumption.hearth_milli = 0;
     pop.consumption.comfort_milli = 700;
-    trade::pay_from(&rules, place, 0, wood, 1).unwrap();
+    pay_from(&rules, place, 0, wood, 1).unwrap();
     assert_eq!(place.pops[0].stock[wood], 0);
     assert_eq!(place.pops[0].consumption.comfort_milli, 0);
     let mut bytes = Vec::new();

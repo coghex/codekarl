@@ -124,7 +124,13 @@ pub fn step(input: &Step<'_>) -> Result<ResultStep, DataError> {
 }
 
 /// The fleece carried by `leaving` heads from a herd or hold.
-pub(crate) fn fleece_share(total: u64, heads: u64, leaving: u64) -> Result<u64, DataError> {
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+///
+/// # Panics
+/// Never: a share is no more than the whole.
+pub fn fleece_share(total: u64, heads: u64, leaving: u64) -> Result<u64, DataError> {
     if leaving > heads
         || (heads == 0 && total != 0)
         || u128::from(total) > u128::from(heads) * 12_000

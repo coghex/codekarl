@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 
 /// The anonymous adults at home available for jobs and expeditions, excluding harvest-labour workers.
 /// Older test fixtures without disease state use the aggregate pool.
-pub(crate) fn free_hand_count(place: &PlaceState, pop: usize) -> Result<u64, DataError> {
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn free_hand_count(place: &PlaceState, pop: usize) -> Result<u64, DataError> {
     let state = &place.pops[pop];
     let labour = crate::clientship::pop_labour_total(place, pop);
     if let Some(free) = state
@@ -215,7 +218,11 @@ fn select_hands(
     })
 }
 
-pub(crate) fn reserve_hands(
+/// Takes `count` workers of a pop from its buildings for a job.
+///
+/// # Errors
+/// Returns an error when the pop has not so many.
+pub fn reserve_hands(
     rules: &Rules,
     place: &mut PlaceState,
     pop: usize,
@@ -279,7 +286,7 @@ fn job_heads(rules: &Rules, building: &BuildingState, pop: usize, manager: bool)
 }
 
 /// The committed offer of the most-held job at the building from which a hand is drawn.
-pub(crate) fn pop_wage(rules: &Rules, place: &PlaceState, pop: usize) -> u64 {
+pub fn pop_wage(rules: &Rules, place: &PlaceState, pop: usize) -> u64 {
     let ordinary = place
         .buildings
         .iter()

@@ -12,14 +12,14 @@ use crate::population::{Sex, Stage};
 #[cfg(test)]
 mod tests;
 
-mod burn_and_staffing;
+pub(crate) mod burn_and_staffing;
 mod draws_intake_and_targets;
 mod fetch;
 mod food_ahead;
 mod from_stores;
 pub(crate) mod last_helping;
 pub(crate) mod last_resort;
-mod meals_and_nutrients;
+pub(crate) mod meals_and_nutrients;
 pub(crate) mod mends;
 pub(crate) mod plate;
 mod recipe_food;
@@ -85,6 +85,7 @@ pub use meals_and_nutrients::necessities;
 pub(crate) use meals_and_nutrients::open_kcal;
 pub use meals_and_nutrients::scurvy_onset;
 pub use meals_and_nutrients::shortage;
+#[cfg(test)]
 pub(crate) use meals_and_nutrients::shortage_fraction;
 pub use meals_and_nutrients::sun_millionths;
 pub use meals_and_nutrients::surplus_niceties_pm;

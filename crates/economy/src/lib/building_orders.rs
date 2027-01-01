@@ -133,7 +133,10 @@ pub(super) fn building_market_sells_with_status(
 /// What each building offers of every good but food: its stock above what its work and its services keep, and its herds above their level.
 ///
 /// Food is divided among the owners first, and each building keeps what its owners' homes count on (`food_lots`, CK-810).
-pub(super) fn building_market_sells(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn building_market_sells(
     rules: &Rules,
     place: &PlaceState,
     prices: &[u64],

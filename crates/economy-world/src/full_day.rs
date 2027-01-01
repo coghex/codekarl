@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::TradeOrders as _;
 use crate::{
     EconomyState, LandCounts, PopConsumption, Rules, Vehicle,
     fixtures::{

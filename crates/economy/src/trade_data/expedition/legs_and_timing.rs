@@ -419,6 +419,7 @@ impl Leg {
     /// ([`Self::hours_whole`], CK-494 rule 5), the value being the same: whenever a term or a sum cannot be held in them, and for a leg
     /// whose values are not whole millionths, it is worked in fractions of unlimited size ([`Self::hours_exact`]).
     #[must_use]
+    #[inline]
     pub fn hours(&self, pace_pm: u32) -> Hours {
         self.hours_whole(pace_pm)
             .unwrap_or_else(|| self.hours_exact(pace_pm))
@@ -460,7 +461,7 @@ impl Leg {
 /// while every leg and the total are held by them, and in fractions of unlimited size from the first leg or total that is not. The value is
 /// the exact one in every case.
 #[derive(Clone, Debug)]
-pub(crate) struct HoursTotal {
+pub struct HoursTotal {
     /// The total in machine whole numbers, while it is held by them.
     machine: Option<Frac>,
     /// The total in fractions of unlimited size, once it is not.
@@ -476,7 +477,7 @@ impl Default for HoursTotal {
 impl HoursTotal {
     /// A total of no hours.
     #[must_use]
-    pub(crate) const fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             machine: Some(Frac { n: 0, d: 1 }),
             exact: None,
@@ -484,7 +485,7 @@ impl HoursTotal {
     }
 
     /// Adds the hours of a leg at a pace.
-    pub(crate) fn add(&mut self, leg: &Leg, pace_pm: u32) {
+    pub fn add(&mut self, leg: &Leg, pace_pm: u32) {
         self.add_hours(leg.hours_frac(pace_pm), || leg.hours(pace_pm));
     }
 
@@ -505,7 +506,7 @@ impl HoursTotal {
 
     /// The total, exactly.
     #[must_use]
-    pub(crate) fn total(&self) -> Hours {
+    pub fn total(&self) -> Hours {
         match (&self.machine, &self.exact) {
             (Some(total), _) => ratio(total.n, total.d),
             (None, Some(total)) => total.clone(),
@@ -676,7 +677,7 @@ impl Frac {
 }
 
 /// A plan's leg list is as long as the longest itinerary a game can hold, and no more.
-pub(crate) const MOST_LEGS: usize = 4096;
+pub const MOST_LEGS: usize = 4096;
 
 #[cfg(test)]
 mod frac_tests {

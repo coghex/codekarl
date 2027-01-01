@@ -10,7 +10,7 @@ use crate::rules_class_index::LegFitModeTemplate;
 
 /// What [`assign_leg`] works out anew for each load, though it is the same for all: the carriers with the vehicles that ride whole
 /// already aboard, the order in which goods are placed and the people left once each moving vehicle has its fewest crew.
-pub(crate) struct LegFit<'a> {
+pub struct LegFit<'a> {
     rules: &'a Rules,
     vehicles: &'a [ExpeditionVehicle],
     people: u64,
@@ -31,7 +31,9 @@ struct Ready<'a> {
 }
 
 impl<'a> LegFit<'a> {
-    pub(crate) fn new(
+    /// Works out what is the same for every load of a leg.
+    #[must_use]
+    pub fn new(
         rules: &'a Rules,
         vehicles: &'a [ExpeditionVehicle],
         people: u64,
@@ -49,7 +51,7 @@ impl<'a> LegFit<'a> {
     }
 
     /// Whether [`assign_leg`] would take the load.
-    pub(crate) fn fits(&self, cargo: &[u64]) -> bool {
+    pub fn fits(&self, cargo: &[u64]) -> bool {
         let fits = self.ready.as_ref().is_some_and(|ready| {
             ready
                 .place(cargo, self.rules.expedition.animals_per_drover)

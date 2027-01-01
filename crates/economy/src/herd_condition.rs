@@ -409,7 +409,8 @@ impl Conditions {
         self.of(species).points
     }
 
-    pub(crate) fn set(&mut self, species: usize, condition: Condition) {
+    /// Sets how the animals of a species stand.
+    pub fn set(&mut self, species: usize, condition: Condition) {
         if species >= self.0.len() {
             if condition.is_untouched() {
                 return;
@@ -423,7 +424,7 @@ impl Conditions {
     }
 
     /// Forget all but the heads that the group has lost to hunger this month, and the day on which it last fed if there are any.
-    pub(crate) fn emptied(&mut self, species: usize) {
+    pub fn emptied(&mut self, species: usize) {
         let Condition {
             starved, fed_on, ..
         } = self.of(species);
@@ -473,7 +474,7 @@ impl Conditions {
     }
 
     /// The animals of a species begin healthy at a new start, before they have fed.
-    pub(crate) fn begin(&mut self, species: usize) {
+    pub fn begin(&mut self, species: usize) {
         let condition = Condition {
             new_here: true,
             ..Condition::default()
@@ -628,8 +629,9 @@ impl HerdTransfer {
     }
 
     /// Animals that stand so together, for tests.
-    #[cfg(test)]
-    pub(crate) fn standing(heads: u64, fleece: u64, points: u32, starving: u64) -> Self {
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub fn standing(heads: u64, fleece: u64, points: u32, starving: u64) -> Self {
         Self {
             points: u128::from(heads) * u128::from(points),
             starving,
@@ -649,7 +651,7 @@ impl HerdTransfer {
     ///
     /// # Errors
     /// Returns an error when the sums overflow.
-    pub(crate) fn join(&mut self, other: Self) -> Result<(), DataError> {
+    pub fn join(&mut self, other: Self) -> Result<(), DataError> {
         if other.heads == 0 {
             return Ok(());
         }
@@ -713,12 +715,17 @@ fn portion(starving: u64, heads: u64, leaving: u64) -> u64 {
 }
 
 /// The animals of one species in one place to stand: at a building, or in a lot.
-pub(crate) struct Group<'a> {
-    pub(crate) species: usize,
-    pub(crate) name: &'a str,
-    pub(crate) heads: &'a mut u64,
-    pub(crate) fleece: &'a mut BTreeMap<String, u64>,
-    pub(crate) conditions: &'a mut Conditions,
+pub struct Group<'a> {
+    /// The species in rules order.
+    pub species: usize,
+    /// Its name, as the fleece is saved.
+    pub name: &'a str,
+    /// The animals.
+    pub heads: &'a mut u64,
+    /// The wool that has grown on them, by species.
+    pub fleece: &'a mut BTreeMap<String, u64>,
+    /// How they stand, by species.
+    pub conditions: &'a mut Conditions,
 }
 
 impl Group<'_> {
@@ -726,7 +733,10 @@ impl Group<'_> {
     ///
     /// # Errors
     /// Returns an error when there are not so many, or their fleece is impossible.
-    pub(crate) fn take(self, heads: u64) -> Result<HerdTransfer, DataError> {
+    ///
+    /// # Panics
+    /// Never: what is left of the starving is no more than before.
+    pub fn take(self, heads: u64) -> Result<HerdTransfer, DataError> {
         if heads > *self.heads {
             return Err(missing_data(
                 "herds.transfer".into(),
@@ -766,7 +776,7 @@ impl Group<'_> {
     ///
     /// # Errors
     /// Returns an error when a count overflows.
-    pub(crate) fn put(self, arriving: HerdTransfer) -> Result<u64, DataError> {
+    pub fn put(self, arriving: HerdTransfer) -> Result<u64, DataError> {
         if arriving.heads == 0 {
             return if arriving.fleece == 0 {
                 Ok(0)
@@ -913,7 +923,7 @@ impl crate::BuildingState {
     ///
     /// # Errors
     /// Returns an error when there are not so many.
-    pub(crate) fn take_heads(
+    pub fn take_heads(
         &mut self,
         rules: &Rules,
         species: usize,
@@ -951,7 +961,7 @@ impl crate::BuildingState {
 
 impl crate::trade_data::Job {
     /// The animals of a species that the job holds.
-    pub(crate) fn herd<'a>(&'a mut self, rules: &'a Rules, species: usize) -> Group<'a> {
+    pub fn herd<'a>(&'a mut self, rules: &'a Rules, species: usize) -> Group<'a> {
         Group {
             species,
             name: &rules.herd_species[species].animal,

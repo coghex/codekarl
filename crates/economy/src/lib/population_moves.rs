@@ -9,8 +9,12 @@ use super::{
 #[cfg(any(test, feature = "test-fixtures"))]
 use super::{Rules, assign_worker, transfer_movement_assets};
 
+/// Finds the pop of this kind, culture and religion at a place, or founds it.
+///
+/// # Errors
+/// Returns an error for an inconsistent place.
 #[cfg(any(test, feature = "test-fixtures"))]
-pub(super) fn ensure_pop(
+pub fn ensure_pop(
     place: &mut PlaceState,
     kind: &str,
     culture: &str,

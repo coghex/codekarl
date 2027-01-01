@@ -166,7 +166,8 @@ impl EconomyState {
 }
 
 /// Whether nobody is left in a pop.
-pub(super) fn nobody_left(pop: &PopState) -> bool {
+#[must_use]
+pub fn nobody_left(pop: &PopState) -> bool {
     pop.workers == 0 && pop.dependents == 0
 }
 

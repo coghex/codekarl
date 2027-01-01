@@ -2,6 +2,7 @@
 
 use super::ck656_fair_payment_tests::{Paid, plain};
 use super::*;
+use crate::TradeOrders as _;
 use crate::fixtures::settle_the_rest;
 use crate::market::fair_payment::{Basket, PayGood, Terms, search};
 use crate::swap_tests::{add_building, capacity, own};

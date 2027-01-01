@@ -630,12 +630,16 @@ pub fn draw_and_burn(
     )
 }
 
+/// Draws and burns the fuel of a home for a day, without locked goods.
+///
+/// # Errors
+/// Returns an error for an inconsistent place.
 #[expect(
     clippy::too_many_arguments,
     reason = "The daily draw shares ownership, allowances, prices, ledger and weather."
 )]
 #[cfg(any(test, feature = "test-fixtures"))]
-pub(super) fn draw_and_burn_with_owners(
+pub fn draw_and_burn_with_owners(
     rules: &Rules,
     place: &mut PlaceState,
     pop_index: usize,

@@ -9,6 +9,7 @@ use super::system_and_meal_checks::{
     profiled_meal_uses_unassigned_food_in_proportion,
 };
 use super::*;
+use crate::TradeOrders as _;
 
 fn empty_cohort_keeps_food_and_reports_no_sustainability() {
     let rules = crate::fixtures::rules();

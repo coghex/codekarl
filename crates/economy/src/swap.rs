@@ -15,11 +15,9 @@ use std::collections::BTreeMap;
 mod exchange;
 mod under_year;
 pub(crate) use under_year::Unpaid;
-mod visit;
+pub(crate) mod visit;
 pub(crate) use exchange::{Coming, Exchange};
 pub(crate) use visit::{Visit, capacity_bound, max_fitting};
-#[cfg(test)]
-pub(crate) use visit::{stage_departure, take_spoken};
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -1176,16 +1174,23 @@ impl BuildingParts {
 
 /// What a place's pops want of each good and what they can offer of it today, in rules order, as the exchange counts them (positions
 /// against targets, the buildings' shares of spare stock included in what can be offered): where a trader may sell and where it may buy.
-#[cfg(test)]
-pub(crate) fn place_totals(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn place_totals(
     rules: &Rules,
     place: &PlaceState,
 ) -> Result<(Vec<u128>, Vec<u128>), DataError> {
     place_totals_with_taste(rules, place, None)
 }
 
-#[cfg(test)]
-pub(crate) fn place_totals_with_taste(
+/// As [`place_totals`], at the tastes and prices of a snapshot.
+///
+/// # Errors
+/// Returns an error for an inconsistent place.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn place_totals_with_taste(
     rules: &Rules,
     place: &PlaceState,
     taste: Option<&crate::TasteSnapshot<'_>>,
@@ -1200,11 +1205,11 @@ pub(crate) fn place_totals_with_taste(
 
 /// One household's side of its market at the hour of a look, by good in rules order (CK-716).
 #[derive(Clone)]
-pub(crate) struct HouseholdMarket {
+pub struct HouseholdMarket {
     /// What it wants to buy.
-    pub(crate) want: Vec<u128>,
+    pub want: Vec<u128>,
     /// What the market lets it sell: its spare, its share of its buildings' included, less its own want of the good.
-    pub(crate) surplus: Vec<u128>,
+    pub surplus: Vec<u128>,
 }
 
 /// Cached resident-only (`visitors = 0`) market snapshot for one place within a look pass (CK-532).
@@ -1217,7 +1222,7 @@ pub struct PlaceMarketSnapshot {
     spare: Vec<u128>,
     households: Vec<HouseholdMarket>,
     /// The latitude that the homes' orders were made with.
-    pub(crate) latitude_e4: Option<i32>,
+    pub latitude_e4: Option<i32>,
 }
 
 impl PlaceMarketSnapshot {
@@ -1230,7 +1235,11 @@ impl PlaceMarketSnapshot {
         Self::new_with_supply_view(rules, place, taste, locks).map(|(snapshot, _)| snapshot)
     }
 
-    pub(crate) fn new_with_supply_view(
+    /// The market of a place as it stands, and the view of the place without its locked goods, where it has any.
+    ///
+    /// # Errors
+    /// Returns an error for stock, owners or prices that do not fit the rules.
+    pub fn new_with_supply_view(
         rules: &Rules,
         place: &PlaceState,
         taste: Option<&crate::TasteSnapshot<'_>>,
@@ -1297,12 +1306,14 @@ impl PlaceMarketSnapshot {
     }
 
     /// Each home's food and what it can part with in the buildings.
-    pub(crate) fn food(&self) -> &PlaceFood {
+    #[must_use]
+    pub fn food(&self) -> &PlaceFood {
         &self.parts.food
     }
 
     /// Each household's side of the market, in the order of the pops.
-    pub(crate) fn households(&self) -> &[HouseholdMarket] {
+    #[must_use]
+    pub fn households(&self) -> &[HouseholdMarket] {
         &self.households
     }
 
@@ -1312,7 +1323,7 @@ impl PlaceMarketSnapshot {
         (&self.want, &self.spare)
     }
 
-    /// The orders that the homes can pay for.
+    /// What every pop wants, with what it can pay for.
     ///
     /// # Panics
     /// Panics for a snapshot without its orders, which is never built.
@@ -1324,7 +1335,8 @@ impl PlaceMarketSnapshot {
             .expect("PlaceMarketSnapshot always builds funded orders")
     }
 
-    pub(crate) fn trader_view(&self, rules: &Rules, place: &PlaceState, pop: usize) -> TraderView {
+    /// The market as one pop sees it: its own wishes and what it can offer.
+    pub fn trader_view(&self, rules: &Rules, place: &PlaceState, pop: usize) -> TraderView {
         let goods = rules.goods.len();
         let (mut deficit, mut target, mut spare) = (
             vec![0_u128; goods],
@@ -1384,7 +1396,9 @@ impl PlaceMarketSnapshot {
         }
     }
 
-    pub(crate) fn market_claims_of_others(&self, goods: usize, pop: usize) -> Vec<u128> {
+    /// What the other pops of the place want of each good together.
+    #[must_use]
+    pub fn market_claims_of_others(&self, goods: usize, pop: usize) -> Vec<u128> {
         let mut claims = vec![0_u128; goods];
         for other in (0..self.book.pops).filter(|other| *other != pop) {
             for (good, claim) in claims.iter_mut().enumerate() {
@@ -1395,7 +1409,7 @@ impl PlaceMarketSnapshot {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) fn place_totals_with_locks(
     rules: &Rules,
     place: &PlaceState,
@@ -1414,24 +1428,24 @@ pub struct TraderView {
     pub deficit: Vec<u128>,
     /// The target, by good.
     pub target: Vec<u128>,
-    /// The target its own prices are reckoned with in the market, by good ([`Book::price_target`]).
-    pub(crate) price_target: Vec<u128>,
+    /// The target its own prices are reckoned with in the market, by good (`Book::price_target`).
+    pub price_target: Vec<u128>,
     /// What it could offer, by good.
-    pub(crate) spare: Vec<u128>,
+    pub spare: Vec<u128>,
     /// The animals among that as they stand, by species, in the order in which the market takes them (CK-881).
-    pub(crate) spare_animals: Vec<Vec<AnimalLot>>,
+    pub spare_animals: Vec<Vec<AnimalLot>>,
     /// Whether it lacks heat: a fuel is then a necessity, and otherwise wanted only as a comfort (CK-729).
-    pub(crate) heat_lacking: bool,
+    pub heat_lacking: bool,
     /// Whether it holds less than [`crate::food_plan::FOOD_DAYS_KEPT`] days of food.
-    pub(crate) hungry: bool,
+    pub hungry: bool,
 }
 
-#[cfg(test)]
-pub(crate) fn trader_view(
-    rules: &Rules,
-    place: &PlaceState,
-    pop: usize,
-) -> Result<TraderView, DataError> {
+/// The market as one pop sees it: its own wishes and what it can offer.
+///
+/// # Errors
+/// Returns an error for an inconsistent place.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn trader_view(rules: &Rules, place: &PlaceState, pop: usize) -> Result<TraderView, DataError> {
     trader_view_with_taste(rules, place, pop, None)
 }
 

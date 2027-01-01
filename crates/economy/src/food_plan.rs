@@ -10,12 +10,12 @@ use ck_sim::exact_ratio::ExactRatio;
 pub(crate) mod alms;
 mod cover;
 mod hold;
-mod home;
+pub(crate) mod home;
 mod joint;
 #[cfg(test)]
 pub(crate) mod reader_tests;
 pub(crate) mod runs;
-mod short;
+pub(crate) mod short;
 #[cfg(test)]
 pub(crate) mod tests;
 pub(crate) mod work;
@@ -24,7 +24,9 @@ pub(crate) use alms::AlmsDay;
 #[cfg(test)]
 pub(crate) use hold::{Lot, Wear};
 pub use home::HomePlan;
-pub(crate) use home::{Kept, keep_grain, kept_after, kept_at, kept_with, line, rate_in};
+#[cfg(test)]
+pub(crate) use home::kept_at;
+pub(crate) use home::{Kept, keep_grain, kept_after, kept_with, line, rate_in};
 pub(crate) use short::{
     FOOD_DAYS_KEPT, food_and_line, short_of_food, short_of_food_at_with_deductions,
     short_of_food_with,

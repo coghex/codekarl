@@ -49,16 +49,6 @@ pub use crate::wage_payments::WAGE_HISTORY_MONTHS;
 // What its tests need beside that.
 pub use crate::budget::Want;
 pub use crate::building_orders::building_supply_protection;
-pub use crate::choose::journeys::Journey;
-pub use crate::choose::journeys::Modes;
-pub use crate::choose::journeys::Way;
-pub use crate::choose::look_cache::CachedPlace;
-pub use crate::choose::look_cache::LookCache;
-pub use crate::choose::look_search::Available;
-pub use crate::choose::look_search::Decision;
-pub use crate::choose::look_search::Looker;
-pub use crate::choose::makeable::VehicleParts;
-pub use crate::choose::trade_looks::LookReport;
 pub use crate::contracts::asset_stage::PlaceAssetStage;
 pub use crate::contracts::contract_records::Resource;
 pub use crate::food_energy::rules_and_ledgers::YearFood;
@@ -119,10 +109,6 @@ pub use crate::supply::group::Alternative;
 pub use crate::supply::group::Group;
 pub use crate::supply::group::groups;
 pub use crate::swap::PlaceMarketSnapshot;
-pub use crate::trade::attendance::count_days_away;
-pub use crate::trade::lifecycle::run_trade_hour;
-pub use crate::trade::lifecycle::run_trade_hour_with_looks;
-pub use crate::trade::lifecycle::start_new_job;
 pub use crate::trade_data::expedition::cargo_and_pace::room_for_more;
 pub use crate::trade_data::expedition::legs_and_timing::Delays;
 pub use crate::trade_data::expedition::legs_and_timing::Leg;
@@ -139,17 +125,6 @@ pub mod building_condition {
 pub mod building_records {
     pub use crate::building_records::recipe_state_at_start;
     pub use crate::building_records::unclaimed;
-}
-
-/// Parts of `choose`.
-pub mod choose {
-    pub use crate::choose::FirstLooks;
-    pub use crate::choose::LookObserver;
-    pub use crate::choose::LookTaste;
-    pub use crate::choose::Party;
-    pub use crate::choose::Ways;
-    pub use crate::choose::look_taste;
-    pub use crate::choose::run_first_looks;
 }
 
 /// Parts of `clientship`.
@@ -177,17 +152,15 @@ pub mod daily_recipe {
 
 /// Parts of `expedition`.
 pub mod expedition {
-    pub use crate::expedition::Hours;
-    pub use crate::expedition::OpeningRules;
-    pub use crate::expedition::Phase;
-    pub use crate::expedition::SUPPER;
-    pub use crate::expedition::complete_return;
-    pub use crate::expedition::feed_one;
-    pub use crate::expedition::plan_ticks;
-    pub use crate::expedition::ratio;
-    pub use crate::expedition::species_of;
-    pub use crate::expedition::step;
-    pub use crate::expedition::whole;
+    pub use crate::food_expedition::SUPPER;
+    pub use crate::food_expedition::feed_one;
+    pub use crate::trade_data::expedition::Hours;
+    pub use crate::trade_data::expedition::OpeningRules;
+    pub use crate::trade_data::expedition::Phase;
+    pub use crate::trade_data::expedition::ratio;
+    pub use crate::trade_data::expedition::species_of;
+    pub use crate::trade_data::expedition::step;
+    pub use crate::trade_data::expedition::whole;
 }
 
 /// Parts of `food_energy`.
@@ -349,9 +322,8 @@ pub mod to_order {
 
 /// Parts of `trade`.
 pub mod trade {
-    pub use crate::trade::Look;
-    pub use crate::trade::convert;
-    pub use crate::trade::give_vehicle;
+    pub use crate::trade_data::Look;
+    pub use crate::trade_data::convert;
 }
 
 /// Parts of `upkeep`.

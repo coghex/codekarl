@@ -33,6 +33,7 @@ fn two_places_that_differ_only_in_their_sea_cells_give_the_same_orders_and_baske
         luxuries_centi: 0,
         base_price: 100,
         pop_limit_milli: 1000,
+        ..tiny_rules().goods.remove(0)
     });
     rules
         .diet_profiles
@@ -134,6 +135,7 @@ fn fish_without_nutrients() -> Good {
         luxuries_centi: 0,
         base_price: 100,
         pop_limit_milli: 1000,
+        ..tiny_rules().goods.remove(0)
     }
 }
 

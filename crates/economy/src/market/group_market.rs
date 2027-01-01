@@ -2925,7 +2925,10 @@ impl<'a> GroupMarket<'a> {
 }
 
 /// Computes `fuel_year_target + comfort_target` for a pop, used as rule 8/9's fuel target `T`.
-pub(crate) fn pop_fuel_target_heat(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn pop_fuel_target_heat(
     rules: &Rules,
     place: &PlaceState,
     pop: &crate::PopState,

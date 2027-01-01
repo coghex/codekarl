@@ -303,7 +303,7 @@ fn ck894_a_load_from_an_account_of_another_age_is_what_its_preview_said() {
         let view = locks.supply_view(&place, &case.rules).unwrap();
         let homes = PlaceFood::now(&case.rules, &view, &prices, None).unwrap();
         let before = place.clone();
-        let (told, ages) = trade::try_take(
+        let (told, ages) = trade::stock::try_take(
             &case.rules,
             &place,
             &prices,

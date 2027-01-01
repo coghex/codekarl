@@ -437,8 +437,10 @@ impl Rules {
         Ok(())
     }
 
+    /// The heat that a unit of a good supplies.
     #[inline]
-    pub(crate) fn fuel_supply(&self, good_index: usize) -> u128 {
+    #[must_use]
+    pub fn fuel_supply(&self, good_index: usize) -> u128 {
         let index = self.class_index();
         if index.matches_goods(self) {
             if !index.is_fuel.get(good_index).copied().unwrap_or(false) {

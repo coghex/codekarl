@@ -262,7 +262,11 @@ impl SupperState {
         Ok(())
     }
 
-    pub(crate) fn returning_pantry(&mut self, place: &str, kcal: &[u64]) -> Result<(), DataError> {
+    /// Records opened food that came home with travellers.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown place or if a total overflows.
+    pub fn returning_pantry(&mut self, place: &str, kcal: &[u64]) -> Result<(), DataError> {
         self.pantry_flow(place, kcal, |row| &mut row.pantry_returned)
     }
 
@@ -293,7 +297,11 @@ impl SupperState {
         Ok(())
     }
 
-    pub(crate) fn interval_flow(
+    /// Records goods that entered or left a place between noon and supper, and why.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown place or reason, or if a total overflows.
+    pub fn interval_flow(
         &mut self,
         place: &str,
         reason: &str,

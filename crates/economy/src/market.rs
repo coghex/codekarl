@@ -27,7 +27,7 @@ mod tests;
 mod digging;
 mod fair_payment;
 mod group_dispatch_and_finishing;
-mod group_market;
+pub(crate) mod group_market;
 pub(crate) mod opening_and_dispatch;
 mod own_supply;
 #[cfg(any(test, feature = "test-fixtures"))]

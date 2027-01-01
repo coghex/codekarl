@@ -1,11 +1,11 @@
 //! Visiting expeditions, cargo capacity and staged forecasts.
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 use super::Book;
 use crate::herd_condition::{Conditions, Group};
 use crate::trade_data::expedition::Expedition;
 use crate::{DataError, PlaceState, Rules, missing_data};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 use crate::{building_market_sells, live_species, pop_market_holding};
 use std::collections::BTreeMap;
 
@@ -41,7 +41,7 @@ pub(crate) struct Visit {
 /// (11c.2 rule 5 makes the placement depend on the amounts). So the amounts are tried from `most` down, one by one, until one fits:
 /// the first to do so is the largest, exactly. No plan holds more than [`crate::trade_data::expedition::MOST_UNITS`] of a good, which bounds the
 /// amounts tried; `most` above it is brought down to it.
-pub(crate) fn max_fitting(most: u128, fits: &dyn Fn(u128) -> bool) -> u128 {
+pub fn max_fitting(most: u128, fits: &dyn Fn(u128) -> bool) -> u128 {
     let most = most.min(u128::from(crate::trade_data::expedition::MOST_UNITS));
     let mut units = most;
     loop {
@@ -167,12 +167,11 @@ impl Visit {
 /// owners and pops would offer today go: a building's share of its stock that it sells, then each pop's spare above its own target,
 /// never what they keep. A storehouse's goods leave its accounts as well as its physical stock, so the copy still passes the market's
 /// accounting; the pop's own store goes before its account.
-#[cfg(test)]
-pub(crate) fn take_spoken(
-    rules: &Rules,
-    place: &mut PlaceState,
-    spoken: &[u64],
-) -> Result<(), DataError> {
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn take_spoken(rules: &Rules, place: &mut PlaceState, spoken: &[u64]) -> Result<(), DataError> {
     let opening = place.prices_milli.clone();
     let mut sells = building_market_sells(rules, place, &opening)?;
     let live = live_species(rules);
@@ -241,7 +240,7 @@ pub(crate) fn take_spoken(
 
 /// Takes up to `units` of a good out of a pop's holding on a copy: its own store first, then its account in a storehouse (whose physical
 /// stock falls with it, so the accounts still balance). Returns how many it could not take.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 fn take_from_pop(place: &mut PlaceState, pop: usize, good: usize, units: u64) -> u64 {
     let own = units.min(place.pops[pop].stock[good]);
     place.pops[pop].stock[good] -= own;
@@ -266,8 +265,8 @@ fn take_from_pop(place: &mut PlaceState, pop: usize, good: usize, units: u64) ->
 ///
 /// # Errors
 /// A holding that cannot be read.
-#[cfg(test)]
-pub(crate) fn stage_departure(
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn stage_departure(
     rules: &Rules,
     place: &mut PlaceState,
     pop: usize,

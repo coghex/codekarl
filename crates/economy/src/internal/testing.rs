@@ -6,7 +6,6 @@ pub use crate::clothing::draw;
 pub use crate::daily_production::holds_debits_and_attendance::sample_attendance;
 pub use crate::daily_stage::morning_planning::plan_place_morning;
 pub use crate::daily_stage::morning_planning::plan_place_morning_at;
-pub use crate::expedition::hourly_travel_and_noon::advance_opening;
 pub use crate::food_draw::butcher_emergency;
 pub use crate::food_targets::pop_target_units;
 pub use crate::food_targets::projected_buy_units;
@@ -29,8 +28,6 @@ pub use crate::swap::run_noon_exchange;
 pub use crate::swap::run_noon_exchange_with_locks;
 pub use crate::switching::look_dispatch::look_with_test_offers;
 pub use crate::switching::monthly_pause::monthly_pause;
-pub use crate::trade::lifecycle::start_ready;
-pub use crate::trade::stock::take_waiting;
 pub use crate::wage_offers::commit_wage_offers;
 pub use crate::wage_payments::pay_committed_wages;
 
@@ -42,7 +39,6 @@ use crate::{
     PopState, Rules, TasteSnapshot,
     contracts::{PlaceAssetStage, PlaceEstateLocks},
     daily_ledger::Segment,
-    food_lots::FoodStore,
     food_plan::alms::AlmsDay,
 };
 
@@ -249,21 +245,6 @@ pub fn own_make_room(
     good: usize,
 ) -> Result<u64, DataError> {
     crate::stock_receipts::own_make_room(rules, building, good)
-}
-
-/// Fills a trade job with what it lacks and its trader holds.
-///
-/// # Errors
-/// Returns an error for a job or stock that does not fit the rules.
-pub fn fill_job_with_locks(
-    rules: &Rules,
-    place: &mut PlaceState,
-    prices: &[u64],
-    index: usize,
-    locks: &PlaceEstateLocks,
-    store: &mut FoodStore<'_>,
-) -> Result<(), DataError> {
-    crate::trade::stock::fill_job_with_locks(rules, place, prices, index, locks, store)
 }
 
 /// Lets each household supply its own buildings before the market, with nothing held by a contract.

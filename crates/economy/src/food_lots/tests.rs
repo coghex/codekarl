@@ -182,7 +182,8 @@ fn two_waiting_jobs_of_an_owner_load_its_own_spare_once() {
         job(&rules, &mut place, 1, eels, 3);
     }
     let mut store = FoodStore::plain(&rules, &place, &locks, &prices).unwrap();
-    crate::trade::take_waiting_with_locks(&rules, &mut place, &prices, &locks, &mut store).unwrap();
+    crate::trade::stock::take_waiting_with_locks(&rules, &mut place, &prices, &locks, &mut store)
+        .unwrap();
     let loaded: Vec<u64> = place.trade.jobs.iter().map(|job| job.stock[eels]).collect();
     assert_eq!(loaded, [3, 0]);
     assert_eq!(place.buildings[farm].stock[eels], 9);

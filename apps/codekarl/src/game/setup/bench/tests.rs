@@ -5,8 +5,8 @@ use std::{
 };
 
 use ck_economy::{
-    Delays, Hours, Job, JobKind, Leg, Mode, Plan, Vehicle, food_expedition::FoodRoster,
-    run_trade_hour,
+    Delays, Hours, Job, JobKind, Leg, Mode, Plan, TradeOrders as _, Vehicle,
+    food_expedition::FoodRoster, run_trade_hour,
 };
 use ck_sim::{Cadence, Canonical, Scheduler, Simulation};
 use serde_json::Value;

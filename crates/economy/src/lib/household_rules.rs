@@ -102,7 +102,7 @@ pub struct Good {
     #[serde(default)]
     pub calcium_mg: u64,
     /// Legacy value used only by tests awaiting kcal migration.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "legacy-hunger"))]
     #[serde(skip)]
     pub hunger_centi: u32,
     /// Needs value in hundredths of a person-day per unit for non-food goods.

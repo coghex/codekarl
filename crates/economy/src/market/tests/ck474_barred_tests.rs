@@ -1,6 +1,7 @@
 //! Tests for barred bids, unsold food on returning caravans, and opening requotes.
 
 use super::*;
+use crate::TradeOrders as _;
 use crate::market::fair_payment::Terms;
 
 fn sweep_snapshot(group: &GroupMarket<'_>) -> String {

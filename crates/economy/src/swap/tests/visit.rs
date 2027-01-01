@@ -1,5 +1,6 @@
 //! Visiting traders, funded books and market positions.
 
+use crate::TradeOrders as _;
 use ck_sim::Canonical;
 
 use std::collections::BTreeMap;

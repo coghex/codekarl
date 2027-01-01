@@ -470,11 +470,11 @@ impl Grass {
 }
 
 /// The heads that a day took at a place.
-pub(crate) struct Hunger {
+pub struct Hunger {
     /// By species, of the herds.
-    pub(crate) starved: Vec<u64>,
+    pub starved: Vec<u64>,
     /// By species, of the animals held for jobs and of the vehicles' teams.
-    pub(crate) held: Vec<u64>,
+    pub held: Vec<u64>,
     /// The herds that lost heads, as building and species.
     pub(crate) herds: Vec<(usize, usize)>,
 }

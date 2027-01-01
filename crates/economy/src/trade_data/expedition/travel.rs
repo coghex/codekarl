@@ -8,7 +8,8 @@ use crate::{DataError, Rules, missing_data, trade_data::good_index};
 
 /// Whether the tide leaves a gated leg open in the hour `now` (CK-493): the rules' tide at the place the leg names, and open when the
 /// rules hold no tide, which only a rules file without the travel rules beside it does.
-pub(crate) fn gate_open(rules: &Rules, leg: &Leg, now: u64) -> bool {
+#[must_use]
+pub fn gate_open(rules: &Rules, leg: &Leg, now: u64) -> bool {
     match (&rules.tide, leg.tide) {
         (Some(tide), Some([latitude, longitude])) => {
             tide.is_open(&tide.place(latitude, longitude), now)

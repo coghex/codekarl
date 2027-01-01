@@ -4,7 +4,7 @@ use super::{BTreeMap, Hours, Leg, Mode, Rules, whole};
 
 /// The most units of one good a plan may take, bring back or carry as supplies: with a good's smallest weight a cart's load is far
 /// below it, and it bounds the search for what fits (11c.2 rule 5) to a few million amounts at the most.
-pub(crate) const MOST_UNITS: u64 = 1 << 22;
+pub const MOST_UNITS: u64 = 1 << 22;
 
 /// What a vehicle in an expedition is: its number, its kind and the hours of travel it has worn since its last unit of wear.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -248,6 +248,7 @@ pub(crate) fn first_fit(rooms: &mut [Room], item: &Item) -> Option<Vec<(usize, u
 
 /// Which species index an animal good is, if it is one.
 #[must_use]
+#[inline]
 pub fn species_of(rules: &Rules, good: usize) -> Option<usize> {
     let id = &rules.goods.get(good)?.id;
     rules
@@ -270,7 +271,8 @@ fn kind_order(vehicles: &[ExpeditionVehicle]) -> Vec<usize> {
 /// and the land vehicles and live animals are carried. On foot each person's pack is a carrier and no vehicle moves (r161).
 /// People are assigned the fewest crew of each moving vehicle first, then the drovers, then spare people up to full crews, and anyone
 /// left walks (11d.1).
-pub(crate) fn assign_leg(
+#[must_use]
+pub fn assign_leg(
     rules: &Rules,
     vehicles: &[ExpeditionVehicle],
     people: u64,
@@ -675,11 +677,13 @@ fn assign_partly_with_cargo_losses(
     })
 }
 
+/// How a load that has lost goods since it was packed lies on the vehicles, or `None` where it does not fit.
 #[expect(
     clippy::too_many_arguments,
     reason = "The saved cargo and supplies are each compared with their remaining amounts."
 )]
-pub(crate) fn assign_after_losses(
+#[must_use]
+pub fn assign_after_losses(
     rules: &Rules,
     vehicles: &[ExpeditionVehicle],
     people: u64,
@@ -718,11 +722,13 @@ pub(crate) fn assign_after_losses(
     )
 }
 
+/// How a load bought at the market lies on the vehicles for the way home, or `None` where it does not fit.
 #[expect(
     clippy::too_many_arguments,
     reason = "Both saved lots and their current balances determine the return packing."
 )]
-pub(crate) fn assign_market_load(
+#[must_use]
+pub fn assign_market_load(
     rules: &Rules,
     vehicles: &[ExpeditionVehicle],
     people: u64,
@@ -821,7 +827,8 @@ pub(crate) fn vehicle_pace(
 
 /// The pace of an expedition on a leg, and what sets it (11c.2 rule 4): the least of its moving vehicles' paces (each already lowered
 /// by its load and crew), its walkers' pace and its driven species' paces, then lowered again by half when its supplies are gone.
-pub(crate) fn pace_of(
+#[must_use]
+pub fn pace_of(
     rules: &Rules,
     vehicles: &[ExpeditionVehicle],
     assigned: &Assigned,
@@ -882,7 +889,7 @@ pub(crate) fn pace_of(
 /// a party that stands at its start (no progress) otherwise waits there, the whole budget spent as an hour of the trip, and one that
 /// has entered goes on whatever the tide does. Entering skips the delay planning counted at the start, the wait the tide really gave
 /// having been waited out.
-pub(crate) fn advance<F, S, O>(
+pub fn advance<F, S, O>(
     legs: &[Leg],
     leg: &mut usize,
     done: &mut Hours,

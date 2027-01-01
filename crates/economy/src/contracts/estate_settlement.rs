@@ -427,7 +427,10 @@ fn alms_receivers(
 /// Pass the free vehicles of a released estate, or of any pop with nobody left, to the largest living owner of the place's first
 /// owned church, else to the first pop that alms reach. With neither they stay with the dead pop's slot, as does a vehicle that the
 /// plan of a job it still holds names: a saved plan's vehicles are its trader's.
-pub(crate) fn release_vehicles(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn release_vehicles(
     rules: &crate::Rules,
     place: &mut crate::PlaceState,
     dead: usize,

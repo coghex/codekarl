@@ -298,7 +298,7 @@ pub enum LookCadence {
     None,
 }
 
-/// The places of one level that are no manager's.
+/// The places for workers, not managers, of a level of the first method.
 #[cfg(any(test, feature = "test-fixtures"))]
 #[must_use]
 pub fn ordinary_places_per_level(definition: &BuildingType) -> u64 {

@@ -8,7 +8,7 @@ use crate::{
 
 /// The place's whole lacks, as `(goods by pop, animals by pop)`: what the pops' waiting jobs want and have not got, which is added to
 /// their buy orders (r5 3.4) and to what they seek in the exchange.
-pub(crate) fn lacks(rules: &Rules, place: &PlaceState) -> (Vec<Vec<u64>>, Vec<Vec<u64>>) {
+pub fn lacks(rules: &Rules, place: &PlaceState) -> (Vec<Vec<u64>>, Vec<Vec<u64>>) {
     let mut goods = vec![vec![0_u64; rules.goods.len()]; place.pops.len()];
     let mut animals = vec![vec![0_u64; rules.herd_species.len()]; place.pops.len()];
     for job in &place.trade.jobs {
@@ -57,7 +57,10 @@ pub(crate) fn deliver_good(place: &mut PlaceState, pop: usize, good: usize, unit
 /// Where an arriving head goes (11b.1 rule 1): to the trader's oldest job that still lacks that species, else to the first herd of
 /// that species, by building order, that the trader owns and that is below its standard level, else to the first such herd below its
 /// maximum. Returns the heads that found no place.
-pub(crate) fn place_head(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn place_head(
     rules: &Rules,
     place: &mut PlaceState,
     pop: usize,
@@ -108,7 +111,7 @@ pub(crate) fn place_head(
 
 /// The heads of a species each household has in harness: the living teams of its vehicles, at home or away, and the animals that its
 /// standing orders hold for a vehicle (CK-731, CK-882).
-pub(crate) fn in_harness(place: &PlaceState, species: usize) -> Vec<u64> {
+pub fn in_harness(place: &PlaceState, species: usize) -> Vec<u64> {
     let mut heads = vec![0_u64; place.pops.len()];
     let vehicles = place.trade.vehicles.iter();
     let built = vehicles.map(|vehicle| (vehicle.pop, &vehicle.animals));
@@ -124,7 +127,10 @@ pub(crate) fn in_harness(place: &PlaceState, species: usize) -> Vec<u64> {
 
 /// Gives up a job that was not started in time: it holds no people, a live animal goes back as 11b.1 says and the rest stays with it
 /// and is on offer, and its goods go back to the trader as room allows (r5 3.4).
-pub(crate) fn give_up(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn give_up(
     rules: &Rules,
     place: &mut PlaceState,
     index: usize,
@@ -149,7 +155,10 @@ pub(crate) fn give_up(
 
 /// Offers what a given-up job holds of animals to its trader as an arriving head is (11b.1 rule 1), each with its share of the fleece.
 /// What finds no place stays with the job (CK-719).
-pub(crate) fn place_held_animals(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn place_held_animals(
     rules: &Rules,
     place: &mut PlaceState,
     index: usize,
@@ -170,7 +179,10 @@ pub(crate) fn place_held_animals(
 
 /// Moves what a job holds of goods, with their age, to its trader's store: as its room allows, or `whole` whatever its room. Returns
 /// what the store took.
-pub(crate) fn return_goods(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn return_goods(
     rules: &Rules,
     place: &mut PlaceState,
     index: usize,
@@ -288,7 +300,10 @@ fn check_lengths(rules: &Rules, place: &PlaceState, pop: usize) -> Result<(), Da
 }
 
 /// Turns the animals a job holds into what they give in its stock.
-pub(crate) fn slaughter_held(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn slaughter_held(
     rules: &Rules,
     place: &mut PlaceState,
     index: usize,

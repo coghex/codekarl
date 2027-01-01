@@ -1,24 +1,25 @@
-//! A trip between two fixture places: the places, the plan, and its hours.
+//! The places and plans of the trade cases: a trip between two places, a farm with workers, and the clock of March 768.
 
 use std::collections::BTreeMap;
 
-use ck_sim::{Date, GameTime};
-
 use super::{
-    CLERGY, PEASANT, add_building, cattle_farm, good, place, set_price, settle_the_rest, spare,
-    want,
+    CLERGY, PEASANT, THIRD, add_building, good, herd_rules, place, prepare_test_people,
+    seed_planning_cells, set_price, settle_the_rest, spare, sync_levels, want,
 };
-use crate::expedition::{Delays, ratio};
+use crate::trade_data::expedition::{
+    Delays, Expedition, ExpeditionVehicle, Leg, Mode, Plan, ratio,
+};
 use crate::{
-    EconomyState, Expedition, ExpeditionVehicle, Leg, Mode, OpeningPeasantReservations, Plan,
-    Rules, Speed, SupperState, Term, TradeCounters, Vehicle, Waters, contracts, fixtures,
-    food_expedition, run_trade_hour, swap, trade,
+    EconomyState, Employment, OpeningPeasantReservations, PlaceState, Rules, SupperState,
+    TradeCounters, Vehicle, Waters, contracts, food_expedition,
 };
 
+/// The number of a kind of vehicle.
 pub fn kind(rules: &Rules, id: &str) -> u32 {
     u32::try_from(rules.vehicles.iter().position(|v| v.id == id).unwrap()).unwrap()
 }
 
+/// Unworn vehicles of these kinds, numbered from 1.
 pub fn vehicles(rules: &Rules, kinds: &[&str]) -> Vec<ExpeditionVehicle> {
     kinds
         .iter()
@@ -31,23 +32,7 @@ pub fn vehicles(rules: &Rules, kinds: &[&str]) -> Vec<ExpeditionVehicle> {
         .collect()
 }
 
-/// A level road of 6,000 work at a base speed of 1,500 metres an hour, which takes 4 hours at walking pace (spec 11b.3 rule 8).
-pub fn four_hour_road() -> Leg {
-    Leg {
-        tide: None,
-        mode: Mode::Land,
-        terms: vec![Term {
-            work: ratio(6000, 1),
-            speed: Speed::Plain(1500),
-        }],
-        fixed: ratio(0, 1),
-        delays: Delays::Along,
-        key: [0; 4],
-        along: Vec::new(),
-        path: Vec::new(),
-    }
-}
-
+/// A load of these goods.
 pub fn goods(rules: &Rules, list: &[(&str, u64)]) -> Vec<u64> {
     let mut load = vec![0; rules.goods.len()];
     for (id, units) in list {
@@ -57,8 +42,8 @@ pub fn goods(rules: &Rules, list: &[(&str, u64)]) -> Vec<u64> {
 }
 
 /// A date in March 768 at an hour.
-pub fn at(day: u8, hour: u8) -> Date {
-    Date {
+pub fn at(day: u8, hour: u8) -> ck_sim::Date {
+    ck_sim::Date {
         year: 768,
         month: 3,
         day,
@@ -66,35 +51,9 @@ pub fn at(day: u8, hour: u8) -> Date {
     }
 }
 
-pub fn hours(date: Date) -> u64 {
-    GameTime::from_date(date).unwrap().hours()
-}
-
-/// One game hour as the scheduler runs it: at noon the economy's daily step first (the jobs' take, the exchange with the expeditions
-/// that arrived by 11:00, the starts, the days away and the expeditions' eating), then the trade hour (11c.1).
-pub fn tick(rules: &Rules, state: &mut EconomyState, date: Date) {
-    if date.hour == 12 {
-        let now = hours(date);
-        let prices: Vec<Vec<u64>> = state
-            .places
-            .iter()
-            .map(|p| p.prices_milli.clone())
-            .collect();
-        for (place, opening) in state.places.iter_mut().zip(&prices) {
-            trade::take_waiting(rules, place, opening).unwrap();
-        }
-        swap::run_noon_exchange(rules, state, &prices, &BTreeMap::new(), now).unwrap();
-        for place in &mut state.places {
-            trade::start_ready(rules, place, &mut state.trade, now, true).unwrap();
-            trade::attendance::count_days_away(place);
-        }
-    }
-    if date.hour == 18 {
-        for place in &mut state.places {
-            food_expedition::feed(rules, place, hours(date)).unwrap();
-        }
-    }
-    run_trade_hour(rules, state, date).unwrap();
+/// The hours from the start of the calendar.
+pub fn hours(date: ck_sim::Date) -> u64 {
+    ck_sim::GameTime::from_date(date).unwrap().hours()
 }
 
 /// A leg that takes `hours` whatever the pace, so the clock is plain.
@@ -160,7 +119,7 @@ pub fn two_places(rules: &mut Rules) -> EconomyState {
             expeditions: 0,
         },
     };
-    fixtures::seed_planning_cells(&mut state);
+    seed_planning_cells(&mut state);
     state
 }
 
@@ -188,38 +147,17 @@ pub fn the_plan(rules: &Rules, out: u64, back: u64) -> Plan {
     plan
 }
 
-// These timing witnesses end their first exchange once four fish have been bought.
-pub fn first_noon_plan(rules: &Rules, out: u64, back: u64) -> Plan {
-    let mut plan = the_plan(rules, out, back);
-    plan.wanted[good(rules, "white_fish")] = 4;
-    plan
-}
-
+/// The first expedition of the first place.
 pub fn trip_expedition(state: &EconomyState) -> &Expedition {
     &state.places[0].trade.expeditions[0]
 }
 
-pub fn date_of(hour: u64) -> Date {
-    GameTime::from_hours(hour).date().unwrap()
+/// The date of an hour.
+pub fn date_of(hour: u64) -> ck_sim::Date {
+    ck_sim::GameTime::from_hours(hour).date().unwrap()
 }
 
-/// A leg of `work` over a speed of 1,500 metres an hour and `fixed` hours of delay.
-pub fn road(work: u128, fixed: (u128, u128)) -> Leg {
-    Leg {
-        tide: None,
-        mode: Mode::Land,
-        terms: vec![Term {
-            work: ratio(work, 1),
-            speed: Speed::Plain(1500),
-        }],
-        fixed: ratio(fixed.0, fixed.1),
-        delays: Delays::Along,
-        key: [0; 4],
-        along: Vec::new(),
-        path: Vec::new(),
-    }
-}
-
+/// Gives the peasant of the first place one more vehicle.
 pub fn add_vehicle(state: &mut EconomyState, rules: &Rules, id: &str) -> u64 {
     state.trade.vehicles += 1;
     let number = state.trade.vehicles;
@@ -229,28 +167,150 @@ pub fn add_vehicle(state: &mut EconomyState, rules: &Rules, id: &str) -> u64 {
     number
 }
 
-/// A trip of the ox-cart and two of the peasant's people that takes one head of cattle to a destination that does not want it and
-/// brings it home.
-pub fn cattle_trip(rules: &mut Rules, owns_a_herd: bool) -> EconomyState {
-    let mut state = two_places(rules);
-    if owns_a_herd {
-        // A herd of three of ten is below its standard level of seven.
-        cattle_farm(rules, &mut state.places[0], 3, &[(PEASANT, 1)]);
+/// A game of one place.
+pub fn state_of(place: PlaceState) -> EconomyState {
+    EconomyState {
+        supper: SupperState::default(),
+        contracts: contracts::ContractBook::default(),
+        culture_goods: BTreeMap::new(),
+        culture_samples: BTreeMap::new(),
+        waters: Waters::default(),
+        next_pop_serial: 1,
+        provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
+        places: vec![place],
+        trade: TradeCounters::default(),
     }
-    let mut plan = first_noon_plan(rules, 6, 5);
-    plan.cargo = vec![0; rules.goods.len()];
-    plan.cargo[good(rules, "cattle")] = 1;
-    plan.wanted = vec![0; rules.goods.len()];
-    plan.supplies = vec![0; rules.goods.len()];
-    plan.supplies[good(rules, "oats")] = 2;
-    let made = hours(at(10, 5));
-    state.order_trade(rules, 0, PEASANT, plan, made).unwrap();
-    state.places[0].trade.jobs[0].animals[0] = 1;
-    state
 }
 
-pub fn run_trip(rules: &Rules, state: &mut EconomyState) {
-    for hour in 5..24 {
-        tick(rules, state, at(10, hour));
+/// The good that carts are built of.
+pub fn wood(rules: &Rules) -> usize {
+    good(rules, "hardwood")
+}
+
+/// Every pop but `only` has no workers at home, so no job can hire any of theirs.
+pub fn only_workers(place: &mut PlaceState, only: usize, workers: u64) {
+    for (index, pop) in place.pops.iter_mut().enumerate() {
+        pop.workers = if index == only { workers } else { 0 };
     }
+}
+
+/// A farm of no levels in which `pop` works with `workers`, whose committed offer is 6,000 (6 value units for each head
+/// for a month), so one head for one day is worth 201.
+pub fn farm_workers(rules: &Rules, place: &mut PlaceState, pop: usize, workers: u64) -> usize {
+    let farm = add_building(rules, place, "farm", 0);
+    let employment = Employment {
+        sex_jobs: BTreeMap::new(),
+        jobs: if workers == 0 {
+            BTreeMap::new()
+        } else {
+            BTreeMap::from([("peasant_labour".into(), workers)])
+        },
+        workers,
+        labour: BTreeMap::new(),
+    };
+    place.buildings[farm].employment[pop] = employment.clone();
+    place.pops[pop].employment[farm] = employment;
+    place.buildings[farm]
+        .wage_offers
+        .insert("peasant_labour".into(), 6000);
+    farm
+}
+
+/// Gives a farm one level of its first method.
+pub fn activate_farm(rules: &Rules, place: &mut PlaceState, farm: usize) {
+    place.buildings[farm].method_levels[0] = 1;
+    sync_levels(rules, &mut place.buildings[farm]);
+    place.buildings[farm].levels = 1;
+}
+
+/// A place where the only hand at home works on a farm, and every pop has the wood for a hand-cart.
+pub fn one_hand_at_home() -> (Rules, EconomyState) {
+    let mut rules = herd_rules();
+    // Keep the active job and grain output, without non-cattle herd outputs
+    // whose production seasons this trade fixture does not provide.
+    let method = &mut rules
+        .buildings
+        .iter_mut()
+        .find(|building| building.id == "farm")
+        .unwrap()
+        .methods[0];
+    method.annual_output.retain(|good, _| good == "oats");
+    method.made_by.retain(|good, _| good == "oats");
+    let mut place = place(&rules, 3);
+    set_price(&rules, &mut place, "oats", 1);
+    settle_the_rest(&rules, &mut place, &["oats", "hardwood"]);
+    only_workers(&mut place, PEASANT, 1);
+    let farm = farm_workers(&rules, &mut place, PEASANT, 1);
+    // The saved job must belong to an active method for the cell-aware roster.
+    place.buildings[farm].method_levels[0] = 1;
+    sync_levels(&rules, &mut place.buildings[farm]);
+    place.buildings[farm].levels = 1;
+    // The peasants' store is empty, so it has room for the wage whatever the day's eating and payday leave of its people.
+    place.pops[PEASANT].stock.fill(0);
+    for pop in [PEASANT, CLERGY, THIRD] {
+        place.pops[pop].stock[wood(&rules)] = 2;
+    }
+    for pop in [CLERGY, THIRD] {
+        spare(&rules, &mut place, pop, "oats", 5);
+    }
+    prepare_test_people(&mut place);
+    let state = state_of(place);
+    (rules, state)
+}
+
+/// Makes the state one whose noon has prepared its supper where nobody cooks: the prices of the noon, and nothing set apart.
+pub fn seed_prepared_supper(rules: &Rules, state: &mut EconomyState, noon: u64) {
+    let none = || vec![0; rules.goods.len()];
+    let place = |place: &PlaceState| crate::supper_state::SupperPlace {
+        prices: place.prices_milli.clone(),
+        allowances: BTreeMap::new(),
+        stage: None,
+        noon_close: Vec::new(),
+        noon_pantry: Vec::new(),
+        pantry_returned: none(),
+        pantry_left: none(),
+        entered: BTreeMap::new(),
+        left: BTreeMap::new(),
+        keeping: Vec::new(),
+    };
+    let places = state
+        .places
+        .iter()
+        .map(|home| (home.id.clone(), place(home)))
+        .collect();
+    state.supper.opened_at = Some(noon);
+    state.supper.pending = Some(crate::supper_state::PendingSupper { noon, places });
+}
+
+/// What came into a place for one reason since the noon that waits for its supper.
+#[must_use]
+pub fn entered_since_noon<'a>(
+    state: &'a EconomyState,
+    place: &str,
+    reason: &str,
+) -> Option<&'a [u64]> {
+    let pending = state.supper.pending.as_ref()?;
+    pending
+        .places
+        .get(place)?
+        .entered
+        .get(reason)
+        .map(Vec::as_slice)
+}
+
+/// What left a place for one reason since the noon that waits for its supper.
+#[must_use]
+pub fn left_since_noon<'a>(
+    state: &'a EconomyState,
+    place: &str,
+    reason: &str,
+) -> Option<&'a [u64]> {
+    let pending = state.supper.pending.as_ref()?;
+    pending
+        .places
+        .get(place)?
+        .left
+        .get(reason)
+        .map(Vec::as_slice)
 }

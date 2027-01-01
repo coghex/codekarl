@@ -172,30 +172,6 @@ fn ck886_the_access_table_refuses_what_it_cannot_mean() {
     }
 }
 
-/// Animals that a household holds for a job.
-pub(crate) fn job(rules: &Rules, number: u64, pop: u32, cattle: u64) -> crate::trade_data::Job {
-    let mut animals = vec![0; rules.herd_species.len()];
-    animals[species(rules, "cattle")] = cattle;
-    crate::trade_data::Job {
-        number,
-        pop,
-        kind: crate::trade_data::JobKind::Build {
-            vehicle: 0,
-            trip: None,
-            parts: Vec::new(),
-        },
-        made: 0,
-        need_goods: vec![0; rules.goods.len()],
-        need_animals: animals.clone(),
-        stock: vec![0; rules.goods.len()],
-        animals,
-        fleece: BTreeMap::default(),
-        conditions: crate::herd_condition::Conditions::default(),
-        hands: None,
-        given_up: None,
-    }
-}
-
 #[test]
 fn ck886_held_animals_graze_what_the_herds_leave_of_their_owners_part() {
     let (rules, mut place) = place_with(&[("cattle_herding", "pasture")], &[("cattle", 10)]);
@@ -212,7 +188,7 @@ fn ck886_held_animals_graze_what_the_herds_leave_of_their_owners_part() {
     };
     let loose = |rules: &Rules, number, pop, cattle| crate::trade_data::Job {
         given_up: Some(0),
-        ..job(rules, number, pop, cattle)
+        ..fixtures::held_job(rules, number, pop, cattle)
     };
     // The first household owns the farm. The second has no ground.
     place.trade.jobs = vec![loose(&rules, 1, 0, 20), loose(&rules, 2, 1, 20)];
@@ -285,7 +261,7 @@ fn ck882_teams_and_animals_held_for_one_graze_before_the_herd_and_those_away_do_
         ..cart(3, 0)
     };
     place.trade.vehicles = vec![cart(1, 0), cart(2, 1), away];
-    place.trade.jobs = vec![job(&rules, 1, 0, 4)];
+    place.trade.jobs = vec![fixtures::held_job(&rules, 1, 0, 4)];
     let before = place.trade.vehicles[2].clone();
     let grass = allot(&rules, &place, date, access).unwrap();
     assert_eq!(grass.herds[0][cattle], heads(20));
@@ -308,9 +284,9 @@ fn ck882_teams_and_animals_held_for_one_graze_before_the_herd_and_those_away_do_
     place.buildings[0].herds[cattle] = 8;
     let given_up = crate::trade_data::Job {
         given_up: Some(0),
-        ..job(&rules, 2, 0, 20)
+        ..fixtures::held_job(&rules, 2, 0, 20)
     };
-    place.trade.jobs = vec![job(&rules, 1, 0, 10), given_up];
+    place.trade.jobs = vec![fixtures::held_job(&rules, 1, 0, 10), given_up];
     let date = fixtures::noon(768, 7, 2);
     let grass = allot(&rules, &place, date, access).unwrap();
     assert_eq!(grass.lots[0][cattle], heads(10));

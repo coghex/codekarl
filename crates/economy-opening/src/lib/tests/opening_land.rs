@@ -171,6 +171,7 @@ fn coastal_methods_need_nearby_sea_but_one_sea_cell_allows_many_levels() {
         luxuries_centi: 0,
         base_price: 100,
         pop_limit_milli: 1000,
+        ..tiny_rules().goods.remove(0)
     });
     rules
         .diet_profiles
@@ -475,6 +476,7 @@ fn storehouse_kinds_follow_remaining_production_volume_and_tie_order() {
             luxuries_centi: 0,
             base_price: 1,
             pop_limit_milli: 0,
+            ..tiny_rules().goods.remove(0)
         });
     }
     let production = BTreeMap::from([

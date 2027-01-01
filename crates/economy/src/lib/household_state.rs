@@ -122,7 +122,7 @@ pub struct PopConsumption {
     /// The pop's six nutrient stores (CK-538 rule 16).
     pub nutrients: food_energy::NutrientStatus,
     /// Legacy value used only by tests awaiting kcal migration.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "legacy-hunger"))]
     pub pantry_hunger_centi: Vec<u64>,
     /// Unconsumed tier balances, in hundredths of a person-day.
     pub necessities_centi: u64,
@@ -255,7 +255,7 @@ pub(super) fn decode_pop_consumption(
         security,
         market_orders,
         sick_share_millionths: u32::decode(input)?,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "legacy-hunger"))]
         pantry_hunger_centi: Vec::new(),
         necessities_centi: u64::decode(input)?,
         niceties_centi: u64::decode(input)?,

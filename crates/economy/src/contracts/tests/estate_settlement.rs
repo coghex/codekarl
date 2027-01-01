@@ -2,6 +2,7 @@
 
 use super::settlement_transactions::world_snapshot;
 use super::*;
+use crate::TradeOrders as _;
 
 #[test]
 fn ck517_sole_owner_estate_collection_and_release_after_reload() {

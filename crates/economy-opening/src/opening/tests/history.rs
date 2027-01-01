@@ -1,6 +1,8 @@
 //! Opening trips, market history and first live hours.
 
 use super::*;
+use ck_economy_trade::TradeOrders as _;
+
 use crate::{feed, run_trade_hour, run_trade_hour_with_looks, start_new_job, take_waiting};
 
 use crate::fixtures::{PEASANT, herd_rules};

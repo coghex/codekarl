@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::Rules;
+use crate::TradeOrders as _;
 use crate::food_energy::{
     FoodEnergyRules, YearFood, food_target, requested_intake, sustainability,
 };

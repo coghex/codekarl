@@ -1,5 +1,6 @@
 //! The record and the decision, then every entry (CK-655).
 
+use crate::TradeOrders as _;
 use std::collections::BTreeMap;
 
 use super::*;

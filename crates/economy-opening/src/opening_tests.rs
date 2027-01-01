@@ -180,5 +180,4 @@ pub(crate) fn no_imports(rules: &Rules, state: &mut EconomyState) -> opening_rep
 mod goods_grants;
 mod journeys;
 mod price_settling;
-mod vehicle_pool;
 mod vehicles;

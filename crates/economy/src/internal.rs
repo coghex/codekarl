@@ -3,6 +3,9 @@
 //!
 //! A module here has the name of the module whose items it opens, beside what that one shows to everyone.
 
+pub mod trade;
+pub mod trade_tests;
+
 pub use crate::counter_records::{
     add_counter_units, prepare_place_counters, roll_counter_month,
     roll_counter_month_preserving_demography,
@@ -336,13 +339,6 @@ pub mod switching {
 pub mod to_order {
     pub use crate::to_order::close_month;
     pub use crate::to_order::room::{hold_planned, note_rooms};
-}
-
-/// Trade jobs and their crews.
-pub mod trade {
-    pub use crate::trade::attendance::{accumulate_sick_days, count_days_away, take_days_away};
-    pub use crate::trade::lifecycle::{give_freed_boats, start_ready_with_locks};
-    pub use crate::trade::stock::take_waiting_with_locks;
 }
 
 /// The data of trade.

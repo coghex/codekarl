@@ -70,6 +70,7 @@ version = "0.1.0"
 dependencies = [
  "ck-characters",
  "ck-economy",
+ "ck-economy-trade",
  "ck-sim",
  "num-bigint",
  "toml",
@@ -93,6 +94,7 @@ version = "0.1.0"
 dependencies = [
  "ck-economy",
  "ck-economy-test-support",
+ "ck-economy-trade",
  "ck-sim",
  "num-bigint",
  "rayon",
@@ -108,12 +110,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "ck-economy-trade"
+version = "0.1.0"
+dependencies = [
+ "ck-economy",
+ "ck-economy-test-support",
+ "ck-sim",
+ "num-bigint",
+ "num-integer",
+ "rayon",
+]
+
+[[package]]
 name = "ck-economy-world"
 version = "0.1.0"
 dependencies = [
  "ck-economy",
  "ck-economy-opening",
  "ck-economy-test-support",
+ "ck-economy-trade",
  "ck-economy-world",
  "ck-sim",
  "rayon",

@@ -374,6 +374,7 @@ pub fn makes_clothing(rules: &Rules, method: &Method) -> bool {
         })
 }
 
+/// A number drawn from the seed and the keys.
 // Length-prefix each identifier to keep keys independent of list order and unambiguous.
 /// A random number of the seed for these keys, always the same for the same keys.
 #[must_use]

@@ -62,7 +62,7 @@ impl Canonical for TakenApart {
 }
 
 /// Whether these can be the vehicles that were taken apart at a place by the hour `now`, of `issued` numbers.
-pub(crate) fn valid_taken_apart(rules: &Rules, place: &PlaceState, issued: u64, now: u64) -> bool {
+pub fn valid_taken_apart(rules: &Rules, place: &PlaceState, issued: u64, now: u64) -> bool {
     let taken = &place.trade.taken_apart;
     let there = |number| {
         let mut vehicles = place.trade.vehicles.iter();
@@ -85,7 +85,7 @@ pub(crate) fn valid_taken_apart(rules: &Rules, place: &PlaceState, issued: u64, 
 
 /// What a home lacks when it takes a vehicle apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Need {
+pub enum Need {
     /// Fuel for today's essential fire, in thousandths.
     Fire,
     /// Food for half a day, in kcal.
@@ -157,7 +157,7 @@ pub(crate) fn to_take_apart(
 ///
 /// # Errors
 /// Returns an error for a vehicle that does not fit the rules.
-pub(crate) fn take_apart(
+pub fn take_apart(
     rules: &Rules,
     place: &mut PlaceState,
     index: usize,
@@ -206,7 +206,7 @@ pub(crate) fn take_apart(
 ///
 /// # Errors
 /// Returns an error for jobs or herds that do not fit the rules.
-pub(crate) fn let_go(
+pub fn let_go(
     rules: &Rules,
     place: &mut PlaceState,
     pop: usize,
@@ -253,7 +253,7 @@ pub(crate) fn let_go(
 ///
 /// # Errors
 /// Job numbers used up.
-pub(crate) fn number_held(
+pub fn number_held(
     places: &mut [PlaceState],
     counters: &mut TradeCounters,
 ) -> Result<(), DataError> {
