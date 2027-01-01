@@ -200,10 +200,12 @@ pub(crate) fn earnings(
     let rules = frame.rules;
     let prices = frame.prices;
     let def = crate::switching::definition(rules, building)?;
+    crate::to_order::refuse_real(def, &building.level_records);
     let working = building
         .level_records
         .iter()
-        .filter(|record| !record.paused)
+        // Work to order has no figure, not even one of nothing (CK-877).
+        .filter(|record| !record.paused && crate::to_order::judges(def, record))
         .collect::<Vec<_>>();
     let goods = rules.goods.len();
     let mut made = vec![BTreeMap::<usize, R>::new(); working.len()];
@@ -594,10 +596,10 @@ pub(crate) fn earnings(
     };
     for (at, record) in working.iter().enumerate() {
         let goods_of = goods_recipes(record);
+        let method = &def.methods[record.method as usize];
         if goods_of.len() != 1 {
             continue;
         }
-        let method = &def.methods[record.method as usize];
         let recipe = &method.recipes[goods_of[0]];
         if method.fuel_after_homes || recipe.work_milli == 0 || !remainder[at].is_pos() {
             continue;
@@ -787,7 +789,11 @@ pub(crate) fn earnings(
             for class in ["tools", "cordage"] {
                 let gear = method.gear_annual_milli.get(class).copied().unwrap_or(0);
                 let tools = if class == "tools" {
-                    &staffed * ratio(100 * u64::from(record.ore_factor_pm), 1000)
+                    &staffed
+                        * ratio(
+                            method.worker_tools_milli * u64::from(record.ore_factor_pm),
+                            1000,
+                        )
                 } else {
                     zero()
                 };

@@ -235,7 +235,7 @@ for _, key in ipairs(glossary.keys()) do
   expected[#expected + 1] = {key = key, sort = string.lower(entry.title), title = entry.title}
 end
 table.sort(expected, function(a, b) if a.sort ~= b.sort then return a.sort < b.sort end return a.key < b.key end)
-eq(#expected, 246, "the default reader lists only visible entries")
+eq(#expected, 250, "the default reader lists only visible entries")
 for _, key in ipairs({"cured_fish", "salted_meat", "curers"}) do
   expect(r.index_of[key] ~= nil, "the new food and worker entries are visible")
 end
@@ -257,7 +257,7 @@ for _, key in ipairs({"christianity", "irish_paganism", "norse_paganism", "anglo
 end
 local tip = glossary.entry("airgialla")
 expect(tip.tooltip_only and tip.text:find("Old Irish", 1, true), "the culture description remains available for hover")
-eq(#r.list.items, 246, "the list holds all visible entries")
+eq(#r.list.items, 250, "the list holds all visible entries")
 local widest = 0
 for index, item in ipairs(r.list.items) do
   eq(item.cells[1].text, expected[index].title, "row " .. index .. " is in order of the lower-case title")
@@ -616,8 +616,8 @@ fn shipped_reader_with_proposals_excludes_tooltip_only_entries_and_links() {
         "mark_buttons()",
         r#"
 local r = the_reader()
-eq(#r.entries, 287, "the real setting includes proposals but excludes tooltip-only entries")
-eq(#r.list.items, 287)
+eq(#r.entries, 291, "the real setting includes proposals but excludes tooltip-only entries")
+eq(#r.list.items, 291)
 for _, entry in ipairs(r.entries) do
   expect(not glossary.entry(entry.key).tooltip_only, "tooltip-only entry listed: " .. entry.key)
 end

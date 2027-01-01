@@ -126,7 +126,7 @@ fn ck624_joint_daily_active_contract_late_error_retry_and_thread_parity() {
     // CK-778 adds `local_tools` to each building's state. Nothing else moves.
     // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
     // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-    assert_eq!(one, (10_051_151_031_460_641_892, 8_061_329_239_627_297_981));
+    assert_eq!(one, (18_355_157_429_581_056_463, 5_069_205_098_317_834_479));
 }
 
 #[test]
@@ -165,8 +165,9 @@ fn ck624_non_joint_daily_active_contract_matches_accepted() {
         // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-820 adds a good, soap.
+        // CK-877 adds three, oatmeal, barley flour and husks.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
         // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-        (4_714_526_650_043_543_376, 8_061_329_239_627_297_981)
+        (13_618_132_351_653_235_617, 5_069_205_098_317_834_479)
     );
 }

@@ -109,8 +109,8 @@ fn shipped_economy_and_ireland_start_data_are_strictly_valid() {
             && place.clergy_religion.as_deref() == Some("christianity")
     }));
     // CK-518 r27 §4.2 adds cured fish and salted meat, CK-724 tallow, CK-739 manure, CK-802 bone and
-    // sheepskins, CK-820 soap, CK-812 flax, woollen cloth and leather, and CK-875 night soil.
-    assert_eq!(rules.goods.len(), 66);
+    // sheepskins, CK-820 soap, CK-812 flax, woollen cloth and leather, CK-875 night soil, and CK-877 oatmeal, barley flour and husks.
+    assert_eq!(rules.goods.len(), 69);
     assert_eq!(rules.pop_types.len(), 4);
     assert_eq!(
         rules.curves.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -342,6 +342,9 @@ fn shipped_goods_have_the_owner_approved_tags() {
     let expected: BTreeMap<&str, &[&str]> = BTreeMap::from([
         ("oats", &["food"][..]),
         ("barley", &["food"][..]),
+        ("oatmeal", &["food", "flour"][..]),
+        ("barley_flour", &["food", "flour"][..]),
+        ("husks", &["husks"][..]),
         ("peas_beans", &["food"][..]),
         ("vegetables", &["food"][..]),
         ("apples", &["food"][..]),
@@ -531,6 +534,36 @@ fn starting_needs_are_required_and_validated_by_population_type() {
     let error = rules.validate("fixture/economy.toml").unwrap_err();
     assert_eq!(error.entry, "starting_needs_pm.peasant");
     assert!(error.problem.contains("0..=1000"));
+}
+
+#[test]
+fn ck877_querns_come_last_in_four_kinds_of_building_and_take_no_iron() {
+    let rules = shipped_rules();
+    for (kind, pops, sexes) in [
+        ("farm", &["peasant", "labourer"][..], None),
+        ("monastery", &["clergy", "labourer"][..], Some((0, 1000))),
+        ("nunnery", &["clergy", "labourer"][..], Some((1000, 0))),
+        ("demesne", &["labourer"][..], None),
+    ] {
+        let mut kinds = rules.buildings.iter();
+        let building = kinds.find(|item| item.id == kind).unwrap();
+        let method = building.methods.last().unwrap();
+        assert_eq!((method.id.as_str(), method.size_units), ("hand_milling", 1));
+        assert_eq!(method.worker_tools_milli, 0);
+        let [job] = &method.jobs[..] else {
+            panic!("{kind} has other jobs than the miller");
+        };
+        assert_eq!(
+            (job.places, job.wage_weight_pm, job.manager),
+            (1, 1300, false)
+        );
+        assert_eq!(job.pop_types, pops, "{kind}");
+        let held = job.sex_max.as_ref().map(|share| (share.women, share.men));
+        assert_eq!(held, sexes, "{kind}");
+        // Every other method wears what it did.
+        let mut others = building.methods.iter().rev().skip(1);
+        assert!(others.all(|item| item.worker_tools_milli == 100));
+    }
 }
 
 #[test]

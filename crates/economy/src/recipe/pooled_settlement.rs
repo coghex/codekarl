@@ -190,6 +190,7 @@ fn settle_all_exact_combined_inner(
     mut cutting: Option<Cutting<'_>>,
     pure_milk_only: bool,
 ) -> Result<(), DataError> {
+    crate::to_order::refuse_real(definition, &building.level_records);
     if day_scale == 0
         || !(1..=12).contains(&month)
         || prices.len() != rules.goods.len()
@@ -834,11 +835,13 @@ fn settle_all_exact_combined_inner(
             !building
                 .level_records
                 .iter()
-                .filter(|record| !record.paused)
+                .filter(|record| !record.paused || !crate::to_order::judges(definition, record))
                 .any(|record| {
                     definition
                         .methods
                         .get(record.method as usize)
+                        // What work to order has opened stays its own, though a forecast finds nothing of it (CK-877).
+                        .map(|method| method.apart.as_deref().unwrap_or(method))
                         .is_some_and(|method| {
                             let include_recipes = !pure_milk_only
                                 || (!method.recipes.is_empty()
@@ -924,7 +927,7 @@ fn settle_all_exact_combined_inner(
 /// Non-recipe subset of [`method_uses_input`] (tools, containers, and gear classes), matching
 /// `method_uses_input` on a method whose `recipes` list was cleared during milk priming.
 fn method_uses_non_recipe_input(method: &crate::Method, good: &crate::Good) -> bool {
-    (!method.jobs.is_empty() && good.category_supplied("tools", 1) > 0)
+    (method.has_worker_tools() && good.category_supplied("tools", 1) > 0)
         || (!method.containers_per_output.is_empty() && good.category_supplied("container", 1) > 0)
         || method
             .gear_annual_milli

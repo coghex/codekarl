@@ -191,6 +191,8 @@ pub(crate) fn tiny_rules() -> Rules {
                     gear_annual_milli: BTreeMap::new(),
                     dug_by_the_day: None,
                     fuel_after_homes: false,
+                    worker_tools_milli: 100,
+                    made_to_order: None,
                     containers_per_output: BTreeMap::new(),
                     id: "mixed".to_owned(),
                     size_units: 5,
@@ -202,6 +204,7 @@ pub(crate) fn tiny_rules() -> Rules {
                     serves: "food".to_owned(),
                     byproducts: BTreeMap::new(),
                     weight_byproducts: Vec::new(),
+                    apart: None,
                 }],
             },
             BuildingType {

@@ -133,12 +133,16 @@ pub(crate) fn only_spare_fuel(method: &Method, input: &supply::Input) -> bool {
     method.fuel_after_homes && matches!(input, supply::Input::Class { id, .. } if id == "fuel")
 }
 
-/// Whether `input` on a `fuel_after_homes` method takes zero annual procurement or storage capacity (fuel or comfort goods).
+/// Whether `input` takes zero annual procurement or storage capacity: fuel or comfort goods on a `fuel_after_homes` method, and anything on
+/// a method that works to order, as nobody knows a year ahead what will be ordered (CK-877).
 pub(crate) fn is_zero_procurement_input(
     rules: &Rules,
     method: &Method,
     input: &supply::Input,
 ) -> bool {
+    if method.made_to_order.is_some() {
+        return true;
+    }
     if !method.fuel_after_homes {
         return false;
     }
@@ -158,6 +162,9 @@ pub(crate) fn is_zero_procurement_recipe_input(
     method: &Method,
     input: &RecipeInput,
 ) -> bool {
+    if method.made_to_order.is_some() {
+        return true;
+    }
     if !method.fuel_after_homes {
         return false;
     }
@@ -653,11 +660,13 @@ pub(crate) fn keep_for_the_looks(
     Ok(())
 }
 
-/// The day is over: its answer and what its noon had for sale hold no longer.
+/// The day is over: its answer, what its noon had for sale and what it was asked to make hold no longer.
 pub(crate) fn forget(place: &mut PlaceState) {
     for building in &mut place.buildings {
         building.recipe_state.look_fuel = LookFuel::NotAsked;
         building.recipe_state.look_lots.clear();
+        building.recipe_state.to_order.orders.clear();
+        building.recipe_state.to_order.homes.clear();
     }
 }
 

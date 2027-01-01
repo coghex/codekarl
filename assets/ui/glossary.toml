@@ -458,6 +458,18 @@ proposed_note = "A grain harvested in September, eaten as porridge or baked into
 title = "barley"
 text = "A grain harvested in September, used to make bread and {ale}."
 
+[term.oatmeal]
+title = "oatmeal"
+text = "{oats|Oats} ground on a hand quern by a {miller}. A bushel gives five bags and leaves a sack of {husks}. It goes stale within weeks, while whole grain keeps."
+
+[term.barley_flour]
+title = "barley flour"
+text = "{barley|Barley} ground on a hand quern by a {miller}. A bushel gives five bags and leaves most of a sack of {husks}. It goes stale within weeks, while whole grain keeps."
+
+[term.husks]
+title = "husks"
+text = "The shells of {oats} and {barley} that a {miller} takes off the ground grain. People do not eat them."
+
 [term.peas_beans]
 title = "peas and beans"
 text = "Pulses, dried and eaten in pottage. They ease hunger and meet a {pop}'s {necessities|basic food needs}."
@@ -981,6 +993,10 @@ text = "Women and men who spin {wool}, {flax} or {hemp} and weave the yarn into 
 title = "tanners"
 text = "Women and men who make {leather} from {hides} and {sheepskins}. A tanner turns a dried hide into ten pounds of leather. Together they clothe one adult for 800 days."
 
+[term.miller]
+title = "miller"
+text = "Someone who grinds {oats} into {oatmeal} and {barley} into {barley_flour|barley flour} on a hand quern. A day's work grinds about twenty kilograms. The work wears the quern, so the {building} needs {stone} now and then, but no iron tools."
+
 [term.beekeeper]
 title = "beekeeper"
 text = "A worker who tends beehives and gathers {honey}."
@@ -1061,6 +1077,11 @@ text = "A {method} that turns {wool} into {woollen_cloth|woollen cloth}, and {fl
 title = "tanning"
 tooltip_only = true
 text = "A {method} that turns {hides} and {sheepskins} into {leather}."
+
+[term.hand_milling]
+title = "hand milling"
+tooltip_only = true
+text = "A {method} that grinds {oats} and {barley} on a quern turned by hand. It works only for those who have asked for its flour."
 
 [term.milking]
 title = "milking"

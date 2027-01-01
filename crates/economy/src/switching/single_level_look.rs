@@ -40,6 +40,8 @@ pub(super) fn look_in_year_with_context(
         .buildings
         .get(building_index)
         .ok_or_else(|| missing_data("look.building".into(), "unknown index"))?;
+    let real = (rules, definition(rules, building)?);
+    let rules = rules.judging();
     let def = definition(rules, building)?;
     let free = free_capacity(def, building)?;
     if free > 0
@@ -49,7 +51,7 @@ pub(super) fn look_in_year_with_context(
         })
     {
         return look_capacity(
-            rules,
+            real.0,
             place,
             land,
             building_index,
@@ -82,6 +84,7 @@ pub(super) fn look_in_year_with_context(
     let mut ordered_levels: Vec<&LevelRecord> = building
         .level_records
         .iter()
+        .filter(|level| crate::to_order::judges(def, level))
         .filter(|level| {
             context
                 .eligibility
@@ -101,7 +104,7 @@ pub(super) fn look_in_year_with_context(
         base,
     )?;
     for (target_index, target) in def.methods.iter().enumerate() {
-        if target.dug_by_the_day.is_some() {
+        if target.dug_by_the_day.is_some() || !crate::to_order::judged(target) {
             continue;
         }
         // This path has no recipes, so it cannot weigh a method on spare fuel (CK-809).
@@ -161,10 +164,10 @@ pub(super) fn look_in_year_with_context(
                 ore_claims,
             };
             let exact = candidate_for_move(
-                rules,
+                real.0,
                 place,
                 building,
-                def,
+                real.1,
                 building_index,
                 &[level.number],
                 std::slice::from_ref(&group),

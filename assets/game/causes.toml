@@ -638,6 +638,12 @@ death_ppm_year = [300, 300]
 injury_ppm_year = [600, 600]
 
 [[work_risk]]
+method = "hand_milling"
+job = "miller"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
 method = "tanning"
 job = "tanners"
 death_ppm_year = [1000, 1000]

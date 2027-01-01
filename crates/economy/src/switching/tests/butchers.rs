@@ -359,6 +359,7 @@ fn a_farm_with_hands_to_spare_salts_the_pork_that_homes_order_salted() {
     for diet in rules.diet_profiles.values_mut() {
         *diet = BTreeMap::from([("oats".into(), 400), ("salted_meat".into(), 600)]);
     }
+    rules.invalidate_derived_caches();
     let gains = [7000, 10_500].map(|pork| {
         let look = tried(&rules, &place, pork, &[]);
         let salting = swap(&rules, &place, &look, "brewing", "meat_salting");

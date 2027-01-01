@@ -69,7 +69,9 @@ impl GroupMarket<'_> {
             .building_def(kind)
             .ok_or_else(|| missing_data("market.lots".into(), "unknown building"))?;
         let mut foods = BTreeMap::<usize, BTreeSet<usize>>::new();
-        for method in &definition.methods {
+        // What is worked to order buys no lots of its own (CK-877).
+        let methods = definition.methods.iter();
+        for method in methods.filter(|method| method.made_to_order.is_none()) {
             for recipe in &method.recipes {
                 if !matches!(
                     recipe.input,

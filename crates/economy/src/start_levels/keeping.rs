@@ -209,7 +209,11 @@ pub(crate) fn container_wood(rules: &Rules) -> Q {
 /// The recipes of a keeping method in the order in which the replay works them, or none if it is not one: each of its recipes takes fresh food.
 fn works_of(rules: &Rules, method: (usize, &Method)) -> Result<Vec<Work>, DataError> {
     let (index, of) = method;
-    if of.resource != "none" || of.herding.is_some() || of.dug_by_the_day.is_some() {
+    if of.resource != "none"
+        || of.herding.is_some()
+        || of.dug_by_the_day.is_some()
+        || !crate::to_order::judged(of)
+    {
         return Ok(Vec::new());
     }
     let mut works = Vec::new();

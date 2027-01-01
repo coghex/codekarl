@@ -55,6 +55,8 @@ mod lots;
 mod makes_more;
 #[path = "material_moves.rs"]
 mod material_moves;
+#[path = "mills.rs"]
+mod mills;
 #[path = "mixed_jobs.rs"]
 mod mixed_jobs;
 #[path = "more_food.rs"]

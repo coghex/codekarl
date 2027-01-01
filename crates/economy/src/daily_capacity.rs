@@ -244,7 +244,7 @@ pub fn good_cap(
             .ok_or_else(fail)?;
         let gear = u128::from(*method.gear_annual_milli.get("tools").unwrap_or(&0));
         tools = u128::from(workers)
-            .checked_mul(100)
+            .checked_mul(method.worker_tools_milli.into())
             .zip(u128::from(count).checked_mul(gear))
             .and_then(|(workers, gear)| tools.checked_add(workers)?.checked_add(gear))
             .ok_or_else(fail)?;

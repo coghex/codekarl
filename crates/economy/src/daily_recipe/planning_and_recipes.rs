@@ -3,7 +3,7 @@
 use super::{
     DataError, Fraction, Input, MorningPlan, MorningRecipe, Ordering, Plan, Requirement, Rules,
     keeping::{Hour, Keeper},
-    missing_data, recipe_order,
+    missing_data,
 };
 
 /// Reserve the morning's stock-backed recipes in method and value order. The keeping recipes are left for the evening (CK-792).
@@ -98,11 +98,14 @@ pub(crate) fn plan_after(
         .monthly_inputs
         .clone_from(&building.recipe_state.monthly_inputs);
     let mut totals = vec![0_u64; rules.goods.len()];
+    // What the work to order takes of them. It is done before all other work, so only the sacks that it opens itself make room for it.
+    let mut for_orders = totals.clone();
     let mut remaining_work = work_days.to_vec();
     let mut planned_milli = planned.clone();
     let mut spare_fuel = building.recipe_state.spare_fuel.clone();
     let mut spare_tallow = building.recipe_state.spare_tallow;
     let mut recipes = Vec::new();
+    let mut room = None;
     let zero = Fraction::integer(0);
     for (method_index, method) in definition.methods.iter().enumerate() {
         let stock_backed = |item: &crate::Recipe| {
@@ -114,7 +117,8 @@ pub(crate) fn plan_after(
         if method.fuel_after_homes && spare_fuel.is_none() {
             continue;
         }
-        for recipe_index in recipe_order(rules, prices, method)? {
+        for task in crate::to_order::tasks(rules, prices, method, building)? {
+            let recipe_index = task.recipe;
             let item = &method.recipes[recipe_index];
             if !stock_backed(item)
                 || remaining_work[method_index] == zero
@@ -133,7 +137,7 @@ pub(crate) fn plan_after(
             }) {
                 continue;
             }
-            let mut work_limit = remaining_work[method_index].clone();
+            let mut work_limit = task.within(item, remaining_work[method_index].clone());
             if keeper.is_none()
                 && let Some(room) =
                     crate::workshop_store::work_for_room(rules, building, item, &planned_milli)?
@@ -166,6 +170,26 @@ pub(crate) fn plan_after(
             if selected.batches == zero {
                 continue;
             }
+            let left = |plan: &Plan| {
+                let debits = plan.preview_debits(&rounding, method_id);
+                left_in_store(rules, building, estate, &for_orders, debits.as_deref())
+            };
+            let again = |work: &Fraction| within(&work_limit.min(work));
+            let chosen = (inputs, selected);
+            let Some(cut) = crate::to_order::fit_task(
+                rules,
+                building,
+                &mut room,
+                &task,
+                item.work_milli,
+                chosen,
+                left,
+                again,
+            )?
+            else {
+                continue;
+            };
+            (inputs, selected) = cut;
             if let Some(keeper) = &mut keeper {
                 // The whole units that a plan opens in the store beside those of the recipes before it.
                 let opened = |plan: &Plan| {
@@ -193,6 +217,11 @@ pub(crate) fn plan_after(
                 .ok_or_else(fail)?;
             for good in 0..available.len() {
                 available[good] = available[good].checked_sub(debits[good]).ok_or_else(fail)?;
+                if task.order.is_some() {
+                    for_orders[good] = for_orders[good]
+                        .checked_add(debits[good])
+                        .ok_or_else(fail)?;
+                }
                 totals[good] = totals[good].checked_add(debits[good]).ok_or_else(fail)?;
             }
             spend_fuel(&mut spare_fuel, &mut spare_tallow, method, &debits);
@@ -212,6 +241,7 @@ pub(crate) fn plan_after(
             recipes.push(MorningRecipe {
                 method: method_index,
                 recipe: recipe_index,
+                order: task.order.map(|order| order.index),
                 plan: selected,
                 inputs,
             });
@@ -226,6 +256,23 @@ pub(crate) fn plan_after(
         spare_fuel,
         spare_tallow,
     })
+}
+
+/// The building's stock once the inputs of the work to order before this are opened, `totals` in thousandths, and with them these `debits` of
+/// one more.
+pub(super) fn left_in_store(
+    rules: &Rules,
+    building: &crate::BuildingState,
+    estate: &[crate::daily_production::HoldSplit],
+    totals: &[u64],
+    debits: Option<&[u64]>,
+) -> Result<Vec<u64>, DataError> {
+    let fail = || missing_data("production.recipe".into(), "invalid morning recipe plan");
+    let all = totals.iter().zip(debits.ok_or_else(fail)?);
+    let all = all.map(|(total, debit)| total.checked_add(*debit));
+    let all = all.collect::<Option<Vec<_>>>().ok_or_else(fail)?;
+    let reserved = crate::daily_stage::reserve_inputs(rules, building, estate, &all)?;
+    crate::to_order::without(&building.stock, &reserved.stock)
 }
 
 /// What `method` may take of the building's free stock: all of it, or for one that burns only what the homes leave, no more fuel

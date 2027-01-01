@@ -21,6 +21,7 @@ pub(super) fn live_day_fixture() -> (Rules, crate::EconomyState) {
     let data = &mut rules.buildings[kind].methods[method];
     data.producer = Some("peasant_labour".into());
     data.annual_output = BTreeMap::from([("oats".into(), 310)]);
+    data.made_by.clear();
     data.byproducts.clear();
     data.weight_byproducts.clear();
     let mut processor = data.clone();

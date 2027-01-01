@@ -88,6 +88,11 @@ pub(crate) fn monthly_pause_seeded(
         let mut decisions = Vec::with_capacity(building.level_records.len());
         for (index, record) in building.level_records.iter().enumerate() {
             let method = &def.methods[record.method as usize];
+            // No forecast tells whether work to order pays, so it stays as it is (CK-877).
+            if !crate::to_order::judged(method) {
+                decisions.push(record.paused);
+                continue;
+            }
             // A boat without the good for its wear stays home (CK-741).
             if crate::boat_wear::owes(rules, method, record)? {
                 decisions.push(true);
@@ -104,11 +109,11 @@ pub(crate) fn monthly_pause_seeded(
                 }
             }
             let mut profit = monthly_level_profit(
-                rules,
+                rules.judging(),
                 &place.pops,
                 &place.prices_milli,
                 building,
-                def,
+                crate::to_order::judging_type(rules, def),
                 record,
                 &owners,
                 month,

@@ -169,6 +169,7 @@ fn an_opening_the_look_built_rescues_the_building_on_the_same_demand_snapshot() 
         .unwrap()
         .methods[0]
         .annual_output = BTreeMap::from([("oats".into(), annual)]);
+    rules.invalidate_derived_caches();
     let mut found = false;
     let mut price = 1_u64;
     while price < 10_u64.pow(9) && !found {

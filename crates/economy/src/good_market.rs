@@ -95,7 +95,10 @@ fn resident_signals_with_estates(
         }
         for (method_index, method) in definition.methods.iter().enumerate() {
             for recipe in &method.recipes {
-                if let crate::RecipeInput::Good(id) = &recipe.input {
+                // Work to order asks for its grain when it is planned (CK-877).
+                if method.made_to_order.is_none()
+                    && let crate::RecipeInput::Good(id) = &recipe.input
+                {
                     wanted[index(id)?] = true;
                 }
             }

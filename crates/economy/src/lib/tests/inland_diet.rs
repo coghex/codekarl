@@ -388,6 +388,8 @@ fn fish_demand_opens_no_sea_level_at_a_place_with_no_sea_cell() {
         gear_annual_milli: BTreeMap::new(),
         dug_by_the_day: None,
         fuel_after_homes: false,
+        worker_tools_milli: 100,
+        made_to_order: None,
         containers_per_output: BTreeMap::new(),
         id: "coastal".to_owned(),
         size_units: 5,
@@ -399,6 +401,7 @@ fn fish_demand_opens_no_sea_level_at_a_place_with_no_sea_cell() {
         serves: "food".to_owned(),
         byproducts: BTreeMap::new(),
         weight_byproducts: Vec::new(),
+        apart: None,
     });
     let mut data = tiny_start_data();
     data.defaults
@@ -430,8 +433,7 @@ fn fish_demand_opens_no_sea_level_at_a_place_with_no_sea_cell() {
     let farm = &state.places[0].buildings[0];
     assert_eq!(farm.method_levels[1], 0, "no sea cell, no sea level");
     let pop = &mut state.places[0].pops[0];
-    let people = pop.workers + pop.dependents;
-    let target = pop_target_units(&rules, &pop.kind, people, 0).unwrap();
+    let target = pop_target_units(&rules, &pop.kind, pop.workers + pop.dependents, 0).unwrap();
     pop.stock[0] = u64::try_from(target + 10_000).unwrap();
     assert!(
         daily_market_orders(&rules, &state.places[0])

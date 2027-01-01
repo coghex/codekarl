@@ -185,6 +185,8 @@ pub struct RecipeState {
     pub(crate) church_light: u64,
     /// The fresh food that the hungry ate out of the building's own store since the last pass of spoilage (CK-832).
     pub(crate) eaten_early: spoilage::eaten_early::EatenEarly,
+    /// What the building makes to order, and what it has begun of it (CK-877).
+    pub to_order: crate::ToOrder,
     /// Room a workshop holds for the main goods of the morning's plan, in whole units by good, until they are delivered
     /// (CK-657). It lives within one day and is not saved.
     pub(crate) held_room: BTreeMap<u32, u64>,
@@ -223,6 +225,7 @@ impl std::fmt::Debug for RecipeState {
             drying,
             church_light,
             eaten_early,
+            to_order,
             held_room,
             spare_fuel,
             spare_tallow,
@@ -255,6 +258,9 @@ impl std::fmt::Debug for RecipeState {
         }
         if !eaten_early.is_empty() {
             out.field("eaten_early", eaten_early);
+        }
+        if *to_order != crate::ToOrder::default() {
+            out.field("to_order", to_order);
         }
         if !held_room.is_empty() {
             out.field("held_room", held_room);
@@ -296,7 +302,8 @@ impl Canonical for RecipeState {
         self.culture.encode(out)?;
         self.drying.encode(out)?;
         self.church_light.encode(out)?;
-        self.eaten_early.encode(out)
+        self.eaten_early.encode(out)?;
+        self.to_order.encode(out)
     }
 
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
@@ -321,6 +328,7 @@ impl Canonical for RecipeState {
             drying: crate::manure::Drying::decode(input)?,
             church_light: u64::decode(input)?,
             eaten_early: spoilage::eaten_early::EatenEarly::decode(input)?,
+            to_order: crate::ToOrder::decode(input)?,
             held_room: BTreeMap::new(),
             spare_fuel: None,
             spare_tallow: None,

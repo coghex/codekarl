@@ -22,6 +22,9 @@ local GOOD_ART_ALIAS = {
   soap = "beeswax",
   manure = "peat",
   night_soil = "peat",
+  oatmeal = "oats",
+  barley_flour = "barley",
+  husks = "straw",
   bird_game = "seabirds",
   butter = "cow_milk",
   buttermilk = "cow_milk",
@@ -31,6 +34,7 @@ local GOOD_ART_ALIAS = {
 
 local METHOD_ART_ALIAS = {
   nunnery_farming = "monastic_farming",
+  hand_milling = "mixed_farming",
 }
 
 goods_art.GOODS_WITH_ICONS = GOODS_WITH_ICONS

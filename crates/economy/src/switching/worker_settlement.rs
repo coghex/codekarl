@@ -319,10 +319,16 @@ pub(super) fn offer_released(
     let ranked_by = ranking_owners(pops, buildings, building_index)?;
     let building = &mut buildings[building_index];
     let pools = building_job_pools(definition, building)?;
-    let order = ranked_jobs(
+    let mut order = ranked_jobs(
         rules, pops, prices, building, definition, &ranked_by, month, month_days, quality,
         forecast, waters,
     )?;
+    // Work to order has no rank. Whoever finds no other job here may take an open place there (CK-877).
+    for pool in &pools {
+        if !order.contains(&pool.job.id) {
+            order.push(pool.job.id.clone());
+        }
+    }
     let pool_of = |id: &String| {
         pools
             .iter()

@@ -28,6 +28,7 @@ pub(super) fn output(
     candidate: Option<&BuildingState>,
     level: Option<&LevelRecord>,
 ) -> Result<Vec<Fraction>, DataError> {
+    crate::to_order::refuse_real(def, &building.level_records);
     let mut values = vec![Fraction::integer(0); rules.goods.len()];
     let (_, _, efficiency) = staffing(place, building, def)?;
     let standing_scales = crate::body::production_factors_for(

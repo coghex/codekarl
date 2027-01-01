@@ -381,7 +381,10 @@ fn staffed_candidates(
     let (culture, calendar) = (site.culture, site.calendar);
     let mut candidates = Vec::new();
     for (index, method) in building.methods.iter().enumerate() {
-        if method.dug_by_the_day.is_some() || !water_access(land, &method.id) {
+        if method.dug_by_the_day.is_some()
+            || !crate::to_order::judged(method)
+            || !water_access(land, &method.id)
+        {
             continue;
         }
         if method.herding.as_ref().is_some_and(|species| {

@@ -25,6 +25,7 @@ fn a_farms_daily_straw_is_one_and_a_half_times_the_weight_of_its_grain() {
         let mut rules = shipped();
         let farm = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
         farm.methods[0].annual_output = BTreeMap::from([(grain.to_owned(), annual)]);
+        farm.methods[0].made_by.clear();
         farm.methods[0].score_share_pm = BTreeMap::from([(grain.to_owned(), 1000)]);
         let mut state = production_fixture(&rules);
         let (grain_index, straw_index) = (good_at(&rules, grain), good_at(&rules, "straw"));
@@ -378,6 +379,7 @@ fn a_straw_fraction_is_kept_exactly_when_the_staffing_changes_between_harvests()
     let mut rules = shipped();
     let farm = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
     farm.methods[0].annual_output = BTreeMap::from([("oats".to_owned(), 9000)]);
+    farm.methods[0].made_by.clear();
     farm.methods[0].score_share_pm = BTreeMap::from([("oats".to_owned(), 1000)]);
     let mut state = production_fixture(&rules);
     farm_with(

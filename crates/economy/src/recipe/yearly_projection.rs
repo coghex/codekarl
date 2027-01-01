@@ -525,6 +525,7 @@ pub(super) fn yearly_recipe_projection_inner(
     upkeep: Option<&BusinessUpkeep<'_>>,
     mut added_stock: Option<&mut [u64]>,
 ) -> Result<(ExactRatio, Vec<ExactRatio>), DataError> {
+    crate::to_order::refuse_real(definition, &building.level_records);
     if upkeep.is_none()
         && !building.level_records.iter().any(|record| {
             definition

@@ -93,6 +93,9 @@ pub(crate) fn commit_wage_offers_for_days(
         }
         *rate = Some(highest);
     }
+    // What a place is worth is reckoned without work to order. Its own places are then offered the same, by their weight (CK-877).
+    let real = rules;
+    let rules = real.judging();
     let usage = land.map(|_| Usage::new(rules, place)).transpose()?;
     let reserves = crate::no_building_fuel_reserves(rules, place, &place.prices_milli);
     let mut committed = Vec::with_capacity(place.buildings.len());
@@ -108,7 +111,7 @@ pub(crate) fn commit_wage_offers_for_days(
             forecasts.push(Vec::new());
             continue;
         }
-        let all_jobs = level_job_pools(def, &vec![1; def.methods.len()])?;
+        let all_jobs = level_job_pools(definition(real, building)?, &vec![1; def.methods.len()])?;
         let herd = herd_output(
             rules,
             place,
@@ -235,6 +238,9 @@ pub(crate) fn commit_wage_offers_for_days(
                     }
                     for source in &building.level_records {
                         let source_method = &def.methods[source.method as usize];
+                        if !crate::to_order::judged(source_method) {
+                            continue;
+                        }
                         if free + u64::from(source_method.size_units)
                             >= u64::from(method.size_units)
                         {
@@ -329,7 +335,7 @@ pub(crate) fn commit_wage_offers_for_days(
                 if other_index == building_index {
                     continue;
                 }
-                let other_def = definition(rules, other)?;
+                let other_def = definition(real, other)?;
                 if other_def.methods.is_empty() {
                     continue;
                 }
@@ -428,6 +434,7 @@ pub(crate) fn business_value_at(
     quality: &crate::FarmlandQuality,
     date: Date,
 ) -> Result<u64, DataError> {
+    let rules = rules.judging();
     let def = definition(rules, building)?;
     let mut total = Fraction::integer(0);
     let mut herd_loss = Fraction::integer(0);

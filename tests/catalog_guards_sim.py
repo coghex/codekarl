@@ -5,6 +5,30 @@ from catalog_fix import (
 )
 
 GUARDS_SIM: tuple[Guard, ...] = (
+    # CK-877: the test of rules whose flour takes no room loads changed shipped rules from a folder
+    # that has the other data files beside them.
+    Guard(
+        "crates/economy/src/to_order_tests.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/peoples.toml",
+            "assets/game/personality.toml",
+            "assets/game/causes.toml",
+            "assets/game/diseases.toml",
+            "assets/game/weather.toml",
+            "assets/game/travel.toml",
+            "assets/game/genetics/haplogroups.toml",
+            "assets/game/genetics/traits.toml",
+            "assets/game/events/character-events.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
     # CK-361: the genetic data tests load the shipped rules and both genetic files, and the characters crate's tests read
     # the economy crate's genetic source for the no-floating-point check.
     Guard(

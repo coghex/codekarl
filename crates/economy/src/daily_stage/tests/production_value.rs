@@ -25,6 +25,7 @@ fn ck499_daily_value_ring_records_full_condition_at_each_opening_price() {
     let farm_method = &mut rules.buildings[farm_kind].methods[method];
     farm_method.resource = "none".into();
     farm_method.annual_output = BTreeMap::from([("oats".into(), 248)]);
+    farm_method.made_by.clear();
     farm_method.byproducts.clear();
     farm_method.weight_byproducts.clear();
     rules.seasons.insert("grain".into(), vec![1000; 12]);
@@ -142,6 +143,7 @@ fn ck499_chooser_values_frozen_raw_and_recipe_output_before_noon() {
         .find(|item| item.id == "test_oat_processor")
         .unwrap();
     processor.recipes[0].work_milli = 250;
+    rules.invalidate_derived_caches();
     let oats = crate::fixtures::good(&rules, "oats");
     let place = &mut world_state.places[0];
     place.buildings[0].stock[oats] = 10;
@@ -389,6 +391,7 @@ fn ck499_chooser_values_frozen_raw_and_recipe_output_before_noon() {
         .unwrap();
     market_farm.market_capacity_ml_per_unit = 1_000_000_000;
     market_farm.market_capacity_g_per_unit = 1_000_000_000;
+    live_rules.invalidate_derived_caches();
     let mut market_place = crate::fixtures::place(&live_rules, 2);
     let mut market_building = witness_place.buildings[0].clone();
     market_building

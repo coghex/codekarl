@@ -320,6 +320,8 @@ fn coastal_methods_need_nearby_sea_but_one_sea_cell_allows_many_levels() {
         gear_annual_milli: BTreeMap::new(),
         dug_by_the_day: None,
         fuel_after_homes: false,
+        worker_tools_milli: 100,
+        made_to_order: None,
         containers_per_output: BTreeMap::new(),
         id: "coastal".to_owned(),
         size_units: 5,
@@ -331,6 +333,7 @@ fn coastal_methods_need_nearby_sea_but_one_sea_cell_allows_many_levels() {
         serves: "food".to_owned(),
         byproducts: BTreeMap::new(),
         weight_byproducts: Vec::new(),
+        apart: None,
     });
     let mut data = tiny_start_data();
     let defaults = data

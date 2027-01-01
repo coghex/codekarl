@@ -275,6 +275,7 @@ fn payday_breeds_at_the_herder_limit_in_the_month_just_ended() {
     herding.grows = false;
     herding.size_units = 1;
     herding.annual_output.clear();
+    herding.made_by.clear();
     herding.score_share_pm.clear();
     herding.herding = Some("cattle".into());
     herding.herding_terrain = vec!["pasture".into()];
@@ -334,6 +335,7 @@ fn payday_keeps_roomless_survivors_and_applies_the_extra_die_off() {
     herding.id = "test_cattle_herding".into();
     herding.grows = false;
     herding.annual_output.clear();
+    herding.made_by.clear();
     herding.score_share_pm.clear();
     herding.herding = Some("cattle".into());
     herding.herding_terrain = vec!["pasture".into()];

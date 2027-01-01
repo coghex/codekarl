@@ -63,6 +63,7 @@ impl CrewFactors {
         building: &BuildingState,
         def: &BuildingType,
     ) -> Result<Self, DataError> {
+        crate::to_order::refuse_real(def, &building.level_records);
         let pools = building_job_pools(def, building)?;
         let staffed = crew_production_staffing(rules, pops, building, &pools, true)?;
         let by_job = pools
@@ -297,6 +298,7 @@ pub(super) fn needed_raw_goods(
     definition: &BuildingType,
     source: &BuildingState,
 ) -> Vec<bool> {
+    crate::to_order::refuse_real(definition, &source.level_records);
     let needed = |good: &crate::Good| {
         source
             .level_records
@@ -474,6 +476,8 @@ pub(super) fn monthly_forecast_values(
     month_days: u64,
     quality: &crate::FarmlandQuality,
 ) -> Result<Vec<ExactRatio>, DataError> {
+    let def = crate::to_order::judging_type(rules, def);
+    let rules = rules.judging();
     let zero_reserve = vec![0; rules.goods.len()];
     let forecasts = monthly_level_forecasts(
         rules,

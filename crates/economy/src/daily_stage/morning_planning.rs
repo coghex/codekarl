@@ -48,6 +48,8 @@ pub(crate) struct ButcherMorning {
     pub(crate) spare_fuel: Option<SpareFuel>,
     /// The tallow that soap may take today (CK-820).
     spare_tallow: Option<SpareTallow>,
+    /// The stores of the homes that have ordered from the building, as they stood for its first plan (CK-877).
+    homes: crate::to_order::Homes,
 }
 
 /// Every building's plan for a morning, and the place with the herds that they leave, by which its households' standing is
@@ -79,7 +81,7 @@ pub(crate) struct WorkshopMorning {
 }
 
 /// The old and made parts of each reservation, from the building it was made in.
-fn split_reservation(
+pub(crate) fn split_reservation(
     building: &BuildingState,
     estate: &[daily_production::HoldSplit],
     reserved: &[u64],
@@ -123,6 +125,8 @@ pub(crate) fn has_process_input(
         .enumerate()
         .any(|(method_index, (method, levels))| {
             !levels.is_empty()
+                // Work to order is planned in the morning only.
+                && method.made_to_order.is_none()
                 && method.recipes.iter().any(|recipe| {
                     std::iter::once(&recipe.input)
                         .chain(recipe.extra_inputs.iter().map(|item| &item.input))
@@ -251,6 +255,8 @@ impl PlaceMorning {
             })
             .then(|| place.clone());
         let mut result = Vec::with_capacity(place.buildings.len());
+        // What the buildings planned so far will bring to the homes that ordered it (CK-877).
+        let mut promised = crate::to_order::Promised::new();
         for (index, building) in place.buildings.iter().enumerate() {
             // The homes are asked once, before any work of the day, and the answer holds for all of it (CK-809).
             let boiling = if crate::fuel::after_homes::works_on_spare(rules, building) {
@@ -271,6 +277,17 @@ impl PlaceMorning {
                 None
             };
             let building = boiling.as_ref().unwrap_or(building);
+            let has_orders = !building.recipe_state.to_order.orders.is_empty();
+            let ordering;
+            let building = if has_orders {
+                let mut noted = building.clone();
+                let order = &mut noted.recipe_state.to_order;
+                crate::to_order::note_homes(&place.pops, &promised, order)?;
+                ordering = noted;
+                &ordering
+            } else {
+                building
+            };
             let definition = rules
                 .buildings
                 .iter()
@@ -304,7 +321,7 @@ impl PlaceMorning {
                         .ok_or_else(fail)
                 })
                 .transpose()?;
-            let level_work = if let Some(days) = &produced_exact {
+            let mut level_work = if let Some(days) = &produced_exact {
                 let fractional = exact_recipe_work(days)?;
                 crate::daily_recipe::level_work_exact(
                     definition,
@@ -317,6 +334,7 @@ impl PlaceMorning {
             } else {
                 crate::daily_recipe::level_work(definition, building, &pools, &produced, manager)?
             };
+            crate::to_order::slow_by_condition(definition, building, &mut level_work);
             let locks = (0..rules.goods.len())
                 .map(|good| estate.building_good_split(index, u32::try_from(good).ok()?))
                 .collect::<Option<Vec<_>>>()
@@ -372,12 +390,15 @@ impl PlaceMorning {
                 limits: herd_limits.clone(),
                 spare_fuel: building.recipe_state.spare_fuel.clone(),
                 spare_tallow: building.recipe_state.spare_tallow,
+                homes: building.recipe_state.to_order.homes.clone(),
             });
             let shared = if has_herd {
                 let mut resolved = with_owners(place, index)?;
                 let spare = &building.recipe_state.spare_fuel;
                 resolved.recipe_state.spare_fuel.clone_from(spare);
                 resolved.recipe_state.spare_tallow = building.recipe_state.spare_tallow;
+                let homes = &building.recipe_state.to_order.homes;
+                resolved.recipe_state.to_order.homes.clone_from(homes);
                 crate::daily_recipe::allocate_shared_morning(
                     rules,
                     definition,
@@ -422,6 +443,9 @@ impl PlaceMorning {
                 projected.buildings[index].herds.clone_from(&preview.herds);
             }
             let recipes = shared.stock;
+            if has_orders {
+                crate::to_order::promise(rules, definition, building, &recipes, &mut promised)?;
+            }
             let reservation_splits =
                 split_reservation(building, &locks, &recipes.reservation.stock).ok_or_else(fail)?;
             result.push(BuildingMorning {
@@ -510,6 +534,8 @@ impl PlaceMorning {
             let spare = &butchers.spare_fuel;
             resolved.recipe_state.spare_fuel.clone_from(spare);
             resolved.recipe_state.spare_tallow = butchers.spare_tallow;
+            let homes = &butchers.homes;
+            resolved.recipe_state.to_order.homes.clone_from(homes);
             // The day's upkeep and tools drew only on what no plan had reserved, so what the slower work needs is still here.
             let shared = crate::daily_recipe::allocate_shared_morning(
                 rules,
@@ -544,7 +570,7 @@ impl PlaceMorning {
     }
 }
 
-pub(super) fn exact_recipe_work(
+pub(crate) fn exact_recipe_work(
     days: &[ck_sim::exact_ratio::ExactRatio],
 ) -> Result<Vec<Fraction>, DataError> {
     let fail = || crate::missing_data("production.attendance".into(), "negative exact work");
@@ -1016,9 +1042,14 @@ fn work_free_stock(
     let speeds = evening
         .as_ref()
         .map_or(&full_speed, |salting| salting.speeds);
+    // Work to order is planned in the morning only, so that nothing is made for a room that the noon market has taken (CK-877).
     let work = level_work
         .iter()
-        .map(|levels| cutting_capacity(levels, speeds))
+        .zip(&definition.methods)
+        .map(|(levels, method)| match method.made_to_order {
+            Some(_) => Fraction::integer(0),
+            None => cutting_capacity(levels, speeds),
+        })
         .collect::<Vec<_>>();
     let keeper =
         evening.map(|salting| Keeper::new(rules, place, index).salting_within(salting.room));

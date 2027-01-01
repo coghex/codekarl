@@ -294,7 +294,9 @@ impl StandingLook<'_> {
         mut by_levels: Vec<Fraction>,
         salting: Option<&ExactRatio>,
     ) -> Result<StandingYear, DataError> {
-        if building.level_records.iter().all(|record| record.paused) {
+        // A building in which nothing but work to order goes on stands idle (CK-877).
+        let mut records = building.level_records.iter();
+        if records.all(|record| record.paused || !crate::to_order::judges(def, record)) {
             return Ok(StandingYear {
                 by_levels,
                 joint: None,
@@ -367,6 +369,7 @@ pub(super) fn wanted_base_under(
     latitude_e4: Option<i32>,
     book: &crate::contracts::ContractBook,
 ) -> Result<WantedBase, DataError> {
+    let rules = rules.judging();
     let zero = Fraction::integer(0);
     let mut goods = vec![zero.clone(); rules.goods.len()];
     let mut shortages = vec![zero.clone(); rules.goods.len()];

@@ -302,8 +302,8 @@ fn visit_merged_members<E>(
 }
 
 impl Rules {
-    /// Reset derived runtime caches (class lookup index and supply-cache identity)
-    /// after mutating `goods` or `buildings` in place.
+    /// Reset derived runtime caches (class lookup index, supply-cache identity and the rules for forecasts, `Self::judging`)
+    /// after mutating the rules in place.
     pub fn invalidate_derived_caches(&mut self) {
         self.supply_rules_identity = crate::supply::RulesIdentity::default();
     }

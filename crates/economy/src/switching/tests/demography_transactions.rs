@@ -232,6 +232,7 @@ fn ck621_linked_world_and_daily_plans_match_accepted() {
     // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
     // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-820 adds a good, soap.
+    // CK-877 adds three, oatmeal, barley flour and husks.
     assert_eq!(
         one,
         [
@@ -239,14 +240,14 @@ fn ck621_linked_world_and_daily_plans_match_accepted() {
             // CK-778 adds `local_tools` to each building's state. Nothing else moves.
             // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
             // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-            0x7d03_88fa_b255_71db,
-            0x5cee_948b_dbb0_8e97,
+            0x7828_a3be_f6b6_86db,
+            0x058c_1782_dc59_23c7,
             // B18 adds `pantry_left` to each place of the pending supper; the ledger is unchanged.
             // CK-792 adds `keeping` there; the ledger is unchanged.
             // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
             // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-            0xed8f_2626_f68d_5c0e,
-            0x7edc_ed43_04d6_a057,
+            0x2a06_0ae3_ec51_a517,
+            0xb6ac_429d_68d9_9197,
         ]
     );
 }

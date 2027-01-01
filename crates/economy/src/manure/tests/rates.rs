@@ -19,7 +19,7 @@ fn rate<'a>(rules: &'a mut Rules, animal: &str) -> &'a mut Option<u64> {
 
 /// The shipped rules as they were before the good and its rates.
 pub(super) fn without_manure() -> Rules {
-    let mut rules = shipped();
+    let mut rules = crate::fixtures::without_milling(shipped());
     let manure = at(&rules, MANURE);
     assert_eq!(
         manure,
@@ -103,7 +103,7 @@ fn a_year_of_days_gives_the_whole_yearly_rate_in_either_year() {
 
 #[test]
 fn no_works_keeps_more_or_less_of_an_older_good_beside_manure() {
-    let rules = shipped();
+    let rules = crate::fixtures::without_milling(shipped());
     let without = without_manure();
     for definition in &rules.buildings {
         for method in 0..definition.methods.len() {

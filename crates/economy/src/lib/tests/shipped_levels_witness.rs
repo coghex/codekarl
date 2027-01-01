@@ -104,7 +104,7 @@ fn levels_witness_state(rules: &Rules) -> EconomyState {
 
 #[test]
 fn ck739_manure_changes_no_level_field_herd_or_claim_of_the_start() {
-    let rules = shipped_rules();
+    let rules = fixtures::without_milling(shipped_rules());
     let mut without = rules.clone();
     assert_eq!(without.goods.pop().unwrap().id, "night_soil");
     assert_eq!(without.goods.pop().unwrap().id, "manure");

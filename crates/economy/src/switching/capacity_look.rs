@@ -223,6 +223,9 @@ pub(super) fn look_capacity(
         prices,
     )?;
     let building = asked.as_ref().unwrap_or(&place.buildings[building_index]);
+    // A move is tried by the real rules, for its workers are real, and judged by those for forecasts (CK-877).
+    let real = (rules, definition(rules, building)?);
+    let rules = rules.judging();
     let def = definition(rules, building)?;
     let owned;
     let context = if let Some(shared) = shared {
@@ -273,6 +276,7 @@ pub(super) fn look_capacity(
     let mut eligible = building
         .level_records
         .iter()
+        .filter(|record| crate::to_order::judges(def, record))
         .filter(|record| {
             context
                 .eligibility
@@ -348,7 +352,7 @@ pub(super) fn look_capacity(
             )
         };
         for (target_index, target) in def.methods.iter().enumerate() {
-            if target.dug_by_the_day.is_some() {
+            if target.dug_by_the_day.is_some() || !crate::to_order::judged(target) {
                 continue;
             }
             // No first boiler either, when a home was short or no fuel is spare (CK-809).
@@ -500,10 +504,10 @@ pub(super) fn look_capacity(
     let enumeration_error = enumerate().err();
     let settled = settlements.settle(|input| {
         candidate_for_move(
-            rules,
+            real.0,
             place,
             building,
-            def,
+            real.1,
             building_index,
             &input.sources,
             &input.groups,
@@ -600,10 +604,10 @@ pub(super) fn look_capacity(
         .par_iter()
         .map(|sources| {
             let left = candidate_for_move(
-                rules,
+                real.0,
                 place,
                 building,
-                def,
+                real.1,
                 building_index,
                 sources,
                 &[],

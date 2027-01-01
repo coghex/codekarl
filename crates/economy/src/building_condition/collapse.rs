@@ -1,5 +1,7 @@
 //! Collapse and downsize geometry, capacity loss, and level selection.
 
+use std::cmp::Reverse;
+
 use super::{BTreeSet, Ruin, standing_units};
 
 /// Select a storehouse group to lose one level: most levels first, with ties
@@ -133,9 +135,17 @@ fn prepare_lost_geometry(
                 .ok_or_else(fail)?;
             records.push((record.number, method.size_units));
         }
+        // What works to order goes last, as in a downsize (CK-877).
+        let to_order = crate::to_order::levels(definition, building);
+        let mut last_to_order = Vec::new();
+        if !to_order.is_empty() {
+            last_to_order.extend(records.iter().map(|(number, _)| *number));
+            last_to_order.sort_by_key(|number| (to_order.contains(number), Reverse(*number)));
+        }
         let plan = match order {
             Some(order) => plan_downsize(units, &records, order),
-            None => plan_collapse(units, &records),
+            None if to_order.is_empty() => plan_collapse(units, &records),
+            None => plan_downsize(units, &records, &last_to_order),
         }
         .map_err(|_| fail())?
         .ok_or_else(fail)?;

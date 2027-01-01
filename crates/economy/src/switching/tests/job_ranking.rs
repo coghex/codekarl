@@ -144,6 +144,7 @@ fn released_worker_skips_unaffordable_high_rank_for_the_next_job() {
         manager: false,
     }];
     top.annual_output = BTreeMap::from([("oats".into(), 240_000_000)]);
+    top.made_by.clear();
     let mut next = top.clone();
     next.jobs[0].id = "next".into();
     next.annual_output.insert("oats".into(), 12);
@@ -257,6 +258,7 @@ fn placement_freezes_mixed_owner_ranking_without_a_move_back() {
         manager: false,
     }];
     a.annual_output = BTreeMap::from([("oats".into(), 240_000_000)]);
+    a.made_by.clear();
     let mut b = a.clone();
     b.jobs[0].id = "b".into();
     def.methods = vec![a, b];

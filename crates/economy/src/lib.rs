@@ -107,6 +107,7 @@ pub mod supply;
 mod swap;
 /// Read-only comparisons of production methods.
 pub mod switching;
+mod to_order;
 mod trade;
 pub mod upkeep;
 pub mod wages;
@@ -525,6 +526,7 @@ pub use land_limits::water_access;
 pub use land_limits::{FarmlandQuality, mean_fertility};
 pub use local_tools::LocalTools;
 pub use shared::Shared;
+pub use to_order::{Order, ToOrder};
 
 pub use level_validation::derive_level_sums;
 pub use level_validation::validate_level_records;

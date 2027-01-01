@@ -337,6 +337,9 @@ pub(crate) fn plan_place_switches(
     latitude_e4: Option<i32>,
     book: &crate::contracts::ContractBook,
 ) -> Result<(), DataError> {
+    // The look tries its moves by the real rules and judges by those for forecasts (CK-877).
+    let real = rules;
+    let rules = real.judging();
     let (forecast_year, forecast_month) = forecast_start(date)?;
     let jobs = fixed_place_wants(&place.id);
     let prices = place.month_opening_prices_milli.clone();
@@ -360,7 +363,9 @@ pub(crate) fn plan_place_switches(
             // A workshop whose store is filling up opens no new level (CK-657).
             && !crowded;
         // A building with nothing to change can still be downsized (CK-541 §3.3: a full single-method workshop has only `E`).
-        let can_look = can_open || (def.methods.len() >= 2 && !building.level_records.is_empty());
+        let mut records = building.level_records.iter();
+        let can_swap = records.any(|record| crate::to_order::judges(def, record));
+        let can_look = can_open || (def.methods.len() >= 2 && can_swap);
         let downsizable = building.units > 0;
         let workshop = crate::is_craft_workshop(&building.kind);
         if workshop && downsizable && building.earnings.loses() {
@@ -413,7 +418,7 @@ pub(crate) fn plan_place_switches(
                 context.collect_after = judging;
             }
             let looked = look_in_year_with_context(
-                rules,
+                real,
                 place,
                 land,
                 building_index,

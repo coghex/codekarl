@@ -116,6 +116,11 @@ impl MonthlyRound {
         crate::switching::Fraction::integer(1).sub(&fractional)
     }
 
+    /// The amount with nothing left of it but what is debited beyond its use, or none where nothing is. The next uses take that first.
+    pub(crate) fn only_prepaid(self) -> Option<Self> {
+        (!self.numerator.is_empty()).then_some(Self { whole: 0, ..self })
+    }
+
     /// Add an exact non-negative quantity and return today's incremental debit or output.
     /// Returns `None` without changing the state for invalid fractions or overflow.
     #[must_use]

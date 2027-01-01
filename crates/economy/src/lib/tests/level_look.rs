@@ -622,6 +622,7 @@ fn the_look_chooses_the_poorer_ground_then_the_lower_level_number_on_a_tie() {
         .get_mut("bog")
         .unwrap()
         .insert("oats".into(), 1000);
+    rules.invalidate_derived_caches();
     let result =
         switching::look_with_test_offers(&rules, &state.places[0], &land, 0, 3, &prices, &jobs)
             .unwrap();
@@ -669,6 +670,7 @@ fn a_legacy_herd_product_does_not_add_automatic_look_output() {
         switching::look_with_test_offers(&rules, &state.places[0], &land, 0, 3, &prices, &jobs)
             .unwrap();
     rules.herd_species[cattle].products[0].amount_milli = Some(100_000);
+    rules.invalidate_derived_caches();
     let second =
         switching::look_with_test_offers(&rules, &state.places[0], &land, 0, 3, &prices, &jobs)
             .unwrap();

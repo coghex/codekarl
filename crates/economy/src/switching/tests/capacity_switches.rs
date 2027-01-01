@@ -98,6 +98,7 @@ fn paused_source_switch_scores_zero_in_single_and_capacity_looks() {
         .unwrap()
         .methods[1]
         .size_units = 1;
+    rules.invalidate_derived_caches();
     let planned =
         test_look_in_year(&rules, &place, &land, 0, 5, Some(768), &prices, &orders).unwrap();
     let paused = planned
@@ -282,6 +283,7 @@ fn aggregate_capacity_look_does_not_invent_roomless_herd_output() {
         .find(|item| item.id == "farm")
         .unwrap();
     def.methods[1].resource = "none".into();
+    rules.invalidate_derived_caches();
     let shrinking =
         test_look_in_year(&rules, &place, &land, 0, 5, Some(768), &prices, &jobs).unwrap();
     let c = shrinking

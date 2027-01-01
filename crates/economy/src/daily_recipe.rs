@@ -30,7 +30,9 @@ pub(crate) use planning_and_recipes::plan_after;
 pub use planning_and_recipes::plan_morning;
 pub use planning_and_recipes::plan_recipe;
 pub use planning_and_recipes::requirements;
-use planning_and_recipes::{allowed_stock, measure, plan_recipe_prepaid, spend_fuel};
+use planning_and_recipes::{
+    allowed_stock, left_in_store, measure, plan_recipe_prepaid, spend_fuel,
+};
 
 pub use rates_milk_and_shear::accrue_milk;
 pub use rates_milk_and_shear::recipe_credit_rates;

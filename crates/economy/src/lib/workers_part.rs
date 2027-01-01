@@ -610,20 +610,50 @@ pub(crate) fn growth(
             continue;
         }
         let share = theirs.share(&item.id).unwrap_or_else(|| labour(definition));
-        let exact = share.mul(&Fraction::integer(
-            u128::from(milli) * u128::from(UNIT / 1000),
-        ));
-        // To the nearest billionth, so that days that add up to a unit give one.
-        let twice = exact.numerator.mul(&Big::new(2)).add(&exact.denominator);
-        let billionths = twice
-            .divmod(&exact.denominator.mul(&Big::new(2)))
-            .0
-            .to_u128()
-            .and_then(|parts| u64::try_from(parts).ok())
-            .ok_or_else(fail)?;
+        let billionths = billionths(&share, &Fraction::integer(milli.into()))?;
         growth.insert(u32::try_from(good).map_err(|_| fail())?, billionths);
     }
     Ok(growth)
+}
+
+/// This share of `milli` thousandths of a unit, to the nearest billionth of one, so that days that add up to a unit give one.
+fn billionths(share: &Fraction, milli: &Fraction) -> Result<u64, DataError> {
+    let exact = share
+        .mul(milli)
+        .mul(&Fraction::integer((UNIT / 1000).into()));
+    let twice = exact.numerator.mul(&Big::new(2)).add(&exact.denominator);
+    twice
+        .divmod(&exact.denominator.mul(&Big::new(2)))
+        .0
+        .to_u128()
+        .and_then(|parts| u64::try_from(parts).ok())
+        .ok_or_else(fail)
+}
+
+/// The same for goods made to order, whose exact thousandths are known (CK-877), added to `growth`.
+pub(crate) fn grow_with(
+    rules: &Rules,
+    definition: &super::BuildingType,
+    made: &BTreeMap<String, Fraction>,
+    theirs: &Theirs,
+    growth: &mut BTreeMap<u32, u64>,
+) -> Result<(), DataError> {
+    if definition.labour_share_pm == 0 {
+        return Ok(());
+    }
+    for (id, milli) in made {
+        let good = rules.good_index_by_id(id).ok_or_else(fail)?;
+        if rules.goods[good].kcal == 0 {
+            continue;
+        }
+        let share = theirs.share(id).unwrap_or_else(|| labour(definition));
+        let row = growth.entry(u32::try_from(good).map_err(|_| fail())?);
+        let row = row.or_default();
+        *row = row
+            .checked_add(billionths(&share, milli)?)
+            .ok_or_else(fail)?;
+    }
+    Ok(())
 }
 
 /// What the workers' part of each food grows by when the building makes these units of its own land, waters or animals.

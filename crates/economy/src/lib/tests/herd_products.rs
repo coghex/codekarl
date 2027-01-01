@@ -492,6 +492,7 @@ fn sheep_only_farm_makes_dairy_as_an_ordinary_crop() {
     }
     rules.buildings[farm_index].methods[0].annual_output =
         BTreeMap::from([("cow_milk".into(), 860)]);
+    rules.buildings[farm_index].methods[0].made_by.clear();
     rules.buildings[farm_index].methods[0].score_share_pm =
         BTreeMap::from([("cow_milk".into(), 1000)]);
     let method = &rules.buildings[farm_index].methods[0];

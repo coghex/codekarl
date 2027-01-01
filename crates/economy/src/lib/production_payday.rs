@@ -8,7 +8,7 @@ use super::{
     herding_care, liquidate_insolvent_with_locks, manager_factor, missing_data, ore_claims,
     pay_committed_wages_with_locks, payday_plan, place_hour, pool_staffing, prepare_place_counters,
     resolve_owner_shares, roll_counter_month, roll_counter_month_preserving_demography,
-    settle_overflow_credited, storage_keeper_claims_with_days, switching, total_herds,
+    settle_overflow_credited, storage_keeper_claims_with_days, switching, to_order, total_herds,
     total_stored_goods, trade, upkeep, water, workers_part::settle_unpaid_draws,
 };
 
@@ -515,7 +515,7 @@ pub(super) fn monthly_production(
             settle_unpaid_draws(building);
             building.monthly_make.clear();
             building.labour_days.clear();
-            building.recipe_state.monthly_inputs.clear();
+            to_order::close_month(rules, building)?;
             building.recipe_state.monthly_outputs.clear();
             building.recipe_state.monthly_containers.clear();
             for level in &mut building.level_records {
