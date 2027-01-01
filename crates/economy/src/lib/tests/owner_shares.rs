@@ -783,13 +783,15 @@ fn emptied_pop_after_a_monthly_move_leaves_the_monastery_to_its_unpaid_labourers
 
 /// The monastery's heir is one man, who leaves for either place, and a peasant takes his slot before the settlement. When a second man
 /// stays behind the slot is never empty and the monastery is left as it was, with a recipe culture that working out its owners would
-/// change.
+/// change. The day worked there ends with the pop, and stays when a second man does.
 #[test]
 fn emptied_pop_refilled_in_the_same_month_leaves_the_monastery_to_its_unpaid_labourers() {
     for (men, remote) in [(1, false), (1, true), (2, false)] {
         let (rules, mut state) = indebted_monastery("peasant", men, 0);
         add_away_place(&mut state);
         state.places[0].buildings[MONASTERY].recipe_state.culture = Some("other".into());
+        let day = BTreeMap::from([((1, 1, "monks".to_owned()), 1_000_000)]);
+        state.places[0].trade.worked_days_millionths = day.clone();
         let before = state.clone();
         let mut ledger = place_movement::StagedLedger::snapshot_world(&rules, &state).unwrap();
         if remote {
@@ -822,6 +824,8 @@ fn emptied_pop_refilled_in_the_same_month_leaves_the_monastery_to_its_unpaid_lab
         let named = [(); 2].map(|()| vec![population::Population::default(); 3]);
         ledger.settle(&rules, &mut state, &named).unwrap();
         assert_eq!(state.places[0].pops[1].workers, men);
+        let worked = if men == 1 { BTreeMap::new() } else { day };
+        assert_eq!(state.places[0].trade.worked_days_millionths, worked);
         if men == 1 {
             assert_labourers_inherited(&rules, &state);
         } else {
@@ -837,9 +841,22 @@ fn emptied_pop_refilled_in_the_same_month_leaves_the_monastery_to_its_unpaid_lab
 fn emptied_pop_after_a_group_move_leaves_the_monastery_to_its_unpaid_labourers() {
     let (rules, mut state) = indebted_monastery("clergy", 1, 1);
     add_away_place(&mut state);
+    let place = &mut state.places[0];
+    let worked = &mut place.trade.worked_days_millionths;
+    worked.insert((0, 1, "peasant_labour".into()), 1_000_000);
+    let farm = &mut place.buildings[FARM];
+    farm.wage_offers.insert("peasant_labour".into(), 60);
+    farm.workers_part.drawn.insert(1, 2);
+    farm.workers_part.month_days = 30;
     let mut remote = state.clone();
     place_movement::move_local(&rules, &mut state.places[0], &to_farm(1, 0, false)).unwrap();
     assert_labourers_inherited(&rules, &state);
     place_movement::move_remote(&rules, &mut remote, &to_farm_away(false)).unwrap();
     assert_labourers_inherited(&rules, &remote);
+    // Their day has ended, and with it all they had drawn.
+    for state in [state, remote] {
+        let place = &state.places[0];
+        assert!(place.trade.worked_days_millionths.is_empty());
+        assert!(place.buildings[FARM].workers_part.drawn.is_empty());
+    }
 }

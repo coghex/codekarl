@@ -291,12 +291,15 @@ fn month(rules: &Rules, state: &mut EconomyState) -> Vec<daily_ledger::Segment> 
 /// is counted as lost. The month checks its report against every place's stored goods itself, before anything here looks at the result.
 #[test]
 fn a_pop_emptied_by_the_monthly_hiring_leaves_nothing_in_its_slot() {
-    let (rules, before) = one_man_wanted_elsewhere();
+    let (rules, mut before) = one_man_wanted_elsewhere();
+    let worked = &mut before.places[1].trade.worked_days_millionths;
+    worked.insert((0, 0, "monks".into()), 1_000_000);
     let mut state = before.clone();
     let segments = month(&rules, &mut state);
     let (new, old) = (&state.places[0], &state.places[1]);
     assert_eq!((new.pops[1].workers, old.pops[0].workers), (1, 0));
     assert_left_nothing(old);
+    assert!(old.trade.worked_days_millionths.is_empty());
     assert_eq!(all_goods(&rules, &state), all_goods(&rules, &before));
     let seaweed = fixtures::good(&rules, "seaweed");
     let (taken, lost) = (
@@ -443,4 +446,197 @@ fn a_load_filled_by_a_move_within_a_place_is_no_transport() {
         assert_eq!(segment.closing[soil], closing);
         assert_eq!(place.counters.current.lost[soil], lost + paid - received);
     }
+}
+
+/// On 30 June a man alone in slot 1 has worked the month at the farm of the peasants in slot 3, which has `oats` in store. At a price
+/// of 1 the month has earned him 80; he is owed 20 besides, and has drawn 30 of the hundred. The labourers of slot 0, who are the first
+/// in line for alms, those of slot 2 and those of the place `away` own nothing.
+fn one_farm_hand(oats: u64) -> (Rules, EconomyState) {
+    let mut rules = fixtures::rules();
+    let good = fixtures::good(&rules, "oats");
+    rules.goods[good].volume_ml = 1;
+    let mut place = fixtures::place(&rules, 3);
+    place.pops.push(place.pops[0].clone());
+    for (pop, men) in place.pops.iter_mut().zip([2, 1, 2, 10]) {
+        pop.kind = if men == 10 { "peasant" } else { "labourer" }.into();
+        people(pop, men);
+    }
+    // He holds nothing, so his move keeps no copy of the whole place to undo it.
+    place.pops[1].clothing_state.balance_tenths = 0;
+    place.prices_milli.fill(1);
+    let mut away = fixtures::place(&rules, 1);
+    away.id = "away".into();
+    people(&mut away.pops[0], 2);
+    let farm = swap_tests::add_building(&rules, &mut place, "farm", 1);
+    let kind = rules.buildings.iter().find(|kind| kind.id == "farm");
+    let kind = kind.unwrap();
+    let farm = &mut place.buildings[farm];
+    farm.heir = Some(3);
+    // With a level to work the farm is worth more than it owes.
+    farm.method_levels.fill(0);
+    let mixed = kind.methods.iter().position(|m| m.id == "mixed_farming");
+    farm.method_levels[mixed.unwrap()] = 1;
+    sync_levels(&rules, farm);
+    farm.stock.fill(0);
+    farm.stock[good] = oats;
+    let pools = level_job_pools(kind, &vec![1; kind.methods.len()]).unwrap();
+    farm.wage_offers = pools.into_iter().map(|pool| (pool.job.id, 0)).collect();
+    farm.wage_offers.insert("peasant_labour".into(), 80);
+    farm.wage_current.insert(1, 20);
+    farm.workers_part.drawn.insert(1, 30);
+    farm.workers_part.month_days = 30;
+    let worked = &mut place.trade.worked_days_millionths;
+    worked.insert((0, 1, "peasant_labour".into()), 30_000_000);
+    let mut state = fixtures::world(vec![place, away]);
+    let pops = state.places.iter_mut().flat_map(|place| &mut place.pops);
+    for (id, pop) in (1..).zip(pops) {
+        pop.id = ck_sim::pop_id(id);
+    }
+    state.next_pop_serial = 6;
+    validate_wage_state(&rules, &state).unwrap();
+    (rules, state)
+}
+
+/// The farm hand marries into the pop `to`, which is undone and done again. Returns what [`oats_after_june`] does.
+fn paid_after_marriage(oats: u64, to: (&str, usize)) -> ([u64; 4], u64, BTreeMap<u32, u64>) {
+    let (rules, before) = one_farm_hand(oats);
+    let mut state = before.clone();
+    let marry = |state: &mut EconomyState| {
+        state
+            .move_character_head_named_with_rules(("fixture", 1), to, MAN, &rules)
+            .unwrap()
+    };
+    let undo = marry(&mut state);
+    state.restore_character_move(&undo);
+    assert_eq!(state, before);
+    marry(&mut state);
+    oats_after_june(&rules, &mut state)
+}
+
+/// The farm closes June. Returns the oats of the four slots, the oats left at the farm, and its debts.
+fn oats_after_june(rules: &Rules, state: &mut EconomyState) -> ([u64; 4], u64, BTreeMap<u32, u64>) {
+    let first = Date {
+        year: 768,
+        month: 7,
+        day: 1,
+        hour: 0,
+    };
+    run_closing_payday(rules, state, first).unwrap();
+    let good = fixtures::good(rules, "oats");
+    let place = &state.places[0];
+    let farm = &place.buildings[0];
+    assert!(!farm.abandoned);
+    let homes = [0, 1, 2, 3].map(|pop| place.pops[pop].stock[good]);
+    let paid = (homes, farm.stock[good], farm.wage_arrears.clone());
+    if let Err(error) = validate_wage_state(rules, state) {
+        panic!("{paid:?}: {error:?}");
+    }
+    paid
+}
+
+/// They get the twenty and the eighty, less the thirty that he had drawn.
+#[test]
+fn the_days_a_last_person_worked_are_paid_to_the_pop_they_marry_into() {
+    let paid = paid_after_marriage(1_000, ("fixture", 2));
+    assert_eq!(paid, ([0, 0, 70, 0], 930, BTreeMap::new()));
+}
+
+#[test]
+fn what_the_farm_cannot_pay_for_a_last_persons_days_is_owed_to_the_pop_they_marry_into() {
+    let paid = paid_after_marriage(50, ("fixture", 2));
+    assert_eq!(paid, ([0, 0, 50, 0], 0, BTreeMap::from([(2, 20)])));
+}
+
+#[test]
+fn the_days_a_last_person_worked_end_where_their_claims_do() {
+    for to in [("away", 0), ("fixture", 3)] {
+        let paid = paid_after_marriage(1_000, to);
+        assert_eq!(paid, ([0; 4], 1_000, BTreeMap::new()), "{to:?}");
+    }
+}
+
+/// Men move alone, one by one, between pops of the first place to work on its farm, and the month settles the moves. Returns what the
+/// farm then holds for each slot, its worked days, saved claims and worth drawn, and what [`oats_after_june`] does.
+fn hired_and_paid(moves: &[(usize, usize)]) -> ([(usize, u64, u64); 4], [u64; 4], u64) {
+    let (rules, mut state) = one_farm_hand(1_000);
+    let place = &mut state.places[0];
+    // His one day has earned the eighty.
+    place.buildings[0]
+        .wage_offers
+        .insert("peasant_labour".into(), 2_400);
+    let worked = &mut place.trade.worked_days_millionths;
+    worked.insert((0, 1, "peasant_labour".into()), 1_000_000);
+    prepare_test_people(place);
+    let mut ledger = place_movement::StagedLedger::snapshot_world(&rules, &state).unwrap();
+    for &(source_pop, destination_pop) in moves {
+        let request = place_movement::LocalMove {
+            source_pop,
+            destination_pop,
+            destination_building: 0,
+            destination_job: "peasant_labour",
+            named: &population::Population::default(),
+            primaries: &[place_movement::Primary {
+                sex: population::Sex::Man,
+                employment: population::EmploymentChoice::Unemployed,
+            }],
+            alone: true,
+        };
+        let place = &mut state.places[0];
+        place_movement::move_local_primary_deferred(&rules, place, 0, &request, &mut ledger)
+            .unwrap();
+    }
+    let named = [4, 1].map(|pops| vec![population::Population::default(); pops]);
+    ledger.settle(&rules, &mut state, &named).unwrap();
+    let place = &state.places[0];
+    let farm = &place.buildings[0];
+    let held = [0, 1, 2, 3].map(|slot| {
+        let rows = place.trade.worked_days_millionths.keys();
+        let of = |worth: &BTreeMap<u32, u64>| worth.get(&slot).copied().unwrap_or(0);
+        (
+            rows.filter(|row| row.1 == slot).count(),
+            of(&farm.wage_current),
+            of(&farm.workers_part.drawn),
+        )
+    });
+    let (homes, farm, _) = oats_after_june(&rules, &mut state);
+    (held, homes, farm)
+}
+
+/// Twenty of his hundred are saved, so six of the thirty he drew go with them, and the other twenty-four end with his day.
+#[test]
+fn the_day_of_a_man_who_is_hired_away_ends_and_his_claim_goes_with_him() {
+    let (held, homes, farm) = hired_and_paid(&[(1, 2)]);
+    assert_eq!(held, [(0, 0, 0), (0, 0, 0), (0, 20, 6), (0, 0, 0)]);
+    assert_eq!((homes, farm), ([0, 0, 14, 0], 986));
+}
+
+#[test]
+fn a_man_who_comes_into_the_slot_of_one_hired_away_gets_nothing_of_his_day() {
+    let (held, homes, farm) = hired_and_paid(&[(1, 2), (0, 1)]);
+    assert_eq!(held, [(0, 0, 0), (0, 0, 0), (0, 20, 6), (0, 0, 0)]);
+    assert_eq!((homes, farm), ([0, 0, 14, 0], 986));
+}
+
+/// The load check takes no more than a month of every person that the game can hold in one row of days.
+#[test]
+fn a_marriage_that_would_make_a_row_of_days_too_long_to_load_is_refused() {
+    let (rules, mut state) = one_farm_hand(1_000);
+    let most = (31_u64 << 32) * 1_000_000;
+    let row = |pop| (0, pop, "peasant_labour".to_owned());
+    let marry = |state: &mut EconomyState| {
+        let (from, to) = (("fixture", 1), ("fixture", 2));
+        state.move_character_head_named_with_rules(from, to, MAN, &rules)
+    };
+    let days = |state: &mut EconomyState, amount| {
+        let worked = &mut state.places[0].trade.worked_days_millionths;
+        worked.insert(row(2), amount);
+    };
+    days(&mut state, most - 30_000_000 + 1);
+    let before = state.clone();
+    marry(&mut state).unwrap_err();
+    assert_eq!(state, before);
+    days(&mut state, most - 30_000_000);
+    marry(&mut state).unwrap();
+    let worked = &state.places[0].trade.worked_days_millionths;
+    assert_eq!(*worked, BTreeMap::from([(row(2), most)]));
 }

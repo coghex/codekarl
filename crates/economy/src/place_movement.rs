@@ -598,6 +598,10 @@ impl StagedLedger {
         named: &[Vec<Population>],
     ) -> Result<(u64, Vec<Vec<u64>>), DataError> {
         let mut next = economy.clone();
+        // Before any move, while nothing of others has come into their slots.
+        for (place, pop) in self.sources_to_empty(rules, economy, named)? {
+            crate::end_worked_days(&mut next.places[place], pop)?;
+        }
         let mut movement = next
             .places
             .iter()
@@ -651,32 +655,7 @@ impl StagedLedger {
                 .and_then(|pops| pops.get(si))
                 .ok_or_else(fail)?;
             let source_place = next.places.get(sp).ok_or_else(fail)?;
-            let source_pop = source_place.pops.get(si).ok_or_else(fail)?;
-            let home = source_place
-                .trade
-                .anonymous_at_home(si, &source_pop.cells, census)
-                .ok_or_else(fail)?;
-            let rosters = crate::place_ageing::rosters(rules, source_place, si).ok_or_else(fail)?;
-            let mut free = [0_u64; 10];
-            for (sex_index, sex) in [Sex::Man, Sex::Woman].into_iter().enumerate() {
-                let employed = rosters[sex_index]
-                    .iter()
-                    .try_fold(0_u64, |n, row| n.checked_add(row.count))
-                    .ok_or_else(fail)?;
-                for stage in [
-                    Stage::Infant,
-                    Stage::Child,
-                    Stage::Adult,
-                    Stage::Disabled,
-                    Stage::Elder,
-                ] {
-                    let mut count = home.cell_count(sex, stage);
-                    if stage == Stage::Adult {
-                        count = count.checked_sub(employed).ok_or_else(fail)?;
-                    }
-                    free[crate::deaths::DeathPlans::index(sex, stage)] = count;
-                }
-            }
+            let mut free = emptied::free_at_home(rules, source_place, si, census)?;
             if let Some(arrived) = staged_households.get(&(sp, si)) {
                 for (free, &count) in free.iter_mut().zip(arrived) {
                     *free = free.checked_sub(count).ok_or_else(fail)?;
@@ -1090,6 +1069,7 @@ pub fn move_household(
     Ok(moved)
 }
 
+mod emptied;
 mod selection;
 mod transfer;
 pub use selection::{movement_pool, select_primary, select_primary_for_month};

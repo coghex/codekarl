@@ -560,9 +560,9 @@ pub(crate) use attendance::take_days_away;
 
 pub(crate) use market_report::{open_market_reports, refresh_market_reports};
 
-pub(crate) use validation::last_hour;
 pub use validation::validate_trade_state;
 pub use validation::validate_trade_state_at;
+pub(crate) use validation::{MOST_DAYS_AWAY, last_hour};
 
 #[cfg(test)]
 mod tests;

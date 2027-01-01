@@ -304,6 +304,32 @@ fn extinct_pop_of_keepers_with_a_released_estate_is_paid_nothing() {
 }
 
 #[test]
+fn a_pop_of_keepers_whose_last_person_joins_the_owners_is_paid_nothing() {
+    let (rules, mut state) = sole_keeper_fixture();
+    let oats = good_at(&rules, "oats");
+    prepare_test_people(&mut state.places[0]);
+    let id = state.places[0].id.clone();
+    let man = population::PersonCell {
+        sex: population::Sex::Man,
+        stage: population::Stage::Adult,
+        childhood_mark: false,
+    };
+    state
+        .move_character_head_named((&id, 1), (&id, 0), man)
+        .unwrap();
+    let first = Date {
+        year: 768,
+        month: 4,
+        day: 1,
+        hour: 0,
+    };
+    let ledger = run_closing_payday(&rules, &mut state, first).unwrap();
+    assert_eq!(ledger.places[0].payday_keeper_paid[oats], 0);
+    assert_eq!(state.places[0].pops[0].stock[oats], 4);
+    assert!(state.contracts.keeper_debts.is_empty());
+}
+
+#[test]
 fn keeper_claims_prorate_each_pop_then_split_and_omit_self_payment() {
     let mut rules = shipped_rules();
     flatten_pasture(&mut rules);

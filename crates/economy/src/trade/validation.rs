@@ -59,7 +59,7 @@ fn valid_materials(rules: &Rules, kind: &VehicleKind, materials: &VehicleMateria
 }
 
 /// The most person-days a building's pop can have been away between two paydays: 31 days of 2^32 people.
-const MOST_DAYS_AWAY: u64 = 31 << 32;
+pub(crate) const MOST_DAYS_AWAY: u64 = 31 << 32;
 
 /// The last hour the game calendar reaches: 23:00 on 31 December 9999.
 pub(crate) fn last_hour() -> u64 {
