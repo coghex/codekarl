@@ -63,8 +63,8 @@ pub use draws_intake_and_targets::year_projection;
 use draws_intake_and_targets::{MealDiet, Store, take};
 use draws_intake_and_targets::{brings_food_home, cargo_kcal};
 
-pub(crate) use food_ahead::days_to_harvest;
 pub use food_ahead::{FoodAhead, Leanest};
+pub(crate) use food_ahead::{days_to_harvest, harvest_month_end, holds_milled, runs};
 
 pub use meals_and_nutrients::CellEnergy;
 pub use meals_and_nutrients::MealNutrients;

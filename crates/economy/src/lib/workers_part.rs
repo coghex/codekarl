@@ -606,7 +606,7 @@ pub(crate) fn growth(
     }
     let mut growth = BTreeMap::new();
     for (good, (&milli, item)) in made_milli.iter().zip(&rules.goods).enumerate() {
-        if milli == 0 || item.kcal == 0 {
+        if milli == 0 || item.food_value() == 0 {
             continue;
         }
         let share = theirs.share(&item.id).unwrap_or_else(|| labour(definition));
@@ -635,7 +635,7 @@ pub(crate) fn raw_growth(
     if output
         .iter()
         .zip(&rules.goods)
-        .all(|(&units, item)| units == 0 || item.kcal == 0)
+        .all(|(&units, item)| units == 0 || item.food_value() == 0)
     {
         return Ok(BTreeMap::new());
     }

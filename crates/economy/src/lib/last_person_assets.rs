@@ -385,6 +385,7 @@ pub(super) fn pass_on_left_assets(
 ) -> Result<Vec<u64>, DataError> {
     contracts::release_vehicles(rules, place, slot)
         .map_err(|problem| missing_data("last_person.vehicles".into(), problem))?;
+    let alms = crate::food_plan::AlmsDay::of(rules, place)?;
     let mut lost = vec![0; rules.goods.len()];
     for (good, lost) in lost.iter_mut().enumerate() {
         let units = held(place, slot, good)?;
@@ -394,6 +395,7 @@ pub(super) fn pass_on_left_assets(
         let mut age = draw(place, slot, good, units)?;
         *lost = route_past_account(
             rules,
+            &alms,
             &mut place.pops,
             &mut place.buildings,
             slot,

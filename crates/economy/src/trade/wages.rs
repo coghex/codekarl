@@ -217,6 +217,7 @@ pub(crate) fn wage_goods_in(
         candidates.push((place_in_order, good));
     }
     candidates.sort_by_key(|&((rank, size), good)| (rank, std::cmp::Reverse(size), good));
+    let kept = crate::food_plan::kept_at(rules, place, payer, locks)?;
     for (_, good) in candidates {
         let price = u128::from(place.prices_milli[good]);
         if price == 0 {
@@ -224,7 +225,8 @@ pub(crate) fn wage_goods_in(
         }
         let units = u64::try_from(wage_milli.div_ceil(price).max(1))
             .map_err(|_| missing_data("trade.wage".to_owned(), "wage units exceed u64"))?;
-        if pop_market_holding(supply, payer, good)? < u128::from(units) {
+        let kept = u128::from(kept.of(good, true));
+        if pop_market_holding(supply, payer, good)?.saturating_sub(kept) < u128::from(units) {
             continue;
         }
         let people = place.pops[hired]
@@ -296,7 +298,13 @@ pub(crate) fn pay_from_with_locks(
     units: u64,
     locks: &crate::contracts::PlaceEstateLocks,
 ) -> Result<crate::spoilage::Ages, DataError> {
-    let parts = HomeParts::of(place, Some(locks), pop, good, units)?;
+    let grain = rules.goods.get(good).is_some_and(crate::Good::is_unmilled);
+    let kept = if grain {
+        crate::food_plan::kept_at(rules, place, pop, locks)?
+    } else {
+        crate::food_plan::Kept::default()
+    };
+    let parts = HomeParts::of(place, Some(locks), pop, good, units, &kept)?;
     if parts.units() < units {
         return Err(missing_data(
             "trade.wage".into(),

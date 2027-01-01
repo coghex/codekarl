@@ -46,6 +46,7 @@ fn inland_place(
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        food_day: food_plan::FoodDay::default(),
         salted_meat_orders: 0,
     }
 }
@@ -129,6 +130,7 @@ fn a_farm_keeps_its_owners_fresh_fish_and_the_rent_basket_holds_fish_with_no_sea
 fn two_places_that_differ_only_in_their_sea_cells_give_the_same_orders_and_basket() {
     let mut rules = tiny_rules();
     rules.goods.push(Good {
+        unmilled_kcal: 0,
         spoil_ppm: 0,
         category: "grain".to_owned(),
         learn_pm: 50,
@@ -332,10 +334,9 @@ fn the_start_up_projection_sees_the_whole_diet_at_a_place_with_no_sea() {
     );
 }
 
-#[test]
-fn fish_demand_opens_no_sea_level_at_a_place_with_no_sea_cell() {
-    let mut rules = tiny_rules();
-    rules.goods.push(Good {
+fn fish_without_nutrients() -> Good {
+    Good {
+        unmilled_kcal: 0,
         spoil_ppm: 0,
         category: "grain".to_owned(),
         learn_pm: 50,
@@ -347,7 +348,6 @@ fn fish_demand_opens_no_sea_level_at_a_place_with_no_sea_cell() {
         iodine_ug: 0,
         vitamin_d_ug: 0,
         calcium_mg: 0,
-
         id: "white_fish".to_owned(),
         tags: Vec::new(),
         supplies: BTreeMap::new(),
@@ -363,7 +363,13 @@ fn fish_demand_opens_no_sea_level_at_a_place_with_no_sea_cell() {
         luxuries_centi: 0,
         base_price: 100,
         pop_limit_milli: 1000,
-    });
+    }
+}
+
+#[test]
+fn fish_demand_opens_no_sea_level_at_a_place_with_no_sea_cell() {
+    let mut rules = tiny_rules();
+    rules.goods.push(fish_without_nutrients());
     rules
         .diet_profiles
         .get_mut("peasant")

@@ -48,7 +48,16 @@ fn authored_empty_barn_starts_with_an_owner_keeper_and_granary_needs_owner() {
     assert!(buildings[0].stock.iter().all(|stock| *stock == 0));
     let oats = good_at(&rules, "oats");
     assert_eq!(
-        route_pop_surplus(&rules, &mut pops, &mut buildings, 0, oats, 2_000).unwrap(),
+        route_pop_surplus(
+            &rules,
+            &food_plan::AlmsDay::default(),
+            &mut pops,
+            &mut buildings,
+            0,
+            oats,
+            2_000
+        )
+        .unwrap(),
         572
     );
     assert_eq!(buildings[0].stock[oats], 1_428);

@@ -23,7 +23,7 @@ mod tests;
 mod turn_demand_tests;
 
 /// With fewer days of food than this, a household bids for food only, plans trips for food only and pays for no repairs.
-pub(crate) const FOOD_DAYS_KEPT: u128 = 20;
+pub(crate) const FOOD_DAYS_KEPT: u64 = 20;
 
 /// Every owner pop's remaining want of each building's herds below standard, `[building][pop][species]` (CK-430): fixed when the
 /// exchange begins, and spent by the animals the pops receive, in the buildings' order.
@@ -211,11 +211,11 @@ pub(crate) fn short_of_food_at_with_deductions(
     place: &PlaceState,
     pop: usize,
     burn: u64,
-    deductions: Option<&[u64]>,
+    deductions: Option<&[crate::home_goods::HomeParts]>,
 ) -> Result<bool, DataError> {
     Ok(
         food_held_with_deductions(rules, place, place, pop, deductions)?
-            < u128::from(burn) * FOOD_DAYS_KEPT,
+            < crate::food_plan::line(rules, place, pop, burn, FOOD_DAYS_KEPT, deductions)?,
     )
 }
 
@@ -230,7 +230,8 @@ pub(crate) fn food_and_line(
     let burn = crate::food_energy::household_burn(rules, place, pop)
         .ok_or_else(|| missing_data("swap.food".into(), "invalid cohort"))?
         .total;
-    Ok((food, u128::from(burn) * FOOD_DAYS_KEPT))
+    let line = crate::food_plan::line(rules, supply, pop, burn, FOOD_DAYS_KEPT, None)?;
+    Ok((food, line))
 }
 
 /// The kcal a pop holds, opened food included.
@@ -248,7 +249,7 @@ fn food_held_with_deductions(
     place: &PlaceState,
     supply: &PlaceState,
     pop: usize,
-    deductions: Option<&[u64]>,
+    deductions: Option<&[crate::home_goods::HomeParts]>,
 ) -> Result<u128, DataError> {
     let overflow = || missing_data("swap.food".into(), "food total overflow");
     let opened = &place.pops[pop].consumption.pantry_kcal;
@@ -256,8 +257,9 @@ fn food_held_with_deductions(
     for (index, good) in rules.goods.iter().enumerate() {
         if good.kcal > 0 {
             let mut held = pop_market_holding(supply, pop, index)?;
-            if let Some(drawn) = deductions.and_then(|rows| rows.get(index)).copied() {
-                held = held.checked_sub(u128::from(drawn)).ok_or_else(overflow)?;
+            if let Some(drawn) = deductions.and_then(|rows| rows.get(index)) {
+                let drawn = u128::from(drawn.units());
+                held = held.checked_sub(drawn).ok_or_else(overflow)?;
             }
             food = held
                 .checked_mul(u128::from(good.kcal))
@@ -1195,6 +1197,11 @@ impl BuildingParts {
             }
         }
         Ok(excluded)
+    }
+
+    /// What a home keeps in its own store and accounts of a grain that must be milled first (CK-894).
+    pub(crate) fn kept_grain(&self, pop: usize, good: usize) -> Result<u128, DataError> {
+        Ok(self.food.home(pop)?.grain.of(good, true).into())
     }
 
     /// Sets what each owner can part with of the food in the buildings by another reading of the homes.

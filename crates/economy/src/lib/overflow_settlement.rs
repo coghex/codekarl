@@ -3,6 +3,7 @@
 use super::{
     BuildingState, CounterBuckets, DataError, Landing, LiveSurplus, PlaceProductionLedger,
     PopState, Reach, Route, Rules, Surplus, add_counter_units, daily_production, food_credit,
+    food_plan::AlmsDay,
     fuel::{Homes, SurplusDay, is_home_fuel},
     give_away, largest_remainder, missing_data, place_surplus, receive_building, record_food_kcal,
     record_shared_food_kcal, record_shared_food_payment, resolve_all_shares, spoilage,
@@ -15,6 +16,7 @@ use super::{
 )]
 pub(super) fn settle_overflow(
     rules: &Rules,
+    alms: &AlmsDay,
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
     source_building: usize,
@@ -25,6 +27,7 @@ pub(super) fn settle_overflow(
 ) -> Result<(), DataError> {
     settle_overflow_tracked(
         rules,
+        alms,
         pops,
         buildings,
         source_building,
@@ -42,6 +45,7 @@ pub(super) fn settle_overflow(
 )]
 pub(super) fn settle_overflow_tracked(
     rules: &Rules,
+    alms: &AlmsDay,
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
     source_building: usize,
@@ -71,6 +75,7 @@ pub(super) fn settle_overflow_tracked(
         .collect::<Result<Vec<_>, DataError>>()?;
     settle_overflow_credited(
         rules,
+        alms,
         pops,
         buildings,
         source_building,
@@ -90,6 +95,7 @@ pub(super) fn settle_overflow_tracked(
 )]
 pub(super) fn settle_overflow_credited(
     rules: &Rules,
+    alms: &AlmsDay,
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
     source_building: usize,
@@ -101,6 +107,7 @@ pub(super) fn settle_overflow_credited(
 ) -> Result<(), DataError> {
     settle_own_output(
         rules,
+        alms,
         pops,
         buildings,
         source_building,
@@ -121,6 +128,7 @@ pub(super) fn settle_overflow_credited(
 )]
 pub(super) fn settle_own_output(
     rules: &Rules,
+    alms: &AlmsDay,
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
     source_building: usize,
@@ -133,6 +141,7 @@ pub(super) fn settle_own_output(
 ) -> Result<(), DataError> {
     let mut settlement = Settlement {
         rules,
+        alms,
         pops,
         buildings,
         source: source_building,
@@ -155,6 +164,7 @@ pub(super) fn settle_own_output(
 /// The settlement of one good from one building.
 struct Settlement<'a> {
     rules: &'a Rules,
+    alms: &'a AlmsDay,
     pops: &'a mut [PopState],
     buildings: &'a mut [BuildingState],
     source: usize,
@@ -183,6 +193,7 @@ impl Settlement<'_> {
         age.set(self.key, lot.spoilage_age);
         let mut goods = LiveSurplus::new(
             self.rules,
+            self.alms,
             self.pops,
             self.buildings,
             self.good,
@@ -231,6 +242,7 @@ impl Settlement<'_> {
         age.set(self.key, pay.spoilage_age);
         let mut goods = LiveSurplus::new(
             self.rules,
+            self.alms,
             self.pops,
             self.buildings,
             self.good,

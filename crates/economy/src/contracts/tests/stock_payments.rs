@@ -233,8 +233,16 @@ fn ck517_shared_barn_deposit_and_contract_receipt_follow_held_shares() {
     assert_eq!(held(&place, 1), 40_600);
     place.pops[0].stock[oats] -= 4;
     assert_eq!(
-        crate::route_pop_surplus(&rules, &mut place.pops, &mut place.buildings, 0, oats, 4)
-            .unwrap(),
+        crate::route_pop_surplus(
+            &rules,
+            &crate::food_plan::AlmsDay::default(),
+            &mut place.pops,
+            &mut place.buildings,
+            0,
+            oats,
+            4
+        )
+        .unwrap(),
         0
     );
     assert_eq!(held(&place, 0), 243_600);
@@ -497,4 +505,126 @@ fn contract_receipts_split_by_shares_and_a_voucher_or_alms_is_not_own_room() {
         (0, 5, 0)
     );
     assert_eq!(place.pops[1].stock[oats], 5);
+}
+
+#[test]
+fn ck894_no_payment_takes_the_grain_of_the_last_resort() {
+    let mut rules = crate::fixtures::rules();
+    let oats = crate::fixtures::good(&rules, "oats");
+    let mut place = crate::fixtures::place(&rules, 2);
+    crate::swap_tests::small(&mut place, 1);
+    for (index, pop) in place.pops.iter_mut().enumerate() {
+        pop.id = u64::try_from(index + 1).unwrap();
+    }
+    place.pops[0].stock[oats] = 1_000;
+    let resource = Resource::Good(u32::try_from(oats).unwrap());
+    let book = ContractBook::default();
+    let state = crate::fixtures::world(vec![place]);
+    let assets = WorldAssets::new(&rules, &state, &book, 0).unwrap();
+    assert_eq!(assets.available(1, resource), Ok(1_000));
+
+    crate::food_plan::tests::mark(&mut rules.goods[oats]);
+    let rules = rules.clone();
+    let locks = PlaceEstateLocks::default();
+    let kept = crate::food_plan::kept_at(&rules, &state.places[0], 0, &locks).unwrap();
+    let kept = kept.of(oats, false);
+    assert!(kept > 0 && kept < 1_000);
+    let mut assets = WorldAssets::new(&rules, &state, &book, 0).unwrap();
+    assert_eq!(assets.available(1, resource), Ok(1_000 - kept));
+    assert_eq!(assets.foods(1), Ok(vec![(resource, 1_000 - kept)]));
+    assert_eq!(assets.transfer(1, 2, resource, 1_000), Ok(1_000 - kept));
+    assert_eq!(assets.state.places[0].pops[0].stock[oats], kept);
+    assert_eq!(assets.transfer(1, 2, resource, 1), Ok(0));
+}
+
+#[test]
+fn ck894_what_another_owner_pays_leaves_a_home_its_own_grain() {
+    use crate::food_plan::reader_tests::case;
+    // Six days are left. The first home has other food for all of them, and the second needs its six of the twelve bushels in the farm.
+    for (held, estate) in [(12, 0), (18, 6)] {
+        let mut case = case(3, 9, 25);
+        let farm = crate::swap_tests::add_building(&case.rules, &mut case.place, "farm", 1);
+        for owner in [0, 1] {
+            crate::swap_tests::own(&mut case.place, farm, owner, 1);
+        }
+        case.place.buildings[farm].stock[case.oats] = held;
+        case.feed(0, 400);
+        let oats = Resource::Good(u32::try_from(case.oats).unwrap());
+        let mut book = ContractBook::default();
+        if estate > 0 {
+            let locked = std::collections::BTreeMap::from([(oats, estate)]);
+            let hold = EstateHold {
+                pop: 3,
+                place: case.place.id.clone(),
+                buildings: std::collections::BTreeMap::from([(
+                    u32::try_from(farm).unwrap(),
+                    locked,
+                )]),
+                ..Default::default()
+            };
+            book.estates.insert(70, hold);
+        }
+        let state = crate::fixtures::world(vec![case.place]);
+        for order in [[1, 2], [2, 1]] {
+            let mut assets = WorldAssets::new(&case.rules, &state, &book, 0).unwrap();
+            for payer in order {
+                let free = if payer == 1 { 6 } else { 0 };
+                assert_eq!(assets.available(payer, oats), Ok(free), "{order:?}");
+                // In two draws, so that the second sees what the first has left.
+                assert_eq!(assets.transfer(payer, 3, oats, 4), Ok(free.min(4)));
+                assert_eq!(assets.available(payer, oats), Ok(free.saturating_sub(4)));
+                assert_eq!(
+                    assets.transfer(payer, 3, oats, 4),
+                    Ok(free.saturating_sub(4))
+                );
+            }
+            let left = assets.state.places[0].buildings[farm].stock[case.oats];
+            assert_eq!(left, held - 6);
+        }
+    }
+}
+
+#[test]
+fn ck894_a_contract_is_paid_from_the_lot_that_is_free() {
+    use crate::food_plan::reader_tests::case;
+    let mut case = case(2, 9, 25);
+    case.rules.goods[case.oats].spoil_ppm = 1_000;
+    let house = crate::swap_tests::storehouse(&case.rules, &mut case.place);
+    case.place.pops[0].stock[case.oats] = 6;
+    crate::swap_tests::account(&mut case.place, house, 0, case.oats, 6);
+    let oats = Resource::Good(u32::try_from(case.oats).unwrap());
+    let state = crate::fixtures::world(vec![case.place]);
+    let mut assets = WorldAssets::new(&case.rules, &state, &ContractBook::default(), 0).unwrap();
+    // Its own store loses more and is eaten first, so the account is free.
+    assert_eq!(assets.available(1, oats), Ok(6));
+    assert_eq!(assets.foods(1).unwrap(), [(oats, 6)]);
+    assert_eq!(assets.transfer(1, 2, oats, 9), Ok(6));
+    assert_eq!(assets.state.places[0].pops[0].stock[case.oats], 6);
+    assert_eq!(assets.available(1, oats), Ok(0));
+}
+
+#[test]
+fn ck894_a_settlement_takes_its_own_holds_with_its_lots() {
+    use crate::food_plan::reader_tests::case;
+    // Six days are left, and the home's farm has ready food for three. Another's estate holds it, and the place has not been told.
+    let mut case = case(3, 9, 25);
+    let farm = crate::swap_tests::add_building(&case.rules, &mut case.place, "farm", 1);
+    crate::swap_tests::own(&mut case.place, farm, 0, 1);
+    case.place.buildings[farm].stock[case.meal] = 3;
+    case.place.pops[0].stock[case.oats] = 10;
+    let [farm, oats, meal] = [farm, case.oats, case.meal].map(|at| u32::try_from(at).unwrap());
+    let locked = std::collections::BTreeMap::from([(Resource::Good(meal), 3)]);
+    let hold = EstateHold {
+        pop: 3,
+        place: case.place.id.clone(),
+        buildings: std::collections::BTreeMap::from([(farm, locked)]),
+        ..Default::default()
+    };
+    let mut book = ContractBook::default();
+    book.estates.insert(70, hold);
+    let state = crate::fixtures::world(vec![case.place]);
+    for (book, free) in [(ContractBook::default(), 7), (book, 4)] {
+        let assets = WorldAssets::new(&case.rules, &state, &book, 0).unwrap();
+        assert_eq!(assets.available(1, Resource::Good(oats)), Ok(free));
+    }
 }

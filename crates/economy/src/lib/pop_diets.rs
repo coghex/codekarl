@@ -82,7 +82,10 @@ impl YearNeeds {
         let keeps = |good| self.foods.keeps(good).is_none_or(|days| days >= KEEPS_DAYS);
         let room = (0..rules.goods.len())
             .map(|good| {
-                if crate::food_lots::is_market_food(rules, &live, good) && keeps(good) {
+                if rules.goods[good].kcal > 0
+                    && crate::food_lots::is_market_food(rules, &live, good)
+                    && keeps(good)
+                {
                     u128::from(rules.goods[good].pop_limit_milli) * u128::from(people) / 1000
                 } else {
                     0

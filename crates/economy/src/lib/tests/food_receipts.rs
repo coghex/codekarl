@@ -74,6 +74,7 @@ fn ck458_payday_records_owner_food_and_stock_wages_in_the_receivers_ring() {
     for (building, good, contributions) in overflow {
         settle_overflow_credited(
             &rules,
+            &food_plan::AlmsDay::default(),
             &mut place.pops,
             &mut place.buildings,
             building,
@@ -247,6 +248,7 @@ fn ck519_owner_make_in_own_storehouse_account_is_not_a_food_receipt() {
     for (building, good, contributions) in pending {
         settle_overflow_credited(
             &rules,
+            &food_plan::AlmsDay::default(),
             &mut place.pops,
             &mut place.buildings,
             building,
@@ -520,6 +522,7 @@ fn drawing_uses_the_pop_account_before_owner_stock_and_communal_account() {
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        food_day: food_plan::FoodDay::default(),
         salted_meat_orders: 0,
     };
     let (owners, mut allowances) = daily_ownership(&mut place, goods).unwrap();

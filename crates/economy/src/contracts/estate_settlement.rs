@@ -349,6 +349,7 @@ fn alms_receivers(
 ) -> Result<Vec<usize>, &'static str> {
     let mut order = crate::alms_order(
         rules,
+        &crate::food_plan::AlmsDay::of(rules, place).map_err(|_| "estate alms day invalid")?,
         &place.pops,
         &crate::storehouse_accounts(&place.buildings),
     )
@@ -654,6 +655,9 @@ fn release_estates(
                     .ok_or("estate loss overflow")?;
             }
         }
+    }
+    for place in &mut next.places {
+        crate::food_plan::renew(rules, place, next_book).map_err(|_| "estate food plan invalid")?;
     }
     Ok(())
 }

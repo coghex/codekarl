@@ -3,6 +3,7 @@
 use super::{
     BTreeMap, BuildingState, DataError, LiveCaps, PlaceProductionLedger, PlaceState, PopState,
     Rules, StorehouseAccounts, bigint, building_room, building_target_cap, food_credit,
+    food_plan::AlmsDay,
     fuel::{Origin, SurplusDay},
     is_craft_workshop, largest_remainder, missing_data, pop_occupied_stock, pop_store_accepts,
     receive_building, receive_pop, receive_storehouse, resolve_owner_shares_for,
@@ -17,10 +18,6 @@ use super::{
 struct AlmsRatio(u128, u128);
 
 impl AlmsRatio {
-    fn below_sixty(&self) -> bool {
-        self.0 / self.1 < 60
-    }
-
     fn compare(&self, other: &Self) -> std::cmp::Ordering {
         if let (Some(left), Some(right)) =
             (self.0.checked_mul(other.1), other.0.checked_mul(self.1))
@@ -40,10 +37,11 @@ pub(super) fn storehouse_accounts(buildings: &[BuildingState]) -> Vec<&Storehous
         .collect()
 }
 
-/// The pops that take alms, in order: labourers, then the pops holding under sixty days of food, the hungriest first.
+/// The pops that take alms, in order: labourers, then the pops short of sixty days of food, the hungriest first.
 /// A pop's food counts its own store, its pantry and its account at every storehouse in `accounts`.
 pub(super) fn alms_order(
     rules: &Rules,
+    alms: &AlmsDay,
     pops: &[PopState],
     accounts: &[&StorehouseAccounts],
 ) -> Result<Vec<usize>, DataError> {
@@ -102,7 +100,7 @@ pub(super) fn alms_order(
         } else {
             AlmsRatio(food, u128::from(people) * 2400)
         };
-        if ratio.below_sixty() {
+        if alms.in_need(index, ratio.0, ratio.1)? {
             hungry.push((ratio, index));
         }
     }
@@ -325,7 +323,8 @@ pub(super) fn give_away(
         }
     });
     split_among(goods, &religious)?;
-    if goods.left() == 0 {
+    // Alms are ready to eat. Grain that must be milled first is none (CK-894).
+    if goods.left() == 0 || goods.rules().goods[goods.good()].is_unmilled() {
         return Ok(());
     }
     for pop in goods.alms_order()? {
@@ -380,6 +379,7 @@ fn split_among(goods: &mut impl Surplus, weighted: &[(usize, u64)]) -> Result<()
 /// A surplus in the live place. It moves the goods' age with them and lists where they landed.
 pub(super) struct LiveSurplus<'a> {
     rules: &'a Rules,
+    alms: &'a AlmsDay,
     pops: &'a mut [PopState],
     buildings: &'a mut [BuildingState],
     good: usize,
@@ -392,6 +392,7 @@ pub(super) struct LiveSurplus<'a> {
 impl<'a> LiveSurplus<'a> {
     pub(super) fn new(
         rules: &'a Rules,
+        alms: &'a AlmsDay,
         pops: &'a mut [PopState],
         buildings: &'a mut [BuildingState],
         good: usize,
@@ -402,6 +403,7 @@ impl<'a> LiveSurplus<'a> {
             .map_err(|_| missing_data("spoilage.route".into(), "good index overflow"))?;
         Ok(Self {
             rules,
+            alms,
             pops,
             buildings,
             good,
@@ -595,7 +597,12 @@ impl Surplus for LiveSurplus<'_> {
     }
 
     fn alms_order(&self) -> Result<Vec<usize>, DataError> {
-        alms_order(self.rules, self.pops, &storehouse_accounts(self.buildings))
+        alms_order(
+            self.rules,
+            self.alms,
+            self.pops,
+            &storehouse_accounts(self.buildings),
+        )
     }
 }
 
@@ -818,7 +825,12 @@ impl Rooms for StandingRooms<'_> {
     fn alms_order(&self, given: &StorehouseAccounts) -> Result<Vec<usize>, DataError> {
         let mut accounts = storehouse_accounts(&self.place.buildings);
         accounts.push(given);
-        alms_order(self.rules, &self.place.pops, &accounts)
+        alms_order(
+            self.rules,
+            &AlmsDay::of(self.rules, self.place)?,
+            &self.place.pops,
+            &accounts,
+        )
     }
 }
 
@@ -852,6 +864,7 @@ pub(super) fn resolve_all_shares(
 /// Place a pop's surplus as far as it goes and return what is lost.
 pub(super) fn route_pop_surplus(
     rules: &Rules,
+    alms: &AlmsDay,
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
     giver: usize,
@@ -860,6 +873,7 @@ pub(super) fn route_pop_surplus(
 ) -> Result<u64, DataError> {
     route_pop_surplus_aged(
         rules,
+        alms,
         pops,
         buildings,
         giver,
@@ -869,8 +883,13 @@ pub(super) fn route_pop_surplus(
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "A surplus goes its way with the day it is given on, its age and its giver."
+)]
 pub(super) fn route_pop_surplus_aged(
     rules: &Rules,
+    alms: &AlmsDay,
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
     giver: usize,
@@ -880,6 +899,7 @@ pub(super) fn route_pop_surplus_aged(
 ) -> Result<u64, DataError> {
     route_pop_surplus_excluding(
         rules,
+        alms,
         pops,
         buildings,
         giver,
@@ -897,6 +917,7 @@ pub(super) fn route_pop_surplus_aged(
 )]
 pub(super) fn route_pop_surplus_excluding(
     rules: &Rules,
+    alms: &AlmsDay,
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
     giver: usize,
@@ -910,7 +931,7 @@ pub(super) fn route_pop_surplus_excluding(
         return Ok(0);
     }
     let shares = resolve_all_shares(pops, buildings)?;
-    let mut goods = LiveSurplus::new(rules, pops, buildings, good, remaining, age)?;
+    let mut goods = LiveSurplus::new(rules, alms, pops, buildings, good, remaining, age)?;
     place_surplus(
         &mut goods,
         &Route {
@@ -926,8 +947,13 @@ pub(super) fn route_pop_surplus_excluding(
 }
 
 /// Place what a pop with nobody left still held, past its accounts, and return what is lost.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "A surplus goes its way with the day it is given on, its age and its giver."
+)]
 pub(super) fn route_past_account(
     rules: &Rules,
+    alms: &AlmsDay,
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
     giver: usize,
@@ -939,7 +965,7 @@ pub(super) fn route_past_account(
         return Ok(0);
     }
     let shares = resolve_all_shares(pops, buildings)?;
-    let mut goods = LiveSurplus::new(rules, pops, buildings, good, remaining, age)?;
+    let mut goods = LiveSurplus::new(rules, alms, pops, buildings, good, remaining, age)?;
     place_surplus(
         &mut goods,
         &Route {
@@ -980,6 +1006,7 @@ pub fn route_daily_raw(
         degree_hours: &place.dh_months,
         days: &place.dh_month_days,
     };
+    let alms = AlmsDay::of(rules, place)?;
     for (good, &units) in output.iter().enumerate() {
         if units == 0 {
             continue;
@@ -994,6 +1021,7 @@ pub fn route_daily_raw(
         };
         settle_own_output(
             rules,
+            &alms,
             &mut place.pops,
             &mut place.buildings,
             source,
@@ -1041,6 +1069,7 @@ pub fn route_daily_recipe(
         degree_hours: &place.dh_months,
         days: &place.dh_month_days,
     };
+    let alms = AlmsDay::of(rules, place)?;
     for (good, &units) in output.iter().enumerate() {
         if units == 0 {
             continue;
@@ -1064,6 +1093,7 @@ pub fn route_daily_recipe(
         lot.own_make = true;
         settle_own_output(
             rules,
+            &alms,
             &mut place.pops,
             &mut place.buildings,
             source,

@@ -951,6 +951,7 @@ fn wage_comparison_excludes_equal_sources_and_orders_below_posted_by_wage_per_he
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        food_day: food_plan::FoodDay::default(),
         salted_meat_orders: 0,
     };
     assert_eq!(pop_wage_per_head(&rules, &place, 0).unwrap(), 100);

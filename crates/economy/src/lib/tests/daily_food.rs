@@ -7,6 +7,7 @@ fn diet_profiles_scale_to_a_thousand_in_good_order_with_fish_kept() {
     let mut rules = tiny_rules();
     rules.goods.extend([
         Good {
+            unmilled_kcal: 0,
             spoil_ppm: 0,
             category: "grain".to_owned(),
             learn_pm: 50,
@@ -36,6 +37,7 @@ fn diet_profiles_scale_to_a_thousand_in_good_order_with_fish_kept() {
             pop_limit_milli: 1000,
         },
         Good {
+            unmilled_kcal: 0,
             spoil_ppm: 0,
             category: "grain".to_owned(),
             learn_pm: 50,
@@ -291,6 +293,7 @@ fn daily_eating_opens_only_whole_goods_and_drifts_needs() {
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            food_day: food_plan::FoodDay::default(),
             salted_meat_orders: 0,
         }],
         trade: TradeCounters::default(),
@@ -345,6 +348,7 @@ fn two_good_food_split_tracks_oats_and_barley_kcal_proportionally() {
 fn zero_population_skips_food_and_ticking_divisions() {
     let mut rules = tiny_rules();
     rules.goods.push(Good {
+        unmilled_kcal: 0,
         spoil_ppm: 0,
         category: "grain".to_owned(),
         learn_pm: 50,
@@ -440,6 +444,7 @@ fn zero_population_skips_food_and_ticking_divisions() {
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            food_day: food_plan::FoodDay::default(),
             salted_meat_orders: 0,
         }],
         trade: TradeCounters::default(),

@@ -327,7 +327,7 @@ impl Receipts {
             }
         }
         let accounts = accounts.iter().chain(given).collect::<Vec<_>>();
-        alms_order(rules, &pops, &accounts)
+        alms_order(rules, &crate::food_plan::AlmsDay::Held, &pops, &accounts)
     }
 
     fn source_received(

@@ -204,6 +204,7 @@ pub(super) fn place_of(
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        food_day: food_plan::FoodDay::default(),
         salted_meat_orders: 0,
     };
     for (id, price) in prices {

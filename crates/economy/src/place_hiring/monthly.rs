@@ -459,6 +459,7 @@ pub(crate) fn monthly_phase_traced(
     let mut rent_received = rent_paid.clone();
     crate::reconcile_intervening_stock(rules, &next, &mut next_production)?;
     let days = ck_sim::days_in_month(input.date.year, input.date.month).map_err(|_| fail())?;
+    let contracts = &next.contracts;
     let rents: Vec<Result<_, DataError>> = next
         .places
         .par_iter_mut()
@@ -476,11 +477,14 @@ pub(crate) fn monthly_phase_traced(
                 .cloned()
                 .ok_or_else(fail)?;
             let lost_before = place_ledger.lost.clone();
+            let locks =
+                crate::contracts::PlaceEstateLocks::snapshot(place, contracts).ok_or_else(fail)?;
             let paid = crate::collect_monthly_rent_traced(
                 rules,
                 place,
                 &fill,
                 u64::from(days),
+                &locks,
                 &mut place_ledger,
             )?;
             let mut received = vec![0; rules.goods.len()];

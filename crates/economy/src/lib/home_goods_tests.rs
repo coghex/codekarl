@@ -132,6 +132,7 @@ const PAYMENTS: [Payment; 2] = [
             rules: &case.rules,
             estate_locks: Some(&case.locks),
             accounts: true,
+            kept: Kept::default(),
         };
         let paid = exchange.pay_source(place, 0, 0, case.oats, units);
         paid.map(|(_, age)| age)
@@ -209,7 +210,15 @@ fn a_payment_that_fails_at_the_last_storehouse_takes_nothing() {
         assert!(pay(&case, &mut place, 5).is_err());
         assert_eq!(place, case.place);
     }
-    let parts = HomeParts::of(&case.place, Some(&case.locks), 0, case.oats, 5).unwrap();
+    let parts = HomeParts::of(
+        &case.place,
+        Some(&case.locks),
+        0,
+        case.oats,
+        5,
+        &Kept::default(),
+    )
+    .unwrap();
     assert_eq!(parts.store, 1);
     assert_eq!(
         parts.accounts,
@@ -254,6 +263,7 @@ fn what_a_home_supplies_to_its_workshops_leaves_its_accounts_alone() {
         rules: &case.rules,
         estate_locks: Some(&case.locks),
         accounts: false,
+        kept: Kept::default(),
     };
     let mut place = case.place.clone();
     assert!(exchange.pay_source(&mut place, 0, 0, case.oats, 2).is_err());

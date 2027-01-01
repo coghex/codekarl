@@ -72,9 +72,14 @@ pub struct Good {
     /// Clothing person-days supplied by one whole unit.
     #[serde(default)]
     pub clothing_person_days: u64,
-    /// Energy in kilocalories per unit.
+    /// Energy in kilocalories per unit as it is eaten at an ordinary meal. Nothing where the good must be milled first.
     #[serde(default)]
     pub kcal: u64,
+    /// The mark of grain for people that must be milled before it is a meal (CK-894): its energy in kilocalories per unit, named here in
+    /// place of `kcal`. So everything that asks for the food of a meal finds none in it, and only what means the grain itself asks for
+    /// [`Good::food_value`]. Its other nutrients stand as they are in the grain.
+    #[serde(default)]
+    pub unmilled_kcal: u64,
     /// Protein in grams per unit.
     #[serde(default)]
     pub protein_g: u64,

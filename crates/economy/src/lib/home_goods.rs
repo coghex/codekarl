@@ -3,13 +3,15 @@
 use crate::{
     DataError, PlaceState,
     contracts::PlaceEstateLocks,
-    debit_storehouse, missing_data,
+    debit_storehouse,
+    food_plan::{GrainPlace, Kept},
+    missing_data,
     spoilage::{Ages, transfer_remainders},
     storehouses,
 };
 
 /// Units of one good that a home gives, by where they lie.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct HomeParts {
     /// Out of its own store.
     pub(crate) store: u64,
@@ -18,14 +20,15 @@ pub(crate) struct HomeParts {
 }
 
 impl HomeParts {
-    /// Up to `units` of a good, as far as the home holds them and no estate does. A source whose age cannot be right is an error, also where
-    /// it gives nothing.
+    /// Up to `units` of a good, as far as the home holds them and no estate does, and without what it has `kept` in each place of a grain
+    /// that must be milled. A source whose age cannot be right is an error, also where it gives nothing.
     pub(crate) fn of(
         place: &PlaceState,
         locks: Option<&PlaceEstateLocks>,
         pop: usize,
         good: usize,
         units: u64,
+        kept: &Kept,
     ) -> Result<Self, DataError> {
         if units == 0 {
             return Ok(Self::default());
@@ -35,7 +38,10 @@ impl HomeParts {
         let free = locks.map_or(Some(held), |locks| {
             locks.personal_available(pop, good, held)
         });
-        let store = free.ok_or_else(fail)?.min(units);
+        let free = free.ok_or_else(fail)?;
+        let store = free
+            .saturating_sub(kept.at(GrainPlace::Store, good))
+            .min(units);
         let key = u32::try_from(good).map_err(|_| fail())?;
         let owner = u32::try_from(pop).map_err(|_| fail())?;
         let sound = |held, ages: Option<&Ages>, problem: &str| {
@@ -61,7 +67,9 @@ impl HomeParts {
             let free = locks.map_or(Some(held), |locks| {
                 locks.account_available(house, pop, good, held)
             });
-            let taken = free.ok_or_else(fail)?.min(left);
+            let free = free.ok_or_else(fail)?;
+            let kept = kept.at(GrainPlace::Account(house), good);
+            let taken = free.saturating_sub(kept).min(left);
             if taken > 0 {
                 parts.accounts.push((house, taken));
                 left -= taken;

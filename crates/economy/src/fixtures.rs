@@ -416,6 +416,7 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
         security: crate::security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        food_day: crate::food_plan::FoodDay::default(),
         salted_meat_orders: 0,
     }
 }

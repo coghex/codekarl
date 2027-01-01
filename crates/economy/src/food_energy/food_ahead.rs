@@ -1,6 +1,10 @@
 //! The food a household can count on by each month's end of the coming year, and the leanest of them (CK-786).
 
 use super::{FoodHistory, nearest};
+use crate::food_plan::{
+    HomePlan, HomeWork, MilledBefore,
+    runs::{Run, Runs},
+};
 use ck_sim::Date;
 
 #[cfg(test)]
@@ -15,9 +19,16 @@ const FORECAST_MONTHS: usize = 12 + MONTH_ENDS;
 /// The fewest days of food that a family keeps when it pays with food for its buildings' tools (CK-833).
 const LEAST_DAYS_TO_HARVEST: u64 = 183;
 
-/// The days from `date`, itself included, to the end of the first month from this one on in which grain comes in. They are never fewer
-/// than half a year and never more than the coming twelve months, which stand also where no month brings grain (CK-833).
+/// The days of food that a family keeps when it pays with food for tools: those to the end of the harvest month, but never fewer than half a
+/// year (CK-833).
 pub(crate) fn days_to_harvest(rules: &crate::Rules, date: Date) -> Option<u64> {
+    let (harvest, year) = harvest_month_end(rules, date)?;
+    Some(harvest.clamp(LEAST_DAYS_TO_HARVEST, year))
+}
+
+/// The days from `date`, itself included, to the end of the first month from this one on in which grain comes in, and those of the coming
+/// twelve months. Where no month brings grain the first are all of the second.
+pub(crate) fn harvest_month_end(rules: &crate::Rules, date: Date) -> Option<(u64, u64)> {
     let grain = rules.seasons.get("grain");
     let mut month = CalendarDay::of(date);
     let (mut days, mut year, mut harvest) = (0, 0, None);
@@ -32,7 +43,7 @@ pub(crate) fn days_to_harvest(rules: &crate::Rules, date: Date) -> Option<u64> {
         }
         month = month.next_month()?;
     }
-    Some(harvest.unwrap_or(year).clamp(LEAST_DAYS_TO_HARVEST, year))
+    Some((harvest.unwrap_or(year), year))
 }
 
 /// Food coming in and food paid out, in whole kcal.
@@ -81,20 +92,60 @@ struct MonthFlow {
 struct Records<'a> {
     received: &'a FoodHistory,
     paid: &'a FoodHistory,
+    /// The deliveries that stand for some flour in the records, and the month that the records are at (CK-894).
+    milled: Option<Milled<'a>>,
+}
+
+/// Deliveries beside the records of their home.
+#[derive(Clone, Copy)]
+struct Milled<'a> {
+    rules: &'a crate::Rules,
+    now: ck_sim::GameTime,
+    month: CalendarDay,
+    work: &'a HomeWork,
 }
 
 impl Records<'_> {
+    /// The flour of the month this many months after this one for which deliveries stand: the kcal on its first day, on its other days, and
+    /// how much the deliveries bring.
+    fn milled(&self, after: usize) -> [u64; 3] {
+        let Some(Milled {
+            rules,
+            now,
+            month: at,
+            work,
+        }) = self.milled
+        else {
+            return [0; 3];
+        };
+        let months = usize::from(at.month) - 1 + after;
+        let year = u16::try_from(months / 12).map_or(u16::MAX, |more| at.year.saturating_add(more));
+        let month = u8::try_from(months % 12 + 1).unwrap_or(0);
+        // What the deliveries bring was checked when the plan was made of them.
+        work.milled(rules, now, (year, month)).unwrap_or([0; 3])
+    }
+
     /// What this month's other days still bring. All of the first day's food is in: payday runs before the first meal.
     fn still_to_come(&self) -> Flow {
+        let received = self.received.still_to_come();
+        let [_, other, brings] = self.milled(0);
         Flow {
-            received: u128::from(self.received.still_to_come()),
+            received: u128::from(received.saturating_sub(other.min(brings))),
             paid: u128::from(self.paid.still_to_come()),
         }
     }
 
     /// The month this many months after this one. The same calendar month stands for it in every year.
     fn month(&self, after: usize) -> MonthFlow {
-        let [received, paid] = [self.received, self.paid].map(|record| record.month_ahead(after));
+        let [mut received, paid] =
+            [self.received, self.paid].map(|record| record.month_ahead(after));
+        // Where the deliveries bring less than that, what came first gives way first: nobody counts on it too early.
+        let [first, other, mut brings] = self.milled(after);
+        for (kcal, milled) in received.iter_mut().zip([first, other]) {
+            let gone = milled.min(brings);
+            brings -= gone;
+            *kcal = kcal.saturating_sub(gone);
+        }
         let flow = |part: usize| Flow {
             received: u128::from(received[part]),
             paid: u128::from(paid[part]),
@@ -106,10 +157,10 @@ impl Records<'_> {
     }
 }
 
-/// A cargo on its way home, and the day it arrives where that is known.
-#[derive(Clone, Copy)]
+/// A cargo on its way home, and the day it arrives where that is known. Food that may be lost is less than nothing on its day.
+#[derive(Clone, Copy, Debug)]
 struct Cargo {
-    kcal: u128,
+    kcal: i128,
     arrives: Option<CalendarDay>,
 }
 
@@ -178,15 +229,13 @@ struct Point {
     /// Days from today to that day, both included.
     days: u64,
     flow: Flow,
-    cargo: u128,
+    cargo: i128,
 }
 
 impl Point {
     /// All the food that comes by then, less what is paid out.
     fn coming(&self) -> Option<i128> {
-        self.flow
-            .net()?
-            .checked_add(i128::try_from(self.cargo).ok()?)
+        self.flow.net()?.checked_add(self.cargo)
     }
 }
 
@@ -234,14 +283,27 @@ impl FoodAhead {
     /// over, and that morning reads as its last day.
     #[must_use]
     pub fn of(rules: &crate::Rules, place: &crate::PlaceState, pop: usize) -> Option<Self> {
+        Self::after(rules, place, pop, None, None)
+    }
+
+    /// The same with the home's `lots` in the buildings as a stage has divided them, and once these have left its own store and accounts.
+    pub(crate) fn after(
+        rules: &crate::Rules,
+        place: &crate::PlaceState,
+        pop: usize,
+        lots: Option<&crate::food_lots::FoodLots>,
+        drawn: Option<&[crate::home_goods::HomeParts]>,
+    ) -> Option<Self> {
         let today = place.now.date().ok()?;
-        let records = records(place, pop)?;
+        let plan = HomePlan::of_all(rules, place, pop, lots, drawn).ok()?;
+        let work = plan.as_ref().map(|plan| plan.work());
+        let records = records(rules, place, pop, today, work)?;
         Self::build(
             record_day(&records, today)?,
             &records,
             0,
             records.still_to_come(),
-            &cargoes(rules, place, pop, today)?,
+            &all_cargoes(rules, place, pop, today, plan.as_deref())?,
         )
     }
 
@@ -274,6 +336,7 @@ impl FoodAhead {
             // Empty, and so without any memory of its own, in a month no cargo arrives in.
             let mut last_days = cargoes
                 .iter()
+                .filter(|cargo| cargo.kcal > 0)
                 .filter_map(|cargo| cargo.arrives)
                 .filter(|day| (day.year, day.month) == (from.year, from.month))
                 .filter(|day| day.day > from.day)
@@ -319,7 +382,7 @@ impl FoodAhead {
                     food,
                     received: point.flow.received,
                     paid: point.flow.paid,
-                    cargo: point.cargo,
+                    cargo: u128::try_from(point.cargo.max(0)).ok()?,
                 });
             }
         }
@@ -342,7 +405,7 @@ impl FoodAhead {
     /// All the cargo that comes within the view.
     #[cfg(test)]
     pub(crate) fn cargo(&self) -> u128 {
-        self.points.last().unwrap().cargo
+        u128::try_from(self.points.last().unwrap().cargo).unwrap()
     }
 
     /// One day a year on, with nothing coming but this cargo.
@@ -358,18 +421,51 @@ impl FoodAhead {
             points: vec![Point {
                 days,
                 flow: Flow::default(),
-                cargo,
+                cargo: i128::try_from(cargo).unwrap(),
             }],
         }
     }
 }
 
-fn records(place: &crate::PlaceState, pop: usize) -> Option<Records<'_>> {
-    let consumption = &place.pops.get(pop)?.consumption;
-    Some(Records {
-        received: &consumption.food_history,
-        paid: &consumption.food_out_history,
-    })
+fn records<'a>(
+    rules: &'a crate::Rules,
+    place: &'a crate::PlaceState,
+    pop: usize,
+    today: Date,
+    work: Option<&'a HomeWork>,
+) -> Option<Records<'a>> {
+    let state = &place.pops.get(pop)?.consumption;
+    let mut records = Records {
+        received: &state.food_history,
+        paid: &state.food_out_history,
+        milled: None,
+    };
+    if let Some(work) = work.filter(|work| !work.milled.is_empty()) {
+        records.milled = Some(Milled {
+            rules,
+            now: place.now,
+            month: record_day(&records, today)?,
+            work,
+        });
+    }
+    Some(records)
+}
+
+/// Whether a home's record of the food received holds this flour in its month.
+pub(crate) fn holds_milled(
+    rules: &crate::Rules,
+    place: &crate::PlaceState,
+    row: &MilledBefore,
+) -> bool {
+    let held = || {
+        let today = place.now.date().ok()?;
+        let records = records(rules, place, row.pop, today, None)?;
+        let now = record_day(&records, today)?.month;
+        let after = (usize::from(row.month) + 12 - usize::from(now)) % 12;
+        let [first, other] = records.received.month_ahead(after);
+        Some(row.first <= first && row.other <= other)
+    };
+    held().unwrap_or(false)
 }
 
 /// The day the records are at. They turn to a new month at its payday, on the noon of the first. The record of a household that
@@ -384,11 +480,11 @@ fn record_day(records: &Records<'_>, today: Date) -> Option<CalendarDay> {
 }
 
 /// Food in cargo that has arrived by the end of a day, and in cargo with no known arrival.
-fn arrived(cargoes: &[Cargo], by: CalendarDay) -> Option<u128> {
+fn arrived(cargoes: &[Cargo], by: CalendarDay) -> Option<i128> {
     cargoes
         .iter()
         .filter(|cargo| cargo.arrives.is_none_or(|day| day <= by))
-        .try_fold(0_u128, |sum, cargo| sum.checked_add(cargo.kcal))
+        .try_fold(0_i128, |sum, cargo| sum.checked_add(cargo.kcal))
 }
 
 /// The food in a household's cargoes on their way home, without supplies and without outbound wants. A load without food is none of them:
@@ -405,7 +501,7 @@ fn cargoes(
         if !super::brings_food_home(trip, pop) {
             continue;
         }
-        let kcal = super::cargo_kcal(rules, trip)?;
+        let kcal = i128::try_from(super::cargo_kcal(rules, trip)?).ok()?;
         if kcal == 0 {
             continue;
         }
@@ -415,9 +511,139 @@ fn cargoes(
             .and_then(|hours| now.checked_add(hours))
             .and_then(|hours| ck_sim::GameTime::from_hours(hours).date().ok())
             .map(CalendarDay::of);
-        out.push(Cargo { kcal, arrives });
+        // Where homes plan their flour and their grain, nobody counts on a cargo that may come at any time (CK-894).
+        if arrives.is_some() || !rules.milling_active() {
+            out.push(Cargo { kcal, arrives });
+        }
     }
     Some(out)
+}
+
+/// The same with the flour of the deliveries that stand in the home's plan, each on the day whose meals can first use it, and with what may be
+/// lost of all the home's food, held or coming, before it is eaten (CK-894). The losses stand on the days that a household looks ahead to.
+fn all_cargoes(
+    rules: &crate::Rules,
+    place: &crate::PlaceState,
+    pop: usize,
+    today: Date,
+    plan: Option<&HomePlan>,
+) -> Option<Vec<Cargo>> {
+    let mut out = cargoes(rules, place, pop, today)?;
+    let Some(plan) = plan else {
+        return Some(out);
+    };
+    let now = ck_sim::GameTime::from_date(today).ok()?.hours();
+    let mut add = |day: u64, kcal: i128| {
+        let hours = now.checked_add(day.checked_mul(24)?)?;
+        // Nobody looks past the last day of the calendar.
+        if let Ok(day) = ck_sim::GameTime::from_hours(hours).date() {
+            out.push(Cargo {
+                kcal,
+                arrives: Some(CalendarDay::of(day)),
+            });
+        }
+        Some(())
+    };
+    for delivery in &plan.work().deliveries {
+        let kcal = rules.goods.get(delivery.good)?.kcal;
+        let kcal = i128::from(delivery.bags).checked_mul(kcal.into())?;
+        add(delivery.by.into(), kcal)?;
+    }
+    let mut ends = Vec::with_capacity(MONTH_ENDS + out.len());
+    let today = CalendarDay::of(today);
+    let (mut from, mut before) = (today, 0_u64);
+    for _ in 0..MONTH_ENDS {
+        let end = from.month_end()?;
+        for day in out.iter().filter_map(|cargo| cargo.arrives) {
+            if (day.year, day.month) == (from.year, from.month) && day.day > from.day {
+                ends.push((
+                    before + u64::from(day.day - 1 - from.day),
+                    day.day - 1,
+                    from,
+                ));
+            }
+        }
+        let last = u64::from(end.day - from.day);
+        ends.push((before + last, end.day, from));
+        before += last + 1;
+        from = from.next_month()?;
+    }
+    ends.sort_unstable();
+    ends.dedup();
+    let days: Vec<u64> = ends.iter().map(|end| end.0).collect();
+    let mut known = 0_i128;
+    for ((_, day, month), lost) in ends.into_iter().zip(plan.lost(&days).ok()?) {
+        let lost = i128::try_from(lost).ok()?;
+        if lost != known {
+            out.push(Cargo {
+                kcal: known.checked_sub(lost)?,
+                arrives: Some(CalendarDay { day, ..month }),
+            });
+            known = lost;
+        }
+    }
+    Some(out)
+}
+
+/// The coming `days` of a household, today included, in runs on which its food comes in evenly, without the flour of accepted deliveries
+/// (CK-894). A cargo is counted from the day it arrives, and one with no known arrival not at all. On the first of a month before its payday the new month's first food is still to come.
+pub(crate) fn runs(
+    rules: &crate::Rules,
+    place: &crate::PlaceState,
+    pop: usize,
+    days: u64,
+    work: &HomeWork,
+) -> Option<Runs> {
+    let today = place.now.date().ok()?;
+    let cargoes = cargoes(rules, place, pop, today)?;
+    let records = records(rules, place, pop, today, Some(work))?;
+    let mut from = CalendarDay::of(today);
+    let mut after = usize::from(record_day(&records, today)? != from);
+    let mut arrivals = Vec::new();
+    let mut runs = Vec::new();
+    let mut before = 0_u64;
+    while before < days {
+        let month = if after == 0 {
+            MonthFlow {
+                first: Flow::default(),
+                other: records.still_to_come(),
+            }
+        } else {
+            records.month(after)
+        };
+        let end = from.month_end()?;
+        for cargo in &cargoes {
+            let Some(day) = cargo.arrives else { continue };
+            let overdue = before == 0 && day < from;
+            if overdue || (from..=end).contains(&day) {
+                let on = before + u64::from(day.day.saturating_sub(from.day)) * u64::from(!overdue);
+                arrivals.push((on, cargo.kcal));
+            }
+        }
+        let mut length = u64::from(end.day - from.day) + 1;
+        before += length;
+        if from.day == 1 {
+            runs.push(Run {
+                days: 1,
+                first: month.first.net()?,
+                spread: 0,
+            });
+            length -= 1;
+        }
+        runs.push(Run {
+            days: length,
+            first: 0,
+            spread: month.other.net()?,
+        });
+        after += 1;
+        from = from.next_month()?;
+    }
+    let mut runs = Runs(runs);
+    runs.end_after(days)?;
+    for (day, kcal) in arrivals {
+        runs.add(day, kcal)?;
+    }
+    Some(runs)
 }
 
 /// A household's figure for the first of each coming month, after that morning's payday and before that day's meal, in whole
@@ -432,8 +658,10 @@ pub(super) fn year_ahead(
     daily_eaten: u64,
     held: u128,
 ) -> Option<Vec<(u16, u8, i64)>> {
-    let records = records(place, pop)?;
-    let cargoes = cargoes(rules, place, pop, today)?;
+    let plan = HomePlan::of_all(rules, place, pop, None, None).ok()?;
+    let work = plan.as_ref().map(|plan| plan.work());
+    let records = records(rules, place, pop, today, work)?;
+    let cargoes = all_cargoes(rules, place, pop, today, plan.as_deref())?;
     first_days(
         &records,
         cargoes,
@@ -520,7 +748,7 @@ fn first_days(
         on_the_way = later;
         holding = holding
             .checked_add(month_net)?
-            .checked_add(i128::try_from(arrived(&home, end)?).ok()?)?
+            .checked_add(arrived(&home, end)?)?
             .checked_sub(
                 i128::from(daily_eaten).checked_mul(i128::from(end.day - before.day) + 1)?,
             )?

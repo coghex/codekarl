@@ -139,10 +139,8 @@ pub(crate) struct Taken {
 /// Forecasts call it on a copy, so it records no workshop earnings; the job that really loads does. A vehicle order (`for_vehicle`) may
 /// take the household's own animals whatever its standing asks and the herd normally keeps (CK-731). Food in the buildings comes from
 /// its owner's own lots in `store`, above what the home counts on, and is taken off them (CK-810).
-#[expect(
-    clippy::too_many_lines,
-    reason = "Collection keeps each locked source and its transfer together."
-)]
+///
+/// Grain that must be milled is taken last, against what the home needs of it then: the food that the job takes feeds nobody (CK-894).
 #[expect(
     clippy::too_many_arguments,
     reason = "The job's existing holding and age are needed for each source transfer."
@@ -160,12 +158,110 @@ pub(crate) fn take(
     for_vehicle: bool,
     store: &mut FoodStore<'_>,
 ) -> Result<Taken, DataError> {
+    let none = crate::food_plan::Kept::default();
+    if !wants_grain(rules, goods) {
+        return take_part(
+            rules,
+            place,
+            prices,
+            pop,
+            goods,
+            animals,
+            locks,
+            job_stock,
+            job_age,
+            for_vehicle,
+            store,
+            &none,
+        );
+    }
+    let part = |grain: bool| -> Vec<u64> {
+        let rows = goods.iter().zip(&rules.goods);
+        rows.map(|(&units, good)| {
+            if good.is_unmilled() == grain {
+                units
+            } else {
+                0
+            }
+        })
+        .collect()
+    };
+    let mut taken = take_part(
+        rules,
+        place,
+        prices,
+        pop,
+        &part(false),
+        animals,
+        locks,
+        job_stock,
+        job_age,
+        for_vehicle,
+        store,
+        &none,
+    )?;
+    let kept = {
+        let view = locks
+            .supply_view(place, rules)
+            .ok_or_else(|| missing_data("trade.take".into(), "invalid estate locks"))?;
+        crate::food_plan::kept_with(rules, &view, pop, &store.lots)?
+    };
+    let no_animals = vec![0; animals.len()];
+    let grain = take_part(
+        rules,
+        place,
+        prices,
+        pop,
+        &part(true),
+        &no_animals,
+        locks,
+        job_stock,
+        job_age,
+        for_vehicle,
+        store,
+        &kept,
+    )?;
+    for (sum, units) in taken.goods.iter_mut().zip(grain.goods) {
+        *sum += units;
+    }
+    taken.drawn.extend(grain.drawn);
+    Ok(taken)
+}
+
+/// Whether any of `goods` is grain that must be milled.
+fn wants_grain(rules: &Rules, goods: &[u64]) -> bool {
+    let mut rows = goods.iter().zip(&rules.goods);
+    rows.any(|(&units, good)| units > 0 && good.is_unmilled())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Collection keeps each locked source and its transfer together."
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The job's existing holding and age are needed for each source transfer."
+)]
+fn take_part(
+    rules: &Rules,
+    place: &mut PlaceState,
+    prices: &[u64],
+    pop: usize,
+    goods: &[u64],
+    animals: &[u64],
+    locks: &crate::contracts::PlaceEstateLocks,
+    job_stock: &[u64],
+    job_age: &mut crate::spoilage::Ages,
+    for_vehicle: bool,
+    store: &mut FoodStore<'_>,
+    grain: &crate::food_plan::Kept,
+) -> Result<Taken, DataError> {
     let mut drawn = Vec::new();
     let mut got = vec![0_u64; goods.len()];
     let mut head = vec![0_u64; animals.len()];
     let mut fleece = BTreeMap::<String, u64>::new();
     for (good, &lack) in goods.iter().enumerate() {
-        let parts = HomeParts::of(place, Some(locks), pop, good, lack)?;
+        let parts = HomeParts::of(place, Some(locks), pop, good, lack, grain)?;
         parts.take(place, pop, good, job_stock[good], job_age)?;
         crate::fuel::debit_comfort_first(rules, &mut place.pops[pop], good, parts.store);
         got[good] = parts.units();
@@ -460,7 +556,14 @@ fn preview_home_parts(
     let age_fail = || missing_data("home.goods".into(), "invalid holding or its age");
     let short = || missing_data("home.goods".into(), "the home holds too little");
     for (good, &lack) in goods.iter().enumerate() {
-        let parts = HomeParts::of(place, Some(locks), pop, good, lack)?;
+        let parts = HomeParts::of(
+            place,
+            Some(locks),
+            pop,
+            good,
+            lack,
+            &crate::food_plan::Kept::default(),
+        )?;
         if parts.units() > 0 {
             for (source, moved) in parts.sources(place, pop, good).ok_or_else(age_fail)? {
                 let to = (got[good], job_age[good]);
@@ -559,7 +662,7 @@ fn preview_food_after(
         return Ok(None);
     }
     let short = || missing_data("home.goods".into(), "the home holds too little");
-    let mut deductions = vec![0_u64; goods.len()];
+    let mut deductions = vec![HomeParts::default(); goods.len()];
     for good in (0..goods.len()).filter(|&good| is_deducted(good) && got[good] > 0) {
         let parts = &own[good];
         if supply_view.pops[pop]
@@ -582,7 +685,7 @@ fn preview_food_after(
                 return Err(short());
             }
         }
-        deductions[good] = got[good];
+        deductions[good].clone_from(parts);
     }
     Ok(Some(homes.spare_after_deductions(
         rules,
@@ -591,6 +694,42 @@ fn preview_food_after(
         taste,
         &deductions,
     )?))
+}
+
+/// What [`take`] gives a new job of these needs, and the ages of its goods, on a copy of the place. The previews use it where a job wants
+/// grain that must be milled, which depends on what the other goods leave the home (CK-894).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "It takes what the two previews take."
+)]
+pub(crate) fn try_take(
+    rules: &Rules,
+    place: &PlaceState,
+    prices: &[u64],
+    pop: usize,
+    goods: &[u64],
+    animals: &[u64],
+    locks: &crate::contracts::PlaceEstateLocks,
+    for_vehicle: bool,
+    homes: &PlaceFood,
+    taste: Option<&crate::TasteSnapshot<'_>>,
+) -> Result<(Taken, crate::spoilage::Ages), DataError> {
+    let mut place = place.clone();
+    let mut ages = crate::spoilage::Ages::default();
+    let taken = take(
+        rules,
+        &mut place,
+        prices,
+        pop,
+        goods,
+        animals,
+        locks,
+        &vec![0; goods.len()],
+        &mut ages,
+        for_vehicle,
+        &mut homes.store(taste),
+    )?;
+    Ok((taken, ages))
 }
 
 /// Read-only preview of the spoilage ages [`take`] with `for_vehicle == false`, zero animals, and
@@ -616,6 +755,13 @@ pub(crate) fn preview_take_ages(
     homes: &PlaceFood,
     taste: Option<&crate::TasteSnapshot<'_>>,
 ) -> Result<crate::spoilage::Ages, DataError> {
+    if wants_grain(rules, goods) {
+        let animals = vec![0; rules.herd_species.len()];
+        let tried = try_take(
+            rules, place, prices, pop, goods, &animals, locks, false, homes, taste,
+        );
+        return tried.map(|(_, ages)| ages);
+    }
     let foods = foods(rules);
     let (own, mut got, mut job_age, account_drawn) = preview_home_parts(place, locks, pop, goods)?;
     // Mirror `trade::take`'s post-withdrawal `locks.supply_view` check before checking remaining
@@ -788,6 +934,12 @@ pub(crate) fn preview_take_for_vehicle(
     homes: &PlaceFood,
     taste: Option<&crate::TasteSnapshot<'_>>,
 ) -> Result<(Vec<u64>, Vec<u64>), DataError> {
+    if wants_grain(rules, goods) {
+        let tried = try_take(
+            rules, place, prices, pop, goods, animals, locks, true, homes, taste,
+        );
+        return tried.map(|(taken, _)| (taken.goods, taken.animals));
+    }
     let foods = foods(rules);
     let mut head = vec![0_u64; animals.len()];
     let mut fleece = BTreeMap::<usize, u64>::new();

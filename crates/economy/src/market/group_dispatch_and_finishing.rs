@@ -318,6 +318,7 @@ pub(super) fn finish_place_visitors_with_mode(
         estate_locks: Some(&locks),
         rules,
         accounts: true,
+        kept: crate::food_plan::Kept::default(),
     };
     let goods = rules.goods.len();
     let visitors = std::mem::take(&mut day.visitors);

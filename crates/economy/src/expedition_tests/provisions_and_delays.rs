@@ -883,3 +883,27 @@ fn ck622_returned_opened_food_reconciles_separately_from_whole_goods() {
     );
     assert!(segments.iter().all(daily_ledger::Segment::reconciles));
 }
+
+#[test]
+fn ck894_a_crew_cannot_eat_grain_that_must_be_milled() {
+    let eaten = |marked: bool| {
+        let mut rules = herd_rules();
+        let mut state = two_places(&mut rules);
+        let plan = the_plan(&rules, 30, 5);
+        let departure = hours(at(10, 5));
+        state
+            .order_trade(&rules, 0, PEASANT, plan, departure)
+            .unwrap();
+        tick(&rules, &mut state, at(10, 5));
+        let oats = good(&rules, "oats");
+        let before = trip_expedition(&state).supplies[oats];
+        assert!(before > 0);
+        if marked {
+            food_plan::tests::mark(&mut rules.goods[oats]);
+        }
+        expedition::feed(&rules, &mut state.places[0], hours(at(10, 18))).unwrap();
+        before - trip_expedition(&state).supplies[oats]
+    };
+    assert!(eaten(false) > 0);
+    assert_eq!(eaten(true), 0);
+}

@@ -23,6 +23,7 @@ const AMPLE: u32 = 400;
 
 fn good(id: &str, hunger: u32, niceties: u32, base_price: u64, fuel: bool) -> Good {
     Good {
+        unmilled_kcal: 0,
         spoil_ppm: 0,
         category: "grain".to_owned(),
         learn_pm: 50,

@@ -442,3 +442,93 @@ fn ck790_a_dairy_is_brought_what_its_owner_has_beyond_its_year_of_salt() {
         assert_eq!(place.pops[PEASANT].stock[salt], pounds - sent);
     }
 }
+
+/// A home whose grain must be milled, with brewers that want barley. A unit of barley is a day's food and nobody has any other.
+fn barley_days(units: [u64; 2], spoil: u32) -> (Rules, PlaceState, usize, [usize; 2], usize) {
+    let mut rules = crate::fixtures::rules();
+    let [oats, barley] = ["oats", "barley"].map(|id| good(&rules, id));
+    crate::food_plan::tests::mark(&mut rules.goods[oats]);
+    for diet in rules.diet_profiles.values_mut() {
+        *diet = BTreeMap::from([("honey".to_owned(), 1000)]);
+    }
+    let mut place = place_of(&rules, 1);
+    let burn = crate::food_energy::household_burn(&rules, &place, PEASANT).unwrap();
+    let item = &mut rules.goods[barley];
+    (item.kcal, item.spoil_ppm, item.volume_ml) = (burn.total, spoil, 1);
+    let rules = rules.clone();
+    let store = owned(&rules, &mut place, "barn", 20, PEASANT);
+    let brewers = [(); 2].map(|()| maker(&rules, &mut place, "farm", "brewing", PEASANT));
+    let home = &mut place.pops[PEASANT];
+    for (good, item) in rules.goods.iter().enumerate() {
+        if item.food_value() > 0 {
+            home.stock[good] = 0;
+            home.consumption.pantry_kcal[good] = 0;
+        }
+    }
+    (home.stock[barley], place.buildings[store].stock[barley]) = (units[0], units[1]);
+    (rules, place, store, brewers, barley)
+}
+
+#[test]
+fn ck894_an_owner_sends_its_workshops_no_food_of_its_twenty_days() {
+    // However the units lie in its own store and its store, twenty of them stay, and two workshops together get no more than the rest.
+    for (units, spoil) in [
+        ([1, 20], 0),
+        ([20, 1], 0),
+        ([1, 25], 0),
+        ([13, 12], 0),
+        ([6, 24], 9_000),
+    ] {
+        let (rules, mut place, store, brewers, barley) = barley_days(units, spoil);
+        assert!(
+            brewers
+                .iter()
+                .all(|&at| room(&rules, &place, at, barley) > 10)
+        );
+        let days = |place: &PlaceState| {
+            let plan = crate::food_plan::HomePlan::of(&rules, place, PEASANT, None, None);
+            let plan = plan.unwrap().unwrap();
+            assert!(plan.gaps(20).unwrap().is_empty(), "{units:?}");
+            plan
+        };
+        let before = days(&place);
+        step(&rules, &mut place);
+        let sent: u64 = brewers.iter().map(|&at| held(&place, at, barley)).sum();
+        let left = place.pops[PEASANT].stock[barley] + held(&place, store, barley);
+        assert_eq!(left + sent, units[0] + units[1]);
+        assert!(before.feeds(20, &[(barley, sent)]).unwrap());
+        if spoil == 0 {
+            assert!(left >= 20, "{units:?}");
+        }
+        // What it has sent is gone, and it still has its days.
+        days(&place);
+    }
+}
+
+#[test]
+fn ck894_a_home_tries_the_very_number_that_moves() {
+    // Five units at home that lose 5.4 in a hundred a day, and 349 tomorrow. With one kept for today the home is fed. Every other one that
+    // is kept too costs more in losses over the nineteen days than it brings, as they are reckoned.
+    let mut case = crate::food_plan::reader_tests::case(1, 9, 11);
+    case.rules.goods[case.meal].spoil_ppm = 54_000;
+    case.place.pops[0].stock[case.meal] = 5;
+    case.place.pops[0].stock[case.oats] = 70;
+    let bags = case.bags(1, &[(crate::food_plan::GrainPlace::Store, 349)]);
+    assert_eq!(case.accept(&[bags], &[]).unwrap()[0].bags, 349);
+    let plan = crate::food_plan::HomePlan::of(&case.rules, &case.place, 0, None, None).unwrap();
+    let may = |units| {
+        let plan = plan.as_ref().unwrap();
+        plan.feeds(20, &[(case.meal, units)]).unwrap()
+    };
+    assert_eq!([3, 4, 5].map(may), [false, true, false]);
+    let mut home = Home {
+        plan: plan.clone(),
+        ..Home::default()
+    };
+    let spare = |home: &Home, units: u128| home.spare(case.burn, case.meal, units).unwrap();
+    // The receiver has room for four or for three: the four may go, and of three none.
+    assert_eq!([4, 3, 1].map(|room| spare(&home, room)), [4, 0, 0]);
+    // What has been sent counts.
+    home.sent.push((case.meal, 3));
+    assert_eq!([1, 2].map(|room| spare(&home, room)), [1, 1]);
+}

@@ -1535,6 +1535,7 @@ impl Rules {
                 }
             }
         }
+        crate::food_plan::check_marks(self).map_err(|error| refuse(error.entry, error.problem))?;
         for pop_type in &self.pop_types {
             let Some(tiers) = self.comfort_profiles.get(&pop_type.id) else {
                 return Err(refuse(

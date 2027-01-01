@@ -54,6 +54,7 @@ fn home(rules: &Rules, before: &[FoodOrder], class: u128) -> HomeFood {
         barn: vec![0; goods],
         mends: Vec::new(),
         mend_plan: None,
+        grain: crate::food_plan::Kept::default(),
         orders,
         known: Some(Box::new(known)),
     }
@@ -249,6 +250,7 @@ fn ck874_the_steps_are_reckoned_again_for_the_foods_that_are_bought() {
             barn: vec![0; goods],
             mends: mends(mended),
             mend_plan: None,
+            grain: crate::food_plan::Kept::default(),
             orders: Vec::new(),
             known: None,
         };

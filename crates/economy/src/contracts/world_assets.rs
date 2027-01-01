@@ -21,6 +21,9 @@ pub struct WorldAssets<'a> {
     pub(super) locks: Vec<std::collections::BTreeMap<(u32, Resource), u64>>,
     pub(super) made_locks: Vec<std::collections::BTreeMap<(u32, u32), u64>>,
     pub(super) estates: std::collections::BTreeSet<u64>,
+    /// By place, each home's own lots of food in the buildings as the stage opened, less what has been drawn of them since. None where no
+    /// grain must be milled (CK-894).
+    pub(super) lots: Vec<Option<std::sync::Arc<crate::food_lots::FoodLots>>>,
     pub(super) stock_flows: Vec<ContractStockFlow>,
     /// Heads one pop keeps for a renewed contract while its old one is settled.
     pub(super) set_aside: Option<HeadsAside>,
@@ -71,8 +74,19 @@ impl<'a> WorldAssets<'a> {
             .collect::<Option<Vec<_>>>()?;
         let mut locks = Vec::with_capacity(state.places.len());
         let mut made_locks = Vec::with_capacity(state.places.len());
+        let mut lots = Vec::with_capacity(state.places.len());
+        let mut told = Vec::with_capacity(state.places.len());
         for place in &state.places {
             let held = PlaceEstateLocks::snapshot(place, book)?;
+            told.extend(rules.milling_active().then(|| held.clone()));
+            lots.push(if rules.milling_active() {
+                let view = held.supply_view(place, rules)?;
+                let prices = &place.prices_milli;
+                let divided = crate::food_lots::FoodLots::divide(rules, &view, prices).ok()?;
+                Some(std::sync::Arc::new(divided))
+            } else {
+                None
+            });
             locks.push(
                 held.buildings
                     .into_iter()
@@ -91,13 +105,19 @@ impl<'a> WorldAssets<'a> {
             );
         }
         let place_count = state.places.len();
+        let mut state = state.into_owned();
+        // The homes' grain is reckoned with the holds that the lots were divided beside.
+        for (place, held) in state.places.iter_mut().zip(told) {
+            crate::food_plan::tell(rules, place, &held);
+        }
         Some(Self {
             rules,
-            state: state.into_owned(),
+            state,
             stages,
             locks,
             made_locks,
             estates: book.estates.keys().copied().collect(),
+            lots,
             stock_flows: vec![
                 ContractStockFlow {
                     received: vec![0; rules.goods.len()],

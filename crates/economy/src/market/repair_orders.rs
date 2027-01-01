@@ -2,7 +2,7 @@
 
 use super::{BuildingParts, DataError, PlaceEstateLocks, PlaceState, Rules, missing_data};
 use super::{mul_div_floor, own_supply::Limits};
-use crate::swap::FOOD_DAYS_KEPT;
+use crate::{food_plan::HomePlan, swap::FOOD_DAYS_KEPT};
 
 fn overflow() -> DataError {
     missing_data("market.repairs".into(), "repair order overflow")
@@ -12,6 +12,9 @@ fn overflow() -> DataError {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Floors {
     pub(crate) food_kcal: u128,
+    /// The days for which it keeps food, and what it burns on each. Where grain must be milled its food plan says what that takes, whenever
+    /// something is offered or paid (CK-894).
+    food: (u64, u64),
     pub(crate) fuel_milli: u128,
     pub(crate) clothing_tenths: u128,
     /// The good bought as a tool for work, if it is one. A household short of food still pays for that with what is no food, and never
@@ -20,6 +23,40 @@ pub(crate) struct Floors {
 }
 
 impl Floors {
+    /// The payer's food plan as the place stands now. What estates hold the place knows itself. None where no grain must be milled.
+    fn plan(
+        &self,
+        rules: &Rules,
+        place: &PlaceState,
+        pop: usize,
+    ) -> Result<Option<std::sync::Arc<HomePlan>>, DataError> {
+        if !rules.milling_active() {
+            return Ok(None);
+        }
+        HomePlan::burning(rules, place, pop, None, None, self.food.1).map(Some)
+    }
+
+    /// Whether the payer can give all of this basket and still eats on all the days for which it keeps food. One that is short already gives
+    /// no food at all.
+    pub(crate) fn allow(
+        &self,
+        rules: &Rules,
+        place: &PlaceState,
+        pop: usize,
+        basket: &[(usize, u64)],
+    ) -> Result<bool, DataError> {
+        if !rules.milling_active() {
+            return Ok(true);
+        }
+        let food = basket.iter().filter(|row| rules.goods[row.0].kcal > 0);
+        let food: Vec<_> = food.copied().collect();
+        if food.is_empty() {
+            return Ok(true);
+        }
+        let plan = self.plan(rules, place, pop)?;
+        plan.map_or(Ok(true), |plan| plan.feeds(self.food.0, &food))
+    }
+
     pub(crate) fn new(rules: &Rules, place: &PlaceState, pop: usize) -> Result<Self, DataError> {
         Self::keeping(rules, place, pop, FOOD_DAYS_KEPT, None)
     }
@@ -31,14 +68,14 @@ impl Floors {
         pop: usize,
         (tool, days): (usize, u64),
     ) -> Result<Self, DataError> {
-        Self::keeping(rules, place, pop, days.into(), Some(tool))
+        Self::keeping(rules, place, pop, days, Some(tool))
     }
 
     fn keeping(
         rules: &Rules,
         place: &PlaceState,
         pop: usize,
-        food_days: u128,
+        food_days: u64,
         tool: Option<usize>,
     ) -> Result<Self, DataError> {
         let household = &place.pops[pop];
@@ -54,9 +91,8 @@ impl Floors {
             mul_div_floor(year, u128::from(share_pm), 1000).ok_or_else(overflow)
         };
         Ok(Self {
-            food_kcal: u128::from(burn)
-                .checked_mul(food_days)
-                .ok_or_else(overflow)?,
+            food_kcal: u128::from(burn) * u128::from(food_days),
+            food: (food_days, burn),
             fuel_milli: near(
                 crate::fuel::fuel_year_target(rules, place, household)?,
                 rules.fuel_near_pm,
@@ -79,7 +115,8 @@ impl Purse {
     /// Works the list out from what the household holds now, excluding first foods from repair/tool payments (CK-834), or gives
     /// nothing when it is short of food, fuel or clothing. For a tool, a household short of food has a list without any.
     ///
-    /// All of the list can be given at once and the household still keeps its floors, so any part of it is safe to give.
+    /// All of the list can be given at once and the household still keeps its floors. Where grain must be milled that need not be so for each
+    /// part of it, so a basket is tried again when it is paid.
     pub(crate) fn new(
         rules: &Rules,
         place: &PlaceState,
@@ -116,7 +153,11 @@ impl Purse {
         let fuel = crate::fuel::fuel_holding(rules, &stock, state.hearth_milli)?;
         let worn = household.clothing_state.balance_tenths;
         let clothing = crate::clothing::holding(rules, &stock, worn)?;
-        let hungry = food < floors.food_kcal;
+        let plan = floors.plan(rules, place, pop)?;
+        let hungry = match &plan {
+            Some(plan) => !plan.feeds(floors.food.0, &[])?,
+            None => food < floors.food_kcal,
+        };
         if (hungry && floors.tool.is_none())
             || fuel.saturating_sub(comfort) < floors.fuel_milli
             || clothing < floors.clothing_tenths
@@ -130,23 +171,36 @@ impl Purse {
             vec![false; own.len()]
         };
         let prices = &place.prices_milli;
-        let mut foods = (0..own.len())
-            .filter(|&good| kcal(good) > 0 && !excluded[good])
-            .collect::<Vec<_>>();
+        let foods = (0..own.len()).filter(|&good| kcal(good) > 0 && !excluded[good]);
+        let mut foods = foods.collect::<Vec<_>>();
         foods.sort_by(|&a, &b| {
             (u128::from(prices[b]) * kcal(a))
                 .cmp(&(u128::from(prices[a]) * kcal(b)))
                 .then(a.cmp(&b))
         });
-        let mut free = food.saturating_sub(floors.food_kcal);
-        for good in foods {
-            own[good] = own[good].min(free / kcal(good));
-            free -= own[good] * kcal(good);
+        // The units of each food that may be given, where the food plan says it: of its own and of its parts in the buildings.
+        let mut most = vec![u128::MAX; own.len()];
+        if let Some(plan) = &plan {
+            let mut given = Vec::with_capacity(foods.len());
+            for &good in &foods {
+                let parts = parts.spare.iter().map(|building| building[pop][good]);
+                let units = parts.sum::<u128>().checked_add(own[good]);
+                let units = if hungry { Some(0) } else { units };
+                let units = u64::try_from(units.ok_or_else(overflow)?).unwrap_or(u64::MAX);
+                let units = plan.most(floors.food.0, &given, good, units)?;
+                most[good] = units.into();
+                own[good] = own[good].min(most[good]);
+                given.push((good, units));
+            }
+        } else {
+            let mut free = food.saturating_sub(floors.food_kcal);
+            for &good in &foods {
+                own[good] = own[good].min(free / kcal(good));
+                free -= own[good] * kcal(good);
+            }
         }
-        let kept = floors
-            .fuel_milli
-            .checked_add(comfort)
-            .ok_or_else(overflow)?;
+        let kept = floors.fuel_milli.checked_add(comfort);
+        let kept = kept.ok_or_else(overflow)?;
         let fuel = crate::fuel::fuel_spare(rules, &stock, state.hearth_milli, kept, prices)?;
         let clothing = crate::clothing::spare(rules, &stock, worn, floors.clothing_tenths, prices)?;
         for (good, item) in rules.goods.iter().enumerate() {
@@ -155,6 +209,9 @@ impl Purse {
             }
             if item.clothing_person_days > 0 {
                 own[good] = own[good].min(u128::from(clothing[good]));
+            }
+            if item.is_unmilled() {
+                own[good] = own[good].saturating_sub(parts.kept_grain(pop, good)?);
             }
             if excluded[good] {
                 own[good] = 0;
@@ -170,11 +227,43 @@ impl Purse {
                 }
             }
         }
+        for (units, most) in all.iter_mut().zip(most) {
+            *units = (*units).min(most);
+        }
         if let Some(tool) = floors.tool {
             own[tool] = 0;
             all[tool] = 0;
         }
-        Ok(Some(Self { own, all }))
+        let mut list = Self { own, all };
+        if let Some(plan) = plan.filter(|_| !hungry) {
+            list.leave_fed(&plan, floors.food.0, foods)?;
+        }
+        Ok(Some(list))
+    }
+
+    /// Tries the list again, as it may have become less than what was tried. While it does not pass, the cheapest of the `foods` goes off it:
+    /// they come with the dearest first.
+    fn leave_fed(
+        &mut self,
+        plan: &HomePlan,
+        days: u64,
+        mut foods: Vec<usize>,
+    ) -> Result<(), DataError> {
+        while !foods.is_empty() {
+            let list = foods.iter().map(|&good| {
+                let units = u64::try_from(self.all[good]).map_err(|_| overflow());
+                Ok((good, units?))
+            });
+            let list = list.collect::<Result<Vec<_>, DataError>>()?;
+            if plan.feeds(days, &list)? {
+                break;
+            }
+            if let Some(good) = foods.pop() {
+                self.own[good] = 0;
+                self.all[good] = 0;
+            }
+        }
+        Ok(())
     }
 
     /// The list at base prices, in thousandths, as the day's budgets are counted.

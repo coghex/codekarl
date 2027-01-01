@@ -1,6 +1,6 @@
 //! Integer operations shared by daily spoilage and holding transfers.
 
-const SCALE: u128 = 1_000_000;
+pub(crate) const SCALE: u128 = 1_000_000;
 
 /// Sparse per-good spoilage age for one holding, in millionths of its unit.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

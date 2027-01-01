@@ -67,6 +67,7 @@ pub(crate) fn tiny_rules() -> Rules {
         herd_opening: HerdOpening::default(),
         herd_species: Vec::new(),
         goods: vec![Good {
+            unmilled_kcal: 0,
             spoil_ppm: 0,
             category: "grain".to_owned(),
             learn_pm: 50,
@@ -399,6 +400,7 @@ pub(super) fn daily_accounting_fixture() -> (Rules, EconomyState) {
         ("beeswax", 0, 0, 20, 0, 1_000),
     ] {
         rules.goods.push(Good {
+            unmilled_kcal: 0,
             spoil_ppm: 0,
             category: "grain".to_owned(),
             learn_pm: 50,
@@ -657,6 +659,7 @@ pub(super) fn daily_accounting_fixture() -> (Rules, EconomyState) {
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            food_day: food_plan::FoodDay::default(),
             salted_meat_orders: 0,
         }],
         trade: TradeCounters::default(),
@@ -894,6 +897,7 @@ pub(super) fn reserve_test_place(pop: PopState, buildings: Vec<BuildingState>) -
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        food_day: food_plan::FoodDay::default(),
         salted_meat_orders: 0,
     }
 }

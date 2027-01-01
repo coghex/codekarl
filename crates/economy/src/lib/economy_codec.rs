@@ -341,10 +341,11 @@ impl Canonical for EconomyState {
                 security: security::PlaceRecord::decode(input)?,
                 dug_ground: Vec::decode(input)?,
                 opening_food: Vec::new(),
+                food_day: crate::food_plan::FoodDay::default(),
                 salted_meat_orders: u128::decode(input)?,
             });
         }
-        Ok(Self {
+        let mut state = Self {
             places,
             trade: TradeCounters::decode(input)?,
             next_pop_serial: u64::decode(input)?,
@@ -355,6 +356,14 @@ impl Canonical for EconomyState {
             waters: Waters::decode(input)?,
             contracts: contracts::ContractBook::decode(input)?,
             supper: crate::SupperState::decode(input)?,
-        })
+        };
+        state.tell_supper();
+        for place in &mut state.places {
+            // Locks that do not fit the place are refused where they are used.
+            if let Some(locks) = contracts::PlaceEstateLocks::snapshot(place, &state.contracts) {
+                place.food_day.tell_locks(locks);
+            }
+        }
+        Ok(state)
     }
 }

@@ -1,5 +1,11 @@
 //! Rent collection.
 
+use crate::{
+    food_lots::FoodLots,
+    food_plan::{GrainPlace, Kept},
+    home_goods::HomeParts,
+};
+
 use super::{
     BTreeMap, DataError, HousingFill, PlaceProductionLedger, PlaceState, Rules, food_credit,
     food_target_units, fuel, missing_data, mul_div_floor, record_stock_change,
@@ -90,6 +96,42 @@ struct RentDebit {
     ages: Vec<u128>,
 }
 
+/// A place without what the estates hold, and the homes' lots in its buildings. None where no grain must be milled (CK-894).
+fn grain_view(
+    rules: &Rules,
+    place: &PlaceState,
+    locks: &crate::contracts::PlaceEstateLocks,
+) -> Result<Option<(PlaceState, FoodLots)>, DataError> {
+    if !rules.milling_active() {
+        return Ok(None);
+    }
+    let view = locks
+        .supply_view(place, rules)
+        .ok_or_else(|| missing_data("rent.estate".into(), "invalid estate locks"))?;
+    let lots = FoodLots::divide(rules, &view, &view.prices_milli)?;
+    Ok(Some((view, lots)))
+}
+
+/// The grain that a home keeps once it has paid these units by good. What it pays of the grain itself was free.
+fn kept_beside(
+    rules: &Rules,
+    view: &PlaceState,
+    pop_index: usize,
+    lots: &FoodLots,
+    paid: Option<&[u64]>,
+) -> Result<Kept, DataError> {
+    // Rent is paid out of the home's own store.
+    let ready = paid.map(|paid| {
+        let rows = paid.iter().zip(&rules.goods);
+        rows.map(|(&units, good)| HomeParts {
+            store: if good.is_unmilled() { 0 } else { units },
+            accounts: Vec::new(),
+        })
+        .collect::<Vec<_>>()
+    });
+    crate::food_plan::kept_after(rules, view, pop_index, lots, ready.as_deref())
+}
+
 /// One tenant's snapshot: the rent due for `people` of its pop at the month's basket, the units it
 /// will pay from its store as it stands, its shortfall flag and its counters. The units are debited
 /// later, after every tenant of the building has been read.
@@ -98,25 +140,43 @@ fn rent_snapshot(
     pop_index: usize,
     people: u64,
     basket: u128,
+    kept: impl Fn(Option<&[u64]>) -> Result<Kept, DataError>,
 ) -> Result<RentDebit, DataError> {
     let due_milli = u128::from(people)
         .checked_mul(basket)
         .ok_or_else(|| missing_data("rent.due".to_owned(), "rent overflow"))?
         / (RENT_BASKET_DIVISOR * 1000)
         * 1000;
-    let pop = &place.pops[pop_index];
-    let store_milli =
-        pop.stock
-            .iter()
-            .zip(&place.prices_milli)
-            .try_fold(0_u128, |total, (units, price)| {
-                value_at_price(u128::from(*units), *price)
-                    .ok()
-                    .and_then(|value| total.checked_add(value))
-            });
-    let store_milli =
-        store_milli.ok_or_else(|| missing_data("rent.store".to_owned(), "store value overflow"))?;
-    let units = rent_payment_units(&place.prices_milli, &pop.stock, store_milli, due_milli)?;
+    let mut stock = place.pops[pop_index].stock.clone();
+    let mut kept_now = kept(None)?;
+    let (store_milli, units) = loop {
+        for (good, left) in stock.iter_mut().enumerate() {
+            let held = place.pops[pop_index].stock[good];
+            *left = (*left).min(held.saturating_sub(kept_now.at(GrainPlace::Store, good)));
+        }
+        let store_milli =
+            stock
+                .iter()
+                .zip(&place.prices_milli)
+                .try_fold(0_u128, |total, (units, price)| {
+                    value_at_price(u128::from(*units), *price)
+                        .ok()
+                        .and_then(|value| total.checked_add(value))
+                });
+        let store_milli = store_milli
+            .ok_or_else(|| missing_data("rent.store".to_owned(), "store value overflow"))?;
+        let units = rent_payment_units(&place.prices_milli, &stock, store_milli, due_milli)?;
+        // The food that goes for the rent feeds nobody here, and the home may have to keep more grain for it. What the store gives of
+        // grain only falls, so this comes to an end.
+        kept_now = kept(Some(&units))?;
+        let fits = units.iter().enumerate().all(|(good, &units)| {
+            let held = place.pops[pop_index].stock[good];
+            units <= held.saturating_sub(kept_now.at(GrainPlace::Store, good))
+        });
+        if fits {
+            break (store_milli, units);
+        }
+    };
     let mut paid_milli = 0_u128;
     for (units, price) in units.iter().zip(&place.prices_milli) {
         paid_milli = value_at_price(u128::from(*units), *price)
@@ -173,7 +233,8 @@ pub(super) fn collect_monthly_rent(
     days: u64,
     ledger: &mut PlaceProductionLedger,
 ) -> Result<(), DataError> {
-    collect_monthly_rent_traced(rules, place, fill, days, ledger).map(|_| ())
+    let locks = crate::contracts::PlaceEstateLocks::default();
+    collect_monthly_rent_traced(rules, place, fill, days, &locks, ledger).map(|_| ())
 }
 
 pub(super) fn collect_monthly_rent_traced(
@@ -181,6 +242,7 @@ pub(super) fn collect_monthly_rent_traced(
     place: &mut PlaceState,
     fill: &HousingFill,
     days: u64,
+    locks: &crate::contracts::PlaceEstateLocks,
     ledger: &mut PlaceProductionLedger,
 ) -> Result<Vec<u64>, DataError> {
     for pop in &mut place.pops {
@@ -218,7 +280,12 @@ pub(super) fn collect_monthly_rent_traced(
                 basket_by_kind.insert(kind, value);
                 value
             };
-            debits.push(rent_snapshot(place, pop_index, people, basket)?);
+            let food = grain_view(rules, place, locks)?;
+            let kept = |paid: Option<&[u64]>| match &food {
+                Some((view, lots)) => kept_beside(rules, view, pop_index, lots, paid),
+                None => Ok(Kept::default()),
+            };
+            debits.push(rent_snapshot(place, pop_index, people, basket, kept)?);
         }
         // 2. Debit every tenant, in pop order.
         for debit in &mut debits {
@@ -241,6 +308,7 @@ pub(super) fn collect_monthly_rent_traced(
                     .ok_or_else(|| missing_data("ledger.rent".into(), "rent total overflow"))?;
             }
         }
+        let alms = crate::food_plan::AlmsDay::of(rules, place)?;
         // 3. Receipt: deliver the debited goods through the overhead path, pop by pop.
         for debit in &debits {
             for (good_index, units) in debit.units.iter().copied().enumerate() {
@@ -255,6 +323,7 @@ pub(super) fn collect_monthly_rent_traced(
                 lot.spoilage_age = debit.ages[good_index];
                 settle_overflow_credited(
                     rules,
+                    &alms,
                     &mut place.pops,
                     &mut place.buildings,
                     building_index,

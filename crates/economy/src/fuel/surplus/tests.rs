@@ -258,6 +258,7 @@ fn food_wages_rent_and_salvage_go_as_before() {
         let mut counters = [CounterBuckets::default(), CounterBuckets::default()];
         settle_overflow_credited(
             &rules,
+            &crate::food_plan::AlmsDay::default(),
             &mut plain.pops,
             &mut plain.buildings,
             camp,
@@ -270,6 +271,7 @@ fn food_wages_rent_and_salvage_go_as_before() {
         .unwrap();
         settle_own_output(
             &rules,
+            &crate::food_plan::AlmsDay::default(),
             &mut with_day.pops,
             &mut with_day.buildings,
             camp,

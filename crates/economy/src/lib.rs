@@ -57,6 +57,7 @@ mod food_credit;
 pub mod food_energy;
 pub mod food_expedition;
 mod food_lots;
+pub mod food_plan;
 pub mod fuel;
 pub mod genetics;
 pub mod good_categories;

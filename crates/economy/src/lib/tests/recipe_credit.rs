@@ -59,6 +59,7 @@ fn ck517_mead_credit_follows_fresh_wages_and_retained_output() {
     let lot = food_credit::CreditLot::new(1, 1360).unwrap();
     settle_overflow_credited(
         &rules,
+        &food_plan::AlmsDay::default(),
         &mut place.pops,
         &mut place.buildings,
         farm,
@@ -152,6 +153,7 @@ fn ck517_mead_credit_follows_overflow_into_the_owners_account_or_is_lost() {
         PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
     settle_overflow_credited(
         &rules,
+        &food_plan::AlmsDay::default(),
         &mut place.pops,
         &mut place.buildings,
         farm,
@@ -185,6 +187,7 @@ fn ck517_mead_credit_follows_overflow_into_the_owners_account_or_is_lost() {
         PlaceProductionLedger::new(&full.id, rules.goods.len(), rules.herd_species.len());
     settle_overflow_credited(
         &rules,
+        &food_plan::AlmsDay::default(),
         &mut full.pops,
         &mut full.buildings,
         farm,
@@ -339,6 +342,7 @@ fn ck517_cheese_and_mead_credit_is_independent_of_recipe_order() {
                 PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
             settle_overflow_credited(
                 &rules,
+                &food_plan::AlmsDay::default(),
                 &mut place.pops,
                 &mut place.buildings,
                 building,
@@ -400,6 +404,7 @@ fn ck517_half_cheese_runs_keep_milk_credit_across_month_and_reload() {
         PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
     settle_overflow_tracked(
         &rules,
+        &food_plan::AlmsDay::default(),
         &mut place.pops,
         &mut place.buildings,
         farm,
@@ -447,6 +452,7 @@ fn ck517_half_cheese_runs_keep_milk_credit_across_month_and_reload() {
                 PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
             settle_overflow_credited(
                 &rules,
+                &food_plan::AlmsDay::default(),
                 &mut place.pops,
                 &mut place.buildings,
                 farm,
@@ -552,6 +558,7 @@ fn ck517_cheese_from_made_bought_or_granted_milk_credits_only_the_milk() {
                 PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
             settle_overflow_tracked(
                 &rules,
+                &food_plan::AlmsDay::default(),
                 &mut place.pops,
                 &mut place.buildings,
                 0,

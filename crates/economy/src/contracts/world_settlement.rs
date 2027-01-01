@@ -65,6 +65,7 @@ impl SettlementHost for WorldAssets<'_> {
         match resource {
             Resource::Good(index) => {
                 let good = usize::try_from(index).map_err(|_| "invalid contract good")?;
+                let kept = self.kept_grain(source, pop, good)?;
                 let held = crate::workshop_earnings::holdings(&self.state.places[source], good);
                 let (paid, mut age) = self.stages[source]
                     .draw_good_with_make(
@@ -74,6 +75,8 @@ impl SettlementHost for WorldAssets<'_> {
                         requested,
                         &self.locks[source],
                         &self.made_locks[source],
+                        kept.as_ref(),
+                        self.lots[source].as_mut().map(std::sync::Arc::make_mut),
                     )
                     .ok_or("contract good draw failed")?;
                 crate::workshop_earnings::contract_payment(
@@ -154,7 +157,14 @@ impl SettlementHost for WorldAssets<'_> {
                 continue;
             }
             let units = self.stages[place]
-                .drawable_good(&self.state.places[place], pop, good, &self.locks[place])
+                .drawable_good(
+                    &self.state.places[place],
+                    pop,
+                    good,
+                    &self.locks[place],
+                    self.kept_grain(place, pop, good)?.as_ref(),
+                    self.lots[place].as_deref(),
+                )
                 .ok_or("contract food check failed")?;
             if units > 0 {
                 let index = u32::try_from(good).map_err(|_| "invalid contract good")?;
@@ -162,6 +172,28 @@ impl SettlementHost for WorldAssets<'_> {
             }
         }
         Ok(foods)
+    }
+}
+
+impl WorldAssets<'_> {
+    /// What a home keeps of a grain that must be milled, by where it lies. No payment may take it (CK-894). None for any other good.
+    ///
+    /// Its part of the buildings is what it was when the stage opened, less its own payments. What another owner pays changes nothing.
+    fn kept_grain(
+        &self,
+        place: usize,
+        pop: usize,
+        good: usize,
+    ) -> Result<Option<crate::food_plan::Kept>, &'static str> {
+        let grain = self.rules.goods.get(good);
+        match &self.lots[place] {
+            Some(lots) if grain.is_some_and(crate::Good::is_unmilled) => {
+                crate::food_plan::kept_with(self.rules, &self.state.places[place], pop, lots)
+                    .map(Some)
+                    .map_err(|_| "contract grain check failed")
+            }
+            _ => Ok(None),
+        }
     }
 }
 
@@ -235,16 +267,22 @@ impl CloseoutHost for WorldAssets<'_> {
         let mut assets = self.state.places[place].clone();
         let mut stage = self.stages[place].clone();
         match resource {
-            Resource::Good(index) => stage
-                .draw_good_with_make(
-                    &mut assets,
-                    pop,
-                    usize::try_from(index).map_err(|_| "invalid contract good")?,
-                    u64::MAX,
-                    &self.locks[place],
-                    &self.made_locks[place],
-                )
-                .map(|(units, _)| units),
+            Resource::Good(index) => {
+                let good = usize::try_from(index).map_err(|_| "invalid contract good")?;
+                let mut lots = self.lots[place].as_deref().cloned();
+                stage
+                    .draw_good_with_make(
+                        &mut assets,
+                        pop,
+                        good,
+                        u64::MAX,
+                        &self.locks[place],
+                        &self.made_locks[place],
+                        self.kept_grain(place, pop, good)?.as_ref(),
+                        lots.as_mut(),
+                    )
+                    .map(|(units, _)| units)
+            }
             Resource::Herd(index) => stage
                 .draw_herd(
                     self.rules,

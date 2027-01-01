@@ -291,16 +291,17 @@ pub(crate) fn feed_hospitality_lord(
     } else {
         Some(lord_locks.supply_view(&state.places[lord_place_index], rules)?)
     };
+    let lord_supply = lord_supply
+        .as_ref()
+        .unwrap_or(&state.places[lord_place_index]);
     let held = food_energy::held_kcal_at_prices(
         rules,
-        lord_supply
-            .as_ref()
-            .unwrap_or(&state.places[lord_place_index]),
+        lord_supply,
         lord_pop_index,
         &owners_by_place[lord_place_index],
         &prices[lord_place_index],
     )?;
-    let ahead = food_energy::FoodAhead::of(rules, &state.places[lord_place_index], lord_pop_index)?;
+    let ahead = food_energy::FoodAhead::of(rules, lord_supply, lord_pop_index)?;
     let leanest = ahead.leanest(held)?;
     let sustainability = leanest.figure(burn)?;
     let requested = leanest.requested(&rules.food_energy, burn)?;

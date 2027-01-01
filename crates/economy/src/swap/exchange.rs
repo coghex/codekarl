@@ -12,6 +12,8 @@ pub(crate) struct Exchange<'a> {
     pub(crate) estate_locks: Option<&'a crate::contracts::PlaceEstateLocks>,
     /// Whether what a home gives may come out of its accounts in the storehouses too, after its own store.
     pub(crate) accounts: bool,
+    /// What the home that pays keeps of unmilled grain, by where it lies (CK-894).
+    pub(crate) kept: crate::food_plan::Kept,
 }
 
 impl Exchange<'_> {
@@ -475,7 +477,7 @@ impl Exchange<'_> {
         }
         if source == 0 {
             // Its store first, then its accounts (rule 13).
-            let parts = HomeParts::of(place, self.estate_locks, pop, good, units)?;
+            let parts = HomeParts::of(place, self.estate_locks, pop, good, units, &self.kept)?;
             if parts.units() < units || !(self.accounts || parts.accounts.is_empty()) {
                 return Err(missing_data(
                     "swap.pair".into(),

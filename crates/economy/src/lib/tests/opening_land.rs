@@ -272,6 +272,7 @@ fn coastal_methods_need_nearby_sea_but_one_sea_cell_allows_many_levels() {
         vec![0, 0, 0, 0, 0, 0, 0, 0, 1000, 0, 0, 0],
     );
     rules.goods.push(Good {
+        unmilled_kcal: 0,
         spoil_ppm: 0,
         category: "grain".to_owned(),
         learn_pm: 50,
@@ -573,6 +574,7 @@ fn storehouse_kinds_follow_remaining_production_volume_and_tie_order() {
     let mut rules = tiny_rules();
     for (id, volume_ml) in [("oats", 1000), ("ale", 500), ("cow_milk", 200)] {
         rules.goods.push(Good {
+            unmilled_kcal: 0,
             spoil_ppm: 0,
             category: "grain".to_owned(),
             learn_pm: 50,

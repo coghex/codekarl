@@ -11,6 +11,7 @@ fn emergency_butchering_respects_and_can_waive_the_breeding_floor() {
     let mut rules = tiny_rules();
     for (id, hunger) in [("beef", 10), ("pork", 10), ("mutton", 10), ("hides", 0)] {
         rules.goods.push(Good {
+            unmilled_kcal: 0,
             spoil_ppm: 0,
             category: "grain".to_owned(),
             learn_pm: 50,
@@ -198,6 +199,7 @@ fn emergency_butchering_respects_and_can_waive_the_breeding_floor() {
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            food_day: food_plan::FoodDay::default(),
             salted_meat_orders: 0,
         }
     };
@@ -564,6 +566,7 @@ fn emergency_butchering_skips_owned_buildings_without_herds() {
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        food_day: food_plan::FoodDay::default(),
         salted_meat_orders: 0,
     };
     let mut ledger = DailyConsumptionLedger {

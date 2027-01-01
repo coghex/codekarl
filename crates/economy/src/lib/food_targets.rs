@@ -9,6 +9,7 @@ use super::{
     pop_market_holding, spoilage,
 };
 use crate::food_lots::{FoodLots, HomeFood};
+use crate::home_goods::HomeParts;
 
 /// A place's yearly units of a food: the sum of its pops' amounts, which the start's orders
 /// (`projected_pop_order_units`) are built from.
@@ -346,7 +347,19 @@ pub(crate) fn food_total(
     pop_index: usize,
 ) -> Result<(u128, u64), DataError> {
     let burn = home_burn(rules, place, pop_index)?;
-    food_total_at(rules, place, pop_index, burn.total)
+    food_total_at(rules, place, pop_index, burn.total, (None, None))
+}
+
+/// The same with the home's lots in the buildings as they are divided here, and once these have left its own store and accounts.
+fn food_total_after(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+    lots: &FoodLots,
+    deductions: Option<&[HomeParts]>,
+) -> Result<(u128, u64), DataError> {
+    let burn = home_burn(rules, place, pop_index)?.total;
+    food_total_at(rules, place, pop_index, burn, (Some(lots), deductions))
 }
 
 fn home_burn(
@@ -367,6 +380,7 @@ fn food_total_at(
     place: &PlaceState,
     pop_index: usize,
     burn: u64,
+    (lots, deductions): (Option<&FoodLots>, Option<&[HomeParts]>),
 ) -> Result<(u128, u64), DataError> {
     let all_home = if burn == 0 {
         food_energy::all_home_burn(rules, place, pop_index)
@@ -374,7 +388,7 @@ fn food_total_at(
     } else {
         burn
     };
-    let ahead = food_energy::FoodAhead::of(rules, place, pop_index)
+    let ahead = food_energy::FoodAhead::after(rules, place, pop_index, lots, deductions)
         .ok_or_else(|| missing_data("market.food".into(), "invalid inbound cargo or date"))?;
     let target = food_energy::household_target(&rules.food_energy, burn, all_home, &ahead)
         .ok_or_else(|| missing_data("market.food".into(), "invalid target"))?;
@@ -415,6 +429,7 @@ impl Beside {
             mend_plan: None,
             orders: Vec::new(),
             known: None,
+            grain: crate::food_plan::Kept::default(),
         }
     }
 }
@@ -449,15 +464,12 @@ fn holding_after_deductions(
     place: &PlaceState,
     pop_index: usize,
     good: usize,
-    deductions: Option<&[u64]>,
+    deductions: Option<&[HomeParts]>,
 ) -> Result<u128, DataError> {
     let held = pop_market_holding(place, pop_index, good)?;
-    match deductions.and_then(|rows| rows.get(good)).copied() {
-        Some(drawn) if drawn > 0 => held
-            .checked_sub(u128::from(drawn))
-            .ok_or_else(|| missing_data("market.food".into(), "food target overflow")),
-        _ => Ok(held),
-    }
+    let drawn = deductions.and_then(|rows| rows.get(good));
+    held.checked_sub(drawn.map_or(0, HomeParts::units).into())
+        .ok_or_else(|| missing_data("market.food".into(), "food target overflow"))
 }
 
 /// What a home's food target makes of its lots, opened food, store and accounts, with its culture's taste where there is one.
@@ -478,7 +490,7 @@ pub(crate) fn home_food_with_deductions(
     pop_index: usize,
     taste: Option<&TasteSnapshot<'_>>,
     lots: &FoodLots,
-    deductions: Option<&[u64]>,
+    deductions: Option<&[HomeParts]>,
 ) -> Result<HomeFood, DataError> {
     home_food_with_plan(rules, place, pop_index, taste, lots, false, deductions)
 }
@@ -501,7 +513,30 @@ fn home_food_with_plan(
     taste: Option<&TasteSnapshot<'_>>,
     lots: &FoodLots,
     keep_mend_plan: bool,
-    deductions: Option<&[u64]>,
+    deductions: Option<&[HomeParts]>,
+) -> Result<HomeFood, DataError> {
+    let mut home = ordinary_home_food(
+        rules,
+        place,
+        pop_index,
+        taste,
+        lots,
+        keep_mend_plan,
+        deductions,
+    )?;
+    crate::food_plan::keep_grain(rules, place, pop_index, lots, deductions, &mut home)?;
+    Ok(home)
+}
+
+/// The same without the grain that it keeps for its last resort (CK-894).
+fn ordinary_home_food(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+    taste: Option<&TasteSnapshot<'_>>,
+    lots: &FoodLots,
+    keep_mend_plan: bool,
+    deductions: Option<&[HomeParts]>,
 ) -> Result<HomeFood, DataError> {
     let pop = place
         .pops
@@ -543,7 +578,7 @@ fn home_food_with_plan(
             };
             rules.goods.len()
         ];
-        let (kcal, daily) = food_total(rules, place, pop_index)?;
+        let (kcal, daily) = food_total_after(rules, place, pop_index, lots, deductions)?;
         let first = vec![0; rules.goods.len()];
         let keep = keep_mend_plan;
         let room = DietRoom {
@@ -564,7 +599,7 @@ fn home_food_with_plan(
         );
     }
     let shares = normalized_diet_shares(rules, profile)?;
-    let (target, daily) = food_total(rules, place, pop_index)?;
+    let (target, daily) = food_total_after(rules, place, pop_index, lots, deductions)?;
     let beside = Beside::of(rules, pop, pop_index, lots)
         .ok_or_else(|| missing_data("market.food".into(), "food target overflow"))?;
     direct_food(rules, &shares, target, &beside, daily)
@@ -662,8 +697,12 @@ pub fn live_food_targets_cultured(
     culture: &[culture_goods::CultureGood],
     present: &[bool],
 ) -> Result<Vec<u128>, DataError> {
-    let lots = FoodLots::divide(rules, place, &place.prices_milli)?;
-    let (kcal, daily) = food_total(rules, place, pop_index)?;
+    let lots = if rules.milling_active() {
+        place.food_day.lots(rules, place)?
+    } else {
+        std::sync::Arc::new(FoodLots::divide(rules, place, &place.prices_milli)?)
+    };
+    let (kcal, daily) = food_total_after(rules, place, pop_index, &lots, None)?;
     let first = vec![0; rules.goods.len()];
     let room = DietRoom {
         kcal,
@@ -697,10 +736,11 @@ fn cultured_home_food(
     taste: &TasteSnapshot<'_>,
     lots: &FoodLots,
     keep_mend_plan: bool,
-    deductions: Option<&[u64]>,
+    deductions: Option<&[HomeParts]>,
 ) -> Result<HomeFood, DataError> {
     let burn = home_burn(rules, place, pop_index)?;
-    let (kcal, daily) = food_total_at(rules, place, pop_index, burn.total)?;
+    let after = (Some(lots), deductions);
+    let (kcal, daily) = food_total_at(rules, place, pop_index, burn.total, after)?;
     let known = (culture, taste.present);
     let (mends, mend_plan) = home_mends_with_plan(
         rules,
@@ -748,7 +788,7 @@ fn apply_mends_to_diet(
     (kcal, daily, keep): (u128, u64, bool),
     mends: Vec<food_energy::mends::Mend>,
     mend_plan: Option<Box<HomeMendPlan>>,
-    deductions: Option<&[u64]>,
+    deductions: Option<&[HomeParts]>,
 ) -> Result<HomeFood, DataError> {
     let mut room = DietRoom {
         kcal,
@@ -823,7 +863,7 @@ pub(crate) fn revised_home_food(
     if !gains_units {
         return Ok(None);
     }
-    let home = apply_mends_to_diet(
+    let mut home = apply_mends_to_diet(
         rules,
         supply,
         pop_index,
@@ -834,6 +874,7 @@ pub(crate) fn revised_home_food(
         None,
         None,
     )?;
+    crate::food_plan::keep_grain(rules, supply, pop_index, lots, None, &mut home)?;
     Ok(Some(home))
 }
 
@@ -852,7 +893,7 @@ fn home_mends_with_plan(
     lots: &FoodLots,
     (kcal, daily, burn): (u128, u64, &food_energy::HouseholdBurn),
     keep_mend_plan: bool,
-    deductions: Option<&[u64]>,
+    deductions: Option<&[HomeParts]>,
 ) -> Result<(Vec<food_energy::mends::Mend>, Option<Box<HomeMendPlan>>), DataError> {
     let pop = &place.pops[pop_index];
     let short = food_energy::mends::short_of(&pop.consumption.nutrients);
@@ -962,7 +1003,7 @@ fn diet_home_food(
     (culture, present): (&[culture_goods::CultureGood], &[bool]),
     lots: &FoodLots,
     room: &DietRoom,
-    deductions: Option<&[u64]>,
+    deductions: Option<&[HomeParts]>,
 ) -> Result<HomeFood, DataError> {
     let fail = || {
         missing_data(
@@ -1067,7 +1108,7 @@ fn class_home_food(
     (culture, present): (&[culture_goods::CultureGood], &[bool]),
     lots: &FoodLots,
     room: &DietRoom,
-    deductions: Option<&[u64]>,
+    deductions: Option<&[HomeParts]>,
 ) -> Result<HomeFood, DataError> {
     let fail = || {
         missing_data(

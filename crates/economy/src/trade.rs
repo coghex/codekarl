@@ -527,6 +527,8 @@ pub(crate) use stock::take;
 #[cfg(test)]
 pub(crate) use stock::take_waiting;
 pub(crate) use stock::take_waiting_with_locks;
+#[cfg(test)]
+pub(crate) use stock::try_take;
 pub(crate) use stock::{preview_take_ages, preview_take_for_vehicle, wants_food};
 
 pub(crate) use wages::hand_buildings;

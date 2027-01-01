@@ -116,6 +116,7 @@ pub(crate) fn settle(
     let mut ledger = PlaceProductionLedger::new("fixture", rules.goods.len(), 0);
     settle_overflow_credited(
         rules,
+        &food_plan::AlmsDay::default(),
         &mut place.pops,
         &mut place.buildings,
         source,
@@ -207,7 +208,7 @@ fn a_buildings_own_output_goes_to_its_owners_with_its_food_and_age() {
         let second_barn = owned(&rules, &mut place, "barn", 1, 100);
         // The second owner has no food, so its home takes alms, after the labourer's.
         assert_eq!(
-            alms_order(&rules, &place.pops, &[]).unwrap(),
+            alms_order(&rules, &food_plan::AlmsDay::default(), &place.pops, &[]).unwrap(),
             [2, 0, 1],
             "the second owner is eligible for alms"
         );
@@ -367,6 +368,7 @@ fn what_the_caller_leaves_out_receives_nothing_and_alms_count_every_account() {
             let mut place = place.clone();
             let left = route_pop_surplus_excluding(
                 &rules,
+                &food_plan::AlmsDay::default(),
                 &mut place.pops,
                 &mut place.buildings,
                 0,
@@ -385,6 +387,7 @@ fn what_the_caller_leaves_out_receives_nothing_and_alms_count_every_account() {
         place.buildings[house].method_levels = vec![0; 3];
         let left = route_pop_surplus_excluding(
             &rules,
+            &food_plan::AlmsDay::default(),
             &mut place.pops,
             &mut place.buildings,
             0,
@@ -404,7 +407,13 @@ fn what_the_caller_leaves_out_receives_nothing_and_alms_count_every_account() {
     let second = owned_house(&rules, &mut place, 0, 10);
     account(&mut place, second, 0, oats, 1);
     assert_eq!(
-        alms_order(&rules, &place.pops, &storehouse_accounts(&place.buildings)).unwrap(),
+        alms_order(
+            &rules,
+            &food_plan::AlmsDay::default(),
+            &place.pops,
+            &storehouse_accounts(&place.buildings)
+        )
+        .unwrap(),
         [1, 0]
     );
 }
@@ -416,6 +425,7 @@ fn workshops_and_lumber_camps_take_only_their_own_goods() {
     let give = |place: &mut PlaceState, giver: usize, good: usize, units: u64| {
         route_pop_surplus_excluding(
             &rules,
+            &food_plan::AlmsDay::default(),
             &mut place.pops,
             &mut place.buildings,
             giver,
@@ -536,7 +546,16 @@ fn a_pop_with_nobody_left_puts_nothing_on_account() {
     let farm = owned(&rules, &mut place, "farm", 0, 7);
     let mut age = spoilage::Ages::default();
     let (pops, buildings) = (&mut place.pops, &mut place.buildings);
-    let left = route_past_account(&rules, pops, buildings, 0, oats, 25, &mut age);
+    let left = route_past_account(
+        &rules,
+        &food_plan::AlmsDay::default(),
+        pops,
+        buildings,
+        0,
+        oats,
+        25,
+        &mut age,
+    );
     assert_eq!(left.unwrap(), 3);
     assert_eq!(place.buildings[farm].stock[oats], 7);
     assert_eq!(place.buildings[church].stock[oats], 10);
@@ -563,5 +582,29 @@ fn a_pop_with_nobody_left_puts_nothing_on_account() {
         assert_eq!(place.pops[2].stock[oats], 5);
         assert_eq!(place.pops[0].stock[oats], 0);
         assert_eq!(account_units(&place, house, 0, oats), 0);
+    }
+}
+
+#[test]
+fn ck894_grain_that_must_be_milled_is_no_alms() {
+    let mut rules = unit_rules();
+    let oats = good(&rules, "oats");
+    for (marked, lost) in [(false, 0), (true, 5)] {
+        if marked {
+            food_plan::tests::mark(&mut rules.goods[oats]);
+        }
+        let mut place = full_pops(&rules, &["peasant", "labourer"]);
+        pop_room(&rules, &mut place, 1, 10);
+        let left = route_pop_surplus(
+            &rules,
+            &food_plan::AlmsDay::default(),
+            &mut place.pops,
+            &mut place.buildings,
+            0,
+            oats,
+            5,
+        );
+        assert_eq!(left.unwrap(), lost);
+        assert_eq!(place.pops[1].stock[oats], 5 - lost);
     }
 }

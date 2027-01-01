@@ -210,7 +210,7 @@ fn run_market(
         let mut g_visits = Vec::with_capacity(place_indices.len());
         let mut g_presence = Vec::with_capacity(place_indices.len());
         for &global in place_indices {
-            let place = place_slots[global]
+            let mut place = place_slots[global]
                 .take()
                 .expect("each place belongs to exactly one group");
             let locks = if let Some(res) = reservations {
@@ -219,6 +219,8 @@ fn run_market(
                 PlaceEstateLocks::snapshot(&place, &state.contracts)
                     .ok_or_else(|| missing_data("swap.estate".into(), "invalid estate locks"))?
             };
+            // What the homes can give depends on what is held for others today.
+            crate::food_plan::tell(rules, &mut place, &locks);
             g_places.push(place);
             g_prices.push(prices[global].clone());
             g_locks.push(locks);
