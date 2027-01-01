@@ -34,11 +34,14 @@ pub(super) fn count_job(
 
 /// Accumulate today's lost anonymous person-days for each staffed building.
 /// Away people are already charged as absences and do not add a sick loss.
+///
+/// # Errors
+/// Returns an error for inconsistent employment.
 #[expect(
     clippy::too_many_lines,
     reason = "The hourly accounting handles the related resident and away cohorts together."
 )]
-pub(crate) fn accumulate_sick_days(rules: &Rules, place: &mut PlaceState) -> Result<(), DataError> {
+pub fn accumulate_sick_days(rules: &Rules, place: &mut PlaceState) -> Result<(), DataError> {
     use crate::population::{Sex, Stage};
     let fail = || {
         missing_data(
@@ -163,7 +166,7 @@ pub(crate) fn accumulate_sick_days(rules: &Rules, place: &mut PlaceState) -> Res
 }
 
 /// Counts the noon just spent on every started build (the daily step, after the day's starts).
-pub(crate) fn count_days_away(place: &mut PlaceState) {
+pub fn count_days_away(place: &mut PlaceState) {
     for index in 0..place.trade.jobs.len() {
         count_job(place, index, &mut BTreeMap::new());
     }
@@ -171,7 +174,8 @@ pub(crate) fn count_days_away(place: &mut PlaceState) {
 }
 
 /// The days a building's workers were away since its last payday, by pop, and clears them (the payday has counted them).
-pub(crate) fn take_days_away(place: &mut PlaceState, building: usize) -> Vec<u64> {
+#[must_use]
+pub fn take_days_away(place: &mut PlaceState, building: usize) -> Vec<u64> {
     let mut away = vec![0_u64; place.pops.len()];
     let keys: Vec<(u32, u32)> = place
         .trade

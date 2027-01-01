@@ -9,7 +9,11 @@ use super::{
 /// Per-place quantities entering and leaving storage.
 pub(crate) type GoodsMovements = Vec<(Vec<u64>, Vec<u64>)>;
 
-pub(super) fn total_stored_goods(rules: &Rules, place: &PlaceState) -> Result<Vec<u64>, DataError> {
+/// The units of each good in the stores of all pops and buildings of a place.
+///
+/// # Errors
+/// Returns an error if saved stocks do not match the goods or a total overflows.
+pub fn total_stored_goods(rules: &Rules, place: &PlaceState) -> Result<Vec<u64>, DataError> {
     let mut totals = vec![0_u64; rules.goods.len()];
     for stock in place.pops.iter().map(|pop| pop.stock.as_slice()).chain(
         place
@@ -77,7 +81,11 @@ pub(super) fn add_daily_good(
     Ok(())
 }
 
-pub(super) fn total_herds(place: &PlaceState, species_count: usize) -> Result<Vec<u64>, DataError> {
+/// The animals of each species in all buildings of a place.
+///
+/// # Errors
+/// Returns an error if saved herds do not match the species or a total overflows.
+pub fn total_herds(place: &PlaceState, species_count: usize) -> Result<Vec<u64>, DataError> {
     let mut totals = vec![0_u64; species_count];
     for building in &place.buildings {
         if !building.herds.is_empty() && building.herds.len() != totals.len() {
@@ -135,7 +143,10 @@ pub(super) fn mul_div_floor(a: u128, b: u128, c: u128) -> Option<u128> {
 }
 
 /// Reconcile the measured stock changed by the intervening daily phases and recruitment.
-pub(super) fn reconcile_intervening_stock(
+///
+/// # Errors
+/// Returns an error if the stock does not match the ledger or a total overflows.
+pub fn reconcile_intervening_stock(
     rules: &Rules,
     state: &EconomyState,
     ledger: &mut ProductionLedger,

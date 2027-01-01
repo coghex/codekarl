@@ -6,7 +6,7 @@ use crate::{BuildingState, PlaceState, population::EmploymentChoice};
 
 /// The jobs of a place that an operation took somebody from. Those that are empty when it commits are filled together.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct LostJobs(pub(crate) BTreeMap<usize, BTreeSet<String>>);
+pub struct LostJobs(pub(crate) BTreeMap<usize, BTreeSet<String>>);
 
 impl LostJobs {
     /// One job of a building.

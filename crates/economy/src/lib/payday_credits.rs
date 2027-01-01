@@ -11,7 +11,7 @@ use super::{
 
 /// What one payday-style split of a building's output left to settle: the wages' worth, and for each good the amounts that did
 /// not fit where they were sent (a store the receiver had no room in, or the building's overhead), by building and good.
-pub(super) type PendingOverflow = Vec<(usize, usize, Vec<(Option<usize>, food_credit::CreditLot)>)>;
+pub type PendingOverflow = Vec<(usize, usize, Vec<(Option<usize>, food_credit::CreditLot)>)>;
 
 pub(super) fn record_food_receipt(
     rules: &Rules,

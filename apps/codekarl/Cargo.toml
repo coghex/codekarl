@@ -22,7 +22,7 @@ rayon = "1"
 ck-gpu-metal = { path = "../../crates/gpu-metal", optional = true }
 ck-gpu-vulkan = { path = "../../crates/gpu-vulkan", optional = true }
 ck-characters = { path = "../../crates/characters" }
-ck-economy = { path = "../../crates/economy" }
+ck-economy = { package = "ck-economy-world", path = "../../crates/economy-world" }
 ck-log = { path = "../../crates/log" }
 ck-lua = { path = "../../crates/lua" }
 ck-map = { path = "../../crates/map" }
@@ -91,7 +91,7 @@ workspace = true
 
 [dev-dependencies]
 # Trace successful household settlements in the authored-start witness.
-ck-economy = { path = "../../crates/economy", features = ["test-fixtures"] }
+ck-economy = { package = "ck-economy-world", path = "../../crates/economy-world", features = ["test-fixtures"] }
 # `test-fixtures` gives the storage tests the state-only mutators; only [dev-dependencies] may enable it.
 ck-characters = { path = "../../crates/characters", features = ["test-fixtures"] }
 # `test-support` gives the headless driver's cases the resource service's `JobGate`; only [dev-dependencies] may enable it.

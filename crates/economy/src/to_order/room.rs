@@ -74,7 +74,7 @@ pub(crate) fn note_homes(
 ///
 /// # Errors
 /// Returns an error for an order of an unknown home.
-pub(crate) fn note_rooms(place: &mut PlaceState) -> Result<(), DataError> {
+pub fn note_rooms(place: &mut PlaceState) -> Result<(), DataError> {
     for building in &mut place.buildings {
         let order = &mut building.recipe_state.to_order;
         note_homes(&place.pops, &Promised::new(), order)?;
@@ -408,7 +408,7 @@ pub(crate) fn without(stock: &[u64], opened: &[u64]) -> Result<Vec<u64>, DataErr
 ///
 /// # Errors
 /// Returns an error for a plan that does not fit the building, or for overflow.
-pub(crate) fn hold_planned(
+pub fn hold_planned(
     rules: &Rules,
     definition: &BuildingType,
     building: &mut BuildingState,

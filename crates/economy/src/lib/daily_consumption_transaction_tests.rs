@@ -1,8 +1,8 @@
 //! Private noon consumption and the real replay decision on throwaway place work.
 
 use super::*;
-use crate::daily_sequence::with_consumption_retry;
 use crate::run_supper_staged;
+use crate::step::daily_sequence::with_consumption_retry;
 use ck_sim::Canonical;
 
 fn stages(

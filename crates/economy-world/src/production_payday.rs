@@ -34,7 +34,7 @@ pub fn run_closing_payday(
     clippy::too_many_lines,
     reason = "The monthly production and herd updates stay together inside the daily rollback boundary."
 )]
-pub(super) fn monthly_production(
+pub(crate) fn monthly_production(
     rules: &Rules,
     state: &mut EconomyState,
     date: Date,
@@ -351,9 +351,9 @@ pub(super) fn monthly_production(
                                 birth_season[usize::from(previous_month - 1)],
                             ),
                             care: &care,
-                            condition_pm: crate::herd_condition::share_pm(
+                            condition_pm: super::herd_condition::share_pm(
                                 building.recipe_state.conditions.points(species),
-                                crate::herd_condition::Give::Births,
+                                super::herd_condition::Give::Births,
                             ),
                             birth_carry: building.herd_birth_carries[species],
                             death_carry: building.herd_death_carries[species],
@@ -389,7 +389,7 @@ pub(super) fn monthly_production(
                                 .insert(species_rules.animal.clone(), total);
                         }
                         building.herds[species] = settled.heads;
-                        crate::herd_condition::retire(
+                        super::herd_condition::retire(
                             &mut building.recipe_state.conditions,
                             species,
                             herd + settled.births,
@@ -489,7 +489,7 @@ pub(super) fn monthly_production(
             )?;
             pending_overflow.extend(overflow);
         }
-        let alms = crate::food_plan::AlmsDay::of(rules, place)?;
+        let alms = super::food_plan::AlmsDay::of(rules, place)?;
         for (building_index, good_index, contributions) in pending_overflow {
             settle_overflow_credited(
                 rules,
@@ -591,7 +591,7 @@ pub(super) fn monthly_production(
         }
         let locks = contracts::PlaceEstateLocks::snapshot(place, &next.contracts)
             .ok_or_else(|| missing_data("production.estate".into(), "invalid estate locks"))?;
-        crate::food_plan::tell(rules, place, &locks);
+        super::food_plan::tell(rules, place, &locks);
         let scale = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
         let quality_pm = quality_by_place.get(&place.id).unwrap_or(&scale);
         for building_index in 0..place.buildings.len() {
@@ -605,13 +605,13 @@ pub(super) fn monthly_production(
                 &locks,
             )?;
         }
-        crate::boat_wear::settle(rules, place, &locks, &mut place_ledger.boat_wear)?;
+        super::boat_wear::settle(rules, place, &locks, &mut place_ledger.boat_wear)?;
         let land = switch_inputs.and_then(|(lands, _)| lands.get(&place.id));
         let coming_days = u64::from(
             days_in_month(date.year, date.month)
                 .map_err(|error| missing_data("wages.month".into(), &error.to_string()))?,
         );
-        let forecasts = crate::wage_offers::commit_wage_offers_for_days(
+        let forecasts = super::wage_offers::commit_wage_offers_for_days(
             rules,
             place,
             land,
@@ -791,7 +791,7 @@ pub(super) fn monthly_production(
 /// [`MATURE_PAYDAYS`]. Each group holds its number of levels. The records must agree with the building's counts.
 type PaydayGroups = Vec<BTreeMap<(Option<String>, u8), u64>>;
 
-pub(super) fn payday_groups(
+pub(crate) fn payday_groups(
     place_id: &str,
     building: &BuildingState,
     definition: &BuildingType,

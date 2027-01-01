@@ -435,11 +435,15 @@ pub fn monthly_phase(
     monthly_phase_traced(rules, economy, production, input).map(|_| ())
 }
 
+/// Collect the month's rent, let workers hire, leave and move, and give each place's stock movements. Nothing changes on an error.
+///
+/// # Errors
+/// Returns an error on any day but the first of a month, or for inconsistent places.
 #[expect(
     clippy::too_many_lines,
     reason = "The full operation is kept together to preserve its ordered accounting."
 )]
-pub(crate) fn monthly_phase_traced(
+pub fn monthly_phase_traced(
     rules: &Rules,
     economy: &mut crate::EconomyState,
     production: &mut crate::ProductionLedger,

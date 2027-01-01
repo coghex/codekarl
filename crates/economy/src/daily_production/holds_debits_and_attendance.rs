@@ -231,12 +231,15 @@ pub(crate) fn sample_attendance(
     sample_attendance_crews(place, first).map(|(today, _)| today)
 }
 
-/// [`sample_attendance`] with the morning's present crew by sex (CK-459 §2.4).
+/// `sample_attendance` with the morning's present crew by sex (CK-459 §2.4).
+///
+/// # Errors
+/// Returns an error for inconsistent employment or jobs.
 #[expect(
     clippy::too_many_lines,
     reason = "One morning pass samples days, wages and the present crew together"
 )]
-pub(crate) fn sample_attendance_crews(
+pub fn sample_attendance_crews(
     place: &mut crate::PlaceState,
     first: bool,
 ) -> Result<(JobDays, PresentCrews), crate::DataError> {

@@ -72,6 +72,7 @@ pub mod grazing;
 mod ground_capacity;
 mod herd;
 pub mod herd_condition;
+pub mod internal;
 mod job_ranking;
 pub mod keeper_debt;
 mod land_claims;
@@ -210,6 +211,27 @@ mod character_floor_tests;
 #[path = "lib/owner_shares_readonly_tests.rs"]
 mod owner_shares_readonly_tests;
 
+// The daily step lives in `ck-economy-world`, above this crate. The tests here that run whole days take its source by path, until each has
+// moved out with the crate it belongs to (CK-913); then these lines go.
+#[cfg(test)]
+#[path = "../../economy-world/src/step.rs"]
+mod step;
+#[cfg(test)]
+pub use step::{
+    JointDailyInputs, run_closing_payday, run_daily_economy, run_daily_economy_with_climate,
+    run_daily_economy_with_context, run_daily_economy_with_degree_hours,
+    run_daily_economy_with_floors, run_daily_economy_with_land, run_daily_economy_with_quality,
+    run_daily_economy_with_trade_neighbours, run_joint_daily_economy, run_noon_economy,
+};
+#[cfg(test)]
+use step::{
+    daily_requests::{OrderedProduction, record_degree_hours, replay_ordered_production},
+    production_payday::{monthly_production, payday_groups},
+};
+
+#[cfg(test)]
+#[path = "lib/daily_sequence_transaction_tests.rs"]
+mod daily_sequence_transaction_tests;
 #[cfg(test)]
 mod market_tests;
 #[cfg(test)]
@@ -239,10 +261,6 @@ pub use workers_part::{FoodPart, WorkersPart};
 #[path = "lib/supper_state.rs"]
 mod supper_state;
 pub use supper_state::{MealRecord, SupperState, initialize_supper, validate_supper_state_at};
-#[path = "lib/daily_requests.rs"]
-mod daily_requests;
-#[path = "lib/daily_sequence.rs"]
-mod daily_sequence;
 #[path = "lib/economy_codec.rs"]
 mod economy_codec;
 #[path = "lib/economy_state.rs"]
@@ -327,8 +345,6 @@ mod pop_diets;
 mod population_moves;
 #[path = "lib/production_ledgers.rs"]
 mod production_ledgers;
-#[path = "lib/production_payday.rs"]
-mod production_payday;
 #[path = "lib/production_validation.rs"]
 mod production_validation;
 #[path = "lib/recruitment.rs"]
@@ -402,13 +418,14 @@ use counter_records::decode_place_counters;
 use counter_records::encode_counters;
 use counter_records::encode_place_counters;
 use counter_records::prepare_place_counters;
+#[cfg(test)]
 use counter_records::roll_counter_month;
-use counter_records::roll_counter_month_preserving_demography;
 use counter_records::{record_loss, record_place_loss};
 
 use culture_targets::credit_culture_use;
 pub use culture_targets::culture_trial_places;
 pub use culture_targets::live_comfort_targets_cultured;
+#[cfg(test)]
 use culture_targets::record_trial_contacts;
 #[cfg(test)]
 use culture_targets::trial_target_goods;
@@ -424,22 +441,6 @@ use daily_consumption::run_daily_consumption_with_ledger;
 #[cfg(test)]
 use daily_consumption::shed_pop_surplus;
 pub use supper_state::{run_supper, run_supper_staged};
-
-pub use daily_requests::JointDailyInputs;
-use daily_requests::OrderedProduction;
-use daily_requests::record_degree_hours;
-use daily_requests::replay_ordered_production;
-pub use daily_requests::run_daily_economy_with_climate;
-pub use daily_requests::run_daily_economy_with_context;
-pub use daily_requests::run_daily_economy_with_degree_hours;
-pub use daily_requests::run_daily_economy_with_floors;
-pub use daily_requests::run_daily_economy_with_land;
-pub use daily_requests::run_daily_economy_with_quality;
-pub use daily_requests::run_daily_economy_with_trade_neighbours;
-pub use daily_requests::run_joint_daily_economy;
-pub use daily_requests::{run_daily_economy, run_noon_economy};
-
-use daily_sequence::run_daily_economy_impl;
 
 pub use economy_state::EconomyState;
 #[doc(hidden)]
@@ -498,6 +499,7 @@ pub use herd_capacity::herd_rooms;
 pub(crate) use herd_capacity::herd_standard_level;
 pub use herd_capacity::herd_supplies;
 use herd_capacity::herd_wants_with_status;
+#[cfg(test)]
 use herd_capacity::herding_care;
 use herd_capacity::herding_soft_maximums_exact;
 pub(crate) use herd_capacity::live_species;
@@ -560,6 +562,7 @@ pub use level_validation::validate_level_records;
 
 #[cfg(test)]
 use liquidation_payday::liquidate_insolvent;
+#[cfg(test)]
 use liquidation_payday::liquidate_insolvent_with_locks;
 
 #[cfg(test)]
@@ -610,6 +613,7 @@ pub use market_prices::rehydrate_market_prices;
 pub use market_prices::target_price;
 #[cfg(test)]
 use market_prices::update_daily_prices;
+#[cfg(test)]
 use market_prices::update_daily_prices_at;
 use market_prices::update_daily_prices_selected;
 pub use market_prices::value_at_price;
@@ -712,6 +716,7 @@ use ownership_shares::is_craft_workshop;
 pub use ownership_shares::is_farm_like;
 use ownership_shares::is_workshop_or_camp;
 use ownership_shares::opening_recipe_culture;
+#[cfg(test)]
 use ownership_shares::record_workshop_owners;
 use ownership_shares::resolve_emptied_pop;
 pub use ownership_shares::resolve_owner_shares;
@@ -752,11 +757,6 @@ pub use production_ledgers::CellEnergyLedger;
 pub use production_ledgers::PlaceProductionLedger;
 pub use production_ledgers::ProductionLedger;
 pub use production_ledgers::{DailyConsumptionLedger, PantryInterval, PantryMeal};
-
-use production_payday::monthly_production;
-#[cfg(test)]
-use production_payday::payday_groups;
-pub use production_payday::run_closing_payday;
 
 use production_validation::check_level_records;
 use production_validation::check_production_carries;
@@ -921,6 +921,7 @@ use storehouse_payments::pay_storehouse_fee;
 #[cfg(test)]
 use storehouse_payments::pay_storehouse_fee_with_locks;
 pub use storehouse_payments::storage_keeper_claims;
+#[cfg(test)]
 use storehouse_payments::storage_keeper_claims_with_days;
 
 use upkeep::tools_goods;
@@ -928,6 +929,7 @@ use upkeep::tools_goods;
 use wage_payments::WAGE_HISTORY_MONTHS;
 #[cfg(test)]
 use wage_payments::pay_committed_wages;
+#[cfg(test)]
 use wage_payments::pay_committed_wages_with_locks;
 use wage_payments::payday_division;
 use wage_payments::pop_wage_per_head;

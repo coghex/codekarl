@@ -356,7 +356,9 @@ pub struct PlaceProductionLedger {
 }
 
 impl ProductionLedger {
-    pub(super) fn new(good_count: usize, species_count: usize) -> Self {
+    /// An empty ledger for this many goods and species.
+    #[must_use]
+    pub fn new(good_count: usize, species_count: usize) -> Self {
         Self {
             produced: vec![0; good_count],
             recipe_inputs_opened: vec![0; good_count],
@@ -390,7 +392,10 @@ impl ProductionLedger {
 
 impl PlaceProductionLedger {
     /// Books units dug to order at noon as made here, so that they are no unexplained change of stock since the morning.
-    pub(crate) fn add_dug(&mut self, dug: &[u64]) -> Result<(), DataError> {
+    ///
+    /// # Errors
+    /// Returns an error if a total overflows.
+    pub fn add_dug(&mut self, dug: &[u64]) -> Result<(), DataError> {
         for totals in [&mut self.produced, &mut self.stock_after] {
             for (total, units) in totals.iter_mut().zip(dug) {
                 *total = total
@@ -401,7 +406,9 @@ impl PlaceProductionLedger {
         Ok(())
     }
 
-    pub(super) fn new(place_id: &str, good_count: usize, species_count: usize) -> Self {
+    /// An empty ledger of a place for this many goods and species.
+    #[must_use]
+    pub fn new(place_id: &str, good_count: usize, species_count: usize) -> Self {
         Self {
             place_id: place_id.to_owned(),
             daily: None,
@@ -434,7 +441,8 @@ impl PlaceProductionLedger {
 
 impl PlaceProductionLedger {
     /// Count units that were opened as feed before the stock of this pass was counted.
-    pub(crate) fn add_feed(&mut self, opened: &[u64]) -> Option<()> {
+    #[must_use]
+    pub fn add_feed(&mut self, opened: &[u64]) -> Option<()> {
         for totals in [&mut self.stock_before, &mut self.feed_opened] {
             for (total, units) in totals.iter_mut().zip(opened) {
                 *total = total.checked_add(*units)?;

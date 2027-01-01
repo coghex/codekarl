@@ -12,9 +12,9 @@ mod contract_records;
 mod credit_and_rewards;
 mod estate_locks;
 mod estate_settlement;
-mod keeper_payments;
+pub(crate) mod keeper_payments;
 mod kinds;
-mod noon_stage;
+pub(crate) mod noon_stage;
 mod other_food;
 mod schedules;
 mod settlement_book;
@@ -78,9 +78,9 @@ pub use estate_settlement::settle_held_contracts;
 pub use estate_settlement::settle_held_contracts_in_world;
 
 pub use keeper_payments::pay_keeper_debts;
-pub(crate) use keeper_payments::pay_keeper_debts_traced;
 pub use keeper_payments::pay_keeper_wages;
-pub(crate) use keeper_payments::pay_keeper_wages_traced;
+#[cfg(test)]
+pub(crate) use keeper_payments::{pay_keeper_debts_traced, pay_keeper_wages_traced};
 
 pub use kinds::ContractKind;
 pub use kinds::ForcedEnd;
@@ -95,6 +95,7 @@ pub use noon_stage::MatchPolicy;
 pub use noon_stage::Offer;
 pub use noon_stage::match_in_world;
 pub use noon_stage::run_noon_stage;
+#[cfg(test)]
 pub(crate) use noon_stage::run_noon_stage_owned;
 #[cfg(test)]
 pub(crate) use noon_stage::run_noon_stage_traced;

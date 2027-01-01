@@ -28,7 +28,7 @@ mod digging;
 mod fair_payment;
 mod group_dispatch_and_finishing;
 mod group_market;
-mod opening_and_dispatch;
+pub(crate) mod opening_and_dispatch;
 mod own_supply;
 pub(crate) mod own_workshops;
 mod prices_and_days;
@@ -49,7 +49,9 @@ use group_dispatch_and_finishing::run_group_market;
 
 use group_market::GroupMarket;
 pub(crate) use group_market::pop_fuel_target_heat;
-pub(crate) use opening_and_dispatch::{DUG, NoonDay};
+#[cfg(test)]
+pub(crate) use opening_and_dispatch::DUG;
+pub(crate) use opening_and_dispatch::NoonDay;
 
 pub(crate) use opening_and_dispatch::run_noon_market;
 #[cfg(test)]

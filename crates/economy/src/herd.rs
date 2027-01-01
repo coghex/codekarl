@@ -9,33 +9,56 @@ use crate::{DataError, missing_data};
 pub(crate) const BIRTH: u64 = 1_000_000_000_000;
 pub(crate) const DEATH: u64 = 12_000;
 
-pub(crate) struct Step<'a> {
+/// A month of one herd: its animals, their room and rates, the care they get, and what last month's birth and death left over.
+pub struct Step<'a> {
+    /// The animals at the start.
     pub heads: u64,
+    /// The animals that the levels have room for.
     pub room: u64,
+    /// The number of animals above which none is born.
     pub soft_limit: u64,
+    /// Births in a year for each thousand animals.
     pub births_pm_year: u64,
+    /// Deaths in a year for each thousand animals.
     pub deaths_pm_year: u64,
+    /// What the grazing leaves of the births, in thousandths.
     pub grazing_pm: u64,
+    /// The month's part of the year's births, in thousandths.
     pub birth_season_pm: u64,
+    /// What the herders' care leaves of the births.
     pub care: &'a ExactRatio,
     /// What the animals' condition leaves of the births, in thousandths (CK-886).
     pub condition_pm: u64,
+    /// The part of one birth left over from last month.
     pub birth_carry: u64,
+    /// The part of one death left over from last month.
     pub death_carry: u64,
 }
 
+/// What a month leaves of a herd, and its births and deaths.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct ResultStep {
+pub struct ResultStep {
+    /// The animals at the end.
     pub heads: u64,
+    /// The animals born.
     pub births: u64,
+    /// All that died.
     pub deaths: u64,
+    /// Those that died at the yearly rate.
     pub natural_deaths: u64,
+    /// Those that died because the herd had grown past twice its room.
     pub cap_deaths: u64,
+    /// The part of one birth left over.
     pub birth_carry: u64,
+    /// The part of one death left over.
     pub death_carry: u64,
 }
 
-pub(crate) fn step(input: &Step<'_>) -> Result<ResultStep, DataError> {
+/// Work out the births and the deaths of one month of a herd.
+///
+/// # Errors
+/// Returns an error for invalid care or remainders, or on overflow.
+pub fn step(input: &Step<'_>) -> Result<ResultStep, DataError> {
     let zero = ExactRatio::ZERO;
     if input.birth_carry >= BIRTH || input.death_carry >= DEATH || input.care < &zero {
         return Err(missing_data("herds.step".into(), "invalid carry or care"));
@@ -135,7 +158,10 @@ pub(crate) fn opening_fleece(heads: u64, start_month: u8, months: &[u8]) -> Resu
 }
 
 /// Lose the fleece of dead heads and grow the surviving flock's fleece.
-pub(crate) fn grow_fleece(
+///
+/// # Errors
+/// Returns an error if the fleece does not fit the heads, or on overflow.
+pub fn grow_fleece(
     total: u64,
     old_heads: u64,
     result: &ResultStep,

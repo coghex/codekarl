@@ -169,9 +169,13 @@ impl Canonical for SupperPlace {
 }
 
 impl SupperState {
+    /// Keep what the noon leaves at each place, from which the supper goes on.
+    ///
+    /// # Errors
+    /// Returns an error if the supper does not fit the places.
     // The closing boundary is captured after the daily ledger and all
     // intervening noon transactions have been reconciled.
-    pub(crate) fn finish_noon(
+    pub fn finish_noon(
         &mut self,
         rules: &Rules,
         places: &[super::PlaceState],
@@ -195,7 +199,10 @@ impl SupperState {
     }
 
     /// Takes what noon's recipes left for the keeping recipes, by place in the economy's order.
-    pub(crate) fn hand_evening(
+    ///
+    /// # Errors
+    /// Returns an error if the supper does not await these places.
+    pub fn hand_evening(
         &mut self,
         places: &[super::PlaceState],
         rows: Vec<Vec<EveningWork>>,

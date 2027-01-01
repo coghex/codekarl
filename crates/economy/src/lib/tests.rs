@@ -96,8 +96,6 @@ mod owner_shares;
 mod payday_month;
 #[path = "tests/population_state.rs"]
 mod population_state;
-#[path = "tests/production_fixtures.rs"]
-mod production_fixtures;
 #[path = "tests/production_receipts.rs"]
 mod production_receipts;
 #[path = "tests/production_staffing.rs"]
@@ -134,8 +132,6 @@ mod storage_opening;
 mod storage_receipts;
 #[path = "tests/storehouse_fees.rs"]
 mod storehouse_fees;
-#[path = "tests/support.rs"]
-mod support;
 #[path = "tests/tallow.rs"]
 mod tallow;
 #[path = "tests/validation.rs"]
@@ -146,20 +142,19 @@ mod wages_tests;
 mod water_and_extraction;
 #[path = "tests/worker_moves.rs"]
 mod worker_moves;
-use production_fixtures::{FLAT, sync_all_levels};
-pub(crate) use production_fixtures::{
+use crate::fixtures::{FLAT, SEPTEMBER_DAY, accounting_rules, without_horses};
+use crate::fixtures::{
+    accounting_state, add_empty_comfort_profile, add_fixture_maintenance_goods,
+    daily_accounting_fixture, direct_diet_fixture, employed_place, fixture_culture, inland_pop,
+    install_fixture_herds, jobs, provisional_accounting_state, reserve_test_building,
+    reserve_test_place, reserve_test_pop, stock_daily_fixture_upkeep, tiny_start_data,
+};
+pub(crate) use crate::fixtures::{
     farm_with, flatten_pasture, homes_keep_none, level, level_rules, set_monastery_staffing,
     shipped_production_fixture, stock_fixture_upkeep, sync_levels, two_method_staffing_fixture,
     with_farm_wood,
 };
-use recruitment::monastery_movement_fixture;
-use step_errors::accounting_state;
-use support::{
-    add_empty_comfort_profile, add_fixture_maintenance_goods, daily_accounting_fixture,
-    direct_diet_fixture, employed_place, fixture_culture, inland_pop, install_fixture_herds, jobs,
-    provisional_accounting_state, reserve_test_building, reserve_test_place, reserve_test_pop,
-    stock_daily_fixture_upkeep, tiny_start_data,
-};
-pub(crate) use support::{
+pub(crate) use crate::fixtures::{
     good_at, prepare_test_people, seed_test_worked_days, shipped_rules, tiny_rules,
 };
+use recruitment::monastery_movement_fixture;

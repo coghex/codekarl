@@ -573,10 +573,13 @@ pub(crate) fn spoil_pop(
 
 /// A pantry loss in milli-units and its possible final fractional part.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PantryLoss {
-    pub(crate) good: u32,
-    pub(crate) milli: u64,
-    pub(crate) fraction: Option<crate::RecipeFraction>,
+pub struct PantryLoss {
+    /// The good.
+    pub good: u32,
+    /// The loss in thousandths of a unit.
+    pub milli: u64,
+    /// The part of a thousandth lost beside them, if any.
+    pub fraction: Option<crate::RecipeFraction>,
 }
 
 /// Spoil a building's input pantries, displacing repair backing only after free stock.
@@ -663,12 +666,17 @@ pub(crate) fn spoil_pantry(
 
 /// Losses from a place, separated by measured stock and opened pantry.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PlaceLoss {
-    pub(crate) measured: Vec<u64>,
-    pub(crate) pop_pantries: Vec<(usize, u32, u64)>,
-    pub(crate) building_pantries: Vec<(usize, PantryLoss)>,
-    pub(crate) stores: Vec<(StoreHolding, u32, u64)>,
-    pub(crate) travelling: Vec<crate::daily_ledger::SpoilageEntry>,
+pub struct PlaceLoss {
+    /// The units lost of each good.
+    pub measured: Vec<u64>,
+    /// The kcal that the opened food of homes lost, by pop and good.
+    pub pop_pantries: Vec<(usize, u32, u64)>,
+    /// What the opened goods of buildings lost, by building.
+    pub building_pantries: Vec<(usize, PantryLoss)>,
+    /// The units lost by store and good.
+    pub stores: Vec<(StoreHolding, u32, u64)>,
+    /// What travellers lost.
+    pub travelling: Vec<crate::daily_ledger::SpoilageEntry>,
 }
 
 /// The measured store or account from which a spoilage loss came.
@@ -690,9 +698,11 @@ pub enum StoreHolding {
 }
 
 pub(crate) mod eaten_early;
-mod losses;
+pub(crate) mod losses;
 pub(crate) use eaten_early::coming_loss;
-pub(crate) use losses::{spoil_expedition, spoil_place};
+pub(crate) use losses::spoil_expedition;
+#[cfg(test)]
+pub(crate) use losses::spoil_place;
 
 #[cfg(test)]
 mod tests;

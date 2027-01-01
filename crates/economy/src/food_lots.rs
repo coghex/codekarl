@@ -16,7 +16,7 @@ use crate::{
 
 /// Units by building, household and good.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct FoodLots {
+pub struct FoodLots {
     pops: usize,
     goods: usize,
     units: Vec<u64>,
@@ -546,8 +546,9 @@ impl FoodThen {
 type Cultures = BTreeMap<String, Vec<crate::culture_goods::CultureGood>>;
 
 /// The lots that loads are taken from at a place, and what its homes' food is reckoned with.
-pub(crate) struct FoodStore<'a> {
-    pub(crate) lots: FoodLots,
+pub struct FoodStore<'a> {
+    /// The lots that are left.
+    pub lots: FoodLots,
     cultures: &'a Cultures,
     present: Vec<bool>,
     latitude_e4: Option<i32>,
@@ -555,7 +556,10 @@ pub(crate) struct FoodStore<'a> {
 
 impl<'a> FoodStore<'a> {
     /// The lots of a place as it stands, less what estates hold.
-    pub(crate) fn now(
+    ///
+    /// # Errors
+    /// Returns an error if a home's food cannot be reckoned.
+    pub fn now(
         rules: &Rules,
         place: &PlaceState,
         locks: &PlaceEstateLocks,

@@ -6,11 +6,14 @@ use super::{
 };
 
 /// Apply a place's spoilage pass and reconcile its estate and repair claims.
+///
+/// # Errors
+/// Returns an error for inconsistent stock, ages or claims.
 #[expect(
     clippy::too_many_lines,
     reason = "The pass preserves account, estate, old/make and repair backing in one ordered step."
 )]
-pub(crate) fn spoil_place(
+pub fn spoil_place(
     rules: &crate::Rules,
     place: &mut crate::PlaceState,
     contracts: &mut crate::contracts::ContractBook,

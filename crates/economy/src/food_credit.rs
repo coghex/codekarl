@@ -150,7 +150,10 @@ pub(crate) fn recipe_gain(
 }
 
 /// Rates per recipe output good across every method of the building kind; `None` denotes raw output.
-pub(crate) fn building_recipe_rates(
+///
+/// # Errors
+/// Returns an error for a recipe good outside the rules.
+pub fn building_recipe_rates(
     rules: &Rules,
     definition: &crate::BuildingType,
 ) -> Result<Vec<Option<ExactRatio>>, DataError> {
@@ -204,7 +207,7 @@ pub(crate) fn building_recipe_rates(
 
 /// A contiguous run of units with the step's whole-kcal credit divided by largest remainder.
 #[derive(Clone, Debug)]
-pub(crate) struct CreditLot {
+pub struct CreditLot {
     pub(crate) units: u64,
     pub(crate) per_unit: u64,
     pub(crate) extra: u64,

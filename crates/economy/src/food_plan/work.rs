@@ -445,18 +445,17 @@ fn most_in(covers: &[(usize, u64, u64)], row: &MilledBefore) -> u64 {
 }
 
 /// Tells a place what a step of the day finds held in it, before the step asks for its homes' food. Nothing where no grain must be milled.
-pub(crate) fn tell(rules: &Rules, place: &mut PlaceState, locks: &PlaceEstateLocks) {
+pub fn tell(rules: &Rules, place: &mut PlaceState, locks: &PlaceEstateLocks) {
     if rules.milling_active() {
         place.food_day.tell_locks(locks.clone());
     }
 }
 
 /// Tells a place what its estates hold in `book`, and takes the accepted deliveries again, so that none is left standing whose grain is gone.
-pub(crate) fn renew(
-    rules: &Rules,
-    place: &mut PlaceState,
-    book: &ContractBook,
-) -> Result<(), DataError> {
+///
+/// # Errors
+/// Returns an error if the deliveries cannot be reckoned.
+pub fn renew(rules: &Rules, place: &mut PlaceState, book: &ContractBook) -> Result<(), DataError> {
     if !rules.milling_active() {
         return Ok(());
     }

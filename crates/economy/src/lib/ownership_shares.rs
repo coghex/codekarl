@@ -163,7 +163,10 @@ fn retained_paused_owners(
 }
 
 /// Save this morning's owners of every workshop that has workers, so that it keeps them when nobody works there (CK-657).
-pub(super) fn record_workshop_owners(place: &mut PlaceState) -> Result<(), DataError> {
+///
+/// # Errors
+/// Returns an error if the owners cannot be resolved.
+pub fn record_workshop_owners(place: &mut PlaceState) -> Result<(), DataError> {
     for index in 0..place.buildings.len() {
         let building = &place.buildings[index];
         if building.abandoned

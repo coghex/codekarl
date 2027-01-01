@@ -243,7 +243,10 @@ pub(super) fn trial_target_goods(
 /// First contact through trial demand (CK-463 section 1.2a), once for the day's snapshot: a culture whose pop has a positive trial
 /// target for a good it has never met meets it today. Only goods with no arrival and not known are looked at, so after the first
 /// contact a good costs nothing here.
-pub(super) fn record_trial_contacts(
+///
+/// # Errors
+/// Returns an error for inconsistent culture goods.
+pub fn record_trial_contacts(
     rules: &Rules,
     state: &mut EconomyState,
     year: u16,

@@ -76,7 +76,8 @@ impl ToolUse {
 
     /// Whether a working level shears in this month. The wool is clipped at its end, so no day's output shows it, and the building
     /// uses its iron first.
-    pub(crate) const fn shears_in(&self, month: u8) -> bool {
+    #[must_use]
+    pub const fn shears_in(&self, month: u8) -> bool {
         self.shearing & (1 << month) != 0
     }
 }

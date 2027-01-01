@@ -403,7 +403,9 @@ pub(super) fn load_demographic_rules(rules: &mut Rules, path: &Path) -> Result<(
     Ok(())
 }
 
-pub(super) fn missing_data(entry: String, problem: &str) -> DataError {
+/// The error for the data at `entry`, with what is wrong with it.
+#[must_use]
+pub fn missing_data(entry: String, problem: &str) -> DataError {
     DataError {
         file: "economy rules".to_owned(),
         entry,

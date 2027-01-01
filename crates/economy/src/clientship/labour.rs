@@ -336,7 +336,7 @@ pub(crate) fn hire_harvest_labour(
 ///
 /// # Errors
 /// Returns a data error if an employment record's labour shifts exceed its sex counts.
-pub(crate) fn release_finished_labour(state: &mut EconomyState) -> Result<(), DataError> {
+pub fn release_finished_labour(state: &mut EconomyState) -> Result<(), DataError> {
     release_matching_labour(state, |shift| shift.remaining_days == 0)
 }
 

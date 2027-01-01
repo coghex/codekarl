@@ -873,11 +873,11 @@ pub(crate) fn employment_labour_valid(entry: &Employment) -> bool {
 }
 
 mod hospitality;
-mod labour;
+pub(crate) mod labour;
 mod opening_fiefs;
 pub(crate) use hospitality::feed_hospitality_lord;
 pub use hospitality::{hospitality_clients, hospitality_groups, is_hospitality_day};
 pub use labour::is_harvest_labour_month;
-pub(crate) use labour::{
-    hire_harvest_labour, release_ended_contract_labour, release_finished_labour,
-};
+#[cfg(test)]
+pub(crate) use labour::release_finished_labour;
+pub(crate) use labour::{hire_harvest_labour, release_ended_contract_labour};

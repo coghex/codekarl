@@ -273,7 +273,9 @@ pub fn refresh_repair_intent(
     Ok(false)
 }
 
-pub(crate) fn producer_pool_indices(
+/// The job pools whose workers make the output of the methods at work, by index.
+#[must_use]
+pub fn producer_pool_indices(
     definition: &crate::BuildingType,
     active: &[u32],
     pools: &[crate::JobPool],

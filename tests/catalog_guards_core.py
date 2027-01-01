@@ -684,13 +684,31 @@ GUARDS_CORE: tuple[Guard, ...] = (
             "clothing",
             "comfort_orders",
             "daily_food",
-            "herd_work",
             "opening_jobs",
-            "production_fixtures",
-            "production_staffing",
             "storehouse_fees",
-            "support",
         )
+    ),
+    *(
+        Guard(
+            f"crates/economy/src/fixtures/{topic}.rs",
+            "economy.core",
+            ("assets/game/economy.toml",),
+        )
+        for topic in ("production", "synthetic")
+    ),
+    # CK-913: the tests of `ck-economy` that run whole days compile the step of `ck-economy-world` by path until they move out.
+    Guard(
+        "crates/economy/src/lib.rs",
+        "economy.core",
+        ("crates/economy-world/src/step.rs",),
+    ),
+    *(
+        Guard(
+            f"crates/economy-world/tests/whole_day/{topic}.rs",
+            "economy.core",
+            ("assets/game/economy.toml",),
+        )
+        for topic in ("herd_work", "production_staffing")
     ),
     Guard(
         "crates/economy/src/lib/tests/fuel_comfort.rs",

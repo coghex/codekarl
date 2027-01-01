@@ -13,7 +13,7 @@ pub(crate) mod tests;
 
 /// The work one level's keeping recipes may still do in the evening, with that day's factors as noon left them.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct EveningWork {
+pub struct EveningWork {
     /// The building's place among the place's buildings.
     pub(crate) building: u32,
     /// The level's lasting number.
@@ -118,7 +118,10 @@ pub(crate) fn valid_rows(rules: &Rules, place: &PlaceState, rows: &[EveningWork]
 /// What the levels of a building have left of the day's work for their keeping recipes, once noon's work is done.
 ///
 /// The factors are noon's, in the order of the level records.
-pub(crate) fn work_left(
+///
+/// # Errors
+/// Returns an error for levels that do not fit the rules.
+pub fn work_left(
     rules: &Rules,
     building: &BuildingState,
     index: usize,

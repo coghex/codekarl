@@ -16,7 +16,7 @@ mod tests;
 
 mod building_allocation;
 mod daily_schedule;
-mod daily_tools;
+pub(crate) mod daily_tools;
 mod level_needs;
 mod monthly_forecast;
 mod tool_use;
@@ -47,7 +47,6 @@ pub use daily_tools::forestry_own_wood_daily;
 pub use daily_tools::plan_production_class_draw;
 pub use daily_tools::production_class_capacity;
 pub use daily_tools::production_tool_inventory;
-pub(crate) use daily_tools::tools_compete;
 
 pub use level_needs::Allocation;
 pub use level_needs::Period;

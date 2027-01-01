@@ -16,7 +16,7 @@ use crate::{
 
 /// A building's hold of one home fuel, in thousandths.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Spare {
+pub struct Spare {
     /// What the building's other purposes still claim.
     pub claimed: u64,
     /// What is left for the method.
@@ -28,7 +28,7 @@ pub(crate) struct Spare {
 /// What a look ahead has charged for one home fuel (CK-809 rule 6), in thousandths. Other work pays a whole unit when it opens one;
 /// a method on spare fuel pays for what it burns, also of what lay open before, and nothing for the rest of a unit it opens.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Reckoning {
+pub struct Reckoning {
     /// The opened stock that other work has already paid for.
     paid: u64,
     /// The opened stock that the method opened, not paid for yet.
@@ -117,7 +117,7 @@ pub(crate) enum LookFuel {
 }
 
 /// The spare home fuels of a building, by good.
-pub(crate) type SpareFuel = BTreeMap<u32, Spare>;
+pub type SpareFuel = BTreeMap<u32, Spare>;
 
 fn is_comfort_good(rules: &Rules, good: &crate::Good) -> bool {
     rules
@@ -551,7 +551,8 @@ pub(crate) fn answer(
 }
 
 /// The buildings whose homes are asked today: every one where such a method works, and of those `looked` at every one where it could.
-pub(crate) fn to_ask(rules: &Rules, place: &PlaceState, looked: &[bool]) -> Vec<bool> {
+#[must_use]
+pub fn to_ask(rules: &Rules, place: &PlaceState, looked: &[bool]) -> Vec<bool> {
     let buildings = place.buildings.iter().zip(looked);
     buildings
         .map(|(building, &looked)| {
@@ -565,7 +566,7 @@ pub(crate) fn to_ask(rules: &Rules, place: &PlaceState, looked: &[bool]) -> Vec<
 ///
 /// # Errors
 /// Returns an error for invalid shares, stock, locks, rules or prices.
-pub(crate) fn ask_in_the_morning(
+pub fn ask_in_the_morning(
     rules: &Rules,
     place: &mut PlaceState,
     asked: &[bool],
@@ -582,7 +583,8 @@ pub(crate) fn ask_in_the_morning(
 }
 
 /// Whether any building of `place` had fuel to spare this morning.
-pub(crate) fn any_spare(place: &PlaceState) -> bool {
+#[must_use]
+pub fn any_spare(place: &PlaceState) -> bool {
     let mut buildings = place.buildings.iter();
     buildings.any(|building| matches!(building.recipe_state.look_fuel, LookFuel::Spare(_)))
 }
@@ -592,7 +594,7 @@ pub(crate) fn any_spare(place: &PlaceState) -> bool {
 ///
 /// # Errors
 /// Returns an error for invalid stock, locks, rules or prices.
-pub(crate) fn keep_for_the_looks(
+pub fn keep_for_the_looks(
     rules: &Rules,
     place: &mut PlaceState,
     locks: &PlaceEstateLocks,
@@ -661,7 +663,7 @@ pub(crate) fn keep_for_the_looks(
 }
 
 /// The day is over: its answer, what its noon had for sale and what it was asked to make hold no longer.
-pub(crate) fn forget(place: &mut PlaceState) {
+pub fn forget(place: &mut PlaceState) {
     for building in &mut place.buildings {
         building.recipe_state.look_fuel = LookFuel::NotAsked;
         building.recipe_state.look_lots.clear();
@@ -793,7 +795,8 @@ pub(crate) fn asked(
 }
 
 /// What `building` holds of each fuel of an account, in thousandths of whole and opened stock.
-pub(crate) fn held(
+#[must_use]
+pub fn held(
     rules: &Rules,
     building: &BuildingState,
     spare: Option<&SpareFuel>,
@@ -811,7 +814,7 @@ pub(crate) fn held(
 }
 
 /// Take what upkeep used between `before` and `now` out of the account, from what other work claims first.
-pub(crate) fn spend_upkeep(
+pub fn spend_upkeep(
     spare: Option<&mut SpareFuel>,
     before: &BTreeMap<usize, u64>,
     now: &BTreeMap<usize, u64>,

@@ -528,8 +528,10 @@ impl Rules {
         Cow::Owned(LegFitModeTemplate::build(self, mode))
     }
 
+    /// The building type of this kind.
     #[inline]
-    pub(crate) fn building_def(&self, kind: &str) -> Option<&BuildingType> {
+    #[must_use]
+    pub fn building_def(&self, kind: &str) -> Option<&BuildingType> {
         let index = self.class_index();
         if index.matches_buildings(self) {
             return index

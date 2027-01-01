@@ -331,7 +331,11 @@ pub fn staffed_job_days(
     Ok(staffed)
 }
 
-pub(super) fn pool_staffing(
+/// The days worked in each job pool, over all pops, less the days that their workers were away.
+///
+/// # Errors
+/// Returns an error if the dimensions do not match or the days overflow.
+pub fn pool_staffing(
     pools: &[JobPool],
     employment: &[Employment],
     away: &[u64],
@@ -499,7 +503,14 @@ pub fn working_method_levels(building: &BuildingState) -> Result<Vec<u32>, DataE
     Ok(working_method_levels_cow(building)?.into_owned())
 }
 
-pub(super) fn manager_factor(
+/// The output that the managers present leave a building, in thousandths: 1000 with every manager place filled for the whole month.
+///
+/// # Errors
+/// Returns an error if levels, jobs or absences do not fit together.
+///
+/// # Panics
+/// Never for valid rules: the factor is at most 1000.
+pub fn manager_factor(
     definition: &BuildingType,
     building: &BuildingState,
     away: &[u64],

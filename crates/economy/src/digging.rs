@@ -108,7 +108,7 @@ pub(crate) fn dug_goods(rules: &Rules, file: &str) -> Result<Vec<DugGood>, DataE
 
 impl Digging {
     /// Begins a real morning: on the first of a month less than a whole day carries over, then the allowance grows by its share.
-    pub(crate) fn start_morning(&mut self, morning: u64, limit_pm: u64, first_of_month: bool) {
+    pub fn start_morning(&mut self, morning: u64, limit_pm: u64, first_of_month: bool) {
         if first_of_month {
             self.allowance = self.allowance.min(DAY - 1);
         }
@@ -121,7 +121,8 @@ impl Digging {
 
     /// Takes the days owed, in whole millionths, from what the `producers`' pools have left after repairs, each giving the same share.
     /// What they cannot give stays owed. Returns whether anything was taken.
-    pub(crate) fn repay(&mut self, producers: &[usize], left: &mut [ExactRatio]) -> bool {
+    #[must_use]
+    pub fn repay(&mut self, producers: &[usize], left: &mut [ExactRatio]) -> bool {
         let day = ExactRatio::from(u128::from(DAY));
         let total = producers
             .iter()

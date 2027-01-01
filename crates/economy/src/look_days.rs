@@ -76,7 +76,10 @@ pub(crate) fn own_look_place_id(prefix: &str, date: Date) -> String {
 }
 
 /// Which buildings of a place have their work weighed on `date`: on their own look day, and all of them on the first of a month.
-pub(crate) fn weighed_today(
+///
+/// # Errors
+/// Returns an error for an invalid date.
+pub fn weighed_today(
     rules: &Rules,
     place: &PlaceState,
     date: Date,

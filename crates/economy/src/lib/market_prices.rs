@@ -85,7 +85,11 @@ pub(super) fn update_daily_prices(
     update_daily_prices_at(rules, state, 0, &BTreeMap::new())
 }
 
-pub(super) fn update_daily_prices_at(
+/// Move every place's prices by a day, as they stand at hour `now`.
+///
+/// # Errors
+/// Returns an error for invalid rules or saved prices.
+pub fn update_daily_prices_at(
     rules: &Rules,
     state: &mut EconomyState,
     now: u64,
@@ -96,7 +100,10 @@ pub(super) fn update_daily_prices_at(
 }
 
 /// Validate one place's saved price dimensions (and dense price clamps) before daily price stepping.
-pub(crate) fn validate_saved_prices_for_step(
+///
+/// # Errors
+/// Returns an error if the prices do not match the goods or lie outside their bounds.
+pub fn validate_saved_prices_for_step(
     rules: &Rules,
     place: &crate::PlaceState,
     sparse: bool,

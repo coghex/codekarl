@@ -24,7 +24,7 @@ fn fail() -> DataError {
 ///
 /// # Errors
 /// Returns an error for plans, factors or tools that do not fit the place.
-pub(crate) fn work_orders(
+pub fn work_orders(
     rules: &Rules,
     place: &mut PlaceState,
     plans: &mut [BuildingMorning],

@@ -98,7 +98,11 @@ pub(super) fn step(seed: u64, keys: &[&str], sigma_pm: u16) -> i128 {
 }
 
 /// Evolve abundance by a lognormal step and one-percent return to 1000.
-pub(super) fn abundance(seed: u64, keys: &[&str], current: u16) -> u16 {
+///
+/// # Panics
+/// Never: the result is held between 50 and 2000, which fits its type.
+#[must_use]
+pub fn abundance(seed: u64, keys: &[&str], current: u16) -> u16 {
     let moved = i128::from(current) * exponential(step(seed, keys, 30));
     let pulled = (moved * 99 + 1000 * Q + 50 * Q) / (100 * Q);
     u16::try_from(pulled.clamp(50, 2000)).expect("bounded")

@@ -7,7 +7,7 @@
 mod tests;
 
 mod carry_and_day_yields;
-mod holds_debits_and_attendance;
+pub(crate) mod holds_debits_and_attendance;
 mod raw_accrual_and_staffing;
 
 pub use carry_and_day_yields::CatchDay;
@@ -31,6 +31,7 @@ pub use holds_debits_and_attendance::receive_own_make;
 pub use holds_debits_and_attendance::retain_locked;
 #[cfg(test)]
 pub(crate) use holds_debits_and_attendance::sample_attendance;
+#[cfg(test)]
 pub(crate) use holds_debits_and_attendance::sample_attendance_crews;
 pub use holds_debits_and_attendance::split_hold;
 pub(crate) use holds_debits_and_attendance::worked_pay;

@@ -195,7 +195,10 @@ pub(crate) fn run_noon_stage_traced_with_stages(
 }
 
 /// Settle contracts on the private daily economy without making another whole-world copy.
-pub(crate) fn run_noon_stage_owned(
+///
+/// # Errors
+/// Returns an error for inconsistent contracts or stock.
+pub fn run_noon_stage_owned(
     rules: &crate::Rules,
     state: crate::EconomyState,
     today: Date,

@@ -1,13 +1,25 @@
 //! Shared shipped production, staffing and level-record fixtures.
 
-use super::*;
+use super::{good_at, shipped_rules};
+use crate::{
+    BuildingForm, BuildingState, CounterBuckets, Digging, EconomyState, Employment, LevelRecord,
+    LevelRecords, LocalTools, MATURE_PAYDAYS, OpeningPeasantReservations, PlaceState, PlaceTrade,
+    PlaceWaters, PopConsumption, PopGenetics, PopState, RecipeState, Rules, StorehouseAccounts,
+    SupperState, TradeCounters, WAGE_HISTORY_MONTHS, Waters, WorkersPart, births, boat_wear,
+    building_condition, clothing, cold, contracts, deaths, derive_level_sums, disease, food_plan,
+    good_market, level_job_pools, population, seasonal_accounts, security, supply, upkeep, weight,
+    workshop_earnings,
+};
+use ck_sim::Date;
+use std::collections::BTreeMap;
+use std::path::Path;
 
 /// The ground fixture levels stand on: pasture, which `flatten_pasture` gives a suitability of 1000 for every good and
 /// the first three species grazing of 1000, 400 and 1000, so a fixture level on it makes what the old fixtures' hand-set
 /// sums of 1000 did.
-pub(super) const FLAT: &str = "pasture";
+pub const FLAT: &str = "pasture";
 
-pub(crate) fn flatten_pasture(rules: &mut Rules) {
+pub fn flatten_pasture(rules: &mut Rules) {
     let mut table = BTreeMap::new();
     for good in &rules.goods {
         table.insert(good.id.clone(), 1000_u16);
@@ -36,7 +48,7 @@ pub(crate) fn flatten_pasture(rules: &mut Rules) {
 
 /// Rebuild a fixture building's level records from its method counts, every level mature on the flat ground (forest and bog
 /// levels on their own), and its derived sums from the records.
-pub(crate) fn sync_levels(rules: &Rules, building: &mut BuildingState) {
+pub fn sync_levels(rules: &Rules, building: &mut BuildingState) {
     let definition = rules
         .buildings
         .iter()
@@ -95,7 +107,7 @@ pub(crate) fn sync_levels(rules: &Rules, building: &mut BuildingState) {
     building.herd_grazing_sums = grazing;
 }
 
-pub(super) fn sync_all_levels(rules: &Rules, state: &mut EconomyState) {
+pub fn sync_all_levels(rules: &Rules, state: &mut EconomyState) {
     for place in &mut state.places {
         for building in &mut place.buildings {
             sync_levels(rules, building);
@@ -103,7 +115,7 @@ pub(super) fn sync_all_levels(rules: &Rules, state: &mut EconomyState) {
     }
 }
 
-pub(crate) fn shipped_production_fixture(rules: &Rules) -> EconomyState {
+pub fn shipped_production_fixture(rules: &Rules) -> EconomyState {
     assert_eq!(
         rules.suitability[FLAT]["oats"], 1000,
         "flatten the fixture's rules with flatten_pasture"
@@ -442,7 +454,7 @@ fn shipped_production_fixture_unsynced(rules: &Rules) -> EconomyState {
     }
 }
 
-pub(crate) fn stock_fixture_upkeep(rules: &Rules, building: &mut BuildingState) {
+pub fn stock_fixture_upkeep(rules: &Rules, building: &mut BuildingState) {
     // These production fixtures isolate staffing or timing with full upkeep.
     if building.storehouse_accounts.is_some() {
         return;
@@ -455,7 +467,7 @@ pub(crate) fn stock_fixture_upkeep(rules: &Rules, building: &mut BuildingState) 
     building.stock[tools] = building.stock[tools].max(20);
 }
 
-pub(crate) fn two_method_staffing_fixture(annual: u64) -> (Rules, EconomyState) {
+pub fn two_method_staffing_fixture(annual: u64) -> (Rules, EconomyState) {
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     let mut rules = Rules::load(assets.join("game/economy.toml")).unwrap();
     let monastery = rules
@@ -509,7 +521,7 @@ pub(crate) fn two_method_staffing_fixture(annual: u64) -> (Rules, EconomyState) 
     (rules, state)
 }
 
-pub(crate) fn set_monastery_staffing(
+pub fn set_monastery_staffing(
     state: &mut EconomyState,
     _monk_owners: u64,
     monk_workers: u64,
@@ -550,7 +562,7 @@ pub(crate) fn set_monastery_staffing(
 
 // ---------------------------------------------------------------- CK-406: levels as records, paydays and wide carries
 
-pub(crate) fn level_rules() -> Rules {
+pub fn level_rules() -> Rules {
     let mut rules = shipped_rules();
     flatten_pasture(&mut rules);
     with_farm_wood(&mut rules);
@@ -559,7 +571,7 @@ pub(crate) fn level_rules() -> Rules {
 
 /// Let the people keep none of these goods at home, so that they are nobody's food of the year and a move that gives them up
 /// costs the place none (CK-776 slice 4, rule 5): for the cases that weigh a field against other work by worth alone.
-pub(crate) fn homes_keep_none(rules: &mut Rules, goods: &[&str]) {
+pub fn homes_keep_none(rules: &mut Rules, goods: &[&str]) {
     for id in goods {
         let good = good_at(rules, id);
         rules.goods[good].pop_limit_milli = 0;
@@ -569,7 +581,7 @@ pub(crate) fn homes_keep_none(rules: &mut Rules, goods: &[&str]) {
 /// The shipped farm with a woodcutting method of its own again, before its turf cutting (CK-498 moved woodcutting to the lumber
 /// camp): the cases of the farm's switching, pauses and fuel picks that need a wood method on the farm keep one, a copy of the
 /// camp's with the farm's labour.
-pub(crate) fn with_farm_wood(rules: &mut Rules) {
+pub fn with_farm_wood(rules: &mut Rules) {
     let mut method = rules
         .buildings
         .iter()
@@ -587,11 +599,11 @@ pub(crate) fn with_farm_wood(rules: &mut Rules) {
         .iter()
         .position(|candidate| candidate.id == "turf_cutting")
         .expect("the farm's turf cutting");
-    method.jobs = farm.methods[turf].jobs.clone();
+    method.jobs.clone_from(&farm.methods[turf].jobs);
     farm.methods.insert(turf, method);
 }
 
-pub(crate) fn level(number: u32, method: u32, ground: Option<&str>, paydays: u8) -> LevelRecord {
+pub fn level(number: u32, method: u32, ground: Option<&str>, paydays: u8) -> LevelRecord {
     LevelRecord {
         ore_claim: None,
         ore_factor_pm: 1000,
@@ -615,7 +627,7 @@ pub(crate) fn level(number: u32, method: u32, ground: Option<&str>, paydays: u8)
 }
 
 /// The fixture's farm with exactly these records: its counts, level total, sums and employment follow them.
-pub(crate) fn farm_with(rules: &Rules, state: &mut EconomyState, records: Vec<LevelRecord>) {
+pub fn farm_with(rules: &Rules, state: &mut EconomyState, records: Vec<LevelRecord>) {
     let farm = &mut state.places[0].buildings[0];
     let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
     farm.levels = u32::try_from(records.len()).unwrap();
@@ -652,3 +664,31 @@ pub(crate) fn farm_with(rules: &Rules, state: &mut EconomyState, records: Vec<Le
     let employment = farm.employment[0].clone();
     state.places[0].pops[0].employment[0] = employment;
 }
+
+pub fn without_horses(mut rules: Rules) -> Rules {
+    rules.herd_species.retain(|s| s.animal != "horses");
+    // The covered wagon is built with a horse.
+    rules.vehicles.retain(|vehicle| {
+        vehicle
+            .animals
+            .iter()
+            .all(|animal| animal.species != "horses")
+    });
+    for building in &mut rules.buildings {
+        building.herds.remove("horses");
+        building
+            .methods
+            .retain(|method| method.herding.as_deref() != Some("horses"));
+    }
+    for grazing in rules.grazing.values_mut() {
+        grazing.remove("horses");
+    }
+    rules
+}
+
+pub const SEPTEMBER_DAY: Date = Date {
+    year: 768,
+    month: 9,
+    day: 1,
+    hour: 12,
+};

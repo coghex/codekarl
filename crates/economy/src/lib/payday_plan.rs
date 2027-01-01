@@ -240,7 +240,10 @@ pub(super) fn plan(
 
 /// The units of each good that a building keeps at payday for its next thirty days, out of its store less all holds: the inputs of its work
 /// and its upkeep, and then the light for its services if it has `lamps` (CK-801).
-pub(super) fn month_of_inputs(
+///
+/// # Errors
+/// Returns an error if the building's needs cannot be reckoned.
+pub fn month_of_inputs(
     rules: &Rules,
     building: &BuildingState,
     building_index: usize,
