@@ -77,11 +77,12 @@ pub(super) fn daily_price_target(
         .map_err(|problem| missing_data(format!("target_price.{}", good.id), problem))
 }
 
-#[cfg(test)]
-pub(super) fn update_daily_prices(
-    rules: &Rules,
-    state: &mut EconomyState,
-) -> Result<(), DataError> {
+/// Move every place's prices by a day where no map is known.
+///
+/// # Errors
+/// Returns an error for invalid rules or saved prices.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn update_daily_prices(rules: &Rules, state: &mut EconomyState) -> Result<(), DataError> {
     update_daily_prices_at(rules, state, 0, &BTreeMap::new())
 }
 

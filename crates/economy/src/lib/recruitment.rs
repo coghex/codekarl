@@ -167,8 +167,12 @@ pub(super) fn move_recruits(
     )
 }
 
-#[cfg(test)]
-pub(super) fn move_open_positions_with_floors(
+/// Moves people to the open places of their own and of nearby places, each at the wage its job has posted.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn move_open_positions_with_floors(
     rules: &Rules,
     places: &mut [PlaceState],
     nearby: &BTreeMap<String, Vec<NearbyPlace>>,

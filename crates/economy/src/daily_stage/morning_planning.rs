@@ -601,8 +601,12 @@ pub(crate) fn exact_recipe_work(
         .collect()
 }
 
-#[cfg(test)]
-pub(crate) fn plan_place_morning(
+/// Plans a place's morning on the first of a month, with everyone at work.
+///
+/// # Errors
+/// Returns an error for inconsistent attendance, holds or recipe data.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn plan_place_morning(
     rules: &Rules,
     place: &crate::PlaceState,
     book: &crate::contracts::ContractBook,

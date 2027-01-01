@@ -22,7 +22,7 @@ mod tests;
 /// Returns each owner's part of the buildings' spare goods, less what it sent and what its workshops keep for one another. The market
 /// goes on with the same record, so a part is never divided again that noon and goods that arrived here are in nobody's part. Food is
 /// taken off its owner's one of the noon's `lots`, and what the homes keep of what is left is read again at the end (CK-810).
-pub(super) fn supply_own_buildings(
+pub(crate) fn supply_own_buildings(
     rules: &Rules,
     place: &mut PlaceState,
     prices: &[u64],

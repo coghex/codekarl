@@ -606,7 +606,10 @@ impl<'a> FoodStore<'a> {
 #[cfg(any(test, feature = "test-fixtures"))]
 impl FoodStore<'static> {
     /// The same in a game without cultures.
-    pub(crate) fn plain(
+    ///
+    /// # Errors
+    /// Returns an error for a stock that does not fit the rules.
+    pub fn plain(
         rules: &Rules,
         place: &PlaceState,
         locks: &PlaceEstateLocks,

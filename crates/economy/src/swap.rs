@@ -79,8 +79,11 @@ pub fn run_noon_exchange(
 }
 
 /// The same noon market using a caller-frozen place inventory view.
+///
+/// # Errors
+/// Returns an error for inconsistent places, prices or locks.
 #[cfg(any(test, feature = "test-fixtures"))]
-pub(crate) fn run_noon_exchange_with_locks(
+pub fn run_noon_exchange_with_locks(
     rules: &Rules,
     state: &mut EconomyState,
     prices: &[Vec<u64>],
