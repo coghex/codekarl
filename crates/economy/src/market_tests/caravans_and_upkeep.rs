@@ -735,3 +735,83 @@ fn ck474_a_market_with_no_possible_trade_does_not_hold_a_caravan() {
         assert_eq!(trip.phase, Phase::Homeward, "market case: {case}");
     }
 }
+
+#[test]
+fn ck906_synthetic_opening_market_posts_all_surplus_upfront() {
+    let mut rules = herd_rules();
+    let [oats, barley, herbs, salt] =
+        ["oats", "barley", "herbs", "sea_salt"].map(|id| good(&rules, id));
+    rules.goods[herbs].base_price = 1;
+    for (id, price) in [(oats, 4), (barley, 5)] {
+        let item = &mut rules.goods[id];
+        item.tags.push("gruel".to_owned());
+        item.base_price = price;
+        item.kcal = 60_000;
+        item.volume_ml = 100;
+        item.spoil_ppm = 0;
+        item.pop_limit_milli = 1_000_000_000;
+    }
+    let mut state = two_places(&mut rules);
+    rules.diet_profiles.insert(
+        "peasant".to_owned(),
+        BTreeMap::from([("gruel".to_owned(), 1000)]),
+    );
+    for kind in ["clergy", "labourer"] {
+        rules.diet_profiles.insert(
+            kind.to_owned(),
+            BTreeMap::from([("honey".to_owned(), 1000)]),
+        );
+    }
+    state.places[0].pops[PEASANT].stock[salt] += 1;
+    let mut plan = the_plan(&rules, 6, 5);
+    plan.cargo.fill(0);
+    plan.cargo[salt] = 1;
+    state
+        .order_trade(&rules, 0, PEASANT, plan, hours(at(10, 5)))
+        .unwrap();
+    for hour in 5..=11 {
+        tick(&rules, &mut state, at(10, hour));
+    }
+    let dest = &mut state.places[1];
+    small(dest, 5);
+    dest.pops[CLERGY].workers = 15;
+    dest.pops[CLERGY].cells.men.adults = 15;
+    dest.pops[PEASANT].consumption.status_pm = 1000;
+    for pop in [PEASANT, CLERGY, THIRD] {
+        capacity(&mut rules, dest, pop, 1_000_000_000);
+    }
+    for (id, price) in [("oats", 4), ("barley", 5), ("herbs", 1)] {
+        set_price(&rules, dest, id, price);
+    }
+    settle_the_rest(&rules, dest, &[]);
+    let all_gruel = target(&rules, dest, PEASANT, "oats") + target(&rules, dest, PEASANT, "barley");
+    let opening_oats = all_gruel - 5;
+    dest.pops[PEASANT].stock[oats] = opening_oats;
+    dest.pops[PEASANT].stock[barley] = 0;
+    spare(&rules, dest, PEASANT, "herbs", 500);
+    // CLERGY offers 10 barley (50 value, larger #1 surplus) and 2 oats (8 value, cheaper #2 surplus).
+    // Old round-by-round posting exposed only barley in Round 1, so PEASANT bought [0 oats, 5 barley].
+    // Upfront posting exposes both before bidding, so PEASANT prefers cheaper oats first: [2 oats, 3 barley].
+    spare(&rules, dest, CLERGY, "barley", 10);
+    spare(&rules, dest, CLERGY, "oats", 2);
+    dest.pops[CLERGY].consumption.status_pm = 0;
+    dest.pops[CLERGY].stock[herbs] = 0;
+    dest.pops[THIRD].consumption.status_pm = 0;
+    dest.pops[THIRD].stock[herbs] = 0;
+    let prices: Vec<_> = state
+        .places
+        .iter()
+        .map(|p| p.prices_milli.clone())
+        .collect();
+    market::run_opening_market(
+        &rules,
+        &mut state,
+        &prices,
+        &BTreeMap::new(),
+        hours(at(10, 12)),
+    )
+    .unwrap();
+    let bought_oats = state.places[1].pops[PEASANT].stock[oats] - opening_oats;
+    let bought_barley = state.places[1].pops[PEASANT].stock[barley];
+    assert_eq!((bought_oats, bought_barley), (2, 3));
+}

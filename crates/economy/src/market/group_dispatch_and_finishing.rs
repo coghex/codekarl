@@ -29,6 +29,10 @@ pub(super) struct GroupOutcome {
 }
 
 /// Phase 2 for one independent market group (rules 5a, 6–22).
+#[expect(
+    clippy::too_many_lines,
+    reason = "Coordinates per-place own-supply, noon order price stepping, group clearing, and repair steps in one sequence."
+)]
 pub(super) fn run_group_market(
     rules: &Rules,
     cultures: &BTreeMap<String, Vec<crate::culture_goods::CultureGood>>,
@@ -80,7 +84,8 @@ pub(super) fn run_group_market(
             )?;
             digging.push(here);
         }
-        let day = PlaceDay::new_with_locks(
+        let collect_orders = !opening && noon.is_some_and(|noon| noon.date.day != 1);
+        let mut day = PlaceDay::new_with_locks_and_orders(
             rules,
             &input.places[lp],
             &input.opening_prices[lp],
@@ -88,7 +93,17 @@ pub(super) fn run_group_market(
             taste.as_ref(),
             input.locks[lp].clone(),
             parts,
+            collect_orders,
         )?;
+        if let Some((orders, pop_orders)) = day.collected_orders.take() {
+            crate::apply_daily_price_step(
+                rules,
+                &mut input.places[lp],
+                !cultures.is_empty(),
+                orders,
+                pop_orders,
+            )?;
+        }
         day.record_status_read(rules, &mut input.places[lp]);
         days.push(day);
     }

@@ -265,6 +265,9 @@ impl GroupMarket<'_> {
                     order.dug,
                     left,
                 )?;
+                if units > 0 {
+                    self.dug_places[place] = true;
+                }
                 left -= units;
                 *fresh.entry((place, digger, order.dug)).or_default() += units;
             }

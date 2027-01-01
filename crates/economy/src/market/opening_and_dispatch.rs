@@ -178,9 +178,27 @@ fn run_market(
             );
         }
     }
+    // Validate saved price dimensions (and dense clamps) in global place order before grouping
+    // so noncontiguous connected components never invert first-place error precedence.
+    if !opening && day.is_some_and(|day| day.date.day != 1) {
+        for place in &state.places {
+            crate::validate_saved_prices_for_step(rules, place, !cultures.is_empty())?;
+        }
+    }
 
     // Partition places into independent connected-component groups (rule 5).
     let (groups, adjacent, links) = connected_groups(&state.places, neighbours);
+
+    // Keep staged expeditions' away cohorts visible to their home places throughout Phase 2
+    // so household staffing, food demand, and daily price stepping do not count away crew as home.
+    for list in &staged_visits {
+        for visit in list {
+            state.places[visit.home]
+                .trade
+                .staged_away
+                .extend(visit.expedition.groups.iter().cloned());
+        }
+    }
 
     // Move each place's state, opening prices, locks and visits into its group bundle.
     let mut place_slots: Vec<Option<PlaceState>> = state.places.drain(..).map(Some).collect();
@@ -300,6 +318,9 @@ fn run_market(
                 .unwrap_or(list.len());
             list.insert(at, visit.expedition);
         }
+    }
+    for place in &mut state.places {
+        place.trade.staged_away.clear();
     }
 
     // Build and verify daily ledger segments.

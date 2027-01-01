@@ -300,6 +300,7 @@ fn household_staffing_with(
             .expeditions
             .iter()
             .flat_map(|trip| &trip.groups)
+            .chain(&place.trade.staged_away)
             .filter(|group| group.pop as usize == pop_index)
         {
             let mut total = 0_u64;

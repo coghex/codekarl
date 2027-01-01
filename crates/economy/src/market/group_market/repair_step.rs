@@ -5,7 +5,9 @@ use super::{
     Agreed, Basket, Bid, DataError, Destination, GroupMarket, ParticipantKind, Route,
     SellerValuation, SourceDebit, Terms, TradePlan, willing_price,
 };
-use crate::market::repair_orders::{Purse, RepairOrder, light_orders, repair_orders, tool_orders};
+use crate::market::repair_orders::{
+    Purse, RepairOrder, light_orders, repair_orders_with_plans, tool_orders_with_plans,
+};
 use std::cmp::Reverse;
 
 /// The turns of the step, in their order.
@@ -19,7 +21,7 @@ enum Turn {
 /// One building's order in the step. What it lacks goes down with every delivery.
 pub(super) struct StepOrder {
     buyer: usize,
-    order: RepairOrder,
+    pub(super) order: RepairOrder,
     /// Light for services, which is paid from the buyer's ordinary surplus alone.
     light: bool,
 }
@@ -94,9 +96,21 @@ impl GroupMarket<'_> {
                 });
                 buyer.expect("every household takes part in the market")
             };
+            let global_lp = self.global_places[lp];
+            let untouched = !self.dug_places[lp]
+                && place.prices_milli == day.book.opening_prices()
+                && !self
+                    .trace
+                    .iter()
+                    .any(|fill| fill.buyer_place == global_lp || fill.seller_place == global_lp);
+            let prebuilt = untouched.then_some(day.book.plans.as_slice());
             let orders = match turn {
-                Turn::Repairs => repair_orders(self.rules, place, locks, parts, wanted)?,
-                Turn::Tools => tool_orders(self.rules, place, locks, parts, wanted)?,
+                Turn::Repairs => {
+                    repair_orders_with_plans(self.rules, place, locks, parts, prebuilt, wanted)?
+                }
+                Turn::Tools => {
+                    tool_orders_with_plans(self.rules, place, locks, parts, prebuilt, wanted)?
+                }
                 Turn::Light => {
                     let may_buy = |payer: usize, good: usize| {
                         let buyer = buyer_of(payer);

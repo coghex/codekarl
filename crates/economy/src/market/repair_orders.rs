@@ -376,11 +376,23 @@ pub(crate) fn light_orders(
 
 /// One order for each building that has work for tools and no whole one left: for a month of that work, as far as its plan wants them, it
 /// has room and an owner can pay (CK-833).
+#[cfg(test)]
 pub(crate) fn tool_orders(
     rules: &Rules,
     place: &PlaceState,
     locks: &PlaceEstateLocks,
     parts: &BuildingParts,
+    wanted: impl Fn(usize) -> bool,
+) -> Result<Vec<RepairOrder>, DataError> {
+    tool_orders_with_plans(rules, place, locks, parts, None, wanted)
+}
+
+pub(crate) fn tool_orders_with_plans(
+    rules: &Rules,
+    place: &PlaceState,
+    locks: &PlaceEstateLocks,
+    parts: &BuildingParts,
+    prebuilt_plans: Option<&[crate::budget::PaidPlan]>,
     wanted: impl Fn(usize) -> bool,
 ) -> Result<Vec<RepairOrder>, DataError> {
     let prices = &place.prices_milli;
@@ -405,6 +417,9 @@ pub(crate) fn tool_orders(
         if here.level_records.is_empty() {
             continue;
         }
+        let cached_plan = prebuilt_plans
+            .and_then(|rows| rows.get(building))
+            .and_then(|row| row.as_ref().map(|(_, p)| p));
         let (cache_place, bview) =
             repair_building_view(rules, place, None, locks, &mut locks_validated, building)?;
         let missing = crate::supply::month_of_work_tools(
@@ -418,15 +433,19 @@ pub(crate) fn tool_orders(
         if missing == 0 {
             continue;
         }
-        let plan = crate::budget::building_plan_for_view(
-            rules,
-            place,
-            cache_place,
-            std::borrow::Cow::Borrowed(&bview),
-            building,
-            prices,
-        )?;
-        let missing = plan.map_or(0, |plan| plan.wants[good].min(missing));
+        let missing = if let Some(plan) = cached_plan {
+            plan.wants[good].min(missing)
+        } else {
+            let plan = crate::budget::building_plan_for_view(
+                rules,
+                place,
+                cache_place,
+                std::borrow::Cow::Borrowed(&bview),
+                building,
+                prices,
+            )?;
+            plan.map_or(0, |plan| plan.wants[good].min(missing))
+        };
         if missing == 0 {
             continue;
         }
@@ -457,6 +476,7 @@ pub(crate) fn tool_orders(
 }
 
 /// Every building's orders for the `wanted` goods, as far as it has room and an owner can pay, by building and then good.
+#[cfg(test)]
 pub(crate) fn repair_orders(
     rules: &Rules,
     place: &PlaceState,
@@ -464,7 +484,28 @@ pub(crate) fn repair_orders(
     parts: &BuildingParts,
     wanted: impl Fn(usize) -> bool,
 ) -> Result<Vec<RepairOrder>, DataError> {
-    repair_orders_with_supply(rules, place, None, locks, parts, true, wanted)
+    repair_orders_with_supply(rules, place, None, locks, parts, true, None, None, wanted)
+}
+
+pub(crate) fn repair_orders_with_plans(
+    rules: &Rules,
+    place: &PlaceState,
+    locks: &PlaceEstateLocks,
+    parts: &BuildingParts,
+    prebuilt_plans: Option<&[crate::budget::PaidPlan]>,
+    wanted: impl Fn(usize) -> bool,
+) -> Result<Vec<RepairOrder>, DataError> {
+    repair_orders_with_supply(
+        rules,
+        place,
+        None,
+        locks,
+        parts,
+        true,
+        prebuilt_plans,
+        None,
+        wanted,
+    )
 }
 
 fn repair_building_view<'a>(
@@ -526,6 +567,11 @@ fn available_own(
     Ok((stock, own))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "Optional prebuilt plans and budgets filter avoid redundant building plan and repair-limit work."
+)]
 fn repair_orders_with_supply(
     rules: &Rules,
     place: &PlaceState,
@@ -533,6 +579,8 @@ fn repair_orders_with_supply(
     locks: &PlaceEstateLocks,
     parts: &BuildingParts,
     exclude_first_foods: bool,
+    prebuilt_plans: Option<&[crate::budget::PaidPlan]>,
+    budgets_filter: Option<&[u128]>,
     wanted: impl Fn(usize) -> bool,
 ) -> Result<Vec<RepairOrder>, DataError> {
     let prices = &place.prices_milli;
@@ -542,6 +590,9 @@ fn repair_orders_with_supply(
     let mut payers = Payers::new(rules, place, locks, parts, exclude_first_foods);
     let base_prices: Vec<u64> = rules.goods.iter().map(|item| item.base_price).collect();
     for building in 0..place.buildings.len() {
+        let cached_plan = prebuilt_plans
+            .and_then(|rows| rows.get(building))
+            .and_then(|row| row.as_ref().map(|(_, p)| p));
         let Some((worth, payer, floors)) = payers.of(building)? else {
             continue;
         };
@@ -553,18 +604,53 @@ fn repair_orders_with_supply(
             &mut locks_validated,
             building,
         )?;
-        let Some(plan) = crate::budget::building_plan_for_view(
-            rules,
-            place,
-            cache_place,
-            std::borrow::Cow::Borrowed(&bview),
-            building,
-            prices,
-        )?
-        else {
-            continue;
+        let owned_plan;
+        let plan = if let Some(plan) = cached_plan {
+            plan
+        } else {
+            let Some(p) = crate::budget::building_plan_for_view(
+                rules,
+                place,
+                cache_place,
+                std::borrow::Cow::Borrowed(&bview),
+                building,
+                prices,
+            )?
+            else {
+                continue;
+            };
+            owned_plan = p;
+            &owned_plan
         };
         if !(0..plan.wants.len()).any(|good| plan.wants[good] > 0 && wanted(good)) {
+            continue;
+        }
+        // Only skip zero-limit (`worth <= budgets[payer]`) repair-limit work for non-craft
+        // buildings (where `Month::None` has no fallible `WorkshopMonth::room` check) when the
+        // building's plan was already validated against this exact view and both repair-reserve
+        // and receipt capacity checks succeed in the same precedence order as the uncached path.
+        if cached_plan.is_some()
+            && !crate::is_craft_workshop(&place.buildings[building].kind)
+            && budgets_filter.is_some_and(|b| worth <= b[payer])
+        {
+            if bview.condition.repair_intent.is_some()
+                && let Some(reserve) = place.buildings[building]
+                    .condition
+                    .repair_reserve
+                    .get(&crate::building_condition::RepairSource::Building)
+            {
+                for &index in reserve.keys() {
+                    let index = usize::try_from(index)
+                        .map_err(|_| missing_data("supply.repair".into(), "good index overflow"))?;
+                    if rules.goods.get(index).is_none() {
+                        return Err(missing_data(
+                            "supply.repair".into(),
+                            "unknown reserved good",
+                        ));
+                    }
+                }
+            }
+            let _ = crate::receipt_capacity_ml(rules, &place.buildings[building])?;
             continue;
         }
         let mut limits = building_repair_limits(
@@ -620,10 +706,14 @@ pub(crate) fn extra_demand(
     funded: &[Vec<crate::budget::Want>],
     budgets: &[u128],
 ) -> Result<Vec<u128>, DataError> {
-    extra_demand_with_supply(rules, place, None, locks, parts, funded, budgets)
+    extra_demand_with_supply_and_plans(rules, place, None, locks, parts, funded, budgets, None)
 }
 
-pub(crate) fn extra_demand_with_supply(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Optional prebuilt plans avoid redundant building plan calculation."
+)]
+pub(crate) fn extra_demand_with_supply_and_plans(
     rules: &Rules,
     place: &PlaceState,
     prebuilt_supply: Option<&PlaceState>,
@@ -631,6 +721,7 @@ pub(crate) fn extra_demand_with_supply(
     parts: &BuildingParts,
     funded: &[Vec<crate::budget::Want>],
     budgets: &[u128],
+    prebuilt_plans: Option<&[crate::budget::PaidPlan]>,
 ) -> Result<Vec<u128>, DataError> {
     let mut paid = std::collections::BTreeMap::<(usize, usize), u128>::new();
     for row in funded.iter().flatten() {
@@ -638,8 +729,17 @@ pub(crate) fn extra_demand_with_supply(
             *paid.entry((building, good)).or_default() += row.funded;
         }
     }
-    let mut orders =
-        repair_orders_with_supply(rules, place, prebuilt_supply, locks, parts, false, |_| true)?;
+    let mut orders = repair_orders_with_supply(
+        rules,
+        place,
+        prebuilt_supply,
+        locks,
+        parts,
+        false,
+        prebuilt_plans,
+        Some(budgets),
+        |_| true,
+    )?;
     let mut values = vec![0_u128; place.pops.len()];
     for order in &mut orders {
         let already = paid.get(&(order.building, order.good)).copied();

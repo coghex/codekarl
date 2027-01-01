@@ -66,4 +66,4 @@ pub(crate) use prices_and_days::PlacePool;
 use prices_and_days::Sale;
 pub(crate) use prices_and_days::asking_price;
 pub(crate) use prices_and_days::willing_price;
-pub(crate) use repair_orders::extra_demand_with_supply;
+pub(crate) use repair_orders::extra_demand_with_supply_and_plans;

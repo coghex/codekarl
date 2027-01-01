@@ -102,8 +102,9 @@ pub(crate) fn repairs_first(
     let definition = rules
         .building_def(&view.kind)
         .ok_or_else(|| missing_data("supply.repair".into(), "unknown building"))?;
-    let (mut purposes, _) = order_purposes(rules, definition, view, physical, year, prices)?;
-    purposes.retain(|purpose| matches!(purpose.input, Input::BuildingClass(_)));
+    let purposes = super::targets::building_class_purposes_only(
+        rules, definition, view, physical, year, prices,
+    )?;
     plan_stock(rules, view, prices, &purposes)
 }
 

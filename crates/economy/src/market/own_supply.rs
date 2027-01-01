@@ -60,6 +60,8 @@ struct OwnSupply<'a> {
     shares: Vec<Vec<u64>>,
     /// Made when a building is first offered something, before anything arrives, and lowered by what arrives.
     limits: Vec<Option<Limits>>,
+    /// Whether any food unit moved during `share_materials` or `walk`.
+    food_moved: bool,
 }
 
 /// What a home can do without at noon, lowered by what it sends.
@@ -76,6 +78,10 @@ struct Home {
 }
 
 impl<'a> OwnSupply<'a> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Builds one consistent per-place own-supply view, plans, material lists, and home offers."
+    )]
     fn new(
         rules: &'a Rules,
         place: &PlaceState,
@@ -176,6 +182,7 @@ impl<'a> OwnSupply<'a> {
                 .map(|building| crate::is_craft_workshop(&building.kind))
                 .collect(),
             limits: plans.iter().map(|_| None).collect(),
+            food_moved: false,
             plans,
             shares,
         };
@@ -363,6 +370,12 @@ impl<'a> OwnSupply<'a> {
     /// Fills each building in the order of the list, from the owner with the largest share on.
     fn walk(&mut self, place: &mut PlaceState) -> Result<(), DataError> {
         for receiver in 0..self.plans.len() {
+            let Some(plan) = self.plans[receiver].as_ref() else {
+                continue;
+            };
+            if !plan.wants.iter().any(|&w| w > 0) {
+                continue;
+            }
             let shares = &self.shares[receiver];
             let mut owners = (0..shares.len())
                 .filter(|&pop| shares[pop] > 0)
@@ -376,6 +389,9 @@ impl<'a> OwnSupply<'a> {
                 .chain(std::iter::once(Source::Store))
                 .collect::<Vec<_>>();
             for good in 0..self.rules.goods.len() {
+                if self.left(receiver, good) == 0 {
+                    continue;
+                }
                 // What a recipe takes has been shared out already, unless it is dug.
                 if self.materials[receiver].contains(&good) && !self.dug(good) {
                     continue;
@@ -414,6 +430,9 @@ impl<'a> OwnSupply<'a> {
         place: &PlaceState,
         taste: Option<&TasteSnapshot<'_>>,
     ) -> Result<(), DataError> {
+        if !self.food_moved {
+            return Ok(());
+        }
         let view = if self.locks.is_empty() {
             None
         } else {
@@ -552,6 +571,9 @@ impl<'a> OwnSupply<'a> {
             self.rules, place, self.locks, source, pop, receiver, good, offered,
         )?;
         let item = &self.rules.goods[good];
+        if moved > 0 && item.kcal > 0 {
+            self.food_moved = true;
+        }
         let home = &mut self.homes[pop];
         if let Source::Workshop(building) | Source::Building(building) = source {
             if self.rules.is_home_fuel(good) {

@@ -342,7 +342,7 @@ impl Job {
 }
 
 /// A place's vehicles and jobs, and the days its buildings' workers were away on jobs since each building's last payday.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct PlaceTrade {
     /// The vehicles of the place's pops, in the order they were built.
     pub vehicles: Vec<Vehicle>,
@@ -368,6 +368,31 @@ pub struct PlaceTrade {
     /// Boats of levels that are gone, by the kind of pop they fall to and the kind of vehicle, until the step that took the levels
     /// stands and they are numbered (CK-740). Always empty between steps, and not saved.
     freed_boats: Vec<(&'static str, u32)>,
+    /// Away cohorts of expeditions temporarily staged out of `expeditions` for a noon market's
+    /// parallel group phase, so the home place still subtracts their crew from household staffing
+    /// and daily orders while they trade. Always empty between steps, and not saved.
+    pub(crate) staged_away: Vec<crate::expedition::Group>,
+}
+
+#[expect(
+    clippy::missing_fields_in_debug,
+    reason = "Transient staged_away is excluded from Debug to preserve the state trace digest."
+)]
+impl std::fmt::Debug for PlaceTrade {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PlaceTrade")
+            .field("vehicles", &self.vehicles)
+            .field("jobs", &self.jobs)
+            .field("days_away", &self.days_away)
+            .field("sick_days_millionths", &self.sick_days_millionths)
+            .field("worked_days_millionths", &self.worked_days_millionths)
+            .field("expeditions", &self.expeditions)
+            .field("looks", &self.looks)
+            .field("job_spoilage", &self.job_spoilage)
+            .field("market_report", &self.market_report)
+            .field("freed_boats", &self.freed_boats)
+            .finish()
+    }
 }
 
 impl PlaceTrade {

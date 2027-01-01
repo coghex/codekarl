@@ -559,6 +559,7 @@ pub use market_orders::DailyMarketOrders;
 pub use market_orders::PopMarketOrders;
 pub use market_orders::StatusOrder;
 use market_orders::TasteSnapshot;
+use market_orders::build_market_sell_preps_at_prices;
 use market_orders::building_market_holding;
 #[cfg(any(test, feature = "test-fixtures"))]
 use market_orders::daily_market_orders;
@@ -567,6 +568,7 @@ use market_orders::daily_market_orders_with_pop_orders;
 use market_orders::daily_market_orders_with_taste;
 #[cfg(test)]
 use market_orders::daily_market_orders_with_views;
+use market_orders::finalize_market_orders;
 #[cfg(test)]
 use market_orders::live_food_target_units;
 use market_orders::live_pop_target_units;
@@ -582,6 +584,7 @@ use market_prices::update_daily_prices;
 use market_prices::update_daily_prices_at;
 use market_prices::update_daily_prices_selected;
 pub use market_prices::value_at_price;
+use market_prices::{apply_daily_price_step, validate_saved_prices_for_step};
 
 use meal_energy::consume_pop_energy;
 use meal_energy::finish_pop_energy_meal;

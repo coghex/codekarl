@@ -230,9 +230,36 @@ pub(crate) fn build_market_sell_preps(
     pop_orders: &mut [PopMarketOrders],
     sell_units: &mut [u128],
 ) -> Result<Vec<budget::PopOrderPrep>, DataError> {
+    build_market_sell_preps_at_prices(
+        rules,
+        place,
+        supply,
+        &place.prices_milli,
+        taste,
+        food,
+        pop_orders,
+        sell_units,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Builds household sell orders and PopOrderPrep from one consistent price snapshot."
+)]
+pub(crate) fn build_market_sell_preps_at_prices(
+    rules: &Rules,
+    place: &PlaceState,
+    supply: &PlaceState,
+    prices: &[u64],
+    taste: Option<&TasteSnapshot<'_>>,
+    food: &crate::food_lots::PlaceFood,
+    pop_orders: &mut [PopMarketOrders],
+    sell_units: &mut [u128],
+) -> Result<Vec<budget::PopOrderPrep>, DataError> {
     let mut pop_preps = Vec::with_capacity(place.pops.len());
     for (pop, pop_order) in pop_orders.iter_mut().enumerate().take(place.pops.len()) {
-        let (offers, prep) = household_offers(rules, place, supply, pop, taste, food.home(pop)?)?;
+        let (offers, prep) =
+            household_offers_at_prices(rules, place, supply, prices, pop, taste, food.home(pop)?)?;
         let totals = pop_order.sell_orders.iter_mut().zip(sell_units.iter_mut());
         for ((order, total), units) in totals.zip(offers) {
             for sum in [order, total] {
@@ -251,6 +278,26 @@ pub(crate) fn household_offers(
     rules: &Rules,
     place: &PlaceState,
     supply: &PlaceState,
+    pop_index: usize,
+    taste: Option<&TasteSnapshot<'_>>,
+    home: &crate::food_lots::HomeFood,
+) -> Result<(Vec<u128>, budget::PopOrderPrep), DataError> {
+    household_offers_at_prices(
+        rules,
+        place,
+        supply,
+        &place.prices_milli,
+        pop_index,
+        taste,
+        home,
+    )
+}
+
+fn household_offers_at_prices(
+    rules: &Rules,
+    place: &PlaceState,
+    supply: &PlaceState,
+    prices: &[u64],
     pop_index: usize,
     taste: Option<&TasteSnapshot<'_>>,
     home: &crate::food_lots::HomeFood,
@@ -287,9 +334,9 @@ pub(crate) fn household_offers(
         heat_target
             .checked_add(u128::from(pop.consumption.comfort_milli))
             .ok_or_else(|| missing_data("fuel.target".to_owned(), "target overflow"))?,
-        &place.prices_milli,
+        prices,
     )?;
-    let groups = comfort_groups::comfort_groups(rules, pop, taste, &place.prices_milli)?;
+    let groups = comfort_groups::comfort_groups(rules, pop, taste, prices)?;
     let mut member_targets = vec![0; goods];
     comfort_groups::set_member_targets(&groups, place, supply, pop_index, &mut member_targets)?;
     let mut spare = fuel_spare.clone();
@@ -304,7 +351,7 @@ pub(crate) fn household_offers(
         &supply_pop.stock,
         pop.clothing_state.balance_tenths,
         clothing_target,
-        &place.prices_milli,
+        prices,
     )?;
     let mut targets = vec![0_u128; goods];
     for (good_index, good) in rules.goods.iter().enumerate() {
@@ -356,10 +403,6 @@ pub(crate) fn household_offers(
     Ok((offers, prep))
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The price step combines household, fuel, herd and building orders in one snapshot."
-)]
 pub(super) fn daily_market_orders_with_pop_orders(
     rules: &Rules,
     place: &PlaceState,
@@ -400,11 +443,11 @@ pub(super) fn daily_market_orders_with_pop_orders(
         &mut pop_orders,
         &mut orders.sell_units,
     )?;
-    let live = live_species(rules);
     let budget::OrdersWithParts {
         funded,
         building_parts,
         budgets,
+        plans,
         ..
     } = budget::orders_with_views_and_parts(
         rules,
@@ -418,6 +461,42 @@ pub(super) fn daily_market_orders_with_pop_orders(
     )?;
     (orders.status_rows, orders.status_room, orders.status_unmet) =
         status::funded_status_rows(rules, place, locks.unwrap_or(&empty_locks), &funded)?;
+    finalize_market_orders(
+        rules,
+        place,
+        supply,
+        &place.prices_milli,
+        locks,
+        &building_parts,
+        &funded,
+        &budgets,
+        Some(&plans),
+        &mut pop_orders,
+        &mut orders,
+    )?;
+    Ok((orders, pop_orders))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "Aggregates funded buy orders, fuel/clothing orders, live offers, building spare, and extra repair demand."
+)]
+pub(crate) fn finalize_market_orders(
+    rules: &Rules,
+    place: &PlaceState,
+    supply: &PlaceState,
+    prices: &[u64],
+    locks: Option<&contracts::PlaceEstateLocks>,
+    building_parts: &swap::BuildingParts,
+    funded: &[Vec<budget::Want>],
+    budgets: &[u128],
+    prebuilt_plans: Option<&[budget::PaidPlan]>,
+    pop_orders: &mut [PopMarketOrders],
+    orders: &mut DailyMarketOrders,
+) -> Result<(), DataError> {
+    let empty_locks = contracts::PlaceEstateLocks::default();
+    let live = live_species(rules);
     for (pop, rows) in funded.iter().enumerate() {
         let mut heat = 0_u128;
         let mut fuel_value = 0_u128;
@@ -465,13 +544,9 @@ pub(super) fn daily_market_orders_with_pop_orders(
                 }
             }
         }
-        if let Some((good, loads)) = budget::price_fuel_order(
-            rules,
-            &place.prices_milli,
-            budget::Destination::Fuel,
-            heat,
-            fuel_value,
-        )? {
+        if let Some((good, loads)) =
+            budget::price_fuel_order(rules, prices, budget::Destination::Fuel, heat, fuel_value)?
+        {
             pop_orders[pop].buy_orders[good] = pop_orders[pop].buy_orders[good]
                 .checked_add(loads)
                 .ok_or_else(|| missing_data("fuel.buy".into(), "buy overflow"))?;
@@ -481,7 +556,7 @@ pub(super) fn daily_market_orders_with_pop_orders(
         }
         if let Some((good, loads)) = budget::price_fuel_order(
             rules,
-            &place.prices_milli,
+            prices,
             budget::Destination::ComfortFuel,
             comfort_heat,
             comfort_value,
@@ -493,12 +568,9 @@ pub(super) fn daily_market_orders_with_pop_orders(
                 .checked_add(loads)
                 .ok_or_else(|| missing_data("fuel.buy".into(), "buy overflow"))?;
         }
-        if let Some((good, loads)) = budget::price_clothing_order(
-            rules,
-            &place.prices_milli,
-            clothing_units,
-            clothing_value,
-        )? {
+        if let Some((good, loads)) =
+            budget::price_clothing_order(rules, prices, clothing_units, clothing_value)?
+        {
             pop_orders[pop].buy_orders[good] = pop_orders[pop].buy_orders[good]
                 .checked_add(loads)
                 .ok_or_else(|| missing_data("clothing.buy".into(), "buy overflow"))?;
@@ -530,19 +602,20 @@ pub(super) fn daily_market_orders_with_pop_orders(
             }
         }
     }
-    let extra = market::extra_demand_with_supply(
+    let extra = market::extra_demand_with_supply_and_plans(
         rules,
         place,
         Some(supply),
         locks.unwrap_or(&empty_locks),
-        &building_parts,
-        &funded,
-        &budgets,
+        building_parts,
+        funded,
+        budgets,
+        prebuilt_plans,
     )?;
     for (total, units) in orders.buy_units.iter_mut().zip(extra) {
         *total = total
             .checked_add(units)
             .ok_or_else(|| missing_data("market.buy".into(), "buy overflow"))?;
     }
-    Ok((orders, pop_orders))
+    Ok(())
 }

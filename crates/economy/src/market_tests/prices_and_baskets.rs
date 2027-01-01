@@ -887,15 +887,18 @@ fn two_buyers_different_baskets_one_partly_used_earlier_and_requoted_lower() {
     pc.pops[0].stock[honey] = 1;
     pc.pops[0].stock[herbs] = 1;
 
-    // Buyer B (pb.pops[2]): holds 1 grain (tier 1 want=1, willing 125_000), 0 barley (tier 0 want=2),
-    //   1 honey (worth 82_500 to S -> quote 82_500), 100 wool (pays Pop 0 for barley in Round 1 and funds budget).
+    // Buyer B (pb.pops[2]): holds 1 grain (tier 1 want=1, willing 125_000), 2 barley (tier 0 already
+    //   met so B bids on grain in Round 1 alongside A and X), 1 honey (worth 82_500 to S -> quote 82_500),
+    //   100 wool (funds budget).
     pb.pops[2].stock[grain] = 1;
+    pb.pops[2].stock[barley] = 2;
     pb.pops[2].stock[honey] = 1;
     pb.pops[2].stock[wool] = 100;
 
-    // Salt-Buyer X (pb.pops[3]): holds 4 salt (tier 1 want=4, willing 125_000), 0 barley (tier 0 want=2),
-    //   100 wool (base_price 1 -> 100 budget funds 2 barley (20) + 4 salt (40)).
+    // Salt-Buyer X (pb.pops[3]): holds 4 salt (tier 1 want=4, willing 125_000), 2 barley (tier 0 already
+    //   met so X bids on A's salt in Round 1), 100 wool (base_price 1 -> funds salt order).
     pb.pops[3].stock[salt] = 4;
+    pb.pops[3].stock[barley] = 2;
     pb.pops[3].stock[wool] = 100;
 
     ample_pool(&mut r, &mut pb);
@@ -928,10 +931,10 @@ fn two_buyers_different_baskets_one_partly_used_earlier_and_requoted_lower() {
     let grain_fill = fills
         .iter()
         .find(|f| f.seller_place == 1 && f.seller == ParticipantKind::Pop(0) && f.good == grain)
-        .unwrap_or_else(|| panic!("grain sale settled in Round 2; fills={fills:?}"));
-    assert_eq!(grain_fill.round, 2);
-    // In Round 2: A quoted 120_000 (12 salt * 10_000), B quoted 82_500 (1 honey).
-    // Sale #1 settled first in Round 2: X bought 4 salt from A -> A left with 8 salt -> re-quoted DOWN to 80_000!
+        .unwrap_or_else(|| panic!("grain sale settled in Round 1; fills={fills:?}"));
+    assert_eq!(grain_fill.round, 1);
+    // In Round 1 (all surplus posted up front): A quoted 120_000 (12 salt * 10_000), B quoted 82_500 (1 honey).
+    // Sale #1 settled first: X bought 4 salt from A -> A left with 8 salt -> re-quoted DOWN to 80_000!
     // So B wins Sale #2 at A's re-quote of 80_000!
     assert_eq!(
         grain_fill.buyer,

@@ -227,7 +227,8 @@ fn ck480_eight_place_payday_reference() {
                 // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
                 // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
                 (4_904_258_333_890_696_418, 12_997_462_468_110_385_905),
-                (16_117_661_693_170_245_587, 115_016_697_536_178_632),
+                // Noon-market price step on days 2..31 moves day-2 state prices while keeping day-1 and all ledgers identical.
+                (7_098_836_808_594_740_889, 115_016_697_536_178_632),
             ]
         );
     }
