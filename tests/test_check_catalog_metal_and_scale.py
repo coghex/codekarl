@@ -309,7 +309,7 @@ class MethodsYearGroup(unittest.TestCase):
         }
     )
 
-    # CK-668, CK-676: the economy crates' six, likewise the test's copy of `check.ECONOMY_YEAR_SCALE_TESTS` and, for the one that
+    # CK-668, CK-676: the economy crates' year tests, likewise the test's copy of `check.ECONOMY_YEAR_SCALE_TESTS` and, for the one that
     # stands above the opening (CK-914), of `check.ECONOMY_WORLD_YEAR_SCALE_TESTS`.
     ECONOMY_WORLD_YEAR_SCALE = frozenset({"two_years_of_the_real_start_follow_seeded_opening"})
     ECONOMY_YEAR_SCALE = frozenset(
@@ -317,6 +317,12 @@ class MethodsYearGroup(unittest.TestCase):
             "shipped_herd_daily_pause_witness",
             "shipped_herd_starvation_pause_witness",
             "category_labels_do_not_change_production",
+        }
+    )
+
+    # CK-915: the planner's two, which run whole days and so stand with the crate of the daily step.
+    SWITCHING_YEAR_SCALE = frozenset(
+        {
             "where_no_move_passes_two_years_are_day_for_day_the_build_without_switching",
             "a_five_year_daily_replay_has_deterministic_first_of_month_moves",
         }
@@ -385,14 +391,20 @@ class MethodsYearGroup(unittest.TestCase):
         self,
     ) -> None:
         step = next(item for item in check.STEPS if item.name == "methods.year")
-        app, economy, world = step.commands()
+        app, economy, world, switching = step.commands()
         self.assertEqual(app[app.index("-p") + 1], "codekarl")
         for command, start, library, expected in (
             (economy, "-p ck-economy --lib", "crates/economy/src", self.ECONOMY_YEAR_SCALE),
             (
+                switching,
+                "-p ck-economy-world --test switching_daily",
+                "crates/economy-world/tests/switching_daily",
+                self.SWITCHING_YEAR_SCALE,
+            ),
+            (
                 world,
                 "-p ck-economy-world --test whole_day",
-                "crates/economy-world",
+                "crates/economy-world/tests/whole_day",
                 self.ECONOMY_WORLD_YEAR_SCALE,
             ),
         ):
@@ -406,9 +418,17 @@ class MethodsYearGroup(unittest.TestCase):
             for name in sorted(expected):
                 self.assertEqual(self.year_ignore_state(sources, name), [True], name)
             self.assertEqual(self.ignored_for_methods_year(sources), set(expected))
-        # The crate between the two has none.
-        opening = self.library_sources("crates/economy-opening/src")
-        self.assertEqual(self.ignored_for_methods_year(opening), set())
+        # The other tests of the day have none, and neither have the libraries above the economy.
+        self.assertEqual(
+            self.ignored_for_methods_year(self.library_sources("crates/economy-world")),
+            set(self.ECONOMY_WORLD_YEAR_SCALE | self.SWITCHING_YEAR_SCALE),
+        )
+        for library in (
+            "crates/economy-opening/src",
+            "crates/economy-switching/src",
+            "crates/economy-trade/src",
+        ):
+            self.assertEqual(self.ignored_for_methods_year(self.library_sources(library)), set())
 
     def test_the_ordinary_groups_never_run_an_ignored_test(self) -> None:
         # An ordinary group runs without `--ignored`, so it never runs an ignored test.

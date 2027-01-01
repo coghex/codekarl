@@ -1,6 +1,7 @@
 //! Wright workshops, ownership, staffing and reload tests.
 
 use super::*;
+use ck_economy_switching::internal::monthly_pause;
 use ck_sim::{Canonical, Reader};
 
 /// The shipped rules on flat pasture, as the production fixture needs them.

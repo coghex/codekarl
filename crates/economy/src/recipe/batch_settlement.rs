@@ -61,7 +61,8 @@ pub(super) fn carcass_value(
     Ok(value)
 }
 
-pub(crate) struct ForecastTrace {
+/// What a forecast month remembers of its recipes.
+pub struct ForecastTrace {
     pub(super) remaining: Vec<Vec<(usize, ExactRatio)>>,
     pub(super) values: Vec<ExactRatio>,
     pub(super) old_pantry: Vec<ExactRatio>,

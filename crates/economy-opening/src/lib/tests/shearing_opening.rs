@@ -335,7 +335,7 @@ fn shearing_still_pauses_off_season_and_reopens_mature() {
         day: 1,
         hour: 12,
     };
-    ck_economy::internal::switching::monthly_pause_seeded(
+    ck_economy_switching::internal::monthly_pause_seeded(
         &rules,
         &mut state.places[0],
         date,
@@ -358,7 +358,7 @@ fn shearing_still_pauses_off_season_and_reopens_mature() {
         day: 1,
         hour: 12,
     };
-    ck_economy::internal::switching::monthly_pause_seeded(
+    ck_economy_switching::internal::monthly_pause_seeded(
         &rules,
         &mut state.places[0],
         june,

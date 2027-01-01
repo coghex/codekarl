@@ -13,10 +13,11 @@ use crate::{
 };
 
 /// What the work makes.
-pub(crate) const GOOD: &str = "salted_meat";
+pub const GOOD: &str = "salted_meat";
 
 /// Whether the levels of a method salt meat.
-pub(crate) fn salts(method: &Method) -> bool {
+#[must_use]
+pub fn salts(method: &Method) -> bool {
     method.id == "meat_salting"
 }
 
@@ -33,7 +34,8 @@ fn pounds_a_batch(recipe: &Recipe) -> Option<Q> {
 }
 
 /// The most batches whose salted meat finds `room`, in pounds. None for a recipe that makes none.
-pub(crate) fn batches_for(recipe: &Recipe, room: &Q) -> Option<Q> {
+#[must_use]
+pub fn batches_for(recipe: &Recipe, room: &Q) -> Option<Q> {
     Some(room / pounds_a_batch(recipe)?)
 }
 
@@ -47,7 +49,7 @@ pub(crate) fn less_batches(recipe: &Recipe, room: &Q, batches: &Q) -> Q {
 
 /// The room that a forecast has for salted meat, and what it has made of it.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Forecast {
+pub struct Forecast {
     /// The pounds that it may make in all. None for a forecast that goes by no orders.
     room: Option<Q>,
     made: Q,
@@ -89,7 +91,9 @@ pub(crate) fn hands(
 }
 
 impl Forecast {
-    pub(crate) fn within(room: Option<Q>) -> Self {
+    /// An empty forecast that may make no more than `room`, where there is one.
+    #[must_use]
+    pub fn within(room: Option<Q>) -> Self {
         Self {
             room,
             ..Self::default()
@@ -97,21 +101,25 @@ impl Forecast {
     }
 
     /// The pounds that it has made.
-    pub(crate) const fn made(&self) -> &Q {
+    #[must_use]
+    pub const fn made(&self) -> &Q {
         &self.made
     }
 
     /// Whether it would be the same with this `room`: it never came to more.
-    pub(crate) fn fits(&self, room: &Q) -> bool {
+    #[must_use]
+    pub fn fits(&self, room: &Q) -> bool {
         self.reach <= *room
     }
 
     /// The most batches that it may still make. None if nothing limits them.
-    pub(crate) fn batches_left(&self, recipe: &Recipe) -> Option<Q> {
+    #[must_use]
+    pub fn batches_left(&self, recipe: &Recipe) -> Option<Q> {
         batches_for(recipe, &(self.room.as_ref()? - &self.made))
     }
 
-    pub(crate) fn make(&mut self, recipe: &Recipe, batches: &Q) {
+    /// Count the salted meat of these batches, where the recipe makes some.
+    pub fn make(&mut self, recipe: &Recipe, batches: &Q) {
         if let Some(pounds) = pounds_a_batch(recipe) {
             self.made += batches * pounds;
             self.reach = self.reach.clone().max(self.made.clone());
@@ -126,7 +134,8 @@ impl Forecast {
     }
 
     /// The most batches that its hands and tools can make in the time it has counted.
-    pub(crate) fn able_batches(&self, recipe: &Recipe) -> Q {
+    #[must_use]
+    pub fn able_batches(&self, recipe: &Recipe) -> Q {
         &self.able / Q::from_unsigned(recipe.work_milli.into(), 1000)
     }
 
@@ -188,7 +197,7 @@ pub(crate) fn pounds_open(rules: &Rules, good: usize, kcal: u128) -> Q {
 ///
 /// # Errors
 /// Refuses holds that are larger than what they hold.
-pub(crate) fn room(
+pub fn room(
     rules: &Rules,
     place: &PlaceState,
     orders: u128,

@@ -10,7 +10,10 @@ use std::collections::BTreeMap;
 /// Remove survival and repair holds from a disposable forecast copy.
 /// Survival takes unearmarked whole stock first; any later shortfall displaces
 /// earmarks, just as the live draw does. Opened repair pantry remains protected.
-pub(crate) fn protect_forecast_reserves(
+///
+/// # Errors
+/// Returns an error if the holds do not fit the stock.
+pub fn protect_forecast_reserves(
     rules: &Rules,
     building: &mut BuildingState,
     survival: &[u64],
@@ -76,7 +79,8 @@ pub(crate) fn protect_forecast_reserves(
 }
 
 /// One month's projected output factors and physically opened input costs.
-pub(crate) struct ForecastMonthUpkeep {
+pub struct ForecastMonthUpkeep {
+    /// What is left of each level's output.
     pub(crate) factors: Vec<ExactRatio>,
     /// The part of each factor that the level's tools make.
     pub(crate) tools: Vec<ExactRatio>,
@@ -84,7 +88,17 @@ pub(crate) struct ForecastMonthUpkeep {
     pub(crate) others: Vec<ExactRatio>,
     /// The part of its work that each level gets through when it cuts carcasses or salts (CK-783).
     pub(crate) cutting: Vec<ExactRatio>,
+    /// What the opened inputs of each level cost.
     pub(crate) costs: Vec<ExactRatio>,
+}
+
+impl ForecastMonthUpkeep {
+    /// What is left of each level's output, for the tests of the crates above.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub fn factors(&self) -> &[ExactRatio] {
+        &self.factors
+    }
 }
 
 /// The thousandths of each good that the levels get, and the part of them that is cut.
@@ -191,7 +205,7 @@ fn forecast_gear(
 ///
 /// # Errors
 /// Rejects inconsistent needs, holds, values or stock without changing the building.
-pub(crate) fn forecast_month_upkeep(
+pub fn forecast_month_upkeep(
     rules: &Rules,
     prices: &[u64],
     building: &mut BuildingState,

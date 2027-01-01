@@ -32,7 +32,7 @@ pub struct WorkshopEarnings {
 
 impl WorkshopEarnings {
     /// Whether four counted quarters sum to less than nothing.
-    pub(crate) fn loses(&self) -> bool {
+    pub fn loses(&self) -> bool {
         usize::from(self.filled) == YEAR_QUARTERS
             && self.quarters.iter().copied().map(i128::from).sum::<i128>() < 0
     }

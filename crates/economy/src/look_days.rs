@@ -4,7 +4,11 @@ use crate::{
     DataError, Date, LookCadence, PlaceState, Rules, missing_data, staffed_production::definition,
 };
 
-pub(crate) fn look_on_day(
+/// Whether a building of this cadence looks on this day. The days of a place's buildings are spread.
+///
+/// # Errors
+/// Returns an error if the date is invalid.
+pub fn look_on_day(
     cadence: LookCadence,
     place_id: &str,
     building_index: usize,
@@ -61,8 +65,12 @@ pub(crate) fn look_on_day(
 
 /// A place id that no other test uses, whose first building looks on this day: a test that fixes wants names its place with it,
 /// so only its own look sees them.
-#[cfg(test)]
-pub(crate) fn own_look_place_id(prefix: &str, date: Date) -> String {
+///
+/// # Panics
+/// Panics at an invalid date.
+#[cfg(any(test, feature = "test-fixtures"))]
+#[expect(clippy::unwrap_used, reason = "only tests call it, with a valid date")]
+pub fn own_look_place_id(prefix: &str, date: Date) -> String {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     loop {
         let id = format!(

@@ -10,6 +10,7 @@
 use ck_economy::internal;
 pub use ck_economy::*;
 pub use ck_economy_opening::*;
+pub use ck_economy_switching::switching;
 use ck_economy_trade::internal as trade_step;
 pub use ck_economy_trade::*;
 
@@ -17,6 +18,9 @@ pub use ck_economy_trade::*;
 #[doc(hidden)]
 pub mod fixtures;
 mod step;
+
+/// The planner, by the name that the step gives it.
+use ck_economy_switching::internal as planner;
 pub use step::{
     JointDailyInputs, run_closing_payday, run_daily_economy, run_daily_economy_with_climate,
     run_daily_economy_with_context, run_daily_economy_with_degree_hours,

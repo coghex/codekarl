@@ -17,7 +17,8 @@ pub(crate) fn own_cells(method: &Method, record: &LevelRecord) -> u64 {
 }
 
 /// Whether crops and herds share one budget with wood and turf, as they do wherever the rules keep herds.
-pub(crate) fn joint_budget(rules: &Rules) -> bool {
+#[must_use]
+pub fn joint_budget(rules: &Rules) -> bool {
     rules
         .buildings
         .iter()
@@ -26,7 +27,8 @@ pub(crate) fn joint_budget(rules: &Rules) -> bool {
 }
 
 /// Whether the place's own ground of a kind has room for `cells` more beside what its levels use.
-pub(crate) fn own_ground_fits(
+#[must_use]
+pub fn own_ground_fits(
     joint: bool,
     land: &LandCounts,
     usage: &Usage,
@@ -47,7 +49,8 @@ pub(crate) fn own_ground_fits(
 }
 
 /// How levels of this method reach beyond this place's land, when they do.
-pub(crate) fn cutting_reach<'a>(
+#[must_use]
+pub fn cutting_reach<'a>(
     rules: &Rules,
     land: &'a LandCounts,
     method: &Method,
@@ -62,7 +65,8 @@ pub(crate) fn cutting_reach<'a>(
 
 /// Whether a move into this method would stand on the place's own ground across the water. No move does until one can
 /// take a boat (CK-740).
-pub(crate) fn own_ground_across(rules: &Rules, land: &LandCounts, method: &Method) -> bool {
+#[must_use]
+pub fn own_ground_across(rules: &Rules, land: &LandCounts, method: &Method) -> bool {
     rules
         .outside_ground
         .reach_of(method)
@@ -141,7 +145,8 @@ pub(crate) fn planned_claims(
 
 /// Rebuild the entries of a saved move when all of them can still be taken: every free cell is free ground for the
 /// place and held by nobody but the move's own sources, and the own cells together fit the place's budget.
-pub(crate) fn saved_cuts(
+#[must_use]
+pub fn saved_cuts(
     rules: &Rules,
     land: &LandCounts,
     usage: &Usage,
@@ -180,7 +185,10 @@ pub(crate) fn saved_cuts(
 
 /// The first kind of ground whose budget the own cells of all the place's levels, paused ones too, do not fit, and the
 /// buildings with levels on it.
-pub(crate) fn overdrawn_ground(
+///
+/// # Errors
+/// Returns an error if the place does not fit the rules, or a total overflows.
+pub fn overdrawn_ground(
     rules: &Rules,
     place: &crate::PlaceState,
     land: &LandCounts,
@@ -203,8 +211,9 @@ pub(crate) fn overdrawn_ground(
     Ok(Some((terrain.clone(), buildings.into_iter().collect())))
 }
 
-/// The claims of a move into `count` levels once its sources have given their ground back, as [`planned_claims`].
-pub(crate) fn claims_after(
+/// The claims of a move into `count` levels once its sources have given their ground back, as `planned_claims`.
+#[must_use]
+pub fn claims_after(
     rules: &Rules,
     def: &BuildingType,
     land: &LandCounts,
@@ -224,7 +233,8 @@ pub(crate) fn claims_after(
 
 /// What a new level keeps of the claim planned for it, and its factor. A wood or turf level wholly on own ground keeps
 /// no claim and makes the whole.
-pub(crate) fn level_claim(
+#[must_use]
+pub fn level_claim(
     rules: &Rules,
     method: &Method,
     planned: Option<&OreClaim>,
@@ -239,7 +249,9 @@ pub(crate) fn level_claim(
     }
 }
 
-pub(crate) fn planned_ore_claims(
+/// The ore that so many new levels would claim, once the given ones are gone: none where the ore in reach is too little.
+#[must_use]
+pub fn planned_ore_claims(
     land: &LandCounts,
     released_usage: &Usage,
     sources: &[&LevelRecord],
@@ -269,11 +281,8 @@ pub(crate) fn planned_ore_claims(
     crate::ore_claims::plan_claims(total.saturating_sub(used), &candidates, &held, count)
 }
 
-pub(crate) fn release_saved_sources(
-    def: &BuildingType,
-    sources: &[&LevelRecord],
-    usage: &mut Usage,
-) {
+/// Take the ground and the cuts of the given levels out of the usage.
+pub fn release_saved_sources(def: &BuildingType, sources: &[&LevelRecord], usage: &mut Usage) {
     for source in sources {
         let method = &def.methods[source.method as usize];
         if method.herding.is_some() || method.resource == "usable_land" {

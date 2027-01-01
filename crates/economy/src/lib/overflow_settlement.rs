@@ -13,11 +13,15 @@ use super::{
     route_pop_surplus_aged, spoilage, take_food_credit, workshop_earnings,
 };
 
+/// Give what a store has no room for to those who have a part in it, and account for it.
+///
+/// # Errors
+/// Returns an error if a part or a total does not fit the place.
 #[expect(
     clippy::too_many_arguments,
     reason = "The overflow route updates the source, receipts, counters and returned ledger atomically."
 )]
-pub(super) fn settle_overflow(
+pub fn settle_overflow(
     rules: &Rules,
     alms: &AlmsDay,
     pops: &mut [PopState],

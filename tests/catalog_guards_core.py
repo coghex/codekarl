@@ -719,7 +719,20 @@ GUARDS_CORE: tuple[Guard, ...] = (
     Guard(
         "crates/economy/src/lib.rs",
         "economy.core",
-        ("crates/economy-trade/src/", "crates/economy-world/src/step.rs"),
+        (
+            "crates/economy-trade/src/",
+            "crates/economy-world/src/step.rs",
+            "crates/economy-switching/src",
+        ),
+    ),
+    # CK-915: the planner's tests of whole days share the builders and looks of its unit tests.
+    Guard(
+        "crates/economy-world/tests/switching_daily/daily.rs",
+        "economy.core",
+        (
+            "crates/economy-switching/src/switching/tests/look_support.rs",
+            "crates/economy-switching/src/switching/tests/march_support.rs",
+        ),
     ),
     *(
         Guard(

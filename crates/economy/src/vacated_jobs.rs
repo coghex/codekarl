@@ -25,7 +25,7 @@ pub(crate) type Kept = Vec<BTreeMap<String, SexCounts>>;
 
 /// The open jobs of a building that a settlement left without anybody, and who may not be moved into them.
 #[derive(Debug)]
-pub(crate) struct Emptied {
+pub struct Emptied {
     pub(crate) jobs: BTreeSet<String>,
     pub(crate) kept: Kept,
 }
@@ -86,7 +86,7 @@ pub fn fill_vacated_jobs(
 ///
 /// # Errors
 /// Rejects an invalid date, inconsistent rosters or a value that cannot be reckoned. The caller drops the whole operation.
-pub(crate) fn fill_emptied(
+pub fn fill_emptied(
     rules: &Rules,
     place: &mut PlaceState,
     index: usize,

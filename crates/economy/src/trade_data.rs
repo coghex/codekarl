@@ -425,7 +425,7 @@ impl std::fmt::Debug for PlaceTrade {
 
 impl PlaceTrade {
     /// Keep the boats of levels that are being taken away, for `trade::give_freed_boats`.
-    pub(crate) fn free_boats(&mut self, owner: &'static str, kinds: impl IntoIterator<Item = u32>) {
+    pub fn free_boats(&mut self, owner: &'static str, kinds: impl IntoIterator<Item = u32>) {
         self.freed_boats
             .extend(kinds.into_iter().map(|kind| (owner, kind)));
     }

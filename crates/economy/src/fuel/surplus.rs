@@ -60,7 +60,8 @@ fn fail(problem: &str) -> DataError {
 }
 
 /// Whether the homes burn a good for its heat and it is kept for nothing else: wood, turf and dried manure, but not tallow.
-pub(crate) fn is_home_fuel(good: &Good) -> bool {
+#[must_use]
+pub fn is_home_fuel(good: &Good) -> bool {
     good.category == "fuel" && good.category_supplied("fuel", 1) > 0
 }
 

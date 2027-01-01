@@ -19,7 +19,7 @@ struct Allocation {
 }
 
 /// The year's allocations of a building's forecast, offered month by month.
-pub(crate) struct Allocations(Vec<Allocation>);
+pub struct Allocations(Vec<Allocation>);
 
 /// An input, the first of the methods that take it, and what the levels use of it in each month at full staffing.
 type Use<'a> = (&'a Method, Input, [Fraction; 12]);
@@ -49,7 +49,10 @@ fn add_use<'a>(
 impl Allocations {
     /// For each input of the standing levels' recipes the smaller of what is to spare and the levels' yearly use. Two inputs that
     /// the same good fills share it, the earlier first. Work that burns only what the homes can spare receives no fuel (CK-809), and soap no tallow (CK-820).
-    pub(crate) fn new(
+    ///
+    /// # Errors
+    /// Returns an error if the building or its method does not fit the rules, or a total overflows.
+    pub fn new(
         rules: &Rules,
         def: &BuildingType,
         building: &BuildingState,
@@ -129,7 +132,10 @@ impl Allocations {
     }
 
     /// Offer the building what its levels use in `month` and what earlier months had no room for, in whole units.
-    pub(crate) fn offer(
+    ///
+    /// # Errors
+    /// Returns an error if the building or its method does not fit the rules, or a total overflows.
+    pub fn offer(
         &mut self,
         rules: &Rules,
         building: &mut BuildingState,
@@ -163,7 +169,8 @@ impl Allocations {
 }
 
 /// How much a unit of `good` gives of an input of `method`, in the input's own units.
-pub(crate) fn supplied(rules: &Rules, method: &Method, input: &Input, good: usize) -> Fraction {
+#[must_use]
+pub fn supplied(rules: &Rules, method: &Method, input: &Input, good: usize) -> Fraction {
     if !takes(rules, method, input, good) {
         return Fraction::default();
     }
@@ -177,7 +184,8 @@ pub(crate) fn supplied(rules: &Rules, method: &Method, input: &Input, good: usiz
 
 /// Whether `good` can go into an input of `method`. A fire that burns only what the homes can spare burns what homes burn, so
 /// tallow is nothing to it (CK-809). Soap takes tallow by its name.
-pub(crate) fn takes(rules: &Rules, method: &Method, input: &Input, good: usize) -> bool {
+#[must_use]
+pub fn takes(rules: &Rules, method: &Method, input: &Input, good: usize) -> bool {
     match input {
         Input::Good(wanted) => *wanted == good,
         Input::Class { id, .. } | Input::BuildingClass(id) => {

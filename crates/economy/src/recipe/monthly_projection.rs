@@ -635,7 +635,11 @@ pub struct MonthlyRecipeProjection {
     pub staffed: Vec<ExactRatio>,
 }
 
-pub(crate) fn monthly_recipe_values(
+/// What the recipes of each level earn in a month.
+///
+/// # Errors
+/// Returns an error if the recipes or the stock do not fit the rules.
+pub fn monthly_recipe_values(
     rules: &Rules,
     definition: &BuildingType,
     building: &BuildingState,

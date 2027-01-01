@@ -17,6 +17,8 @@ num-bigint = "0.4"
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
+# Two tests pause and reopen the levels of an opening as the planner does.
+ck-economy-switching = { path = "../economy-switching", features = ["test-fixtures"] }
 ck-economy-test-support = { path = "../economy-test-support" }
 ck-economy-trade = { path = "../economy-trade", features = ["test-fixtures"] }
 rayon = "1"

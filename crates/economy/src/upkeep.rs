@@ -17,10 +17,10 @@ mod tests;
 mod building_allocation;
 mod daily_schedule;
 pub(crate) mod daily_tools;
-mod level_needs;
-mod monthly_forecast;
-mod tool_use;
-mod year_state;
+pub(crate) mod level_needs;
+pub(crate) mod monthly_forecast;
+pub(crate) mod tool_use;
+pub(crate) mod year_state;
 
 pub use building_allocation::allocate;
 pub use building_allocation::allocate_building;

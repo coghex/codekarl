@@ -19,12 +19,33 @@ use crate::{
 /// thousandths) and the cells each terrain gives up to forest and bog levels, whatever their methods are called. A level that is
 /// tried leaves out its own.
 #[derive(Clone)]
-pub(crate) struct Usage {
-    pub(crate) by_ground: BTreeMap<String, u64>,
-    pub(crate) cells: BTreeMap<String, u64>,
-    pub(crate) materials: BTreeMap<String, u64>,
+pub struct Usage {
+    /// The fertility claimed by ground, in thousandths.
+    pub by_ground: BTreeMap<String, u64>,
+    /// The cells cut by terrain.
+    pub cells: BTreeMap<String, u64>,
+    /// What is claimed of each material, in thousandths of a cell.
+    pub materials: BTreeMap<String, u64>,
     /// The free forest and bog in the place's reach, found at most once for a look.
     pub(crate) free: std::sync::Arc<[std::sync::OnceLock<Vec<OutsideCell>>; 2]>,
+}
+
+impl Usage {
+    /// These claims, with the free ground not looked for yet, for the tests of the crates above.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub fn of_claims(
+        by_ground: BTreeMap<String, u64>,
+        cells: BTreeMap<String, u64>,
+        materials: BTreeMap<String, u64>,
+    ) -> Self {
+        Self {
+            by_ground,
+            cells,
+            materials,
+            free: std::sync::Arc::default(),
+        }
+    }
 }
 
 /// What a place's levels claim of its own land: fertility in thousandths and cells cut, by terrain.
@@ -43,12 +64,17 @@ pub(crate) fn ground_use(rules: &Rules, place: &PlaceState) -> Result<GroundUse,
 }
 
 /// The cells a forest or bog level takes.
-pub(crate) fn cells_of(method: &Method) -> u64 {
+#[must_use]
+pub fn cells_of(method: &Method) -> u64 {
     u64::from(method.cells_per_level.unwrap_or(1))
 }
 
 impl Usage {
-    pub(crate) fn new(rules: &Rules, place: &PlaceState) -> Result<Self, DataError> {
+    /// What the levels of all buildings of a place use.
+    ///
+    /// # Errors
+    /// Returns an error if a level or its ground does not fit the rules.
+    pub fn new(rules: &Rules, place: &PlaceState) -> Result<Self, DataError> {
         Self::of(rules, &place.buildings)
     }
 
@@ -70,7 +96,7 @@ impl Usage {
     }
 
     /// Count what one more level uses.
-    pub(crate) fn add(&mut self, def: &BuildingType, method: &Method, record: &LevelRecord) {
+    pub fn add(&mut self, def: &BuildingType, method: &Method, record: &LevelRecord) {
         if method.herding.is_some() {
             if let Some(ground) = &record.ground {
                 *self.by_ground.entry(ground.clone()).or_default() +=
@@ -122,7 +148,7 @@ impl Usage {
     clippy::too_many_arguments,
     reason = "The room left and the quality of the whole ground are separate figures."
 )]
-pub(crate) fn capacity_grounds(
+pub fn capacity_grounds(
     rules: &Rules,
     def: &BuildingType,
     land: &LandCounts,
@@ -277,10 +303,11 @@ pub(crate) fn capacity_grounds(
     grounds
 }
 
-pub(crate) fn free_capacity(
-    def: &BuildingType,
-    building: &BuildingState,
-) -> Result<u64, DataError> {
+/// The size units of a building that no level takes.
+///
+/// # Errors
+/// Returns an error if the levels do not fit the building.
+pub fn free_capacity(def: &BuildingType, building: &BuildingState) -> Result<u64, DataError> {
     if def.methods.len() != building.method_levels.len() {
         return Err(missing_data(
             "switch.capacity".into(),
@@ -300,12 +327,15 @@ pub(crate) fn free_capacity(
         .ok_or_else(|| missing_data("switch.capacity".into(), "used capacity exceeds units"))
 }
 
+/// The ground on which a level could stand with another method: none where there is no room, and an inner none where the method works on the sea.
+///
+/// # Errors
+/// Returns an error if the building or its method does not fit the rules.
 #[expect(
-    clippy::option_option,
     clippy::too_many_arguments,
     reason = "Outer none means no room, inner none a valid sea method; room and quality are separate figures."
 )]
-pub(crate) fn target_ground(
+pub fn target_ground(
     rules: &Rules,
     place: &PlaceState,
     land: &LandCounts,

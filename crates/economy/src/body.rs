@@ -525,11 +525,11 @@ pub(crate) fn production_factors(
     )
 }
 
-/// [`production_factors`] for a given building crew, such as a candidate a forecast values: its existing or transferred workers
+/// `production_factors` for a given building crew, such as a candidate a forecast values: its existing or transferred workers
 /// by their own pops' strength as saved (a worker not yet hired is not in `building`'s employment, so counts as one).
 /// `present` gives the building's index and the morning's present crews; a forecast passes `None` and values the held crew.
 #[must_use]
-pub(crate) fn production_factors_for(
+pub fn production_factors_for(
     rules: &crate::Rules,
     pops: &[crate::PopState],
     building: &crate::BuildingState,

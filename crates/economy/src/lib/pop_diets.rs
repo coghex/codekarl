@@ -31,15 +31,26 @@ pub(super) struct PopDiet {
 }
 
 /// What a year's forecast needs to know to mend what bodies are short of.
-pub(super) struct YearNeeds {
+pub struct YearNeeds {
     foods: Foods,
     /// The sun's part of the vitamin D in the mean of the year, in millionths.
     pub(super) sun: i64,
 }
 
 impl YearNeeds {
+    /// Sets what the sun of a year is worth, for the tests of the crates above.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub fn set_sun(&mut self, sun: i64) {
+        self.sun = sun;
+    }
+}
+
+impl YearNeeds {
     /// At this latitude. None where nobody of the place is short of anything.
-    pub(super) fn of(
+    ///
+    /// # Errors
+    /// Returns an error if the place does not fit the rules, or a total overflows.
+    pub fn of(
         rules: &Rules,
         place: &PlaceState,
         latitude_e4: i32,
@@ -63,7 +74,10 @@ impl YearNeeds {
 
     /// What a pop buys first in a year of `kcal` with nothing held, of the food that keeps, at the base prices. A forecast knows no
     /// culture and no market, so every food counts as known and present.
-    pub(super) fn mends(
+    ///
+    /// # Errors
+    /// Returns an error if the place does not fit the rules, or a total overflows.
+    pub fn mends(
         &self,
         rules: &Rules,
         place: &PlaceState,

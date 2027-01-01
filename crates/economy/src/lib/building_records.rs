@@ -197,13 +197,13 @@ pub struct RecipeState {
     pub(crate) held_room: BTreeMap<u32, u64>,
     /// The fuel a method with `fuel_after_homes` may still burn, in thousandths by good (CK-809). None until the homes' heat has
     /// been looked at, and then such a method stands still. It lives within one day, or one look ahead, and is not saved.
-    pub(crate) spare_fuel: Option<crate::fuel::SpareFuel>,
+    pub spare_fuel: Option<crate::fuel::SpareFuel>,
     /// The building's daily free tallow allowance above owning homes' and church's light reserve, in thousandths (CK-820).
-    pub(crate) spare_tallow: Option<crate::fuel::SpareTallow>,
+    pub spare_tallow: Option<crate::fuel::SpareTallow>,
     /// The morning's answer, kept for the looks of the same day (CK-809, CK-820). It lives within that day and is not saved.
     pub(crate) look_fuel: crate::fuel::LookFuel,
     /// Units by good that a look of this day may count on buying (CK-790). They live within that day and are not saved.
-    pub(crate) look_lots: BTreeMap<usize, u64>,
+    pub look_lots: BTreeMap<usize, u64>,
     /// What the animals ate this noon of the owners' free grain, by good and owner (CK-887). It lives within that noon and is not saved.
     pub(crate) fed_units: crate::stored_feed::FedUnits,
 }

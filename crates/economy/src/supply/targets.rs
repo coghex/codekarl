@@ -60,7 +60,7 @@ fn batches_in(
 ///
 /// # Errors
 /// Returns an error for a recipe without work, an unknown season or an invalid year.
-pub(crate) fn yearly_batches(
+pub fn yearly_batches(
     rules: &Rules,
     method: &crate::Method,
     recipe: &crate::Recipe,

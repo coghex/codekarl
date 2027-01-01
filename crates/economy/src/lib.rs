@@ -114,8 +114,6 @@ pub mod structural_losses;
 pub mod structural_month;
 pub mod supply;
 mod swap;
-/// Read-only comparisons of production methods.
-pub mod switching;
 mod to_order;
 mod trade_data;
 pub mod upkeep;
@@ -232,6 +230,28 @@ mod owner_shares_readonly_tests;
 #[cfg(test)]
 #[path = "../../economy-world/src/step.rs"]
 mod step;
+// The step calls the planner, which lives in `ck-economy-switching` (CK-915): its source comes along, without its tests.
+#[cfg(test)]
+#[expect(
+    dead_code,
+    unused_imports,
+    unreachable_pub,
+    reason = "what only the planner's own tests and the crates above use"
+)]
+#[path = "../../economy-switching/src"]
+mod planner_source {
+    use super::*;
+    pub mod switching;
+}
+#[cfg(test)]
+use planner_source::switching;
+/// The planner, by the name that the step gives it.
+#[cfg(test)]
+mod planner {
+    pub(crate) use crate::switching::look_dispatch::plan_place_switches;
+    pub(crate) use crate::switching::monthly_pause::monthly_pause_seeded;
+    pub(crate) use crate::switching::saved_moves::run_place_switches_with_estates;
+}
 #[cfg(test)]
 pub use step::{
     JointDailyInputs, run_closing_payday, run_daily_economy, run_daily_economy_with_climate,
@@ -469,8 +489,6 @@ use food_targets::normalized_diet_shares;
 use food_targets::projected_buy_units;
 use food_targets::projected_orders_with;
 use food_targets::projected_pop_food_units;
-#[cfg(test)]
-use food_targets::projected_pop_orders;
 use food_targets::tier_target_units;
 #[cfg(test)]
 use food_targets::tier_target_units_for_days;

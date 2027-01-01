@@ -1073,7 +1073,7 @@ mod fill;
 mod planning;
 pub(crate) mod recipe_month;
 pub(crate) mod reserve;
-mod targets;
+pub(crate) mod targets;
 mod walk;
 
 use planning::building_members;
@@ -1099,6 +1099,7 @@ use targets::annual_targets_parts;
 use targets::annual_work_tools;
 use targets::boat_purposes;
 pub(crate) use targets::monthly_batches;
+#[cfg(test)]
 pub(crate) use targets::yearly_batches;
 
 pub use fill::{Filled, fill};

@@ -165,7 +165,8 @@ pub(super) fn day_factor(
 }
 
 /// Exact annual mean, including the local oily share and abundance.
-pub(super) fn annual_mean(
+#[must_use]
+pub fn annual_mean(
     method: &str,
     good: &str,
     annual: u64,
