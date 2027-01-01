@@ -106,12 +106,17 @@ fn levels_witness_state(rules: &Rules) -> EconomyState {
 fn ck739_manure_changes_no_level_field_herd_or_claim_of_the_start() {
     let rules = shipped_rules();
     let mut without = rules.clone();
+    assert_eq!(without.goods.pop().unwrap().id, "night_soil");
     assert_eq!(without.goods.pop().unwrap().id, "manure");
+    without.meal_output = None;
+    without.goods_class.remove("fertilizer");
     for species in &mut without.herd_species {
         species.manure_bundles_year = None;
     }
     for culture in without.culture_goods.values_mut() {
-        culture.known.retain(|id| id != "manure");
+        culture
+            .known
+            .retain(|id| id != "manure" && id != "night_soil");
     }
     let [with, without] = [&rules, &without].map(levels_witness_state);
     let place = &with.places[0];

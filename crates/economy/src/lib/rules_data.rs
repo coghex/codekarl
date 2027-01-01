@@ -44,6 +44,9 @@ pub struct Rules {
     /// Classes of goods with a rule of their own, by class key.
     #[serde(default)]
     pub goods_class: BTreeMap<String, GoodsClass>,
+    /// What every home makes from its meals, if anything (CK-875).
+    #[serde(default)]
+    pub meal_output: Option<crate::MealOutput>,
     /// Data-defined contracts between pops.
     #[serde(default)]
     pub contract_kinds: Vec<contracts::ContractKind>,

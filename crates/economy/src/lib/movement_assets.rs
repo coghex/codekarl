@@ -239,6 +239,19 @@ pub(crate) fn transfer_movement_assets(
                 .pantry_spoilage = destination_age;
         }
     }
+    let source_slot = (source_place_index, source_pop_index);
+    let destination_slot = (destination_place_index, destination_pop_index);
+    let staying = source_size.saturating_sub(moved_people);
+    for (slot, kcal) in crate::night_soil::shares(
+        source_snapshot.consumption.night_soil_kcal,
+        vec![(source_slot, staying), (destination_slot, moved_people)],
+    )? {
+        if slot == source_slot {
+            places[slot.0].pops[slot.1].consumption.night_soil_kcal = kcal;
+        } else {
+            crate::night_soil::arrive(rules, &mut places[slot.0], slot.1, kcal)?;
+        }
+    }
     let salt_share = scaled_share(
         source_snapshot.consumption.salt_pantry_milli,
         moved_people,

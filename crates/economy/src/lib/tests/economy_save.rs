@@ -264,6 +264,7 @@ fn canonical_economy_round_trip_is_byte_stable() {
                     protein_pm: 120,
                     last_food_burn: 2200,
                     last_food_eaten: 2000,
+                    night_soil_kcal: 999_999,
                     sustainability: Some(1_500_000),
                     food_part_pm: 900,
                     necessity_parts_pm: [900, 1000, 700, 500],

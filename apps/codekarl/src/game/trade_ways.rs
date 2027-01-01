@@ -3202,7 +3202,7 @@ mod tests {
     /// vehicles, own animals and trip food a trader reckons with, CK-732 and CK-733 with Connor's new place and the Moynagh path, and CK-739
     /// with the good manure, and CK-740, CK-757 and CK-760 with the islanders' boats and the homes' fuel, and CK-802
     /// with the goods bone and sheepskins, CK-820 with the good soap, the hunger rules (CK-661, and CK-775 to CK-822), CK-812 with the
-    /// goods flax, woollen cloth and leather. CK-832 to CK-839 move only the three digests of the state. Further changes to the clipper,
+    /// goods flax, woollen cloth and leather. CK-832 to CK-839 move only the three digests of the state, and CK-875 adds the good night soil. Further changes to the clipper,
     /// caches or searches must reproduce this opening byte for byte.
     /// `CK455_RECORD_TRACE=1` writes it anew.
     #[test]

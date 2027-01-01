@@ -169,7 +169,8 @@ fn ck620_mixed_maturity_matches_accepted_projection() {
     // CK-812 adds three, flax, woollen cloth and leather.
     // CK-773 spreads the garden's season; the developing level's vegetables move.
     // CK-820 adds a good, soap.
-    assert_eq!(projection_digest(&short), 0x1bcf_dbf0_c3ce_0145);
+    // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+    assert_eq!(projection_digest(&short), 0x9f5d_534a_2993_f921);
 
     for id in ["hardwood", "hemp", "iron_tools"] {
         place.buildings[0].stock[crate::tests::good_at(&rules, id)] = 10_000;
@@ -185,7 +186,8 @@ fn ck620_mixed_maturity_matches_accepted_projection() {
             .iter()
             .all(|amount| amount.numerator.is_zero())
     );
-    assert_eq!(projection_digest(&full), 0xae42_2413_9fec_0c26);
+    // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+    assert_eq!(projection_digest(&full), 0x148f_77d7_466d_5a9e);
 
     // A real monthly supply opening leaves all level records, including
     // the fields used to compute the output, in their original order.
@@ -372,5 +374,6 @@ fn ck620_mixed_capacity_look_matches_accepted_order_and_after() {
         .replace(", makes_more: true", "")
         .replace(", keeps_food: true", "")
         .replace(", feeders: []", "");
-    assert_eq!(ck_sim::fnv1a(listed.as_bytes()), 0x080f_6fa0_5dfc_07c1);
+    // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+    assert_eq!(ck_sim::fnv1a(listed.as_bytes()), 0x81d1_9a44_1d8a_6375);
 }

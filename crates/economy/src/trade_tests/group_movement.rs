@@ -762,7 +762,8 @@ fn ck619_shared_source_live_cap_and_remainder_match_accepted() {
         transfer_digest(&economy, &snapshot, &first),
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-        0x0a03_35e5_1857_1774
+        // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+        0x3eff_1d1c_98de_840b
     );
 
     // The final pair can take only the four remaining opening oats, even
@@ -782,7 +783,8 @@ fn ck619_shared_source_live_cap_and_remainder_match_accepted() {
     assert_eq!(
         transfer_digest(&economy, &snapshot, &second),
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-        0x0180_9021_6b2e_0910
+        // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+        0x7819_4ea5_ea15_f5b7
     );
 }
 
@@ -801,7 +803,8 @@ fn ck619_standalone_salt_overflow_preserves_first_pair_and_retries() {
         transfer_digest(&economy, &snapshot, &first),
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-        0x9de2_579b_49c4_355c
+        // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+        0x98a5_5bb6_d4c8_5dfd
     );
 
     let mut clean = economy.clone();
@@ -815,7 +818,8 @@ fn ck619_standalone_salt_overflow_preserves_first_pair_and_retries() {
     assert_eq!(
         transfer_digest(&clean, &clean_snapshot, &expected_goods),
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-        0xf530_eafd_7fb6_d1e3
+        // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+        0x8c9f_aa0c_b3b0_bfda
     );
 
     let saved_salt = economy.places[0].pops[2].consumption.salt_pantry_milli;

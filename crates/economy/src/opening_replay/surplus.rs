@@ -16,6 +16,20 @@ pub(super) struct Lot {
 }
 
 impl Lot {
+    /// Units made just now.
+    pub(super) fn fresh(good: usize, units: u64) -> Result<Self, DataError> {
+        Ok(Self {
+            good,
+            key: u32::try_from(good).map_err(|_| error("good index exceeds u32"))?,
+            remaining: units,
+            age: Ages::default(),
+        })
+    }
+
+    pub(super) fn is_placed(&self) -> bool {
+        self.remaining == 0
+    }
+
     pub(super) fn withdraw(
         rules: &Rules,
         building: &mut BuildingState,

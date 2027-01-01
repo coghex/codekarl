@@ -43,6 +43,7 @@ pub fn validate_food_state(rules: &Rules, state: &EconomyState) -> Result<(), Da
                         .zip(&rules.goods)
                         .any(|(&amount, good)| amount != 0 && good.kcal == 0));
             if invalid_pantry
+                || !crate::night_soil::valid_remainder(rules, pop)
                 || !c.stock_spoilage.valid_for(&pop.stock)
                 || !c.pantry_spoilage.valid_for(&c.pantry_kcal)
                 || c.sick_share_millionths > 1_000_000

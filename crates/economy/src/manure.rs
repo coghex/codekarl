@@ -196,39 +196,44 @@ pub(crate) fn validate(rules: &Rules) -> Result<(), (String, String)> {
                 "must be a positive whole number".into(),
             ));
         }
-        if species.yields.iter().any(|item| item.good == MANURE)
-            || species.products.iter().any(|item| item.good == MANURE)
-        {
-            return Err((
-                format!("herd_species.{}", species.animal),
-                format!("a second source of {MANURE}"),
-            ));
-        }
+    }
+    match other_source(rules, MANURE) {
+        Some(entry) => Err((entry, format!("a second source of {MANURE}"))),
+        None => Ok(()),
+    }
+}
+
+/// The first herd or method that makes a good, by its entry in the data.
+pub(crate) fn other_source(rules: &Rules, good: &str) -> Option<String> {
+    let herd = rules.herd_species.iter().find(|species| {
+        species.animal == good
+            || species.yields.iter().any(|item| item.good == good)
+            || species.products.iter().any(|item| item.good == good)
+    });
+    if let Some(species) = herd {
+        return Some(format!("herd_species.{}", species.animal));
     }
     for building in &rules.buildings {
         for method in &building.methods {
-            let made = method.annual_output.contains_key(MANURE)
-                || method.byproducts.contains_key(MANURE)
+            let made = method.annual_output.contains_key(good)
+                || method.byproducts.contains_key(good)
                 || method
                     .weight_byproducts
                     .iter()
-                    .any(|item| item.good == MANURE)
+                    .any(|item| item.good == good)
                 || method.recipes.iter().any(|recipe| {
-                    recipe.outputs_milli.contains_key(MANURE)
+                    recipe.outputs_milli.contains_key(good)
                         || recipe
                             .physical_byproducts
                             .iter()
-                            .any(|item| item.output_good == MANURE)
+                            .any(|item| item.output_good == good)
                 });
             if made {
-                return Err((
-                    format!("buildings.{}.methods.{}", building.id, method.id),
-                    format!("a second source of {MANURE}"),
-                ));
+                return Some(format!("buildings.{}.methods.{}", building.id, method.id));
             }
         }
     }
-    Ok(())
+    None
 }
 
 fn rate_entry(animal: &str) -> String {

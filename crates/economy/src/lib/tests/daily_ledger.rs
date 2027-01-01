@@ -245,7 +245,7 @@ fn daily_ledger_conserves_drawing_butchering_opening_ticking_and_benefits() {
     }
     for index in 0..rules.goods.len() {
         assert_eq!(
-            ledger.stock_before[index] + ledger.butchered[index],
+            ledger.stock_before[index] + ledger.butchered[index] + ledger.made[index],
             ledger.stock_after[index]
                 + ledger.opened[index]
                 + ledger.ticked[index]

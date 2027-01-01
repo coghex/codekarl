@@ -747,8 +747,8 @@ impl EconomyState {
     /// a worker if the pop has one, else a dependent; an employed worker's position is released at once) but is **not** counted as a
     /// death, and arrives in the destination in the same cohort (a worker arrives unemployed). The destination's genetic state
     /// blends with one head of the source's (the people-weighted rule of [`PopGenetics::blend`]); wage claims follow the head
-    /// within the debtor's place and are written off across places. With rules, a pop's last person takes a load of its goods along
-    /// (`lib/last_person_assets.rs`). Nothing changes on an error.
+    /// within the debtor's place and are written off across places. With rules, a pop's last person takes a load of its goods along,
+    /// and anybody else their part of its unfinished load of night soil (`lib/last_person_assets.rs`). Nothing changes on an error.
     ///
     /// # Errors
     /// A missing place or pop slot, the same pop on both sides, a source with no head to take, a head count that overflows or a
@@ -976,6 +976,7 @@ impl EconomyState {
         }
         let (snapshot, before_assets) = match rules.filter(|_| source_size == 1) {
             Some(rules) => self.prepare_last_person(rules, from, to)?.unzip(),
+            None if rules.is_some() => (None, self.prepare_unfinished_load(from, to)?),
             None => (None, None),
         };
         let taken = self.take_character_head(from.0, from.1, minor, false, provisional, named);
@@ -983,6 +984,7 @@ impl EconomyState {
             self.restore_assets(before);
         }
         let mut head = taken?;
+        let shares_load = source_size > 1 && before_assets.is_some();
         if let Some(staged) = &mut head.staged {
             staged.before_assets = before_assets;
         }
@@ -1065,6 +1067,12 @@ impl EconomyState {
         }
         if let (Some(rules), Some(snapshot)) = (rules, snapshot)
             && let Err(error) = self.carry_last_person_assets(rules, from, to, snapshot)
+        {
+            self.restore_character_move(&undo);
+            return Err(error);
+        }
+        if let Some(rules) = rules.filter(|_| shares_load)
+            && let Err(error) = self.carry_unfinished_load(rules, from, to, source_size - 1)
         {
             self.restore_character_move(&undo);
             return Err(error);

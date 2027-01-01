@@ -91,6 +91,15 @@ fn hospitality_five_people_five_cells_three_clients_and_empty_lord_store() {
     );
     assert!(lord.consumption.last_food_burn > 0);
     assert!(lord.consumption.last_food_eaten > 0);
+    // Each home makes night soil of what its own people ate, the lord's too, who ate his clients' food (CK-875).
+    for pop in &state.places[0].pops {
+        let home = &pop.consumption;
+        assert!(home.last_food_eaten > 0);
+        assert_eq!(home.night_soil_kcal, home.last_food_eaten);
+    }
+    // What was opened and not eaten makes none.
+    let mut pantries = state.places[0].pops[1..].iter();
+    assert!(pantries.any(|pop| pop.consumption.pantry_kcal[oats] > 0));
     // All 5 occupied cells got one summed meal.
     let cell_energy = &ledger.cell_energy[&("seat".to_owned(), 0)];
     assert_eq!(cell_energy.iter().filter(|cell| cell.is_some()).count(), 5);
@@ -599,7 +608,8 @@ fn ck612_hospitality_without_personal_ticking_goods_matches_accepted_state() {
     // CK-820 adds a good, soap.
     // CK-832 saves for each building what was eaten early out of it, here nothing.
     // CK-835 saves for each place how much salted meat its homes order, here nothing.
-    assert_eq!(digest, 0x38fb_dc70_fc0a_2be0);
+    // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+    assert_eq!(digest, 0xb898_3046_478f_b552);
 }
 
 #[test]

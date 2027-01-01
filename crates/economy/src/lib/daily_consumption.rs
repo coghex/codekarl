@@ -791,6 +791,15 @@ fn consume_in_transaction(
         for giver in 0..place.pops.len() {
             shed_pop_surplus(rules, place, giver, &mut ledger, locks)?;
         }
+        // All meals of the day are final now, the lords' at their clients' among them.
+        let mut made = vec![0; good_count];
+        if phase != ConsumptionPhase::Noon
+            && let Some((good, loads)) = crate::night_soil::settle_day(rules, place)?
+        {
+            made[good] = loads.made;
+            add_daily_good(&mut ledger.made, good, loads.made, "ledger.daily.made")?;
+            add_daily_good(&mut ledger.lost, good, loads.lost, "ledger.daily.lost")?;
+        }
         for good_index in 0..good_count {
             let extra_lost = ledger.lost[good_index] - lost_before[good_index];
             lost_by_place[place_index][good_index] = lost_by_place[place_index][good_index]
@@ -826,6 +835,7 @@ fn consume_in_transaction(
                 opened: opened_by_place[place_index].clone(),
                 ticked: ticked_by_place[place_index].clone(),
                 butchered: butchered_by_place[place_index].clone(),
+                made,
                 lost: lost_by_place[place_index].clone(),
             };
             if let Some(first) = first_rows[place_index].take() {

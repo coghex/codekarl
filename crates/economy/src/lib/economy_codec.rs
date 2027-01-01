@@ -13,7 +13,7 @@ use super::{
 
 // CK-835 adds what the homes of each place order of salted meat. The explicit marker prevents an older economy from being interpreted as the
 // new field layout.
-const ECONOMY_STATE_SCHEMA_CK835: u32 = 0x434b_3335;
+const ECONOMY_STATE_SCHEMA_CK875: u32 = 0x434b_3735;
 
 impl Canonical for EconomyState {
     #[expect(
@@ -27,7 +27,7 @@ impl Canonical for EconomyState {
                 tag: 1,
             });
         }
-        ECONOMY_STATE_SCHEMA_CK835.encode(out)?;
+        ECONOMY_STATE_SCHEMA_CK875.encode(out)?;
         encode_length(self.places.len(), out)?;
         for place in &self.places {
             place.id.encode(out)?;
@@ -158,7 +158,7 @@ impl Canonical for EconomyState {
         reason = "The decoder follows the canonical economy field order."
     )]
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        if u32::decode(input)? != ECONOMY_STATE_SCHEMA_CK835 {
+        if u32::decode(input)? != ECONOMY_STATE_SCHEMA_CK875 {
             return Err(CanonicalError::BadTag {
                 ty: "economy schema",
                 tag: 0,

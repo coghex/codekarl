@@ -666,7 +666,11 @@ text = "Turf cut from {bog|bogs}. Used as fuel."
 
 [term.manure]
 title = "manure"
-text = "Dung of {cattle}, {pigs}, {sheep} and {horses}, gathered by herders and dried for two weeks. Used as fuel after {peat} and wood: ten bundles warm like one load of {hardwood}. It gives no extra comfort."
+text = "Dung of {cattle}, {pigs}, {sheep} and {horses}, gathered by herders and dried for two weeks. Used as fuel after {peat} and wood: ten bundles warm like one load of {hardwood}. It gives no extra comfort. It is also a fertilizer like {night_soil|night soil}, for the fields in time."
+
+[term.night_soil]
+title = "night soil"
+text = "What every home makes from the food that its people eat: a load of 20 kg from a day's food for 400 people. A fertilizer, for the fields in time. It does not burn, unlike {manure}, which herders gather and dry for two weeks."
 
 [term.straw]
 title = "straw"

@@ -225,8 +225,9 @@ fn ck480_eight_place_payday_reference() {
                 // CK-778 adds `local_tools` to each building's state. Nothing else moves.
                 // CK-820 adds a good, soap.
                 // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-                (2_641_660_635_376_748_880, 10_021_387_482_100_906_484),
-                (3_483_575_981_929_564_435, 3_647_042_675_345_594_925),
+                // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+                (4_904_258_333_890_696_418, 12_997_462_468_110_385_905),
+                (16_117_661_693_170_245_587, 115_016_697_536_178_632),
             ]
         );
     }

@@ -78,5 +78,6 @@ fn ck625_joint_forecast_late_upkeep_failure_preserves_source_and_retries() {
     // CK-802 adds two more, bone and sheepskins.
     // CK-820 adds a good, soap.
     // CK-812 adds three, flax, woollen cloth and leather.
-    assert_eq!(projection_digest(&actual), 4_273_919_553_551_456_952);
+    // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+    assert_eq!(projection_digest(&actual), 1_347_396_383_873_229_260);
 }

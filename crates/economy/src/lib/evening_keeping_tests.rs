@@ -650,3 +650,34 @@ fn an_amount_is_saved_exactly() {
         assert_eq!(read.value().unwrap(), value);
     }
 }
+
+/// Noon makes no night soil. The supper makes it once of all that the home ate that day, the last helping included (CK-875).
+#[test]
+fn a_supper_makes_night_soil_of_all_that_the_day_gave_to_eat() {
+    let rules = rules("cow_milk", 10_950);
+    let soil = fixtures::good(&rules, "night_soil");
+    let mut state = fixtures::world(vec![farm(&rules, &DAIRY, 11, &STORES)]);
+    // The first meal fills a load, and the others go into the next.
+    let mut part = 999_999;
+    state.places[0].pops[0].consumption.night_soil_kcal = part;
+    for day in 6..9 {
+        let before = held(&rules, &state, "night_soil");
+        until_supper(&rules, &mut state, day);
+        assert_eq!(held(&rules, &state, "night_soil"), before);
+        let home = &state.places[0].pops[0].consumption;
+        assert_eq!(home.night_soil_kcal, part);
+        let evening = supper(&rules, &mut state, day);
+        let home = &state.places[0].pops[0].consumption;
+        let whole = part + home.last_food_eaten;
+        assert!(home.last_food_eaten > 0);
+        part = whole % 1_000_000;
+        assert_eq!(home.night_soil_kcal, part);
+        let made: u64 = evening
+            .iter()
+            .filter_map(|row| row.entered.get("made from meals"))
+            .map(|goods| goods[soil])
+            .sum();
+        assert_eq!(made, whole / 1_000_000);
+        assert_eq!(held(&rules, &state, "night_soil"), before + made);
+    }
+}

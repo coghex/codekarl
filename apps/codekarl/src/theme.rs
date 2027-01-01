@@ -812,6 +812,7 @@ mod tests {
             ("tallow", "beeswax"),
             ("soap", "beeswax"),
             ("manure", "peat"),
+            ("night_soil", "peat"),
             ("bird_game", "seabirds"),
             ("butter", "cow_milk"),
             ("buttermilk", "cow_milk"),

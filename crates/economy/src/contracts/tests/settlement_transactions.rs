@@ -194,7 +194,8 @@ fn ck618_noon_claims_share_one_opening_allowance() {
         f.digest(&segments, stages.as_deref()),
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-        0x3c19_5a66_71ab_1ec6
+        // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+        0x8baf_4ed7_3737_07a7
     );
     let mut stages = stages.unwrap();
     let mut payer = f.state.places[0].clone();
@@ -230,7 +231,8 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
         empty.digest(&segments, stages.as_deref()),
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-        0x466a_686d_e94f_e897
+        // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+        0x3d87_ec4c_f89b_9b3b
     );
     let mut estate = Fixture::new();
     estate.state.contracts.records.clear();
@@ -244,7 +246,8 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     assert_eq!(
         estate.digest(&segments, stages.as_deref()),
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-        0x3426_d34e_df21_92bb
+        // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+        0xcccd_0421_b673_2eb8
     );
     let mut held = Fixture::new();
     held.state.contracts.records.clear();
@@ -267,7 +270,8 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     assert_eq!(
         held.digest(&segments, stages.as_deref()),
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-        0xb393_704f_ba0b_9d27
+        // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+        0x3bd0_4ac4_000e_4b06
     );
 }
 
@@ -328,7 +332,8 @@ fn ck618_forced_close_after_saved_rebinding_precedes_due_payment() {
         f.digest(&segments, stages.as_deref()),
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
-        0x0854_e625_48e6_9cc3
+        // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
+        0xecd9_0542_fa06_de7c
     );
 }
 
