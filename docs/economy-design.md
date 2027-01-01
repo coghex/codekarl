@@ -1077,15 +1077,17 @@ deaths_d = dependents × dep_death_base[type] × g_hunger(N) × g_comfort(W, L) 
 - **A save at 11:00 or 12:00** rebuilds the same schedule, because registration is code, which the build id covers. The tests cover
   ordinary noon, midnight systems unchanged, month and year boundaries at noon, and a save-load-continue across 11:00 and 12:00.
 - **The economy is one daily system at 12:00 (r14). Its steps, in order (E6, the single order):**
-  1. orders and prices (§3.16); until slice 7 lands, prices stay at base;
+  1. **on the 1st:** orders and prices (§3.16), before production and payday; on days 2–31, the daily price step runs inside step 2a from the noon `Book` orders before bidding begins (CK-906);
   2. **on the 1st:**
      - production by the season tables (§3.19);
      - herds (§3.14);
      - payday (§3.6), with alms and the storehouse;
 
   2a. **the noon market** (CK-473, §3.16; replacing CK-391's pairwise swap): connected trade-neighbour groups run the Market M1
-     auction in parallel (resident pops and visiting caravans, shared per-place volume/weight pools, lowest-status turns, second-price
-     settlement), after the price step and any payday and before drawing, so what a pop buys today it eats today;
+     auction in parallel (resident pops and visiting caravans, shared per-place volume/weight pools, all eligible surplus posted up front
+     interleaved by rank, lowest-status bid turns, second-price settlement, exit when `trades == 0`; CK-906 replaces the
+     one-sale-a-turn rule of 28 November, r189, with the owner's approval), on the 1st after the price step and payday and on days 2–31
+     immediately after the noon `Book`'s price step, before drawing, so what a pop buys today it eats today;
   3. drawing (§3.6);
   4. eating and needs (§3.7);
   4a. each pop's surplus look and pass-on (§3.6);
@@ -1228,7 +1230,7 @@ No random draw is used (map-design §5.1). Every number goes into the scenario's
 - **A price's orders, in the view** (CK-272, CK-473): each entry of `prices` is `{good, price_milli, base}`, and it gains `bought` and
   `offered` once the place's pops have saved daily `market_orders` (§3.16): the sum of each pop's latest daily buy orders and sell orders.
   - Since CK-294 an entry also has `tags`: the good's tags in the order written, an empty list for a good without any (§3.1).
-  - Both are absent before the first daily price step, and are preserved across save and load (CK-473 rule 25).
+  - Both are absent before the first daily price step (pre-morning on the 1st, and from the noon `Book` on days 2–31 under CK-906), and are preserved across save and load (CK-473 rule 25).
   - The engine keeps them as 128-bit counts. They become Lua integers only at the Lua boundary, where one too large is given as
     Lua's largest integer.
   - The price tooltip shows them (`docs/ui-design.md` §3.13).
