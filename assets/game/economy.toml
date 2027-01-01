@@ -1,5 +1,7 @@
 herd_start_share = [2, 3]
 herd_standard_pm = 700
+# What the season leaves of the ground's feed, January first, in thousandths (CK-886). It counts grass left standing.
+grazing_pm = [650, 650, 750, 900, 1000, 1000, 1000, 1000, 950, 900, 800, 700]
 butcher_units_per_month = 12
 # Trade, part B (CK-431): a job not started this many hours after it was made is given up (30 days, a proposal), and an animal of
 # a given-up job that nobody took is slaughtered this many hours after (30 days, a proposal).
@@ -354,6 +356,7 @@ stunted_milli_cm = -3000
 # `water_limit_m` of water, one way, to cut (owner, BO of 2026-12-25; to tune).
 [outside_ground]
 water_limit_m = 30000
+grazing_limit_m = 1000   # how far beyond a place's land its animals graze free ground by day (CK-880)
 forest = { limit_m = 10000, half_m = 10000 }
 bog = { limit_m = 10000, half_m = 10000 }
 
@@ -386,7 +389,7 @@ full = {noble={cattle=[8,1], horses=[1,1], land=[1,8]}, peasant={cattle=[2,1], h
 sources = ["Welsh laws"]
 
 [culture_goods.isles]
-known = ["oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "butter", "buttermilk", "cow_cheese", "sheep_cheese", "sea_salt", "beef", "pork", "mutton", "white_fish", "oily_fish", "salmon", "eels", "freshwater_fish", "shellfish", "seaweed", "bird_game", "seabird_eggs", "feathers", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "tallow", "soap", "bone", "hides", "sheepskins", "linen", "hemp", "cattle", "pigs", "sheep", "hardwood", "peat", "horses", "straw", "brushwood", "hewn_timber_hard", "cured_fish", "salted_meat", "clay", "stone", "quarry_stone", "limestone", "bog_ore", "shells", "cut_stone", "lime", "charcoal", "wrought_iron", "iron_tools", "manure", "night_soil", "flax", "woollen_cloth", "leather", "oatmeal", "barley_flour", "husks"]
+known = ["oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "butter", "buttermilk", "cow_cheese", "sheep_cheese", "sea_salt", "beef", "pork", "mutton", "white_fish", "oily_fish", "salmon", "eels", "freshwater_fish", "shellfish", "seaweed", "bird_game", "seabird_eggs", "feathers", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "tallow", "soap", "bone", "hides", "sheepskins", "linen", "hemp", "cattle", "pigs", "sheep", "hardwood", "peat", "horses", "straw", "hay", "brushwood", "hewn_timber_hard", "cured_fish", "salted_meat", "clay", "stone", "quarry_stone", "limestone", "bog_ore", "shells", "cut_stone", "lime", "charcoal", "wrought_iron", "iron_tools", "manure", "night_soil", "flax", "woollen_cloth", "leather", "oatmeal", "barley_flour", "husks"]
 # The isles knew wine from the 450s (CK-463): its arrival shows that year, not the prehistoric mark.
 arrival = { wine = 450 }
 
@@ -453,7 +456,7 @@ protein_g=1250
 iron_mg=490
 iodine_ug=200
 calcium_mg=5600
-tags=["food"]
+tags=["food", "animal_feed"]
 unit="bushel"
 weight_g=14500
 volume_ml=35000
@@ -1230,7 +1233,7 @@ pop_limit_milli=20000
 id="straw"
 spoil_ppm=289
 category = "building_materials"
-tags=["straw"]
+tags=["straw", "animal_feed"]
 unit="truss"
 weight_g=25000
 volume_ml=250000
@@ -1525,7 +1528,7 @@ pop_limit_milli=3000
 id="husks"     # what the quern leaves of the grain: no food for people (CK-877)
 spoil_ppm=289
 category = "grain"
-tags=["husks"]
+tags=["husks", "animal_feed"]
 unit="sack"
 weight_g=4000
 volume_ml=32000
@@ -1533,6 +1536,21 @@ necessities_centi=0
 niceties_centi=0
 luxuries_centi=0
 base_price=1
+pop_limit_milli=4000
+
+[[goods]]
+id="hay"     # dried grass, the best feed for cattle, sheep and horses; nobody makes it yet (CK-887)
+spoil_ppm=289
+category = "building_materials"
+tags=["animal_feed"]
+unit="truss"
+weight_g=25000
+volume_ml=250000
+stacked_outside=true
+necessities_centi=0
+niceties_centi=0
+luxuries_centi=0
+base_price=15
 pop_limit_milli=4000
 
 [[pop_types]]
@@ -2688,7 +2706,7 @@ recruit_range_m=0
 
 [[buildings]]
 id="barn"
-spoil_pm={goods={straw=500}}
+spoil_pm={goods={straw=500,hay=500}}
 jobs=[{ id="keepers", activity=2, places=1, pop_types=[], wage_weight_pm=1000, manager=false }]
 land_per_level=0
 penalty_pm=0
@@ -2888,6 +2906,24 @@ horses=300
 cattle=200
 sheep=500
 pigs=100
+
+# What stored feed is to the animals (CK-887). A unit is the useful feed in one gram of good hay for a cow. Each animal needs so many
+# a day, and a kilogram of a feed holds so many of them for it. A feed covers no more than `most_pct` of a day's need in hundredths.
+# The feeds of one step are offered together, the cheapest first, and together cover no more than the first of them may.
+[animal_feed]
+steps = [["straw", "husks"], ["hay"], ["oats"]]
+[animal_feed.species.cattle]
+units_per_day = 6250
+feeds = { straw={units_per_kg=500,most_pct=50}, husks={units_per_kg=400,most_pct=20}, hay={units_per_kg=1000,most_pct=100}, oats={units_per_kg=1250,most_pct=50} }
+[animal_feed.species.sheep]
+units_per_day = 875
+feeds = { straw={units_per_kg=450,most_pct=40}, husks={units_per_kg=350,most_pct=20}, hay={units_per_kg=1000,most_pct=100}, oats={units_per_kg=1250,most_pct=50} }
+[animal_feed.species.horses]
+units_per_day = 9000
+feeds = { straw={units_per_kg=350,most_pct=20}, husks={units_per_kg=0,most_pct=0}, hay={units_per_kg=1000,most_pct=100}, oats={units_per_kg=1300,most_pct=50} }
+[animal_feed.species.pigs]
+units_per_day = 3000
+feeds = { straw={units_per_kg=0,most_pct=0}, husks={units_per_kg=0,most_pct=0}, hay={units_per_kg=200,most_pct=10}, oats={units_per_kg=1250,most_pct=100} }
 
 # Vehicles (CK-431, trade spec section 3.1; every number is a placeholder the owner approved, r160). Weights are grams and spaces
 # millilitres; `carries_*` is what the vehicle holds and `carried_*` what it takes up when another vehicle carries it, its animal

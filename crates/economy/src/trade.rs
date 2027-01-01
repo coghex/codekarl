@@ -299,6 +299,8 @@ pub struct Job {
     pub animals: Vec<u64>,
     /// Fleece held with its animals, keyed by species.
     pub fleece: BTreeMap<String, u64>,
+    /// How its animals stand, by species (CK-886).
+    pub conditions: crate::herd_condition::Conditions,
     /// The hands it holds once it has started.
     pub hands: Option<Hands>,
     /// The hour it was given up, once it has been.
@@ -324,6 +326,11 @@ impl Job {
 
     fn waiting(&self) -> bool {
         self.hands.is_none() && self.given_up.is_none()
+    }
+
+    /// Whether a build has lost animals to hunger since it started.
+    pub(crate) fn lost_animals(&self) -> bool {
+        self.hands.is_some() && self.animals != self.need_animals
     }
 
     pub(crate) fn ready(&self) -> bool {

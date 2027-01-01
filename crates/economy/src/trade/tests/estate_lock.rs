@@ -141,7 +141,7 @@ fn waiting_collection_respects_the_live_status_reserve() {
     let prices = place.prices_milli.clone();
     let mut without_status = place.clone();
     without_status.pops[0].consumption.status = None;
-    let super::super::stock::Taken { animals: free, .. } = take(
+    let super::super::stock::Taken { herds: free, .. } = take(
         &rules,
         &mut without_status,
         &prices,
@@ -155,10 +155,10 @@ fn waiting_collection_respects_the_live_status_reserve() {
     )
     .unwrap();
     assert_eq!(
-        free[cattle], 1,
+        free[cattle].heads, 1,
         "the ordinary offer is available without the status reserve"
     );
-    let super::super::stock::Taken { animals: got, .. } = take(
+    let super::super::stock::Taken { herds: got, .. } = take(
         &rules,
         &mut place,
         &prices,
@@ -171,7 +171,7 @@ fn waiting_collection_respects_the_live_status_reserve() {
         false,
     )
     .unwrap();
-    assert_eq!(got[cattle], 0);
+    assert_eq!(got[cattle].heads, 0);
     assert_eq!(place.buildings[farm].herds[cattle], 20);
 }
 
@@ -197,7 +197,7 @@ fn waiting_collection_respects_the_estate_aware_reserve() {
     let mut animals = vec![0; rules.herd_species.len()];
     animals[0] = 1;
     let prices = place.prices_milli.clone();
-    let super::super::stock::Taken { animals: got, .. } = take(
+    let super::super::stock::Taken { herds: got, .. } = take(
         &rules,
         &mut place,
         &prices,
@@ -210,7 +210,7 @@ fn waiting_collection_respects_the_estate_aware_reserve() {
         false,
     )
     .unwrap();
-    assert_eq!(got[0], 0);
+    assert_eq!(got[0].heads, 0);
     assert_eq!(place.buildings[farm].herds[0], 22);
 }
 

@@ -11,6 +11,8 @@ pub struct ProductionLedger {
     pub recipe_inputs_opened: Vec<u64>,
     /// Whole units used up by the boats of levels across the water, on the 1st (CK-741).
     pub boat_wear: Vec<u64>,
+    /// Whole units opened as feed for animals, in rules good order (CK-887).
+    pub feed_opened: Vec<u64>,
     /// Whole units lost after every permitted receipt path was full, in rules good order.
     pub lost: Vec<u64>,
     /// Whole measured stock units lost to spoilage.
@@ -19,6 +21,10 @@ pub struct ProductionLedger {
     pub herd_births: Vec<u64>,
     /// Herd deaths, by cattle, pigs and sheep order.
     pub herd_deaths: Vec<u64>,
+    /// Animals of the herds that starved, in the same order. They are not among the deaths.
+    pub herd_starved: Vec<u64>,
+    /// Animals held for jobs that starved, in the same order. The counts of the herds have never had them.
+    pub held_starved: Vec<u64>,
     /// Herds slaughtered, by cattle, pigs and sheep order.
     pub herd_slaughter: Vec<u64>,
     /// Animals that arrived as founders of a herd, by cattle, pigs and sheep order. They are not births.
@@ -299,6 +305,8 @@ pub struct PlaceProductionLedger {
     pub recipe_inputs_opened: Vec<u64>,
     /// Whole units used up by the boats of levels across the water, on the 1st (CK-741).
     pub boat_wear: Vec<u64>,
+    /// Whole units opened as feed for animals, in rules good order (CK-887).
+    pub feed_opened: Vec<u64>,
     /// Whole units lost after every receipt path was full, in rules good order.
     pub lost: Vec<u64>,
     /// Whole measured stock units lost to spoilage.
@@ -307,6 +315,10 @@ pub struct PlaceProductionLedger {
     pub herd_births: Vec<u64>,
     /// Herd deaths by cattle, pigs and sheep order.
     pub herd_deaths: Vec<u64>,
+    /// Animals of the herds that starved, in the same order. They are not among the deaths.
+    pub herd_starved: Vec<u64>,
+    /// Animals held for jobs that starved, in the same order. The counts of the herds have never had them.
+    pub held_starved: Vec<u64>,
     /// Herd slaughter by cattle, pigs and sheep order.
     pub herd_slaughter: Vec<u64>,
     /// Animals that arrived as founders of a herd, by cattle, pigs and sheep order. They are not births.
@@ -335,10 +347,13 @@ impl ProductionLedger {
             produced: vec![0; good_count],
             recipe_inputs_opened: vec![0; good_count],
             boat_wear: vec![0; good_count],
+            feed_opened: vec![0; good_count],
             lost: vec![0; good_count],
             spoiled: vec![0; good_count],
             herd_births: vec![0; species_count],
             herd_deaths: vec![0; species_count],
+            herd_starved: vec![0; species_count],
+            held_starved: vec![0; species_count],
             herd_slaughter: vec![0; species_count],
             herd_arrivals: vec![0; species_count],
             stock_before: vec![0; good_count],
@@ -382,10 +397,13 @@ impl PlaceProductionLedger {
             produced: vec![0; good_count],
             recipe_inputs_opened: vec![0; good_count],
             boat_wear: vec![0; good_count],
+            feed_opened: vec![0; good_count],
             lost: vec![0; good_count],
             spoiled: vec![0; good_count],
             herd_births: vec![0; species_count],
             herd_deaths: vec![0; species_count],
+            herd_starved: vec![0; species_count],
+            held_starved: vec![0; species_count],
             herd_slaughter: vec![0; species_count],
             herd_arrivals: vec![0; species_count],
             stock_before: vec![0; good_count],
@@ -397,5 +415,17 @@ impl PlaceProductionLedger {
             herds_before: vec![0; species_count],
             herds_after: vec![0; species_count],
         }
+    }
+}
+
+impl PlaceProductionLedger {
+    /// Count units that were opened as feed before the stock of this pass was counted.
+    pub(crate) fn add_feed(&mut self, opened: &[u64]) -> Option<()> {
+        for totals in [&mut self.stock_before, &mut self.feed_opened] {
+            for (total, units) in totals.iter_mut().zip(opened) {
+                *total = total.checked_add(*units)?;
+            }
+        }
+        Some(())
     }
 }

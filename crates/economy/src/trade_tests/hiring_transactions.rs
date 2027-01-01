@@ -257,8 +257,8 @@ fn ck617_ordered_hiring_matches_accepted_transaction() {
     // CK-877 adds three, oatmeal, barley flour and husks.
     // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
     // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-    assert_eq!(f.economy_digest(), 0xdf0b_9d73_f650_ba74);
-    assert_eq!(f.ledger_digest(), 0x5763_0869_0e8f_2d73);
+    assert_eq!(f.economy_digest(), 0xaa33_54d0_5fb9_05c8);
+    assert_eq!(f.ledger_digest(), 0x9cec_6ea6_2941_08d5);
     let movement = f
         .ledger
         .settle_with_movement(&f.rules, &mut f.economy, &f.named)
@@ -267,13 +267,13 @@ fn ck617_ordered_hiring_matches_accepted_transaction() {
     // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
     // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-    assert_eq!(f.economy_digest(), 0xed9a_da75_67b2_6404);
-    assert_eq!(f.ledger_digest(), 0xc424_4c37_ec44_1b54);
+    assert_eq!(f.economy_digest(), 0xbccb_5712_d21e_4bf8);
+    assert_eq!(f.ledger_digest(), 0x2091_a4aa_5485_43a4);
     let flows = f.ledger.stock_flows();
     assert_eq!(
         ck_sim::fnv1a(format!("{movement:?}\n{flows:?}").as_bytes()),
         // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-        0xc5c1_f643_c924_4f96
+        0x7967_b3c2_5bae_65aa
     );
     assert_eq!(movement, vec![vec![0, 4], vec![3]]);
     let oats = good(&f.rules, "oats");
@@ -547,7 +547,7 @@ fn ck619_second_pair_salt_failure_rolls_back_entire_settlement() {
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
         // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-        0xc6cf_1935_c0eb_5cd8
+        0xc7ce_3262_5990_3452
     );
 
     let salt = f.economy.places[1].pops[0].consumption.salt_pantry_milli;

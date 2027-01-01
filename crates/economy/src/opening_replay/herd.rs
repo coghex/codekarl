@@ -3,6 +3,8 @@ use super::{calendar, error};
 use crate::{
     BuildingState, BuildingType, DataError, Date, JobPool, LevelRecord, Method, Recipe,
     RecipeInput, Rules,
+    grazing::{GrazingAccess, Pasture},
+    herd_condition::{self, Conditions, Meal},
     opening_hands::{LevelHands, crew},
 };
 use ck_sim::exact_ratio::ExactRatio;
@@ -41,6 +43,20 @@ pub(super) struct HerdState {
     pub(super) offtake: Vec<ExactRatio>,
     milk_heads: Vec<ExactRatio>,
     pub(super) carcasses: Vec<Option<Carcass>>,
+    /// How the animals stand; they begin the year healthy (CK-886).
+    pub(super) conditions: Conditions,
+    /// What the ground gives these heads on a day of one month. It stands until the month or the heads change.
+    grass: Option<Grass>,
+}
+
+/// What the animals of a building find on a day of one month.
+struct Grass {
+    month: u8,
+    /// By species, on the building's own ground and on common ground, in days of one head.
+    own: Vec<ExactRatio>,
+    common: Vec<ExactRatio>,
+    /// The same as their meal, if they eat nothing else.
+    meals: Vec<Meal>,
 }
 
 impl HerdState {
@@ -75,6 +91,8 @@ impl HerdState {
             milk_heads: vec![ExactRatio::ZERO; heads.len()],
             heads,
             carcasses: (0..methods).map(|_| None).collect(),
+            conditions: Conditions::default(),
+            grass: None,
         })
     }
 
@@ -99,15 +117,109 @@ impl HerdState {
     pub(super) fn begin_day(&mut self, rules: &Rules, date: Date) {
         for (s, species) in rules.herd_species.iter().enumerate() {
             self.milk_heads[s] = ExactRatio::from(self.heads[s]);
-            let net = species
-                .births_pm_year
-                .saturating_sub(species.deaths_pm_year);
-            let annual =
-                ExactRatio::from_unsigned(u128::from(net) * u128::from(self.heads[s]), 1000);
+            let net = herd_condition::net_births(species, self.conditions.points(s)).max(0);
+            let annual = ExactRatio::from_unsigned(
+                net.unsigned_abs() * u128::from(self.heads[s]),
+                1_000_000,
+            );
             self.offtake[s] = (&self.offtake[s]
                 + &annual / ExactRatio::from(calendar::year_days(date.year)))
             .min(annual);
         }
+    }
+
+    /// What the building's ground gives the animals today, and then what each species may find on `common` ground.
+    fn graze(
+        &mut self,
+        rules: &Rules,
+        building: &BuildingState,
+        common: &[ExactRatio],
+        month: u8,
+    ) -> Result<&Grass, DataError> {
+        if self.grass.as_ref().is_none_or(|grass| grass.month != month) {
+            let open = GrazingAccess::all_open();
+            let own = Pasture::new(rules, month, open, "")?.at_home(building, &self.heads)?;
+            let herds = self.heads.iter().zip(&own).enumerate();
+            let meals = herds.map(|(s, (&heads, own))| Meal::of(heads, own, common.get(s), None));
+            self.grass = Some(Grass {
+                month,
+                meals: meals.collect(),
+                own,
+                common: common.to_vec(),
+            });
+        }
+        Ok(self.grass.as_ref().expect("worked out above"))
+    }
+
+    /// The groups that the grass does not feed, as species, heads and what they graze in days of one head.
+    pub(super) fn hungry(
+        &mut self,
+        rules: &Rules,
+        building: &BuildingState,
+        common: &[ExactRatio],
+        month: u8,
+    ) -> Result<Vec<(usize, u64, ExactRatio)>, DataError> {
+        if self.heads.iter().all(|&heads| heads == 0) {
+            return Ok(Vec::new());
+        }
+        let heads = self.heads.clone();
+        let grass = self.graze(rules, building, common, month)?;
+        let fed = |s: usize| match grass.common.get(s) {
+            Some(common) => &grass.own[s] + common,
+            None => grass.own[s].clone(),
+        };
+        let hungry = heads.into_iter().enumerate();
+        let hungry = hungry.filter(|&(s, heads)| heads > 0 && grass.meals[s].fed_pm < 1000);
+        Ok(hungry.map(|(s, heads)| (s, heads, fed(s))).collect())
+    }
+
+    /// The day's grass feeds the animals, and then what they have out of the stores, by species in days of one head. The weakest starve.
+    /// Returns whether any did.
+    pub(super) fn feed(
+        &mut self,
+        rules: &Rules,
+        building: &BuildingState,
+        common: &[ExactRatio],
+        stored: &[(usize, ExactRatio)],
+        date: Date,
+    ) -> Result<bool, DataError> {
+        if self.heads.iter().all(|&heads| heads == 0) {
+            return Ok(false);
+        }
+        let heads = self.heads.clone();
+        let grass = self.graze(rules, building, common, date.month)?;
+        let mut meals = grass.meals.clone();
+        for (s, days) in stored {
+            meals[*s] = Meal::of(heads[*s], &grass.own[*s], grass.common.get(*s), Some(days));
+        }
+        let mut starved = false;
+        for (s, meal) in meals.into_iter().enumerate() {
+            let heads = self.heads[s];
+            if heads == 0 {
+                continue;
+            }
+            let mut condition = self.conditions.of(s);
+            let dead = condition.feed(heads, meal, herd_condition::day_number(date))?;
+            self.conditions.set(s, condition);
+            if dead > 0 {
+                starved = true;
+                self.fleece[s] -= crate::herd::fleece_share(self.fleece[s], heads, dead)?;
+                self.heads[s] -= dead;
+                self.milk_heads[s] = ExactRatio::from(self.heads[s]);
+                if self.heads[s] == 0 {
+                    self.conditions.emptied(s);
+                    self.offtake[s] = ExactRatio::ZERO;
+                }
+            }
+        }
+        if starved {
+            self.grass = None;
+        }
+        Ok(starved)
+    }
+
+    pub(super) fn heads(&self) -> &[u64] {
+        &self.heads
     }
 
     pub(super) fn run(
@@ -128,7 +240,7 @@ impl HerdState {
         for candidate in &candidates.shear {
             self.shear(candidate, work, output)?;
         }
-        self.slaughter(mi, &candidates.butcher, work, output);
+        self.slaughter(context.rules, mi, &candidates.butcher, work, output);
         Ok(())
     }
 
@@ -148,10 +260,14 @@ impl HerdState {
         let worked = (&*work / &w_head).min(head_budget.clone());
         *head_budget -= &worked;
         *work -= &worked * w_head;
+        let gives = herd_condition::share_pm(
+            self.conditions.points(candidate.species),
+            herd_condition::Give::Milk,
+        );
         let scale = worked
             * ExactRatio::from_unsigned(
-                candidate.season_pm.into(),
-                (1_000_000 * month_days).into(),
+                u128::from(candidate.season_pm) * u128::from(gives),
+                u128::from(1_000_000_000 * month_days),
             )
             / h;
         for &(g, amount) in &candidate.outputs {
@@ -189,6 +305,7 @@ impl HerdState {
 
     fn slaughter(
         &mut self,
+        rules: &Rules,
         mi: usize,
         candidates: &[Candidate<'_>],
         work: &mut ExactRatio,
@@ -204,7 +321,8 @@ impl HerdState {
                     break;
                 };
                 self.offtake[candidate.species] -= ExactRatio::from(1_u64);
-                *carcass = Some(Carcass::new(candidate));
+                let points = self.conditions.points(candidate.species);
+                *carcass = Some(Carcass::new(rules, candidate, points));
             }
             let active = carcass.as_mut().expect("active carcass");
             active.spend(work, output);
@@ -415,13 +533,18 @@ pub(super) struct Carcass {
 }
 
 impl Carcass {
-    fn new(candidate: &Candidate<'_>) -> Self {
+    /// The carcass of an animal in the condition of its herd: what it gives is settled now (CK-886).
+    fn new(rules: &Rules, candidate: &Candidate<'_>, points: u32) -> Self {
         Self {
             remaining_work_milli: ExactRatio::from(candidate.recipe.work_milli),
             remaining_outputs_milli: candidate
                 .outputs
                 .iter()
-                .map(|&(g, amount)| (g, ExactRatio::from(amount)))
+                .map(|&(g, amount)| {
+                    let share = herd_condition::carcass_pm(rules, &rules.goods[g].id, points);
+                    let amount = u128::from(amount) * u128::from(share) / 1000;
+                    (g, ExactRatio::from(amount))
+                })
                 .collect(),
         }
     }

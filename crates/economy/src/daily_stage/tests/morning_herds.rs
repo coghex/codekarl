@@ -556,3 +556,122 @@ fn status_births_between_market_reads_protect_the_new_heads() {
         "starvation may use a reserved head"
     );
 }
+
+#[test]
+fn ck886_a_herd_that_has_died_out_leaves_no_births_or_deaths_to_the_next() {
+    for butcher in [false, true] {
+        let rules = crate::fixtures::shipped();
+        let at = |id: &str| {
+            let kind = rules.buildings.iter().find(|kind| kind.id == "farm");
+            let mut methods = kind.unwrap().methods.iter();
+            methods.position(|method| method.id == id).unwrap()
+        };
+        let mut species = rules.herd_species.iter();
+        let cattle = species.position(|item| item.animal == "cattle").unwrap();
+        let mut place = crate::fixtures::place(&rules, 1);
+        let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 2);
+        crate::swap_tests::own(&mut place, farm, 0, 2);
+        let building = &mut place.buildings[farm];
+        building.method_levels[at("cattle_herding")] = 1;
+        building.method_levels[at("butchering")] = u32::from(butcher);
+        crate::tests::sync_levels(&rules, building);
+        for record in &mut building.level_records {
+            record.ground =
+                (record.method as usize == at("cattle_herding")).then(|| "pasture".into());
+        }
+        building.herds = vec![0; rules.herd_species.len()];
+        building.herd_birth_carries = building.herds.clone();
+        building.herd_death_carries = building.herds.clone();
+        building.herds[cattle] = 1;
+        building.herd_birth_carries[cattle] = 500;
+        building.herd_death_carries[cattle] = 11_950;
+        crate::tests::prepare_test_people(&mut place);
+        let mut state = crate::fixtures::world(vec![place]);
+        let carries = |state: &crate::EconomyState| {
+            let building = &state.places[0].buildings[farm];
+            let carry = [&building.herd_birth_carries, &building.herd_death_carries];
+            (building.herds[cattle], carry.map(|carry| carry[cattle]))
+        };
+        let day = |month| crate::fixtures::noon(768, month, 1);
+        let payday = crate::run_closing_payday(&rules, &mut state, day(4)).unwrap();
+        assert_eq!(payday.herd_deaths[cattle], 1);
+        assert_eq!(carries(&state), (0, [0, 0]));
+        // A herd that comes later counts its own months only, as one on a farm that never had another.
+        let arriving = crate::herd_condition::HerdTransfer::healthy(5, 0);
+        let building = &mut state.places[0].buildings[farm];
+        building.put_heads(&rules, cattle, arriving).unwrap();
+        crate::run_closing_payday(&rules, &mut state, day(5)).unwrap();
+        let (heads, [births, deaths]) = carries(&state);
+        assert_eq!(
+            (heads, deaths),
+            (5, 5 * rules.herd_species[cattle].deaths_pm_year)
+        );
+        assert!(births > 0);
+    }
+}
+
+#[test]
+fn ck887_stores_feed_what_the_pasture_does_not_and_never_what_work_has_bound() {
+    use crate::grazing::tests::{place_with, species};
+    use ck_sim::{Canonical, Reader};
+    let (rules, mut place) = place_with(
+        &[("cattle_herding", "pasture")],
+        &[("cattle", 25), ("pigs", 0)],
+    );
+    let cattle = species(&rules, "cattle");
+    let [straw, hay] = ["straw", "hay"].map(|id| crate::fixtures::good(&rules, id));
+    place.buildings[0].stock[straw] = 20;
+    place.buildings[0].stock[hay] = 20;
+    let date = crate::fixtures::noon(768, 7, 2);
+    // The pasture feeds ten of the twenty-five.
+    let places = std::slice::from_ref(&place);
+    let part = [(&*place.id, "pasture", 400)];
+    let access = crate::grazing::GrazingAccess::new(&rules, places, part).unwrap();
+    let book = crate::contracts::ContractBook::default();
+    let prices = place.prices_milli.clone();
+    let day = |bound: [u64; 2]| {
+        let mut place = place.clone();
+        let today = BTreeMap::new();
+        let plans = plan_place_morning(&rules, &place, &book, &prices, 7, &today);
+        let mut plans = plans.unwrap();
+        let mut reserved = vec![vec![0; rules.goods.len()]];
+        [reserved[0][straw], reserved[0][hay]] = bound;
+        let mut feed = |place: &mut crate::PlaceState| {
+            let grass = crate::grazing::allot(&rules, place, date, &access).unwrap();
+            let day = (date, &prices[..]);
+            feed_place(&rules, place, &mut plans, grass, day, &book, &reserved)
+        };
+        let opened = feed(&mut place).unwrap().opened;
+        (opened, place)
+    };
+    // Half a day's need is 12.5 days of straw, 156.25 kg, and 2.5 days of hay are 15.625 kg.
+    let (opened, mut fed) = day([0, 0]);
+    assert_eq!((opened[straw], opened[hay]), (7, 1));
+    let condition = fed.buildings[0].recipe_state.conditions.of(cattle);
+    assert_eq!((condition.fed_pm, condition.stored_pm), (1000, 600));
+    assert_eq!(fed.buildings[0].stock[straw], 13);
+    // Whoever asks again that day finds nobody hungry, after a reload too. Whose straw it was is known until the noon is over.
+    assert!(!fed.buildings[0].recipe_state.fed_units.is_empty());
+    crate::stored_feed::forget(&mut fed);
+    let state = crate::fixtures::world(vec![fed]);
+    let mut bytes = Vec::new();
+    state.encode(&mut bytes).unwrap();
+    let loaded = crate::EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
+    let fed = &loaded.places[0];
+    assert_eq!(fed.buildings, state.places[0].buildings);
+    let open = fed.buildings[0].recipe_state.open_feed.values();
+    let open = open.flat_map(crate::stored_feed::OpenFeed::grams);
+    let goods = open.map(|(good, _)| good);
+    assert_eq!(goods.collect::<std::collections::BTreeSet<_>>().len(), 2);
+    let again = crate::grazing::allot(&rules, fed, date, &access).unwrap();
+    assert!(again.eaters(fed).is_empty());
+    // The farm keeps its last straw for its roof. The work leaves one truss of hay, which is 25,000 units of 6,250 a day.
+    let (opened, fed) = day([19, 19]);
+    assert_eq!((opened[straw], opened[hay]), (0, 1));
+    let condition = fed.buildings[0].recipe_state.conditions.of(cattle);
+    assert_eq!((condition.fed_pm, condition.stored_pm), (560, 160));
+    let (opened, fed) = day([20, 20]);
+    assert_eq!((opened[straw], opened[hay]), (0, 0));
+    let condition = fed.buildings[0].recipe_state.conditions.of(cattle);
+    assert_eq!((condition.fed_pm, condition.stored_pm), (400, 0));
+}

@@ -265,7 +265,7 @@ impl<'a> WorldAssets<'a> {
             &mut copy,
             slot,
             species,
-            HerdTransfer { heads, fleece: 0 },
+            HerdTransfer::healthy(heads, 0),
         )?;
         heads.checked_sub(receipt.unplaced.heads)
     }
@@ -402,55 +402,48 @@ impl<'a> WorldAssets<'a> {
                 taken,
             )
             .ok_or("contract herd receipt failed")?;
-        self.hold_unplaced_herd(place, pop, species, receipt.unplaced)
+        let held_starved = self
+            .hold_unplaced_herd(place, pop, species, receipt.unplaced)
             .ok_or("contract held-herd overflow")?;
+        self.record_loss(place, pop, good, receipt.starved + held_starved)
+            .ok_or("contract herd loss overflow")?;
         if taken.heads > 0 {
             self.admit_good(place, good)?;
         }
         Ok(())
     }
 
+    /// Holds on offer what no herd had room for. Returns the heads that starved as they came together.
     fn hold_unplaced_herd(
         &mut self,
         place: usize,
         pop: usize,
         species: usize,
         held: HerdTransfer,
-    ) -> Option<()> {
+    ) -> Option<u64> {
         if held.heads == 0 {
-            return (held.fleece == 0).then_some(());
+            return (held.fleece == 0).then_some(0);
         }
         let number = self.state.trade.jobs.checked_add(1)?;
         let mut animals = vec![0; self.rules.herd_species.len()];
         *animals.get_mut(species)? = held.heads;
-        let mut fleece = std::collections::BTreeMap::new();
-        if held.fleece > 0 {
-            fleece.insert(
-                self.rules.herd_species.get(species)?.animal.clone(),
-                held.fleece,
-            );
-        }
-        self.state
-            .places
-            .get_mut(place)?
-            .trade
-            .jobs
-            .push(crate::Job {
-                number,
-                pop: u32::try_from(pop).ok()?,
-                kind: crate::JobKind::Held {
-                    origin: animals.clone(),
-                },
-                made: self.now,
-                need_goods: vec![0; self.rules.goods.len()],
-                need_animals: vec![0; self.rules.herd_species.len()],
-                stock: vec![0; self.rules.goods.len()],
-                animals,
-                fleece,
-                hands: None,
-                given_up: Some(self.now),
-            });
+        let mut job = crate::Job {
+            number,
+            pop: u32::try_from(pop).ok()?,
+            kind: crate::JobKind::Held { origin: animals },
+            made: self.now,
+            need_goods: vec![0; self.rules.goods.len()],
+            need_animals: vec![0; self.rules.herd_species.len()],
+            stock: vec![0; self.rules.goods.len()],
+            animals: vec![0; self.rules.herd_species.len()],
+            fleece: std::collections::BTreeMap::new(),
+            conditions: crate::herd_condition::Conditions::default(),
+            hands: None,
+            given_up: Some(self.now),
+        };
+        let starved = job.herd(self.rules, species).put(held).ok()?;
+        self.state.places.get_mut(place)?.trade.jobs.push(job);
         self.state.trade.jobs = number;
-        Some(())
+        Some(starved)
     }
 }

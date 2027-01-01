@@ -8,7 +8,7 @@ use ck_sim::{Date, exact_ratio::ExactRatio};
 
 use super::{fuel_holding, fuel_year_need};
 use crate::{
-    BuildingState, DataError, Good, PopState, Rules, missing_data, pop_store_accepts,
+    BuildingState, DataError, Good, HomeSize, PopState, Rules, missing_data, pop_store_accepts,
     production_season, split_with_caps, working_method_levels,
 };
 
@@ -322,13 +322,10 @@ fn share_round(
         if lacks == 0 {
             return Ok(0);
         }
-        let people = pops[index]
-            .workers
-            .checked_add(pops[index].dependents)
-            .ok_or_else(|| fail("population overflow"))?;
+        let home = HomeSize::of(rules, &pops[index])?;
         let most = allowance.map_or(u64::MAX, |allowance| allowance[index] - taken);
         let offer = u64::try_from(lacks.div_ceil(supply)).unwrap_or(u64::MAX);
-        pop_store_accepts(rules, people, stock, good, offer.min(most))
+        pop_store_accepts(rules, home, stock, good, offer.min(most))
     };
     let caps = stocks
         .iter()

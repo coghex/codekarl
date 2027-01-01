@@ -312,38 +312,7 @@ impl RawPlaceDay<'_> {
         &self,
         place: &crate::PlaceState,
     ) -> Result<crate::contracts::PlaceEstateLocks, DataError> {
-        let fail = || {
-            crate::missing_data(
-                "production.reservation".into(),
-                "invalid recipe reservation",
-            )
-        };
-        if self.reserved_stock.len() != place.buildings.len() {
-            return Err(fail());
-        }
-        let mut locks = crate::contracts::PlaceEstateLocks::before_parts(place, self.contracts)
-            .ok_or_else(fail)?;
-        for (index, building) in place.buildings.iter().enumerate() {
-            let physical = building
-                .storehouse_accounts
-                .as_ref()
-                .map_or(&building.stock, |accounts| &accounts.communal);
-            if physical.len() != self.rules.goods.len()
-                || self.reserved_stock[index].len() != physical.len()
-            {
-                return Err(fail());
-            }
-            for (good, (&stock, &reserved)) in
-                physical.iter().zip(&self.reserved_stock[index]).enumerate()
-            {
-                let id = u32::try_from(good).map_err(|_| fail())?;
-                let make = building.monthly_make.get(&id).copied().unwrap_or(0);
-                locks
-                    .reserve_building_good(index, id, stock, make, reserved)
-                    .ok_or_else(fail)?;
-            }
-        }
-        Ok(locks)
+        held_for_work(self.rules, place, self.contracts, self.reserved_stock)
     }
     /// Settle and route each building's ordinary raw output in building order.
     /// Herd products and weight-based by-products are added by their own raw paths.
@@ -588,4 +557,41 @@ impl RawPlaceDay<'_> {
             exact_level_factors: exact_factors,
         })
     }
+}
+
+/// All that estates and repairs hold in a place, and what the recipes of its buildings have `reserved` of their stock.
+pub(super) fn held_for_work(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    contracts: &crate::contracts::ContractBook,
+    reserved: &[Vec<u64>],
+) -> Result<crate::contracts::PlaceEstateLocks, DataError> {
+    let fail = || {
+        crate::missing_data(
+            "production.reservation".into(),
+            "invalid recipe reservation",
+        )
+    };
+    if reserved.len() != place.buildings.len() {
+        return Err(fail());
+    }
+    let mut locks =
+        crate::contracts::PlaceEstateLocks::before_parts(place, contracts).ok_or_else(fail)?;
+    for (index, building) in place.buildings.iter().enumerate() {
+        let physical = building
+            .storehouse_accounts
+            .as_ref()
+            .map_or(&building.stock, |accounts| &accounts.communal);
+        if physical.len() != rules.goods.len() || reserved[index].len() != physical.len() {
+            return Err(fail());
+        }
+        for (good, (&stock, &reserved)) in physical.iter().zip(&reserved[index]).enumerate() {
+            let id = u32::try_from(good).map_err(|_| fail())?;
+            let make = building.monthly_make.get(&id).copied().unwrap_or(0);
+            locks
+                .reserve_building_good(index, id, stock, make, reserved)
+                .ok_or_else(fail)?;
+        }
+    }
+    Ok(locks)
 }

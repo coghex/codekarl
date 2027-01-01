@@ -3,6 +3,7 @@
 #[cfg(test)]
 use super::Book;
 use crate::expedition::Expedition;
+use crate::herd_condition::{Conditions, Group};
 use crate::{DataError, PlaceState, Rules, missing_data};
 #[cfg(test)]
 use crate::{building_market_sells, live_species, pop_market_holding};
@@ -21,10 +22,14 @@ pub(crate) struct Visit {
     pub(crate) cargo: Vec<u64>,
     /// Fleece on unsold live cargo.
     pub(crate) cargo_fleece: BTreeMap<String, u64>,
+    /// How the unsold live cargo stands.
+    pub(crate) cargo_conditions: Conditions,
     /// What it has traded for so far, in rules order, which is what it will bring home.
     pub(crate) received: Vec<u64>,
     /// Fleece on animals acquired by this visit.
     pub(crate) received_fleece: BTreeMap<String, u64>,
+    /// How the acquired animals stand.
+    pub(crate) received_conditions: Conditions,
     /// Whether this noon's market filled a trade for the caravan.
     pub(crate) traded_today: bool,
     /// Whether the remaining pool barred a feasible trade.
@@ -105,6 +110,8 @@ impl Visit {
         let trader_status_pm = pop.consumption.status_pm;
         let cargo = expedition.cargo.clone();
         let cargo_fleece = expedition.fleece.clone();
+        let cargo_conditions = expedition.conditions.clone();
+        let received_conditions = expedition.received_conditions.clone();
         let received = expedition.received_live.clone();
         let received_fleece = expedition.received_fleece.clone();
         Ok(Self {
@@ -113,11 +120,45 @@ impl Visit {
             trader_status_pm,
             cargo,
             cargo_fleece,
+            cargo_conditions,
             received,
             received_fleece,
+            received_conditions,
             traded_today: false,
             pool_barred: false,
         })
+    }
+
+    /// The unsold animals of a species, whose live good is `good`.
+    pub(crate) fn cargo_herd<'a>(
+        &'a mut self,
+        rules: &'a Rules,
+        species: usize,
+        good: usize,
+    ) -> Group<'a> {
+        Group {
+            species,
+            name: &rules.herd_species[species].animal,
+            heads: &mut self.cargo[good],
+            fleece: &mut self.cargo_fleece,
+            conditions: &mut self.cargo_conditions,
+        }
+    }
+
+    /// The acquired animals of a species, whose live good is `good`.
+    pub(crate) fn received_herd<'a>(
+        &'a mut self,
+        rules: &'a Rules,
+        species: usize,
+        good: usize,
+    ) -> Group<'a> {
+        Group {
+            species,
+            name: &rules.herd_species[species].animal,
+            heads: &mut self.received[good],
+            fleece: &mut self.received_fleece,
+            conditions: &mut self.received_conditions,
+        }
     }
 }
 
@@ -151,18 +192,11 @@ pub(crate) fn take_spoken(
             // from a stock: the herd and the jobs' animals fall by what is spoken for, within what is on offer.
             for (index, building) in place.buildings.iter_mut().enumerate() {
                 let offer = u64::try_from(sells[index][good]).unwrap_or(u64::MAX);
-                let Some(herd) = building.herds.get_mut(species) else {
+                let Some(&herd) = building.herds.get(species) else {
                     continue;
                 };
-                let taken = left.min(offer).min(*herd);
-                if let Some(total) = building
-                    .recipe_state
-                    .fleece
-                    .get_mut(&rules.herd_species[species].animal)
-                {
-                    *total -= crate::herd::fleece_share(*total, *herd, taken)?;
-                }
-                *herd -= taken;
+                let taken = left.min(offer).min(herd);
+                building.take_heads(rules, species, taken)?;
                 left -= taken;
             }
             for job in place
@@ -172,10 +206,7 @@ pub(crate) fn take_spoken(
                 .filter(|job| job.given_up.is_some())
             {
                 let taken = left.min(job.animals[species]);
-                if let Some(total) = job.fleece.get_mut(&rules.herd_species[species].animal) {
-                    *total -= crate::herd::fleece_share(*total, job.animals[species], taken)?;
-                }
-                job.animals[species] -= taken;
+                job.herd(rules, species).take(taken)?;
                 left -= taken;
             }
             continue;

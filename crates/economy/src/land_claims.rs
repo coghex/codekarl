@@ -122,6 +122,13 @@ impl TerrainClaims {
         self.can_crop(fertility)
     }
 
+    /// What the claims leave of the fertility, times the cells.
+    pub(crate) fn unclaimed(&self) -> u128 {
+        let cells = u128::from(self.cells);
+        let uncut = cells.saturating_sub(self.extraction_cells.into());
+        (u128::from(self.fertility) * uncut).saturating_sub(u128::from(self.used_fertility) * cells)
+    }
+
     /// A crop level takes fertility left by all other terrain claims.
     pub(crate) fn can_crop(&self, fertility: u64) -> bool {
         if self.cells == 0 || self.fertility == 0 {

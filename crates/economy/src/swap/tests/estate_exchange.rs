@@ -431,6 +431,10 @@ fn expected_locked_funded_orders() -> crate::budget::FundedOrders {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The visitor's whole trip is written out."
+)]
 fn live_exchange_with_buildings_and_visitor_preserves_visitor_rows() {
     let rules = crate::fixtures::rules();
     let [oats, barley] = ["oats", "barley"].map(|id| crate::fixtures::good(&rules, id));
@@ -476,6 +480,7 @@ fn live_exchange_with_buildings_and_visitor_preserves_visitor_rows() {
         vehicles: Vec::new(),
         cargo,
         fleece: BTreeMap::new(),
+        conditions: crate::herd_condition::Conditions::default(),
         supplies: vec![0; goods],
         food: crate::food_expedition::FoodRoster::default(),
         gone: false,
@@ -493,6 +498,7 @@ fn live_exchange_with_buildings_and_visitor_preserves_visitor_rows() {
         market_departure_bought: vec![0; rules.goods.len()],
         market_departure_supplies: vec![0; rules.goods.len()],
         received_fleece: BTreeMap::new(),
+        received_conditions: crate::herd_condition::Conditions::default(),
         cargo_spoilage: crate::spoilage::Ages::default(),
         leg: 0,
         done: crate::expedition::ratio(0, 1),
@@ -533,4 +539,64 @@ fn live_exchange_with_buildings_and_visitor_preserves_visitor_rows() {
         vec![(barley, 40)]
     );
     assert!(segments[0].reconciles());
+}
+
+#[test]
+fn ck886_one_payment_joins_each_herd_and_job_once() {
+    use crate::budget::{Destination, Route};
+    use crate::herd_condition::{Condition, HerdTransfer};
+    let rules = crate::fixtures::herd_rules();
+    let cattle = crate::fixtures::good(&rules, "cattle");
+    let mut place = crate::fixtures::place(&rules, 1);
+    let farm = crate::swap_tests::cattle_farm(&rules, &mut place, 1, &[(0, 1)]);
+    let condition = Condition {
+        points: 200_000,
+        starving: 1_300_000,
+        ..Default::default()
+    };
+    place.buildings[farm]
+        .recipe_state
+        .conditions
+        .set(0, condition);
+    let exchange = Exchange {
+        rules: &rules,
+        accounts: true,
+        estate_locks: None,
+        kept: crate::food_plan::Kept::default(),
+    };
+    let mut book = Book::new(&rules, &place, &place.prices_milli).unwrap();
+    let mut herds = vec![vec![vec![0; rules.herd_species.len()]]; place.buildings.len()];
+    herds[farm][0][0] = 2;
+    let herd = Destination::Herd {
+        building: farm,
+        species: 0,
+        good: cattle,
+    };
+    let route = Route {
+        rows: Vec::new(),
+        deliveries: vec![(herd, 1), (herd, 1)],
+        units: 2,
+    };
+    let animals = HerdTransfer::standing(2, 0, 200_003, 1_300_000);
+    let age = crate::spoilage::Ages::default();
+    exchange
+        .receive_funded(
+            &mut place,
+            &mut book,
+            &mut herds,
+            0,
+            cattle,
+            2,
+            animals,
+            age,
+            None,
+            Some(route),
+        )
+        .unwrap();
+    // 200,000 and twice 200,003 are 200,002 on average, and the deaths that they owe make one.
+    let condition = place.buildings[farm].recipe_state.conditions.of(0);
+    assert_eq!(place.buildings[farm].herds[0], 2);
+    assert_eq!((condition.points, condition.starving), (200_002, 100_000));
+    assert_eq!(place.counters.current.lost[cattle], 1);
+    assert_eq!(herds[farm][0][0], 0);
 }

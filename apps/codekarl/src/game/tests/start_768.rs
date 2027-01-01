@@ -3815,6 +3815,7 @@ fn opening_world_runs_joint_noon_after_consumption() {
         seed: 42,
         latitudes: &std::collections::BTreeMap::new(),
         marriage_law: false,
+        grazing: ck_economy::grazing::GrazingAccess::all_open(),
     };
     let mut incomplete = named.clone();
     incomplete.remove(&economy.places[0].id);
@@ -3995,13 +3996,19 @@ fn ck467_accepted_seed_768_reference() {
         // unchanged.
         // CK-877 adds the goods oatmeal, barley flour and husks, has each building save the bags it has begun to order, and counts only the
         // field hands for the crops of a mixed field. The archive and the logs are unchanged.
+        // CK-886 has the animals graze each day and lose condition on poor ground, in the year before the start and after it, which changes
+        // the opening's economy. The archive and the logs are unchanged.
+        // CK-880 lets the animals of neighbouring places share the grass that nobody has claimed, in the year before the start and after it,
+        // which changes the opening's economy. The archive and the logs are unchanged.
+        // CK-887 feeds the animals straw and husks where the grass falls short, and adds the good hay, which changes the opening's economy. The
+        // archive and the logs are unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_608,
                 0x8d28_45be_d297_f93a,
-                0x48a2_6fd2_3023_7f58,
+                0x7e01_88a1_8543_38fd,
             )
         } else {
             (
@@ -4010,7 +4017,7 @@ fn ck467_accepted_seed_768_reference() {
                 2_109_872,
                 0xe8ef_c2a9_a3c6_45ed,
                 // Noon-market perf batch moves daily price step into noon Book and posts all surplus up front.
-                0x912f_8985_aded_46dc,
+                0xc7d6_bfb2_7494_fe89,
             )
         };
         actuals.push((

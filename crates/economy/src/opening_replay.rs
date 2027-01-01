@@ -30,7 +30,8 @@ mod surplus;
 mod workers_part;
 
 use crate::{
-    DataError, Date, LandCounts, PlaceState, Rules, daily_recipe::keeping::Hour, missing_data,
+    DataError, Date, LandCounts, PlaceState, Rules, daily_recipe::keeping::Hour,
+    food_plan::GrainPlace, missing_data, stored_feed,
 };
 use ck_sim::{Canonical, exact_ratio::ExactRatio as Ratio};
 use consumption::Households;
@@ -57,7 +58,7 @@ pub use stage_a::{StageAInput, replay_world};
 use workers_part::WorkersPart;
 
 /// Version of the historical opening rules.
-pub const OPENING_STOCKS_RULE_VERSION: u32 = 48;
+pub const OPENING_STOCKS_RULE_VERSION: u32 = 50;
 
 /// Historical provenance in scenario place order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,6 +69,8 @@ pub struct StageAHandoff {
     pub places: Vec<StageAPlace>,
     /// The jobs with empty places and the shearing levels without a shearer, from the opening's final hands (CK-707).
     pub staffing: Vec<String>,
+    /// The herds that did not live through the year before, and so begin healthy (CK-886).
+    pub herds: Vec<String>,
 }
 
 /// Historical production and export provenance for one place.
@@ -96,6 +99,7 @@ impl StageAHandoff {
                 })
                 .collect(),
             staffing: Vec::new(),
+            herds: Vec::new(),
         }
     }
 }
@@ -133,7 +137,8 @@ impl Canonical for StageAHandoff {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), ck_sim::CanonicalError> {
         self.rule_version.encode(out)?;
         self.places.encode(out)?;
-        self.staffing.encode(out)
+        self.staffing.encode(out)?;
+        self.herds.encode(out)
     }
 
     fn decode(input: &mut ck_sim::Reader<'_>) -> Result<Self, ck_sim::CanonicalError> {
@@ -141,6 +146,7 @@ impl Canonical for StageAHandoff {
             rule_version: u32::decode(input)?,
             places: Vec::decode(input)?,
             staffing: Vec::decode(input)?,
+            herds: Vec::decode(input)?,
         })
     }
 }
@@ -188,6 +194,8 @@ pub struct PlaceLedger {
     pub household_opened: Vec<u64>,
     /// Whole units consumed by building upkeep purposes.
     pub upkeep_opened: Vec<u64>,
+    /// Whole units opened as feed for animals (CK-887).
+    pub feed_opened: Vec<u64>,
     /// Kcal opened into household food pantries.
     pub opened_food_kcal: Vec<u128>,
     /// Kcal eaten out of household historical food pantries.
@@ -218,6 +226,7 @@ impl PlaceLedger {
             recipe_opened: empty.clone(),
             household_opened: empty.clone(),
             upkeep_opened: empty.clone(),
+            feed_opened: empty.clone(),
             opened_food_kcal: vec![0; empty.len()],
             food_consumed_kcal: vec![0; empty.len()],
             food_pantry_spoiled_kcal: vec![0; empty.len()],
@@ -284,7 +293,8 @@ impl PlaceLedger {
                 + i128::from(self.overflow_loss[g])
                 + i128::from(self.recipe_opened[g])
                 + i128::from(self.household_opened[g])
-                + i128::from(self.upkeep_opened[g]);
+                + i128::from(self.upkeep_opened[g])
+                + i128::from(self.feed_opened[g]);
             let food_accounted = self.food_consumed_kcal[g]
                 .checked_add(self.food_pantry_spoiled_kcal[g])
                 .and_then(|total| total.checked_add(self.food_pantry_remaining_kcal[g]))
@@ -375,7 +385,10 @@ pub fn replay_place(
     latitude_e4: i32,
     start: Date,
 ) -> Result<PlaceLedger, DataError> {
-    Ok(replay_place_inner(rules, place, land, latitude_e4, start)?.ledger)
+    let lands = std::collections::BTreeMap::from([(place.id.clone(), land.clone())]);
+    let places = std::slice::from_ref(&*place);
+    let common = crate::common_grazing::year_before(rules, places, &lands, start)?;
+    Ok(replay_place_inner(rules, place, land, latitude_e4, &common[0], start)?.ledger)
 }
 
 struct ReplayEnd {
@@ -383,6 +396,8 @@ struct ReplayEnd {
     households: Households,
     food_pay: FoodPay,
     food_made: FoodMade,
+    /// The herds that the year left empty.
+    starved: Vec<String>,
     date: Date,
     degree_hours: u64,
 }
@@ -411,6 +426,60 @@ fn raw_make(
             add(&mut ledger.overflow_loss[g], dropped)?;
         }
     }
+    Ok(())
+}
+
+/// Give the herds that the grass does not feed what is free of straw, husks and hay, as the stores stand before the day's work (CK-887).
+/// The year before tells nobody what grain its homes will need, so that the animals get none of it.
+fn feed_herds(
+    rules: &Rules,
+    place: &mut PlaceState,
+    (day, degree_hours): (Date, u64),
+    production: &mut Production,
+    (households, make): (&Households, &mut MonthMake),
+    ledger: &mut PlaceLedger,
+) -> Result<(), DataError> {
+    let eaters = production.hungry(rules, place, day.month)?;
+    if eaters.is_empty() || !stored_feed::any(rules, place)? {
+        return Ok(());
+    }
+    let rows = protection_now(rules, place, day, degree_hours, households, make)?.free;
+    let free = |at: GrainPlace, pop: usize, good: usize| {
+        let of = |holding| rows.get(&holding).map(|row: &Vec<u64>| row[good]);
+        match at {
+            GrainPlace::Store => of(Holding::Pop(pop)),
+            GrainPlace::Account(building) => of(Holding::PopAccount { building, pop }),
+            GrainPlace::Share(building) => {
+                of(Holding::Building(building)).or_else(|| of(Holding::Communal(building)))
+            }
+        }
+        .unwrap_or(0)
+    };
+    let prices = rules.goods.iter().map(|good| good.base_price * 1000);
+    let prices = prices.collect::<Vec<_>>();
+    let Some(feed) = stored_feed::reserve(rules, place, eaters, &prices, &free, false)? else {
+        return Ok(());
+    };
+    let used = feed.eat(
+        rules,
+        place,
+        |_, eater| eater.heads,
+        |place, building, good, units| {
+            let store = &mut place.buildings[building];
+            if store.storehouse_accounts.is_some() {
+                return crate::debit_storehouse(store, None, good, units);
+            }
+            let kept = make.kept[building][good];
+            let left = store.stock[good].checked_sub(units);
+            store.stock[good] = left.ok_or_else(|| error("feed exceeds free stock"))?;
+            make.left(building, good, store.stock[good])?;
+            make.used(building, good, kept)
+        },
+    )?;
+    // Nobody divides a building's stock among its owners later that day.
+    stored_feed::forget(place);
+    add_stock(&mut ledger.feed_opened, &used.opened)?;
+    production.serve(used.meals);
     Ok(())
 }
 
@@ -448,16 +517,22 @@ fn finished(
     Ok(ledger)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "The steps of a day stand together in their order."
+)]
 fn replay_place_inner(
     rules: &Rules,
     place: &mut PlaceState,
     land: &LandCounts,
     latitude_e4: i32,
+    common: &crate::common_grazing::Year,
     start: Date,
 ) -> Result<ReplayEnd, DataError> {
     let window = calendar::window(start)?;
     let mut ledger = PlaceLedger::new(rules, place)?;
     let mut production = Production::new(rules, place, window[0])?;
+    production.graze_common(common);
     let (mut monthly_make, mut payday) = (MonthMake::new(rules, place)?, Payday::new(rules, place));
     let mut digging = DiggingYear::new(rules, place)?;
     let climate = climate_degree_hours(place, start, &window)?;
@@ -486,6 +561,15 @@ fn replay_place_inner(
         }
         // 3. Dig to order, then produce and route in building and good order.
         production.work_left = digging.day(rules, place, land, day, &mut receipts, &mut ledger)?;
+        let books = (&households, &mut monthly_make);
+        feed_herds(
+            rules,
+            place,
+            (day, degree_hours),
+            &mut production,
+            books,
+            &mut ledger,
+        )?;
         let into = (&mut receipts, &mut monthly_make.part, &mut boilers);
         raw_make(rules, place, land, day, &mut production, into, &mut ledger)?;
         // 4. Recipes may draw only from physical holdings, never today's receipts. The keeping recipes wait for the evening.
@@ -551,12 +635,13 @@ fn replay_place_inner(
     }
     let ledger = finished(ledger, rules, place, &pantries, &households)?;
     digging.hand_over(place);
-    production.hand_over(place);
+    let starved = production.hand_over(rules, place);
     Ok(ReplayEnd {
         ledger,
         households,
         food_pay: monthly_make.part.pay,
         food_made,
+        starved,
         date,
         degree_hours,
     })

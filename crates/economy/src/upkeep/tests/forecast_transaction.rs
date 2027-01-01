@@ -133,7 +133,7 @@ fn ck625_atomic_two_months_keep_opened_tool_and_protected_stock() {
             // CK-820 adds a good, soap.
             // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
             // CK-877 adds three, oatmeal, barley flour and husks.
-            [6_417_287_061_026_522_649, 16_267_272_620_205_086_075][month]
+            [6_218_334_465_544_695_919, 13_881_339_409_438_821_233][month]
         );
     }
 }
@@ -193,7 +193,7 @@ fn ck625_disposable_two_months_match_atomic_complete_state() {
     // CK-820 adds a good, soap.
     // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
     // CK-877 adds three, oatmeal, barley flour and husks.
-    for expected in [6_417_287_061_026_522_649, 16_267_272_620_205_086_075] {
+    for expected in [6_218_334_465_544_695_919, 13_881_339_409_438_821_233] {
         let staged = forecast_month_upkeep(
             &f.rules,
             &f.prices,

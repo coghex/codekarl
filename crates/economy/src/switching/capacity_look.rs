@@ -782,7 +782,13 @@ pub(super) fn look_capacity(
                 .map(|(gone, dead)| gone.saturating_add(*dead))
                 .collect::<Vec<_>>();
             let herd_cost = if joint_before.is_some() {
-                let mut cost = herd_loss(rules, gone, founders, prices)?;
+                let mut cost = herd_loss(
+                    rules,
+                    &building.recipe_state.conditions,
+                    gone,
+                    founders,
+                    prices,
+                )?;
                 for (index, count) in dead.iter().enumerate() {
                     let good = rules
                         .goods
@@ -795,7 +801,13 @@ pub(super) fn look_capacity(
                 }
                 cost
             } else {
-                herd_loss(rules, &lost, founders, prices)?
+                herd_loss(
+                    rules,
+                    &building.recipe_state.conditions,
+                    &lost,
+                    founders,
+                    prices,
+                )?
             };
             let margin = match (given_up, vacant, before_value) {
                 (Some(slot), Some(vacant), Some(before)) => {

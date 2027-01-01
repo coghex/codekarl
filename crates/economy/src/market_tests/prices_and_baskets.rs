@@ -444,6 +444,7 @@ fn non_monotone_quantity_from_bid_turn_through_fill() {
         stock: vec![0; r.goods.len()],
         animals: vec![0; r.herd_species.len()],
         fleece: BTreeMap::new(),
+        conditions: herd_condition::Conditions::default(),
         hands: None,
         given_up: None,
     });
@@ -531,6 +532,7 @@ fn infeasible_runner_up_dropped_before_setting_price() {
         stock: vec![0; r.goods.len()],
         animals: vec![0; r.herd_species.len()],
         fleece: BTreeMap::new(),
+        conditions: herd_condition::Conditions::default(),
         hands: None,
         given_up: None,
     });
@@ -704,6 +706,7 @@ fn hardwood_for_funded_cart_job_beside_heat_order_in_tier_order() {
             stock: vec![0; r.goods.len()],
             animals: vec![0; r.herd_species.len()],
             fleece: BTreeMap::new(),
+            conditions: herd_condition::Conditions::default(),
             hands: None,
             given_up: None,
         });
@@ -870,6 +873,7 @@ fn two_buyers_different_baskets_one_partly_used_earlier_and_requoted_lower() {
             stock: vec![0; r.goods.len()],
             animals: vec![0; r.herd_species.len()],
             fleece: BTreeMap::new(),
+            conditions: herd_condition::Conditions::default(),
             hands: None,
             given_up: None,
         });

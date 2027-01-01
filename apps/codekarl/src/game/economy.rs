@@ -11,7 +11,40 @@ use ck_map::{Scenario, Surface};
 pub(crate) fn land_counts(scenario: &Scenario, rules: &Rules) -> Result<Vec<LandCounts>, String> {
     let mut counts = land_counts_on_foot(scenario, &rules.terrain_order)?;
     super::island_boats::add_ground_across(scenario, rules, &mut counts)?;
+    add_commons(scenario, rules, &mut counts)?;
     Ok(counts)
+}
+
+/// Give all places the free land that their animals graze by day, found once (CK-880). Ice feeds nobody.
+fn add_commons(
+    scenario: &Scenario,
+    rules: &Rules,
+    counts: &mut [LandCounts],
+) -> Result<(), String> {
+    let data = &scenario.map.data;
+    let forage = data
+        .cells
+        .iter()
+        .zip(&data.fertility)
+        .zip(&data.glacier)
+        .map(|((cell, &fertility), &ice)| match cell {
+            Surface::Land { terrain, .. } if !ice => Some((*terrain, fertility)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let sites = scenario
+        .locations
+        .iter()
+        .zip(&*counts)
+        .filter_map(|(location, count)| Some((location.id.as_str(), count.ore_reach.as_ref()?)))
+        .collect::<Vec<_>>();
+    let commons = ck_economy::common_grazing::Commons::new(rules, &forage, &sites)
+        .map_err(|error| error.to_string())?;
+    let commons = std::sync::Arc::new(commons);
+    for count in counts.iter_mut().filter(|count| count.ore_reach.is_some()) {
+        count.commons = Some(std::sync::Arc::clone(&commons));
+    }
+    Ok(())
 }
 
 /// The land of every place, without what islanders reach by boat.
@@ -992,6 +1025,9 @@ mod tests {
             .find_map(|count| count.ore_reach.as_ref())
             .unwrap();
         assert_eq!(first.grid.ore_pm, *ore);
+        let shared = counts.iter().find_map(|count| count.commons.as_ref());
+        let shared = shared.unwrap();
+        assert_ne!(**shared, ck_economy::common_grazing::Commons::default());
         for (index, ((cell, owner), available)) in scenario
             .map
             .data
@@ -1011,6 +1047,9 @@ mod tests {
             if let Some(reach) = &count.ore_reach {
                 assert_eq!(reach.place, index);
                 assert!(std::sync::Arc::ptr_eq(&reach.grid, &first.grid));
+                // The grass beyond the places is found once for all of them (CK-880).
+                let commons = count.commons.as_ref().expect("a place on the map");
+                assert!(std::sync::Arc::ptr_eq(commons, shared));
                 let location = &scenario.locations[index];
                 assert_eq!(
                     reach.site.row_scale,
@@ -1079,6 +1118,7 @@ mod tests {
         add_water_access(&scenario, &rules.terrain_order, &mut expected).unwrap();
         for (actual, reference) in counts.iter().zip(&mut expected) {
             reference.ore_reach.clone_from(&actual.ore_reach);
+            reference.commons.clone_from(&actual.commons);
         }
         assert_eq!(
             counts, expected,

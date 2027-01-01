@@ -339,8 +339,9 @@ fn first_of_month_storehouse_fee_uses_staff_hired_that_day() {
         .unwrap();
     rules.goods[oats].hunger_centi = 0;
     rules.goods[oats].spoil_ppm = 0;
-    // This witness isolates storehouse fees from food draws.
+    // This witness isolates storehouse fees from food draws, of people and of animals.
     rules.goods[oats].kcal = 0;
+    rules.animal_feed = stored_feed::AnimalFeed::default();
     // The isolated non-food fixture must not retain oats as a diet entry.
     for profile in rules.diet_profiles.values_mut() {
         if let Some(share) = profile.remove("oats") {
@@ -511,8 +512,9 @@ fn first_of_month_fee_with_no_staff_keeps_the_fee_and_wage_slot() {
         .unwrap();
     rules.goods[oats].hunger_centi = 0;
     rules.goods[oats].spoil_ppm = 0;
-    // This witness isolates storehouse fees from food draws.
+    // This witness isolates storehouse fees from food draws, of people and of animals.
     rules.goods[oats].kcal = 0;
+    rules.animal_feed = stored_feed::AnimalFeed::default();
     // The isolated non-food fixture must not retain oats as a diet entry.
     for profile in rules.diet_profiles.values_mut() {
         if let Some(share) = profile.remove("oats") {

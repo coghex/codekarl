@@ -80,7 +80,7 @@ impl Errand<'_> {
             return Some(false);
         };
         let mut open = self.open(next, allowances, turn, cache)?;
-        let people = home.workers.checked_add(home.dependents)?;
+        let size = crate::HomeSize::of(self.rules, home).ok()?;
         let mut may = vec![0; goods.len()];
         for (good, may) in may.iter_mut().enumerate() {
             if goods[good].kcal > 0 && !wants.foods.are_fresh()[good] {
@@ -88,7 +88,7 @@ impl Errand<'_> {
                     .iter()
                     .try_fold(0_u64, |sum, (_, units)| sum.checked_add(units[good]))?;
                 if there > 0 {
-                    *may = pop_store_accepts(self.rules, people, &home.stock, good, there).ok()?;
+                    *may = pop_store_accepts(self.rules, size, &home.stock, good, there).ok()?;
                 }
             }
         }

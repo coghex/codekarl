@@ -292,6 +292,7 @@ fn steady_death_expectations_use_anonymous_cells_and_cause_order() {
         stock: vec![],
         animals: vec![],
         fleece: BTreeMap::new(),
+        conditions: herd_condition::Conditions::default(),
         hands: Some(Hands {
             pop: 0,
             count: 1,

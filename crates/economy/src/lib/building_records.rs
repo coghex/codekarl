@@ -177,6 +177,8 @@ pub struct RecipeState {
     pub work_in_hand: BTreeMap<String, WorkInHand>,
     /// Total fleece in twelve-thousandths, keyed by species.
     pub fleece: BTreeMap<String, u64>,
+    /// How the building's herds stand, by species (CK-886).
+    pub conditions: crate::herd_condition::Conditions,
     /// Culture saved from the opening or the last owner.
     pub culture: Option<String>,
     /// Manure drying at the building (CK-739).
@@ -185,6 +187,8 @@ pub struct RecipeState {
     pub(crate) church_light: u64,
     /// The fresh food that the hungry ate out of the building's own store since the last pass of spoilage (CK-832).
     pub(crate) eaten_early: spoilage::eaten_early::EatenEarly,
+    /// Opened feed, by whose it is (CK-887).
+    pub open_feed: crate::stored_feed::OpenHere,
     /// What the building makes to order, and what it has begun of it (CK-877).
     pub to_order: crate::ToOrder,
     /// Room a workshop holds for the main goods of the morning's plan, in whole units by good, until they are delivered
@@ -199,6 +203,8 @@ pub struct RecipeState {
     pub(crate) look_fuel: crate::fuel::LookFuel,
     /// Units by good that a look of this day may count on buying (CK-790). They live within that day and are not saved.
     pub(crate) look_lots: BTreeMap<usize, u64>,
+    /// What the animals ate this noon of the owners' free grain, by good and owner (CK-887). It lives within that noon and is not saved.
+    pub(crate) fed_units: crate::stored_feed::FedUnits,
 }
 
 // Held room is no part of the saved state, so it shows only while a day holds some.
@@ -221,16 +227,19 @@ impl std::fmt::Debug for RecipeState {
             spoiled_fractions,
             work_in_hand,
             fleece,
+            conditions,
             culture,
             drying,
             church_light,
             eaten_early,
+            open_feed,
             to_order,
             held_room,
             spare_fuel,
             spare_tallow,
             look_fuel,
             look_lots,
+            fed_units,
         } = self;
         let mut out = f.debug_struct("RecipeState");
         out.field("monthly_inputs", monthly_inputs)
@@ -250,6 +259,9 @@ impl std::fmt::Debug for RecipeState {
             .field("work_in_hand", work_in_hand)
             .field("fleece", fleece)
             .field("culture", culture);
+        if !conditions.is_empty() {
+            out.field("conditions", conditions);
+        }
         if !drying.is_empty() {
             out.field("drying", drying);
         }
@@ -258,6 +270,9 @@ impl std::fmt::Debug for RecipeState {
         }
         if !eaten_early.is_empty() {
             out.field("eaten_early", eaten_early);
+        }
+        if !open_feed.is_empty() {
+            out.field("open_feed", open_feed);
         }
         if *to_order != crate::ToOrder::default() {
             out.field("to_order", to_order);
@@ -276,6 +291,9 @@ impl std::fmt::Debug for RecipeState {
         }
         if !look_lots.is_empty() {
             out.field("look_lots", look_lots);
+        }
+        if !fed_units.is_empty() {
+            out.field("fed_units", fed_units);
         }
         out.finish()
     }
@@ -299,10 +317,12 @@ impl Canonical for RecipeState {
         self.spoiled_fractions.encode(out)?;
         self.work_in_hand.encode(out)?;
         self.fleece.encode(out)?;
+        self.conditions.encode(out)?;
         self.culture.encode(out)?;
         self.drying.encode(out)?;
         self.church_light.encode(out)?;
         self.eaten_early.encode(out)?;
+        self.open_feed.encode(out)?;
         self.to_order.encode(out)
     }
 
@@ -324,16 +344,19 @@ impl Canonical for RecipeState {
             spoiled_fractions: BTreeMap::decode(input)?,
             work_in_hand: BTreeMap::decode(input)?,
             fleece: BTreeMap::decode(input)?,
+            conditions: crate::herd_condition::Conditions::decode(input)?,
             culture: Option::<String>::decode(input)?,
             drying: crate::manure::Drying::decode(input)?,
             church_light: u64::decode(input)?,
             eaten_early: spoilage::eaten_early::EatenEarly::decode(input)?,
+            open_feed: BTreeMap::decode(input)?,
             to_order: crate::ToOrder::decode(input)?,
             held_room: BTreeMap::new(),
             spare_fuel: None,
             spare_tallow: None,
             look_fuel: crate::fuel::LookFuel::NotAsked,
             look_lots: BTreeMap::new(),
+            fed_units: BTreeMap::new(),
         })
     }
 }

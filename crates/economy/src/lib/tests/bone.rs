@@ -205,3 +205,43 @@ fn ck802_two_methods_of_a_building_cannot_share_a_marked_class() {
     rules.goods_class.get_mut("handle").unwrap().alternatives = false;
     rules.validate("economy rules").unwrap();
 }
+
+#[test]
+fn ck886_an_emergency_slaughter_gives_a_thin_sheeps_whole_fleece() {
+    let mut rules = shipped_rules();
+    flatten_pasture(&mut rules);
+    let [mutton, wool] = ["mutton", "wool"].map(|id| good_at(&rules, id));
+    for (points, pounds) in [(1_000_000, 34), (500_000, 25)] {
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        let farm = &mut place.buildings[0];
+        farm.herds = vec![0; rules.herd_species.len()];
+        farm.herds[2] = 1;
+        farm.recipe_state.fleece.insert("sheep".into(), 12_000);
+        let condition = herd_condition::Condition {
+            points,
+            ..Default::default()
+        };
+        farm.recipe_state.conditions.set(2, condition);
+        place.pops[0].consumption.necessities_pm = 200;
+        place.pops[0].consumption.pantry_hunger_centi = vec![0; rules.goods.len()];
+        let mut ledger = DailyConsumptionLedger {
+            butchered: vec![0; rules.goods.len()],
+            lost: vec![0; rules.goods.len()],
+            herd_slaughter: vec![0; rules.herd_species.len()],
+            ..DailyConsumptionLedger::default()
+        };
+        butcher_emergency(&rules, place, 0, 1, &mut ledger).unwrap();
+        assert_eq!(
+            (ledger.butchered[mutton], ledger.butchered[wool]),
+            (pounds, 1)
+        );
+        assert!(
+            place.buildings[0]
+                .recipe_state
+                .fleece
+                .values()
+                .all(|&left| left == 0)
+        );
+    }
+}

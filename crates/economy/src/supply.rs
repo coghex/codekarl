@@ -181,6 +181,7 @@ struct MilkFoodKey {
     method_levels: Vec<u32>,
     level_records: Vec<MilkFoodLevelKey>,
     herds: Vec<u64>,
+    conditions: crate::herd_condition::Conditions,
     culture: Option<String>,
     /// None where the milk stands alone (`recipe::milk_stands_alone`).
     other_work: Option<MilkFoodOtherWork>,
@@ -228,6 +229,7 @@ impl MilkFoodKey {
                 })
                 .collect(),
             herds: building.herds.clone(),
+            conditions: building.recipe_state.conditions.clone(),
             culture: building.recipe_state.culture.clone(),
             other_work: (!stands_alone).then(|| MilkFoodOtherWork::from_building(building)),
             stock_key,
@@ -243,6 +245,7 @@ impl MilkFoodKey {
             && self.kind == building.kind
             && self.method_levels == building.method_levels
             && self.herds == building.herds
+            && self.conditions == building.recipe_state.conditions
             && self.level_records.len() == building.level_records.len()
             && self
                 .level_records

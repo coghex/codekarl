@@ -143,8 +143,8 @@ fn ck477_price_cap_keeps_the_240th_real_price_step() {
     // This fixed stock-and-price fixture has price-dependent funded orders that are still moving at the cap.
     // Each new good moves the random stream; with CK-724's tallow sample 14 has that property.
     // Manure (CK-739), bone and sheepskins (CK-802), soap (CK-820), flax, woollen cloth and leather (CK-812), night soil (CK-875), and
-    // oatmeal, barley flour and husks (CK-877) keep their stock and price and take nothing from the stream.
-    const NEW: [&str; 11] = [
+    // oatmeal, barley flour and husks (CK-877) and hay (CK-887) keep their stock and price and take nothing from the stream.
+    const NEW: [&str; 12] = [
         "manure",
         "bone",
         "sheepskins",
@@ -156,6 +156,7 @@ fn ck477_price_cap_keeps_the_240th_real_price_step() {
         "oatmeal",
         "barley_flour",
         "husks",
+        "hay",
     ];
     let older = |good: &Good| !NEW.contains(&good.id.as_str());
     let mut rules = rules_with(&["ox_cart"]);

@@ -790,7 +790,12 @@ pub(crate) fn save_fixture_prices(state: &mut EconomyState) {
 /// The shipped rules as they were before grain was ground (CK-877), for the cases that compare the goods of older rules.
 #[cfg(test)]
 pub(crate) fn without_milling(mut rules: Rules) -> Rules {
-    const GROUND: [&str; 3] = ["oatmeal", "barley_flour", "husks"];
+    // Hay came after them, and no animal eats from the stores without the husks (CK-887).
+    const GROUND: [&str; 4] = ["oatmeal", "barley_flour", "husks", "hay"];
+    rules.animal_feed = crate::stored_feed::AnimalFeed::default();
+    for kind in &mut rules.buildings {
+        kind.spoil_pm.goods.remove("hay");
+    }
     for kind in &mut rules.buildings {
         kind.methods.retain(|method| method.made_to_order.is_none());
     }
@@ -833,6 +838,8 @@ pub fn opening_forestry_estimate_milli(
 ) -> Result<u128, crate::DataError> {
     use ck_sim::exact_ratio::ExactRatio;
     use num_bigint::BigInt;
+    // An estimate takes the rules as forecasts do, with the work to order set apart.
+    let rules = rules.judging();
     let mut total = ExactRatio::ZERO;
     for building in &place.buildings {
         let Some(definition) = rules.buildings.iter().find(|item| item.id == building.kind) else {
@@ -908,6 +915,7 @@ pub fn no_imports(rules: &Rules, state: &mut EconomyState) -> crate::opening_rep
             })
             .collect(),
         staffing: Vec::new(),
+        herds: Vec::new(),
     }
 }
 
@@ -1185,4 +1193,17 @@ pub(crate) fn warm_by_turf(rules: &Rules, place: &mut PlaceState) {
         place.pops[pop].stock[turf] = u64::try_from(year.div_ceil(heat)).unwrap();
         place.pops[pop].consumption.hearth_milli = 0;
     }
+}
+
+/// Has the farm shear its cattle as it shears sheep in the shipped rules, for cases about the wool on an animal.
+#[cfg(test)]
+pub(crate) fn shear_cattle(rules: &mut Rules) {
+    let shipped = shipped();
+    let methods = shipped.buildings.iter().flat_map(|kind| &kind.methods);
+    let mut recipes = methods.flat_map(|method| &method.recipes);
+    let shears = recipes.find(|recipe| matches!(recipe.input, crate::RecipeInput::Shear(_)));
+    let mut recipe = shears.unwrap().clone();
+    recipe.input = crate::RecipeInput::Shear("cattle".into());
+    let farm = rules.buildings.iter_mut().find(|kind| kind.id == "farm");
+    farm.unwrap().methods[0].recipes.push(recipe);
 }

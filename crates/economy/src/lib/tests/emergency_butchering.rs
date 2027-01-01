@@ -611,3 +611,36 @@ fn ck895_hunger_is_looked_at_again_after_the_last_resort() {
     let (cows, eaten, _) = evening(0, 0);
     assert!(cows == 0 && eaten > 0, "{cows} {eaten}");
 }
+
+#[test]
+fn ck886_an_emergency_carcass_gives_meat_and_tallow_by_its_condition() {
+    let (mut rules, mut state) = daily_accounting_fixture();
+    let good = |id: &str| rules.goods.iter().position(|good| good.id == id).unwrap();
+    let [beef, tallow, hides, bone] = ["beef", "tallow", "hides", "bone"].map(good);
+    rules.goods[beef].kcal = 1;
+    rules.goods[beef].necessities_centi = 0;
+    let place = &mut state.places[0];
+    place.pops[1].stock.fill(0);
+    place.buildings[1].herds = vec![2, 0, 0];
+    let half = herd_condition::Condition {
+        points: 500_000,
+        ..Default::default()
+    };
+    place.buildings[1].recipe_state.conditions.set(0, half);
+    let mut ledger = DailyConsumptionLedger {
+        butchered: vec![0; rules.goods.len()],
+        opened: vec![0; rules.goods.len()],
+        ticked: vec![0; rules.goods.len()],
+        lost: vec![0; rules.goods.len()],
+        herd_slaughter: vec![0; 3],
+        ..DailyConsumptionLedger::default()
+    };
+    butcher_emergency(&rules, place, 1, 1, &mut ledger).unwrap();
+    assert_eq!(place.buildings[1].herds, [1, 0, 0]);
+    assert_eq!(
+        [beef, tallow, hides, bone].map(|good| ledger.butchered[good]),
+        [165, 6, 1, 100]
+    );
+    // The one that is left is no better and no worse for it.
+    assert_eq!(place.buildings[1].recipe_state.conditions.of(0), half);
+}

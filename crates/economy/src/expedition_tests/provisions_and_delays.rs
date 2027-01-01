@@ -715,6 +715,8 @@ fn ck474_waiting_receipts_round_trip_and_require_a_market_noon() {
     trip.received[sheep] = 1;
     trip.received_live[sheep] = 1;
     trip.received_fleece.insert("sheep".into(), 1_000);
+    let species = species_of(&rules, sheep).unwrap();
+    trip.received_conditions.begin(species);
     let purchased = trip.received_live.clone();
     trip.commit_market_packing(&purchased);
     expedition::feed_one(&rules, trip, noon + 6).unwrap();

@@ -134,6 +134,10 @@ pub(crate) fn settle_milk_exact(
             if share == 0 {
                 continue;
             }
+            let gives = crate::herd_condition::share_pm(
+                building.recipe_state.conditions.points(species_index),
+                crate::herd_condition::Give::Milk,
+            );
             let mut value = BigInt::from(0);
             let mut outputs = Vec::new();
             for (id, amount) in &recipe.outputs_milli {
@@ -144,7 +148,7 @@ pub(crate) fn settle_milk_exact(
                     .ok_or_else(|| missing_data("recipe.milk".into(), "unknown output"))?;
                 let scaled = BigInt::from(*amount) * BigInt::from(share);
                 value += &scaled * BigInt::from(prices[good]);
-                outputs.push((good, scaled));
+                outputs.push((good, scaled * BigInt::from(gives)));
             }
             let limit = head_months.get(species_index).cloned().ok_or_else(|| {
                 missing_data("recipe.milk".into(), "herd dimensions do not match")
@@ -161,7 +165,7 @@ pub(crate) fn settle_milk_exact(
         for (quantity, outputs) in used.into_iter().zip(mapping) {
             for (good, scaled) in outputs {
                 *made.entry(good).or_insert_with(|| ExactRatio::ZERO) +=
-                    &quantity * ExactRatio::new(scaled, 1000.into());
+                    &quantity * ExactRatio::new(scaled, 1_000_000.into());
             }
         }
     }

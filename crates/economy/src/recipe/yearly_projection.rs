@@ -138,9 +138,8 @@ pub(crate) fn yearly_butcher_value(
         let Some(capacity) = definition.herds.get(&species.animal) else {
             continue;
         };
-        let rate = species
-            .births_pm_year
-            .saturating_sub(species.deaths_pm_year);
+        let condition = projected.recipe_state.conditions.points(index);
+        let rate = crate::herd_condition::net_births(species, condition).max(0);
         for record in &projected.level_records {
             let Some(method) = definition.methods.get(record.method as usize) else {
                 continue;
@@ -157,7 +156,7 @@ pub(crate) fn yearly_butcher_value(
                 .unwrap_or(0);
             growth[index] += ExactRatio::new(
                 BigInt::from(capacity.maximum) * BigInt::from(grazing) * 7 * BigInt::from(rate),
-                10_000_000.into(),
+                10_000_000_000_u64.into(),
             );
         }
     }
@@ -562,9 +561,8 @@ pub(super) fn yearly_recipe_projection_inner(
         let Some(capacity) = definition.herds.get(&species.animal) else {
             continue;
         };
-        let rate = species
-            .births_pm_year
-            .saturating_sub(species.deaths_pm_year);
+        let condition = projected.recipe_state.conditions.points(index);
+        let rate = crate::herd_condition::net_births(species, condition).max(0);
         for record in &projected.level_records {
             let Some(method) = definition.methods.get(record.method as usize) else {
                 continue;
@@ -581,7 +579,7 @@ pub(super) fn yearly_recipe_projection_inner(
                 .unwrap_or(0);
             growth[index] += ExactRatio::new(
                 BigInt::from(capacity.maximum) * BigInt::from(grazing) * 7 * BigInt::from(rate),
-                10_000_000.into(),
+                10_000_000_000_u64.into(),
             );
         }
     }

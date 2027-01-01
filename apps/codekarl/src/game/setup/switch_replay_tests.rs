@@ -868,6 +868,7 @@ fn a_head_on_offer_saved_either_side_of_its_due_hour_loads_both_ways() {
         stock: vec![0; goods],
         animals,
         fleece: BTreeMap::default(),
+        conditions: ck_economy::herd_condition::Conditions::default(),
         hands: None,
         given_up: Some(start_hour.hours()),
     });

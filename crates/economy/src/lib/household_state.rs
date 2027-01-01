@@ -95,6 +95,8 @@ pub struct PopConsumption {
     pub stock_spoilage: spoilage::Ages,
     /// Saved age of opened food, in kcal.
     pub pantry_spoilage: spoilage::Ages,
+    /// Opened feed for animals in the pop's store (CK-887).
+    pub open_feed: crate::stored_feed::OpenFeed,
     /// Sea salt opened for household use, in thousandths of a pound.
     pub salt_pantry_milli: u64,
     /// Share of the meal's energy supplied by protein, per-mille.
@@ -198,6 +200,7 @@ pub(super) fn encode_pop_consumption(
     value.pantry_kcal.encode(out)?;
     value.stock_spoilage.encode(out)?;
     value.pantry_spoilage.encode(out)?;
+    value.open_feed.encode(out)?;
     value.salt_pantry_milli.encode(out)?;
     value.protein_pm.encode(out)?;
     value.meal_meat_alcohol_millionths.encode(out)?;
@@ -283,6 +286,7 @@ pub(super) fn decode_pop_consumption(
         pantry_kcal: Vec::<u64>::decode(input)?,
         stock_spoilage: spoilage::Ages::decode(input)?,
         pantry_spoilage: spoilage::Ages::decode(input)?,
+        open_feed: crate::stored_feed::OpenFeed::decode(input)?,
         salt_pantry_milli: u64::decode(input)?,
         protein_pm: u16::decode(input)?,
         meal_meat_alcohol_millionths: i64::decode(input)?,

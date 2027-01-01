@@ -207,7 +207,7 @@ pub fn production_segment(phase: Phase, ledger: &crate::PlaceProductionLedger) -
     if !matches!(phase, Phase::Raw | Phase::Processing | Phase::Keeping) {
         return None;
     }
-    let segment = Segment {
+    let mut segment = Segment {
         phase,
         opening: ledger.stock_before.clone(),
         entered: BTreeMap::from([("production".into(), ledger.produced.clone())]),
@@ -217,6 +217,11 @@ pub fn production_segment(phase: Phase, ledger: &crate::PlaceProductionLedger) -
         ]),
         closing: ledger.stock_after.clone(),
     };
+    if ledger.feed_opened.iter().any(|&amount| amount != 0) {
+        segment
+            .left
+            .insert("animal feed".into(), ledger.feed_opened.clone());
+    }
     segment.reconciles().then_some(segment)
 }
 

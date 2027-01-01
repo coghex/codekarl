@@ -81,23 +81,33 @@ pub(crate) fn last_hour() -> u64 {
 /// # Errors
 /// The first value out of its domain, named by place.
 pub fn validate_trade_state(rules: &Rules, state: &EconomyState) -> Result<(), DataError> {
-    validate_trade_state_at(rules, state, last_hour())
+    validate_trade(rules, state, None)
 }
 
-/// [`validate_trade_state`] for a state saved at game hour `now`: no hour of an expedition's trip is after it (CK-432).
+/// [`validate_trade_state`] for a state saved at game hour `now`: no hour of an expedition's trip is after it (CK-432), and the animals
+/// at home have been fed at the last noon before it (CK-886).
 ///
 /// # Errors
 /// The first value out of its domain, named by place.
-#[expect(
-    clippy::too_many_lines,
-    reason = "One check for each saved field's domain, in the order the fields are saved, so each is visible beside the others."
-)]
 pub fn validate_trade_state_at(
     rules: &Rules,
     state: &EconomyState,
     now: u64,
 ) -> Result<(), DataError> {
+    validate_trade(rules, state, Some(now))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "One check for each saved field's domain, in the order the fields are saved, so each is visible beside the others."
+)]
+fn validate_trade(
+    rules: &Rules,
+    state: &EconomyState,
+    saved: Option<u64>,
+) -> Result<(), DataError> {
     let last = last_hour();
+    let now = saved.unwrap_or(last);
     let in_calendar = |hour: u64, then: u64| hour.checked_add(then).is_some_and(|end| end <= last);
     if state.trade.vehicles == u64::MAX
         || state.trade.jobs == u64::MAX
@@ -109,6 +119,7 @@ pub fn validate_trade_state_at(
         ));
     }
     super::market_report::validate_market_reports(rules, state)?;
+    crate::herd_condition::validate(rules, state, saved)?;
     let mut vehicle_numbers = std::collections::BTreeSet::new();
     let mut job_numbers = std::collections::BTreeSet::new();
     let mut expedition_numbers = std::collections::BTreeSet::new();

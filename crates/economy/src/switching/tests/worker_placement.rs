@@ -225,6 +225,7 @@ fn switch_settlement_flags_the_newest_held_place_before_a_home_worker() {
             stock: vec![],
             animals: vec![],
             fleece: BTreeMap::new(),
+            conditions: crate::herd_condition::Conditions::default(),
             hands: Some(Hands {
                 pop: 0,
                 count: 1,
@@ -478,6 +479,7 @@ fn completed_build_offers_its_flagged_hands_another_job() {
         stock: vec![],
         animals: vec![],
         fleece: BTreeMap::new(),
+        conditions: crate::herd_condition::Conditions::default(),
         hands: Some(Hands {
             pop: 0,
             count: 1,

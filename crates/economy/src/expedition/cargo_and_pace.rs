@@ -103,6 +103,8 @@ pub struct Expedition {
     pub cargo_spoilage: crate::spoilage::Ages,
     /// Fleece carried by live cargo, keyed by species.
     pub fleece: BTreeMap<String, u64>,
+    /// How the live cargo stands, by species. It does not change on the way yet (CK-886).
+    pub conditions: crate::herd_condition::Conditions,
     /// Goods already acquired during the current stay.
     pub received: Vec<u64>,
     /// The unsold purchased goods still aboard during the stay.
@@ -125,6 +127,8 @@ pub struct Expedition {
     pub market_departure_supplies: Vec<u64>,
     /// Fleece carried by acquired live animals.
     pub received_fleece: BTreeMap<String, u64>,
+    /// How the acquired live animals stand, by species.
+    pub received_conditions: crate::herd_condition::Conditions,
     /// What it holds of supplies, in rules order.
     pub supplies: Vec<u64>,
     /// The dispatched people and their food and weight ledger.

@@ -60,6 +60,7 @@ pub(super) fn spoil(
             &nothing,
             &mut ledger.physical_loss,
         )?;
+        pop.consumption.open_feed.spoil(|good| Ok(rates[good]))?;
     }
     for (b, building) in place.buildings.iter_mut().enumerate() {
         let part = monthly_make.part.foods(b).into_iter();
@@ -90,6 +91,7 @@ pub(super) fn spoil(
         });
         let stacks = stacks.collect::<Result<Vec<_>, _>>()?;
         let recipe = &mut building.recipe_state;
+        crate::stored_feed::spoil_all(&mut recipe.open_feed, |good| Ok(rates[good]))?;
         let nights;
         let retained_stock = if let Some(accounts) = &mut building.storehouse_accounts {
             for (p, stock) in accounts.pops.iter_mut().enumerate() {

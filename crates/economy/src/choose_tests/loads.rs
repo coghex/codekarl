@@ -200,6 +200,7 @@ fn live_animals_spoken_for_leave_the_herd_offer_and_the_given_up_jobs_offer() {
             held
         },
         fleece: BTreeMap::default(),
+        conditions: herd_condition::Conditions::default(),
         hands: None,
         given_up: Some(0),
     });
@@ -546,6 +547,7 @@ fn a_look_plans_from_the_traders_own_shortfall_not_from_what_its_market_budget_f
         stock: vec![0; rules.goods.len()],
         animals: vec![0; rules.herd_species.len()],
         fleece: BTreeMap::default(),
+        conditions: herd_condition::Conditions::default(),
         hands: None,
         given_up: None,
     });
@@ -585,6 +587,7 @@ fn a_waiting_ox_carts_draught_cattle_are_the_jobs_want_not_the_traders_deficit_o
         stock: vec![0; rules.goods.len()],
         animals: vec![0; rules.herd_species.len()],
         fleece: BTreeMap::default(),
+        conditions: herd_condition::Conditions::default(),
         hands: None,
         given_up: None,
     });

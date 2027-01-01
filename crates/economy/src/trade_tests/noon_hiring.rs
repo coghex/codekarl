@@ -256,6 +256,7 @@ fn funded_household_oats_are_received_before_a_waiting_jobs_oats() {
         stock: vec![0; rules.goods.len()],
         animals: vec![0; rules.herd_species.len()],
         fleece: BTreeMap::default(),
+        conditions: herd_condition::Conditions::default(),
         hands: None,
         given_up: None,
     });
@@ -307,6 +308,7 @@ fn a_full_household_is_skipped_for_the_funded_part_of_a_job() {
         stock: vec![0; rules.goods.len()],
         animals: vec![0; rules.herd_species.len()],
         fleece: BTreeMap::default(),
+        conditions: herd_condition::Conditions::default(),
         hands: None,
         given_up: None,
     });

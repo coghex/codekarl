@@ -217,6 +217,7 @@ fn herd_transition_enforces_the_hard_cap_and_adds_only_new_founders() {
     assert_eq!(
         herd_loss(
             &rules,
+            &farm.recipe_state.conditions,
             &vec![0; rules.herd_species.len()],
             &founders,
             &prices

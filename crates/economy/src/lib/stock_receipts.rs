@@ -27,14 +27,54 @@ pub(super) fn pop_store_limits(
     Ok((good_cap, capacity))
 }
 
+/// What the room of a home's store depends on beside its stock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct HomeSize {
+    pub(super) people: u64,
+    /// The volume of the feed that lies open in its store (CK-887).
+    pub(super) open_ml: u128,
+}
+
+impl HomeSize {
+    pub(super) fn of(rules: &Rules, pop: &PopState) -> Result<Self, DataError> {
+        let people = pop.workers.checked_add(pop.dependents);
+        Ok(Self {
+            people: people
+                .ok_or_else(|| missing_data("pop.size".to_owned(), "population size overflow"))?,
+            open_ml: pop.consumption.open_feed.volume_ml(rules)?,
+        })
+    }
+
+    /// The room that the home's store has for anything but `stock`, which lies in it with the opened feed.
+    pub(super) fn free_ml(self, rules: &Rules, stock: &[u64]) -> Result<u128, DataError> {
+        let (_, capacity) = pop_store_limits(rules, self.people, 0)?;
+        Ok(capacity.saturating_sub(self.used_ml(rules, stock)?))
+    }
+
+    /// The room that `stock` takes in the home's store together with the opened feed.
+    pub(super) fn used_ml(self, rules: &Rules, stock: &[u64]) -> Result<u128, DataError> {
+        Ok(super::volume_used(rules, stock, None)? + self.open_ml)
+    }
+}
+
+/// A home with no feed open. Only cases that have none may leave it out.
+#[cfg(test)]
+impl From<u64> for HomeSize {
+    fn from(people: u64) -> Self {
+        Self { people, open_ml: 0 }
+    }
+}
+
 pub(super) fn pop_store_accepts(
     rules: &Rules,
-    people: u64,
+    home: impl Into<HomeSize>,
     stock: &[u64],
     good_index: usize,
     offered: u64,
 ) -> Result<u64, DataError> {
+    let HomeSize { people, open_ml } = home.into();
     let (good_cap, capacity) = pop_store_limits(rules, people, good_index)?;
+    let capacity = capacity.saturating_sub(open_ml);
     room_by_cap_and_volume(rules, stock, good_index, good_cap, capacity, None, offered)
 }
 
@@ -64,12 +104,9 @@ pub(super) fn receive_pop(
             "stock dimensions do not match goods",
         ));
     }
-    let people = pop
-        .workers
-        .checked_add(pop.dependents)
-        .ok_or_else(|| missing_data("pop.size".to_owned(), "population size overflow"))?;
+    let home = HomeSize::of(rules, pop)?;
     let occupied = pop_occupied_stock(rules, pop)?;
-    let accepted = pop_store_accepts(rules, people, &occupied, good_index, offered)?;
+    let accepted = pop_store_accepts(rules, home, &occupied, good_index, offered)?;
     pop.stock[good_index] = pop.stock[good_index]
         .checked_add(accepted)
         .ok_or_else(|| missing_data("pop.stock".to_owned(), "stock addition overflow"))?;

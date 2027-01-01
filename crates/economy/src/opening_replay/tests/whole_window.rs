@@ -104,6 +104,8 @@ pub(super) fn clear_holdings(place: &mut PlaceState) {
         building.recipe_state.communal_spoilage = crate::spoilage::Ages::default();
         // The manure still drying is handed over too (CK-739).
         building.recipe_state.drying = crate::manure::Drying::default();
+        // So is how the animals stand (CK-886).
+        building.recipe_state.conditions = crate::herd_condition::Conditions::default();
         if let Some(accounts) = &mut building.storehouse_accounts {
             accounts.communal.fill(0);
             for stock in &mut accounts.pops {

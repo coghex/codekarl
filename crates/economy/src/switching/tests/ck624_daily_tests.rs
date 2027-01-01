@@ -125,8 +125,10 @@ fn ck624_joint_daily_active_contract_late_error_retry_and_thread_parity() {
     // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-778 adds `local_tools` to each building's state. Nothing else moves.
     // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+    // CK-886 adds `herd_starved` and `held_starved` to the ledgers. Nothing else moves.
+    // CK-887 adds a good, hay, `open_feed` to each home and `feed_opened` to the ledgers, all empty. Nothing else moves.
     // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-    assert_eq!(one, (18_355_157_429_581_056_463, 5_069_205_098_317_834_479));
+    assert_eq!(one, (8_028_001_625_958_527_210, 18_335_356_879_641_512_477));
 }
 
 #[test]
@@ -167,7 +169,9 @@ fn ck624_non_joint_daily_active_contract_matches_accepted() {
         // CK-820 adds a good, soap.
         // CK-877 adds three, oatmeal, barley flour and husks.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+        // CK-886 adds `herd_starved` and `held_starved` to the ledgers. Nothing else moves.
+        // CK-887 adds a good, hay, `open_feed` to each home and `feed_opened` to the ledgers, all empty. Nothing else moves.
         // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-        (13_618_132_351_653_235_617, 5_069_205_098_317_834_479)
+        (1_542_068_728_801_172_260, 18_335_356_879_641_512_477)
     );
 }

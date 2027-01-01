@@ -356,3 +356,32 @@ fn ck724_the_year_before_burns_no_tallow_while_a_building_of_the_home_has_wood()
         case.finish(&rules);
     }
 }
+
+#[test]
+fn ck887_open_feed_leaves_less_room_for_the_clothes_that_a_home_fetches() {
+    let mut rules = shipped();
+    let [wool, husks] = ["woollen_cloth", "husks"].map(|id| good(&rules, id));
+    (
+        rules.goods[wool].volume_ml,
+        rules.goods[wool].pop_limit_milli,
+    ) = (1000, 10_000_000);
+    rules.goods[wool].stacked_outside = false;
+    for (grams, fetched) in [(0, 10), (875, 3)] {
+        let mut place = fixture(&rules, 1);
+        let b = owned(&rules, &mut place, "farm", 0);
+        place.buildings[b].stock[wool] = 20;
+        place.pops[0].stock[wool] = 710;
+        let feed = stored_feed::tests::lying(&rules, husks, grams, 0);
+        place.pops[0].consumption.open_feed = feed;
+        let mut home = place.pops[0].clone();
+        assert_eq!(
+            crate::receive_pop(&rules, &mut home, wool, 20).unwrap(),
+            20 - fetched
+        );
+        let mut case = Case::new(&rules, place);
+        let (mut draw, _) = case.draw(&rules);
+        let source = Holding::Building(b);
+        assert_eq!(draw.redraw(0, source, wool, 20).unwrap(), fetched);
+        case.finish(&rules);
+    }
+}

@@ -3203,7 +3203,8 @@ mod tests {
     /// with the good manure, and CK-740, CK-757 and CK-760 with the islanders' boats and the homes' fuel, and CK-802
     /// with the goods bone and sheepskins, CK-820 with the good soap, the hunger rules (CK-661, and CK-775 to CK-822), CK-812 with the
     /// goods flax, woollen cloth and leather. CK-832 to CK-839 move only the three digests of the state. CK-875 adds the good night soil, and CK-877
-    /// the goods oatmeal, barley flour and husks. Further changes to the clipper,
+    /// the goods oatmeal, barley flour and husks. CK-886 and CK-887 add the condition of animals on a trip or in a job, and the good hay, and move no
+    /// outcome of a look. Further changes to the clipper,
     /// caches or searches must reproduce this opening byte for byte.
     /// `CK455_RECORD_TRACE=1` writes it anew.
     #[test]

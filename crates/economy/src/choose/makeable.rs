@@ -513,7 +513,7 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
-            assert_eq!(preview, (full.goods, full.animals));
+            assert_eq!(preview, (full.goods.clone(), full.animals()));
             if pop == 0 {
                 assert_eq!(
                     preview.1[needed_species], 0,
@@ -632,7 +632,7 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
-            assert_eq!(preview, (full.goods, full.animals), "pop {pop}");
+            assert_eq!(preview, (full.goods.clone(), full.animals()), "pop {pop}");
             if pop == 0 {
                 assert!(
                     preview.0[good] > 0,
@@ -923,7 +923,7 @@ mod tests {
                 true,
                 &mut store,
             )
-            .map(|taken| (taken.goods, taken.animals));
+            .map(|taken| (taken.goods.clone(), taken.animals()));
             assert_eq!(preview_res, full_res);
             preview_res
         };

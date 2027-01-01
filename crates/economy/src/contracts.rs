@@ -22,8 +22,8 @@ mod term_end;
 mod world_assets;
 mod world_settlement;
 
+pub use crate::herd_condition::HerdTransfer;
 pub use asset_stage::HerdReceipt;
-pub use asset_stage::HerdTransfer;
 pub use asset_stage::PlaceAssetStage;
 pub use asset_stage::Receipt;
 pub use asset_stage::StageAllowances;

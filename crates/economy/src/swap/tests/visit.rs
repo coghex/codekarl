@@ -885,12 +885,13 @@ fn free_unsold_food_follows_raw_need_without_spending_buy_orders() {
         let mut flow = MarketStockFlow::new(rules.goods.len());
         let mut age = crate::spoilage::Ages::default();
         age.set(u32::try_from(fish).unwrap(), 900_000);
+        let nothing = crate::herd_condition::HerdTransfer::default();
         assert_eq!(
             crate::market::give_unsold(
-                &exchange, &mut place, &mut day, &mut flow, fish, 3, 0, &mut age
+                &exchange, &mut place, &mut day, &mut flow, fish, 3, nothing, &mut age
             )
             .unwrap(),
-            (0, 0)
+            0
         );
         assert_eq!(place.pops[0].stock[fish], 3);
         assert!(age.is_empty());

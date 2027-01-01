@@ -474,6 +474,12 @@ impl Rules {
                 "must be from 1 to 1000".to_owned(),
             ));
         }
+        if self.grazing_pm.len() != 12 || self.grazing_pm.iter().any(|share| *share > 1000) {
+            return Err(refuse(
+                "grazing_pm".to_owned(),
+                "must be twelve shares from 0 to 1000".to_owned(),
+            ));
+        }
         let opening = &self.herd_opening;
         for (entry, bad) in [
             ("keep_pm", opening.keep_pm > 1000),
@@ -1749,6 +1755,7 @@ impl Rules {
                 }
             }
         }
+        self.animal_feed.validate(self)?;
         for (terrain, values) in &self.grazing {
             if !self.terrain_order.contains(terrain) {
                 return Err(refuse(

@@ -167,6 +167,14 @@ fn transfer_validated(
     let mut next_snapshot = snapshot.clone();
     let mut moved_goods = vec![0_u64; rules.goods.len()];
     let last = people == snapshot.people_remaining;
+    crate::stored_feed::follow(
+        rules,
+        &mut next.places,
+        [source, destination],
+        &mut next_snapshot.remaining.consumption.open_feed,
+        people,
+        snapshot.people_remaining,
+    )?;
     for pantry in [
         &mut next.places[source.0].pops[source.1].consumption.pantry_kcal,
         &mut next_snapshot.remaining.consumption.pantry_kcal,

@@ -263,6 +263,7 @@ fn ck499_ruin_guard_detects_an_away_build_hand_until_the_job_ends() {
         stock: Vec::new(),
         animals: Vec::new(),
         fleece: std::collections::BTreeMap::new(),
+        conditions: crate::herd_condition::Conditions::default(),
         hands: Some(Hands {
             pop: 0,
             count: 1,
@@ -323,6 +324,7 @@ fn ck499_expired_ruin_waits_for_away_hands_then_reindexes_and_records_pantry() {
         stock: Vec::new(),
         animals: Vec::new(),
         fleece: std::collections::BTreeMap::new(),
+        conditions: crate::herd_condition::Conditions::default(),
         hands: Some(hands(0)),
         given_up: None,
     });

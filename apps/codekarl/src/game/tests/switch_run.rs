@@ -76,7 +76,10 @@ fn assert_herds_add_up(ledger: &ck_economy::ProductionLedger, date: Date) {
         for kind in 0..place.herds_before.len() {
             assert_eq!(
                 place.herds_before[kind] + place.herd_births[kind] + place.herd_arrivals[kind],
-                place.herds_after[kind] + place.herd_deaths[kind] + place.herd_slaughter[kind],
+                place.herds_after[kind]
+                    + place.herd_deaths[kind]
+                    + place.herd_starved[kind]
+                    + place.herd_slaughter[kind],
                 "{} kind {kind} on {}-{:02}-{:02}",
                 place.place_id,
                 date.year,

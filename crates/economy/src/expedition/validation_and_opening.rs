@@ -5,6 +5,7 @@ use super::{
     MOST_LEGS, MOST_UNITS, Mode, NOON, Phase, Plan, Rules, assign_leg, gate_open, last_noon_before,
     last_supper_before, missing_data, species_of, trade, whole,
 };
+use crate::herd_condition::HerdTransfer;
 
 /// The most people one expedition holds: far above the few a plan sends, and what keeps a crew's carriers a small table.
 pub(crate) const MOST_PEOPLE: u64 = 1024;
@@ -36,16 +37,26 @@ pub(crate) fn job_needs(rules: &Rules, plan: &Plan) -> Option<(Vec<u64>, Vec<u64
 
 /// The units of a good that slaughtering `animals` (by herd species) yields, or `None` if the count overflows (11b.1: a slaughtered head
 /// yields its meat and hide).
-pub(crate) fn slaughter_yield(rules: &Rules, animals: &[u64], good: usize) -> Option<u64> {
+pub(crate) fn slaughter_yield(rules: &Rules, animals: &[HerdTransfer], good: usize) -> Option<u64> {
     let mut total = 0_u64;
-    for (species, head) in animals.iter().enumerate() {
-        for yielded in &rules.herd_species.get(species)?.yields {
-            if trade::good_index(rules, &yielded.good).ok()? == good {
-                total = total.checked_add(head.checked_mul(yielded.units)?)?;
+    for (species, animals) in animals.iter().enumerate() {
+        for (given, units) in crate::herd_condition::carcasses(rules, species, animals).ok()? {
+            if given == good {
+                total = total.checked_add(units)?;
             }
         }
     }
     Some(total)
+}
+
+/// The most of a good that these animals can give: what healthy ones in full wool do.
+fn most_from_slaughter(rules: &Rules, animals: &[u64], good: usize) -> Option<u64> {
+    let healthy = |&heads: &u64| HerdTransfer::healthy(heads, heads.saturating_mul(12_000));
+    slaughter_yield(
+        rules,
+        &animals.iter().map(healthy).collect::<Vec<_>>(),
+        good,
+    )
 }
 
 /// Checks the plan's market duration, goods vectors and their bounds.
@@ -262,7 +273,7 @@ pub(crate) fn validate_other_job(
                     .zip(origin)
                     .all(|(head, put)| head <= put);
             let yield_ok = (0..goods).all(|good| {
-                slaughter_yield(rules, origin, good).is_some_and(|most| job.stock[good] <= most)
+                most_from_slaughter(rules, origin, good).is_some_and(|most| job.stock[good] <= most)
             });
             // The clock of a saved state is the hour whose systems have not yet run: the slaughter at hour `at` is still to come at a
             // clock of `at`, and has run at a clock after it.
@@ -308,7 +319,7 @@ pub(crate) fn validate_other_job(
                 // A given-up job holds at most what it gathered, with the meat and hide of the animals it slaughtered after the set
                 // time on top: the most a reachable game leaves in it, counted without overflow.
                 let within = (0..goods).all(|good| {
-                    slaughter_yield(rules, &job.need_animals, good)
+                    most_from_slaughter(rules, &job.need_animals, good)
                         .and_then(|yielded| yielded.checked_add(job.need_goods[good]))
                         .is_some_and(|most| job.stock[good] <= most)
                 });
@@ -881,6 +892,7 @@ impl crate::EconomyState {
             stock: vec![0; rules.goods.len()],
             animals: vec![0; rules.herd_species.len()],
             fleece: BTreeMap::default(),
+            conditions: crate::herd_condition::Conditions::default(),
             hands: None,
             given_up: None,
         });

@@ -308,6 +308,7 @@ fn hospitality_client_uses_own_goods_partial_fallback_rationing_expedition_and_e
             trader: 0,
             cargo: vec![0; rules.goods.len()],
             fleece: BTreeMap::new(),
+            conditions: crate::herd_condition::Conditions::default(),
             supplies: vec![0; rules.goods.len()],
             loaded: vec![0; rules.goods.len()],
             daily: false,
@@ -367,6 +368,7 @@ fn hospitality_client_uses_own_goods_partial_fallback_rationing_expedition_and_e
             market_departure_bought: vec![0; rules.goods.len()],
             market_departure_supplies: vec![0; rules.goods.len()],
             received_fleece: BTreeMap::new(),
+            received_conditions: crate::herd_condition::Conditions::default(),
             cargo_spoilage: crate::spoilage::Ages::default(),
         });
     let mut no_client = all_away.clone();
@@ -610,7 +612,9 @@ fn ck612_hospitality_without_personal_ticking_goods_matches_accepted_state() {
     // CK-835 saves for each place how much salted meat its homes order, here nothing.
     // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
     // CK-877 saves for each building what it has begun to order, here nothing, and adds three goods, oatmeal, barley flour and husks.
-    assert_eq!(digest, 0x45ef_6505_4ef7_d2c2);
+    // CK-886 and CK-880 raise the mark of the saved economy. No building, job or trip stands here whose animals it would save.
+    // CK-887 adds a good, hay, and the feed that lies open in each home and building, here none.
+    assert_eq!(digest, 0xa707_747b_1be7_447f);
 }
 
 #[test]

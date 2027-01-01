@@ -752,6 +752,10 @@ pub(super) fn joint_projection_with_upkeep(
                 grazing_pm: *grazing,
                 birth_season_pm: u64::from(season[usize::from(month - 1)]),
                 care,
+                condition_pm: crate::herd_condition::share_pm(
+                    projected.recipe_state.conditions.points(index),
+                    crate::herd_condition::Give::Births,
+                ),
                 birth_carry: projected.herd_birth_carries[index],
                 death_carry: projected.herd_death_carries[index],
             })?;

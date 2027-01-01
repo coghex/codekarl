@@ -163,27 +163,20 @@ pub(super) fn settle_lost_units(
         switching_heads_for(rules, building, def, &building.method_levels, false, None)?;
     let mut output = vec![0_u64; rules.goods.len()];
     if building.herds.len() == rules.herd_species.len() {
-        for (species_index, species) in rules.herd_species.iter().enumerate() {
+        for species_index in 0..rules.herd_species.len() {
             let leaving = gone[species_index]
                 .checked_add(dead[species_index])
                 .ok_or_else(fail)?;
-            if let Some(total) = building.recipe_state.fleece.get_mut(&species.animal) {
-                *total -=
-                    crate::herd::fleece_share(*total, building.herds[species_index], leaving)?;
-            }
-            for item in &species.yields {
-                let Some(good) = rules.goods.iter().position(|entry| entry.id == item.good) else {
-                    continue;
-                };
-                let units = gone[species_index]
-                    .checked_mul(item.units)
-                    .ok_or_else(fail)?;
+            let mut animals = building.take_heads(rules, species_index, leaving)?;
+            let cut = animals.split(gone[species_index])?;
+            for (good, units) in crate::herd_condition::carcasses(rules, species_index, &cut)? {
                 output[good] = output[good].checked_add(units).ok_or_else(fail)?;
             }
-            building.herds[species_index] = building.herds[species_index]
-                .checked_sub(leaving)
-                .and_then(|n| n.checked_add(founders[species_index]))
-                .ok_or_else(fail)?;
+            building.put_heads(
+                rules,
+                species_index,
+                crate::herd_condition::HerdTransfer::healthy(founders[species_index], 0),
+            )?;
             staged_ledger.herd_deaths[species_index] = staged_ledger.herd_deaths[species_index]
                 .checked_add(dead[species_index])
                 .ok_or_else(fail)?;

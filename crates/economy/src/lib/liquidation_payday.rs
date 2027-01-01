@@ -2,7 +2,7 @@
 
 use super::{
     DataError, Date, Employment, PlaceProductionLedger, PlaceState, Rules, add_counter_units,
-    building_condition, contracts, herd, herd_maximums, largest_remainder, missing_data,
+    building_condition, contracts, herd_condition, herd_maximums, largest_remainder, missing_data,
     receive_pop, resolve_owner_shares, route_pop_surplus_excluding, spoilage, switching, trade,
     workshop_earnings::WorkshopEarnings,
 };
@@ -219,7 +219,7 @@ pub(super) fn liquidate_insolvent_with_locks(
         .collect::<Result<Vec<_>, DataError>>()?;
     // A row left behind would still claim one of the places cleared below, and the next attendance count would fail.
     release_held_places(&mut place.trade, debtor);
-    let (stock, herds, mut fleece) = {
+    let stock = {
         let building = &mut place.buildings[debtor];
         building.abandoned = true;
         building.earnings = WorkshopEarnings::default();
@@ -234,40 +234,26 @@ pub(super) fn liquidate_insolvent_with_locks(
         for employment in &mut building.employment {
             *employment = Employment::default();
         }
-        (
-            std::mem::take(&mut building.stock),
-            std::mem::take(&mut building.herds),
-            std::mem::take(&mut building.recipe_state.fleece),
-        )
+        std::mem::take(&mut building.stock)
     };
     let mut stock = stock;
     for (units, &reserved) in stock.iter_mut().zip(&reserved_stock) {
         *units -= reserved;
     }
-    let mut herds = herds;
-    for (species, (heads, &reserved)) in herds.iter_mut().zip(&reserved_herds).enumerate() {
-        if reserved > 0 {
-            let name = &rules.herd_species[species].animal;
-            if let Some(total) = fleece.get_mut(name) {
-                let free_fleece = herd::fleece_share(*total, *heads, *heads - reserved)?;
-                let held_fleece = *total - free_fleece;
-                *total = free_fleece;
-                if held_fleece > 0 {
-                    place.buildings[debtor]
-                        .recipe_state
-                        .fleece
-                        .insert(name.clone(), held_fleece);
-                }
-            }
-        }
-        *heads -= reserved;
-    }
+    // The animals that nobody holds leave; the held ones stay with their part of the fleece, in the same condition.
+    let herds = reserved_herds
+        .iter()
+        .enumerate()
+        .map(|(species, &reserved)| {
+            let building = &mut place.buildings[debtor];
+            let free = building.herds[species] - reserved;
+            building.take_heads(rules, species, free)
+        })
+        .collect::<Result<Vec<_>, DataError>>()?;
     place.buildings[debtor].stock = reserved_stock;
-    place.buildings[debtor].herds = if reserved_herds.is_empty() {
-        vec![0; rules.herd_species.len()]
-    } else {
-        reserved_herds
-    };
+    if reserved_herds.is_empty() {
+        place.buildings[debtor].herds = vec![0; rules.herd_species.len()];
+    }
     for pop in &mut place.pops {
         pop.employment[debtor] = Employment::default();
     }
@@ -302,20 +288,17 @@ pub(super) fn liquidate_insolvent_with_locks(
             )?;
         }
     }
-    for (species_index, heads) in herds.into_iter().enumerate() {
-        let species_name = &rules.herd_species[species_index].animal;
-        let mut remaining_fleece = fleece.remove(species_name).unwrap_or(0);
-        let mut remaining_heads = heads;
-        let awards = largest_remainder(heads, &weights)
+    for (species_index, mut leaving) in herds.into_iter().enumerate() {
+        let awards = largest_remainder(leaving.heads, &weights)
             .map_err(|error| missing_data("liquidation.herd".into(), error))?;
-        for (pop, mut amount) in awards.into_iter().enumerate() {
+        // What several owners bring to one herd joins it at once.
+        let mut coming = vec![herd_condition::HerdTransfer::default(); place.buildings.len()];
+        for (pop, amount) in awards.into_iter().enumerate() {
             if amount == 0 {
                 continue;
             }
-            let mut awarded_fleece = herd::fleece_share(remaining_fleece, remaining_heads, amount)?;
-            remaining_fleece -= awarded_fleece;
-            remaining_heads -= amount;
-            for index in 0..place.buildings.len() {
+            let mut awarded = leaving.split(amount)?;
+            for (index, coming) in coming.iter_mut().enumerate() {
                 if index == debtor {
                     continue;
                 }
@@ -331,42 +314,21 @@ pub(super) fn liquidate_insolvent_with_locks(
                     .herds
                     .get(species_index)
                     .unwrap_or(&0);
-                let accepted = amount.min(maximum.saturating_sub(current));
-                let carried = herd::fleece_share(awarded_fleece, amount, accepted)?;
-                awarded_fleece -= carried;
-                if carried > 0 {
-                    let destination = place.buildings[index]
-                        .recipe_state
-                        .fleece
-                        .entry(species_name.clone())
-                        .or_default();
-                    *destination = destination
-                        .checked_add(carried)
-                        .ok_or_else(|| missing_data("herds.fleece".into(), "fleece overflow"))?;
-                }
-                place.buildings[index].herds[species_index] += accepted;
-                amount -= accepted;
-                if amount == 0 {
+                let room = maximum.saturating_sub(current + coming.heads);
+                let accepted = awarded.heads.min(room);
+                coming.join(awarded.split(accepted)?)?;
+                if awarded.heads == 0 {
                     break;
                 }
             }
+            let amount = awarded.heads;
             if amount == 0 {
                 continue;
             }
             ledger.herd_slaughter[species_index] = ledger.herd_slaughter[species_index]
                 .checked_add(amount)
                 .ok_or_else(|| missing_data("ledger.herds".into(), "slaughter overflow"))?;
-            for yield_item in &rules.herd_species[species_index].yields {
-                let good = rules
-                    .goods
-                    .iter()
-                    .position(|good| good.id == yield_item.good)
-                    .ok_or_else(|| {
-                        missing_data(format!("goods.{}", yield_item.good), "missing good")
-                    })?;
-                let units = amount
-                    .checked_mul(yield_item.units)
-                    .ok_or_else(|| missing_data("liquidation.yield".into(), "yield overflow"))?;
+            for (good, units) in herd_condition::carcasses(rules, species_index, &awarded)? {
                 ledger.produced[good] =
                     ledger.produced[good].checked_add(units).ok_or_else(|| {
                         missing_data("ledger.production".into(), "production overflow")
@@ -389,6 +351,14 @@ pub(super) fn liquidate_insolvent_with_locks(
                     spoilage::Ages::default(),
                     ledger,
                 )?;
+            }
+        }
+        for (building, coming) in place.buildings.iter_mut().zip(coming) {
+            if coming.heads > 0 {
+                let starved = building.put_heads(rules, species_index, coming)?;
+                ledger.herd_starved[species_index] = ledger.herd_starved[species_index]
+                    .checked_add(starved)
+                    .ok_or_else(|| missing_data("ledger.herds".into(), "starved overflow"))?;
             }
         }
     }

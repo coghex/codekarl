@@ -11,9 +11,9 @@ use super::{
     workshop_earnings::WorkshopEarnings,
 };
 
-// CK-835 adds what the homes of each place order of salted meat. The explicit marker prevents an older economy from being interpreted as the
-// new field layout.
-const ECONOMY_STATE_SCHEMA_CK877: u32 = 0x434b_3737;
+// CK-887 adds the opened feed of homes and buildings, and what the animals ate out of the stores. The explicit marker prevents an older
+// economy from being interpreted as the new field layout. CK-680 had the mark 3830.
+const ECONOMY_STATE_SCHEMA_CK887: u32 = 0x434b_3837;
 
 impl Canonical for EconomyState {
     #[expect(
@@ -27,7 +27,7 @@ impl Canonical for EconomyState {
                 tag: 1,
             });
         }
-        ECONOMY_STATE_SCHEMA_CK877.encode(out)?;
+        ECONOMY_STATE_SCHEMA_CK887.encode(out)?;
         encode_length(self.places.len(), out)?;
         for place in &self.places {
             place.id.encode(out)?;
@@ -158,7 +158,7 @@ impl Canonical for EconomyState {
         reason = "The decoder follows the canonical economy field order."
     )]
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        if u32::decode(input)? != ECONOMY_STATE_SCHEMA_CK877 {
+        if u32::decode(input)? != ECONOMY_STATE_SCHEMA_CK887 {
             return Err(CanonicalError::BadTag {
                 ty: "economy schema",
                 tag: 0,

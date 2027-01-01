@@ -85,6 +85,7 @@ fn attempt(
         latitudes: &BTreeMap::new(),
         seed: 42,
         marriage_law: false,
+        grazing: crate::grazing::GrazingAccess::all_open(),
     };
     if parallel {
         run_daily_economy_impl(

@@ -288,6 +288,7 @@ impl Canonical for Expedition {
         self.cargo.encode(out)?;
         self.cargo_spoilage.encode(out)?;
         self.fleece.encode(out)?;
+        self.conditions.encode(out)?;
         self.received.encode(out)?;
         self.received_live.encode(out)?;
         self.received_spoilage.encode(out)?;
@@ -299,6 +300,7 @@ impl Canonical for Expedition {
         self.market_departure_bought.encode(out)?;
         self.market_departure_supplies.encode(out)?;
         self.received_fleece.encode(out)?;
+        self.received_conditions.encode(out)?;
         self.supplies.encode(out)?;
         self.food.encode(out)?;
         self.gone.encode(out)?;
@@ -364,6 +366,7 @@ impl Canonical for Expedition {
             cargo: Vec::<u64>::decode(input)?,
             cargo_spoilage: crate::spoilage::Ages::decode(input)?,
             fleece: BTreeMap::decode(input)?,
+            conditions: crate::herd_condition::Conditions::decode(input)?,
             received: Vec::<u64>::decode(input)?,
             received_live: Vec::<u64>::decode(input)?,
             received_spoilage: crate::spoilage::Ages::decode(input)?,
@@ -375,6 +378,7 @@ impl Canonical for Expedition {
             market_departure_bought: Vec::<u64>::decode(input)?,
             market_departure_supplies: Vec::<u64>::decode(input)?,
             received_fleece: BTreeMap::decode(input)?,
+            received_conditions: crate::herd_condition::Conditions::decode(input)?,
             supplies: Vec::<u64>::decode(input)?,
             food: crate::food_expedition::FoodRoster::decode(input)?,
             gone: bool::decode(input)?,
@@ -988,6 +992,7 @@ mod panel_metrics_tests {
             vehicles,
             cargo: cargo.clone(),
             fleece: BTreeMap::new(),
+            conditions: crate::herd_condition::Conditions::default(),
             supplies: supplies.clone(),
             food: crate::food_expedition::FoodRoster::default(),
             gone: false,
@@ -1005,6 +1010,7 @@ mod panel_metrics_tests {
             market_departure_bought: cargo.clone(),
             market_departure_supplies: supplies.clone(),
             received_fleece: BTreeMap::new(),
+            received_conditions: crate::herd_condition::Conditions::default(),
             cargo_spoilage: crate::spoilage::Ages::default(),
             leg: 0,
             done: ratio(1, 3),

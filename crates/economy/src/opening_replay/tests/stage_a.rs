@@ -411,12 +411,13 @@ fn whole_checkpoint_preserves_replay_holdings_and_structural_live_fields() {
     }
     let start = date(768, 10, 9, 0);
     let structural = local.clone();
+    let common = common(&rules, &local, &land, start);
     let mut first = local.clone();
-    replay_place_inner(&rules, &mut first, &land, 530_000, start).unwrap();
+    replay_place_inner(&rules, &mut first, &land, 530_000, &common, start).unwrap();
     // The second year begins with the goods of the first (CK-788).
     let mut expected = local.clone();
     carry_goods(&rules, &first, &mut expected);
-    let end = replay_place_inner(&rules, &mut expected, &land, 530_000, start).unwrap();
+    let end = replay_place_inner(&rules, &mut expected, &land, 530_000, &common, start).unwrap();
     persist_balances(&rules, &mut expected, &end.households).unwrap();
     end.food_pay.write(&mut expected, &end.food_made).unwrap();
     expected.now = ck_sim::GameTime::from_date(start).unwrap();

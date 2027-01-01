@@ -197,6 +197,7 @@ pub(crate) fn commit_wage_offers_for_days(
                     &place.prices_milli,
                     method,
                     record.ground.as_deref(),
+                    &building.recipe_state.conditions,
                 )?;
                 if growth.negative {
                     herd_loss = herd_loss.add(&growth.magnitude);
@@ -284,6 +285,7 @@ pub(crate) fn commit_wage_offers_for_days(
                         &place.prices_milli,
                         method,
                         ground.as_deref(),
+                        &building.recipe_state.conditions,
                     )?;
                     candidate = if growth.negative {
                         candidate.saturating_sub(&growth.magnitude)
@@ -483,8 +485,14 @@ pub(crate) fn business_value_at(
             .methods
             .get(record.method as usize)
             .ok_or_else(|| missing_data("business.method".into(), "invalid method"))?;
-        let growth =
-            monthly_herding_value(rules, def, &base_prices, method, record.ground.as_deref())?;
+        let growth = monthly_herding_value(
+            rules,
+            def,
+            &base_prices,
+            method,
+            record.ground.as_deref(),
+            &building.recipe_state.conditions,
+        )?;
         let yearly = growth.magnitude.mul(&Fraction::integer(12));
         if growth.negative {
             herd_loss = herd_loss.add(&yearly);

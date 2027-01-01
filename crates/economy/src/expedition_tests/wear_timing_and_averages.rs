@@ -546,9 +546,12 @@ fn ck480_waiting_and_away_daily_reference() {
         // CK-820 adds a good, soap.
         // CK-877 adds three, oatmeal, barley flour and husks.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+        // CK-886 adds `conditions` to each trip and job, empty here. Nothing else moves.
+        // CK-886 adds `herd_starved` and `held_starved` to the ledger. Nothing else moves.
         // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-        assert_eq!(hash(&format!("{candidate:?}")), 16_124_191_627_030_002_133);
-        assert_eq!(hash(&format!("{ledger:?}")), 11_785_087_097_080_984_570);
+        // CK-887 adds a good, hay, `open_feed` to each home and `feed_opened` to the ledger, all empty. Nothing else moves.
+        assert_eq!(hash(&format!("{candidate:?}")), 7_285_718_452_809_332_187);
+        assert_eq!(hash(&format!("{ledger:?}")), 5_912_223_704_547_839_824);
     }
 }
 

@@ -100,19 +100,13 @@ fn estate_herd_draw_uses_its_lock_and_preserves_proportional_fleece() {
     let mut hold = EstateHold::capture(&place, 0, &shares, &BTreeMap::new()).unwrap();
     assert_eq!(
         hold.draw_herd(&rules, &mut place, u32::try_from(sheep).unwrap(), 8),
-        Some(HerdTransfer {
-            heads: 5,
-            fleece: 50
-        })
+        Some(HerdTransfer::healthy(5, 50))
     );
     assert_eq!(place.buildings[farm].herds[sheep], 5);
     assert_eq!(place.buildings[farm].recipe_state.fleece["sheep"], 50);
     assert_eq!(
         hold.draw_herd(&rules, &mut place, u32::try_from(sheep).unwrap(), 1),
-        Some(HerdTransfer {
-            heads: 0,
-            fleece: 0
-        })
+        Some(HerdTransfer::default())
     );
 }
 
@@ -204,4 +198,105 @@ fn herd_step_charges_natural_deaths_before_unlocked_births_and_cap_losses() {
         capped.reconcile_herd_locks(&place.id, farm, species, 8),
         Ok(8)
     );
+}
+
+#[test]
+fn ck886_a_payment_in_animals_is_averaged_once_and_its_dead_are_lost() {
+    let mut rules = crate::fixtures::herd_rules();
+    let farm = rules.buildings.iter_mut().find(|kind| kind.id == "farm");
+    let herds = &mut farm.unwrap().herds;
+    herds.insert("cattle".into(), crate::HerdCapacity { maximum: 25 });
+    let cattle = crate::fixtures::good(&rules, "cattle");
+    let pay = |[from, to]: [(u32, u32); 2]| {
+        let place = |id: &str, pop, heads, (points, starving)| {
+            let mut place = crate::fixtures::place(&rules, 1);
+            place.id = id.into();
+            place.pops[0].id = pop;
+            let farm = crate::swap_tests::cattle_farm(&rules, &mut place, heads, &[(0, 1)]);
+            let condition = crate::herd_condition::Condition {
+                points,
+                starving,
+                ..Default::default()
+            };
+            let conditions = &mut place.buildings[farm].recipe_state.conditions;
+            conditions.set(0, condition);
+            (place, farm)
+        };
+        let (source, _) = place("source", 11, 2, from);
+        let (destination, farm) = place("destination", 22, 16, to);
+        let state = crate::fixtures::world(vec![source, destination]);
+        let book = ContractBook::default();
+        let mut world = WorldAssets::new(&rules, &state, &book, 0).unwrap();
+        assert_eq!(world.transfer(11, 22, Resource::Herd(0), 2), Ok(2));
+        let place = &world.state.places[1];
+        let building = &place.buildings[farm];
+        let condition = building.recipe_state.conditions.of(0);
+        let lost = place.counters.current.lost.get(cattle).copied();
+        (
+            building.herds[0],
+            condition.points,
+            condition.starving,
+            lost.unwrap_or(0),
+        )
+    };
+    assert_eq!(pay([(580_000, 0), (490_000, 0)]), (18, 500_000, 0, 0));
+    let owing = (200_000, 1_300_000);
+    assert_eq!(pay([owing, owing]), (17, 200_000, 100_000, 1));
+}
+
+#[test]
+fn ck886_a_payment_from_two_farms_keeps_every_point_and_counts_its_dead() {
+    use ck_sim::Canonical;
+    let mut rules = crate::fixtures::herd_rules();
+    let farm = rules.buildings.iter_mut().find(|kind| kind.id == "farm");
+    let herds = &mut farm.unwrap().herds;
+    herds.insert("cattle".into(), crate::HerdCapacity { maximum: 25 });
+    let [cattle, beef] = ["cattle", "beef"].map(|id| crate::fixtures::good(&rules, id));
+    let now = GameTime::from_date(date(768, 3, 10)).unwrap().hours();
+    let yesterday = crate::herd_condition::day_number(date(768, 3, 9));
+    let owner = |id: &str, pop, farms: &[(u64, u32, u32)]| {
+        let mut place = crate::fixtures::place(&rules, 1);
+        place.id = id.into();
+        place.pops[0].id = pop;
+        for &(heads, points, starving) in farms {
+            let farm = crate::swap_tests::cattle_farm(&rules, &mut place, heads, &[(0, 1)]);
+            let condition = crate::herd_condition::Condition {
+                points,
+                starving,
+                fed_on: yesterday,
+                ..Default::default()
+            };
+            let conditions = &mut place.buildings[farm].recipe_state.conditions;
+            conditions.set(0, condition);
+        }
+        place
+    };
+    let settle = |from: &[(u64, u32, u32)], to| {
+        let paid = from.iter().map(|farm| farm.0).sum();
+        let (source, destination) = (owner("source", 11, from), owner("destination", 22, &[to]));
+        let state = crate::fixtures::world(vec![source, destination]);
+        let book = ContractBook::default();
+        let mut world = WorldAssets::new(&rules, &state, &book, now).unwrap();
+        assert_eq!(world.transfer(11, 22, Resource::Herd(0), paid), Ok(paid));
+        world.state
+    };
+    // One of the three fills the herd to its standard and two go past it: 9,500,000 over 19 is 500 points each.
+    let filled = settle(&[(2, 553_333, 0), (1, 553_334, 0)], (16, 490_000, 0));
+    let herd = filled.places[1].buildings.last().unwrap();
+    assert_eq!(herd.herds[0], 19);
+    assert_eq!(herd.recipe_state.conditions.of(0).points, 500_000);
+    // Without room both are held together, and the two parts of a death that they owe make one.
+    let owing = (1, 200_000, 1_300_000);
+    let paid = settle(&[owing, owing], (25, 1_000_000, 0));
+    let place = &paid.places[1];
+    let job = &place.trade.jobs[0];
+    let condition = job.conditions.of(0);
+    assert_eq!((job.animals[0], condition.starving), (1, 100_000));
+    assert_eq!(condition.starved, 1);
+    assert_eq!(place.counters.current.lost[cattle], 1);
+    assert_eq!(place.pops[0].counters.current.losses, 1);
+    assert_eq!((job.stock[beef], place.pops[0].stock[beef]), (0, 0));
+    let loaded = crate::EconomyState::from_bytes(&paid.to_bytes().unwrap()).unwrap();
+    assert_eq!(loaded.places[1].trade.jobs[0], *job);
+    crate::trade::validate_trade_state_at(&rules, &loaded, now).unwrap();
 }

@@ -32,6 +32,8 @@ pub struct OutsideGround {
     pub bog: Option<OutsideReach>,
     /// The farthest islanders cross the water to cut, one way, in metres (CK-740).
     pub water_limit_m: u32,
+    /// The farthest free land may lie beyond the edge of a place's land for its animals to graze there by day, in metres (CK-880).
+    pub grazing_limit_m: u32,
 }
 
 impl Default for OutsideGround {
@@ -40,6 +42,7 @@ impl Default for OutsideGround {
             forest: None,
             bog: None,
             water_limit_m: 30_000,
+            grazing_limit_m: 1000,
         }
     }
 }
@@ -65,6 +68,7 @@ impl OutsideGround {
             .find(|(_, reach)| reach.is_some_and(|reach| reach.limit_m == 0 || reach.half_m == 0))
             .map(|(name, _)| name)
             .or_else(|| (self.water_limit_m == 0).then_some("water_limit_m"))
+            .or_else(|| (self.grazing_limit_m == 0).then_some("grazing_limit_m"))
     }
 }
 
@@ -96,6 +100,25 @@ pub struct CutMap {
     pub ground: Vec<Option<CutGround>>,
     /// The piece of land of each cell; 0 for sea and lake.
     pub pieces: Vec<u32>,
+}
+
+/// The cells of land that no place owns within `limit_m` of the edge of this place's land and reached without a boat, each with its
+/// distance from the place in metres.
+pub(crate) fn free_land_at(reach: &OreReach, limit_m: u32) -> Vec<(usize, u32)> {
+    let Some(piece) = reach.piece else {
+        return Vec::new();
+    };
+    let (grid, site) = (&reach.grid, reach.site);
+    let limit = u128::from(site.catchment_metres) + u128::from(limit_m);
+    let mut cells = Vec::new();
+    grid.scan(site, u128::from(limit_m), |index, x, y| {
+        if grid.unowned_land[index] && grid.cut.pieces.get(index) == Some(&piece) {
+            let (dx, dy) = (x - i64::from(site.x), y - i64::from(site.y));
+            let metres = distance_beyond(dx, dy, site.row_scale, 0, limit);
+            cells.extend(metres.map(|metres| (index, metres)));
+        }
+    });
+    cells
 }
 
 impl OreReach {

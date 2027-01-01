@@ -112,6 +112,7 @@ fn hungry_pop_bids_only_for_food_and_tiers_precede_gaps() {
             stock: vec![0; r.goods.len()],
             animals: vec![0; r.herd_species.len()],
             fleece: BTreeMap::new(),
+            conditions: herd_condition::Conditions::default(),
             hands: None,
             given_up: None,
         });
@@ -423,6 +424,7 @@ fn two_trading_groups_and_caravans_away_from_home_on_1_and_8_threads() {
                     c
                 },
                 fleece: BTreeMap::new(),
+                conditions: herd_condition::Conditions::default(),
                 supplies: vec![0; r.goods.len()],
                 food: food_expedition::FoodRoster::default(),
                 gone: false,
@@ -440,6 +442,7 @@ fn two_trading_groups_and_caravans_away_from_home_on_1_and_8_threads() {
                 market_departure_bought: vec![0; r.goods.len()],
                 market_departure_supplies: vec![0; r.goods.len()],
                 received_fleece: BTreeMap::new(),
+                received_conditions: herd_condition::Conditions::default(),
                 cargo_spoilage: spoilage::Ages::default(),
                 leg: 0,
                 done: expedition::ratio(0, 1),
@@ -661,6 +664,7 @@ fn rollback_through_public_daily_step_and_error_order() {
                 c
             },
             fleece: BTreeMap::new(),
+            conditions: herd_condition::Conditions::default(),
             supplies: vec![0; r.goods.len()],
             food: food_expedition::FoodRoster::default(),
             gone: false,
@@ -678,6 +682,7 @@ fn rollback_through_public_daily_step_and_error_order() {
             market_departure_bought: vec![0; r.goods.len()],
             market_departure_supplies: vec![0; r.goods.len()],
             received_fleece: BTreeMap::new(),
+            received_conditions: herd_condition::Conditions::default(),
             cargo_spoilage: spoilage::Ages::default(),
             leg: 0,
             done: expedition::ratio(0, 1),
@@ -706,6 +711,7 @@ fn rollback_through_public_daily_step_and_error_order() {
         stock: vec![0; r.goods.len()],
         animals: vec![0; r.herd_species.len()],
         fleece: BTreeMap::new(),
+        conditions: herd_condition::Conditions::default(),
         hands: None,
         given_up: Some(0),
     };

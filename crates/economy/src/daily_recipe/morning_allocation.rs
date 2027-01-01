@@ -38,6 +38,17 @@ pub struct MorningPlan {
     pub(crate) spare_tallow: Option<crate::fuel::SpareTallow>,
 }
 
+/// The milking of one species by one recipe, as if its animals were healthy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MilkLot {
+    pub method: usize,
+    pub species: usize,
+    /// The animals milked.
+    pub milked: Fraction,
+    /// What each level makes of them.
+    pub nominal: std::collections::BTreeMap<u32, std::collections::BTreeMap<String, Fraction>>,
+}
+
 /// One opening allocation, before upkeep factors are known.
 pub(crate) struct SharedMorning {
     pub stock: MorningPlan,
@@ -46,6 +57,7 @@ pub(crate) struct SharedMorning {
     pub herd_nominal: std::collections::BTreeMap<u32, std::collections::BTreeMap<String, Fraction>>,
     pub milk_nominal:
         Vec<std::collections::BTreeMap<u32, std::collections::BTreeMap<String, Fraction>>>,
+    pub milk_lots: Vec<MilkLot>,
     pub remaining: Vec<Vec<(u32, Fraction)>>,
     pub preview: Option<crate::BuildingState>,
     pub slaughtered: Vec<u64>,
@@ -148,6 +160,7 @@ pub(crate) fn allocate_shared_morning(
     let mut stock_nominal = std::collections::BTreeMap::new();
     let mut herd_nominal = std::collections::BTreeMap::new();
     let mut milk_nominal = vec![std::collections::BTreeMap::new(); definition.methods.len()];
+    let mut milk_lots = Vec::new();
     let mut milk_heads = (0..rules.herd_species.len())
         .map(|index| Fraction::integer(u128::from(building.herds.get(index).copied().unwrap_or(0))))
         .collect::<Vec<_>>();
@@ -397,11 +410,15 @@ pub(crate) fn allocate_shared_morning(
                             )
                         })
                         .collect();
-                    merge_nominal(
-                        &mut milk_nominal[method_index],
-                        attribute_outputs(&mut work[method_index], &spent, &made)
-                            .ok_or_else(fail)?,
-                    );
+                    let nominal = attribute_outputs(&mut work[method_index], &spent, &made)
+                        .ok_or_else(fail)?;
+                    merge_nominal(&mut milk_nominal[method_index], nominal.clone());
+                    milk_lots.push(MilkLot {
+                        method: method_index,
+                        species,
+                        milked,
+                        nominal,
+                    });
                 }
                 crate::RecipeInput::Shear(_) => {}
             }
@@ -428,6 +445,7 @@ pub(crate) fn allocate_shared_morning(
         stock_nominal,
         herd_nominal,
         milk_nominal,
+        milk_lots,
         remaining: work,
         preview: Some(preview),
         slaughtered,

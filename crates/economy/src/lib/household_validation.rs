@@ -46,6 +46,7 @@ pub fn validate_food_state(rules: &Rules, state: &EconomyState) -> Result<(), Da
                 || !crate::night_soil::valid_remainder(rules, pop)
                 || !c.stock_spoilage.valid_for(&pop.stock)
                 || !c.pantry_spoilage.valid_for(&c.pantry_kcal)
+                || !c.open_feed.valid_at_home(rules)
                 || c.sick_share_millionths > 1_000_000
                 || !(0..=1_000_000).contains(&c.meal_meat_alcohol_millionths)
                 || c.protein_pm > 1000

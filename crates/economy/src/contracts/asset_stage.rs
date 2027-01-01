@@ -1,6 +1,6 @@
 //! Stage allowances, stock receipts, and transfers at a place.
 
-use super::{ContractBook, EstateHold, PlaceEstateLocks, Resource, whole_share};
+use super::{ContractBook, EstateHold, HerdTransfer, PlaceEstateLocks, Resource, whole_share};
 use crate::{
     food_lots::FoodLots,
     food_plan::{GrainPlace, Kept},
@@ -152,15 +152,6 @@ pub struct Receipt {
     pub unplaced: u64,
 }
 
-/// Heads and their fleece travelling together during a live-animal payment.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct HerdTransfer {
-    /// Whole animals.
-    pub heads: u64,
-    /// Their allocated saved fleece in the herd model's unit.
-    pub fleece: u64,
-}
-
 /// Where a live-animal payment ended up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HerdReceipt {
@@ -168,6 +159,8 @@ pub struct HerdReceipt {
     pub held: HerdTransfer,
     /// Animals and fleece still requiring the accepted herd overflow route.
     pub unplaced: HerdTransfer,
+    /// Heads that starved as the animals joined a herd that owed part of a death too.
+    pub starved: u64,
 }
 
 impl PlaceAssetStage {
@@ -278,14 +271,24 @@ impl PlaceAssetStage {
                             .get(&crate::building_condition::RepairSource::Building)
                             .and_then(|goods| goods.get(&good))
                             .map_or(0, |lot| lot.earmarked_units);
+                        // What the owners' animals ate this noon was part of it, and comes off the part of its owner.
+                        let fed = building.recipe_state.fed_units.get(&good);
+                        let eaten = fed.map_or(0, |fed| fed.values().sum::<u64>());
+                        let resource = Resource::Good(good);
                         allowances.insert(
                             pop_slot,
                             building_slot,
-                            Resource::Good(good),
-                            stock.checked_sub(reserved)?,
+                            resource,
+                            stock.checked_sub(reserved)?.checked_add(eaten)?,
                             weight,
                             total,
                         )?;
+                        let key = u32::try_from(pop_index).ok()?;
+                        if let Some(&own) = fed.and_then(|fed| fed.get(&key)) {
+                            let left = allowances.0.get_mut(&(pop_slot, building_slot, resource));
+                            let left = left?;
+                            *left = left.saturating_sub(own);
+                        }
                     }
                     for (species, heads) in building.herds.iter().copied().enumerate() {
                         allowances.insert(
@@ -542,10 +545,10 @@ impl PlaceAssetStage {
             return None;
         }
         let resource = Resource::Herd(u32::try_from(species).ok()?);
-        let name = &rules.herd_species.get(species)?.animal;
+        rules.herd_species.get(species)?;
         let pop_slot = u64::try_from(pop).ok()?;
         let mut remaining = requested;
-        let mut fleece = 0_u64;
+        let mut leaving = HerdTransfer::default();
         let mut ordered: Vec<_> = next
             .buildings
             .iter()
@@ -565,26 +568,20 @@ impl PlaceAssetStage {
             }
             let slot = u32::try_from(index).ok()?;
             let building = &mut next.buildings[index];
-            let heads = building.herds.get_mut(species)?;
+            let heads = building.herds.get(species)?;
             let unlocked = heads.checked_sub(*locks.get(&(slot, resource)).unwrap_or(&0))?;
             let capped = unlocked.min(per_building_cap[index]);
             let amount = stage
                 .allowances
                 .draw(pop_slot, slot, resource, remaining, capped)?;
-            if let Some(total) = building.recipe_state.fleece.get_mut(name) {
-                let carried = crate::herd::fleece_share(*total, *heads, amount).ok()?;
-                *total -= carried;
-                fleece = fleece.checked_add(carried)?;
-            }
-            *heads -= amount;
+            leaving
+                .join(building.take_heads(rules, species, amount).ok()?)
+                .ok()?;
             remaining -= amount;
         }
         *place = next;
         *self = stage;
-        Some(HerdTransfer {
-            heads: requested - remaining,
-            fleece,
-        })
+        Some(leaving)
     }
 
     /// Draw a good from personal stock, owned buildings by share, then the pop's storehouse accounts.
@@ -797,10 +794,10 @@ impl PlaceAssetStage {
             return None;
         }
         let resource = Resource::Herd(u32::try_from(species).ok()?);
-        let name = &rules.herd_species.get(species)?.animal;
+        rules.herd_species.get(species)?;
         let pop_slot = u64::try_from(pop).ok()?;
         let mut remaining = requested;
-        let mut fleece = 0_u64;
+        let mut leaving = HerdTransfer::default();
         let mut ordered: Vec<_> = next
             .buildings
             .iter()
@@ -820,25 +817,19 @@ impl PlaceAssetStage {
             }
             let slot = u32::try_from(index).ok()?;
             let building = &mut next.buildings[index];
-            let heads = building.herds.get_mut(species)?;
+            let heads = building.herds.get(species)?;
             let unlocked = heads.checked_sub(*locks.get(&(slot, resource)).unwrap_or(&0))?;
             let amount = stage
                 .allowances
                 .draw(pop_slot, slot, resource, remaining, unlocked)?;
-            if let Some(total) = building.recipe_state.fleece.get_mut(name) {
-                let carried = crate::herd::fleece_share(*total, *heads, amount).ok()?;
-                *total -= carried;
-                fleece = fleece.checked_add(carried)?;
-            }
-            *heads -= amount;
+            leaving
+                .join(building.take_heads(rules, species, amount).ok()?)
+                .ok()?;
             remaining -= amount;
         }
         *place = next;
         *self = stage;
-        Some(HerdTransfer {
-            heads: requested - remaining,
-            fleece,
-        })
+        Some(leaving)
     }
 
     /// Receive into personal stock, then into the pop's other own stores in the owner's order, then optionally overflow.
@@ -1014,12 +1005,14 @@ impl PlaceAssetStage {
         {
             return None;
         }
-        let mut remaining = offered.heads;
-        let mut fleece_left = offered.fleece;
-        let name = &rules.herd_species.get(species)?.animal;
+        rules.herd_species.get(species)?;
+        let mut unplaced = offered;
+        let mut held = HerdTransfer::default();
+        // What goes to one herd goes there at once, whether below its standard level or above it.
+        let mut coming = vec![HerdTransfer::default(); next.buildings.len()];
         for to_standard in [true, false] {
-            for (index, building) in next.buildings.iter_mut().enumerate() {
-                if remaining == 0 {
+            for (index, building) in next.buildings.iter().enumerate() {
+                if unplaced.heads == 0 {
                     break;
                 }
                 if self.shares[index][pop] == 0 {
@@ -1039,32 +1032,24 @@ impl PlaceAssetStage {
                 if limit == 0 {
                     continue;
                 }
-                let heads = building.herds.get_mut(species)?;
-                let amount = remaining.min(limit.saturating_sub(*heads));
-                let fleece = crate::herd::fleece_share(fleece_left, remaining, amount).ok()?;
-                if fleece > 0 {
-                    let stored = building
-                        .recipe_state
-                        .fleece
-                        .entry(name.clone())
-                        .or_default();
-                    *stored = stored.checked_add(fleece)?;
-                    fleece_left -= fleece;
-                }
-                *heads = heads.checked_add(amount)?;
-                remaining -= amount;
+                let heads = *building.herds.get(species)? + coming[index].heads;
+                let amount = unplaced.heads.min(limit.saturating_sub(heads));
+                let part = unplaced.split(amount).ok()?;
+                coming[index].join(part).ok()?;
+                held.join(part).ok()?;
+            }
+        }
+        let mut starved = 0;
+        for (building, coming) in next.buildings.iter_mut().zip(coming) {
+            if coming.heads > 0 {
+                starved += building.put_heads(rules, species, coming).ok()?;
             }
         }
         *place = next;
         Some(HerdReceipt {
-            held: HerdTransfer {
-                heads: offered.heads - remaining,
-                fleece: offered.fleece - fleece_left,
-            },
-            unplaced: HerdTransfer {
-                heads: remaining,
-                fleece: fleece_left,
-            },
+            held,
+            unplaced,
+            starved,
         })
     }
 }

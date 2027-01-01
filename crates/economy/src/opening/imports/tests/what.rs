@@ -781,3 +781,37 @@ fn ck813_a_craft_is_brought_the_material_that_leaves_the_most_and_no_other() {
         assert_eq!(got, [brought, in_store], "{method} {offered}");
     }
 }
+
+/// CK-887: an import is promised no room that the open feed of a home takes, as what arrives finds none there.
+#[test]
+fn ck887_open_feed_leaves_an_import_the_room_that_it_finds_on_arrival() {
+    use crate::opening::imports::ship::{Ask, Who, room};
+    let mut rules = crate::fixtures::shipped();
+    let [hemp, husks] = ["hemp", "husks"].map(|id| good(&rules, id));
+    (
+        rules.goods[hemp].volume_ml,
+        rules.goods[hemp].pop_limit_milli,
+    ) = (1000, 10_000_000);
+    rules.goods[hemp].stacked_outside = false;
+    let mut shore = place(&rules, "shore", 1, 0);
+    let pop = &mut shore.pops[0];
+    crate::fixtures::clear_fixture_pop_stock(pop);
+    pop.stock[hemp] = 719;
+    let fits = |shore: &crate::PlaceState| {
+        let ask = Ask {
+            who: Who::Pop(0),
+            limit: 0,
+            good: hemp,
+            target: 5,
+            deficit: 5,
+        };
+        let promised = room(&rules, shore, &ask).unwrap().personal;
+        let left = crate::receive_pop(&rules, &mut shore.pops[0].clone(), hemp, 5).unwrap();
+        assert_eq!(promised, 5 - left);
+        promised
+    };
+    assert_eq!(fits(&shore), 1);
+    // 875 grams of husks are seven litres.
+    shore.pops[0].consumption.open_feed = crate::stored_feed::tests::lying(&rules, husks, 875, 0);
+    assert_eq!(fits(&shore), 0);
+}

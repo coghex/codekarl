@@ -109,8 +109,9 @@ fn shipped_economy_and_ireland_start_data_are_strictly_valid() {
             && place.clergy_religion.as_deref() == Some("christianity")
     }));
     // CK-518 r27 §4.2 adds cured fish and salted meat, CK-724 tallow, CK-739 manure, CK-802 bone and
-    // sheepskins, CK-820 soap, CK-812 flax, woollen cloth and leather, CK-875 night soil, and CK-877 oatmeal, barley flour and husks.
-    assert_eq!(rules.goods.len(), 69);
+    // sheepskins, CK-820 soap, CK-812 flax, woollen cloth and leather, CK-875 night soil, CK-877 oatmeal, barley flour and husks, and
+    // CK-887 hay.
+    assert_eq!(rules.goods.len(), 70);
     assert_eq!(rules.pop_types.len(), 4);
     assert_eq!(
         rules.curves.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -174,11 +175,15 @@ fn shipped_economy_and_ireland_start_data_are_strictly_valid() {
 fn good_tags_are_optional_ordered_and_validated_as_open_lowercase_keys() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml");
     let source = fs::read_to_string(&path).unwrap();
-    let tagged_source = source.replacen("tags=[\"food\"]\n", "tags=[\"food\", \"grain\"]\n", 1);
+    let tagged_source = source.replacen(
+        "tags=[\"food\", \"animal_feed\"]\n",
+        "tags=[\"food\", \"animal_feed\", \"grain\"]\n",
+        1,
+    );
     let mut rules: Rules = toml::from_str(&tagged_source).unwrap();
     rules.peoples = Rules::load(&path).unwrap().peoples;
     rules.validate("fixture/economy.toml").unwrap();
-    assert_eq!(rules.goods[0].tags, ["food", "grain"]);
+    assert_eq!(rules.goods[0].tags, ["food", "animal_feed", "grain"]);
     assert!(
         rules
             .goods
@@ -220,7 +225,7 @@ fn good_tags_are_optional_ordered_and_validated_as_open_lowercase_keys() {
         let mut invalid: Rules = toml::from_str(&invalid_source).unwrap();
         invalid.peoples = rules.peoples.clone();
         let error = invalid.validate("fixture/economy.toml").unwrap_err();
-        assert_eq!(error.entry, "goods.oats.tags");
+        assert_eq!(error.entry, "goods.barley.tags");
         assert_eq!(error.problem, problem, "invalid tag {tag:?}");
     }
 }
@@ -340,11 +345,11 @@ fn shipped_goods_have_the_owner_approved_tags() {
     let rules = Rules::load(path).unwrap();
     // CK-518 r27 §4.2 distinguishes fresh and preserved food classes.
     let expected: BTreeMap<&str, &[&str]> = BTreeMap::from([
-        ("oats", &["food"][..]),
+        ("oats", &["food", "animal_feed"][..]),
         ("barley", &["food"][..]),
         ("oatmeal", &["food", "flour"][..]),
         ("barley_flour", &["food", "flour"][..]),
-        ("husks", &["husks"][..]),
+        ("husks", &["husks", "animal_feed"][..]),
         ("peas_beans", &["food"][..]),
         ("vegetables", &["food"][..]),
         ("apples", &["food"][..]),
@@ -380,7 +385,8 @@ fn shipped_goods_have_the_owner_approved_tags() {
         ),
         ("peat", &["fuel"][..]),
         ("brushwood", &["wood", "fuel"][..]),
-        ("straw", &["straw"][..]),
+        ("straw", &["straw", "animal_feed"][..]),
+        ("hay", &["animal_feed"][..]),
         ("hewn_timber_hard", &["timber"][..]),
         ("cattle", &["herd"][..]),
         ("pigs", &["herd"][..]),

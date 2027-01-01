@@ -5,6 +5,7 @@ use super::{
     PlaceState, Rules, TradeCounters, advance, assign_after_losses, assign_market_load,
     missing_data, pace_of, slaughter_yield, species_of, trade, whole,
 };
+use crate::herd_condition::{Conditions, Group, HerdTransfer};
 use crate::last_person_assets::nobody_left;
 
 #[cfg(test)]
@@ -208,17 +209,13 @@ fn wear(
     Ok(())
 }
 
-/// Records units lost because nothing at the place could take them, on the place's and the pop's counters.
-pub(crate) fn record_loss(
+/// Records units lost at a place on its counters.
+pub(crate) fn record_place_loss(
     rules: &Rules,
     place: &mut PlaceState,
-    pop: usize,
     good: usize,
     units: u64,
 ) -> Result<(), DataError> {
-    if units == 0 {
-        return Ok(());
-    }
     place.counters.current.losses = place
         .counters
         .current
@@ -231,7 +228,21 @@ pub(crate) fn record_loss(
         good,
         units,
         "counters.lost",
-    )?;
+    )
+}
+
+/// Records units lost because nothing at the place could take them, on the place's and the pop's counters.
+pub(crate) fn record_loss(
+    rules: &Rules,
+    place: &mut PlaceState,
+    pop: usize,
+    good: usize,
+    units: u64,
+) -> Result<(), DataError> {
+    if units == 0 {
+        return Ok(());
+    }
+    record_place_loss(rules, place, good, units)?;
     let counters = &mut place.pops[pop].counters.current;
     counters.losses = counters
         .losses
@@ -349,9 +360,13 @@ pub(super) fn unload(
     }
     let mut cargo_age = expedition.cargo_spoilage.clone();
     let mut supply_age = expedition.food.supply_spoilage.clone();
-    let mut held = vec![0_u64; rules.herd_species.len()];
+    let mut animals = (
+        expedition.cargo.clone(),
+        expedition.fleece.clone(),
+        expedition.conditions.clone(),
+    );
+    let mut held = vec![HerdTransfer::default(); rules.herd_species.len()];
     let mut unloaded_animals = vec![false; rules.herd_species.len()];
-    let mut held_fleece = BTreeMap::new();
     for good in 0..rules.goods.len() {
         let units = expedition.cargo[good]
             .checked_add(expedition.supplies[good])
@@ -361,14 +376,17 @@ pub(super) fn unload(
         }
         if let Some(species) = species_of(rules, good) {
             unloaded_animals[species] = true;
-            let name = &rules.herd_species[species].animal;
-            let fleece = expedition.fleece.get(name).copied().unwrap_or(0);
-            let (left, left_fleece) =
-                trade::place_head(rules, place, trader, species, units, fleece)?;
-            held[species] = left;
-            if left_fleece > 0 {
-                held_fleece.insert(name.clone(), left_fleece);
+            let carried = expedition.cargo[good];
+            let mut arriving = Group {
+                species,
+                name: &rules.herd_species[species].animal,
+                heads: &mut animals.0[good],
+                fleece: &mut animals.1,
+                conditions: &mut animals.2,
             }
+            .take(carried)?;
+            arriving.join(HerdTransfer::healthy(units - carried, 0))?;
+            held[species] = trade::place_head(rules, place, trader, species, arriving)?;
             continue;
         }
         let key = u32::try_from(good)
@@ -402,7 +420,10 @@ pub(super) fn unload(
         }
     }
     if nobody {
-        let slaughtered = std::mem::replace(&mut held, vec![0; rules.herd_species.len()]);
+        let slaughtered = std::mem::replace(
+            &mut held,
+            vec![HerdTransfer::default(); rules.herd_species.len()],
+        );
         let overflow = || missing_data("trade.slaughter".to_owned(), "yield overflow");
         for good in 0..rules.goods.len() {
             let units = slaughter_yield(rules, &slaughtered, good).ok_or_else(overflow)?;
@@ -418,29 +439,36 @@ pub(super) fn unload(
             }
         }
     }
-    let held_on_offer = held.clone();
+    let mut held_on_offer = held.iter().map(|held| held.heads).collect::<Vec<_>>();
     // A head no job wanted and no herd had room for stays with the trader on offer at the place, slaughtered after the set time.
-    if held.iter().any(|head| *head > 0) {
+    if held.iter().any(|held| held.heads > 0) {
         let number = counters
             .jobs
             .checked_add(1)
             .ok_or_else(|| missing_data("trade.jobs".to_owned(), "job numbers are used up"))?;
         counters.jobs = number;
-        place.trade.jobs.push(Job {
+        let mut job = Job {
             number,
             pop: expedition.trader,
             kind: JobKind::Held {
-                origin: held.clone(),
+                origin: held_on_offer.clone(),
             },
             made: now,
             need_goods: vec![0; rules.goods.len()],
             need_animals: vec![0; rules.herd_species.len()],
             stock: vec![0; rules.goods.len()],
-            animals: held,
-            fleece: held_fleece,
+            animals: vec![0; rules.herd_species.len()],
+            fleece: BTreeMap::new(),
+            conditions: Conditions::default(),
             hands: None,
             given_up: Some(now),
-        });
+        };
+        for (species, held) in held.into_iter().enumerate() {
+            let starved = job.herd(rules, species).put(held)?;
+            crate::herd_condition::record_starved(rules, place, None, species, starved)?;
+        }
+        held_on_offer.clone_from(&job.animals);
+        place.trade.jobs.push(job);
     }
     mark_unloaded_animals(rules, place, &unloaded_animals, held_on_offer, locks)?;
     for vehicle in &expedition.vehicles {

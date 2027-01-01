@@ -170,6 +170,7 @@ fn ck713_only_the_owners_free_people_come() {
         stock: vec![],
         animals: vec![],
         fleece: BTreeMap::new(),
+        conditions: herd_condition::Conditions::default(),
         hands: Some(Hands {
             pop: 0,
             count: 1,

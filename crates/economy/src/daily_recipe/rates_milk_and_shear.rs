@@ -343,13 +343,20 @@ pub fn accrue_milk(
             let batches = milked
                 .div(&batch_heads)
                 .div(&Fraction::integer(u128::from(days)));
+            let gives = crate::herd_condition::share_pm(
+                building.recipe_state.conditions.points(species),
+                crate::herd_condition::Give::Milk,
+            );
             let mut nominal = std::collections::BTreeMap::new();
             for (id, amount) in &recipe.outputs_milli {
                 nominal.insert(
                     id.clone(),
                     batches
                         .mul(&Fraction::integer(u128::from(*amount)))
-                        .mul(&Fraction::ratio(u128::from(seasons[index]), 1000)),
+                        .mul(&Fraction::ratio(
+                            u128::from(seasons[index]) * u128::from(gives),
+                            1_000_000,
+                        )),
                 );
             }
             let assigned = attribute_outputs(&mut next_work[method_index], &used, &nominal)

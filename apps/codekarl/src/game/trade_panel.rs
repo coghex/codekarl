@@ -440,6 +440,7 @@ mod tests {
             }],
             cargo: cargo.clone(),
             fleece: std::collections::BTreeMap::new(),
+            conditions: ck_economy::herd_condition::Conditions::default(),
             supplies: supplies.clone(),
             food: ck_economy::food_expedition::FoodRoster::default(),
             gone: false,
@@ -457,6 +458,7 @@ mod tests {
             market_departure_bought: cargo.clone(),
             market_departure_supplies: supplies.clone(),
             received_fleece: std::collections::BTreeMap::new(),
+            received_conditions: ck_economy::herd_condition::Conditions::default(),
             cargo_spoilage: ck_economy::spoilage::Ages::default(),
             leg: 0,
             done: ExactRatio::from_signed(1, 3),
@@ -508,6 +510,7 @@ mod tests {
             stock: vec![0; goods],
             animals: vec![0; species],
             fleece: std::collections::BTreeMap::new(),
+            conditions: ck_economy::herd_condition::Conditions::default(),
             hands: None,
             given_up: None,
         }

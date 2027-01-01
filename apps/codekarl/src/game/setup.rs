@@ -531,7 +531,10 @@ fn prepare_inner(
                 (state, storage, opening_handoff)
             }
         };
-        for line in opening_handoff.iter().flat_map(|handoff| &handoff.staffing) {
+        for line in opening_handoff
+            .iter()
+            .flat_map(|handoff| handoff.staffing.iter().chain(&handoff.herds))
+        {
             log(Level::Info, format!("economy start: {line}"));
         }
         // The cached people part is the character opening; disease and cold use the current rules and seeded weather.

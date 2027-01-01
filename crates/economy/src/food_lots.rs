@@ -9,12 +9,8 @@ use std::{
 };
 
 use crate::{
-    BuildingState, DataError, PlaceState, Rules, TasteSnapshot,
-    contracts::PlaceEstateLocks,
-    diet_classes,
-    food_plan::GrainPlace,
-    food_targets, missing_data,
-    swap::{single_owner_index, wide_shares},
+    BuildingState, DataError, PlaceState, Rules, TasteSnapshot, contracts::PlaceEstateLocks,
+    diet_classes, food_plan::GrainPlace, food_targets, missing_data, swap::single_owner_index,
 };
 
 /// Units by building, household and good.
@@ -85,7 +81,10 @@ impl FoodLots {
                     lots.units[at] = free;
                     continue;
                 }
-                let parts = wide_shares(u128::from(free), shares)
+                let key = u32::try_from(good)
+                    .map_err(|_| missing_data("market.food".into(), "good index overflow"))?;
+                let fed = building.recipe_state.fed_units.get(&key);
+                let parts = crate::stored_feed::left_of(fed, free.into(), shares)
                     .map_err(|problem| missing_data("market.food".into(), problem))?;
                 for (pop, part) in parts.into_iter().enumerate() {
                     let at = lots.at(index, pop, good);

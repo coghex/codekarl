@@ -165,6 +165,7 @@ fn joint_daily_path_plans_a_farm_move_on_its_winter_day() {
             seed: 0,
             latitudes: &BTreeMap::new(),
             marriage_law: false,
+            grazing: crate::grazing::GrazingAccess::all_open(),
         },
     )
     .unwrap();

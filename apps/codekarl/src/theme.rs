@@ -816,6 +816,7 @@ mod tests {
             ("oatmeal", "oats"),
             ("barley_flour", "barley"),
             ("husks", "straw"),
+            ("hay", "straw"),
             ("bird_game", "seabirds"),
             ("butter", "cow_milk"),
             ("buttermilk", "cow_milk"),

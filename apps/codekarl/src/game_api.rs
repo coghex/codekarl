@@ -2212,10 +2212,26 @@ fn building_table(building: &BuildingView) -> ConfigValue {
                     .herds
                     .iter()
                     .map(|herd| {
+                        let [milk, births, meat, tallow] = herd.state.gives_pm;
+                        let fed_pm = herd.state.fed_pm;
                         table([
                             ("species", text(&herd.species)),
                             ("head", integer(herd.head)),
                             ("maximum", integer(herd.maximum)),
+                            ("condition", integer(u64::from(herd.state.condition))),
+                            ("milk_pm", integer(milk)),
+                            ("births_pm", integer(births)),
+                            ("meat_pm", integer(meat)),
+                            ("tallow_pm", integer(tallow)),
+                            ("starved", integer(u64::from(herd.state.starved))),
+                            ("common_pm", integer(u64::from(herd.state.common_pm))),
+                            ("stored_pm", integer(u64::from(herd.state.stored_pm))),
+                            (
+                                "fed_pm",
+                                fed_pm.map_or(ConfigValue::Bool(false), |fed| {
+                                    integer(u64::from(fed))
+                                }),
+                            ),
                         ])
                     })
                     .collect(),
@@ -2225,6 +2241,16 @@ fn building_table(building: &BuildingView) -> ConfigValue {
         (
             "store_capacity_l",
             integer(building.store_capacity_ml / 1000),
+        ),
+        (
+            "open_feed",
+            ConfigValue::Array(
+                building
+                    .open_feed
+                    .iter()
+                    .map(|(good, grams)| table([("good", text(good)), ("grams", integer(*grams))]))
+                    .collect(),
+            ),
         ),
         ("wage", integer(building.wage)),
         (
@@ -4363,9 +4389,18 @@ mod tests {
                     species: "cattle".to_owned(),
                     head: 27,
                     maximum: 36,
+                    state: crate::game::view::HerdStateView {
+                        condition: 625,
+                        fed_pm: Some(812),
+                        common_pm: 112,
+                        stored_pm: 300,
+                        gives_pm: [750, 625, 875, 740],
+                        starved: 2,
+                    },
                 }],
                 store_used_ml: 1_500,
                 store_capacity_ml: 3_500_000,
+                open_feed: vec![("straw".to_owned(), 12_500)],
                 storage_method: None,
                 storage_owner_type: None,
                 storage_receipt_limit_ml: None,
@@ -4549,6 +4584,13 @@ mod tests {
         };
         assert_eq!(item["amount"], text("93/5"));
         assert_eq!(farm["store_used_l"], ConfigValue::Integer(1));
+        let ConfigValue::Array(open) = &farm["open_feed"] else {
+            panic!("an array");
+        };
+        let ConfigValue::Table(straw) = &open[0] else {
+            panic!("a table");
+        };
+        assert_eq!(straw["grams"], ConfigValue::Integer(12_500));
         let ConfigValue::Array(offers) = &farm["offers"] else {
             panic!("an offer array");
         };
@@ -4573,6 +4615,19 @@ mod tests {
         let ConfigValue::Table(cattle) = &herds[0] else {
             panic!("a table");
         };
+        for (key, value) in [
+            ("condition", 625),
+            ("fed_pm", 812),
+            ("common_pm", 112),
+            ("stored_pm", 300),
+            ("milk_pm", 750),
+            ("births_pm", 625),
+            ("meat_pm", 875),
+            ("tallow_pm", 740),
+            ("starved", 2),
+        ] {
+            assert_eq!(cattle[key], ConfigValue::Integer(value), "{key}");
+        }
         assert_eq!(cattle["maximum"], ConfigValue::Integer(36));
     }
 

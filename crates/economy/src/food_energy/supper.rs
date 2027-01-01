@@ -529,7 +529,7 @@ impl Table<'_> {
             .map(|((all, own), good)| all.checked_sub(if good.kcal == 0 { 0 } else { *own }))
             .collect::<Option<Vec<_>>>()?;
         let room = Room {
-            people: home.workers.checked_add(home.dependents)?,
+            home: crate::HomeSize::of(rules, home).ok()?,
             kept: &kept,
         };
         let mut reach = self.reach(place, evening, pop)?;
@@ -613,7 +613,7 @@ impl Table<'_> {
             *kept = kept.checked_add(opened.saturating_sub(own))?;
         }
         let room = Room {
-            people: home.workers.checked_add(home.dependents)?,
+            home: crate::HomeSize::of(rules, home).ok()?,
             kept: &kept,
         };
         let before = meal.plate.kcal.clone();

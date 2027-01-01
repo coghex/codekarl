@@ -183,6 +183,7 @@ fn joint_projection_milks_only_each_months_survivors() {
             grazing_pm: 0,
             birth_season_pm: 0,
             care: &ExactRatio::ONE,
+            condition_pm: 1000,
             birth_carry: 0,
             death_carry: carry,
         })
@@ -544,7 +545,9 @@ fn herd_growth_value_is_signed_and_scales_with_room() {
         .find(|method| method.herding.as_deref() == Some("cattle"))
         .unwrap();
     let prices = vec![1000; rules.goods.len()];
-    let value = monthly_herding_value(&rules, farm, &prices, method, Some("pasture")).unwrap();
+    let healthy = crate::herd_condition::Conditions::default();
+    let value =
+        monthly_herding_value(&rules, farm, &prices, method, Some("pasture"), &healthy).unwrap();
     assert!(!value.negative);
     assert_eq!(value.magnitude, Fraction::ratio(1225, 2));
     let cattle = rules
@@ -564,7 +567,8 @@ fn herd_growth_value_is_signed_and_scales_with_room() {
         .iter()
         .find(|method| method.herding.as_deref() == Some("cattle"))
         .unwrap();
-    let value = monthly_herding_value(&rules, farm, &prices, method, Some("pasture")).unwrap();
+    let value =
+        monthly_herding_value(&rules, farm, &prices, method, Some("pasture"), &healthy).unwrap();
     assert!(value.negative);
     assert_eq!(value.magnitude, Fraction::ratio(175, 2));
 }
@@ -622,5 +626,86 @@ fn joint_projection_accumulates_mature_loss_when_ramped_output_is_zero() {
     assert_eq!(
         projected.lost_mature_by_level[0][oats],
         projected.lost_mature[oats]
+    );
+}
+
+#[test]
+fn ck886_a_thin_flock_is_worth_its_own_births_in_growth_profit_and_wages() {
+    use crate::herd_condition::{Condition, Conditions};
+    let rules = crate::fixtures::shipped();
+    let farm = rules
+        .buildings
+        .iter()
+        .find(|kind| kind.id == "farm")
+        .unwrap();
+    let at = |animal: &str| {
+        let species = rules.herd_species.iter();
+        species.clone().position(|species| species.animal == animal)
+    };
+    let sheep = at("sheep").unwrap();
+    let herds = |method: &Method| method.herding.as_deref() == Some("sheep");
+    let index = farm.methods.iter().position(herds).unwrap();
+    let conditions = |points| {
+        let mut conditions = Conditions::default();
+        let condition = Condition {
+            points,
+            ..Default::default()
+        };
+        conditions.set(sheep, condition);
+        conditions
+    };
+    // A thousand sheep gain 720, 120 and lose 80 a year.
+    let prices = vec![1000; rules.goods.len()];
+    let value = |points| {
+        let method = &farm.methods[index];
+        let conditions = conditions(points);
+        monthly_herding_value(&rules, farm, &prices, method, Some("pasture"), &conditions).unwrap()
+    };
+    let (healthy, thin, starved) = (value(1_000_000), value(500_000), value(250_000));
+    assert!(!healthy.negative && !thin.negative && starved.negative);
+    let times = |value: &SignedFraction, by| value.magnitude.mul(&Fraction::integer(by));
+    assert_eq!(times(&thin, 6), healthy.magnitude);
+    assert_eq!(times(&starved, 9), healthy.magnitude);
+    let quality = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+    let earns = |points| {
+        let mut place = crate::fixtures::place(&rules, 1);
+        place.pops[0].kind = "peasant".into();
+        place.prices_milli.fill(1000);
+        let animal = crate::fixtures::good(&rules, "sheep");
+        place.prices_milli[animal] = 1_000_000;
+        let slot = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+        let building = &mut place.buildings[slot];
+        building.method_levels = vec![0; farm.methods.len()];
+        building.method_levels[index] = 1;
+        crate::tests::sync_levels(&rules, building);
+        building.level_records[0].ground = Some("pasture".into());
+        building.herds = vec![0; rules.herd_species.len()];
+        building.herds[sheep] = 10;
+        building.recipe_state.conditions = conditions(points);
+        building.wage_offers.insert("peasant_labour".into(), 1000);
+        let building = &place.buildings[slot];
+        let profit = monthly_level_profit(
+            &rules,
+            &place.pops,
+            &place.prices_milli,
+            building,
+            farm,
+            &building.level_records[0],
+            &[0],
+            4,
+            &quality,
+            &place.waters,
+        )
+        .unwrap();
+        commit_wage_offers(&rules, &mut place, None, 4, &quality).unwrap();
+        (profit, place.buildings[slot].wage_offers["peasant_labour"])
+    };
+    let [healthy, thin, starved] = [1_000_000, 500_000, 250_000].map(earns);
+    for (more, less) in [(&healthy, &thin), (&thin, &starved)] {
+        assert_eq!(more.0.cmp(&less.0), Ordering::Greater);
+    }
+    assert!(
+        healthy.1 > thin.1 && thin.1 >= starved.1,
+        "{healthy:?} {thin:?}"
     );
 }

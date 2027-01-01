@@ -6,6 +6,7 @@ use super::super::consumption::{
 };
 use super::*;
 use crate::manure::MANURE;
+use ck_sim::exact_ratio::ExactRatio;
 
 const FUELS: [&str; 3] = ["hardwood", MANURE, "tallow"];
 
@@ -57,7 +58,7 @@ fn the_year_before_dries_manure_from_its_first_day_and_hands_the_rest_to_play() 
         }
         assert_eq!(made[..14], [0; 14]);
         assert_eq!(made[14..], bundles, "{start:?} with {staffed} herders");
-        production.hand_over(&mut place);
+        assert!(production.hand_over(&rules, &mut place).is_empty());
         let drying = &place.buildings[0].recipe_state.drying;
         assert_eq!(drying.is_empty(), staffed == 0);
         assert!(drying.valid());
@@ -149,6 +150,59 @@ fn the_year_before_opens_no_manure_for_an_extra_fire() {
         assert_eq!(draw.ledger.household_opened[good(&rules, id)], opened);
         assert_eq!(history.pops[0].hearth, hearth);
     }
+}
+
+#[test]
+fn ck886_the_dung_of_each_day_is_that_of_the_animals_left_and_the_old_goes_on_drying() {
+    let mut rules = roomy();
+    rules.grazing_pm = vec![0; 12];
+    let manure = good(&rules, MANURE);
+    let mut cattle = rules.herd_species.iter();
+    let cattle = cattle.position(|item| item.animal == "cattle").unwrap();
+    let mut place = herd_farm(&rules, 100, 4);
+    let start = date(769, 10, 1, 0);
+    let mut production = Production::new(&rules, &place, start).unwrap();
+    // What so many cattle give in a day at this part of the herders' work.
+    let gathered = |heads: u64, part: &ExactRatio| {
+        let place = herd_farm(&rules, heads, 4);
+        let building = &place.buildings[0];
+        let def = rules.buildings.iter().find(|kind| kind.id == "farm");
+        let pools = crate::building_job_pools(def.unwrap(), building).unwrap();
+        let staffed = [&ExactRatio::from(4_u64) * part];
+        let yearly =
+            crate::manure::yearly_milli(&rules, def.unwrap(), building, &pools, &staffed, 1, 1000);
+        crate::manure::day_parts(yearly.unwrap(), 365).unwrap()
+    };
+    let (whole, half) = (ExactRatio::ONE, ExactRatio::from_unsigned(1, 2));
+    let mut expected = crate::manure::Drying::default();
+    // An ordinary day, a day of digging on which three of the hundred starve, an ordinary one, and one that takes the rest.
+    for (day, points, part, left) in [
+        (1, 1_000_000, &whole, 100),
+        (2, 200_000, &half, 97),
+        (3, 1_000_000, &whole, 97),
+        (4, 20_000, &whole, 0),
+        (5, 1_000_000, &whole, 0),
+    ] {
+        let condition = crate::herd_condition::Condition {
+            points,
+            ..Default::default()
+        };
+        if production.herds[0].heads()[cattle] > 0 {
+            production.herds[0].conditions.set(cattle, condition);
+        }
+        production.work_left[0] = part.clone();
+        let today = date(769, 10, day, 0);
+        let building = &place.buildings[0];
+        let output = production.day(&rules, building, &land(1000), 0, today);
+        assert_eq!(production.herds[0].heads()[cattle], left, "{day}");
+        let parts = if left == 0 { 0 } else { gathered(left, part) };
+        assert_eq!(output.unwrap()[manure], expected.advance(parts).unwrap());
+    }
+    assert!(gathered(97, &half) < gathered(97, &whole));
+    assert!(gathered(97, &whole) < gathered(100, &whole));
+    assert_eq!(production.hand_over(&rules, &mut place).len(), 1);
+    assert_eq!(place.buildings[0].recipe_state.drying, expected);
+    assert!(!expected.is_empty());
 }
 
 /// The homes' night soil in the year before (CK-875): into the home's store, then where its surplus goes, and the rest is lost.

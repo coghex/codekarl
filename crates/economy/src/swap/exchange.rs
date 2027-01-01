@@ -1,10 +1,11 @@
 //! Exchange settlement, inventory movement and funded receipts.
 
 use super::{Book, HerdWants, RoutedReceipt};
+use crate::herd_condition::HerdTransfer;
 use crate::home_goods::HomeParts;
 use crate::{
     DataError, PlaceState, Rules, missing_data, pop_store_limits, receive_building, receive_pop,
-    trade, volume_used,
+    trade,
 };
 
 pub(crate) struct Exchange<'a> {
@@ -51,14 +52,15 @@ impl Exchange<'_> {
         }
         let people = Self::people(place, pop)?;
         let stock = crate::pop_occupied_stock(self.rules, &place.pops[pop])?;
-        let (good_cap, capacity) = pop_store_limits(self.rules, people, good_index)?;
+        let (good_cap, _) = pop_store_limits(self.rules, people, good_index)?;
         let by_limit = u128::from(good_cap.saturating_sub(stock[good_index]));
         if self.rules.goods[good_index].stacked_outside {
             return Ok(by_limit);
         }
         let volume = u128::from(self.rules.goods[good_index].volume_ml);
         // A store that is full or over its volume takes nothing, a good that takes no room included (rule 13).
-        let free = capacity.saturating_sub(volume_used(self.rules, &stock, None)?);
+        let home = crate::HomeSize::of(self.rules, &place.pops[pop])?;
+        let free = home.free_ml(self.rules, &stock)?;
         if free == 0 {
             return Ok(0);
         }
@@ -84,7 +86,7 @@ impl Exchange<'_> {
         pop: usize,
         good: usize,
         units: u64,
-        fleece: u64,
+        animals: HerdTransfer,
         mut age: crate::spoilage::Ages,
         to_building: Option<usize>,
         route: Option<crate::budget::Route>,
@@ -103,7 +105,7 @@ impl Exchange<'_> {
                     pop,
                     good,
                     units,
-                    fleece,
+                    animals,
                     &mut age,
                     to_building,
                 )
@@ -112,10 +114,10 @@ impl Exchange<'_> {
                     building_input: 0,
                 });
         };
-        if self.live(good).is_none() && fleece != 0 {
+        if animals.heads != if self.live(good).is_some() { units } else { 0 } {
             return Err(missing_data(
                 "swap.fleece".into(),
-                "fleece accompanies a non-animal good",
+                "the animals are not those of the good",
             ));
         }
         if route.units != u128::from(units) {
@@ -128,18 +130,16 @@ impl Exchange<'_> {
         let mut remaining_age_units = units;
         let age_key = u32::try_from(good)
             .map_err(|_| missing_data("swap.spoilage".into(), "good index overflow"))?;
-        let mut remaining_heads = units;
-        let mut remaining_fleece = fleece;
+        let mut arriving = animals;
+        // What one payment brings to one herd or job joins it at once.
+        let mut coming = std::collections::BTreeMap::<(bool, usize, usize), HerdTransfer>::new();
         for (destination, amount) in route.deliveries {
             let amount = u64::try_from(amount)
                 .map_err(|_| missing_data("swap.route".into(), "receipt exceeds u64"))?;
             let carried = if self.live(good).is_some() {
-                let carried = crate::herd::fleece_share(remaining_fleece, remaining_heads, amount)?;
-                remaining_heads -= amount;
-                remaining_fleece -= carried;
-                carried
+                arriving.split(amount)?
             } else {
-                0
+                HerdTransfer::default()
             };
             if self.live(good).is_none() {
                 match &destination {
@@ -229,7 +229,7 @@ impl Exchange<'_> {
                 | crate::budget::Destination::Clothing
                 | crate::budget::Destination::Household(_)
                 | crate::budget::Destination::Mend { .. } => {
-                    if carried != 0 {
+                    if carried.heads != 0 {
                         return Err(missing_data(
                             "swap.fleece".into(),
                             "live animal routed to a household store",
@@ -257,20 +257,17 @@ impl Exchange<'_> {
                         })?;
                     }
                 }
-                crate::budget::Destination::Job { job, good, species } => {
-                    let job = &mut place.trade.jobs[job];
+                crate::budget::Destination::Job {
+                    job: index,
+                    good,
+                    species,
+                } => {
+                    let job = &mut place.trade.jobs[index];
                     if let Some(species) = species {
-                        if carried > 0 {
-                            let name = &self.rules.herd_species[species].animal;
-                            let total = job.fleece.entry(name.clone()).or_default();
-                            *total = total.checked_add(carried).ok_or_else(|| {
-                                missing_data("swap.fleece".into(), "fleece overflow")
-                            })?;
-                        }
-                        job.animals[species] =
-                            job.animals[species].checked_add(amount).ok_or_else(|| {
-                                missing_data("swap.route".into(), "job animals overflow")
-                            })?;
+                        coming
+                            .entry((false, index, species))
+                            .or_default()
+                            .join(carried)?;
                     } else {
                         job.stock[good] = job.stock[good].checked_add(amount).ok_or_else(|| {
                             missing_data("swap.route".into(), "job stock overflow")
@@ -281,7 +278,7 @@ impl Exchange<'_> {
                     }
                 }
                 crate::budget::Destination::BuildingInput { building, good } => {
-                    if carried != 0 {
+                    if carried.heads != 0 {
                         return Err(missing_data(
                             "swap.route".into(),
                             "animal routed to building input",
@@ -303,32 +300,30 @@ impl Exchange<'_> {
                 crate::budget::Destination::Herd {
                     building, species, ..
                 } => {
-                    if carried > 0 {
-                        let name = &self.rules.herd_species[species].animal;
-                        let total = place.buildings[building]
-                            .recipe_state
-                            .fleece
-                            .entry(name.clone())
-                            .or_default();
-                        *total = total
-                            .checked_add(carried)
-                            .ok_or_else(|| missing_data("swap.fleece".into(), "fleece overflow"))?;
-                    }
-                    place.buildings[building].herds[species] = place.buildings[building].herds
-                        [species]
-                        .checked_add(amount)
-                        .ok_or_else(|| missing_data("swap.route".into(), "herd overflow"))?;
+                    coming
+                        .entry((true, building, species))
+                        .or_default()
+                        .join(carried)?;
                     herds[building][pop][species] = herds[building][pop][species]
                         .checked_sub(amount)
                         .ok_or_else(|| missing_data("swap.route".into(), "herd want underflow"))?;
                 }
             }
         }
-        if self.live(good).is_some() && (remaining_heads != 0 || remaining_fleece != 0) {
+        if arriving.heads != 0 {
             return Err(missing_data(
                 "swap.fleece".into(),
                 "animal route did not deliver the whole hold",
             ));
+        }
+        for ((herd, index, species), coming) in coming {
+            let starved = if herd {
+                place.buildings[index].put_heads(self.rules, species, coming)?
+            } else {
+                let job = &mut place.trade.jobs[index];
+                job.herd(self.rules, species).put(coming)?
+            };
+            crate::herd_condition::record_starved(self.rules, place, Some(pop), species, starved)?;
         }
         book.funded.as_mut().expect("funded route has a book")[pop] = route.rows;
         Ok(routed)
@@ -402,10 +397,9 @@ impl Exchange<'_> {
         pop: usize,
         good: usize,
         units: u64,
-    ) -> Result<(u64, crate::spoilage::Ages), DataError> {
+    ) -> Result<(HerdTransfer, crate::spoilage::Ages), DataError> {
         if let Some(species) = self.live(good) {
-            let name = &self.rules.herd_species[species].animal;
-            let mut fleece = 0_u64;
+            let mut leaving = HerdTransfer::default();
             if source == 0 {
                 // An animal the pop's given-up jobs have on offer, the oldest job's first (11b.1).
                 let mut left = units;
@@ -416,15 +410,7 @@ impl Exchange<'_> {
                         0
                     };
                     if taken > 0 {
-                        if let Some(total) = job.fleece.get_mut(name) {
-                            let carried =
-                                crate::herd::fleece_share(*total, job.animals[species], taken)?;
-                            *total -= carried;
-                            fleece = fleece.checked_add(carried).ok_or_else(|| {
-                                missing_data("swap.fleece".into(), "fleece overflow")
-                            })?;
-                        }
-                        job.animals[species] -= taken;
+                        leaving.join(job.herd(self.rules, species).take(taken)?)?;
                     }
                     left -= taken;
                 }
@@ -434,7 +420,7 @@ impl Exchange<'_> {
                         "a pop offers an animal no given-up job holds",
                     ));
                 }
-                return Ok((fleece, crate::spoilage::Ages::default()));
+                return Ok((leaving, crate::spoilage::Ages::default()));
             }
             // An animal given leaves its herd, which only a building holds; the herd keeps the head count.
             let building = source
@@ -466,14 +452,8 @@ impl Exchange<'_> {
                     "held herd cannot be spent",
                 ));
             }
-            if let Some(total) = building.recipe_state.fleece.get_mut(name) {
-                fleece = crate::herd::fleece_share(*total, heads, units)?;
-                *total -= fleece;
-            }
-            building.herds[species] = heads.checked_sub(units).ok_or_else(|| {
-                missing_data("swap.parts".to_owned(), "herd head count underflow")
-            })?;
-            return Ok((fleece, crate::spoilage::Ages::default()));
+            let leaving = building.take_heads(self.rules, species, units)?;
+            return Ok((leaving, crate::spoilage::Ages::default()));
         }
         if source == 0 {
             // Its store first, then its accounts (rule 13).
@@ -486,7 +466,7 @@ impl Exchange<'_> {
             }
             let mut age = crate::spoilage::Ages::default();
             parts.take(place, pop, good, 0, &mut age)?;
-            return Ok((0, age));
+            return Ok((HerdTransfer::default(), age));
         }
         let building = &mut place.buildings[source - 1];
         let held = building
@@ -540,7 +520,7 @@ impl Exchange<'_> {
         } else {
             building.recipe_state.stock_spoilage = source_age;
         }
-        Ok((0, age))
+        Ok((HerdTransfer::default(), age))
     }
 
     /// Receives one side of a trade at that side's place. What the pop gets for its jobs goes straight to the oldest job that lacks it
@@ -556,18 +536,18 @@ impl Exchange<'_> {
         pop: usize,
         good: usize,
         units: u64,
-        fleece: u64,
+        animals: HerdTransfer,
         age: &mut crate::spoilage::Ages,
         to_building: Option<usize>,
     ) -> Result<u64, DataError> {
         if let Some(species) = self.live(good) {
-            Self::receive_head(self.rules, place, herds, pop, species, units, fleece)?;
+            Self::receive_head(self.rules, place, herds, pop, species, animals)?;
             return Ok(0);
         }
-        if fleece != 0 {
+        if animals.heads != 0 {
             return Err(missing_data(
                 "swap.fleece".into(),
-                "fleece accompanies a non-animal good",
+                "animals accompany another good",
             ));
         }
         let key = u32::try_from(good)
@@ -638,58 +618,33 @@ impl Exchange<'_> {
         herds: &mut HerdWants,
         pop: usize,
         species: usize,
-        units: u64,
-        mut fleece: u64,
+        mut arriving: HerdTransfer,
     ) -> Result<(), DataError> {
         // A head goes first to the trader's oldest job that still lacks the species (11b.1 rule 1).
-        let mut left = units;
-        let name = &rules.herd_species[species].animal;
+        let mut starved = 0;
         for job in &mut place.trade.jobs {
-            let taken = job.animal_lack(species).min(left);
+            let taken = job.animal_lack(species).min(arriving.heads);
             if job.pop as usize == pop && taken > 0 {
-                let carried = crate::herd::fleece_share(fleece, left, taken)?;
-                fleece -= carried;
-                let total = job.fleece.entry(name.clone()).or_default();
-                *total = total
-                    .checked_add(carried)
-                    .ok_or_else(|| missing_data("swap.fleece".into(), "fleece overflow"))?;
-                job.animals[species] += taken;
-                left -= taken;
+                starved += job.herd(rules, species).put(arriving.split(taken)?)?;
             }
         }
         for (building, wants) in place.buildings.iter_mut().zip(herds.iter_mut()) {
-            if left == 0 {
+            if arriving.heads == 0 {
                 break;
             }
-            let taken = wants[pop][species].min(left);
+            let taken = wants[pop][species].min(arriving.heads);
             if taken == 0 {
                 continue;
             }
-            let carried = crate::herd::fleece_share(fleece, left, taken)?;
-            fleece -= carried;
-            let total = building
-                .recipe_state
-                .fleece
-                .entry(name.clone())
-                .or_default();
-            *total = total
-                .checked_add(carried)
-                .ok_or_else(|| missing_data("swap.fleece".into(), "fleece overflow"))?;
-            let herd = building.herds.get_mut(species).ok_or_else(|| {
-                missing_data("swap.pair".to_owned(), "a want has no herd to receive it")
-            })?;
-            *herd = herd
-                .checked_add(taken)
-                .ok_or_else(|| missing_data("herds".to_owned(), "herd count overflow"))?;
+            starved += building.put_heads(rules, species, arriving.split(taken)?)?;
             wants[pop][species] -= taken;
-            left -= taken;
         }
-        if left != 0 {
+        if arriving.heads != 0 {
             return Err(missing_data(
                 "swap.pair".to_owned(),
                 "an animal arrived that no job or herd of the pop wants",
             ));
         }
-        Ok(())
+        crate::herd_condition::record_starved(rules, place, Some(pop), species, starved)
     }
 }

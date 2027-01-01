@@ -47,20 +47,26 @@ pub fn replay_world(
     }
     crate::validate_food_state(rules, state)?;
     crate::validate_fuel_state(rules, state)?;
+    // The common ground is shared once among the opening's herds, and each place then uses no more than its part (CK-880).
+    let lands = inputs
+        .iter()
+        .map(|input| (input.place_id.to_owned(), input.land.clone()));
+    let common = crate::common_grazing::year_before(rules, &state.places, &lands.collect(), start)?;
     let mut next = state.clone();
     // Collect even the errors in indexed order so the same place reports first
     // regardless of completion order. No worker owns a piece of the live state.
     let results: Vec<_> = next
         .places
         .par_iter_mut()
-        .zip(inputs.par_iter())
-        .map(|(place, input)| finish_place(rules, place, input, start))
+        .zip(inputs.par_iter().zip(&common))
+        .map(|(place, (input, common))| finish_place(rules, place, input, common, start))
         .collect();
-    let (places, ledgers) = results
+    let (places, ends): (Vec<_>, Vec<_>) = results
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .unzip();
+    let (ledgers, herds): (Vec<_>, Vec<_>) = ends.into_iter().unzip();
     crate::validate_food_state(rules, &next)?;
     crate::validate_fuel_state(rules, &next)?;
     state.places = next.places;
@@ -69,6 +75,7 @@ pub fn replay_world(
             rule_version: OPENING_STOCKS_RULE_VERSION,
             places,
             staffing: Vec::new(),
+            herds: herds.concat(),
         },
         ledgers,
     ))
@@ -96,6 +103,7 @@ fn validate_structural_place(rules: &Rules, place: &PlaceState) -> Result<(), Da
         if !clean_stock(rules, &pop.stock, &pop.consumption.stock_spoilage)
             || pop.consumption.hearth_milli != 0
             || pop.consumption.night_soil_kcal != 0
+            || !pop.consumption.open_feed.is_empty()
             || pop.clothing_state.balance_tenths != 0
             || !clean_counters(&pop.counters.current)
             || pop
@@ -117,8 +125,10 @@ fn validate_structural_place(rules: &Rules, place: &PlaceState) -> Result<(), Da
             || !building.wage_arrears.is_empty()
             || !building.wage_current.is_empty()
             || !recipe.drying.is_empty()
+            || !recipe.conditions.is_empty()
             || recipe.church_light != 0
             || !recipe.eaten_early.is_empty()
+            || !recipe.open_feed.is_empty()
         {
             return Err(error("Stage A needs clean structural building holdings"));
         }
@@ -180,20 +190,28 @@ fn finish_place(
     rules: &Rules,
     place: &mut PlaceState,
     input: &StageAInput<'_>,
+    common: &crate::common_grazing::Year,
     start: Date,
-) -> Result<(StageAPlace, PlaceLedger), DataError> {
+) -> Result<(StageAPlace, (PlaceLedger, Vec<String>)), DataError> {
     place.now =
         ck_sim::GameTime::from_date(start).map_err(|_| error("Stage A: invalid start date"))?;
     // The first time begins with empty stores. Only the goods it leaves go on to the second (CK-788).
     let mut first = place.clone();
-    let mut left =
-        replay_place_inner(rules, &mut first, input.land, input.latitude_e4, start)?.ledger;
+    let mut left = replay_place_inner(
+        rules,
+        &mut first,
+        input.land,
+        input.latitude_e4,
+        common,
+        start,
+    )?
+    .ledger;
     validate_holdings(rules, &first)?;
     left.finish_checkpoint(rules, &first, &vec![0; rules.goods.len()])?;
     carry_goods(rules, &first, place);
     drop(first);
     // The second time is the year before.
-    let end = replay_place_inner(rules, place, input.land, input.latitude_e4, start)?;
+    let end = replay_place_inner(rules, place, input.land, input.latitude_e4, common, start)?;
     let mut ledger = end.ledger;
     persist_balances(rules, place, &end.households)?;
     end.food_pay.write(place, &end.food_made)?;
@@ -213,7 +231,7 @@ fn finish_place(
             gross_produced: ledger.gross_produced.clone(),
             export_surplus,
         },
-        ledger,
+        (ledger, end.starved),
     ))
 }
 
@@ -235,7 +253,8 @@ fn carry_holding(
 
 /// Put the goods that a replayed year left in the homes, the stores and the storehouses' accounts, with their ages, into the place as the
 /// structural build left it, and what the hungry ate out of the buildings on its last evening, which the next pass of spoilage counts
-/// (CK-832). Nothing else of that year is carried: no pay owed, no opened unit, no balance, no digging, no record (CK-788).
+/// (CK-832). So is the feed that lies open (CK-887). Nothing else of that year is carried: no pay owed, no other opened unit, no balance,
+/// no digging, no record (CK-788).
 pub(super) fn carry_goods(rules: &Rules, left: &PlaceState, place: &mut PlaceState) {
     for (old, pop) in left.pops.iter().zip(&mut place.pops) {
         carry_holding(
@@ -243,6 +262,8 @@ pub(super) fn carry_goods(rules: &Rules, left: &PlaceState, place: &mut PlaceSta
             (&old.stock, &old.consumption.stock_spoilage),
             (&mut pop.stock, &mut pop.consumption.stock_spoilage),
         );
+        let open = &mut pop.consumption.open_feed;
+        open.clone_from(&old.consumption.open_feed);
     }
     for (old, building) in left.buildings.iter().zip(&mut place.buildings) {
         let recipe = &mut building.recipe_state;
@@ -252,6 +273,7 @@ pub(super) fn carry_goods(rules: &Rules, left: &PlaceState, place: &mut PlaceSta
             (&mut building.stock, &mut recipe.stock_spoilage),
         );
         recipe.eaten_early.clone_from(&old.recipe_state.eaten_early);
+        recipe.open_feed.clone_from(&old.recipe_state.open_feed);
         let (Some(old_accounts), Some(accounts)) =
             (&old.storehouse_accounts, &mut building.storehouse_accounts)
         else {

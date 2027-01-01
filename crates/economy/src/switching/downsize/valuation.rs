@@ -306,8 +306,12 @@ pub(crate) fn earnings(
             u128::from(maximum) * u128::from(grazing)
         };
         let total = herding.iter().map(|(_, record)| room(record)).sum::<u128>();
-        let net = i128::from(item.births_pm_year) - i128::from(item.deaths_pm_year);
-        let year = R::new((i128::from(herd_heads[species]) * net).into(), 1000.into());
+        let condition = building.recipe_state.conditions.points(species);
+        let net = crate::herd_condition::net_births(item, condition);
+        let year = R::new(
+            (i128::from(herd_heads[species]) * net).into(),
+            1_000_000.into(),
+        );
         for (at, record) in &herding {
             let share = if total == 0 {
                 ratio(1, herding.len() as u64)

@@ -598,6 +598,8 @@ fn settle_all_exact_combined_inner(
                     RecipeInput::Milk(_) if !pantry_only => {
                         let index = species.expect("milk species was resolved");
                         let amount = (&capacity / work).min(head_months[index].clone());
+                        let condition = building.recipe_state.conditions.points(index);
+                        let giving = crate::herd_condition::milk_share(&amount, condition);
                         if let Some(milk) = &mut milk_made {
                             for (id, quantity) in &recipe.outputs_milli {
                                 let good = rules
@@ -607,7 +609,7 @@ fn settle_all_exact_combined_inner(
                                     .ok_or_else(|| {
                                         missing_data("recipe.output".into(), "unknown output")
                                     })?;
-                                milk.made[good] += &amount
+                                milk.made[good] += &giving
                                     * ExactRatio::new(
                                         BigInt::from(*quantity) * BigInt::from(*share),
                                         1_000_000.into(),
@@ -618,12 +620,12 @@ fn settle_all_exact_combined_inner(
                             trace.consume(
                                 method_index,
                                 &(&amount * work),
-                                &(&amount * value),
+                                &(&giving * value),
                                 &zero(),
                             )?;
                         }
                         let prior = output_attribution.as_ref().map(|_| made.clone());
-                        credit_recipe_amount(made, recipe, &amount, *share);
+                        credit_recipe_amount(made, recipe, &giving, *share);
                         if let (Some(attribution), Some(prior)) =
                             (output_attribution.as_mut(), prior)
                         {
@@ -635,6 +637,13 @@ fn settle_all_exact_combined_inner(
                     RecipeInput::Butcher(name) if !pantry_only => {
                         let index = species.expect("butcher species was resolved");
                         let line = herd_standard_level(rules, soft_limits[index].unwrap_or(0));
+                        let condition = building.recipe_state.conditions.points(index);
+                        let healthy = condition == crate::herd_condition::FULL;
+                        let gives = crate::herd_condition::carcass_milli(
+                            rules,
+                            &recipe.outputs_milli,
+                            condition,
+                        );
                         // Batch complete carcasses in O(1) when running untraced business-surplus forecasts.
                         if trace.is_none()
                             && output_attribution.is_none()
@@ -657,7 +666,7 @@ fn settle_all_exact_combined_inner(
                                         missing_data("recipe.mixed".into(), "slaughter overflow")
                                     })?;
                                 capacity -= ExactRatio::from(whole_heads) * work_per_head;
-                                for (id, &amount) in &recipe.outputs_milli {
+                                for (id, &amount) in &gives {
                                     *made.entry(id.clone()).or_insert_with(zero) +=
                                         ExactRatio::from(
                                             u128::from(amount) * u128::from(whole_heads),
@@ -693,11 +702,11 @@ fn settle_all_exact_combined_inner(
                             let mut in_hand = WorkInHand {
                                 species: name.clone(),
                                 work_milli: recipe.work_milli,
-                                outputs_milli: recipe.outputs_milli.clone(),
+                                outputs_milli: gives.clone(),
                                 ..WorkInHand::default()
                             };
                             crate::daily_recipe::add_fleece(definition, &mut in_hand, taken)?;
-                            let value = if taken == 0 {
+                            let value = if taken == 0 && healthy {
                                 value.clone()
                             } else {
                                 carcass_value(rules, prices, &in_hand)?

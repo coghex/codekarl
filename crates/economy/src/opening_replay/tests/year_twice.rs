@@ -30,7 +30,8 @@ static YEARS: LazyLock<Years> = LazyLock::new(|| {
     let (structural, land) = whole_window::shipped_place(&rules);
     let first_day = date(768, 10, 9, 0);
     let mut once = structural.clone();
-    let end = replay_place_inner(&rules, &mut once, &land, 530_000, first_day).unwrap();
+    let common = common(&rules, &once, &land, first_day);
+    let end = replay_place_inner(&rules, &mut once, &land, 530_000, &common, first_day).unwrap();
     let mut begun = structural.clone();
     carry_goods(&rules, &once, &mut begun);
     persist_balances(&rules, &mut once, &end.households).unwrap();
@@ -246,7 +247,7 @@ fn a_place_that_makes_nothing_stays_empty() {
     let start = date(768, 10, 9, 0);
     let land = LandCounts::default();
     let mut once = empty.clone();
-    let end = replay_place_inner(&rules, &mut once, &land, 530_000, start).unwrap();
+    let end = replay_place_inner(&rules, &mut once, &land, 530_000, &Vec::new(), start).unwrap();
     end.food_pay.write(&mut once, &end.food_made).unwrap();
     once.now = ck_sim::GameTime::from_date(start).unwrap();
     let mut state = crate::EconomyState {

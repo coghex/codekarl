@@ -342,6 +342,8 @@ pub struct JointDailyInputs<'a> {
     pub seed: u64,
     /// Whether religious marriage limits are enforced.
     pub marriage_law: bool,
+    /// The ground that animals can reach today, as the weather of the last hour before noon leaves it (CK-886).
+    pub grazing: &'a crate::grazing::GrazingAccess,
 }
 
 /// Run noon needs, monthly hiring, prior-meal health and the joint demographic plans.

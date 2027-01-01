@@ -64,6 +64,8 @@ pub(crate) fn tiny_rules() -> Rules {
         butcher_units_per_month: 12,
         herd_start_share: [2, 3],
         herd_standard_pm: 700,
+        animal_feed: stored_feed::AnimalFeed::default(),
+        grazing_pm: vec![1000; 12],
         herd_opening: HerdOpening::default(),
         herd_species: Vec::new(),
         goods: vec![Good {

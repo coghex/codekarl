@@ -468,7 +468,7 @@ text = "{barley|Barley} ground on a hand quern by a {miller}. A bushel gives fiv
 
 [term.husks]
 title = "husks"
-text = "The shells of {oats} and {barley} that a {miller} takes off the ground grain. People do not eat them."
+text = "The shells of {oats} and {barley} that a {miller} takes off the ground grain. People do not eat them. {cattle|Cattle} and {sheep} that find too little grass eat some with their {straw}."
 
 [term.peas_beans]
 title = "peas and beans"
@@ -686,7 +686,15 @@ text = "What every home makes from the food that its people eat: a load of 20 kg
 
 [term.straw]
 title = "straw"
-text = "The stalks left when {oats} and {barley} are harvested, a truss for every 25 kg: one and a half times the weight of the grain. For building and bedding in time."
+text = "The stalks left when {oats} and {barley} are harvested, a truss for every 25 kg: one and a half times the weight of the grain. For building, and poor feed for {cattle}, {sheep} and {horses} that find too little grass."
+
+[term.hay]
+title = "hay"
+text = "Grass cut and dried in summer, a truss for every 25 kg. It can feed {cattle}, {sheep} and {horses} for the whole day when they find no grass, and {pigs} for a little of it. Nobody in these lands makes it yet."
+
+[term.animal_feed]
+title = "animal feed"
+text = "What animals eat from the stores when they find too little grass: first {straw} and {husks}, then {hay}, and last the {oats} that no home needs for its people. {straw|Straw} and {husks} fill only a part of a day's need, and the two together no more than {straw} alone. No store gives what it holds for work, repairs or people."
 
 [term.brushwood]
 title = "brushwood"

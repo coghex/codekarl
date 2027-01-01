@@ -36,6 +36,7 @@ fn home_census_excludes_named_people_and_each_away_sex_including_flagged() {
         stock: vec![],
         animals: vec![],
         fleece: BTreeMap::new(),
+        conditions: herd_condition::Conditions::default(),
         hands: Some(Hands {
             pop: 0,
             count: 5,
@@ -183,6 +184,7 @@ fn daily_sick_work_combines_conditions_and_reduces_payday_days() {
         stock: vec![],
         animals: vec![],
         fleece: BTreeMap::new(),
+        conditions: herd_condition::Conditions::default(),
         hands: Some(Hands {
             pop: 0,
             count: 1,
@@ -250,6 +252,7 @@ fn ck519_attendance_keeps_job_days_sickness_and_reload() {
         stock: vec![],
         animals: vec![],
         fleece: BTreeMap::new(),
+        conditions: herd_condition::Conditions::default(),
         hands: Some(Hands {
             pop: 0,
             count: 1,
@@ -398,6 +401,7 @@ fn heavy_work_uses_pooled_sex_rates_and_excludes_held_hands() {
         stock: vec![],
         animals: vec![],
         fleece: BTreeMap::new(),
+        conditions: herd_condition::Conditions::default(),
         hands: Some(Hands {
             pop: 0,
             count: 2,
@@ -459,6 +463,7 @@ fn displayed_workforce_excludes_named_and_away_people_by_sex() {
         stock: vec![],
         animals: vec![],
         fleece: BTreeMap::new(),
+        conditions: herd_condition::Conditions::default(),
         hands: Some(Hands {
             pop: 0,
             count: 2,

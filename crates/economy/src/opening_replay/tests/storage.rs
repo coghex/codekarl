@@ -219,3 +219,33 @@ fn keeper_shortage_outside_stacking_and_communal_target_exception() {
         1
     );
 }
+
+#[test]
+fn ck887_open_feed_takes_the_same_room_from_receipts_of_the_day_as_from_deliveries() {
+    let mut rules = shipped();
+    let [hemp, husks] = ["hemp", "husks"].map(|id| good(&rules, id));
+    (
+        rules.goods[hemp].volume_ml,
+        rules.goods[hemp].pop_limit_milli,
+    ) = (1000, 10_000_000);
+    rules.goods[hemp].stacked_outside = false;
+    let mut place = empty_fixture(&rules, farm(&rules, &[], "pasture"));
+    place.buildings.clear();
+    let pop = &mut place.pops[0];
+    (pop.workers, pop.dependents) = (1, 0);
+    crate::fixtures::clear_fixture_pop_stock(pop);
+    pop.stock[hemp] = 700;
+    let mut receipts = Receipts::new(&rules, &place);
+    receipts.pop_other[0][hemp] = 19;
+    let fits = |place: &PlaceState| {
+        let mut home = place.pops[0].clone();
+        home.stock[hemp] += 19;
+        let left = crate::receive_pop(&rules, &mut home, hemp, 1).unwrap();
+        let takes = receipts.home_takes(&rules, place, 0, hemp).unwrap();
+        assert_eq!(takes, left == 0);
+        takes
+    };
+    assert!(fits(&place));
+    place.pops[0].consumption.open_feed = stored_feed::tests::lying(&rules, husks, 875, 0);
+    assert!(!fits(&place));
+}

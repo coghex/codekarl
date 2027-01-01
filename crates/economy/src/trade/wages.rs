@@ -229,12 +229,9 @@ pub(crate) fn wage_goods_in(
         if pop_market_holding(supply, payer, good)?.saturating_sub(kept) < u128::from(units) {
             continue;
         }
-        let people = place.pops[hired]
-            .workers
-            .checked_add(place.pops[hired].dependents)
-            .ok_or_else(|| missing_data("trade.wage".to_owned(), "population size overflow"))?;
+        let home = crate::HomeSize::of(rules, &place.pops[hired])?;
         let occupied = crate::pop_occupied_stock(rules, &place.pops[hired])?;
-        let accepts = crate::pop_store_accepts(rules, people, &occupied, good, units)?;
+        let accepts = crate::pop_store_accepts(rules, home, &occupied, good, units)?;
         if accepts == units {
             return Ok(Some((good, units)));
         }

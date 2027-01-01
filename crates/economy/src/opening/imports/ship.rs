@@ -90,11 +90,8 @@ pub(super) fn room(
     match ask.who {
         Who::Pop(index) => {
             let pop = &place.pops[index];
-            let people = pop
-                .workers
-                .checked_add(pop.dependents)
-                .ok_or_else(|| error("population overflow"))?;
-            let personal = crate::pop_store_accepts(rules, people, &pop.stock, good, ask.deficit)?;
+            let home = crate::HomeSize::of(rules, pop)?;
+            let personal = crate::pop_store_accepts(rules, home, &pop.stock, good, ask.deficit)?;
             let account = match storehouse(place) {
                 Some(found) => storehouse_room(
                     rules,

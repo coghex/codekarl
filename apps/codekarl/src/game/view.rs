@@ -551,6 +551,39 @@ pub(crate) struct HerdView {
     pub(crate) species: String,
     pub(crate) head: u64,
     pub(crate) maximum: u64,
+    pub(crate) state: HerdStateView,
+}
+
+/// How a herd stands, and what that leaves of its products (CK-886).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HerdStateView {
+    /// Whole points out of a thousand.
+    pub(crate) condition: u32,
+    /// The part of its need that the herd ate on its last day, in thousandths; none before its first day.
+    pub(crate) fed_pm: Option<u16>,
+    /// The part of it that came from common ground (CK-880).
+    pub(crate) common_pm: u16,
+    /// The part of it that came out of the stores (CK-887).
+    pub(crate) stored_pm: u16,
+    /// What each product still gives, in thousandths of a healthy herd's: milk, births, meat and tallow.
+    pub(crate) gives_pm: [u64; 4],
+    /// Heads that starved since the month began.
+    pub(crate) starved: u32,
+}
+
+impl HerdStateView {
+    fn of(condition: ck_economy::herd_condition::Condition) -> Self {
+        use ck_economy::herd_condition::{Give, share_pm};
+        Self {
+            condition: condition.points / 1000,
+            fed_pm: (condition.fed_on > 0).then_some(condition.fed_pm),
+            common_pm: condition.common_pm,
+            stored_pm: condition.stored_pm,
+            gives_pm: [Give::Milk, Give::Births, Give::Meat, Give::Tallow]
+                .map(|give| share_pm(condition.points, give)),
+            starved: condition.starved,
+        }
+    }
 }
 
 /// One collapsed part and its restoration information.
@@ -595,6 +628,8 @@ pub(crate) struct BuildingView {
     pub(crate) herds: Vec<HerdView>,
     pub(crate) store_used_ml: u64,
     pub(crate) store_capacity_ml: u64,
+    /// The grams of each feed that lie open in the store, whoever they belong to (CK-887).
+    pub(crate) open_feed: Vec<(String, u64)>,
     pub(crate) storage_method: Option<String>,
     pub(crate) storage_owner_type: Option<String>,
     pub(crate) storage_receipt_limit_ml: Option<u64>,
@@ -1090,6 +1125,23 @@ fn volume_ml(rules: &Rules, stock: &[u64]) -> u64 {
                 good.volume_ml
             }))
         })
+}
+
+/// The grams of each feed that lie open in a building, in the order of the goods.
+fn open_feed(rules: &Rules, building: &BuildingState) -> Vec<(String, u64)> {
+    let mut sums = BTreeMap::<u32, u64>::new();
+    for (good, grams) in building
+        .recipe_state
+        .open_feed
+        .values()
+        .flat_map(ck_economy::stored_feed::OpenFeed::grams)
+    {
+        *sums.entry(good).or_default() += grams;
+    }
+    sums.into_iter()
+        .filter(|&(_, grams)| grams > 0)
+        .filter_map(|(good, grams)| Some((rules.goods.get(good as usize)?.id.clone(), grams)))
+        .collect()
 }
 
 fn stock_view(rules: &Rules, stock: &[u64]) -> Vec<StockView> {
@@ -2372,11 +2424,13 @@ fn building_view(
         .iter()
         .zip(&building.herds)
         .zip(maxima)
-        .filter_map(|((species, head), maximum)| {
+        .enumerate()
+        .filter_map(|(index, ((species, head), maximum))| {
             maximum.map(|maximum| HerdView {
                 species: species.animal.clone(),
                 head: *head,
                 maximum,
+                state: HerdStateView::of(building.recipe_state.conditions.of(index)),
             })
         })
         .collect();
@@ -2445,7 +2499,10 @@ fn building_view(
             && !building.level_records.is_empty()
             && building.level_records.iter().all(|record| record.paused),
         herds,
-        store_used_ml: volume_ml(rules, &building.stock),
+        store_used_ml: volume_ml(rules, &building.stock).saturating_add(
+            u64::try_from(building.open_feed_ml(rules).unwrap_or(0)).unwrap_or(u64::MAX),
+        ),
+        open_feed: open_feed(rules, building),
         store_capacity_ml: building_capacity_ml(rules, building),
         storage_method: building
             .storage
@@ -4059,7 +4116,7 @@ pub(crate) mod tests {
                 .find(|price| price.good == "oats")
                 .unwrap()
                 .tags,
-            ["food"]
+            ["food", "animal_feed"]
         );
         assert!(
             view.prices
@@ -4206,17 +4263,20 @@ pub(crate) mod tests {
                 HerdView {
                     species: "cattle".to_owned(),
                     head: 27,
-                    maximum: 0
+                    maximum: 0,
+                    state: HerdStateView::of(ck_economy::herd_condition::Condition::default()),
                 },
                 HerdView {
                     species: "pigs".to_owned(),
                     head: 18,
-                    maximum: 0
+                    maximum: 0,
+                    state: HerdStateView::of(ck_economy::herd_condition::Condition::default()),
                 },
                 HerdView {
                     species: "sheep".to_owned(),
                     head: 15,
-                    maximum: 0
+                    maximum: 0,
+                    state: HerdStateView::of(ck_economy::herd_condition::Condition::default()),
                 },
             ]
         );
@@ -5565,6 +5625,7 @@ pub(crate) mod tests {
             stock: vec![],
             animals: vec![],
             fleece: BTreeMap::new(),
+            conditions: ck_economy::herd_condition::Conditions::default(),
             hands: Some(Hands {
                 pop: 0,
                 count: 3,

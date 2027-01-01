@@ -315,6 +315,7 @@ fn a_hand_away_is_not_in_the_crew_the_factor_reads_and_the_days_stay_nominal() {
         stock: vec![],
         animals: vec![],
         fleece: std::collections::BTreeMap::new(),
+        conditions: crate::herd_condition::Conditions::default(),
         hands: Some(crate::trade::Hands {
             pop: 1,
             count: 1,

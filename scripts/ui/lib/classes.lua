@@ -303,6 +303,14 @@ tooltip.define("staff", function(args)
   return lines
 end)
 
+-- Trusses and sacks that were opened for the animals. What is left of them is no stock, and only animals eat it (CK-887).
+local function with_open_feed(lines, building)
+  for _, feed in ipairs(building.open_feed or {}) do
+    lines[#lines + 1] = {"open ", term("animal_feed"), ": ", term(feed.good), string.format(" %.1f kg", feed.grams / 1000)}
+  end
+  return lines
+end
+
 tooltip.define("store", function(args)
   local building = building_view(args)
   if building == nil then return nil end
@@ -319,10 +327,10 @@ tooltip.define("store", function(args)
     for _, stock in ipairs(building.stock or {}) do
       lines[#lines + 1] = {term(stock.good), " ", number(stock.amount)}
     end
-    return lines
+    return with_open_feed(lines, building)
   end
-  return {{"used ", limited_number(building.store_used_l, building.store_used_l > building.store_capacity_l),
-    " L of ", number(building.store_capacity_l), " L"}}
+  return with_open_feed({{"used ", limited_number(building.store_used_l, building.store_used_l > building.store_capacity_l),
+    " L of ", number(building.store_capacity_l), " L"}}, building)
 end)
 
 local MONTHS = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
@@ -359,7 +367,44 @@ tooltip.define("herd", function(args)
   if building == nil then return nil end
   for _, herd in ipairs(building.herds or {}) do
     if herd.species == args.species then
-      return {{term(herd.species), " ", number(herd.head), " of ", number(herd.maximum)}}
+      local lines = {{term(herd.species), " ", number(herd.head), " of ", number(herd.maximum)}}
+      local starved = {number(herd.starved or 0), " starved this month"}
+      if herd.condition == nil or herd.head == 0 then
+        if (herd.starved or 0) > 0 then lines[#lines + 1] = starved end
+        return lines
+      end
+      lines[#lines + 1] = {"condition ", number(herd.condition), " of ", number(1000)}
+      if herd.fed_pm then
+        local stored, common = herd.stored_pm or 0, herd.common_pm or 0
+        local grazed = herd.fed_pm - stored
+        local uncovered = {"uncovered ", number((1000 - herd.fed_pm) // 10), "%"}
+        lines[#lines + 1] = {"grazing found ", number(grazed // 10), "% of its need"}
+        if common > 0 then
+          lines[#lines + 1] = {"own ground ", number((grazed - common) // 10), "%, common ground ", number(common // 10), "%"}
+        end
+        if stored > 0 then
+          lines[#lines + 1] = {term("animal_feed"), " from the stores ", number(stored // 10), "%"}
+        end
+        if herd.fed_pm < 1000 or common > 0 or stored > 0 then
+          local line = lines[#lines]
+          line[#line + 1] = ", "
+          for _, part in ipairs(uncovered) do line[#line + 1] = part end
+        end
+      end
+      local less = {}
+      for _, product in ipairs({"milk", "births", "meat", "tallow"}) do
+        local share = herd[product .. "_pm"]
+        if share ~= nil and share < 1000 then
+          less[#less + 1] = product .. " " .. share // 10 .. "%"
+        end
+      end
+      if #less > 0 then
+        lines[#lines + 1] = {"gives only ", table.concat(less, ", ")}
+      end
+      if (herd.starved or 0) > 0 then
+        lines[#lines + 1] = starved
+      end
+      return lines
     end
   end
   return nil

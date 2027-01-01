@@ -47,7 +47,7 @@ fn drawn(
         &mut store,
     )
     .unwrap()
-    .animals[CATTLE]
+    .animals()[CATTLE]
 }
 
 #[test]

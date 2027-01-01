@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::switching::Fraction;
-use ck_sim::Date;
+use ck_sim::{Canonical, Date};
 
 /// The work of a whole pig in the data, and here with a level's ten days of work in place of four pigs' work.
 const PIG: u64 = 800;
@@ -391,4 +391,161 @@ fn a_second_plan_milks_the_morning_s_cows() {
     assert_eq!((iron.0, bare.0), (2, 1));
     assert!(iron.1.positive());
     assert_eq!(iron.1, bare.1);
+}
+
+#[test]
+fn ck886_the_animals_left_after_the_final_cut_are_fed_once_and_milked_in_their_condition() {
+    let (mut rules, mut state, cattle) = cattle_farm(10);
+    let kind = rules.buildings.iter().position(|kind| kind.id == "farm");
+    let farm = &mut rules.buildings[kind.unwrap()];
+    let at = |id: &str| {
+        farm.methods
+            .iter()
+            .position(|method| method.id == id)
+            .unwrap()
+    };
+    let (milking, herding) = (at("milking"), at("cattle_herding"));
+    for recipe in &mut farm.methods[milking].recipes {
+        recipe.season = None;
+        recipe.work_milli = 1;
+    }
+    state.places[0].buildings[0].method_levels[milking] = 1;
+    crate::tests::sync_levels(&rules, &mut state.places[0].buildings[0]);
+    let half_well = crate::herd_condition::Condition {
+        points: 505_000,
+        ..Default::default()
+    };
+    let conditions = &mut state.places[0].buildings[0].recipe_state.conditions;
+    conditions.set(cattle, half_well);
+    // The same farm with a level of pasture beside it.
+    let mut grazed = state.places[0].clone();
+    grazed.buildings[0].method_levels[herding] = 1;
+    crate::tests::sync_levels(&rules, &mut grazed.buildings[0]);
+    for record in &mut grazed.buildings[0].level_records {
+        record.ground = (record.method as usize == herding).then(|| "pasture".into());
+    }
+    let date = crate::fixtures::noon(768, 3, 2);
+    let book = crate::contracts::ContractBook::default();
+    let places = std::slice::from_ref(&grazed);
+    let part = [(&*grazed.id, "pasture", 400)];
+    let access = crate::grazing::GrazingAccess::new(&rules, places, part).unwrap();
+    let milk = |plan: &BuildingMorning| {
+        let made = plan.milk_nominal.iter().flat_map(|levels| levels.values());
+        made.filter_map(|goods| goods.get("cow_milk"))
+            .fold(Fraction::integer(0), |sum, amount| sum.add(amount))
+    };
+    // In March the level feeds 18.75 cattle, and with 400 thousandths open 7.5. Nothing is open to the farm without it.
+    for (speed, ground, left, points, gives) in [
+        (Fraction::integer(1), &grazed, 8, 508_110, 516),
+        (Fraction::ratio(1, 2), &grazed, 9, 504_990, 509),
+        (Fraction::ratio(1, 2), &state.places[0], 9, 480_000, 460),
+    ] {
+        let mut place = state.places[0].clone();
+        let (mut morning, _) = slowed(&rules, &mut place, &[&speed]);
+        let healthy = milk(&morning.plans[0]);
+        let room = crate::herd_rooms(&rules, &place.buildings[0]).unwrap();
+        let grass = crate::grazing::allot(&rules, ground, date, &access).unwrap();
+        // Nothing that an animal could eat lies in any store.
+        let none = vec![vec![0; rules.goods.len()]; place.buildings.len()];
+        let prices = place.prices_milli.clone();
+        let serve = |place: &mut crate::PlaceState, plans: &mut [BuildingMorning]| {
+            let day = (date, &prices[..]);
+            feed_place(&rules, place, plans, grass.clone(), day, &book, &none)
+        };
+        let fed = serve(&mut place, &mut morning.plans).unwrap();
+        assert_eq!(fed.ledger.herds_before[cattle], 10);
+        assert_eq!(fed.ledger.herd_slaughter[cattle], 10 - left);
+        assert_eq!(fed.ledger.herds_after[cattle], left);
+        assert_eq!(place.buildings[0].herds[cattle], left);
+        assert_eq!(
+            crate::herd_rooms(&rules, &place.buildings[0]).unwrap(),
+            room
+        );
+        let condition = place.buildings[0].recipe_state.conditions.of(cattle);
+        assert_eq!((condition.points, condition.fed_on), (points, 7_680_302));
+        let part = Fraction::ratio(u128::from(left * gives), 10_000);
+        assert_eq!(milk(&morning.plans[0]), healthy.mul(&part));
+        // The same plans cut and feed nothing a second time, and a reload keeps the day.
+        assert!(serve(&mut place, &mut morning.plans).is_err());
+        let mut saved = state.clone();
+        saved.places[0] = place;
+        let loaded = crate::EconomyState::from_bytes(&saved.to_bytes().unwrap()).unwrap();
+        let mut place = loaded.places[0].clone();
+        let grass = crate::grazing::allot(&rules, &place, date, &access).unwrap();
+        crate::grazing::feed(&rules, &mut place, &grass, date).unwrap();
+        assert_eq!(place, loaded.places[0]);
+    }
+}
+
+#[test]
+fn ck886_a_month_opens_with_its_own_deaths_then_the_cut_and_then_the_starved() {
+    // One man cuts up a pig a day, and pork is dear enough to pay him for a thin one. Men gather the dung of the cattle beside them,
+    // on whose ground nothing grows, and nobody is born.
+    let (mut rules, mut state) = butchers(Tools::Iron, 10);
+    let pork = crate::fixtures::good(&rules, "pork");
+    rules.goods[pork].base_price *= 20;
+    state.places[0].prices_milli[pork] *= 20;
+    let pigs = pig(&rules);
+    let mut species = rules.herd_species.iter();
+    let cattle = species.position(|item| item.animal == "cattle").unwrap();
+    rules.herd_species[pigs].deaths_pm_year = 36;
+    rules.herd_species[cattle].deaths_pm_year = 36;
+    let kind = rules.buildings.iter().find(|kind| kind.id == "farm");
+    let mut methods = kind.unwrap().methods.iter();
+    let herding = methods
+        .position(|method| method.id == "cattle_herding")
+        .unwrap();
+    state.places[0].buildings[0].method_levels[herding] = 1;
+    crate::tests::sync_levels(&rules, &mut state.places[0].buildings[0]);
+    rules.grazing_pm = vec![0; 12];
+    let run = |day: u8, heads: [u64; 2], condition: crate::herd_condition::Condition| {
+        let mut state = state.clone();
+        let farm = &mut state.places[0].buildings[0];
+        for (species, heads) in [pigs, cattle].into_iter().zip(heads) {
+            farm.herds[species] = heads;
+            farm.recipe_state.conditions.set(species, condition);
+        }
+        let date = crate::fixtures::noon(768, 4, day);
+        let ledger =
+            crate::fixtures::run_day_on(&rules, &mut state, date, &crate::LandCounts::default())
+                .unwrap();
+        (ledger, state.places[0].buildings[0].clone())
+    };
+    // Each herd owes half a head already, and a day without grass takes them to 175 points.
+    let weak = crate::herd_condition::Condition {
+        points: 200_000,
+        starving: 1_250_000,
+        ..crate::herd_condition::Condition::default()
+    };
+    let (ledger, farm) = run(1, [400, 20], weak);
+    for (species, heads, cut) in [(pigs, 400, 1), (cattle, 20, 0)] {
+        let died = ledger.herd_deaths[species];
+        assert_eq!(died > 0, species == pigs);
+        assert_eq!(ledger.herd_slaughter[species], cut);
+        // Those that died or were cut take what they owed with them. The rest owe three hundredths of a head more each.
+        let fed = heads - died - cut;
+        let mut owed = 1_250_000;
+        for (before, gone) in [(heads, died), (heads - died, cut)] {
+            owed -= owed * gone / before;
+        }
+        owed += fed * 75_000;
+        assert_eq!(ledger.herd_starved[species], owed / 2_500_000);
+        assert_eq!(farm.herds[species], fed - owed / 2_500_000);
+        let left = farm.recipe_state.conditions.of(species);
+        assert_eq!(left.points, 175_000);
+        assert_eq!(u64::from(left.starving), owed % 2_500_000);
+    }
+    // A pig at 200 points gives 45 parts of a hundred of its pork and all its bone, and the starved give nothing.
+    let good = |id: &str| crate::fixtures::good(&rules, id);
+    assert_eq!(ledger.produced[good("pork")], 52);
+    assert_eq!(farm.recipe_state.output_milli["pork"], 799);
+    assert_eq!(ledger.produced[good("bone")], 15);
+    // On a day without payday the herders gather the dung of the living only: so many healthy cattle give the same.
+    let healthy = crate::herd_condition::Condition::default();
+    let (_, thin) = run(2, [400, 20], weak);
+    assert_eq!(thin.herds[cattle], 19);
+    let (_, sound) = run(2, [400, 19], healthy);
+    assert_eq!(thin.recipe_state.drying, sound.recipe_state.drying);
+    let (_, more) = run(2, [400, 20], healthy);
+    assert_ne!(thin.recipe_state.drying, more.recipe_state.drying);
 }

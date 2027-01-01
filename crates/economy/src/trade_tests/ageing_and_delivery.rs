@@ -51,6 +51,7 @@ fn daily_ageing_uses_home_anonymous_cells_and_releases_its_selected_job() {
         stock: vec![],
         animals: vec![],
         fleece: BTreeMap::new(),
+        conditions: herd_condition::Conditions::default(),
         hands: Some(Hands {
             pop: 0,
             count: 2,

@@ -3,7 +3,7 @@ use super::super::{
     Holding, PlaceLedger, add, caps::CapTable, make::MonthMake, pans,
     workers_part::stock as own_stock,
 };
-use super::{error, people};
+use super::error;
 use crate::{
     BuildingState, DataError, FreshRights, OwnerTurn, PlaceState, Rules, TurnPool,
     debit_storehouse,
@@ -838,13 +838,8 @@ impl<'a> DayDraw<'a> {
         offered: u64,
     ) -> Result<u64, DataError> {
         let local = &self.place.pops[pop];
-        let units = pop_store_accepts(
-            self.rules,
-            people(self.place, pop)?,
-            &local.stock,
-            g,
-            offered,
-        )?;
+        let size = crate::HomeSize::of(self.rules, local)?;
+        let units = pop_store_accepts(self.rules, size, &local.stock, g, offered)?;
         if units == 0 {
             return Ok(0);
         }
