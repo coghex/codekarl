@@ -3,6 +3,8 @@
 import os
 import re
 import sys
+import tempfile
+import tomllib
 import unittest
 from collections.abc import Sequence
 from pathlib import Path
@@ -661,3 +663,268 @@ class Bootstrap(unittest.TestCase):
         self.assertIn("if ! brew list --versions glfw >/dev/null 2>&1; then", text)
         self.assertIn("if ! brew list --versions ripgrep >/dev/null 2>&1; then", text)
         self.assertIn("tools/ck doctor", text.splitlines()[-1], "the doctor runs last")
+
+
+class EconomyWiring(unittest.TestCase):
+    """CK-931: economy crates are discovered from disk and absent economy crates stay claimed."""
+
+    EXCLUDED = (
+        "economy.core",
+        "rust.app",
+        "rust.app-default",
+        "methods.year",
+        "app.metal-gpu",
+        "app.native-window",
+        "app.ui-witness",
+    )
+
+    def test_01_live_workspace_wiring_and_app_manifest(self) -> None:
+        manifest = tomllib.loads((REPO / "apps/codekarl/Cargo.toml").read_text(encoding="utf-8"))
+        economy_deps = {
+            section: {
+                name: spec
+                for name, spec in manifest[section].items()
+                if "economy" in name
+                or (isinstance(spec, dict) and "economy" in str(spec.get("path", "")))
+            }
+            for section in ("dependencies", "dev-dependencies")
+        }
+        self.assertEqual(
+            economy_deps,
+            {
+                "dependencies": {
+                    "ck-economy": {
+                        "package": "ck-economy-world",
+                        "path": "../../crates/economy-world",
+                    }
+                },
+                "dev-dependencies": {
+                    "ck-economy": {
+                        "package": "ck-economy-world",
+                        "path": "../../crates/economy-world",
+                        "features": ["test-fixtures"],
+                    }
+                },
+            },
+        )
+        discovered = check.economy_crate_dirs(REPO)
+        by_name = {step.name: step for step in check.STEPS}
+        for group in (
+            "unittest-catalog",
+            "rust.app",
+            "rust.app-default",
+            "methods.year",
+            "economy.core",
+        ):
+            self.assertTrue(set(discovered) <= set(by_name[group].paths), group)
+
+    def test_02_discovered_economy_example_is_selected_narrowly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for directory, pkg in (
+                ("economy", "ck-economy"),
+                ("economy-example", "ck-economy-example"),
+                ("economy-test-support", "ck-economy-test-support"),
+            ):
+                crate = root / "crates" / directory
+                crate.mkdir(parents=True)
+                (crate / "Cargo.toml").write_text(f'[package]\nname = "{pkg}"\n', encoding="utf-8")
+            steps = check.build_steps(root)
+            for path in ("crates/economy-example/src/lib.rs", "crates/economy-example/"):
+                chosen = {c.step.name: c for c in check.plan(steps, [path]).choices}
+                self.assertTrue(chosen["unittest-catalog"].selected, path)
+                self.assertFalse(any("claimed by no group" in c.why for c in chosen.values()), path)
+                for excluded in self.EXCLUDED:
+                    self.assertFalse(chosen[excluded].selected, f"{path}: {excluded}")
+                self.assertFalse(
+                    any(c.selected and c.step.needs != "plain" for c in chosen.values()), path
+                )
+
+    def test_03_absent_economy_crate_paths_stay_claimed_without_widening_unrelated_unknowns(
+        self,
+    ) -> None:
+        economy_fixture = [
+            check.Step(
+                "economy.only", check.FAST, list, description="e.", paths=("crates/economy/",)
+            ),
+            check.Step("other", check.FAST, list, description="o.", paths=("crates/other/",)),
+        ]
+        by_name = {step.name: step for step in check.STEPS}
+        for path in (
+            "crates/economy-old/src/lib.rs",
+            "crates/economy-old/",
+            "crates/economy-old/sub/nested/",
+            "crates/economy-renamed/Cargo.toml",
+        ):
+            self.assertTrue(check.is_claimed(check.STEPS, path), path)
+            chosen = {c.step.name: c for c in check.plan(check.STEPS, [path]).choices}
+            self.assertTrue(chosen["unittest-catalog"].selected, path)
+            self.assertFalse(any("claimed by no group" in c.why for c in chosen.values()), path)
+            for excluded in (
+                *self.EXCLUDED,
+                "rust.core",
+                "render2d.core",
+                "resources.core",
+                "map.core",
+            ):
+                self.assertFalse(chosen[excluded].selected, f"{path}: {excluded}")
+            for group in (
+                "unittest-catalog",
+                "rust.app",
+                "rust.app-default",
+                "methods.year",
+                "economy.core",
+            ):
+                self.assertTrue(check.matched(by_name[group], [path])[0], f"{path}: {group}")
+            fixture_chosen = {c.step.name: c for c in check.plan(economy_fixture, [path]).choices}
+            self.assertTrue(fixture_chosen["economy.only"].selected, path)
+            self.assertFalse(fixture_chosen["other"].selected, path)
+
+        for unknown in (
+            "crates/unknown/src/lib.rs",
+            "crates/unknown/",
+            "crates/economyfoo/src/lib.rs",
+            "crates/economyfoo/",
+            "crates/economy-/src/lib.rs",
+            "crates/economy-/",
+            "crates/",
+        ):
+            self.assertFalse(check.is_claimed(check.STEPS, unknown), unknown)
+            wide = check.plan(check.STEPS, [unknown]).choices
+            self.assertTrue(any("claimed by no group" in c.why for c in wide), unknown)
+            self.assertTrue(next(c for c in wide if c.step.name == "rust.core").selected, unknown)
+            for excluded in self.EXCLUDED[:4]:
+                self.assertFalse(
+                    next(c for c in wide if c.step.name == excluded).selected,
+                    f"{unknown}: {excluded}",
+                )
+
+    def test_04_workspace_without_original_economy_crate_keeps_removed_economy_paths_claimed(
+        self,
+    ) -> None:
+        with (
+            tempfile.TemporaryDirectory() as only_new_tmp,
+            tempfile.TemporaryDirectory() as empty_tmp,
+        ):
+            only_new_root = Path(only_new_tmp)
+            new_crate = only_new_root / "crates" / "economy-new"
+            new_crate.mkdir(parents=True)
+            (new_crate / "Cargo.toml").write_text(
+                '[package]\nname = "ck-economy-new"\n', encoding="utf-8"
+            )
+            empty_root = Path(empty_tmp)
+            (empty_root / "crates").mkdir()
+
+            for label, steps in (
+                ("only-economy-new", check.build_steps(only_new_root)),
+                ("no-economy-crates", check.build_steps(empty_root)),
+            ):
+                by_name = {step.name: step for step in steps}
+                for path in (
+                    "crates/economy/src/lib.rs",
+                    "crates/economy/",
+                    "crates/economy-old/src/lib.rs",
+                    "crates/economy-old/",
+                ):
+                    self.assertTrue(check.is_claimed(steps, path), f"{label}: {path}")
+                    chosen = {c.step.name: c for c in check.plan(steps, [path]).choices}
+                    self.assertTrue(chosen["unittest-catalog"].selected, f"{label}: {path}")
+                    self.assertFalse(
+                        any("claimed by no group" in c.why for c in chosen.values()),
+                        f"{label}: {path}",
+                    )
+                    for excluded in (*self.EXCLUDED, "rust.core", "render2d.core", "map.core"):
+                        self.assertFalse(chosen[excluded].selected, f"{label}: {path}: {excluded}")
+                    for group in (
+                        "unittest-catalog",
+                        "rust.app",
+                        "rust.app-default",
+                        "methods.year",
+                        "economy.core",
+                    ):
+                        self.assertTrue(
+                            check.matched(by_name[group], [path])[0], f"{label}: {path}: {group}"
+                        )
+                for unknown in (
+                    "crates/unknown/src/lib.rs",
+                    "crates/unknown/",
+                    "crates/economyfoo/src/lib.rs",
+                    "crates/economy-/src/lib.rs",
+                    "crates/",
+                ):
+                    self.assertFalse(check.is_claimed(steps, unknown), f"{label}: {unknown}")
+                    wide = check.plan(steps, [unknown]).choices
+                    self.assertTrue(
+                        any("claimed by no group" in c.why for c in wide), f"{label}: {unknown}"
+                    )
+                    self.assertTrue(
+                        next(c for c in wide if c.step.name == "rust.core").selected,
+                        f"{label}: {unknown}",
+                    )
+
+            # Single mixed rename change set combining old/new economy crates with workspace and world manifests.
+            for label, steps, mixed_rename in (
+                (
+                    "live-rename",
+                    check.STEPS,
+                    [
+                        "Cargo.toml",
+                        "crates/economy-world/Cargo.toml",
+                        "crates/economy-old/Cargo.toml",
+                        "crates/economy-old/src/lib.rs",
+                        "crates/economy/Cargo.toml",
+                        "crates/economy/src/lib.rs",
+                    ],
+                ),
+                (
+                    "rename-original-to-new",
+                    check.build_steps(only_new_root),
+                    [
+                        "Cargo.toml",
+                        "crates/economy-world/Cargo.toml",
+                        "crates/economy/Cargo.toml",
+                        "crates/economy/src/lib.rs",
+                        "crates/economy-new/Cargo.toml",
+                        "crates/economy-new/src/lib.rs",
+                    ],
+                ),
+            ):
+                for entry in mixed_rename:
+                    self.assertTrue(check.is_claimed(steps, entry), f"{label}: {entry}")
+                chosen = {c.step.name: c for c in check.plan(steps, mixed_rename).choices}
+                self.assertTrue(chosen["unittest-catalog"].selected, label)
+                self.assertFalse(
+                    any("claimed by no group" in c.why for c in chosen.values()), label
+                )
+                for excluded in (
+                    *self.EXCLUDED,
+                    "rust.core",
+                    "render2d.core",
+                    "resources.core",
+                    "map.core",
+                    "metal.gpu",
+                    "native.window",
+                    "unittest-batch",
+                    "unittest-check",
+                    "unittest-bootstrap",
+                    "unittest-lease",
+                    "unittest-lints",
+                    "unittest-map",
+                    "unittest-waters",
+                    "unittest-network",
+                ):
+                    self.assertFalse(chosen[excluded].selected, f"{label}: {excluded}")
+                self.assertFalse(
+                    any(c.selected and c.step.needs != "plain" for c in chosen.values()), label
+                )
+                by_name = {step.name: step for step in steps}
+                for group in (
+                    "unittest-catalog",
+                    "rust.app",
+                    "rust.app-default",
+                    "methods.year",
+                    "economy.core",
+                ):
+                    self.assertTrue(
+                        check.matched(by_name[group], mixed_rename)[0], f"{label}: {group}"
+                    )

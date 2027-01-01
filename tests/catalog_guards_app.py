@@ -716,6 +716,17 @@ GUARDS_APP: tuple[Guard, ...] = (
         ),
     ),
     Guard(
+        "tests/test_check.py",
+        "unittest-check",
+        ("crates/",),
+        unselected=(
+            (
+                "crates/",
+                "scans on-disk crates/economy* manifests directly while unittest-catalog owns crates/",
+            ),
+        ),
+    ),
+    Guard(
         "tests/test_check_steps.py",
         "unittest-check",
         ("clippy.toml",),
