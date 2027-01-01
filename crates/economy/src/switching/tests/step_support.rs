@@ -58,6 +58,7 @@ pub(super) fn hungry_march() -> (Rules, EconomyState, LandCounts) {
     def.methods[1].annual_output = BTreeMap::from([("white_fish".into(), 8000)]);
     def.methods[1].score_share_pm = BTreeMap::from([("white_fish".into(), 1000)]);
     def.methods[0].annual_output = BTreeMap::from([("oats".into(), 100)]);
+    def.methods[0].made_by.clear();
     def.methods[2].annual_output = BTreeMap::from([("hardwood".into(), 600)]);
     let mut state = shipped_production_fixture(&rules);
     farm_with(&rules, &mut state, vec![level(0, 0, Some("pasture"), 13)]);
@@ -303,6 +304,7 @@ pub(super) fn culling(head: u64) -> (Rules, EconomyState, LandCounts, usize) {
         method.herding.is_some() || !method.recipes.is_empty() || !method.annual_output.is_empty()
     });
     def.methods[0].annual_output = BTreeMap::from([("oats".into(), 100)]);
+    def.methods[0].made_by.clear();
     def.methods[1].id = "test_sea".into();
     def.methods[1].resource = "sea".into();
     def.methods[1].suitability = "sea".into();

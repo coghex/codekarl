@@ -813,6 +813,9 @@ mod tests {
             ("soap", "beeswax"),
             ("manure", "peat"),
             ("night_soil", "peat"),
+            ("oatmeal", "oats"),
+            ("barley_flour", "barley"),
+            ("husks", "straw"),
             ("bird_game", "seabirds"),
             ("butter", "cow_milk"),
             ("buttermilk", "cow_milk"),
@@ -901,15 +904,18 @@ mod tests {
             .map(|m| m["id"].as_str().expect("method id").to_owned())
             .collect();
         for method_id in &method_ids {
-            let resolved = if method_id == "nunnery_farming" {
+            let stand_ins = [
+                ("nunnery_farming", "monastic_farming"),
+                ("hand_milling", "mixed_farming"),
+            ];
+            let stand_in = stand_ins.iter().find(|(id, _)| id == method_id);
+            let resolved = stand_in.map_or(method_id.as_str(), |(id, art)| {
                 assert!(
-                    goods_art.contains("nunnery_farming = \"monastic_farming\""),
-                    "goods_art aliases nunnery_farming to monastic_farming"
+                    goods_art.contains(&format!("{id} = \"{art}\"")),
+                    "goods_art aliases {id} to {art}"
                 );
-                "monastic_farming"
-            } else {
-                method_id.as_str()
-            };
+                art
+            });
             assert!(
                 generated_methods.contains(resolved),
                 "method `{method_id}` resolves to `{resolved}`, which must exist in make_location.py"

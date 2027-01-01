@@ -224,11 +224,12 @@ fn ck480_eight_place_payday_reference() {
                 // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
                 // CK-778 adds `local_tools` to each building's state. Nothing else moves.
                 // CK-820 adds a good, soap.
+                // CK-877 adds three, oatmeal, barley flour and husks.
                 // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
                 // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-                (4_904_258_333_890_696_418, 12_997_462_468_110_385_905),
+                (4_778_525_576_548_671_900, 15_082_686_019_428_899_831),
                 // Noon-market price step on days 2..31 moves day-2 state prices while keeping day-1 and all ledgers identical.
-                (7_098_836_808_594_740_889, 115_016_697_536_178_632),
+                (10_299_654_067_430_561_293, 11_544_047_476_407_498_748),
             ]
         );
     }

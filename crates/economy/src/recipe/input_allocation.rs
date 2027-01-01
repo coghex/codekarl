@@ -16,7 +16,7 @@ pub(crate) fn method_uses_input(method: &crate::Method, good: &crate::Good) -> b
     };
     method.recipes.iter().any(|recipe| {
         uses(&recipe.input) || recipe.extra_inputs.iter().any(|input| uses(&input.input))
-    }) || (!method.jobs.is_empty() && good.category_supplied("tools", 1) > 0)
+    }) || (method.has_worker_tools() && good.category_supplied("tools", 1) > 0)
         || (!method.containers_per_output.is_empty() && good.category_supplied("container", 1) > 0)
         || method
             .gear_annual_milli

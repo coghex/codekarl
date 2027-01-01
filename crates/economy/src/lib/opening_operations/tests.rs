@@ -443,6 +443,7 @@ fn completed_headless_start_uses_its_normal_day_instead_of_an_explicit_first_day
         .find(|method| method.id == "mixed_farming")
         .unwrap();
     mixed.byproducts = BTreeMap::from([("hardwood".into(), 20_000)]);
+    mixed.made_by.remove("brushwood");
     mixed
         .made_by
         .insert("hardwood".into(), "peasant_labour".into());

@@ -592,6 +592,7 @@ fn marginal_crop_reopens_before_harvest_at_its_previous_maturity() {
     let def = rules.buildings.iter_mut().find(|d| d.id == "farm").unwrap();
     def.methods[0].jobs[0].places = 1;
     def.methods[0].annual_output = BTreeMap::from([("oats".into(), 1200)]);
+    def.methods[0].made_by.clear();
     let job = def.methods[0].jobs[0].id.clone();
     rules
         .seasons

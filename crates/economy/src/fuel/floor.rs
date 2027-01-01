@@ -208,7 +208,9 @@ fn method_inputs(
     levels: usize,
 ) -> Result<Vec<Need>, DataError> {
     let mut inputs = Vec::new();
-    let Some(producer) = method.producer.as_deref() else {
+    // The orders of the day bring what is worked to order (CK-877).
+    let producer = method.producer.as_deref();
+    let Some(producer) = producer.filter(|_| method.made_to_order.is_none()) else {
         return Ok(inputs);
     };
     let job = method.jobs.iter().find(|job| job.id == producer);

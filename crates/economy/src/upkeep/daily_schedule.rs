@@ -197,7 +197,7 @@ pub fn schedule_daily(
             let gear = method.gear_annual_milli.get(class).copied().unwrap_or(0);
             let worker_tools = if class == "tools" {
                 workers
-                    .checked_mul(100)
+                    .checked_mul(method.worker_tools_milli)
                     .ok_or_else(|| missing_data("upkeep.level".into(), "annual need overflow"))?
             } else {
                 0
@@ -264,7 +264,9 @@ pub fn schedule_daily_exact(
         for class in ["tools", "cordage"] {
             let gear = method.gear_annual_milli.get(class).copied().unwrap_or(0);
             let worker_tools = if class == "tools" {
-                workers.checked_mul(100).ok_or_else(fail)?
+                workers
+                    .checked_mul(method.worker_tools_milli)
+                    .ok_or_else(fail)?
             } else {
                 0
             };
@@ -297,7 +299,7 @@ pub fn schedule_daily_exact(
 pub(crate) fn wears_tools(method: &crate::Method, record: &crate::LevelRecord) -> bool {
     let gear = method.gear_annual_milli.get("tools").copied().unwrap_or(0);
     let workers = record.all_places(method).unwrap_or(0);
-    workers > 0 && (gear > 0 || record.ore_factor_pm > 0)
+    workers > 0 && (gear > 0 || (method.worker_tools_milli > 0 && record.ore_factor_pm > 0))
 }
 
 /// Preview today's scheduled tool milliunits per level without advancing the year.
@@ -338,7 +340,11 @@ pub fn preview_daily_tool_needs(
             let annual = u128::from(gear)
                 .checked_mul(1000)
                 .and_then(|n| {
-                    n.checked_add(u128::from(workers) * 100 * u128::from(record.ore_factor_pm))
+                    n.checked_add(
+                        u128::from(workers)
+                            * u128::from(method.worker_tools_milli)
+                            * u128::from(record.ore_factor_pm),
+                    )
                 })
                 .ok_or_else(fail)?;
             if annual == 0 {

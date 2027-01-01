@@ -386,7 +386,7 @@ full = {noble={cattle=[8,1], horses=[1,1], land=[1,8]}, peasant={cattle=[2,1], h
 sources = ["Welsh laws"]
 
 [culture_goods.isles]
-known = ["oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "butter", "buttermilk", "cow_cheese", "sheep_cheese", "sea_salt", "beef", "pork", "mutton", "white_fish", "oily_fish", "salmon", "eels", "freshwater_fish", "shellfish", "seaweed", "bird_game", "seabird_eggs", "feathers", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "tallow", "soap", "bone", "hides", "sheepskins", "linen", "hemp", "cattle", "pigs", "sheep", "hardwood", "peat", "horses", "straw", "brushwood", "hewn_timber_hard", "cured_fish", "salted_meat", "clay", "stone", "quarry_stone", "limestone", "bog_ore", "shells", "cut_stone", "lime", "charcoal", "wrought_iron", "iron_tools", "manure", "night_soil", "flax", "woollen_cloth", "leather"]
+known = ["oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "butter", "buttermilk", "cow_cheese", "sheep_cheese", "sea_salt", "beef", "pork", "mutton", "white_fish", "oily_fish", "salmon", "eels", "freshwater_fish", "shellfish", "seaweed", "bird_game", "seabird_eggs", "feathers", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "tallow", "soap", "bone", "hides", "sheepskins", "linen", "hemp", "cattle", "pigs", "sheep", "hardwood", "peat", "horses", "straw", "brushwood", "hewn_timber_hard", "cured_fish", "salted_meat", "clay", "stone", "quarry_stone", "limestone", "bog_ore", "shells", "cut_stone", "lime", "charcoal", "wrought_iron", "iron_tools", "manure", "night_soil", "flax", "woollen_cloth", "leather", "oatmeal", "barley_flour", "husks"]
 # The isles knew wine from the 450s (CK-463): its arrival shows that year, not the prehistoric mark.
 arrival = { wine = 450 }
 
@@ -1487,6 +1487,53 @@ niceties_centi=0
 luxuries_centi=0
 base_price=1
 pop_limit_milli=4000
+[[goods]]
+id="oatmeal"     # oats ground on a hand quern, a fifth of a bushel's food in each bag (CK-877)
+spoil_ppm=11486
+category = "grain"
+kcal=8120
+protein_g=250
+iron_mg=98
+iodine_ug=40
+calcium_mg=1120
+tags=["food", "flour"]
+unit="bag"
+weight_g=2100
+volume_ml=4200
+niceties_centi=0
+luxuries_centi=0
+base_price=26
+pop_limit_milli=5000
+[[goods]]
+id="barley_flour"     # barley ground on a hand quern (CK-877)
+spoil_ppm=7673
+category = "grain"
+kcal=13520
+protein_g=400
+iron_mg=138
+iodine_ug=40
+calcium_mg=1260
+tags=["food", "flour"]
+unit="bag"
+weight_g=3800
+volume_ml=7600
+niceties_centi=0
+luxuries_centi=0
+base_price=33
+pop_limit_milli=3000
+[[goods]]
+id="husks"     # what the quern leaves of the grain: no food for people (CK-877)
+spoil_ppm=289
+category = "grain"
+tags=["husks"]
+unit="sack"
+weight_g=4000
+volume_ml=32000
+necessities_centi=0
+niceties_centi=0
+luxuries_centi=0
+base_price=1
+pop_limit_milli=4000
 
 [[pop_types]]
 fuel_need_milli_day=20
@@ -1561,6 +1608,7 @@ grows=true
 jobs=[{ id="peasant_labour", activity=3, places=10, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 resource="usable_land"
 suitability="crops"
+made_by={ oats="peasant_labour", barley="peasant_labour", peas_beans="peasant_labour", vegetables="peasant_labour", flax="peasant_labour", hemp="peasant_labour", brushwood="peasant_labour" }
 annual_output={ oats=900, barley=150, peas_beans=18, vegetables=96, flax=57, hemp=3 }
 score_share_pm={ oats=760, barley=120, peas_beans=30, vegetables=80, flax=9, hemp=1 }
 byproducts={ brushwood=270 }
@@ -1847,6 +1895,16 @@ suitability="none"
 producer="tanners"
 jobs=[{ id="tanners", activity=3, places=1, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="good",id="hides"}, work_milli=2000, outputs_milli={leather=10000}}, {input={kind="good",id="sheepskins"}, work_milli=500, outputs_milli={leather=1000}}]
+[[buildings.methods]]
+id="hand_milling"     # a hand quern, kept as the stone in the building's store that its work wears away (CK-877)
+size_units=1
+resource="none"
+suitability="none"
+made_to_order="flour"
+worker_tools_milli=0
+producer="miller"
+jobs=[{ id="miller", activity=3, places=1, pop_types=["peasant", "labourer"], wage_weight_pm=1300, manager=false }]
+recipes=[{input={kind="good",id="oats"}, work_milli=725, outputs_milli={oatmeal=5000, husks=1000}, extra_inputs=[{input={kind="class",id="stone"}, quantity={numerator=29,denominator=40}}]}, {input={kind="good",id="barley"}, work_milli=1090, outputs_milli={barley_flour=5000, husks=700}, extra_inputs=[{input={kind="class",id="stone"}, quantity={numerator=109,denominator=100}}]}]
 [[buildings]]
 id="monastery"
 digs=true
@@ -2087,6 +2145,16 @@ suitability="none"
 producer="tanners"
 jobs=[{ id="tanners", activity=3, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="good",id="hides"}, work_milli=2000, outputs_milli={leather=10000}}, {input={kind="good",id="sheepskins"}, work_milli=500, outputs_milli={leather=1000}}]
+[[buildings.methods]]
+id="hand_milling"     # a hand quern, kept as the stone in the building's store that its work wears away (CK-877)
+size_units=1
+resource="none"
+suitability="none"
+made_to_order="flour"
+worker_tools_milli=0
+producer="miller"
+jobs=[{ id="miller", activity=3, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["clergy", "labourer"], wage_weight_pm=1300, manager=false }]
+recipes=[{input={kind="good",id="oats"}, work_milli=725, outputs_milli={oatmeal=5000, husks=1000}, extra_inputs=[{input={kind="class",id="stone"}, quantity={numerator=29,denominator=40}}]}, {input={kind="good",id="barley"}, work_milli=1090, outputs_milli={barley_flour=5000, husks=700}, extra_inputs=[{input={kind="class",id="stone"}, quantity={numerator=109,denominator=100}}]}]
 [[buildings]]
 id="nunnery"
 digs=true
@@ -2249,6 +2317,16 @@ suitability="none"
 producer="tanners"
 jobs=[{ id="tanners", activity=3, places=1, pop_types=["labourer", "clergy"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="good",id="hides"}, work_milli=2000, outputs_milli={leather=10000}}, {input={kind="good",id="sheepskins"}, work_milli=500, outputs_milli={leather=1000}}]
+[[buildings.methods]]
+id="hand_milling"     # a hand quern, kept as the stone in the building's store that its work wears away (CK-877)
+size_units=1
+resource="none"
+suitability="none"
+made_to_order="flour"
+worker_tools_milli=0
+producer="miller"
+jobs=[{ id="miller", activity=3, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["clergy", "labourer"], wage_weight_pm=1300, manager=false }]
+recipes=[{input={kind="good",id="oats"}, work_milli=725, outputs_milli={oatmeal=5000, husks=1000}, extra_inputs=[{input={kind="class",id="stone"}, quantity={numerator=29,denominator=40}}]}, {input={kind="good",id="barley"}, work_milli=1090, outputs_milli={barley_flour=5000, husks=700}, extra_inputs=[{input={kind="class",id="stone"}, quantity={numerator=109,denominator=100}}]}]
 [[buildings]]
 id="demesne"
 digs=true
@@ -2489,6 +2567,16 @@ suitability="none"
 producer="tanners"
 jobs=[{ id="tanners", activity=3, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="good",id="hides"}, work_milli=2000, outputs_milli={leather=10000}}, {input={kind="good",id="sheepskins"}, work_milli=500, outputs_milli={leather=1000}}]
+[[buildings.methods]]
+id="hand_milling"     # a hand quern, kept as the stone in the building's store that its work wears away (CK-877)
+size_units=1
+resource="none"
+suitability="none"
+made_to_order="flour"
+worker_tools_milli=0
+producer="miller"
+jobs=[{ id="miller", activity=3, places=1, pop_types=["labourer"], wage_weight_pm=1300, manager=false }]
+recipes=[{input={kind="good",id="oats"}, work_milli=725, outputs_milli={oatmeal=5000, husks=1000}, extra_inputs=[{input={kind="class",id="stone"}, quantity={numerator=29,denominator=40}}]}, {input={kind="good",id="barley"}, work_milli=1090, outputs_milli={barley_flour=5000, husks=700}, extra_inputs=[{input={kind="class",id="stone"}, quantity={numerator=109,denominator=100}}]}]
 [[buildings]]
 id="wright"
 land_per_level=0

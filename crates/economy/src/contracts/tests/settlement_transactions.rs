@@ -190,12 +190,13 @@ fn ck618_noon_claims_share_one_opening_allowance() {
     // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
     // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-820 adds a good, soap.
+    // CK-877 adds three, oatmeal, barley flour and husks.
     assert_eq!(
         f.digest(&segments, stages.as_deref()),
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
         // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-        0x8baf_4ed7_3737_07a7
+        0x252a_cd79_b10a_1434
     );
     let mut stages = stages.unwrap();
     let mut payer = f.state.places[0].clone();
@@ -227,12 +228,13 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
     // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-820 adds a good, soap.
+    // CK-877 adds three, oatmeal, barley flour and husks.
     assert_eq!(
         empty.digest(&segments, stages.as_deref()),
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
         // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-        0x3d87_ec4c_f89b_9b3b
+        0x961f_3a4f_735a_389b
     );
     let mut estate = Fixture::new();
     estate.state.contracts.records.clear();
@@ -247,7 +249,7 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
         estate.digest(&segments, stages.as_deref()),
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
         // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-        0xcccd_0421_b673_2eb8
+        0x44e4_5c91_88d1_2885
     );
     let mut held = Fixture::new();
     held.state.contracts.records.clear();
@@ -271,7 +273,7 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
         held.digest(&segments, stages.as_deref()),
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
         // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-        0x3bd0_4ac4_000e_4b06
+        0x4529_a12c_d28e_cdbb
     );
 }
 
@@ -328,12 +330,13 @@ fn ck618_forced_close_after_saved_rebinding_precedes_due_payment() {
     // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
     // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
     // CK-820 adds a good, soap.
+    // CK-877 adds three, oatmeal, barley flour and husks.
     assert_eq!(
         f.digest(&segments, stages.as_deref()),
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
         // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-        0xecd9_0542_fa06_de7c
+        0xcb79_2177_a32b_bb93
     );
 }
 

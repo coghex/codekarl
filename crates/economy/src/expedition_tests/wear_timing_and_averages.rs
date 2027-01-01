@@ -544,10 +544,11 @@ fn ck480_waiting_and_away_daily_reference() {
         // CK-797 has more of the one and less of the other.
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-820 adds a good, soap.
+        // CK-877 adds three, oatmeal, barley flour and husks.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
         // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-        assert_eq!(hash(&format!("{candidate:?}")), 7_444_632_310_905_712_593);
-        assert_eq!(hash(&format!("{ledger:?}")), 4_580_697_735_957_297_776);
+        assert_eq!(hash(&format!("{candidate:?}")), 16_124_191_627_030_002_133);
+        assert_eq!(hash(&format!("{ledger:?}")), 11_785_087_097_080_984_570);
     }
 }
 

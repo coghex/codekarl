@@ -154,6 +154,7 @@ fn free_space_and_a_rate_of_nothing_ask_for_no_margin() {
         assert!(all.iter().all(|margin| margin == &all[0]), "{set:?}");
     }
     rules.method_switch_margin_pm = 0;
+    rules.invalidate_derived_caches();
     let asked = margins(&look_of(&rules, &place, &worth));
     assert!(asked.values().flatten().all(|margin| *margin == units(0)));
 }

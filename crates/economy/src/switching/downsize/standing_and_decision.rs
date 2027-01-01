@@ -140,7 +140,7 @@ pub(crate) struct Standing {
     pub(super) owners: Vec<u64>,
     salting: Option<R>,
     month: u8,
-    pub(super) earned: Earnings,
+    pub(in crate::switching) earned: Earnings,
 }
 
 impl Standing {
@@ -157,6 +157,7 @@ impl Standing {
         quality: &crate::FarmlandQuality,
         prices: &[u64],
     ) -> Result<Self, DataError> {
+        let rules = rules.judging();
         // Ownership is resolved on a copy: planning changes no state.
         let mut scratch = place.clone();
         let owners = crate::resolve_owner_shares(&mut scratch, building_index)?;
@@ -213,7 +214,7 @@ impl Standing {
         afters: &[crate::switching::AfterState],
     ) -> Result<Option<BigInt>, DataError> {
         let frame = Frame {
-            rules,
+            rules: rules.judging(),
             place,
             prices,
             want: &self.want,
@@ -246,7 +247,7 @@ impl Standing {
         afters: &[crate::switching::AfterState],
     ) -> Result<Vec<Earnings>, DataError> {
         let frame = Frame {
-            rules,
+            rules: rules.judging(),
             place,
             prices,
             want: &self.want,
@@ -353,8 +354,9 @@ pub(crate) fn plans_downsize(standing: &BigInt, best_after: Option<&BigInt>) -> 
 }
 
 /// CK-541 §3.5: the units and records a downsize removes first, as record numbers. Unused units count first, then paused records,
-/// highest-numbered first, then working records by lowest earnings per unit, ties highest-numbered. The list stops once the unused
-/// units and the records listed reach the five units lost, or all the units.
+/// highest-numbered first, then working records by lowest earnings per unit, ties highest-numbered. Levels that work to order have no
+/// earnings to compare and go last (CK-877). The list stops once the unused units and the records listed reach the five units lost,
+/// or all the units.
 pub(crate) fn removal_order(
     def: &BuildingType,
     building: &BuildingState,
@@ -373,22 +375,29 @@ pub(crate) fn removal_order(
         .level_records
         .iter()
         .zip(&sizes)
-        .filter(|(record, _)| record.paused)
+        .filter(|(record, _)| record.paused && crate::to_order::judges(def, record))
         .map(|(record, size)| (record.number, *size))
         .collect::<Vec<_>>();
     paused.sort_by(|a, b| b.0.cmp(&a.0));
+    let to_order = crate::to_order::levels(def, building);
+    let mills = building.level_records.iter().zip(&sizes);
+    let mut mills = mills
+        .filter(|(record, _)| to_order.contains(&record.number))
+        .map(|(record, size)| (record.number, *size))
+        .collect::<Vec<_>>();
+    mills.sort_by(|a, b| b.0.cmp(&a.0));
     let mut working = figures.to_vec();
+    working.retain(|figure| !to_order.contains(&figure.number));
     working.sort_by(|a, b| {
         let left = &a.earnings * BigInt::from(b.size);
         let right = &b.earnings * BigInt::from(a.size);
         left.cmp(&right).then_with(|| b.number.cmp(&a.number))
     });
     let mut order = Vec::new();
-    let ranked = paused.into_iter().chain(
-        working
-            .into_iter()
-            .map(|figure| (figure.number, figure.size)),
-    );
+    let working = working
+        .into_iter()
+        .map(|figure| (figure.number, figure.size));
+    let ranked = paused.into_iter().chain(working).chain(mills);
     for (number, size) in ranked {
         if needed == 0 {
             break;

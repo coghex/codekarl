@@ -66,6 +66,29 @@ pub(super) fn finish_recipe_output(
     for levels in milk_nominal {
         add_level_outputs(&mut uncut, levels);
     }
+    // Work to order has booked its goods already, whole and to the last fraction. Here they only count for what they are worth.
+    let to_order = crate::to_order::levels(definition, building);
+    let mut ordered = BTreeMap::<String, crate::switching::Fraction>::new();
+    let kept;
+    let nominal = if to_order.is_empty() {
+        nominal
+    } else {
+        for (id, amount) in to_order
+            .iter()
+            .filter_map(|level| nominal.get(level))
+            .flatten()
+        {
+            let sum = ordered.entry(id.clone()).or_default();
+            *sum = sum.add(amount);
+        }
+        let others = nominal
+            .iter()
+            .filter(|(level, _)| !to_order.contains(level));
+        kept = others
+            .map(|(level, goods)| (*level, goods.clone()))
+            .collect();
+        &kept
+    };
     let mut container_outputs = uncut.clone();
     add_level_outputs(&mut container_outputs, cuts);
     let container = crate::daily_recipe::round_container_needs(
@@ -172,8 +195,12 @@ pub(super) fn finish_recipe_output(
             *total = total.checked_add(cut).ok_or_else(fail)?;
         }
     }
-    let growth = crate::workers_part::growth(rules, definition, &milli, theirs)?;
+    let mut growth = crate::workers_part::growth(rules, definition, &milli, theirs)?;
+    crate::workers_part::grow_with(rules, definition, &ordered, theirs, &mut growth)?;
     let mut output = vec![0_u64; rules.goods.len()];
+    for (good, units) in std::mem::take(&mut building.recipe_state.to_order.finished) {
+        *output.get_mut(good as usize).ok_or_else(fail)? = units;
+    }
     for (good, amount) in milli.into_iter().enumerate() {
         if amount != 0 {
             crate::recipe::credit_output(

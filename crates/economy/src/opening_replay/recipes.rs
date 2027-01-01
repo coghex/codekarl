@@ -186,7 +186,11 @@ impl RecipeDay<'_> {
                 .find(|def| def.id == building.kind)
                 .ok_or_else(|| error("unknown recipe building"))?;
             for (mi, method) in def.methods.iter().enumerate() {
-                if self.production.work[b][mi].is_zero() || method.recipes.is_empty() {
+                // The year before the start has no orders to work on (CK-877).
+                if self.production.work[b][mi].is_zero()
+                    || method.recipes.is_empty()
+                    || !crate::to_order::judged(method)
+                {
                     continue;
                 }
                 for index in daily_recipe::recipe_order(self.rules, &prices, method)? {

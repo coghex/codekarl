@@ -135,6 +135,15 @@ impl Rules {
             });
         }
         rules.validate(&file)?;
+        for building in &rules.buildings {
+            for method in &building.methods {
+                crate::to_order::check_amounts(&rules, method).map_err(|problem| DataError {
+                    file: file.clone(),
+                    entry: format!("buildings.{}.methods.{}.recipes", building.id, method.id),
+                    problem,
+                })?;
+            }
+        }
         rules.dug_goods = crate::digging::dug_goods(&rules, &file)?;
         Ok(rules)
     }
@@ -1211,6 +1220,12 @@ impl Rules {
                         ));
                     }
                 }
+                crate::to_order::check_method(self, building, method).map_err(|problem| {
+                    refuse(
+                        format!("buildings[{index}].methods.{}.made_to_order", method.id),
+                        problem,
+                    )
+                })?;
                 // CK-541 §3.0: one head recipe per operation and species in a method, and a head recipe has nothing to buy.
                 let mut worked = std::collections::BTreeSet::new();
                 for (recipe_index, recipe) in method.recipes.iter().enumerate() {

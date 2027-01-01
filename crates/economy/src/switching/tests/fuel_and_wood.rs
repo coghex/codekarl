@@ -42,6 +42,7 @@ fn stocked_population_orders_leave_nine_hundred_after_other_levels() {
     farm.herds.clear();
     farm.methods.truncate(4);
     farm.methods[0].annual_output = BTreeMap::from([("oats".into(), 900)]);
+    rules.invalidate_derived_caches();
     place.buildings[0].method_levels.truncate(4);
     place.buildings[0].production_carries.truncate(4);
     place.buildings[0].method_suitability.truncate(4);
@@ -118,6 +119,7 @@ fn other_wood_fills_the_job_before_heat_and_unwanted_turf_is_worth_nothing() {
         .methods[0]
         .byproducts
         .insert("hardwood".into(), 73_000);
+    rules.invalidate_derived_caches();
     let one_heat = wanted(&rules, &place, &jobs, 0, 0, 3, &quality).unwrap();
     assert_eq!(one_heat.heat, Fraction::integer(1));
     assert_eq!(
@@ -132,6 +134,7 @@ fn other_wood_fills_the_job_before_heat_and_unwanted_turf_is_worth_nothing() {
         .methods[0]
         .byproducts
         .insert("hardwood".into(), 67_001);
+    rules.invalidate_derived_caches();
     let six_thousand = wanted(&rules, &place, &jobs, 0, 0, 3, &quality).unwrap();
     assert_eq!(six_thousand.heat, Fraction::integer(6000));
     rules
@@ -142,6 +145,7 @@ fn other_wood_fills_the_job_before_heat_and_unwanted_turf_is_worth_nothing() {
         .methods[0]
         .byproducts
         .insert("hardwood".into(), 73_001);
+    rules.invalidate_derived_caches();
     let want = wanted(&rules, &place, &jobs, 0, 0, 3, &quality).unwrap();
     assert_eq!(want.heat, Fraction::integer(0));
     assert_eq!(
@@ -158,6 +162,7 @@ fn other_wood_fills_the_job_before_heat_and_unwanted_turf_is_worth_nothing() {
         .methods[0]
         .byproducts
         .insert("hardwood".into(), 0);
+    rules.invalidate_derived_caches();
     let only_job = wanted(&rules, &place, &jobs, 0, 0, 3, &quality).unwrap();
     assert_eq!(only_job.heat, Fraction::integer(0));
     assert_eq!(only_job.jobs[wood], Fraction::integer(1));

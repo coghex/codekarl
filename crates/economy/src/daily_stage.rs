@@ -13,6 +13,7 @@ mod raw_building;
 mod raw_place;
 mod recipe_output;
 mod reservations;
+mod work_to_order;
 
 pub use morning_planning::BuildingMorning;
 pub(crate) use morning_planning::PlaceMorning;
@@ -25,6 +26,7 @@ pub(crate) use morning_planning::plan_place_morning_at;
 #[cfg(test)]
 pub(crate) use morning_planning::plan_place_morning_with_exact;
 pub(crate) use morning_planning::work_evening;
+pub(crate) use work_to_order::work_orders;
 
 pub use production_ledger::StructuralMonth;
 pub(crate) use production_ledger::add_production;

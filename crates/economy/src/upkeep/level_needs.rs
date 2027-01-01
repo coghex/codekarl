@@ -190,7 +190,15 @@ pub fn level_tool_needs_exact(
         definition, building, pools, staffed, day_scale, month_days, year_days,
     )?;
     for (need, record) in needs.iter_mut().zip(&building.level_records) {
-        need.amount *= ExactRatio::from_signed(i128::from(record.ore_factor_pm), 1000);
+        let method = definition
+            .methods
+            .get(record.method as usize)
+            .ok_or_else(|| missing_data("upkeep.level".into(), "unknown method"))?;
+        // The need before this is for the usual tenth of a tool a year for each worker.
+        need.amount *= ExactRatio::from_unsigned(
+            u128::from(record.ore_factor_pm) * u128::from(method.worker_tools_milli),
+            1000 * u128::from(crate::method_rules::worker_tools_milli()),
+        );
     }
     Ok(needs)
 }
@@ -284,7 +292,7 @@ pub fn schedule_levels_exact(
             let gear = method.gear_annual_milli.get(class).copied().unwrap_or(0);
             let worker_tools = if class == "tools" {
                 workers
-                    .checked_mul(100)
+                    .checked_mul(method.worker_tools_milli)
                     .ok_or_else(|| missing_data("upkeep.level".into(), "annual need overflow"))?
             } else {
                 0

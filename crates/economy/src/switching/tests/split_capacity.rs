@@ -270,6 +270,7 @@ fn a_five_unit_level_splits_into_five_resource_free_levels() {
         .unwrap();
     def.methods[0].annual_output.insert("oats".into(), 50_000);
     def.methods[1].annual_output.insert("oats".into(), 1);
+    rules.invalidate_derived_caches();
     let mut weighted = place.clone();
     weighted.buildings[0].units = 7;
     let ranked = test_look_in_year(
@@ -329,6 +330,7 @@ fn a_five_unit_level_splits_into_five_resource_free_levels() {
     processor.jobs[0].places = 2;
     processor.annual_output.insert("oats".into(), 12_000);
     def.methods = vec![processor];
+    rules.invalidate_derived_caches();
     place.buildings.truncate(1);
     for pop in &mut place.pops {
         pop.employment = vec![crate::Employment::default()];
@@ -378,6 +380,7 @@ fn a_five_unit_level_splits_into_five_resource_free_levels() {
     crate::fill_local_hiring(&rules, &mut place).unwrap();
     assert_eq!(place.buildings[0].employment[0].workers, 2);
     rules.buildings.retain(|building| building.id != "other");
+    rules.invalidate_derived_caches();
     let mut state = crate::EconomyState {
         supper: crate::SupperState::default(),
         contracts: crate::contracts::ContractBook::default(),

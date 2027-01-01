@@ -913,6 +913,7 @@ fn a_month_of_whole_days_keeps_the_part_within_the_store_and_the_wages() {
     let making = &mut kind.unwrap().methods[making];
     making.producer = Some("peasant_labour".into());
     making.annual_output = BTreeMap::from([("white_fish".into(), 10_950)]);
+    making.made_by.clear();
     making.byproducts.clear();
     making.weight_byproducts.clear();
     let job = crate::Employment {

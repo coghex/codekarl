@@ -180,6 +180,14 @@ pub struct Method {
     /// is ordered or kept for it.
     #[serde(default)]
     pub fuel_after_homes: bool,
+    /// Thousandths of a tool that one worker of the method wears out in a year of full work (CK-877). A method with none of it needs no iron
+    /// and no worker's tools, and works at full speed without them.
+    #[serde(default = "worker_tools_milli")]
+    pub worker_tools_milli: u64,
+    /// The class of goods that the method makes only for those who have ordered them (CK-877, [`crate::ToOrder`]). The game makes no new level
+    /// of such a method by itself, and orders nothing for a year of its work.
+    #[serde(default)]
+    pub made_to_order: Option<String>,
     /// Container class units per nominal output unit, by output good.
     #[serde(default)]
     pub containers_per_output: BTreeMap<String, ProductionRatio>,
@@ -216,6 +224,9 @@ pub struct Method {
     /// Goods made of the weight of the grain this method harvests (CK-495: straw), from the exact yield of the same harvest.
     #[serde(default)]
     pub weight_byproducts: Vec<WeightByproduct>,
+    /// In the rules for forecasts (`Rules::judging`) the method as it really is, where nothing else is left of it there (CK-877).
+    #[serde(skip)]
+    pub apart: Option<Box<Method>>,
 }
 
 /// A good made at a fixed ratio of the weight of the grain a method harvests, from the exact yield of the harvest before it is rounded
@@ -229,6 +240,18 @@ pub struct WeightByproduct {
     pub from: Vec<String>,
     /// The weight made, in thousandths of the weight of grain.
     pub ratio_pm: u64,
+}
+
+impl Method {
+    /// Whether the workers of the method wear out ordinary tools.
+    pub(crate) fn has_worker_tools(&self) -> bool {
+        self.worker_tools_milli > 0 && !self.jobs.is_empty()
+    }
+}
+
+/// A tenth of a tool a year for each worker, where the data say nothing else.
+pub(crate) const fn worker_tools_milli() -> u64 {
+    100
 }
 
 /// The need a method serves when its data names none.

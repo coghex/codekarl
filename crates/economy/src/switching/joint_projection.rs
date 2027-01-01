@@ -174,6 +174,7 @@ pub(crate) fn look_month_output(
     quality: &crate::FarmlandQuality,
     count: u8,
 ) -> Result<Vec<Fraction>, DataError> {
+    crate::to_order::refuse_real(def, std::slice::from_ref(record));
     let mut values = vec![Fraction::integer(0); rules.goods.len()];
     let method = def
         .methods
@@ -595,6 +596,7 @@ pub(super) fn joint_projection_with_upkeep(
     upkeep: Option<&LookUpkeep<'_>>,
     nominal_staffed: Option<&[ExactRatio]>,
 ) -> Result<JointProjection, DataError> {
+    crate::to_order::refuse_real(def, &building.level_records);
     let mut projected = building.clone();
     if let Some(context) = upkeep {
         crate::upkeep::protect_forecast_reserves(rules, &mut projected, context.reserved)?;

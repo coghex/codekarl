@@ -3993,13 +3993,15 @@ fn ck467_accepted_seed_768_reference() {
         // trade, some stocks elsewhere. The archive and the logs are unchanged.
         // CK-875 has homes make night soil of what they eat, a new good, from the year before the start on. The archive and the logs are
         // unchanged.
+        // CK-877 adds the goods oatmeal, barley flour and husks, has each building save the bags it has begun to order, and counts only the
+        // field hands for the crops of a mixed field. The archive and the logs are unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_608,
                 0x8d28_45be_d297_f93a,
-                0x7f3a_483f_5bbc_1aa7,
+                0x48a2_6fd2_3023_7f58,
             )
         } else {
             (
@@ -4008,7 +4010,7 @@ fn ck467_accepted_seed_768_reference() {
                 2_109_872,
                 0xe8ef_c2a9_a3c6_45ed,
                 // Noon-market perf batch moves daily price step into noon Book and posts all surplus up front.
-                0x0310_7ffa_ea24_aa4f,
+                0x912f_8985_aded_46dc,
             )
         };
         actuals.push((

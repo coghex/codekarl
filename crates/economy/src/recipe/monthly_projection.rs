@@ -666,6 +666,7 @@ pub(crate) fn prime_forecast_milk(
     limits: &[Option<u64>],
     heads: &[ExactRatio],
 ) -> Result<Vec<(u64, u64)>, DataError> {
+    crate::to_order::refuse_real(definition, &projected.level_records);
     let mut active_methods = projected
         .level_records
         .iter()
@@ -960,6 +961,7 @@ pub(crate) fn monthly_projection_with_tools(
     tools: Option<&[ExactRatio]>,
     cutting: Option<&[ExactRatio]>,
 ) -> Result<MonthlyRecipeProjection, DataError> {
+    crate::to_order::refuse_real(definition, &building.level_records);
     let mut projected = building.clone();
     for record in &mut projected.level_records {
         record.paused = false;
@@ -1259,6 +1261,46 @@ mod prime_milk_tests {
             Some(1),
             "in-place priming must not mutate pantry_milli"
         );
+    }
+
+    /// Review 9 of CK-877: grain that a mill could grind is no reason to lay in milk.
+    #[test]
+    fn a_standing_mill_primes_no_milk() {
+        let (rules, def, mut building, prices) = milk_and_cheese_fixture();
+        let (rules, def) = (rules.judging(), crate::to_order::judging_type(&rules, &def));
+        let pools = crate::building_job_pools(def, &building).unwrap();
+        let staffed: Vec<_> = pools.iter().map(|p| ExactRatio::from(p.places)).collect();
+        let limits = vec![None; rules.herd_species.len()];
+        let heads = building.herds.iter().map(|&h| ExactRatio::from(h));
+        let heads: Vec<_> = heads.collect();
+        let primed = |building: &BuildingState| {
+            let mut building = building.clone();
+            let before = building.stock.clone();
+            prime_forecast_milk(
+                rules,
+                def,
+                &mut building,
+                &pools,
+                &staffed,
+                1000,
+                6,
+                30,
+                &prices,
+                &limits,
+                &heads,
+            )
+            .unwrap();
+            building.stock != before
+        };
+        assert!(primed(&building), "the cheese maker needs the milk");
+        let of = |id: &str| def.methods.iter().position(|m| m.id == id).unwrap();
+        let (cheese, mill) = (of("cheese_making"), of("hand_milling"));
+        building.method_levels.swap(cheese, mill);
+        building.level_records[1].method = u32::try_from(mill).unwrap();
+        for paused in [false, true] {
+            building.level_records[1].paused = paused;
+            assert!(!primed(&building));
+        }
     }
 
     #[test]

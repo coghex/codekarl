@@ -787,6 +787,22 @@ pub(crate) fn save_fixture_prices(state: &mut EconomyState) {
     }
 }
 
+/// The shipped rules as they were before grain was ground (CK-877), for the cases that compare the goods of older rules.
+#[cfg(test)]
+pub(crate) fn without_milling(mut rules: Rules) -> Rules {
+    const GROUND: [&str; 3] = ["oatmeal", "barley_flour", "husks"];
+    for kind in &mut rules.buildings {
+        kind.methods.retain(|method| method.made_to_order.is_none());
+    }
+    for culture in rules.culture_goods.values_mut() {
+        culture.known.retain(|id| !GROUND.contains(&id.as_str()));
+    }
+    rules
+        .goods
+        .retain(|good| !GROUND.contains(&good.id.as_str()));
+    rules
+}
+
 /// Rules whose methods make their annual output alone: no fixed by-product (CK-495: brushwood) and no good made of the weight of a
 /// grain (straw), for the cases that weigh the primary output of a method without them.
 #[cfg(test)]

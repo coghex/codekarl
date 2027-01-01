@@ -90,8 +90,9 @@ fn the_demesne_loads_crop_and_animal_methods_at_the_approved_values() {
     assert_eq!(rules.footprint_m2_per_unit["demesne"], 800);
     assert_eq!(rules.housing_milli_per_unit["demesne"], 7400);
     assert_eq!(rules.housing_class["demesne"], "basic");
-    // CK-518 r27 §4.5 adds fish curing and meat salting, CK-809 the boiling of bones, CK-812 weaving and tanning.
-    assert_eq!(demesne.methods.len(), 24);
+    // CK-518 r27 §4.5 adds fish curing and meat salting, CK-809 the boiling of bones, CK-812 weaving and tanning,
+    // CK-877 hand milling.
+    assert_eq!(demesne.methods.len(), 25);
     let method = &demesne.methods[0];
     assert_eq!(method.id, "demesne_farming");
     assert_eq!(method.resource, "usable_land");
@@ -177,7 +178,7 @@ fn ck818_monks_and_nuns_may_do_the_labourers_work_of_their_house() {
             for job in &method.jobs {
                 if ["prior", "abbess"].contains(&job.id.as_str()) {
                     assert_eq!(job.pop_types, ["clergy"], "{house} {}", job.id);
-                } else if ["monks", "nuns"].contains(&job.id.as_str()) {
+                } else if ["monks", "nuns", "miller"].contains(&job.id.as_str()) {
                     assert_eq!(job.pop_types, ["clergy", "labourer"], "{house} {}", job.id);
                 } else {
                     assert_eq!(job.pop_types, ["labourer", "clergy"], "{house} {}", job.id);

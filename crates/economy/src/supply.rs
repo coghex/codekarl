@@ -21,6 +21,8 @@ pub struct RulesIdentity(std::sync::Arc<RulesIdentityInner>);
 #[derive(Debug, Default)]
 struct RulesIdentityInner {
     class_index: std::sync::OnceLock<crate::rules_class_index::RulesClassIndex>,
+    /// The rules for forecasts, where they differ from these (CK-877).
+    judging: std::sync::OnceLock<Option<Box<Rules>>>,
 }
 
 impl RulesIdentity {
@@ -29,6 +31,11 @@ impl RulesIdentity {
         self.0
             .class_index
             .get_or_init(|| crate::rules_class_index::RulesClassIndex::build(rules))
+    }
+
+    pub(crate) fn judging<'a>(&'a self, rules: &'a Rules) -> &'a Rules {
+        let judging = (self.0.judging).get_or_init(|| crate::to_order::for_judging(rules));
+        judging.as_deref().unwrap_or(rules)
     }
 }
 
@@ -645,7 +652,9 @@ pub(crate) fn cached_projected_milk_food(
         .buildings
         .get(index)
         .ok_or_else(|| missing_data("recipe.projection".into(), "unknown building index"))?;
+    // The milk is forecast by the rules for forecasts, and so is what its entry rests on. The cache itself belongs to the real ones (CK-877).
     let definition = rules
+        .judging()
         .buildings
         .iter()
         .find(|item| item.id == building.kind)

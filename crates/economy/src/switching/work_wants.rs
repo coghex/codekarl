@@ -111,6 +111,7 @@ pub(super) fn work_wants(
     at_hand: &[bool],
     salting: &SaltingWants<'_>,
 ) -> Result<WorkWants, DataError> {
+    crate::to_order::refuse_real(def, &building.level_records);
     let mut wants = WorkWants::default();
     for (index, method) in def.methods.iter().enumerate() {
         let levels = building

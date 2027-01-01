@@ -489,6 +489,7 @@ fn what_no_longer_runs_is_followed_through_every_level() {
     // Mead from ale and ale from mead, and nothing of either.
     let mead = method_at(&rules, "mead_making");
     farm_mut(&mut rules).methods[mead].recipes[0].input = crate::RecipeInput::Good("ale".into());
+    rules.invalidate_derived_caches();
     let ring = Case {
         forecast,
         ..case(&rules, inland(), &farm)

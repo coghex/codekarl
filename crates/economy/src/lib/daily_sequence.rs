@@ -10,8 +10,8 @@ use super::{
     ore_claims, place_demography, place_hiring, place_hour, population,
     reconcile_intervening_stock, record_degree_hours, record_trial_contacts,
     record_workshop_owners, rehydrate_market_prices, replay_ordered_production, security, spoilage,
-    status, swap, switching, total_herds, total_stored_goods, trade, update_daily_prices_at,
-    upkeep, working_method_levels, workshop_earnings,
+    status, swap, switching, to_order, total_herds, total_stored_goods, trade,
+    update_daily_prices_at, upkeep, working_method_levels, workshop_earnings,
 };
 
 use super::daily_consumption::{ConsumptionError, run_noon_consumption_in_transaction};
@@ -609,6 +609,7 @@ fn run_daily_economy_attempt(
                     )?;
                 }
                 let has_repair = repair_days.iter().any(Option::is_some);
+                to_order::note_rooms(place)?;
                 let mut morning = daily_stage::PlaceMorning::plan(
                     rules,
                     place,
@@ -772,6 +773,12 @@ fn run_daily_economy_attempt(
                     let reservation = &plans[building_index].recipes.reservation;
                     stock[building_index].clone_from(&reservation.stock);
                     pantry[building_index].clone_from(&reservation.pantry_milli);
+                }
+                for (building, plan) in place.buildings.iter_mut().zip(&plans) {
+                    let definition = rules.building_def(&building.kind).ok_or_else(|| {
+                        missing_data("production.building".into(), "unknown building kind")
+                    })?;
+                    to_order::hold_planned(rules, definition, building, &plan.recipes)?;
                 }
                 let raw = daily_stage::RawPlaceDay {
                     rules,
@@ -958,6 +965,19 @@ fn run_daily_economy_attempt(
                 .ok_or_else(|| {
                     missing_data("ledger.processing".into(), "invalid processing opening")
                 })?;
+                // Before any other work, so that nothing takes the room in which its goods are to go.
+                let milled = daily_stage::work_orders(
+                    rules,
+                    place,
+                    plans,
+                    &day_prices[index],
+                    &daily_factors[index],
+                    &daily_tool_factors[index],
+                )?;
+                for result in milled {
+                    processing = join_processing(&processing, &result)?;
+                    parts.push(result);
+                }
                 for (building_index, plan) in plans.iter_mut().enumerate() {
                     let kind = &place.buildings[building_index].kind;
                     let definition = rules
@@ -989,22 +1009,7 @@ fn run_daily_economy_attempt(
                             &daily_tool_factors[index][building_index],
                             rates,
                         )?;
-                        let segment = daily_ledger::production_segment(
-                            daily_ledger::Phase::Processing,
-                            &result,
-                        )
-                        .ok_or_else(|| {
-                            missing_data(
-                                "ledger.processing".into(),
-                                "processing stock movements do not reconcile",
-                            )
-                        })?;
-                        processing = processing.joined(&segment).ok_or_else(|| {
-                            missing_data(
-                                "ledger.processing".into(),
-                                "building processing boundaries do not join",
-                            )
-                        })?;
+                        processing = join_processing(&processing, &result)?;
                         parts.push(result);
                     }
                     evening.extend(evening_keeping::work_left(
@@ -1287,4 +1292,17 @@ fn run_daily_economy_attempt(
     refresh_reports_at_close(rules, &mut next, &ledger)?;
     commit_daily_state(state, next);
     Ok(ledger)
+}
+
+/// The afternoon's stock movements of a place with those of one more building's work.
+fn join_processing(
+    processing: &daily_ledger::Segment,
+    result: &PlaceProductionLedger,
+) -> Result<daily_ledger::Segment, DataError> {
+    let fail = |problem| missing_data("ledger.processing".into(), problem);
+    let segment = daily_ledger::production_segment(daily_ledger::Phase::Processing, result)
+        .ok_or_else(|| fail("processing stock movements do not reconcile"))?;
+    processing
+        .joined(&segment)
+        .ok_or_else(|| fail("building processing boundaries do not join"))
 }

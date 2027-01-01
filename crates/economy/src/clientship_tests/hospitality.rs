@@ -609,7 +609,8 @@ fn ck612_hospitality_without_personal_ticking_goods_matches_accepted_state() {
     // CK-832 saves for each building what was eaten early out of it, here nothing.
     // CK-835 saves for each place how much salted meat its homes order, here nothing.
     // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-    assert_eq!(digest, 0xb898_3046_478f_b552);
+    // CK-877 saves for each building what it has begun to order, here nothing, and adds three goods, oatmeal, barley flour and husks.
+    assert_eq!(digest, 0x45ef_6505_4ef7_d2c2);
 }
 
 #[test]

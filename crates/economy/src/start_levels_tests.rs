@@ -94,6 +94,8 @@ fn method(id: &str, resource: &str, serves: &str, outputs: &[(&str, u64)]) -> Me
         gear_annual_milli: BTreeMap::new(),
         dug_by_the_day: None,
         fuel_after_homes: false,
+        worker_tools_milli: 100,
+        made_to_order: None,
         containers_per_output: BTreeMap::new(),
         id: id.to_owned(),
         size_units: 5,
@@ -105,6 +107,7 @@ fn method(id: &str, resource: &str, serves: &str, outputs: &[(&str, u64)]) -> Me
         serves: serves.to_owned(),
         byproducts: BTreeMap::new(),
         weight_byproducts: Vec::new(),
+        apart: None,
     }
 }
 

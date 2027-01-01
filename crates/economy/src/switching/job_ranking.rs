@@ -69,7 +69,7 @@ impl RankedJob {
     }
 }
 
-/// The building's jobs from the best to the least.
+/// The jobs of the levels that a forecast judges, from the best to the least. Work to order has no rank (CK-877).
 #[expect(
     clippy::too_many_arguments,
     reason = "The rank pass uses the same frozen decision inputs for every job."
@@ -111,6 +111,8 @@ pub(super) fn job_values(
     forecast: Option<&[ExactRatio]>,
     waters: &crate::PlaceWaters,
 ) -> Result<Vec<RankedJob>, DataError> {
+    let def = crate::to_order::judging_type(rules, def);
+    let rules = rules.judging();
     let pools = building_job_pools(def, building)?;
     let recipe_values = if let Some(forecast) = forecast {
         forecast.to_vec()

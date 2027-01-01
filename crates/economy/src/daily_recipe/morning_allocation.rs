@@ -2,8 +2,8 @@
 
 use super::{
     CuttingSpeeds, DataError, Fraction, Plan, Requirement, Rules, allowed_stock, attribute_cut,
-    attribute_outputs, commit_carcass, cutting_capacity, keeping::is_keeping, measure,
-    missing_data, plan_recipe_prepaid, recipe_order, spend_fuel, spend_in_hand, spoil_in_hand,
+    attribute_outputs, commit_carcass, cutting_capacity, keeping::is_keeping, left_in_store,
+    measure, missing_data, plan_recipe_prepaid, spend_fuel, spend_in_hand, spoil_in_hand,
 };
 
 /// A morning stock-backed recipe decision, before upkeep and noon.
@@ -13,6 +13,8 @@ pub struct MorningRecipe {
     pub method: usize,
     /// Recipe index in that method.
     pub recipe: usize,
+    /// The building's order that the work is for, or none for work that is not done to order.
+    pub order: Option<usize>,
     /// Physical inputs selected at the morning snapshot.
     pub plan: Plan,
     /// Authored pooled requirements in matching input order.
@@ -20,6 +22,7 @@ pub struct MorningRecipe {
 }
 
 /// Morning recipe commitments and the work still available after them.
+#[derive(Clone)]
 pub struct MorningPlan {
     /// Physical pantry and whole-stock commitments across all methods.
     pub reservation: crate::daily_stage::InputReservation,
@@ -135,6 +138,8 @@ pub(crate) fn allocate_shared_morning(
         .monthly_inputs
         .clone_from(&building.recipe_state.monthly_inputs);
     let mut totals = vec![0_u64; rules.goods.len()];
+    // What the work to order takes of them. It is done before all other work, so only the sacks that it opens itself make room for it.
+    let mut for_orders = totals.clone();
     let mut recipes = Vec::new();
     let mut spare_fuel = building.recipe_state.spare_fuel.clone();
     let mut spare_tallow = building.recipe_state.spare_tallow;
@@ -147,6 +152,7 @@ pub(crate) fn allocate_shared_morning(
         .map(|index| Fraction::integer(u128::from(building.herds.get(index).copied().unwrap_or(0))))
         .collect::<Vec<_>>();
     let mut slaughtered = vec![0_u64; rules.herd_species.len()];
+    let mut room = None;
     let zero = Fraction::integer(0);
     for (method_index, method) in definition.methods.iter().enumerate() {
         let active = building
@@ -175,7 +181,8 @@ pub(crate) fn allocate_shared_morning(
         if method.fuel_after_homes && spare_fuel.is_none() {
             continue;
         }
-        for recipe_index in recipe_order(rules, prices, method)? {
+        for task in crate::to_order::tasks(rules, prices, method, building)? {
+            let recipe_index = task.recipe;
             let item = &method.recipes[recipe_index];
             let capacity = work[method_index]
                 .iter()
@@ -208,28 +215,52 @@ pub(crate) fn allocate_shared_morning(
                         spare_tallow.as_ref(),
                         &available,
                     );
-                    let (inputs, selected) = plan_recipe_prepaid(
-                        rules,
-                        prices,
-                        method,
-                        item,
-                        &allowed,
-                        &capacity,
-                        &rounding,
-                        u32::try_from(method_index).map_err(|_| fail())?,
-                    )?;
-                    if selected.batches == zero {
+                    let method_id = u32::try_from(method_index).map_err(|_| fail())?;
+                    let limit = task.within(item, capacity);
+                    let within = |work: &Fraction| {
+                        plan_recipe_prepaid(
+                            rules,
+                            prices,
+                            method,
+                            item,
+                            &allowed,
+                            &limit.min(work),
+                            &rounding,
+                            method_id,
+                        )
+                    };
+                    let chosen = within(&limit)?;
+                    if chosen.1.batches == zero {
                         continue;
                     }
+                    let left = |plan: &Plan| {
+                        let debits = plan.preview_debits(&rounding, method_id);
+                        left_in_store(rules, building, estate, &for_orders, debits.as_deref())
+                    };
+                    let Some((inputs, selected)) = crate::to_order::fit_task(
+                        rules,
+                        building,
+                        &mut room,
+                        &task,
+                        item.work_milli,
+                        chosen,
+                        left,
+                        within,
+                    )?
+                    else {
+                        continue;
+                    };
                     let debits = selected
-                        .post_debits(
-                            &mut rounding,
-                            u32::try_from(method_index).map_err(|_| fail())?,
-                        )
+                        .post_debits(&mut rounding, method_id)
                         .ok_or_else(fail)?;
                     for good in 0..available.len() {
                         available[good] =
                             available[good].checked_sub(debits[good]).ok_or_else(fail)?;
+                        if task.order.is_some() {
+                            for_orders[good] = for_orders[good]
+                                .checked_add(debits[good])
+                                .ok_or_else(fail)?;
+                        }
                         totals[good] = totals[good].checked_add(debits[good]).ok_or_else(fail)?;
                     }
                     spend_fuel(&mut spare_fuel, &mut spare_tallow, method, &debits);
@@ -245,6 +276,7 @@ pub(crate) fn allocate_shared_morning(
                     recipes.push(MorningRecipe {
                         method: method_index,
                         recipe: recipe_index,
+                        order: task.order.map(|order| order.index),
                         plan: selected,
                         inputs,
                     });
@@ -487,6 +519,40 @@ impl MorningPlan {
         estate: &[crate::daily_production::HoldSplit],
     ) -> Result<(Vec<u64>, crate::workers_part::Theirs), DataError> {
         let fail = || missing_data("production.recipe".into(), "invalid committed recipe debit");
+        let (total, rounding) = self.settle(rules, building)?;
+        let (theirs, open) = self
+            .theirs(rules, definition, building, estate, &total, &rounding)
+            .ok_or_else(fail)?;
+        let opened = crate::daily_stage::consume_reserved_inputs(
+            rules,
+            building,
+            &self.reservation,
+            splits,
+            estate,
+            &total,
+        )?;
+        building.recipe_state.monthly_inputs = rounding.monthly_inputs;
+        building.recipe_state.to_order.theirs.extend(open);
+        self.book_orders(rules, definition, &mut building.recipe_state)?;
+        Ok((opened, theirs))
+    }
+
+    /// What the recipes take of each good, in thousandths of a unit.
+    pub(crate) fn debits(
+        &self,
+        rules: &Rules,
+        building: &crate::BuildingState,
+    ) -> Result<Vec<u64>, DataError> {
+        self.settle(rules, building).map(|(total, _)| total)
+    }
+
+    /// The same, and the month's account of the inputs with them.
+    fn settle(
+        &self,
+        rules: &Rules,
+        building: &crate::BuildingState,
+    ) -> Result<(Vec<u64>, crate::RecipeState), DataError> {
+        let fail = || missing_data("production.recipe".into(), "invalid committed recipe debit");
         let mut rounding = crate::RecipeState::default();
         rounding
             .monthly_inputs
@@ -505,24 +571,129 @@ impl MorningPlan {
                 *sum = sum.checked_add(debit).ok_or_else(fail)?;
             }
         }
-        let theirs = self
-            .theirs(rules, definition, building, estate, &total)
-            .ok_or_else(fail)?;
-        let opened = crate::daily_stage::consume_reserved_inputs(
-            rules,
-            building,
-            &self.reservation,
-            splits,
-            estate,
-            &total,
-        )?;
-        building.recipe_state.monthly_inputs = rounding.monthly_inputs;
-        Ok((opened, theirs))
+        Ok((total, rounding))
+    }
+
+    /// Leaves one recipe fewer `batches`, or takes it out if there are none, and holds no more of the inputs than the rest still uses. Nothing
+    /// else changes: of no input more is used or opened than before (CK-877).
+    pub(crate) fn cut(
+        &mut self,
+        rules: &Rules,
+        building: &crate::BuildingState,
+        at: usize,
+        batches: &Fraction,
+    ) -> Result<(), DataError> {
+        if batches.positive() {
+            let fail = || missing_data("production.recipe".into(), "invalid morning recipe plan");
+            let plan = &mut self.recipes.get_mut(at).ok_or_else(fail)?.plan;
+            let part = batches.div(&plan.batches);
+            for units in plan.physical.iter_mut().flatten() {
+                *units = units.mul(&part);
+            }
+            plan.batches = batches.clone();
+        } else {
+            self.recipes.remove(at);
+        }
+        self.hold_no_more(rules, building)
+    }
+
+    /// Holds no more of the inputs than the recipes use, what lies open first.
+    fn hold_no_more(
+        &mut self,
+        rules: &Rules,
+        building: &crate::BuildingState,
+    ) -> Result<(), DataError> {
+        let debits = self.debits(rules, building)?;
+        let held = &mut self.reservation;
+        let pantry = held.pantry_milli.iter_mut().zip(&mut held.stock);
+        for ((pantry, stock), debit) in pantry.zip(debits) {
+            *pantry = (*pantry).min(debit);
+            *stock = (*stock).min((debit - *pantry).div_ceil(1000));
+        }
+        Ok(())
+    }
+
+    /// The part of the plan that is worked to order. It is done before all the other work of the building, so it takes what lies open of the
+    /// inputs that are held for the whole plan, and opens only what it needs beyond that (CK-877).
+    ///
+    /// # Errors
+    /// Returns an error for a plan that does not fit the building's inputs.
+    pub(crate) fn orders(
+        &self,
+        rules: &Rules,
+        building: &crate::BuildingState,
+    ) -> Result<Self, DataError> {
+        let recipes = self.recipes.iter().filter(|item| item.order.is_some());
+        let mut orders = Self {
+            reservation: self.reservation.clone(),
+            recipes: recipes.cloned().collect(),
+            remaining_work: Vec::new(),
+            planned_milli: std::collections::BTreeMap::new(),
+            spare_fuel: None,
+            spare_tallow: None,
+        };
+        orders.hold_no_more(rules, building)?;
+        Ok(orders)
+    }
+
+    /// Leaves the plan without its work to order, of which only `orders` is done, before that uses its inputs. The rest holds what it uses:
+    /// first what then still lies open, the remainder of the units opened for the orders among it.
+    ///
+    /// # Errors
+    /// Returns an error for orders that are not of this plan.
+    pub(crate) fn without_orders(
+        &mut self,
+        rules: &Rules,
+        building: &crate::BuildingState,
+        orders: &Self,
+    ) -> Result<(), DataError> {
+        let fail = || missing_data("production.recipe".into(), "invalid morning recipe plan");
+        self.recipes.retain(|item| item.order.is_none());
+        let used = orders.debits(rules, building)?;
+        let debits = self.debits(rules, building)?;
+        for (good, (used, debit)) in used.into_iter().zip(debits).enumerate() {
+            let open = orders.reservation.stock[good]
+                .checked_mul(1000)
+                .and_then(|opened| opened.checked_add(self.reservation.pantry_milli[good]))
+                .and_then(|open| open.checked_sub(used))
+                .ok_or_else(fail)?;
+            let pantry = debit.min(open);
+            self.reservation.pantry_milli[good] = pantry;
+            self.reservation.stock[good] = (debit - pantry).div_ceil(1000);
+        }
+        Ok(())
+    }
+
+    /// Books in `state` what the plan makes to order (CK-877).
+    ///
+    /// # Errors
+    /// Returns an error for a plan that does not fit its recipes or orders.
+    pub(crate) fn book_orders(
+        &self,
+        rules: &Rules,
+        definition: &crate::BuildingType,
+        state: &mut crate::RecipeState,
+    ) -> Result<(), DataError> {
+        for item in &self.recipes {
+            let Some(order) = item.order else {
+                continue;
+            };
+            let recipe = &definition.methods[item.method].recipes[item.recipe];
+            let made = item.plan.output_milli(&item.inputs, recipe);
+            let made = made
+                .ok_or_else(|| missing_data("production.recipe".into(), "invalid ordered goods"))?;
+            crate::to_order::book(rules, state, order, &made)?;
+        }
+        Ok(())
     }
 
     /// The workers' share of what the recipes make. Of a recipe's main input the units opened now count by the side of the store they come
     /// from, and what lay in the building's pantry goes by the building's thousandths for labour. `debits` has what all the recipes use of
-    /// each good, in thousandths of a unit, and `building` stands as it was before they took it.
+    /// each good, in thousandths of a unit, and `building` stands as it was before they took it. `after` has the month's account of the
+    /// inputs with them.
+    ///
+    /// Of what can be ground to order the share of the units is kept with what is left of them, until that is used (CK-877). All that lay open
+    /// is used before a unit is opened, so that what is left is of the new units. Those shares are returned for the goods that are opened now.
     fn theirs(
         &self,
         rules: &Rules,
@@ -530,32 +701,69 @@ impl MorningPlan {
         building: &crate::BuildingState,
         estate: &[crate::daily_production::HoldSplit],
         debits: &[u64],
-    ) -> Option<crate::workers_part::Theirs> {
+        after: &crate::RecipeState,
+    ) -> Option<(crate::workers_part::Theirs, OpenShares)> {
         let mut theirs = crate::workers_part::Theirs::default();
+        let mut open = OpenShares::new();
         if definition.labour_share_pm == 0 {
-            return Some(theirs);
+            return Some((theirs, open));
         }
+        let paid = |state: &crate::RecipeState| {
+            crate::to_order::sources(rules, definition, building, &state.monthly_inputs)
+        };
+        let (sources, paid_after) = (paid(&building.recipe_state)?, paid(after)?);
         let labour = crate::workers_part::labour(definition);
         let physical = building
             .storehouse_accounts
             .as_ref()
             .map_or(&building.stock, |accounts| &accounts.communal);
-        // The workers' share of each good that goes in.
-        let share = |good: usize| -> Option<Fraction> {
+        // The workers' share of each good that goes in. Grain without a row of theirs is none of theirs when it is ground to order. All other
+        // work goes by the building's thousandths then.
+        let mut share = |good: usize, to_order: bool| -> Option<Fraction> {
             let key = u32::try_from(good).ok()?;
             let units = self.reservation.stock[good];
-            if units == 0 || debits[good] == 0 || !building.workers_part.foods.contains_key(&key) {
-                return Some(labour.clone());
+            let credit = sources.get(&key).filter(|_| to_order);
+            let unknown = if to_order {
+                Fraction::integer(0)
+            } else {
+                labour.clone()
+            };
+            let before = match building.recipe_state.to_order.theirs.get(&key) {
+                Some(share) if credit.is_some() => share.as_fraction()?,
+                _ => unknown.clone(),
+            };
+            if units == 0 {
+                return Some(before);
             }
-            let hold = estate[good];
-            let free = physical[good].checked_sub(hold.old.checked_add(hold.made)?)?;
-            let given = building.workers_part.given(key, units, free)?;
-            let old = self.reservation.pantry_milli[good];
-            let fresh = debits[good].checked_sub(old)?;
-            let part = Fraction::integer(old.into()).mul(&labour).add(
-                &Fraction::integer(fresh.into()).mul(&Fraction::ratio(given.into(), units.into())),
-            );
-            Some(part.div(&Fraction::integer(debits[good].into())))
+            let row = if building.workers_part.foods.contains_key(&key) {
+                let hold = estate[good];
+                let free = physical[good].checked_sub(hold.old.checked_add(hold.made)?)?;
+                let given = building.workers_part.given(key, units, free)?;
+                Some(Fraction::ratio(given.into(), units.into()))
+            } else {
+                None
+            };
+            if sources.contains_key(&key) {
+                // Whichever work opens a unit, what is left of it may be ground to order later.
+                let share = row.clone().unwrap_or_default();
+                let mut round = crate::daily_rounding::MonthlyRound::default();
+                round.add_fraction(&share, crate::daily_rounding::Direction::Down)?;
+                open.insert(key, round);
+            }
+            let opened = row.unwrap_or(unknown);
+            let mut old = Fraction::integer(self.reservation.pantry_milli[good].into());
+            let mut used = Fraction::integer(debits[good].into());
+            if let Some(credit) = credit {
+                // What was paid for and not used is part of what lay open, and of the work.
+                old = old.add(credit);
+                used = used.add(credit).sub(paid_after.get(&key)?)?;
+            }
+            if !used.positive() {
+                return Some(before);
+            }
+            let fresh = used.sub(&old)?;
+            let part = old.mul(&before).add(&fresh.mul(&opened));
+            Some(part.div(&used))
         };
         for item in &self.recipes {
             let recipe = definition
@@ -570,7 +778,7 @@ impl MorningPlan {
                     continue;
                 }
                 let measured = units.mul(&measure(rules, &main.input, good));
-                part = part.add(&measured.mul(&share(good)?));
+                part = part.add(&measured.mul(&share(good, item.order.is_some())?));
                 whole = whole.add(&measured);
             }
             if whole != Fraction::integer(0) {
@@ -578,6 +786,9 @@ impl MorningPlan {
                 theirs.add(made, &part.div(&whole));
             }
         }
-        Some(theirs)
+        Some((theirs, open))
     }
 }
+
+/// The workers' share by good of the units that are opened for work to order.
+type OpenShares = std::collections::BTreeMap<u32, crate::daily_rounding::MonthlyRound>;

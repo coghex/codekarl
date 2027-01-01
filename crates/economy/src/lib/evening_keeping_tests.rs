@@ -40,6 +40,7 @@ pub(crate) fn rules(raw: &str, a_year: u64) -> Rules {
     let method = &mut farm.unwrap().methods[method];
     method.producer = Some("peasant_labour".into());
     method.annual_output = BTreeMap::from([(raw.into(), a_year)]);
+    method.made_by.clear();
     method.byproducts.clear();
     method.weight_byproducts.clear();
     rules

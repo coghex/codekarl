@@ -101,9 +101,10 @@ pub(super) fn standing_places(rules: &Rules, building: &BuildingState) -> Result
         .find(|definition| definition.id == building.kind)
         .ok_or_else(|| missing_data("storage.building".into(), "building definition missing"))?;
     // The store is as large as the levels were built, whatever their boats bring in (CK-740).
+    let apart = crate::to_order::places_apart(definition, building);
     level_job_pools(definition, &building.method_levels)?
         .iter()
-        .try_fold(0_u128, |sum, pool| sum.checked_add(u128::from(pool.places)))
+        .try_fold(apart, |sum, pool| sum.checked_add(u128::from(pool.places)))
         .ok_or_else(|| missing_data("storage.capacity".into(), "standing places overflow"))
 }
 
@@ -185,10 +186,11 @@ fn good_has_building_target_cap(
     definition
         .methods
         .iter()
-        .flat_map(|method| &method.recipes)
-        .filter(|recipe| matches!(recipe.input, RecipeInput::Good(_) | RecipeInput::Class(_)))
-        .any(|recipe| {
-            matches_input(&recipe.input)
+        .flat_map(|method| method.recipes.iter().map(move |recipe| (method, recipe)))
+        .filter(|(_, recipe)| matches!(recipe.input, RecipeInput::Good(_) | RecipeInput::Class(_)))
+        .any(|(method, recipe)| {
+            // Whoever orders the work brings its main input, so that no room is kept for that (CK-877).
+            (method.made_to_order.is_none() && matches_input(&recipe.input))
                 || recipe
                     .extra_inputs
                     .iter()

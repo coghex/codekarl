@@ -40,6 +40,10 @@ fn batches_in(
     if recipe.work_milli == 0 {
         return Err(missing_data("supply.targets".into(), "zero work"));
     }
+    // Nobody plans a year of work that is done to order (CK-877).
+    if method.made_to_order.is_some() {
+        return Ok(ExactRatio::ZERO);
+    }
     let places = method
         .producer
         .as_ref()
@@ -103,10 +107,12 @@ pub(super) fn annual_work_tools(
         let places = record
             .all_places(method)
             .ok_or_else(|| missing_data("supply.targets".into(), "workers overflow"))?;
-        worked += u128::from(places) * u128::from(record.ore_factor_pm);
+        worked += u128::from(places)
+            * u128::from(record.ore_factor_pm)
+            * u128::from(method.worker_tools_milli);
         gear += u128::from(method.gear_annual_milli.get("tools").copied().unwrap_or(0));
     }
-    Ok(ExactRatio::new(BigInt::from(worked), 10_000.into())
+    Ok(ExactRatio::new(BigInt::from(worked), 1_000_000.into())
         + ExactRatio::new(BigInt::from(gear), 1000.into()))
 }
 

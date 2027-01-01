@@ -405,9 +405,10 @@ mod tests {
         let fonts = fonts();
         let shipped = load(&assets(), &fonts).expect("the shipped glossary");
         let keys = shipped.keys().collect::<Vec<_>>();
-        // The game's 284 terms, night soil (CK-875), tallow (CK-724), manure (CK-739), bone and sheepskins (CK-802), the boiling house (CK-809), soap
-        // (CK-820), and the six of weaving and tanning (CK-812) among them, and the 78 of the character glossary (CK-375).
-        assert_eq!(keys.len(), 284 + 78);
+        // The game's 289 terms, tallow (CK-724), manure (CK-739), bone and sheepskins (CK-802), the boiling house (CK-809), soap
+        // (CK-820), the six of weaving and tanning (CK-812), night soil (CK-875) and the five of hand milling (CK-877) among them, and the
+        // 78 of the character glossary (CK-375).
+        assert_eq!(keys.len(), 289 + 78);
         assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
         assert!(!assets().join("ui/glossary-r1.toml").exists());
     }

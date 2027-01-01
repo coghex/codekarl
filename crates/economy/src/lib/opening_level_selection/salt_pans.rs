@@ -18,6 +18,7 @@ pub(crate) fn burns_only_fuel(method: &Method) -> bool {
         && method.resource == "none"
         && method.herding.is_none()
         && method.dug_by_the_day.is_none()
+        && crate::to_order::judged(method)
         && method.recipes.iter().all(|recipe| {
             recipe.extra_inputs.is_empty()
                 && matches!(&recipe.input, RecipeInput::Class(class) if class == "fuel")

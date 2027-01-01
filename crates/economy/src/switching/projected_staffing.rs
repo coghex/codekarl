@@ -138,6 +138,7 @@ pub(super) fn forecast_staffing_crew(
     good: &str,
     scales: &[ExactRatio],
 ) -> Result<(Fraction, u64), DataError> {
+    crate::to_order::refuse_real(def, &building.level_records);
     let pools = building_job_pools(def, building)?;
     let staffed = pool_staffing(
         &pools,
@@ -226,6 +227,7 @@ fn projected_staffing_with(
     exact: &BuildingState,
     by_strength: bool,
 ) -> Result<(Vec<crate::JobPool>, Vec<Fraction>, Fraction), DataError> {
+    crate::to_order::refuse_real(def, &building.level_records);
     let before = building_job_pools(def, building)?;
     let current = pool_staffing(
         &before,
