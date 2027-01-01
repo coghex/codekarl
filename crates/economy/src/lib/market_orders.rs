@@ -259,7 +259,7 @@ pub(crate) fn build_market_sell_preps_at_prices(
     let mut pop_preps = Vec::with_capacity(place.pops.len());
     for (pop, pop_order) in pop_orders.iter_mut().enumerate().take(place.pops.len()) {
         let (offers, prep) =
-            household_offers_at_prices(rules, place, supply, prices, pop, taste, food.home(pop)?)?;
+            household_offers_at_prices(rules, place, supply, prices, pop, taste, food)?;
         let totals = pop_order.sell_orders.iter_mut().zip(sell_units.iter_mut());
         for ((order, total), units) in totals.zip(offers) {
             for sum in [order, total] {
@@ -280,7 +280,7 @@ pub(crate) fn household_offers(
     supply: &PlaceState,
     pop_index: usize,
     taste: Option<&TasteSnapshot<'_>>,
-    home: &crate::food_lots::HomeFood,
+    food: &crate::food_lots::PlaceFood,
 ) -> Result<(Vec<u128>, budget::PopOrderPrep), DataError> {
     household_offers_at_prices(
         rules,
@@ -289,7 +289,7 @@ pub(crate) fn household_offers(
         &place.prices_milli,
         pop_index,
         taste,
-        home,
+        food,
     )
 }
 
@@ -300,7 +300,7 @@ fn household_offers_at_prices(
     prices: &[u64],
     pop_index: usize,
     taste: Option<&TasteSnapshot<'_>>,
-    home: &crate::food_lots::HomeFood,
+    food: &crate::food_lots::PlaceFood,
 ) -> Result<(Vec<u128>, budget::PopOrderPrep), DataError> {
     let goods = rules.goods.len();
     let pop = &place.pops[pop_index];
@@ -308,7 +308,9 @@ fn household_offers_at_prices(
         .pops
         .get(pop_index)
         .ok_or_else(|| missing_data("market.supply".into(), "population missing"))?;
-    let short_of_food = swap::short_of_food(rules, place, supply, pop_index)?;
+    let home = food.home(pop_index)?;
+    let short_of_food =
+        swap::short_of_food_with(rules, place, supply, pop_index, Some(food.left()))?;
     let food_targets = home.targets.clone();
     let comfort_targets = match taste {
         Some(snapshot) => {

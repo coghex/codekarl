@@ -2180,6 +2180,7 @@ fn food_view(rules: &Rules, pop: &PopState) -> Vec<FoodView> {
         .enumerate()
         .filter_map(|(index, (good, &units))| {
             let pantry = pop.consumption.pantry_kcal.get(index).copied().unwrap_or(0);
+            let pantry = good.ready_part(pantry);
             let kcal = u128::from(good.kcal)
                 .saturating_mul(u128::from(units))
                 .saturating_add(u128::from(pantry));

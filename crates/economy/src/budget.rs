@@ -6,10 +6,12 @@ use crate::{
 };
 
 mod class_orders;
+mod food_alone;
 mod noon_food;
 mod second_sharing;
 use class_orders::Buyer;
 pub(crate) use class_orders::{ClassOrder, plan_noon};
+pub(crate) use food_alone::{food_need, fund_food, needs_food};
 pub(crate) use noon_food::{NoonFood, Portion, food_rows, noon_food};
 pub(crate) use second_sharing::{Fewer, HandedOn, fund_again, input_parts, up_to};
 
@@ -947,11 +949,13 @@ fn prepare_budget_pop_order(
     pop_index: usize,
     prices: &[u64],
     taste: Option<&crate::TasteSnapshot<'_>>,
-    home: &crate::food_lots::HomeFood,
+    food: &crate::food_lots::PlaceFood,
 ) -> Result<(PopOrderPrep, u128), DataError> {
+    let home = food.home(pop_index)?;
     let pop = &place.pops[pop_index];
     let supply_pop = supply.pops.get(pop_index).ok_or_else(overflow)?;
-    let short_of_food = swap::short_of_food(rules, place, supply, pop_index)?;
+    let short_of_food =
+        swap::short_of_food_with(rules, place, supply, pop_index, Some(food.left()))?;
     let food_targets = home.targets.clone();
     let comfort_targets = match taste {
         Some(snapshot) => {
@@ -1115,7 +1119,7 @@ pub(super) fn orders_with_views_and_parts(
                 pop_index,
                 prices,
                 taste,
-                building_parts.food.home(pop_index)?,
+                &building_parts.food,
             )?,
         };
         let supply_pop = supply.pops.get(pop_index).ok_or_else(overflow)?;

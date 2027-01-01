@@ -253,7 +253,9 @@ impl GroupMarket<'_> {
         };
         // What it gives at once is looked at together, with the food that it has now.
         let place = &self.places[lp];
-        if purse.is_some() && !order.floors.allow(self.rules, place, order.payer, basket)? {
+        let lots = Some(self.days[lp].parts.food.left());
+        let floors = &order.floors;
+        if purse.is_some() && !floors.allow(self.rules, place, order.payer, basket, lots)? {
             return Ok(None);
         }
         let mut debits = Vec::with_capacity(basket.len());

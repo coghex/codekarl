@@ -4,11 +4,12 @@
 //! comes from every store it may draw on, by its right, whatever the home holds.
 
 use super::{
-    Eaten, FoodAhead, HouseholdBurn, MealPlaceCache, NoonMeal, Ready, Store, count_opened,
+    Eaten, FoodAhead, HouseholdBurn, MealDiet, MealPlaceCache, NoonMeal, Ready, Store,
     fetch::{Errand, Wants},
     from_stores::{self, Room},
     household_burn, household_needs,
     last_helping::{Helpings, Offers, if_hungry},
+    last_resort::{self, eat_opened, open_units},
     meal_diet,
     meals_and_nutrients::{OwnTable, open_kcal},
     no_meal,
@@ -455,6 +456,21 @@ impl Table<'_> {
             .map(Some)
     }
 
+    /// What the home's diet asks for now.
+    fn diet(
+        &self,
+        place: &PlaceState,
+        evening: &mut Evening,
+        pop: usize,
+        culture: Option<&[CultureGood]>,
+    ) -> Option<MealDiet> {
+        if evening.locks.is_empty() {
+            return meal_diet(self.rules, place, pop, self.prices, culture);
+        }
+        let Evening { locks, cache, .. } = evening;
+        cache.locked_meal_diet(self.rules, place, pop, self.prices, culture, locks, true)
+    }
+
     /// The same for a home with somebody to eat, that has this food ahead.
     fn begin_ahead_of(
         &self,
@@ -467,12 +483,7 @@ impl Table<'_> {
     ) -> Option<OpenMeal> {
         let rules = self.rules;
         let burn = evening.households.get(pop)?.total;
-        let diet = if evening.locks.is_empty() {
-            meal_diet(rules, place, pop, self.prices, culture)?
-        } else {
-            let (locks, cache) = (&evening.locks, &mut evening.cache);
-            cache.locked_meal_diet(rules, place, pop, self.prices, culture, locks, true)?
-        };
+        let diet = self.diet(place, evening, pop, culture)?;
         let mut turn = OwnerTurn::of(pop, self.no_supper).with_rights(&mut evening.rights);
         let ready = prepare_meal(
             rules,
@@ -499,7 +510,8 @@ impl Table<'_> {
         if consumption.pantry_kcal.is_empty() {
             consumption.pantry_kcal = vec![0; rules.goods.len()];
         }
-        let pantry = consumption.pantry_kcal.clone();
+        let pantry_before = consumption.pantry_kcal.clone();
+        let pantry: Vec<_> = rules.ready_pantry(&pantry_before).collect();
         if !valid(rules, place, pop) {
             return None;
         }
@@ -539,7 +551,7 @@ impl Table<'_> {
         let mut meal = OpenMeal {
             ready,
             plate: HomePlate::new(usual, needs),
-            pantry_before: pantry,
+            pantry_before,
             opened: vec![0; rules.goods.len()],
             salt: 0,
             diet: entries
@@ -631,15 +643,9 @@ impl Table<'_> {
         if self.help(place, evening, pop, meal, &mut reach, ledger, second)? {
             evening.cache.invalidate();
         }
-        let consumption = &mut place.pops[pop].consumption;
         for (good, &kcal) in meal.plate.kcal.iter().enumerate() {
             if kcal > 0 {
-                let key = u32::try_from(good).ok()?;
-                let pantry = &mut consumption.pantry_kcal[good];
-                let age = consumption.pantry_spoilage.get(key);
-                let gone = spoilage::moved_remainder(*pantry, age, kcal)?;
-                *pantry = pantry.checked_sub(kcal)?;
-                consumption.pantry_spoilage.set(key, age.checked_sub(gone)?);
+                eat_opened(place, pop, good, kcal)?;
             }
         }
         Some(())
@@ -702,6 +708,69 @@ impl Table<'_> {
             evening.cache.invalidate();
         }
         Some(helpings)
+    }
+
+    /// When nothing else is left to eat: every home that has had less than half of its burn eats its last resort, and then those that still
+    /// have less kill animals for want of food, and eat of them (CK-895). `helpings` is what they had of the last helping. Only where grain
+    /// must be milled; elsewhere the animals are killed before the meal.
+    pub(crate) fn last_resort<'c>(
+        &self,
+        place: &mut PlaceState,
+        evening: &mut Evening,
+        meals: &mut [Option<OpenMeal>],
+        helpings: &Helpings,
+        culture: impl Fn(&str) -> Option<&'c [CultureGood]>,
+        ledger: &mut DailyConsumptionLedger,
+    ) -> Option<()> {
+        if !self.rules.milling_active() {
+            return Some(());
+        }
+        let had = |meal: &OpenMeal, pop: usize| {
+            let early = helpings.plates.get(&pop).into_iter().flatten();
+            let mut rows = meal.plate.kcal.iter().chain(early);
+            rows.try_fold(0_u64, |sum, &kcal| sum.checked_add(kcal))
+        };
+        for (pop, meal) in meals.iter_mut().enumerate() {
+            let Some(meal) = meal else { continue };
+            let had = (evening.households.get(pop)?.total, had(meal, pop)?);
+            let Evening {
+                locks,
+                cache,
+                allowances,
+                ..
+            } = evening;
+            let raw = cache
+                .grain
+                .eat(&self.errand(pop, locks), place, allowances, had, ledger)?;
+            raw.join(&mut meal.plate.kcal, &mut meal.opened)?;
+        }
+        evening.cache.invalidate();
+        for (pop, meal) in meals.iter_mut().enumerate() {
+            let Some(meal) = meal else { continue };
+            let had = (evening.households.get(pop)?.total, had(meal, pop)?);
+            let mut turn = OwnerTurn::of(pop, self.no_supper).with_rights(&mut evening.rights);
+            let errand = self.errand(pop, &evening.locks);
+            if !last_resort::slaughter(&errand, place, had, &mut turn, ledger)? {
+                continue;
+            }
+            evening.cache.invalidate();
+            let diet = self.diet(place, evening, pop, culture(&place.pops[pop].culture))?;
+            let errand = self.errand(pop, &evening.locks);
+            let more = meal.ready.requested.saturating_sub(had.1);
+            let butchered = last_resort::eat_ready(&errand, place, more, Some(&diet), ledger)?;
+            butchered.join(&mut meal.plate.kcal, &mut meal.opened)?;
+        }
+        Some(())
+    }
+
+    fn errand<'a>(&'a self, pop: usize, locks: &'a PlaceEstateLocks) -> Errand<'a> {
+        Errand {
+            rules: self.rules,
+            pop,
+            owners: self.owners,
+            prices: self.prices,
+            locks,
+        }
     }
 
     /// The home's day of food: its plate, and with it what it had of the last helping. None is a home with nobody to eat.
@@ -779,7 +848,8 @@ impl Table<'_> {
             let mut lacks = lacks.div_ceil(self.rules.goods[good].kcal);
             let stock = place.pops[pop].stock[good];
             let own = lacks.min(evening.locks.personal_available(pop, good, stock)?);
-            self.open(place, pop, &mut meal.opened[good], good, own, ledger)?;
+            open_units(self.rules, place, pop, good, own, ledger)?;
+            meal.opened[good] = meal.opened[good].checked_add(own)?;
             lacks -= own;
             for (store, units) in reach.iter_mut() {
                 let units = &mut units[good];
@@ -801,7 +871,8 @@ impl Table<'_> {
                         &mut evening.locks,
                     )?;
                     evening.workers.took(pop, index, good, taken);
-                    self.open(place, pop, &mut meal.opened[good], good, taken, ledger)?;
+                    open_units(self.rules, place, pop, good, taken, ledger)?;
+                    meal.opened[good] = meal.opened[good].checked_add(taken)?;
                     *units -= taken;
                     lacks -= taken;
                     moved = true;
@@ -827,7 +898,8 @@ impl Table<'_> {
                         *allowance = allowance.checked_sub(taken)?;
                     }
                 }
-                self.open(place, pop, &mut meal.opened[good], good, taken, ledger)?;
+                open_units(self.rules, place, pop, good, taken, ledger)?;
+                meal.opened[good] = meal.opened[good].checked_add(taken)?;
                 *units -= taken;
                 lacks -= taken;
                 moved = true;
@@ -837,37 +909,6 @@ impl Table<'_> {
             }
         }
         Some(moved)
-    }
-
-    /// Opens units of the home's stock into its pantry, with their age.
-    fn open(
-        &self,
-        place: &mut PlaceState,
-        pop: usize,
-        opened: &mut u64,
-        good: usize,
-        units: u64,
-        ledger: &mut DailyConsumptionLedger,
-    ) -> Option<()> {
-        if units == 0 {
-            return Some(());
-        }
-        let home = &mut place.pops[pop];
-        let of_unit = self.rules.goods[good].kcal;
-        let consumption = &mut home.consumption;
-        consumption.stock_spoilage.transfer(
-            &mut consumption.pantry_spoilage,
-            u32::try_from(good).ok()?,
-            home.stock[good],
-            units,
-            consumption.pantry_kcal[good],
-            of_unit,
-        )?;
-        home.stock[good] = home.stock[good].checked_sub(units)?;
-        let pantry = &mut consumption.pantry_kcal[good];
-        *pantry = pantry.checked_add(units.checked_mul(of_unit)?)?;
-        *opened = opened.checked_add(units)?;
-        count_opened(self.rules, home, ledger, good, units)
     }
 }
 
@@ -882,7 +923,7 @@ fn valid(rules: &Rules, place: &PlaceState, pop: usize) -> bool {
             .goods
             .iter()
             .zip(pantry)
-            .all(|(good, &pantry)| good.kcal > 0 || pantry == 0)
+            .all(|(good, &pantry)| good.food_value() > 0 || pantry == 0)
         && consumption.stock_spoilage.valid_for(&home.stock)
         && consumption.pantry_spoilage.valid_for(pantry)
 }
@@ -893,6 +934,9 @@ fn calories(rules: &Rules, units: &[u64], pantry: &[u64]) -> Option<Vec<u64>> {
         .iter()
         .zip(units)
         .zip(pantry)
-        .map(|((good, units), pantry)| units.checked_mul(good.kcal)?.checked_add(*pantry))
+        .map(|((good, units), pantry)| {
+            let pantry = good.ready_part(*pantry);
+            units.checked_mul(good.kcal)?.checked_add(pantry)
+        })
         .collect()
 }

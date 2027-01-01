@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::contracts::{ContractBook, EstateHold, Resource};
+use crate::food_energy::last_helping::Helpings;
 use std::collections::BTreeMap;
 
 const BUSHEL: u64 = 67_600;
@@ -86,11 +87,27 @@ fn sit(
         .after_keeper(place, &mut evening, locks, &received)
         .unwrap();
     let (oats, barley) = (good(rules, "oats"), good(rules, "barley"));
-    let mut ate = [[0; 2]; 2];
+    let mut plates = [None, None];
     for (pop, mut meal) in meals {
         let eaten = table.finish(place, &mut evening, pop, &mut meal, &mut ledger);
         eaten.unwrap();
-        let eaten = table.settle(place, &evening, pop, Some(meal), None, &mut ledger);
+        plates[pop] = Some(meal);
+    }
+    let helpings = Helpings::default();
+    table
+        .last_resort(
+            place,
+            &mut evening,
+            &mut plates,
+            &helpings,
+            |_| None,
+            &mut ledger,
+        )
+        .unwrap();
+    let mut ate = [[0; 2]; 2];
+    for &pop in order {
+        let meal = plates[pop].take();
+        let eaten = table.settle(place, &evening, pop, meal, None, &mut ledger);
         let eaten = eaten.unwrap().eaten_by_good;
         ate[pop] = [oats, barley].map(|good| u64::try_from(eaten[good]).unwrap());
     }
@@ -247,4 +264,157 @@ fn what_an_estate_holds_is_not_the_brewers_to_give() {
         &[0],
     );
     assert_eq!(place.buildings[0].stock[salt], 5);
+}
+
+/// The same rules with barley that must be milled first. Homes ask for oats alone.
+fn unmilled() -> Rules {
+    let oats: &[(&str, u16)] = &[("oats", 1000)];
+    let mut rules = rules([oats; 2]);
+    let barley = good(&rules, "barley");
+    crate::food_plan::tests::mark(&mut rules.goods[barley]);
+    assert_eq!(rules.goods[barley].food_value(), BUSHEL);
+    rules.clone()
+}
+
+/// A supper of the first home alone, with nothing coming for a hundred days.
+fn alone(rules: &Rules, place: &mut PlaceState) -> Supper {
+    sit(rules, place, &ContractBook::default(), [BURN, 0], 100, &[0])
+}
+
+#[test]
+fn ck895_a_last_resort_ends_at_half_of_the_burn() {
+    let rules = unmilled();
+    // By the oats that it has ready: it eats the barley that is kept for the ale, and never for more than half a day's burn in all.
+    for (ready, raw) in [(0, 6_000), (2_400, 3_600), (5_999, 1), (6_000, 0)] {
+        let mut place = brewers(&rules, 1, 1, [ready, 0]);
+        let night = alone(&rules, &mut place);
+        assert_eq!(night.ate[0], [ready, raw]);
+        let opened = u64::from(raw > 0);
+        assert_eq!((night.farm, night.opened), (1 - opened, opened));
+        assert_eq!(night.pantry[0].0, opened * BUSHEL - raw);
+    }
+}
+
+#[test]
+fn ck895_what_is_left_of_a_bushel_is_the_next_last_resort() {
+    let rules = unmilled();
+    let barley = good(&rules, "barley");
+    let mut place = brewers(&rules, 1, 2, [0; 2]);
+    let night = alone(&rules, &mut place);
+    assert_eq!((night.pantry[0].0, night.farm), (61_600, 1));
+    // No ordinary meal counts it as food, and no market has it. The next nights eat it before they open another, also after a reload.
+    assert_eq!(rules.goods[barley].ready_part(61_600), 0);
+    let mut again = crate::food_plan::reader_tests::reload(&place);
+    let nights = [&mut place, &mut again].map(|place| alone(&rules, place));
+    assert_eq!(nights[0], nights[1]);
+    assert_eq!(nights[0].ate[0], [0, 6_000]);
+    assert_eq!((nights[0].pantry[0].0, nights[0].farm), (55_600, 1));
+    assert_eq!(nights[0].opened, 0);
+}
+
+#[test]
+fn ck895_all_sources_together_give_one_allowance() {
+    let rules = unmilled();
+    let barley = good(&rules, "barley");
+    // A bushel at home goes before the one in the farm, and both together give no more than one.
+    let mut place = brewers(&rules, 1, 1, [0; 2]);
+    place.pops[0].stock[barley] = 1;
+    let night = alone(&rules, &mut place);
+    assert_eq!(night.ate[0], [0, 6_000]);
+    assert_eq!((night.home[0], night.farm, night.opened), (0, 1, 1));
+    // The rest of a bushel and a new one give one allowance too.
+    let mut place = brewers(&rules, 1, 1, [0; 2]);
+    place.pops[0].consumption.pantry_kcal[barley] = 1_000;
+    let night = alone(&rules, &mut place);
+    assert_eq!((night.ate[0], night.opened), ([0, 6_000], 1));
+    assert_eq!(night.pantry[0].0, BUSHEL - 5_000);
+    // So do two grains. The one that loses more goes first.
+    let mut two = rules.clone();
+    let oats = good(&two, "oats");
+    crate::food_plan::tests::mark(&mut two.goods[oats]);
+    (two.goods[oats].spoil_ppm, two.goods[barley].spoil_ppm) = (2, 1);
+    for diet in two.diet_profiles.values_mut() {
+        *diet = BTreeMap::from([("butter".to_owned(), 1000)]);
+    }
+    let two = two.clone();
+    let mut place = brewers(&rules, 1, 1, [0; 2]);
+    place.pops[0].consumption.pantry_kcal[oats] = 1_500;
+    let night = alone(&two, &mut place);
+    assert_eq!(night.ate[0], [1_500, 4_500]);
+}
+
+#[test]
+fn ck895_a_last_resort_leaves_what_is_not_the_homes() {
+    let rules = unmilled();
+    let barley = u32::try_from(good(&rules, "barley")).unwrap();
+    // Two owners with a bushel each. Whoever comes first, each has its own, and the one that has eaten takes none.
+    for (ready, ate, farm) in [([0, 0], [6_000, 6_000], 0), ([0, BURN], [6_000, 0], 1)] {
+        let start = brewers(&rules, 2, 2, ready);
+        let nights = [[0, 1], [1, 0]].map(|order| {
+            let mut place = start.clone();
+            let book = ContractBook::default();
+            sit(&rules, &mut place, &book, [BURN; 2], 1, &order)
+        });
+        assert_eq!(nights[0], nights[1]);
+        assert_eq!(nights[0].ate.map(|plate| plate[1]), ate);
+        assert_eq!(nights[0].farm, farm);
+    }
+    // One bushel that an estate holds stays, and so does the second home's.
+    let mut place = brewers(&rules, 1, 1, [0; 2]);
+    let hold = EstateHold {
+        pop: place.pops[0].id,
+        place: place.id.clone(),
+        buildings: BTreeMap::from([(0, BTreeMap::from([(Resource::Good(barley), 1)]))]),
+        ..Default::default()
+    };
+    let mut book = ContractBook::default();
+    book.estates.insert(7, hold);
+    let night = sit(&rules, &mut place, &book, [BURN, 0], 1, &[0]);
+    assert_eq!((night.ate[0], night.farm), ([0, 0], 1));
+}
+
+#[test]
+fn ck895_what_others_gave_counts_against_the_last_resort() {
+    // What a home had at a host's table or of food that would spoil is in what it has eaten.
+    let allowance = last_resort::allowance;
+    let all = [
+        (100_000, 20_000),
+        (100_000, 50_000),
+        (100_000, 0),
+        (12_001, 0),
+    ];
+    let all = all.map(|(burn, eaten)| allowance(burn, eaten));
+    assert_eq!(all, [30_000, 0, 50_000, 6_000]);
+}
+
+#[test]
+fn ck895_the_cow_dies_only_for_what_the_last_resort_leaves() {
+    let rules = unmilled();
+    for (bushels, lives) in [(1, true), (0, false)] {
+        let mut place = brewers(&rules, 1, bushels, [0; 2]);
+        place.buildings[0].herds = vec![0; rules.herd_species.len()];
+        place.buildings[0].herds[0] = 1;
+        let night = alone(&rules, &mut place);
+        assert_eq!(night.ate[0], [0, bushels * 6_000]);
+        assert_eq!(place.buildings[0].herds[0], u64::from(lives));
+    }
+    // Half of an odd burn is rounded down where grain must be milled, whatever the meal was made of, and up elsewhere.
+    for (marked, bushels, ready, lives) in [
+        (true, 0, 6_000, true),
+        (true, 1, 0, true),
+        (true, 1, 4_000, true),
+        (true, 0, 5_999, false),
+        (false, 0, 6_000, false),
+        (false, 0, 6_001, true),
+    ] {
+        let rules = if marked { unmilled() } else { grain() };
+        let mut place = brewers(&rules, 1, bushels, [ready, 0]);
+        place.buildings[0].herds = vec![0; rules.herd_species.len()];
+        place.buildings[0].herds[0] = 1;
+        let book = ContractBook::default();
+        let night = sit(&rules, &mut place, &book, [BURN + 1, 0], 100, &[0]);
+        assert_eq!(night.ate[0][1], bushels * 6_000_u64.saturating_sub(ready));
+        let lived = place.buildings[0].herds[0] == 1;
+        assert_eq!(lived, lives, "{marked} {bushels} {ready}");
+    }
 }

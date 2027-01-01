@@ -2,7 +2,7 @@
 //!
 //! The noon market core itself lives in [`crate::market`] (CK-473).
 
-use crate::food_lots::PlaceFood;
+use crate::food_lots::{KeptAgain, PlaceFood};
 use crate::{
     DataError, EconomyState, PlaceState, Rules, comfort_groups, fuel, live_species, missing_data,
     pop_market_holding, pop_target_from_food, trade,
@@ -10,6 +10,8 @@ use crate::{
 use std::collections::BTreeMap;
 
 mod exchange;
+mod may_leave;
+pub(crate) use may_leave::may_leave;
 mod under_year;
 pub(crate) use under_year::Unpaid;
 mod visit;
@@ -201,7 +203,18 @@ pub(crate) fn short_of_food(
     supply: &PlaceState,
     pop: usize,
 ) -> Result<bool, DataError> {
-    let (food, line) = food_and_line(rules, place, supply, pop)?;
+    short_of_food_with(rules, place, supply, pop, None)
+}
+
+/// The same with what a stage has left of the home's `lots` in the buildings.
+pub(crate) fn short_of_food_with(
+    rules: &Rules,
+    place: &PlaceState,
+    supply: &PlaceState,
+    pop: usize,
+    lots: Option<&crate::food_lots::FoodLots>,
+) -> Result<bool, DataError> {
+    let (food, line) = food_and_line(rules, place, supply, pop, lots)?;
     Ok(food < line)
 }
 
@@ -215,7 +228,7 @@ pub(crate) fn short_of_food_at_with_deductions(
 ) -> Result<bool, DataError> {
     Ok(
         food_held_with_deductions(rules, place, place, pop, deductions)?
-            < crate::food_plan::line(rules, place, pop, burn, FOOD_DAYS_KEPT, deductions)?,
+            < crate::food_plan::line(rules, place, pop, (burn, FOOD_DAYS_KEPT), None, deductions)?,
     )
 }
 
@@ -225,12 +238,13 @@ pub(crate) fn food_and_line(
     place: &PlaceState,
     supply: &PlaceState,
     pop: usize,
+    lots: Option<&crate::food_lots::FoodLots>,
 ) -> Result<(u128, u128), DataError> {
     let food = food_held(rules, place, supply, pop)?;
     let burn = crate::food_energy::household_burn(rules, place, pop)
         .ok_or_else(|| missing_data("swap.food".into(), "invalid cohort"))?
         .total;
-    let line = crate::food_plan::line(rules, supply, pop, burn, FOOD_DAYS_KEPT, None)?;
+    let line = crate::food_plan::line(rules, supply, pop, (burn, FOOD_DAYS_KEPT), lots, None)?;
     Ok((food, line))
 }
 
@@ -253,7 +267,7 @@ fn food_held_with_deductions(
 ) -> Result<u128, DataError> {
     let overflow = || missing_data("swap.food".into(), "food total overflow");
     let opened = &place.pops[pop].consumption.pantry_kcal;
-    let mut food = opened.iter().map(|&kcal| u128::from(kcal)).sum::<u128>();
+    let mut food = rules.ready_pantry(opened).map(u128::from).sum::<u128>();
     for (index, good) in rules.goods.iter().enumerate() {
         if good.kcal > 0 {
             let mut held = pop_market_holding(supply, pop, index)?;
@@ -1050,6 +1064,8 @@ pub(crate) struct BuildingParts {
     pub(crate) spare: Vec<Vec<Vec<u128>>>,
     /// What the owners' workshops keep for one another. It is out of `spare` and comes off the receiving workshop's order.
     pub(crate) cover: crate::own_workshops::Cover,
+    /// The units of grain that must be milled which they keep so, by building, household and good. They stay when the homes keep more or less.
+    claimed: BTreeMap<(usize, usize, usize), u128>,
     /// The homes' food that the parts of food above are the rest of. Their orders and their own offers go by it too (CK-810).
     pub(crate) food: PlaceFood,
     /// Additional good IDs given a first helping when second sharing revised a home's mends (`CK-834` §4).
@@ -1121,8 +1137,63 @@ impl BuildingParts {
             opening,
             |building, good| parts.has(building, good),
         )?;
-        parts.cover = claims.keep(&mut parts.spare);
+        parts.keep_for(rules, &claims);
         Ok(parts)
+    }
+
+    /// Takes what the workshops keep for one another out of the parts.
+    pub(crate) fn keep_for(&mut self, rules: &Rules, claims: &crate::own_workshops::Claims) {
+        let goods = 0..rules.goods.len();
+        let grains: Vec<_> = goods
+            .filter(|&good| rules.goods[good].is_unmilled())
+            .collect();
+        let of = |spare: &[Vec<Vec<u128>>]| {
+            let mut found = BTreeMap::new();
+            for (building, rows) in spare.iter().enumerate() {
+                for (pop, row) in rows.iter().enumerate() {
+                    let units = grains
+                        .iter()
+                        .map(|&good| ((building, pop, good), row[good]));
+                    found.extend(units.filter(|row| row.1 > 0));
+                }
+            }
+            found
+        };
+        self.claimed = of(&self.spare);
+        self.cover = claims.keep(&mut self.spare);
+        let left = of(&self.spare);
+        for (at, units) in &mut self.claimed {
+            *units -= left.get(at).copied().unwrap_or(0);
+        }
+    }
+
+    /// Books food that these `homes` of the place have given or got, once all of it has moved. `out` is what has left the buildings, by
+    /// building, household and good.
+    ///
+    /// It comes off the lots, and where grain must be milled the homes and all who own a stock with them keep their grain by what they have
+    /// now, in their targets and their parts too. Nothing else changes lots or keeps before the next division, so no reader can have an old
+    /// one. Returns the homes that were reckoned again and what has changed for them.
+    pub(crate) fn food_moved(
+        &mut self,
+        rules: &Rules,
+        place: &PlaceState,
+        locks: &crate::contracts::PlaceEstateLocks,
+        homes: &[usize],
+        out: &[(usize, usize, usize, u64)],
+    ) -> Result<KeptAgain, DataError> {
+        let kept = self.food.moved(rules, place, locks, homes, out)?;
+        for &pop in &kept.homes {
+            for (building, rows) in self.spare.iter_mut().enumerate() {
+                for (good, item) in rules.goods.iter().enumerate() {
+                    if item.is_unmilled() {
+                        let claimed = self.claimed.get(&(building, pop, good));
+                        rows[pop][good] = u128::from(self.food.spare(building, pop, good))
+                            .saturating_sub(claimed.copied().unwrap_or(0));
+                    }
+                }
+            }
+        }
+        Ok(kept)
     }
 
     pub(crate) fn has(&self, building: usize, good: usize) -> bool {
@@ -1170,6 +1241,7 @@ impl BuildingParts {
         let mut parts = Self {
             spare,
             cover: crate::own_workshops::Cover::new(),
+            claimed: BTreeMap::new(),
             food,
             revised_mends: vec![Vec::new(); place.pops.len()],
         };

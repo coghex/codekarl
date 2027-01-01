@@ -254,6 +254,7 @@ pub(crate) fn feed_hospitality_lord(
     client_ids: &[u64],
     owners_by_place: &[Vec<Vec<u64>>],
     allowances_by_place: &mut [Vec<Vec<u64>>],
+    grain_by_place: &mut [food_energy::last_resort::GrainRights],
     hospitality_stages: &mut [crate::contracts::PlaceAssetStage],
     locks_by_place: &[PlaceEstateLocks],
     prices: &[Vec<u64>],
@@ -427,6 +428,29 @@ pub(crate) fn feed_hospitality_lord(
             *total = total.checked_add(amount)?;
         }
         total_supplied = total_supplied.checked_add(lord_supplied)?;
+    }
+
+    if rules.milling_active() {
+        // What the clients and his own stores lack of half a day, his own grain may give (CK-895).
+        let place = &mut state.places[lord_place_index];
+        let pantry_before = place.pops[lord_pop_index].consumption.pantry_kcal.clone();
+        let errand = food_energy::Errand {
+            rules,
+            pop: lord_pop_index,
+            owners: &owners_by_place[lord_place_index],
+            prices: &prices[lord_place_index],
+            locks: lord_locks,
+        };
+        let had = (burn, u64::try_from(total_supplied).ok()?);
+        let allowances = &mut allowances_by_place[lord_place_index];
+        let rights = &mut grain_by_place[lord_place_index];
+        let raw = rights.eat(&errand, place, allowances, had, ledger)?;
+        let mut eaten = vec![0_u128; rules.goods.len()];
+        let mut opened = vec![0_u64; rules.goods.len()];
+        raw.join(&mut eaten, &mut opened)?;
+        raw.join(&mut total_eaten, &mut opened_by_place[lord_place_index])?;
+        ledger.record_pantry_meal(rules, place, lord_pop_index, pantry_before, opened, &eaten)?;
+        total_supplied = total_supplied.checked_add(raw.sum()?.into())?;
     }
 
     // Charge client credit on missing calories valued at client's place's cheapest food per calorie.

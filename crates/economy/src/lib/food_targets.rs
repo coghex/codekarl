@@ -405,7 +405,10 @@ struct Beside {
 
 impl Beside {
     fn of(rules: &Rules, pop: &PopState, pop_index: usize, lots: &FoodLots) -> Option<Self> {
-        let opened = |good| pop.consumption.pantry_kcal.get(good).copied().unwrap_or(0);
+        let opened = |good: usize| {
+            let opened = pop.consumption.pantry_kcal.get(good).copied();
+            rules.goods[good].ready_part(opened.unwrap_or(0))
+        };
         let pantry: Vec<_> = (0..rules.goods.len())
             .map(|good| u128::from(opened(good)))
             .collect();

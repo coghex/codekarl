@@ -2,7 +2,7 @@
 
 use super::{BuildingParts, DataError, PlaceEstateLocks, PlaceState, Rules, missing_data};
 use super::{mul_div_floor, own_supply::Limits};
-use crate::{food_plan::HomePlan, swap::FOOD_DAYS_KEPT};
+use crate::{food_lots::FoodLots, food_plan::HomePlan, swap::FOOD_DAYS_KEPT};
 
 fn overflow() -> DataError {
     missing_data("market.repairs".into(), "repair order overflow")
@@ -29,21 +29,23 @@ impl Floors {
         rules: &Rules,
         place: &PlaceState,
         pop: usize,
+        lots: Option<&FoodLots>,
     ) -> Result<Option<std::sync::Arc<HomePlan>>, DataError> {
         if !rules.milling_active() {
             return Ok(None);
         }
-        HomePlan::burning(rules, place, pop, None, None, self.food.1).map(Some)
+        HomePlan::burning(rules, place, pop, lots, None, self.food.1).map(Some)
     }
 
     /// Whether the payer can give all of this basket and still eats on all the days for which it keeps food. One that is short already gives
-    /// no food at all.
+    /// no food at all. `lots` is what the market has left of its food in the buildings.
     pub(crate) fn allow(
         &self,
         rules: &Rules,
         place: &PlaceState,
         pop: usize,
         basket: &[(usize, u64)],
+        lots: Option<&FoodLots>,
     ) -> Result<bool, DataError> {
         if !rules.milling_active() {
             return Ok(true);
@@ -53,7 +55,7 @@ impl Floors {
         if food.is_empty() {
             return Ok(true);
         }
-        let plan = self.plan(rules, place, pop)?;
+        let plan = self.plan(rules, place, pop, lots)?;
         plan.map_or(Ok(true), |plan| plan.feeds(self.food.0, &food))
     }
 
@@ -141,7 +143,7 @@ impl Purse {
         let household = &place.pops[pop];
         let state = &household.consumption;
         let kcal = |good: usize| u128::from(rules.goods[good].kcal);
-        let opened = state.pantry_kcal.iter().map(|&kcal| u128::from(kcal));
+        let opened = rules.ready_pantry(&state.pantry_kcal).map(u128::from);
         let mut food = opened.sum::<u128>();
         for (good, &units) in own.iter().enumerate() {
             food = units
@@ -153,7 +155,7 @@ impl Purse {
         let fuel = crate::fuel::fuel_holding(rules, &stock, state.hearth_milli)?;
         let worn = household.clothing_state.balance_tenths;
         let clothing = crate::clothing::holding(rules, &stock, worn)?;
-        let plan = floors.plan(rules, place, pop)?;
+        let plan = floors.plan(rules, place, pop, Some(parts.food.left()))?;
         let hungry = match &plan {
             Some(plan) => !plan.feeds(floors.food.0, &[])?,
             None => food < floors.food_kcal,

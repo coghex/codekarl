@@ -9,6 +9,7 @@ use super::{
     missing_data,
 };
 use crate::food_lots::{FoodLots, FoodThen, PlaceFood};
+use crate::food_plan::{GrainPlace, Kept};
 use crate::supply::StockPlan;
 use crate::supply::recipe_month::RecipeMonth;
 use crate::supply::reserve::WorkshopMonth;
@@ -45,8 +46,6 @@ struct OwnSupply<'a> {
     view_buildings: Vec<Option<crate::BuildingState>>,
     supply_year: u16,
     parts: BuildingParts,
-    /// The noon's lots of food in the buildings, less all that has left them.
-    lots: FoodLots,
     /// The food that the homes were first read with.
     then: FoodThen,
     workshops: Vec<bool>,
@@ -93,10 +92,6 @@ impl Home {
 }
 
 impl<'a> OwnSupply<'a> {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Builds one consistent per-place own-supply view, plans, material lists, and home offers."
-    )]
     fn new(
         rules: &'a Rules,
         place: &PlaceState,
@@ -187,7 +182,6 @@ impl<'a> OwnSupply<'a> {
             view_buildings,
             supply_year: supply_ref.supply_year,
             parts,
-            lots,
             then,
             materials,
             homes: Vec::new(),
@@ -224,7 +218,13 @@ impl<'a> OwnSupply<'a> {
             return Ok(Home::default());
         }
         let overflow = || missing_data("supply.own".into(), "home total overflow");
-        let (food, line) = crate::swap::food_and_line(self.rules, place, supply_ref, pop)?;
+        let (food, line) = crate::swap::food_and_line(
+            self.rules,
+            place,
+            supply_ref,
+            pop,
+            Some(self.parts.food.left()),
+        )?;
         let household = &place.pops[pop];
         let state = &household.consumption;
         let stock = &supply_ref.pops[pop].stock;
@@ -252,7 +252,13 @@ impl<'a> OwnSupply<'a> {
         Ok(Home {
             hungry: food < line,
             food: food.saturating_sub(line),
-            plan: crate::food_plan::HomePlan::of(self.rules, supply_ref, pop, None, None)?,
+            plan: crate::food_plan::HomePlan::of(
+                self.rules,
+                supply_ref,
+                pop,
+                Some(self.parts.food.left()),
+                None,
+            )?,
             sent: Vec::new(),
             heat: heat.saturating_sub(lacks),
             offers,
@@ -461,7 +467,7 @@ impl<'a> OwnSupply<'a> {
         };
         let supply = view.as_ref().unwrap_or(place);
         let read = &self.parts.food;
-        let food = read.again_for_exchange(self.rules, supply, taste, &self.lots, &self.then)?;
+        let food = read.again_for_exchange(self.rules, supply, taste, read.left(), &self.then)?;
         self.parts.read_food(self.rules, food);
         Ok(())
     }
@@ -476,7 +482,7 @@ impl<'a> OwnSupply<'a> {
             |building, good| parts.has(building, good),
             |receiver| Ok(self.plans[receiver].as_ref().map(|plan| plan.wants.clone())),
         )?;
-        parts.cover = claims.keep(&mut parts.spare);
+        parts.keep_for(self.rules, &claims);
         Ok(parts)
     }
 
@@ -545,7 +551,12 @@ impl<'a> OwnSupply<'a> {
         }
         let free = match source {
             Source::Store => {
-                let free = store_free(self.rules, place, self.locks, pop, good)?;
+                let mut free = store_free(self.rules, place, self.locks, pop, good)?;
+                if item.is_unmilled() {
+                    // Its own store alone sends, so what is free in an account does not help.
+                    let kept = &self.parts.food.home(pop)?.grain;
+                    free = free.saturating_sub(kept.at(GrainPlace::Store, good).into());
+                }
                 if home.plan.is_some() {
                     return home.spare(item.kcal, good, free);
                 }
@@ -594,15 +605,21 @@ impl<'a> OwnSupply<'a> {
             let takes = store_room(self.rules, &place.buildings[receiver], good, offered)?;
             let spare = self.homes[pop].spare(item.kcal, good, takes.into())?;
             u64::try_from(spare).unwrap_or(takes)
+        } else if item.is_unmilled() {
+            // What it keeps may have grown since the good was shared out.
+            let free = self.free(place, source, pop, good)?;
+            u64::try_from(free).map_or(offered, |free| free.min(offered))
         } else {
             offered
         };
+        let kept = if item.is_unmilled() {
+            self.parts.food.home(pop)?.grain.clone()
+        } else {
+            Kept::default()
+        };
         let moved = deliver(
-            self.rules, place, self.locks, source, pop, receiver, good, offered,
+            self.rules, place, self.locks, source, pop, receiver, good, offered, kept,
         )?;
-        if moved > 0 && item.kcal > 0 {
-            self.food_moved = true;
-        }
         let home = &mut self.homes[pop];
         if let Source::Workshop(building) | Source::Building(building) = source {
             if self.rules.is_home_fuel(good) {
@@ -617,14 +634,23 @@ impl<'a> OwnSupply<'a> {
                 self.prices[good],
             )?;
             self.parts.spare[building][pop][good] -= u128::from(moved);
-            if item.kcal > 0 {
-                self.lots.take(building, pop, good, moved)?;
-            }
         } else if home.plan.is_none() {
             home.food -= u128::from(moved) * u128::from(item.kcal);
         }
         if home.plan.is_some() && moved > 0 && item.kcal > 0 {
             home.sent.push((good, moved));
+        }
+        // Grain that must be milled is no meal, but the homes' plans and the lots count it too.
+        if moved > 0 && item.food_value() > 0 {
+            self.food_moved = true;
+            let out = match source {
+                Source::Workshop(building) | Source::Building(building) => {
+                    vec![(building, pop, good, moved)]
+                }
+                Source::Store => Vec::new(),
+            };
+            self.parts
+                .food_moved(self.rules, place, self.locks, &[pop], &out)?;
         }
         self.limits(place, receiver)?.count(good, moved)?;
         Ok(moved)
@@ -712,14 +738,8 @@ fn home_offers(
             homes.push(Vec::new());
             continue;
         }
-        let (offers, _) = crate::market_orders::household_offers(
-            rules,
-            place,
-            supply,
-            pop,
-            taste,
-            food.home(pop)?,
-        )?;
+        let (offers, _) =
+            crate::market_orders::household_offers(rules, place, supply, pop, taste, food)?;
         let people = household
             .workers
             .checked_add(household.dependents)
@@ -929,6 +949,7 @@ fn deliver(
     receiver: usize,
     good: usize,
     offered: u64,
+    kept: Kept,
 ) -> Result<u64, DataError> {
     let key = u32::try_from(good)
         .map_err(|_| missing_data("supply.own".into(), "good index overflow"))?;
@@ -950,11 +971,7 @@ fn deliver(
         estate_locks: Some(locks),
         // A home supplies its workshops out of its own store only.
         accounts: false,
-        kept: if rules.goods[good].is_unmilled() && from == 0 {
-            crate::food_plan::kept_at(rules, place, pop, locks)?
-        } else {
-            crate::food_plan::Kept::default()
-        },
+        kept,
     };
     let (_, mut age) = exchange.pay_source(place, from, pop, good, moved)?;
     let building = &mut place.buildings[receiver];

@@ -1,5 +1,5 @@
-//! A place's supper: its homes' shares, the keeper's work, the second helpings (CK-793) and what the hungry eat before it spoils (CK-832),
-//! in that order, and the evening's rows of the ledger.
+//! A place's supper: its homes' shares, the keeper's work, the second helpings (CK-793), what the hungry eat before it spoils (CK-832) and the
+//! last resort (CK-895), in that order, and the evening's rows of the ledger.
 
 use super::{
     BTreeMap, DailyConsumptionLedger, DataError, Date, PlaceState, Rules, contracts, daily_ledger,
@@ -196,6 +196,9 @@ pub(super) fn serve<'c>(
     if !helpings.balance(rules, &early) {
         return Err(fail());
     }
+    table
+        .last_resort(place, &mut evening, &mut meals, &helpings, culture, ledger)
+        .ok_or_else(fail)?;
     let mut intake = vec![0; place.pops.len()];
     for (pop, meal) in meals.into_iter().enumerate() {
         if table.no_supper[pop] {

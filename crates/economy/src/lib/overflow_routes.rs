@@ -85,11 +85,9 @@ pub(super) fn alms_order(
                 )
                 .ok_or_else(|| missing_data("alms.food".to_owned(), "food total overflow"))?;
         }
-        let pantry = pop
-            .consumption
-            .pantry_kcal
-            .iter()
-            .map(|&value| u128::from(value))
+        let pantry = rules
+            .ready_pantry(&pop.consumption.pantry_kcal)
+            .map(u128::from)
             .sum::<u128>();
         food = food
             .checked_add(pantry)

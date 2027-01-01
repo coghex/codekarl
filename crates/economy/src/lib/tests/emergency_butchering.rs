@@ -581,3 +581,33 @@ fn emergency_butchering_skips_owned_buildings_without_herds() {
     assert!(place.buildings[0].herds.is_empty());
     assert_eq!(place.pops[0].stock, [0]);
 }
+
+#[test]
+fn ck895_hunger_is_looked_at_again_after_the_last_resort() {
+    // A home with one cow and no ready food. Half a day of raw grain saves the cow, and a little less than that does not.
+    let evening = |bushels: u64, opened: u64| {
+        let case = food_plan::reader_tests::case(1, 9, 1);
+        let (rules, mut place) = (case.rules, case.place);
+        let farm = swap_tests::add_building(&rules, &mut place, "farm", 1);
+        swap_tests::own(&mut place, farm, 0, 1);
+        place.buildings[farm].herds = vec![0; rules.herd_species.len()];
+        place.buildings[farm].herds[0] = 1;
+        let home = &mut place.pops[0];
+        home.stock[case.oats] = bushels;
+        home.consumption.pantry_kcal = vec![0; rules.goods.len()];
+        home.consumption.pantry_kcal[case.oats] = opened;
+        let mut state = fixtures::world(vec![place]);
+        let day = state.places[0].now.date().unwrap();
+        run_daily_consumption(&rules, &mut state, day).unwrap();
+        let place = &state.places[0];
+        let eaten = place.pops[0].consumption.last_food_eaten;
+        (place.buildings[farm].herds[0], eaten, case.burn)
+    };
+    let (cows, eaten, burn) = evening(1, 0);
+    assert_eq!((cows, eaten), (1, burn / 2));
+    // The cow dies for the one kcal that the grain leaves open, and its meat fills the plate that the home asks for.
+    let (cows, eaten, _) = evening(0, burn / 2 - 1);
+    assert_eq!((cows, eaten), (0, burn / 2));
+    let (cows, eaten, _) = evening(0, 0);
+    assert!(cows == 0 && eaten > 0, "{cows} {eaten}");
+}

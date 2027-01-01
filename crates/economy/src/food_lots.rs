@@ -3,11 +3,17 @@
 //! A building's free food is divided once into whole units. A home counts its own lots and no others towards its food, and the
 //! building keeps just what the home counted, so no grain is promised twice.
 
-use std::{borrow::Cow, collections::BTreeMap};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use crate::{
-    BuildingState, DataError, PlaceState, Rules, TasteSnapshot, diet_classes, food_targets,
-    missing_data,
+    BuildingState, DataError, PlaceState, Rules, TasteSnapshot,
+    contracts::PlaceEstateLocks,
+    diet_classes,
+    food_plan::GrainPlace,
+    food_targets, missing_data,
     swap::{single_owner_index, wide_shares},
 };
 
@@ -240,6 +246,14 @@ pub(crate) struct HomeFood {
     pub(crate) grain: crate::food_plan::Kept,
 }
 
+/// The homes that were reckoned again after food had moved, and what has changed for them.
+#[derive(Debug, Default)]
+pub(crate) struct KeptAgain {
+    pub(crate) homes: Vec<usize>,
+    /// By home and grain, the units that it kept in its own store and accounts and those that it keeps now.
+    pub(crate) changes: Vec<(usize, usize, u64, u64)>,
+}
+
 /// Every home's food at one moment, with what each can spare in the buildings.
 #[derive(Clone, Debug)]
 pub(crate) struct PlaceFood {
@@ -247,6 +261,8 @@ pub(crate) struct PlaceFood {
     spare: FoodLots,
     /// The lots that the homes were read against.
     lots: FoodLots,
+    /// What is left of them, from the first movement on. The market books its sales here only where grain must be milled.
+    left: Option<FoodLots>,
 }
 
 impl PlaceFood {
@@ -318,7 +334,9 @@ impl PlaceFood {
         let now = FoodThen::of(rules, supply)?;
         Self::gather(rules, supply, lots, |pop| {
             let read = || food_targets::home_food_for_exchange(rules, supply, pop, taste, lots);
-            if now.held[pop] != then.held[pop] || !lots.same_for(&self.lots, pop) {
+            // What a home keeps of a stock with other owners goes by their food too (CK-895).
+            let others = rules.milling_active();
+            if others || now.held[pop] != then.held[pop] || !lots.same_for(&self.lots, pop) {
                 return read();
             }
             let home = self.home(pop)?;
@@ -349,6 +367,7 @@ impl PlaceFood {
             homes,
             spare,
             lots: lots.clone(),
+            left: None,
         })
     }
 
@@ -360,6 +379,82 @@ impl PlaceFood {
 
     pub(crate) fn lots(&self) -> &FoodLots {
         &self.lots
+    }
+
+    /// The lots less all that has been taken out of the buildings since.
+    pub(crate) fn left(&self) -> &FoodLots {
+        self.left.as_ref().unwrap_or(&self.lots)
+    }
+
+    /// See `BuildingParts::food_moved`, the only caller.
+    pub(crate) fn moved(
+        &mut self,
+        rules: &Rules,
+        place: &PlaceState,
+        locks: &PlaceEstateLocks,
+        homes: &[usize],
+        out: &[(usize, usize, usize, u64)],
+    ) -> Result<KeptAgain, DataError> {
+        for &(building, pop, good, units) in out.iter().filter(|row| row.3 > 0) {
+            let left = self.left.get_or_insert_with(|| self.lots.clone());
+            left.take(building, pop, good, units)?;
+        }
+        if !rules.milling_active() {
+            return Ok(KeptAgain::default());
+        }
+        let view = if locks.is_empty() {
+            None
+        } else {
+            let view = locks.supply_view(place, rules);
+            Some(view.ok_or_else(|| missing_data("swap.estate".into(), "invalid estate locks"))?)
+        };
+        let view = view.as_ref().unwrap_or(place);
+        let goods = 0..rules.goods.len();
+        let grains: Vec<_> = goods
+            .filter(|&good| rules.goods[good].is_unmilled())
+            .collect();
+        // Another owner keeps for what the home needs of their stock. Whoever had none of it at the division has nothing to keep there.
+        let mut all: BTreeSet<_> = homes.iter().copied().collect();
+        for building in 0..self.lots.buildings() {
+            let owns = |pop: usize| {
+                grains
+                    .iter()
+                    .any(|&good| self.lots.of(building, pop, good) > 0)
+            };
+            if homes.iter().any(|&pop| owns(pop)) {
+                all.extend((0..self.homes.len()).filter(|&pop| owns(pop)));
+            }
+        }
+        let mut kept = KeptAgain::default();
+        for pop in all {
+            let now = crate::food_plan::kept_with(rules, view, pop, self.left())?;
+            let home = &mut self.homes[pop];
+            let before = std::mem::replace(&mut home.grain, now);
+            for &good in &grains {
+                let (was, is) = (before.of(good, true), home.grain.of(good, true));
+                if was != is {
+                    home.targets[good] = home.targets[good]
+                        .checked_sub(was.into())
+                        .and_then(|rest| rest.checked_add(is.into()))
+                        .ok_or_else(|| missing_data("market.food".into(), "grain target"))?;
+                    kept.changes.push((pop, good, was, is));
+                }
+                for building in 0..self.lots.buildings() {
+                    let lot = self
+                        .left
+                        .as_ref()
+                        .unwrap_or(&self.lots)
+                        .of(building, pop, good);
+                    let keep = home.grain.at(GrainPlace::Share(building), good);
+                    let at = self.spare.at(building, pop, good);
+                    self.spare.units[at] = lot.checked_sub(keep).ok_or_else(|| {
+                        missing_data("market.food".into(), "grain hold above its lot")
+                    })?;
+                }
+            }
+            kept.homes.push(pop);
+        }
+        Ok(kept)
     }
 
     pub(crate) fn spare_with(
@@ -463,7 +558,7 @@ impl<'a> FoodStore<'a> {
     pub(crate) fn now(
         rules: &Rules,
         place: &PlaceState,
-        locks: &crate::contracts::PlaceEstateLocks,
+        locks: &PlaceEstateLocks,
         prices: &[u64],
         cultures: &'a Cultures,
         latitude_e4: Option<i32>,
@@ -510,7 +605,7 @@ impl FoodStore<'static> {
     pub(crate) fn plain(
         rules: &Rules,
         place: &PlaceState,
-        locks: &crate::contracts::PlaceEstateLocks,
+        locks: &PlaceEstateLocks,
         prices: &[u64],
     ) -> Result<Self, DataError> {
         static NONE: Cultures = BTreeMap::new();

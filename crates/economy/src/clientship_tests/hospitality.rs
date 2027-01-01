@@ -690,6 +690,7 @@ fn hospitality_respects_coowned_building_allowance_and_storehouse_accounts() {
         &[client_id],
         &owners,
         &mut allowances,
+        &mut [crate::food_energy::last_resort::GrainRights::default()],
         &mut stages,
         &locks,
         &prices,
@@ -1228,4 +1229,29 @@ fn a_lord_in_winter_fills_a_gap_on_his_plate_in_proportion() {
         "{} of {own}",
         eaten[cheese]
     );
+}
+
+#[test]
+fn ck895_what_the_clients_give_counts_before_the_lords_own_grain() {
+    let rules = crate::food_plan::tests::marked();
+    let [oats, meal] = ["oats", crate::food_plan::tests::OAT_MEAL].map(|id| good_index(&rules, id));
+    let evening = |meals: u64| {
+        let mut state = hospitality_world(&rules, 1);
+        let place = &mut state.places[0];
+        place.pops[0].stock[oats] = 5;
+        // The client eats of it too, so that little or much is left for the guest.
+        place.pops[1].stock[meal] = meals;
+        let burn = crate::food_energy::household_burn(&rules, place, 0).unwrap();
+        crate::run_daily_consumption(&rules, &mut state, date(768, 12, 4)).unwrap();
+        let lord = &state.places[0].pops[0];
+        let value = rules.goods[oats].food_value();
+        let raw = (5 - lord.stock[oats]) * value - lord.consumption.pantry_kcal[oats];
+        (raw, lord.consumption.last_food_eaten, burn.total)
+    };
+    // With nothing from the client the lord eats half a day of raw oats.
+    let (raw, eaten, burn) = evening(0);
+    assert_eq!((raw, eaten), (burn / 2, burn / 2));
+    // With plenty none of it.
+    let (raw, eaten, _) = evening(500);
+    assert!(raw == 0 && eaten >= burn / 2, "{raw} {eaten}");
 }

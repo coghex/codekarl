@@ -241,7 +241,7 @@ impl DailyConsumptionLedger {
         }
         for (index, good) in rules.goods.iter().enumerate() {
             let before = u128::from(opening_kcal[index]);
-            let added = u128::from(opened_units[index]) * u128::from(good.kcal);
+            let added = u128::from(opened_units[index]) * u128::from(good.food_value());
             if before.checked_add(added)?.checked_sub(eaten_kcal[index])?
                 != u128::from(closing_kcal[index])
             {

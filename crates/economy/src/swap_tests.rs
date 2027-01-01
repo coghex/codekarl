@@ -15,6 +15,7 @@ use super::*;
 
 mod allowance;
 mod daily_timing;
+pub(crate) mod grain_for_food;
 mod herds;
 mod hunger_and_fuel;
 mod neighbours;

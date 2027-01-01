@@ -78,6 +78,8 @@ pub(crate) struct MealPlaceCache {
     stale: bool,
     /// Whether this is a supper: the homes come before the keeping recipes, so that nothing fresh is kept back for those (CK-793).
     pub(super) homes_first: bool,
+    /// What each home may still take today of the unmilled grain in the buildings, for its last resort (CK-895).
+    pub(crate) grain: super::last_resort::GrainRights,
     #[cfg(test)]
     pub(crate) locked_supply_builds: usize,
     #[cfg(test)]
@@ -464,7 +466,7 @@ pub(super) fn draw_kcal_in_turn_cached(
                     * u128::from(good.kcal),
             )?
             .checked_add(u128::from(
-                local.consumption.pantry_kcal.get(i).copied().unwrap_or(0),
+                good.ready_part(local.consumption.pantry_kcal.get(i).copied().unwrap_or(0)),
             ))
         })?;
     if held >= target {
@@ -696,7 +698,7 @@ pub(super) fn kcal_at_home(rules: &crate::Rules, stock: &[u64], pantry: &[u64]) 
         .iter()
         .enumerate()
         .try_fold(0_u128, |sum, (i, good)| {
-            let pantry = pantry.get(i).copied().unwrap_or(0);
+            let pantry = good.ready_part(pantry.get(i).copied().unwrap_or(0));
             if good.kcal == 0 && pantry != 0 {
                 return None;
             }
@@ -1054,7 +1056,7 @@ pub(crate) fn eat_kcal_with_diet(
     }
     let mut held = Vec::with_capacity(rules.goods.len());
     for (i, good) in rules.goods.iter().enumerate() {
-        let pantry = next.consumption.pantry_kcal[i];
+        let pantry = good.ready_part(next.consumption.pantry_kcal[i]);
         if good.kcal == 0 && pantry != 0 {
             return None;
         }
@@ -1068,13 +1070,8 @@ pub(crate) fn eat_kcal_with_diet(
     let intake = u128::from(requested).min(available);
     let eaten = if let Some(diet) = diet {
         let units = &next.stock;
-        diet.mix(
-            rules,
-            intake,
-            units,
-            &next.consumption.pantry_kcal,
-            &diet.prepared.entries,
-        )?
+        let pantry: Vec<_> = rules.ready_pantry(&next.consumption.pantry_kcal).collect();
+        diet.mix(rules, intake, units, &pantry, &diet.prepared.entries)?
     } else {
         crate::apportion_food(intake, &held).ok()?
     };
@@ -1362,7 +1359,8 @@ fn held_kcal_of<'a>(
     let mut shared = 0_u128;
     for (index, good) in rules.goods.iter().enumerate() {
         whole = whole.checked_add(u128::from(stock[index]).checked_mul(u128::from(good.kcal))?)?;
-        whole = whole.checked_add(u128::from(pantry.get(index).copied().unwrap_or(0)))?;
+        let opened = pantry.get(index).copied().unwrap_or(0);
+        whole = whole.checked_add(u128::from(good.ready_part(opened)))?;
     }
     for (building_index, (building, shares)) in buildings.zip(owners).enumerate() {
         if shares.len() != pops || building.stock.len() != rules.goods.len() {

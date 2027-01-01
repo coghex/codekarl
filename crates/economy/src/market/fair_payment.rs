@@ -13,6 +13,8 @@ pub(super) struct PayGood {
     pub(super) worth: u128,
     /// The most units the seller would take.
     pub(super) most: u128,
+    /// Whether it is grain from the buyer's last resort. It pays only for what all the goods before it leave open (CK-895).
+    pub(super) held: bool,
 }
 
 /// What one unit of a sale costs, and the most its buyer bids for one.
@@ -39,7 +41,7 @@ fn is_fair(paid: u128, cost: u128) -> bool {
     paid.checked_sub(cost).is_some_and(|over| over <= paid / 10)
 }
 
-/// Biggest surplus first, with the last unit rounded up.
+/// In the order of the goods, biggest surplus first, with the last unit rounded up.
 fn rounded_up(goods: &[PayGood], cost: u128, units: &mut [u128]) -> Option<u128> {
     let mut left = cost;
     let mut paid = 0_u128;
@@ -103,7 +105,10 @@ fn payment(
     tries: &mut u32,
     units: &mut [u128],
 ) -> Payment {
-    let kinds = if goods.len() < 2 {
+    let kinds = if goods.iter().any(|item| item.held) {
+        // Any other way may leave out something that is free.
+        1
+    } else if goods.len() < 2 {
         2
     } else {
         2 + goods.len().min(3)
@@ -208,4 +213,57 @@ pub(super) fn search_above<T>(
         amount = jump.unwrap_or(passed + (failed - passed) / 2);
     }
     Ok(best)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ck895_all_that_is_free_pays_before_the_first_held_unit() {
+        let pay = |free: u128, held: u128, bags: u64| {
+            let good = |good, worth, most, held| PayGood {
+                good,
+                worth,
+                most,
+                held,
+            };
+            let goods = [
+                good(0, 45, free, false),
+                good(1, 100, held, true),
+                good(2, 30, held, true),
+            ];
+            let terms = Terms { price: 26, bid: 26 };
+            search(&goods, terms, bags, false, |bags, basket, _| {
+                Ok(Some((bags, basket.clone())))
+            })
+            .unwrap()
+        };
+        // 13 bushels and 50 bags are both worth 1,300.
+        assert_eq!(pay(0, 13, 50), Some((50, vec![(1, 13)])));
+        // The free ones first, and then no more bushels than the rest of the price needs.
+        assert_eq!(pay(4, 13, 50), Some((50, vec![(0, 4), (1, 12)])));
+        for free in 0..40 {
+            for held in 0..14 {
+                for bags in 0..60 {
+                    let Some((bags, basket)) = pay(free, held, bags) else {
+                        continue;
+                    };
+                    let units = |good| {
+                        basket
+                            .iter()
+                            .find(|row| row.0 == good)
+                            .map_or(0, |row| u128::from(row.1))
+                    };
+                    let cost = u128::from(bags) * 26;
+                    let given = units(1) + units(2);
+                    assert!(given == 0 || units(0) == free, "{free} {held} {bags}");
+                    // Without the last of the held units the payment would be too small.
+                    let least = if units(2) > 0 { 30 } else { 100 };
+                    let paid = units(0) * 45 + units(1) * 100 + units(2) * 30;
+                    assert!(paid >= cost && (given == 0 || paid - least < cost));
+                }
+            }
+        }
+    }
 }
