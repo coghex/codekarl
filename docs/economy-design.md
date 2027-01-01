@@ -733,6 +733,11 @@ monks die").
     with the source**. If the source still has nobody at the end of the monthly settlement, its trade jobs that have not started end, and
     everything still there passes on: free vehicles as at an estate's release, and goods in store and on account by the overflow route.
     Only what nothing at the place can take is lost, and it is counted in the place's losses (CK-726);
+  - **worked days when a move empties a pop (CK-907):** when monthly hiring empties a pop, its leavers' worked days for that month and
+    the proportional share of drawn worth against them end as at a death (newcomers filling the slot in the same step do not receive them);
+    moves that leave people behind leave worked days untouched. When the last person leaves by marriage, their worked days at each building
+    and the whole drawn worth against them follow to the joined pop if it is in the same place and owns no share of that building (within
+    the load bound); otherwise they end;
   - **one commit (E3):** each move commits the source and destination places together, or neither. On a checked-arithmetic refusal,
     both are left as they were, and the per-place rollback rule extends to the pair.
 - **the cost:** a few multiplications per pop a month (hot path, Firm).
