@@ -195,6 +195,7 @@ fn noons_charge_ordinary_jobs_and_the_payday_uses_those_days() {
         stock: vec![0; rules.goods.len()],
         animals: vec![0; rules.herd_species.len()],
         fleece: BTreeMap::default(),
+        conditions: herd_condition::Conditions::default(),
         hands: Some(Hands {
             pop: 0,
             count: 1,

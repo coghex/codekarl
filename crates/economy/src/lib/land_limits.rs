@@ -16,6 +16,8 @@ pub struct LandCounts {
     pub material_pm: BTreeMap<String, u64>,
     /// The shared map and this place's reach for outside bog ore, when a layer exists.
     pub ore_reach: Option<ore_claims::OreReach>,
+    /// The free land that the animals of this and other places graze by day, held once for all of them (CK-880).
+    pub commons: Option<std::sync::Arc<crate::common_grazing::Commons>>,
     /// Owned land cells whose fertility is above zero, excluding glaciers.
     pub fertile_cells: u32,
     /// Owned land cells whose fertility is above zero, by terrain.

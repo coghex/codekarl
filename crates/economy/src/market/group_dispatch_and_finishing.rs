@@ -5,6 +5,7 @@ use super::{
     PlaceDigging, PlaceEstateLocks, PlaceState, Rules, TasteSnapshot, Visit, capacity_bound,
     max_fitting, missing_data,
 };
+use crate::herd_condition::{Conditions, Group, HerdTransfer};
 
 pub(super) struct GroupInput {
     pub(super) place_indices: Vec<usize>,
@@ -159,11 +160,20 @@ pub(super) fn run_group_market(
     })
 }
 
-/// Packs a visitor without changing destination stock, shared by departure and projection.
-fn pack_visitor(rules: &Rules, prices: &[u64], visit: &mut Visit) -> Result<Vec<u64>, DataError> {
+/// Heads that starved, by species.
+type StarvedHeads = Vec<(usize, u64)>;
+
+/// Packs a visitor without changing destination stock, shared by departure and projection. Returns what it loads, and the heads of
+/// each species that starved as its own animals joined the bought ones.
+fn pack_visitor(
+    rules: &Rules,
+    prices: &[u64],
+    visit: &mut Visit,
+) -> Result<(Vec<u64>, StarvedHeads), DataError> {
     let goods = rules.goods.len();
     let mut loaded = visit.received.clone();
     let mut appended = vec![0_u64; goods];
+    let mut lost = Vec::new();
     let mut worth: Vec<usize> = (0..goods).filter(|&g| visit.cargo[g] > 0).collect();
     worth.sort_by(|a, b| {
         let bulk = |good: usize| u128::from(rules.goods[good].volume_ml.max(1));
@@ -202,15 +212,19 @@ fn pack_visitor(rules: &Rules, prices: &[u64], visit: &mut Visit) -> Result<Vec<
                 1,
             )
             .ok_or_else(|| missing_data("swap.spoilage".into(), "invalid cargo packing age"))?;
-        if crate::expedition::species_of(rules, good).is_some() {
-            let name = &rules.goods[good].id;
-            let total = visit.cargo_fleece.get(name).copied().unwrap_or(0);
-            let carried = crate::herd::fleece_share(total, visit.cargo[good], take)?;
-            visit.cargo_fleece.insert(name.clone(), total - carried);
-            let received = visit.received_fleece.entry(name.clone()).or_default();
-            *received = received
-                .checked_add(carried)
-                .ok_or_else(|| missing_data("swap.fleece".into(), "fleece overflow"))?;
+        if let Some(species) = crate::expedition::species_of(rules, good) {
+            let animals = visit.cargo_herd(rules, species, good).take(take)?;
+            let starved = Group {
+                species,
+                name: &rules.herd_species[species].animal,
+                heads: &mut loaded[good],
+                fleece: &mut visit.received_fleece,
+                conditions: &mut visit.received_conditions,
+            }
+            .put(animals)?;
+            appended[good] += take - starved;
+            lost.push((species, starved));
+            continue;
         }
         loaded[good] += take;
         appended[good] += take;
@@ -225,7 +239,7 @@ fn pack_visitor(rules: &Rules, prices: &[u64], visit: &mut Visit) -> Result<Vec<
         .expedition
         .market_departure_supplies
         .clone_from(&visit.expedition.supplies);
-    Ok(loaded)
+    Ok((loaded, lost))
 }
 
 /// Play another noon and the journey on a copy, with no market or random draws.
@@ -269,7 +283,7 @@ pub(crate) fn can_stay(
     projected
         .received
         .clone_from(&projected.expedition.received_live);
-    projected.expedition.cargo = pack_visitor(rules, prices, &mut projected)?;
+    projected.expedition.cargo = pack_visitor(rules, prices, &mut projected)?.0;
     projected.expedition.cargo_spoilage =
         std::mem::take(&mut projected.expedition.received_spoilage);
     projected.expedition.received_live.fill(0);
@@ -338,6 +352,10 @@ pub(super) fn finish_place_visitors_with_mode(
         {
             visit.expedition.cargo.clone_from(&visit.cargo);
             visit.expedition.fleece.clone_from(&visit.cargo_fleece);
+            let trip = &mut visit.expedition;
+            trip.conditions.clone_from(&visit.cargo_conditions);
+            trip.received_conditions
+                .clone_from(&visit.received_conditions);
             visit.expedition.received_live.clone_from(&visit.received);
             visit
                 .expedition
@@ -346,24 +364,28 @@ pub(super) fn finish_place_visitors_with_mode(
             finished.push(visit);
             continue;
         }
-        let loaded = pack_visitor(rules, &place.prices_milli, &mut visit)?;
+        let (loaded, starved) = pack_visitor(rules, &place.prices_milli, &mut visit)?;
+        for (species, starved) in starved {
+            crate::herd_condition::record_starved(rules, place, None, species, starved)?;
+        }
         for good in 0..goods {
             let mut left = visit.cargo[good];
             if left == 0 {
                 continue;
             }
-            let fleece = visit
-                .cargo_fleece
-                .remove(&rules.goods[good].id)
-                .unwrap_or(0);
-            (left, _) = give_unsold(
+            let animals = if let Some(species) = exchange.live(good) {
+                visit.cargo_herd(rules, species, good).take(left)?
+            } else {
+                HerdTransfer::default()
+            };
+            left = give_unsold(
                 &exchange,
                 place,
                 day,
                 flow,
                 good,
                 left,
-                fleece,
+                animals,
                 &mut visit.expedition.cargo_spoilage,
             )?;
             visit.expedition.cargo_spoilage.set(
@@ -393,8 +415,10 @@ pub(super) fn finish_place_visitors_with_mode(
         visit.expedition.cargo = loaded;
         visit.expedition.cargo_spoilage = std::mem::take(&mut visit.expedition.received_spoilage);
         visit.expedition.fleece = std::mem::take(&mut visit.received_fleece);
+        visit.expedition.conditions = std::mem::take(&mut visit.received_conditions);
         visit.expedition.received_live.fill(0);
         visit.expedition.received_fleece.clear();
+        visit.expedition.received_conditions = Conditions::default();
         visit.expedition.traded = true;
         visit.expedition.start_back(rules)?;
         finished.push(visit);
@@ -414,9 +438,9 @@ pub(crate) fn give_unsold(
     flow: &mut MarketStockFlow,
     good: usize,
     mut left: u64,
-    mut fleece: u64,
+    mut animals: HerdTransfer,
     age: &mut crate::spoilage::Ages,
-) -> Result<(u64, u64), DataError> {
+) -> Result<u64, DataError> {
     let mut takers: Vec<(u128, usize)> = (0..day.book.pops)
         .filter_map(|pop| {
             let want = day.book.raw_position(pop, good).want;
@@ -432,9 +456,9 @@ pub(crate) fn give_unsold(
         }
         let give = u64::try_from(give).unwrap_or(0);
         let carried = if exchange.live(good).is_some() {
-            crate::herd::fleece_share(fleece, left, give)?
+            animals.split(give)?
         } else {
-            0
+            HerdTransfer::default()
         };
         let key = u32::try_from(good)
             .map_err(|_| missing_data("swap.spoilage".into(), "good index overflow"))?;
@@ -459,8 +483,7 @@ pub(crate) fn give_unsold(
                 .checked_add(received)
                 .ok_or_else(|| missing_data("ledger.market".into(), "visitor gifts overflow"))?;
         }
-        fleece -= carried;
         left -= give;
     }
-    Ok((left, fleece))
+    Ok(left)
 }

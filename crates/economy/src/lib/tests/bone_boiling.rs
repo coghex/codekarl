@@ -667,6 +667,7 @@ fn noon_of_the_game(rules: &Rules, state: &mut EconomyState, date: Date) {
         seed: 0,
         latitudes: &BTreeMap::new(),
         marriage_law: false,
+        grazing: grazing::GrazingAccess::all_open(),
     };
     run_joint_daily_economy(rules, state, date, &inputs).unwrap();
 }

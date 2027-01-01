@@ -368,6 +368,10 @@ pub(super) fn monthly_production(
                                 birth_season[usize::from(previous_month - 1)],
                             ),
                             care: &care,
+                            condition_pm: crate::herd_condition::share_pm(
+                                building.recipe_state.conditions.points(species),
+                                crate::herd_condition::Give::Births,
+                            ),
                             birth_carry: building.herd_birth_carries[species],
                             death_carry: building.herd_death_carries[species],
                         })?;
@@ -402,6 +406,13 @@ pub(super) fn monthly_production(
                                 .insert(species_rules.animal.clone(), total);
                         }
                         building.herds[species] = settled.heads;
+                        crate::herd_condition::retire(
+                            &mut building.recipe_state.conditions,
+                            species,
+                            herd + settled.births,
+                            settled.deaths,
+                            settled.heads,
+                        );
                         let species_id = u32::try_from(species).map_err(|_| {
                             missing_data("production.estate".into(), "herd index overflow")
                         })?;
@@ -717,6 +728,16 @@ pub(super) fn monthly_production(
             *total = total
                 .checked_add(*part)
                 .ok_or_else(|| missing_data("ledger.herds".to_owned(), "death total overflow"))?;
+        }
+        for (totals, parts) in [
+            (&mut ledger.herd_starved, &place_ledger.herd_starved),
+            (&mut ledger.held_starved, &place_ledger.held_starved),
+        ] {
+            for (total, part) in totals.iter_mut().zip(parts) {
+                *total = total.checked_add(*part).ok_or_else(|| {
+                    missing_data("ledger.herds".to_owned(), "starved total overflow")
+                })?;
+            }
         }
         for (total, part) in ledger
             .herd_slaughter

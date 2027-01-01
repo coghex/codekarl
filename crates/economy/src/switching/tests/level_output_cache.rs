@@ -153,7 +153,7 @@ fn ck626_repeated_levels_keep_individual_upkeep_and_projection() {
     // CK-820 adds a good, soap.
     // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
     // CK-877 adds three, oatmeal, barley flour and husks.
-    assert_eq!(projection_digest(&projected), 8_595_919_096_505_026_038);
+    assert_eq!(projection_digest(&projected), 2_897_096_452_773_919_250);
 }
 
 #[test]

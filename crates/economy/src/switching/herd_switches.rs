@@ -86,6 +86,10 @@ pub(super) fn natural_herd_value(
                 grazing_pm: grazing,
                 birth_season_pm: u64::from(season[usize::from(settled_month)]),
                 care: &care,
+                condition_pm: crate::herd_condition::share_pm(
+                    building.recipe_state.conditions.points(index),
+                    crate::herd_condition::Give::Births,
+                ),
                 birth_carry: births[index],
                 death_carry: deaths[index],
             })?;
@@ -237,6 +241,7 @@ pub(super) fn switching_heads_for(
 
 pub(super) fn herd_loss(
     rules: &Rules,
+    conditions: &crate::herd_condition::Conditions,
     gone: &[u64],
     founders: &[u64],
     prices: &[u64],
@@ -257,8 +262,16 @@ pub(super) fn herd_loss(
                 .position(|g| g.id == item.good)
                 .ok_or_else(|| missing_data(format!("goods.{}", item.good), "missing"))?;
             yield_value = yield_value.add(&amount(
-                &[u128::from(item.units), u128::from(prices[good])],
-                &[1],
+                &[
+                    u128::from(item.units),
+                    u128::from(prices[good]),
+                    u128::from(crate::herd_condition::carcass_pm(
+                        rules,
+                        &item.good,
+                        conditions.points(i),
+                    )),
+                ],
+                &[1000],
             ));
         }
         loss = loss.add(

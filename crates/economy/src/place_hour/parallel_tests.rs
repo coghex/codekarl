@@ -213,6 +213,7 @@ fn accident_with_away_worker(rules: &Rules) -> PlaceState {
         stock: vec![],
         animals: vec![],
         fleece: BTreeMap::new(),
+        conditions: crate::herd_condition::Conditions::default(),
         hands: Some(Hands {
             pop: 0,
             count: 1,
@@ -457,6 +458,12 @@ fn waiting_trader() -> (Rules, EconomyState) {
     place.pops.extend(herder.pops);
     let farm = crate::swap_tests::cattle_farm(rules, &mut place, 8, &[]);
     place.buildings[farm].heir = Some(0);
+    let mut conditions = crate::herd_condition::Conditions::default();
+    conditions.begin(0);
+    place.buildings[farm]
+        .recipe_state
+        .conditions
+        .clone_from(&conditions);
     let employment = Employment {
         workers: 1,
         jobs: BTreeMap::from([("peasant_labour".into(), 1)]),
@@ -487,6 +494,7 @@ fn waiting_trader() -> (Rules, EconomyState) {
         stock: vec![0; rules.goods.len()],
         animals: animals.clone(),
         fleece: BTreeMap::new(),
+        conditions,
         hands: None,
         given_up: Some(made),
     };

@@ -247,6 +247,7 @@ fn three_tools(rules: &mut Rules, tools: u64) -> Vec<PlaceState> {
         stock: vec![0; rules.goods.len()],
         animals: vec![0; rules.herd_species.len()],
         fleece: BTreeMap::default(),
+        conditions: crate::herd_condition::Conditions::default(),
         hands: None,
         given_up: None,
     });

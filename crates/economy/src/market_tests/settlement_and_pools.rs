@@ -128,6 +128,7 @@ fn caravan_as_seller_full_paid_in_two_goods_cut_to_assigns_home() {
         stock: vec![0; r.goods.len()],
         animals: vec![0; r.herd_species.len()],
         fleece: BTreeMap::new(),
+        conditions: herd_condition::Conditions::default(),
         hands: None,
         given_up: None,
     });
@@ -168,6 +169,7 @@ fn caravan_as_seller_full_paid_in_two_goods_cut_to_assigns_home() {
             c
         },
         fleece: BTreeMap::new(),
+        conditions: herd_condition::Conditions::default(),
         supplies: vec![0; r.goods.len()],
         food: food_expedition::FoodRoster::default(),
         gone: false,
@@ -185,6 +187,7 @@ fn caravan_as_seller_full_paid_in_two_goods_cut_to_assigns_home() {
         market_departure_bought: vec![0; r.goods.len()],
         market_departure_supplies: vec![0; r.goods.len()],
         received_fleece: BTreeMap::new(),
+        received_conditions: herd_condition::Conditions::default(),
         cargo_spoilage: spoilage::Ages::default(),
         leg: 0,
         done: expedition::ratio(0, 1),
@@ -288,6 +291,7 @@ fn payment_of_two_goods_into_sellers_funded_routes_and_ck445_receipt_order() {
         stock: vec![0; r.goods.len()],
         animals: vec![0; r.herd_species.len()],
         fleece: BTreeMap::new(),
+        conditions: herd_condition::Conditions::default(),
         hands: None,
         given_up: None,
     });

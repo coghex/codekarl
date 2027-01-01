@@ -161,6 +161,7 @@ fn a_saved_expedition_that_no_reachable_game_could_hold_is_refused_and_a_reachab
         stock: vec![0; rules.goods.len()],
         animals: vec![0; rules.herd_species.len()],
         fleece: BTreeMap::default(),
+        conditions: herd_condition::Conditions::default(),
         hands: None,
         given_up: Some(5),
     });

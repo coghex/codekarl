@@ -9,7 +9,7 @@ use super::{DataError, Order, Task, ToOrder, fail};
 use crate::{
     BTreeMap, BuildingState, BuildingType, LiveCaps, PlaceState, PopState, RecipeState, Rules,
     daily_recipe::{MorningPlan, Plan},
-    stock_receipts::{ProjectedStock, pop_store_accepts},
+    stock_receipts::{HomeSize, ProjectedStock, pop_store_accepts},
     switching::Fraction,
 };
 
@@ -18,6 +18,8 @@ use crate::{
 pub(crate) struct HomeStore {
     people: u64,
     stock: Vec<u64>,
+    /// The feed that lies open in it (CK-887).
+    open_feed: crate::stored_feed::OpenFeed,
 }
 
 impl HomeStore {
@@ -25,11 +27,16 @@ impl HomeStore {
         Ok(Self {
             people: pop.workers.checked_add(pop.dependents).ok_or_else(fail)?,
             stock: pop.stock.clone(),
+            open_feed: pop.consumption.open_feed.clone(),
         })
     }
 
     fn takes(&self, rules: &Rules, good: usize, units: u64) -> Result<u64, DataError> {
-        pop_store_accepts(rules, self.people, &self.stock, good, units)
+        let home = HomeSize {
+            people: self.people,
+            open_ml: self.open_feed.volume_ml(rules)?,
+        };
+        pop_store_accepts(rules, home, &self.stock, good, units)
     }
 }
 

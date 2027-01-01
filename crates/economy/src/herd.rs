@@ -5,6 +5,10 @@ use num_bigint::BigInt;
 
 use crate::{DataError, missing_data};
 
+/// The parts of one birth and of one death that the monthly step carries on.
+pub(crate) const BIRTH: u64 = 1_000_000_000_000;
+pub(crate) const DEATH: u64 = 12_000;
+
 pub(crate) struct Step<'a> {
     pub heads: u64,
     pub room: u64,
@@ -14,6 +18,8 @@ pub(crate) struct Step<'a> {
     pub grazing_pm: u64,
     pub birth_season_pm: u64,
     pub care: &'a ExactRatio,
+    /// What the animals' condition leaves of the births, in thousandths (CK-886).
+    pub condition_pm: u64,
     pub birth_carry: u64,
     pub death_carry: u64,
 }
@@ -31,7 +37,7 @@ pub(crate) struct ResultStep {
 
 pub(crate) fn step(input: &Step<'_>) -> Result<ResultStep, DataError> {
     let zero = ExactRatio::ZERO;
-    if input.birth_carry >= 1_000_000_000_000 || input.death_carry >= 12_000 || input.care < &zero {
+    if input.birth_carry >= BIRTH || input.death_carry >= DEATH || input.care < &zero {
         return Err(missing_data("herds.step".into(), "invalid carry or care"));
     }
     let birth_heads = if input.room == 0 || input.heads > input.soft_limit {
@@ -43,7 +49,7 @@ pub(crate) fn step(input: &Step<'_>) -> Result<ResultStep, DataError> {
         * BigInt::from(input.births_pm_year)
         * BigInt::from(input.grazing_pm)
         * BigInt::from(input.birth_season_pm)
-        * 1000;
+        * BigInt::from(input.condition_pm);
     let birth_num = (ExactRatio::from_integer(birth_base) * input.care).to_integer()
         + BigInt::from(input.birth_carry);
     let birth_num = u128::try_from(birth_num)
@@ -74,8 +80,15 @@ pub(crate) fn step(input: &Step<'_>) -> Result<ResultStep, DataError> {
                 .ok_or_else(|| missing_data("herds.step".into(), "hard cap overflow"))?,
         )
     };
+    let heads = after_natural - cap_deaths;
+    // A herd that is gone leaves nothing to the next one.
+    let (birth_carry, death_carry) = if heads == 0 {
+        (0, 0)
+    } else {
+        (birth_carry, death_carry)
+    };
     Ok(ResultStep {
-        heads: after_natural - cap_deaths,
+        heads,
         births,
         deaths: natural_deaths
             .checked_add(cap_deaths)
@@ -166,11 +179,21 @@ mod tests {
             grazing_pm: 1000,
             birth_season_pm: 233,
             care: &care,
+            condition_pm: 1000,
             birth_carry: 0,
             death_carry: 0,
         };
         let result = step(&input).unwrap();
         assert_eq!((result.births, result.heads), (2, 27));
+        let weak = Step {
+            heads: 100,
+            room: 100,
+            soft_limit: 100,
+            condition_pm: 250,
+            ..input
+        };
+        let result = step(&weak).unwrap();
+        assert_eq!((result.births, result.birth_carry), (2, 912_500_000_000));
         let roomless = Step {
             heads: 12,
             room: 0,

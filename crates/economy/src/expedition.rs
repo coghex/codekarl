@@ -81,6 +81,7 @@ use hourly_travel_and_noon::last_noon_before;
 pub(crate) use hourly_travel_and_noon::last_supper_before;
 pub(crate) use hourly_travel_and_noon::receive_goods;
 pub(crate) use hourly_travel_and_noon::record_loss;
+pub(crate) use hourly_travel_and_noon::record_place_loss;
 pub(crate) use hourly_travel_and_noon::step;
 pub(crate) use hourly_travel_and_noon::supper_count;
 use hourly_travel_and_noon::unload;

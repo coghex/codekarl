@@ -20,6 +20,7 @@ pub use carcass_and_slaughter::slaughter_pass;
 pub use carcass_and_slaughter::spend_in_hand;
 pub use carcass_and_slaughter::spoil_in_hand;
 
+pub(crate) use morning_allocation::MilkLot;
 pub use morning_allocation::MorningPlan;
 pub use morning_allocation::MorningRecipe;
 pub(crate) use morning_allocation::SharedMorning;

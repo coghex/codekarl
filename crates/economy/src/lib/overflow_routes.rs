@@ -1,8 +1,8 @@
 //! Overflow routes.
 
 use super::{
-    BTreeMap, BuildingState, DataError, LiveCaps, PlaceProductionLedger, PlaceState, PopState,
-    Rules, StorehouseAccounts, bigint, building_room, building_target_cap, food_credit,
+    BTreeMap, BuildingState, DataError, HomeSize, LiveCaps, PlaceProductionLedger, PlaceState,
+    PopState, Rules, StorehouseAccounts, bigint, building_room, building_target_cap, food_credit,
     food_plan::AlmsDay,
     fuel::{Origin, SurplusDay},
     is_craft_workshop, largest_remainder, missing_data, pop_occupied_stock, pop_store_accepts,
@@ -802,12 +802,9 @@ impl Rooms for StandingRooms<'_> {
 
     fn home(&self, pop: usize) -> Result<u64, DataError> {
         let pop = &self.place.pops[pop];
-        let people = pop
-            .workers
-            .checked_add(pop.dependents)
-            .ok_or_else(|| missing_data("pop.size".into(), "population size overflow"))?;
+        let home = HomeSize::of(self.rules, pop)?;
         let stock = pop_occupied_stock(self.rules, pop)?;
-        pop_store_accepts(self.rules, people, &stock, self.good, u64::MAX)
+        pop_store_accepts(self.rules, home, &stock, self.good, u64::MAX)
     }
 
     fn building(&self, index: usize) -> Result<u64, DataError> {

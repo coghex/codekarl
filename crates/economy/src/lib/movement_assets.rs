@@ -135,6 +135,18 @@ pub(crate) fn transfer_movement_assets(
         source_size,
     )?;
 
+    crate::stored_feed::follow(
+        rules,
+        places,
+        [
+            (source_place_index, source_pop_index),
+            (destination_place_index, destination_pop_index),
+        ],
+        &mut source_snapshot.consumption.open_feed.clone(),
+        moved_people,
+        source_size,
+    )?;
+
     let fuel_before = fuel::fuel_holding(
         rules,
         &source_snapshot.stock,

@@ -239,13 +239,14 @@ pub(crate) fn normal_forecast_value(
     )?))
 }
 
-/// Signed full-staffing herd growth value of one standing record per month.
+/// Signed full-staffing herd growth value of one standing record per month, for a herd in the condition of the building's.
 pub(super) fn monthly_herding_value(
     rules: &Rules,
     def: &BuildingType,
     prices: &[u64],
     method: &Method,
     ground: Option<&str>,
+    conditions: &crate::herd_condition::Conditions,
 ) -> Result<SignedFraction, DataError> {
     let Some(name) = &method.herding else {
         return Ok(SignedFraction::difference(
@@ -253,11 +254,13 @@ pub(super) fn monthly_herding_value(
             &Fraction::integer(0),
         ));
     };
-    let species = rules
+    let (index, species) = rules
         .herd_species
         .iter()
-        .find(|species| species.animal == *name)
+        .enumerate()
+        .find(|(_, species)| species.animal == *name)
         .ok_or_else(|| missing_data("herds.value".into(), "unknown species"))?;
+    let net = crate::herd_condition::net_births(species, conditions.points(index));
     let room = def
         .herds
         .get(name)
@@ -281,14 +284,13 @@ pub(super) fn monthly_herding_value(
             u128::from(room),
             u128::from(grazing),
             7,
-            u128::from(species.births_pm_year.abs_diff(species.deaths_pm_year)),
+            net.unsigned_abs(),
             u128::from(price),
         ],
-        &[1000, 10, 1000, 12],
+        &[1000, 10, 1_000_000, 12],
     );
     Ok(SignedFraction {
-        negative: species.births_pm_year < species.deaths_pm_year
-            && magnitude.numerator != Big::default(),
+        negative: net < 0 && magnitude.numerator != Big::default(),
         magnitude,
     })
 }
@@ -758,7 +760,14 @@ pub(super) fn monthly_level_profit(
         Some((&crew, record)),
     )?
     .mul(&Fraction::ratio(u128::from(record.ore_factor_pm), 1000));
-    let herd = monthly_herding_value(rules, def, prices, method, record.ground.as_deref())?;
+    let herd = monthly_herding_value(
+        rules,
+        def,
+        prices,
+        method,
+        record.ground.as_deref(),
+        &building.recipe_state.conditions,
+    )?;
     let mut wages = Fraction::integer(0);
     if herd.negative {
         wages = wages.add(&herd.magnitude);

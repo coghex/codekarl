@@ -87,13 +87,11 @@ pub(super) fn keep_heads(
     building: &mut BuildingState,
     heads: &[u64],
 ) -> Result<(), DataError> {
-    for (index, species) in rules.herd_species.iter().enumerate() {
-        let old = building.herds.get(index).copied().unwrap_or(0);
+    for index in 0..building.herds.len().min(rules.herd_species.len()) {
+        let old = building.herds[index];
         let new = heads.get(index).copied().unwrap_or(0);
-        if old > new
-            && let Some(total) = building.recipe_state.fleece.get_mut(&species.animal)
-        {
-            *total -= crate::herd::fleece_share(*total, old, old - new)?;
+        if old > new {
+            building.take_heads(rules, index, old - new)?;
         }
     }
     building.herds = heads.to_vec();

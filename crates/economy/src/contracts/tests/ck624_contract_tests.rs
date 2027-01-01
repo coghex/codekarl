@@ -110,7 +110,7 @@ fn ck624_public_matching_late_policy_failure_rolls_back_and_retries() {
     // CK-877 adds three, oatmeal, barley flour and husks.
     // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
     // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-    assert_eq!(digest, 6_463_601_750_583_854_937);
+    assert_eq!(digest, 4_663_746_008_517_556_352);
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
         // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-        0x252a_cd79_b10a_1434
+        0x2189_8db2_ecf9_b159
     );
     assert_eq!(
         f.state.contracts.records[&2].directions[0].term[&f.resource()].arrears,
@@ -188,7 +188,7 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
         // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-        0x961f_3a4f_735a_389b
+        0x1a64_ffb2_e383_882b
     );
 
     let mut estate = Fixture::new();
@@ -204,7 +204,7 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
         estate.digest(&segments, stages.as_deref()),
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
         // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-        0x44e4_5c91_88d1_2885
+        0x714b_a11a_a15c_fbc2
     );
 
     let mut forced = Fixture::new();
@@ -249,7 +249,7 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
         // CK-778 adds `local_tools` to each building's state. Nothing else moves.
         // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
         // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-        0xcb79_2177_a32b_bb93
+        0x87e0_62f5_202d_738e
     );
 }
 

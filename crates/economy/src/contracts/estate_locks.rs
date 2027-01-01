@@ -854,9 +854,9 @@ impl EstateHold {
         let mut hold = self.clone();
         let mut next = place.clone();
         let index = usize::try_from(species).ok()?;
-        let name = &rules.herd_species.get(index)?.animal;
+        rules.herd_species.get(index)?;
         let mut remaining = requested;
-        let mut fleece = 0_u64;
+        let mut leaving = HerdTransfer::default();
         for (&slot, resources) in &mut hold.buildings {
             if remaining == 0 {
                 break;
@@ -866,25 +866,18 @@ impl EstateHold {
             };
             let amount = remaining.min(*locked);
             let building = next.buildings.get_mut(usize::try_from(slot).ok()?)?;
-            let heads = building.herds.get_mut(index)?;
-            if amount > *heads {
+            if amount > *building.herds.get(index)? {
                 return None;
             }
-            if let Some(stored) = building.recipe_state.fleece.get_mut(name) {
-                let carried = crate::herd::fleece_share(*stored, *heads, amount).ok()?;
-                *stored -= carried;
-                fleece = fleece.checked_add(carried)?;
-            }
-            *heads -= amount;
+            leaving
+                .join(building.take_heads(rules, index, amount).ok()?)
+                .ok()?;
             *locked -= amount;
             remaining -= amount;
         }
         *self = hold;
         *place = next;
-        Some(HerdTransfer {
-            heads: requested - remaining,
-            fleece,
-        })
+        Some(leaving)
     }
 
     /// Lock a dying pop's assets using its last living ownership shares in whole per-mille.

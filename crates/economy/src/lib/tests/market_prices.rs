@@ -431,6 +431,8 @@ fn daily_price_step_preserves_away_caravan_cohort_during_noon_staging() {
         plague: [0, 0, 0, 0],
     };
     home.trade.expeditions.push(Expedition {
+        conditions: herd_condition::Conditions::default(),
+        received_conditions: herd_condition::Conditions::default(),
         number: 1,
         trader: 0,
         food: plan.planning_food.clone(),

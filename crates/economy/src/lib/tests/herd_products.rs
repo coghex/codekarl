@@ -359,6 +359,8 @@ fn without_horses(mut rules: Rules) -> Rules {
 )]
 fn fourth_species_runs_its_lifecycle_and_ledger() {
     let mut rules = without_horses(shipped_rules());
+    // The rations know only the shipped species.
+    rules.animal_feed = stored_feed::AnimalFeed::default();
     let mut goat = rules
         .goods
         .iter()

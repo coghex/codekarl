@@ -2,8 +2,8 @@
 
 use super::{
     BuildingState, DailyConsumptionLedger, DataError, OwnerTurn, PlaceState, PopState, Rules,
-    TurnPool, add_counter_units, add_daily_good, contracts, food_energy, herd, largest_remainder,
-    missing_data, receive_pop, resolve_owner_shares, route_pop_surplus,
+    TurnPool, add_counter_units, add_daily_good, contracts, food_energy, herd_condition,
+    largest_remainder, missing_data, receive_pop, resolve_owner_shares, route_pop_surplus,
 };
 
 #[cfg(test)]
@@ -302,14 +302,6 @@ fn draw_pop_with_owners(
     Ok(())
 }
 
-fn index_for_good(rules: &Rules, id: &str) -> Result<usize, DataError> {
-    rules
-        .goods
-        .iter()
-        .position(|good| good.id == id)
-        .ok_or_else(|| missing_data(format!("goods.{id}"), "definition is missing"))
-}
-
 #[cfg(test)]
 pub(super) fn butcher_emergency(
     rules: &Rules,
@@ -437,14 +429,7 @@ pub(super) fn butcher_emergency_with_locks(
                     break;
                 }
                 let before = drawable(rules, &place.pops[pop_index])?;
-                if let Some(total) = place.buildings[building_index]
-                    .recipe_state
-                    .fleece
-                    .get_mut(&species_rules.animal)
-                {
-                    *total -= herd::fleece_share(*total, herd, 1)?;
-                }
-                place.buildings[building_index].herds[species] -= 1;
+                let animal = place.buildings[building_index].take_heads(rules, species, 1)?;
                 turn.took(building_index, pool, 1);
                 add_daily_good(
                     &mut ledger.herd_slaughter,
@@ -452,16 +437,14 @@ pub(super) fn butcher_emergency_with_locks(
                     1,
                     "ledger.daily.herd_slaughter",
                 )?;
-                for item in &species_rules.yields {
-                    let good_index = index_for_good(rules, &item.good)?;
+                for (good_index, units) in herd_condition::carcasses(rules, species, &animal)? {
                     add_daily_good(
                         &mut ledger.butchered,
                         good_index,
-                        item.units,
+                        units,
                         "ledger.daily.butchered",
                     )?;
-                    let extra =
-                        receive_pop(rules, &mut place.pops[pop_index], good_index, item.units)?;
+                    let extra = receive_pop(rules, &mut place.pops[pop_index], good_index, units)?;
                     let lost = route_pop_surplus(
                         rules,
                         &crate::food_plan::AlmsDay::of(rules, place)?,

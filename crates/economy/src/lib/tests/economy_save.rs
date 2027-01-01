@@ -227,6 +227,7 @@ fn canonical_economy_round_trip_is_byte_stable() {
                 }],
                 stock: vec![3],
                 consumption: PopConsumption {
+                    open_feed: stored_feed::OpenFeed::default(),
                     meal_meat_alcohol_millionths: 0,
                     meal_salt_milli_g: 0,
                     status_pm: 0,

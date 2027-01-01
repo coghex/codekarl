@@ -29,7 +29,11 @@ pub struct BuildingMorning {
     pub(crate) stock_nominal: BTreeMap<u32, BTreeMap<String, Fraction>>,
     pub(crate) herd_nominal: BTreeMap<u32, BTreeMap<String, Fraction>>,
     pub(crate) milk_nominal: Vec<BTreeMap<u32, BTreeMap<String, Fraction>>>,
+    /// The milkings that `milk_nominal` adds up, to be fitted to the animals that are fed.
+    pub(crate) milk_lots: Vec<crate::daily_recipe::MilkLot>,
     pub(crate) herd_preview: Option<BuildingState>,
+    /// The herds have been left as `herd_preview` has them, and fed since.
+    pub(crate) herds_settled: bool,
     pub(crate) slaughtered: Vec<u64>,
     pub(crate) has_herd: bool,
     /// What a craft workshop's plan is worked out from again once its tools are known (CK-657).
@@ -434,6 +438,7 @@ impl PlaceMorning {
                     stock_nominal,
                     herd_nominal: BTreeMap::new(),
                     milk_nominal: Vec::new(),
+                    milk_lots: Vec::new(),
                     remaining,
                     preview: None,
                     slaughtered: vec![0; rules.herd_species.len()],
@@ -457,7 +462,9 @@ impl PlaceMorning {
                 stock_nominal: shared.stock_nominal,
                 herd_nominal: shared.herd_nominal,
                 milk_nominal: shared.milk_nominal,
+                milk_lots: shared.milk_lots,
                 herd_preview: shared.preview,
+                herds_settled: false,
                 slaughtered: shared.slaughtered,
                 has_herd,
                 workshop,
@@ -562,6 +569,7 @@ impl PlaceMorning {
             plan.stock_nominal = shared.stock_nominal;
             plan.herd_nominal = shared.herd_nominal;
             plan.milk_nominal = shared.milk_nominal;
+            plan.milk_lots = shared.milk_lots;
             plan.herd_preview = shared.preview;
             plan.slaughtered = shared.slaughtered;
             again[index] = true;
@@ -786,11 +794,10 @@ impl BuildingMorning {
             return Err(fail());
         }
         let preview = self.herd_preview.as_ref().ok_or_else(fail)?;
-        building.herds.clone_from(&preview.herds);
-        building
-            .recipe_state
-            .fleece
-            .clone_from(&preview.recipe_state.fleece);
+        if !self.herds_settled {
+            super::feeding::settle_herds(building, preview);
+            ledger.herd_slaughter.clone_from(&self.slaughtered);
+        }
         building
             .recipe_state
             .work_in_hand
@@ -803,7 +810,6 @@ impl BuildingMorning {
             .recipe_state
             .spoiled_fractions
             .clone_from(&preview.recipe_state.spoiled_fractions);
-        ledger.herd_slaughter.clone_from(&self.slaughtered);
         let inputs = vec![0; rules.goods.len()];
         let ledger = finish_recipe_output(
             rules,

@@ -689,6 +689,7 @@ fn ck519_shipped_five_day_stock_segments_reconcile() {
                 seed: 42,
                 latitudes: &latitudes,
                 marriage_law: false,
+                grazing: ck_economy::grazing::GrazingAccess::all_open(),
             },
         )
         .unwrap_or_else(|error| panic!("daily pass {month}/{day}: {error}"));

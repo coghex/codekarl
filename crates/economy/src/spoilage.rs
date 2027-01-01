@@ -11,6 +11,11 @@ impl Ages {
         self.0.is_empty()
     }
 
+    /// The goods that have an age.
+    pub(crate) fn goods(&self) -> impl Iterator<Item = u32> + '_ {
+        self.0.keys().copied()
+    }
+
     pub(crate) fn get(&self, good: u32) -> u128 {
         self.0.get(&good).copied().unwrap_or(0)
     }
@@ -561,6 +566,8 @@ pub(crate) fn spoil_pop(
             });
         }
     }
+    let rate = |good: usize| Ok(rules.goods.get(good).ok_or_else(fail)?.spoil_ppm);
+    pop.consumption.open_feed.spoil(rate)?;
     Ok(losses)
 }
 

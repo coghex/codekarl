@@ -8,6 +8,20 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+/// The common ground that the herds of a place alone on its map use in the year before.
+fn common(
+    rules: &Rules,
+    place: &PlaceState,
+    land: &LandCounts,
+    start: Date,
+) -> crate::common_grazing::Year {
+    let lands = BTreeMap::from([(place.id.clone(), land.clone())]);
+    let places = std::slice::from_ref(place);
+    crate::common_grazing::year_before(rules, places, &lands, start)
+        .unwrap()
+        .remove(0)
+}
+
 mod calendar_production;
 mod consumption;
 mod craft;

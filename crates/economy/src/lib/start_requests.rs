@@ -174,6 +174,7 @@ pub fn starting_state_for_opening(
     // The reports of the final hands take the place of the structural ones.
     report.retain(|line| !before.contains(line));
     report.extend(handoff.staffing.iter().cloned());
+    report.extend(handoff.herds.iter().cloned());
     Ok((state, report, handoff))
 }
 

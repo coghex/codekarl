@@ -34,6 +34,7 @@ fn handoff(rules: &Rules, state: &EconomyState) -> StageAHandoff {
             })
             .collect(),
         staffing: Vec::new(),
+        herds: Vec::new(),
     }
 }
 

@@ -277,6 +277,13 @@ pub(crate) fn spoil_place(
                 }
             }
         }
+        let condition = building.condition.value;
+        let rate = |good: usize| {
+            let good = rules.goods.get(good).ok_or_else(fail)?;
+            let factor = multiplier(&definition.spoil_pm, good).map_err(|_| fail())?;
+            effective_rate(good.spoil_ppm, factor, condition).ok_or_else(fail)
+        };
+        crate::stored_feed::spoil_all(&mut building.recipe_state.open_feed, rate)?;
         for loss in spoil_pantry(rules, definition, building)? {
             result.building_pantries.push((slot, loss));
         }

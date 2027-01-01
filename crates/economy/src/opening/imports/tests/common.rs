@@ -150,6 +150,7 @@ pub(super) fn handoff(
         rule_version: OPENING_STOCKS_RULE_VERSION,
         places,
         staffing: Vec::new(),
+        herds: Vec::new(),
     }
 }
 

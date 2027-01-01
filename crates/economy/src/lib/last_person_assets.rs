@@ -2,7 +2,8 @@
 
 use super::{
     BuildingState, DataError, EconomyState, PlaceState, PopState, Rules, SupperState, contracts,
-    debit_storehouse, expedition, missing_data, route_past_account, spoilage, staged_assets, trade,
+    debit_storehouse, expedition, missing_data, route_past_account, spoilage, staged_assets,
+    stored_feed, trade,
 };
 
 /// A pop's place and slot.
@@ -169,13 +170,14 @@ pub(super) fn nobody_left(pop: &PopState) -> bool {
     pop.workers == 0 && pop.dependents == 0
 }
 
-/// Whether a pop has no goods, opened food, balances, trade jobs or vehicles, as every pop when a new game marries its characters.
+/// Whether a pop has no goods, opened food or feed, balances, trade jobs or vehicles, as every pop when a new game marries its characters.
 fn holds_nothing(place: &PlaceState, slot: usize) -> bool {
     let empty = |units: &[u64]| units.iter().all(|units| *units == 0);
     place.pops.get(slot).is_some_and(|pop| {
         let held = &pop.consumption;
         empty(&pop.stock)
             && empty(&held.pantry_kcal)
+            && held.open_feed.is_empty()
             && empty(&[
                 held.salt_pantry_milli,
                 held.necessities_centi,
@@ -189,6 +191,7 @@ fn holds_nothing(place: &PlaceState, slot: usize) -> bool {
     }) && place.buildings.iter().all(|building| {
         let accounts = building.storehouse_accounts.as_ref();
         accounts.is_none_or(|accounts| accounts.pops.get(slot).is_none_or(|row| empty(row)))
+            && !stored_feed::has_open(building, slot)
     }) && !place.trade.jobs.iter().any(|job| job.pop as usize == slot)
         && !place
             .trade
@@ -385,6 +388,8 @@ pub(super) fn pass_on_left_assets(
 ) -> Result<Vec<u64>, DataError> {
     contracts::release_vehicles(rules, place, slot)
         .map_err(|problem| missing_data("last_person.vehicles".into(), problem))?;
+    // Who moved has taken the opened trusses and sacks along. Nobody looks after what the dead leave.
+    stored_feed::throw_away(place, slot);
     let alms = crate::food_plan::AlmsDay::of(rules, place)?;
     let mut lost = vec![0; rules.goods.len()];
     for (good, lost) in lost.iter_mut().enumerate() {

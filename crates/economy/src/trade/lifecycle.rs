@@ -3,7 +3,7 @@
 use super::attendance::count_job;
 use super::{
     Hands, Job, JobKind, NOON, TradeCounters, Vehicle, VehicleMaterials, convert, free_hand_count,
-    good_index, pay_from_with_locks, place_head, pop_wage, record_hired_wage, reserve_hands,
+    pay_from_with_locks, place_head, pop_wage, record_hired_wage, reserve_hands,
     wage_goods_with_locks,
 };
 use crate::last_person_assets::nobody_left;
@@ -194,6 +194,12 @@ fn complete_builds(
     let mut built = Vec::new();
     let mut index = 0;
     while index < place.trade.jobs.len() {
+        // A build whose animals starved stops, and waits for others.
+        if place.trade.jobs[index].lost_animals()
+            && let Some(hands) = place.trade.jobs[index].hands.take()
+        {
+            free_hands(rules, month, quality, place, &hands, now, &mut released)?;
+        }
         let done = place.trade.jobs[index]
             .hands
             .as_ref()
@@ -211,32 +217,7 @@ fn complete_builds(
         // Its materials cease to be a food holding when the build is completed.
         place.trade.job_spoilage.remove(&job.number);
         if let Some(hands) = &job.hands {
-            let pop = &mut place.pops[hands.pop as usize];
-            if !hands.rows.is_empty()
-                && !crate::away::return_home(
-                    &mut pop.disease_state,
-                    &mut pop.condition_states,
-                    &hands.rows,
-                )
-            {
-                return Err(missing_data(
-                    "trade.hands".into(),
-                    "cannot restore disease memberships",
-                ));
-            }
-            crate::switching::offer_flagged_returns(
-                rules,
-                place,
-                hands.pop as usize,
-                &hands.rows,
-                month,
-                quality,
-                now,
-            )?;
-            for (building, count) in &hands.by_building {
-                let held: &mut u64 = released.entry((*building, hands.pop)).or_insert(0);
-                *held = held.saturating_add(*count);
-            }
+            free_hands(rules, month, quality, place, hands, now, &mut released)?;
         }
         let JobKind::Build { vehicle, .. } = job.kind else {
             return Err(missing_data(
@@ -266,6 +247,45 @@ fn complete_builds(
         built.push(job.pop);
     }
     Ok((released, built))
+}
+
+/// The hands of a build go home, and the places they left are counted in `released`.
+fn free_hands(
+    rules: &Rules,
+    month: u8,
+    quality: &crate::FarmlandQuality,
+    place: &mut PlaceState,
+    hands: &Hands,
+    now: u64,
+    released: &mut BTreeMap<(u32, u32), u64>,
+) -> Result<(), DataError> {
+    let pop = &mut place.pops[hands.pop as usize];
+    if !hands.rows.is_empty()
+        && !crate::away::return_home(
+            &mut pop.disease_state,
+            &mut pop.condition_states,
+            &hands.rows,
+        )
+    {
+        return Err(missing_data(
+            "trade.hands".into(),
+            "cannot restore disease memberships",
+        ));
+    }
+    crate::switching::offer_flagged_returns(
+        rules,
+        place,
+        hands.pop as usize,
+        &hands.rows,
+        month,
+        quality,
+        now,
+    )?;
+    for (building, count) in &hands.by_building {
+        let held: &mut u64 = released.entry((*building, hands.pop)).or_insert(0);
+        *held = held.saturating_add(*count);
+    }
+    Ok(())
 }
 
 /// Gives the pop `pop` of `place` a vehicle of the rules' `kind`, free and already built with its animal, as the opening does (r141: no
@@ -346,20 +366,15 @@ fn place_held_animals(
     index: usize,
 ) -> Result<(), DataError> {
     for species in 0..rules.herd_species.len() {
-        let head = std::mem::take(&mut place.trade.jobs[index].animals[species]);
-        if head == 0 {
+        let job = &mut place.trade.jobs[index];
+        let pop = job.pop as usize;
+        let held = job.animals[species];
+        if held == 0 {
             continue;
         }
-        let pop = place.trade.jobs[index].pop as usize;
-        let name = &rules.herd_species[species].animal;
-        let fleece = place.trade.jobs[index].fleece.remove(name).unwrap_or(0);
-        let (left, left_fleece) = place_head(rules, place, pop, species, head, fleece)?;
-        place.trade.jobs[index].animals[species] = left;
-        if left_fleece > 0 {
-            place.trade.jobs[index]
-                .fleece
-                .insert(name.clone(), left_fleece);
-        }
+        let arriving = job.herd(rules, species).take(held)?;
+        let left = place_head(rules, place, pop, species, arriving)?;
+        place.trade.jobs[index].herd(rules, species).put(left)?;
     }
     Ok(())
 }
@@ -496,7 +511,7 @@ fn check_lengths(rules: &Rules, place: &PlaceState, pop: usize) -> Result<(), Da
     }
 }
 
-/// Slaughters the animals a given-up job still holds once the set time since it was given up has passed: their meat and hide go to
+/// Slaughters the animals a given-up job still holds once the set time since it was given up has passed: their meat, hide and wool go to
 /// the job's stock, and so back to the trader (r5 3.2).
 fn slaughter(
     rules: &Rules,
@@ -513,21 +528,19 @@ fn slaughter(
     slaughter_held(rules, place, index)
 }
 
-/// Turns the animals a job holds into their meat and hide in its stock; their fleece is dropped.
+/// Turns the animals a job holds into what they give in its stock.
 fn slaughter_held(rules: &Rules, place: &mut PlaceState, index: usize) -> Result<(), DataError> {
-    for (species, rules_species) in rules.herd_species.iter().enumerate() {
-        let head = std::mem::take(&mut place.trade.jobs[index].animals[species]);
-        place.trade.jobs[index].fleece.remove(&rules_species.animal);
-        for yielded in &rules_species.yields {
-            let good = good_index(rules, &yielded.good)?;
-            let units = head
-                .checked_mul(yielded.units)
-                .ok_or_else(|| missing_data("trade.slaughter".to_owned(), "yield overflow"))?;
-            place.trade.jobs[index].stock[good] = place.trade.jobs[index].stock[good]
+    let job = &mut place.trade.jobs[index];
+    for species in 0..rules.herd_species.len() {
+        let heads = job.animals[species];
+        let animals = job.herd(rules, species).take(heads)?;
+        for (good, units) in crate::herd_condition::carcasses(rules, species, &animals)? {
+            job.stock[good] = job.stock[good]
                 .checked_add(units)
                 .ok_or_else(|| missing_data("trade.slaughter".to_owned(), "yield overflow"))?;
         }
     }
+    job.fleece.clear();
     Ok(())
 }
 
@@ -745,6 +758,7 @@ fn classify_quiet_place(
     let jobs_quiet = place.trade.jobs.iter().all(|job| {
         !(job.given_up.is_some()
             || job.ready()
+            || job.lost_animals()
             || job.hands.as_ref().is_some_and(|hands| hands.done <= now)
             || (job.waiting() && job.made.saturating_add(rules.job_giveup_hours) <= now))
     }) && place

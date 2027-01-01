@@ -149,6 +149,7 @@ fn ck480_two_days(
                 seed: 0,
                 latitudes: &BTreeMap::new(),
                 marriage_law: false,
+                grazing: crate::grazing::GrazingAccess::all_open(),
             },
         )
         .unwrap();
@@ -206,6 +207,7 @@ fn ck480_eight_place_payday_reference() {
         assert!(first_moved, "the pre-staged switch is applied on payday");
         // CK-786 keeps each month's first day apart in the two food records and gives a place its hour. Nothing else moves.
         // CK-796 adds what each building holds of its workers' food, and nothing here has any. Nothing else moves.
+        // CK-886 adds `herd_starved` and `held_starved` to the ledgers. Nothing else moves.
         assert_eq!(
             dates,
             vec![
@@ -227,9 +229,9 @@ fn ck480_eight_place_payday_reference() {
                 // CK-877 adds three, oatmeal, barley flour and husks.
                 // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
                 // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-                (4_778_525_576_548_671_900, 15_082_686_019_428_899_831),
+                (3_469_876_866_820_908_946, 1_677_661_790_723_884_687),
                 // Noon-market price step on days 2..31 moves day-2 state prices while keeping day-1 and all ledgers identical.
-                (10_299_654_067_430_561_293, 11_544_047_476_407_498_748),
+                (6_900_155_960_320_264_097, 14_745_239_649_824_048_324),
             ]
         );
     }

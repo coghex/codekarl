@@ -1,12 +1,12 @@
 //! What still lacks on the usual plate when the food at home is eaten, out of the home's stores (CK-797, rule 8f).
 
 use super::plate::Foods;
-use crate::{Rules, apportion_food, pop_store_accepts};
+use crate::{HomeSize, Rules, apportion_food, pop_store_accepts};
 
 /// The room that a home has once the food at home is on its plate.
 #[derive(Clone, Copy)]
 pub(super) struct Room<'a> {
-    pub(super) people: u64,
+    pub(super) home: HomeSize,
     /// The stock that is still in its store then.
     pub(super) kept: &'a [u64],
 }
@@ -17,7 +17,7 @@ impl Room<'_> {
         if units == 0 {
             return Some(0);
         }
-        let fits = pop_store_accepts(rules, self.people, stock, good, units).ok()?;
+        let fits = pop_store_accepts(rules, self.home, stock, good, units).ok()?;
         stock[good] = stock[good].checked_add(fits)?;
         Some(fits)
     }

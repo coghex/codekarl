@@ -115,6 +115,7 @@ fn hourly_work_accidents_select_distinct_rostered_workers() {
         stock: vec![],
         animals: vec![],
         fleece: BTreeMap::new(),
+        conditions: herd_condition::Conditions::default(),
         hands: Some(Hands {
             pop: 0,
             count: 1,

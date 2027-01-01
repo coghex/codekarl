@@ -15,6 +15,7 @@ fn add_meals(rules: &mut Rules) {
         meal.clone_into(&mut flour.id);
         flour.kcal /= 5;
         flour.tags.push("flour".to_owned());
+        flour.tags.retain(|tag| tag != "animal_feed");
         rules.goods.push(flour);
         for method in rules
             .buildings

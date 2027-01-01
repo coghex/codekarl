@@ -274,6 +274,11 @@ pub(crate) fn settle_butchering_exact(
         });
         for (species_index, recipe, _) in eligible {
             let limit = herd_standard_level(rules, soft_limits[species_index].unwrap_or(0));
+            let gives = crate::herd_condition::carcass_milli(
+                rules,
+                &recipe.outputs_milli,
+                building.recipe_state.conditions.points(species_index),
+            );
             while capacity > 0 && building.herds[species_index] > limit {
                 let species = &rules.herd_species[species_index].animal;
                 let heads = building.herds[species_index];
@@ -288,7 +293,7 @@ pub(crate) fn settle_butchering_exact(
                 let mut work = WorkInHand {
                     species: species.clone(),
                     work_milli: recipe.work_milli,
-                    outputs_milli: recipe.outputs_milli.clone(),
+                    outputs_milli: gives.clone(),
                     ..WorkInHand::default()
                 };
                 spend_carcass(rules, building, output, &mut work, &mut capacity)?;

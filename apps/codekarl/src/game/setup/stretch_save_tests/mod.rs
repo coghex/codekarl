@@ -555,7 +555,10 @@ fn engineered_start(
                 + definition.methods[milking].size_units;
             farm.levels += 1;
             farm.herds.fill(0);
+            farm.herd_birth_carries.fill(0);
+            farm.herd_death_carries.fill(0);
             farm.recipe_state.fleece.clear();
+            farm.recipe_state.conditions = ck_economy::herd_condition::Conditions::default();
             fix_sums(&rules, farm);
             // The replacement methods have smaller pools than the old fishing levels.
             // Clear the old assignments before staffing the engineered milkers below.

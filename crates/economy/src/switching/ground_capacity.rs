@@ -21,6 +21,21 @@ pub(super) struct Usage {
     pub(super) free: std::sync::Arc<[std::sync::OnceLock<Vec<OutsideCell>>; 2]>,
 }
 
+/// What a place's levels claim of its own land: fertility in thousandths and cells cut, by terrain.
+pub(crate) struct GroundUse {
+    pub(crate) fertility: BTreeMap<String, u64>,
+    pub(crate) cells: BTreeMap<String, u64>,
+}
+
+/// What the standing levels of a place claim of its own land.
+pub(crate) fn ground_use(rules: &Rules, place: &PlaceState) -> Result<GroundUse, DataError> {
+    let usage = Usage::new(rules, place)?;
+    Ok(GroundUse {
+        fertility: usage.by_ground,
+        cells: usage.cells,
+    })
+}
+
 /// The cells a forest or bog level takes.
 pub(super) fn cells_of(method: &Method) -> u64 {
     u64::from(method.cells_per_level.unwrap_or(1))

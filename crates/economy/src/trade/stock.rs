@@ -1,6 +1,7 @@
 //! Waiting-job demand, goods and animals, and build orders.
 
 use super::{Job, JobKind, convert, last_hour};
+use crate::herd_condition::HerdTransfer;
 use crate::{
     DataError, EconomyState, PlaceState, Rules, building_market_sells,
     choose::VehicleParts,
@@ -8,6 +9,7 @@ use crate::{
     herd_levels, herd_maximums, herd_standard_level,
     home_goods::HomeParts,
     missing_data, resolve_owner_shares,
+    stored_feed::parts_of,
     swap::wide_shares,
 };
 use std::collections::BTreeMap;
@@ -62,35 +64,29 @@ pub(crate) fn deliver_good(place: &mut PlaceState, pop: usize, good: usize, unit
 
 /// Where an arriving head goes (11b.1 rule 1): to the trader's oldest job that still lacks that species, else to the first herd of
 /// that species, by building order, that the trader owns and that is below its standard level, else to the first such herd below its
-/// maximum. Returns the heads and fleece that found no place.
+/// maximum. Returns the heads that found no place.
 pub(crate) fn place_head(
     rules: &Rules,
     place: &mut PlaceState,
     pop: usize,
     species: usize,
-    mut head: u64,
-    mut fleece: u64,
-) -> Result<(u64, u64), DataError> {
-    let name = &rules.herd_species[species].animal;
+    mut arriving: HerdTransfer,
+) -> Result<HerdTransfer, DataError> {
+    let mut starved = 0;
     for job in &mut place.trade.jobs {
-        let take = job.animal_lack(species).min(head);
+        let take = job.animal_lack(species).min(arriving.heads);
         if job.pop as usize == pop && take > 0 {
-            let carried = crate::herd::fleece_share(fleece, head, take)?;
-            let total = job.fleece.entry(name.clone()).or_default();
-            *total = total
-                .checked_add(carried)
-                .ok_or_else(|| missing_data("trade.fleece".into(), "fleece overflow"))?;
-            fleece -= carried;
-            job.animals[species] += take;
-            head -= take;
+            starved += job.herd(rules, species).put(arriving.split(take)?)?;
         }
     }
     let ownership = (0..place.buildings.len())
         .map(|index| resolve_owner_shares(place, index))
         .collect::<Result<Vec<_>, _>>()?;
+    // What goes to one herd goes there at once, whether below its standard level or above it.
+    let mut coming = vec![HerdTransfer::default(); place.buildings.len()];
     for to_standard in [true, false] {
-        for (index, building) in place.buildings.iter_mut().enumerate() {
-            if head == 0 {
+        for (index, building) in place.buildings.iter().enumerate() {
+            if arriving.heads == 0 {
                 break;
             }
             if ownership[index].get(pop).copied().unwrap_or(0) == 0 {
@@ -104,34 +100,34 @@ pub(crate) fn place_head(
             } else {
                 maximum
             };
-            let room = limit.saturating_sub(building.herds[species]);
-            let taken = room.min(head);
-            let carried = crate::herd::fleece_share(fleece, head, taken)?;
-            if carried > 0 {
-                let total = building
-                    .recipe_state
-                    .fleece
-                    .entry(name.clone())
-                    .or_default();
-                *total = total
-                    .checked_add(carried)
-                    .ok_or_else(|| missing_data("trade.fleece".into(), "fleece overflow"))?;
-            }
-            fleece -= carried;
-            building.herds[species] += taken;
-            head -= taken;
+            let room = limit.saturating_sub(building.herds[species] + coming[index].heads);
+            let taken = room.min(arriving.heads);
+            coming[index].join(arriving.split(taken)?)?;
         }
     }
-    Ok((head, fleece))
+    for (building, coming) in place.buildings.iter_mut().zip(coming) {
+        if coming.heads > 0 {
+            starved += building.put_heads(rules, species, coming)?;
+        }
+    }
+    crate::herd_condition::record_starved(rules, place, Some(pop), species, starved)?;
+    Ok(arriving)
 }
 
 /// What `take` got for a job.
 pub(crate) struct Taken {
     pub(crate) goods: Vec<u64>,
-    pub(crate) animals: Vec<u64>,
-    fleece: BTreeMap<String, u64>,
+    /// The animals by species, with their fleece and how they stand.
+    pub(crate) herds: Vec<HerdTransfer>,
     /// The building, good and units of each draw on a building's own stock.
     drawn: Vec<(usize, usize, u64)>,
+}
+
+impl Taken {
+    /// The heads by species.
+    pub(crate) fn animals(&self) -> Vec<u64> {
+        self.herds.iter().map(|herd| herd.heads).collect()
+    }
 }
 
 /// Takes from a pop what it holds of the given needs, for a job: its store first, then its storehouse accounts, then its part of the
@@ -259,7 +255,7 @@ fn take_part(
     let mut drawn = Vec::new();
     let mut got = vec![0_u64; goods.len()];
     let mut head = vec![0_u64; animals.len()];
-    let mut fleece = BTreeMap::<String, u64>::new();
+    let mut herds = vec![HerdTransfer::default(); animals.len()];
     for (good, &lack) in goods.iter().enumerate() {
         let parts = HomeParts::of(place, Some(locks), pop, good, lack, grain)?;
         parts.take(place, pop, good, job_stock[good], job_age)?;
@@ -333,7 +329,7 @@ fn take_part(
             }
             let part = match food(b, good) {
                 Some(units) => u128::from(units),
-                None if owns => wide_shares(sells[b][good], weights)
+                None if owns => parts_of(building, good, sells[b][good], weights)
                     .map_err(|problem| missing_data("trade.take".to_owned(), problem))?[pop],
                 None => 0,
             };
@@ -394,24 +390,14 @@ fn take_part(
             if moved == 0 {
                 continue;
             }
-            let name = &rules.herd_species[species].animal;
-            if let Some(total) = building.recipe_state.fleece.get_mut(name) {
-                let carried = crate::herd::fleece_share(*total, building.herds[species], moved)?;
-                *total -= carried;
-                let entry = fleece.entry(name.clone()).or_default();
-                *entry = entry
-                    .checked_add(carried)
-                    .ok_or_else(|| missing_data("trade.fleece".into(), "fleece overflow"))?;
-            }
-            building.herds[species] -= moved;
+            herds[species].join(building.take_heads(rules, species, moved)?)?;
             head[species] += moved;
             harnessed[species][pop] = harnessed[species][pop].saturating_add(moved);
         }
     }
     Ok(Taken {
         goods: got,
-        animals: head,
-        fleece,
+        herds,
         drawn,
     })
 }
@@ -490,7 +476,8 @@ fn kept_from_job(
         {
             return Ok(0);
         }
-        wide_shares(sells[building][good], &ownership[building])
+        let here = &place.buildings[building];
+        parts_of(here, good, sells[building][good], &ownership[building])
             .map(|shares| shares[pop])
             .map_err(|problem| missing_data("trade.take".into(), problem))
     };
@@ -840,8 +827,10 @@ pub(crate) fn preview_take_ages(
             }
             let part = match food(b, good) {
                 Some(units) => u128::from(units),
-                None if owns && sells[b][good] > 0 => wide_shares(sells[b][good], weights)
-                    .map_err(|problem| missing_data("trade.take".to_owned(), problem))?[pop],
+                None if owns && sells[b][good] > 0 => {
+                    parts_of(building, good, sells[b][good], weights)
+                        .map_err(|problem| missing_data("trade.take".to_owned(), problem))?[pop]
+                }
                 None => 0,
             };
             let share = part - kept.get(&(b, good)).copied().unwrap_or(0);
@@ -938,7 +927,10 @@ pub(crate) fn preview_take_for_vehicle(
         let tried = try_take(
             rules, place, prices, pop, goods, animals, locks, true, homes, taste,
         );
-        return tried.map(|(taken, _)| (taken.goods, taken.animals));
+        return tried.map(|(taken, _)| {
+            let animals = taken.animals();
+            (taken.goods, animals)
+        });
     }
     let foods = foods(rules);
     let mut head = vec![0_u64; animals.len()];
@@ -1002,8 +994,10 @@ pub(crate) fn preview_take_for_vehicle(
                 }
                 let part = match food(b, good) {
                     Some(units) => u128::from(units),
-                    None if owns && sells[b][good] > 0 => wide_shares(sells[b][good], weights)
-                        .map_err(|problem| missing_data("trade.take".to_owned(), problem))?[pop],
+                    None if owns && sells[b][good] > 0 => {
+                        parts_of(building, good, sells[b][good], weights)
+                            .map_err(|problem| missing_data("trade.take".to_owned(), problem))?[pop]
+                    }
                     None => 0,
                 };
                 let share = part - kept.get(&(b, good)).copied().unwrap_or(0);
@@ -1150,14 +1144,14 @@ pub(crate) fn fill_job_with_locks(
     for (stock, more) in job.stock.iter_mut().zip(taken.goods) {
         *stock += more;
     }
-    for (held, more) in job.animals.iter_mut().zip(taken.animals) {
-        *held += more;
-    }
-    for (species, total) in taken.fleece {
-        let stored = job.fleece.entry(species).or_default();
-        *stored = stored
-            .checked_add(total)
-            .ok_or_else(|| missing_data("trade.fleece".into(), "fleece overflow"))?;
+    let starved = taken
+        .herds
+        .into_iter()
+        .enumerate()
+        .map(|(species, arriving)| job.herd(rules, species).put(arriving))
+        .collect::<Result<Vec<_>, _>>()?;
+    for (species, dead) in starved.into_iter().enumerate() {
+        crate::herd_condition::record_starved(rules, place, Some(pop), species, dead)?;
     }
     Ok(())
 }
@@ -1334,6 +1328,7 @@ impl EconomyState {
             stock: vec![0; rules.goods.len()],
             animals: vec![0; rules.herd_species.len()],
             fleece: BTreeMap::default(),
+            conditions: crate::herd_condition::Conditions::default(),
             hands: None,
             given_up: None,
         });

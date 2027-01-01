@@ -1231,8 +1231,9 @@ impl BuildingParts {
                     spare[b][pop][good] = offer;
                     continue;
                 }
-                let shares = wide_shares(offer, weights)
-                    .map_err(|e| missing_data("swap.parts".to_owned(), e))?;
+                let shares =
+                    crate::stored_feed::parts_of(&place.buildings[b], good, offer, weights)
+                        .map_err(|e| missing_data("swap.parts".to_owned(), e))?;
                 for pop in 0..place.pops.len() {
                     spare[b][pop][good] = shares[pop];
                 }

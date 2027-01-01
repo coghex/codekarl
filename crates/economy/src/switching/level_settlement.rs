@@ -425,39 +425,23 @@ pub(super) fn make_move(
     )?;
     let mut output = vec![0_u64; rules.goods.len()];
     if building.herds.len() == rules.herd_species.len() {
-        for (species_index, species) in rules.herd_species.iter().enumerate() {
+        for species_index in 0..rules.herd_species.len() {
             let slaughtered = gone[species_index];
             let leaving = slaughtered
                 .checked_add(dead[species_index])
                 .ok_or_else(|| missing_data("herds.fleece".into(), "head count overflow"))?;
-            if let Some(total) = building.recipe_state.fleece.get_mut(&species.animal) {
-                *total -=
-                    crate::herd::fleece_share(*total, building.herds[species_index], leaving)?;
+            let mut animals = building.take_heads(rules, species_index, leaving)?;
+            let cut = animals.split(slaughtered)?;
+            for (good, units) in crate::herd_condition::carcasses(rules, species_index, &cut)? {
+                output[good] = output[good].checked_add(units).ok_or_else(|| {
+                    missing_data("herds.slaughter".into(), "slaughter stock overflow")
+                })?;
             }
-            if slaughtered > 0 {
-                for item in &species.yields {
-                    let Some(good_index) = rules.goods.iter().position(|good| good.id == item.good)
-                    else {
-                        continue;
-                    };
-                    let units = slaughtered.checked_mul(item.units).ok_or_else(|| {
-                        missing_data(
-                            format!("herds.slaughter.{}", item.good),
-                            "slaughter yield overflow",
-                        )
-                    })?;
-                    output[good_index] =
-                        output[good_index].checked_add(units).ok_or_else(|| {
-                            missing_data(
-                                format!("herds.slaughter.{}", item.good),
-                                "slaughter stock overflow",
-                            )
-                        })?;
-                }
-            }
-            building.herds[species_index] =
-                building.herds[species_index] - slaughtered - dead[species_index]
-                    + founders[species_index];
+            building.put_heads(
+                rules,
+                species_index,
+                crate::herd_condition::HerdTransfer::healthy(founders[species_index], 0),
+            )?;
             ledger.herd_deaths[species_index] = ledger.herd_deaths[species_index]
                 .checked_add(dead[species_index])
                 .ok_or_else(|| missing_data("ledger.herds".into(), "death total overflow"))?;

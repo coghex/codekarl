@@ -381,6 +381,7 @@ fn an_animal_counts_once_wherever_it_is_and_no_longer_when_slaughtered() {
         stock: vec![1; rules.goods.len()],
         animals: vec![0; rules.herd_species.len()],
         fleece: BTreeMap::new(),
+        conditions: ck_economy::herd_condition::Conditions::default(),
         hands: None,
         given_up: Some(now.hours()),
     });

@@ -36,7 +36,10 @@ fn the_new_goods_have_their_classes_and_categories() {
     assert!(!brushwood.tags.iter().any(|tag| tag == "roundwood"));
     assert_eq!(
         (straw.category.as_str(), &straw.tags[..]),
-        ("building_materials", &["straw".to_owned()][..])
+        (
+            "building_materials",
+            &["straw", "animal_feed"].map(str::to_owned)[..]
+        )
     );
     assert_eq!(
         (timber.category.as_str(), &timber.tags[..]),

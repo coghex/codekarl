@@ -198,6 +198,9 @@ pub fn validate_level_records(rules: &Rules, state: &EconomyState) -> Result<(),
                 return Err(format!("{name}: current month output does not match goods"));
             }
             check_recipe_state(rules, definition, building, &name)?;
+            if !crate::stored_feed::valid_in(rules, place.pops.len(), building) {
+                return Err(format!("{name}: invalid opened feed"));
+            }
             if definition.methods.is_empty() {
                 if let Some(record) = building.level_records.first() {
                     return Err(format!(

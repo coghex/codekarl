@@ -69,16 +69,19 @@ fn job_combines_fleece_from_distinct_arrivals_through_save() {
         stock: vec![0; rules.goods.len()],
         animals: vec![0; rules.herd_species.len()],
         fleece: BTreeMap::default(),
+        conditions: herd_condition::Conditions::default(),
         hands: None,
         given_up: None,
     });
+    let with_fleece = herd_condition::HerdTransfer::healthy(5, 60_000);
+    let without = herd_condition::HerdTransfer::healthy(5, 0);
     assert_eq!(
-        trade::place_head(&rules, &mut place, THIRD, 0, 5, 60_000).unwrap(),
-        (0, 0)
+        trade::place_head(&rules, &mut place, THIRD, 0, with_fleece).unwrap(),
+        herd_condition::HerdTransfer::default()
     );
     assert_eq!(
-        trade::place_head(&rules, &mut place, THIRD, 0, 5, 0).unwrap(),
-        (0, 0)
+        trade::place_head(&rules, &mut place, THIRD, 0, without).unwrap(),
+        herd_condition::HerdTransfer::default()
     );
     let state = state_of(place);
     let loaded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
@@ -219,6 +222,7 @@ fn held_on_arrival(rules: &Rules, species: usize, heads: u64, fleece: u64, since
         stock: vec![0; rules.goods.len()],
         animals,
         fleece: (fleece > 0).then_some((name, fleece)).into_iter().collect(),
+        conditions: herd_condition::Conditions::default(),
         hands: None,
         given_up: Some(since),
     }
@@ -321,4 +325,135 @@ fn held_sheep_take_their_share_of_the_fleece_into_the_herd() {
     assert_eq!(place.buildings[farm].recipe_state.fleece["sheep"], 36_000);
     assert_eq!(place.trade.jobs[0].animals[sheep], 2);
     assert_eq!(place.trade.jobs[0].fleece["sheep"], 24_000);
+}
+
+/// Herd rules under which a farm level keeps at most 25 cattle and 17 by its standard.
+fn roomy_herd_rules() -> Rules {
+    let mut rules = herd_rules();
+    let farm = rules.buildings.iter_mut().find(|kind| kind.id == "farm");
+    let herds = &mut farm.unwrap().herds;
+    herds.insert("cattle".to_owned(), HerdCapacity { maximum: 25 });
+    rules
+}
+
+#[test]
+fn ck886_one_arrival_is_averaged_once_past_the_standard_level() {
+    let rules = roomy_herd_rules();
+    let arrive = |points: u32, starving: u32, arriving| {
+        let mut place = place(&rules, 3);
+        let farm = cattle_farm(&rules, &mut place, 16, &[(THIRD, 1)]);
+        let standing = herd_condition::Condition {
+            points,
+            starving,
+            ..Default::default()
+        };
+        place.buildings[farm]
+            .recipe_state
+            .conditions
+            .set(0, standing);
+        let left = trade::place_head(&rules, &mut place, THIRD, 0, arriving).unwrap();
+        assert_eq!(left, herd_condition::HerdTransfer::default());
+        (place, farm)
+    };
+    let of = herd_condition::HerdTransfer::standing;
+    let (place, farm) = arrive(490_000, 0, of(2, 0, 580_000, 0));
+    assert_eq!(head(&place, farm), 18);
+    assert_eq!(
+        place.buildings[farm].recipe_state.conditions.of(0).points,
+        500_000
+    );
+    assert_eq!(place.counters.current.losses, 0);
+    // Two parts of a death make one, which is a loss of the place and its owner.
+    let (place, farm) = arrive(200_000, 1_300_000, of(2, 0, 200_000, 1_300_000));
+    let condition = place.buildings[farm].recipe_state.conditions.of(0);
+    assert_eq!((head(&place, farm), condition.starving), (17, 100_000));
+    assert_eq!(condition.starved, 1);
+    let lost = &place.counters.current.lost;
+    assert_eq!(
+        (lost[good(&rules, "cattle")], lost.iter().sum::<u64>()),
+        (1, 1)
+    );
+    assert_eq!(place.pops[THIRD].counters.current.losses, 1);
+}
+
+#[test]
+fn ck886_held_animals_give_the_wool_that_has_grown_on_them() {
+    let mut rules = herd_rules();
+    fixtures::shear_cattle(&mut rules);
+    let since = hours(at(2, 0));
+    let date = GameTime::from_hours(since + rules.held_animal_hours)
+        .date()
+        .unwrap();
+    for (points, beef) in [(1_000_000, 1100), (500_000, 825)] {
+        let mut place = place(&rules, 3);
+        let mut job = held_on_arrival(&rules, 0, 5, 60_000, since);
+        let condition = herd_condition::Condition {
+            points,
+            ..Default::default()
+        };
+        job.conditions.set(0, condition);
+        place.trade.jobs.push(job);
+        let mut state = state_of(place);
+        state.trade.jobs = 1;
+        run_trade_hour(&rules, &mut state, date).unwrap();
+        let place = &state.places[0];
+        assert!(place.trade.jobs.is_empty());
+        let stock = ["beef", "wool"].map(|id| place.pops[THIRD].stock[good(&rules, id)]);
+        assert_eq!(stock, [beef, 7]);
+    }
+}
+
+#[test]
+fn ck886_a_save_must_know_the_last_day_at_home_and_any_day_away() {
+    use herd_condition::Condition;
+    let rules = herd_rules();
+    let mut place = place(&rules, 3);
+    let farm = cattle_farm(&rules, &mut place, 5, &[(THIRD, 1)]);
+    let state = state_of(place);
+    let fed = |fed_on, new_here| Condition {
+        fed_on,
+        new_here,
+        ..Default::default()
+    };
+    let loads = |condition: Option<Condition>, hour: u8, change: fn(&mut BuildingState)| {
+        let mut state = state.clone();
+        let building = &mut state.places[0].buildings[farm];
+        if let Some(condition) = condition {
+            building.recipe_state.conditions.set(0, condition);
+        }
+        change(building);
+        let state = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+        validate_trade_state_at(&rules, &state, hours(at(10, hour))).is_ok()
+    };
+    let same: fn(&mut BuildingState) = |_| {};
+    let (ninth, tenth) = (fed(7_680_309, false), fed(7_680_310, false));
+    // A save at noon has yet to feed them, and one at the hour after has fed them.
+    for (hour, last, other) in [(9, ninth, tenth), (12, ninth, tenth), (13, tenth, ninth)] {
+        assert!(loads(Some(last), hour, same), "{hour}");
+        assert!(!loads(Some(other), hour, same), "{hour}");
+    }
+    assert!(!loads(None, 9, same), "no record at all");
+    assert!(!loads(Some(fed(7_680_301, false)), 9, same), "long unfed");
+    // Animals that have come home since keep the day on which they left, and those of a new start have none.
+    assert!(loads(Some(fed(7_680_301, true)), 9, same));
+    assert!(loads(Some(fed(0, true)), 9, same));
+    assert!(!loads(Some(fed(7_680_310, true)), 9, same), "not yet");
+    let wrong: [fn(&mut BuildingState); 6] = [
+        |b| b.herd_death_carries[0] = 12_000,
+        |b| b.herd_birth_carries[0] = 1_000_000_000_000,
+        |b| b.herd_birth_carries[1] = 1,
+        |b| b.herd_death_carries.truncate(1),
+        |b| b.herds.truncate(1),
+        |b| b.herds[0] = 0,
+    ];
+    for (case, change) in wrong.into_iter().enumerate() {
+        assert!(!loads(Some(ninth), 9, change), "{case}");
+    }
+    assert!(loads(Some(ninth), 9, |b| b.herd_death_carries[0] = 11_999));
+    // The last hour of the calendar is an hour like others, and a check without an hour knows no day.
+    let mut state = state.clone();
+    let conditions = &mut state.places[0].buildings[farm].recipe_state.conditions;
+    conditions.set(0, ninth);
+    assert!(validate_trade_state(&rules, &state).is_ok());
+    assert!(validate_trade_state_at(&rules, &state, trade::last_hour()).is_err());
 }

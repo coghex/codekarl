@@ -23,6 +23,7 @@ fn contract_cannot_draw_food_held_by_a_trade_job() {
         stock: held,
         animals: vec![0; rules.herd_species.len()],
         fleece: std::collections::BTreeMap::new(),
+        conditions: crate::herd_condition::Conditions::default(),
         hands: None,
         given_up: Some(0),
     });

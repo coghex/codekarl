@@ -327,6 +327,7 @@ fn simulate_with_supply(
                     latitudes: &weather
                         .map_or_else(BTreeMap::new, crate::game::setup::WeatherData::latitudes),
                     marriage_law: false,
+                    grazing: ck_economy::grazing::GrazingAccess::all_open(),
                 },
             )
             .map_err(|error| error.to_string())?;
@@ -559,6 +560,7 @@ fn looks_day(
             latitudes: &weather
                 .map_or_else(BTreeMap::new, crate::game::setup::WeatherData::latitudes),
             marriage_law: false,
+            grazing: ck_economy::grazing::GrazingAccess::all_open(),
         },
     )
     .map_err(|error| error.to_string())
@@ -2202,6 +2204,7 @@ mod tests {
             vehicles: Vec::new(),
             cargo,
             fleece: BTreeMap::new(),
+            conditions: ck_economy::herd_condition::Conditions::default(),
             supplies: vec![0; goods],
             gone: false,
             fed: None,
@@ -2218,6 +2221,7 @@ mod tests {
             market_departure_bought: vec![0; goods],
             market_departure_supplies: vec![0; goods],
             received_fleece: BTreeMap::new(),
+            received_conditions: ck_economy::herd_condition::Conditions::default(),
             cargo_spoilage: ck_economy::spoilage::Ages::default(),
             leg: 0,
             done: ck_economy::Hours::from_integer(0.into()),

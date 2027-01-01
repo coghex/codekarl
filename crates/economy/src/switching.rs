@@ -81,6 +81,7 @@ use ground_capacity::Usage;
 use ground_capacity::capacity_grounds;
 use ground_capacity::cells_of;
 use ground_capacity::free_capacity;
+pub(crate) use ground_capacity::ground_use;
 use ground_capacity::target_ground;
 
 use herd_switches::herd_loss;

@@ -468,6 +468,7 @@ fn dairy(offer: u64, away: bool) -> (Rules, EconomyState, usize) {
             stock: vec![],
             animals: vec![],
             fleece: BTreeMap::new(),
+            conditions: herd_condition::Conditions::default(),
             hands: Some(Hands {
                 pop: 0,
                 count: 1,

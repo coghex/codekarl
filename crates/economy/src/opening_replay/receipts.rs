@@ -1088,11 +1088,8 @@ impl Rooms for HeldRooms<'_> {
         let home = &self.place.pops[pop];
         let mut stock = home.stock.clone();
         add_stock(&mut stock, &self.receipts.pop_other[pop])?;
-        let people = home
-            .workers
-            .checked_add(home.dependents)
-            .ok_or_else(|| error("home size overflow"))?;
-        pop_store_accepts(self.rules, people, &stock, self.good, u64::MAX)
+        let size = crate::HomeSize::of(self.rules, home)?;
+        pop_store_accepts(self.rules, size, &stock, self.good, u64::MAX)
     }
 
     fn building(&self, index: usize) -> Result<u64, DataError> {

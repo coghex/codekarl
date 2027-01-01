@@ -218,6 +218,7 @@ fn trading_place(
         stock: vec![0; rules.goods.len()],
         animals: vec![0; rules.herd_species.len()],
         fleece: BTreeMap::new(),
+        conditions: crate::herd_condition::Conditions::default(),
         hands: None,
         given_up: None,
     });

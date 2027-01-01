@@ -128,11 +128,28 @@ pub fn store_capacity_ml(rules: &Rules, building: &BuildingState) -> Result<u128
         .ok_or_else(|| missing_data("storage.capacity".to_owned(), "building capacity overflow"))
 }
 
-/// The capacity open to new receipts, which depends on storage keepers.
+impl BuildingState {
+    /// The room that the opened feed in it takes, whoever it belongs to (CK-887).
+    ///
+    /// # Errors
+    /// Returns an error for feed that is outside the rules.
+    pub fn open_feed_ml(&self, rules: &Rules) -> Result<u128, DataError> {
+        let open = self.recipe_state.open_feed.values();
+        open.map(|feed| feed.volume_ml(rules)).sum()
+    }
+}
+
+/// The capacity open to new receipts, which depends on storage keepers, without the room of feed that lies open (CK-887).
 ///
 /// # Errors
 /// Returns an error if the capacity or the keeper count overflows.
 pub fn receipt_capacity_ml(rules: &Rules, building: &BuildingState) -> Result<u128, DataError> {
+    let capacity = kept_capacity_ml(rules, building)?;
+    Ok(capacity.saturating_sub(building.open_feed_ml(rules)?))
+}
+
+/// The same with the room that opened feed takes today. Only this part of it may be remembered for another day.
+pub(super) fn kept_capacity_ml(rules: &Rules, building: &BuildingState) -> Result<u128, DataError> {
     let capacity = store_capacity_ml(rules, building)?;
     let places = match building.kind.as_str() {
         "barn" => u64::from(building.levels),

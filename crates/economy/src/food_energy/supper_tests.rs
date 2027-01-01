@@ -566,7 +566,7 @@ fn plate_with_room(
         home,
         reach,
         Room {
-            people: 5,
+            home: 5.into(),
             kept: &kept,
         },
     );
@@ -583,7 +583,7 @@ fn plates_of(
 ) -> [Vec<(String, u64)>; 2] {
     let kept = vec![0; rules.goods.len()];
     let room = Room {
-        people: 1000,
+        home: 1000.into(),
         kept: &kept,
     };
     plates_in(rules, diet, needs, (intake, claim), home, reach, room).map(|plate| {

@@ -198,6 +198,12 @@ pub struct Rules {
     pub suitability: BTreeMap<String, BTreeMap<String, u16>>,
     /// Grazing suitability by terrain and animal key, in ‰.
     pub grazing: BTreeMap<String, BTreeMap<String, u16>>,
+    /// What the goods that animals eat are to each species (CK-887).
+    #[serde(default)]
+    pub animal_feed: crate::stored_feed::AnimalFeed,
+    /// What the season leaves of the ground's feed, January first, in ‰ (CK-886).
+    #[serde(default = "all_year_grazing")]
+    pub grazing_pm: Vec<u16>,
     /// Extra margin a method switch must earn, in per-mille of staying value.
     #[serde(default = "default_method_switch_margin_pm")]
     pub method_switch_margin_pm: u16,
@@ -256,6 +262,11 @@ const fn default_job_giveup_hours() -> u64 {
 
 const fn default_held_animal_hours() -> u64 {
     720
+}
+
+/// Without a calendar all ground feeds the whole year.
+fn all_year_grazing() -> Vec<u16> {
+    vec![1000; 12]
 }
 
 fn default_method_switch_margin_pm() -> u16 {

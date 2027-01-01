@@ -714,6 +714,7 @@ fn a_same_build_save_with_malformed_trade_state_is_refused_at_start() {
             stock: vec![0; goods],
             animals: Vec::new(),
             fleece: BTreeMap::default(),
+            conditions: ck_economy::herd_condition::Conditions::default(),
             hands: None,
             given_up: None,
         });

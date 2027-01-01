@@ -429,3 +429,25 @@ fn stock_and_make_errors_precede_cap_source() {
         Err(expected)
     );
 }
+
+#[test]
+fn ck887_a_warm_cap_knows_the_open_feed_of_the_day() {
+    let rules = shipped();
+    let [peat, husks] = ["peat", "husks"].map(|id| good(&rules, id));
+    let mut building = farm(&rules, &[("mixed_farming", 1)], "pasture");
+    let warm = CapTable::default();
+    let room = |table: &CapTable, building: &BuildingState| {
+        table.at(0).capacity(&rules, building, peat).unwrap()
+    };
+    let bare = room(&warm, &building);
+    for grams in [875, 1750, 0] {
+        let holder = stored_feed::Holder::Share(0);
+        let feed = stored_feed::tests::lying(&rules, husks, grams, 0);
+        building.recipe_state.open_feed = [(holder, feed)].into();
+        assert_eq!(room(&warm, &building), bare - u128::from(grams) * 8);
+        assert_eq!(
+            room(&CapTable::default(), &building),
+            room(&warm, &building)
+        );
+    }
+}

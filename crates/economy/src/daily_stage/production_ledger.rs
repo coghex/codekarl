@@ -185,6 +185,11 @@ pub(crate) fn add_production(
             &mut place.recipe_inputs_opened,
             &phase.recipe_inputs_opened,
         ),
+        (
+            &mut world.feed_opened,
+            &mut place.feed_opened,
+            &phase.feed_opened,
+        ),
         (&mut world.lost, &mut place.lost, &phase.lost),
         (
             &mut world.herd_births,
@@ -195,6 +200,16 @@ pub(crate) fn add_production(
             &mut world.herd_deaths,
             &mut place.herd_deaths,
             &phase.herd_deaths,
+        ),
+        (
+            &mut world.herd_starved,
+            &mut place.herd_starved,
+            &phase.herd_starved,
+        ),
+        (
+            &mut world.held_starved,
+            &mut place.held_starved,
+            &phase.held_starved,
         ),
         (
             &mut world.herd_slaughter,

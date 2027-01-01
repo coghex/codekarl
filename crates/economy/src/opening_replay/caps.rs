@@ -9,8 +9,8 @@ use std::{
 use crate::{
     BuildingForm, BuildingState, DataError, LevelRecords, ReceiptCaps, Rules,
     building_condition::RepairIntent, building_good_cap_with_caps, daily_capacity,
-    daily_recipe::keeping::is_fresh, receipt_capacity_ml, replayed_target_cap, standing_places,
-    supply::reserve::YearlyNeeds,
+    daily_recipe::keeping::is_fresh, kept_capacity_ml, receipt_capacity_ml, replayed_target_cap,
+    standing_places, supply::reserve::YearlyNeeds,
 };
 use ck_sim::exact_ratio::ExactRatio;
 
@@ -29,7 +29,8 @@ pub(super) struct BuildingCaps {
     repair_intent: Option<RepairIntent>,
     pub(super) target: BTreeMap<usize, u64>,
     pub(super) own_make: BTreeMap<usize, u64>,
-    /// The standing places and the capacity for a good that gives heat: without those of a pan (CK-697).
+    /// The standing places and the capacity for a good that gives heat: without those of a pan (CK-697), and with the room that opened feed
+    /// takes, which changes from day to day.
     bare_room: Option<(u128, u128)>,
     /// A craft workshop's needs for the year, which do not depend on what it holds (CK-684).
     needs: Option<Rc<YearlyNeeds>>,
@@ -130,7 +131,7 @@ impl BuildingCapSource<'_> {
         let bare = seen_by(rules, building, good)?;
         let room = (
             standing_places(rules, &bare)?,
-            receipt_capacity_ml(rules, &bare)?,
+            kept_capacity_ml(rules, &bare)?,
         );
         entry.bare_room = Some(room);
         Ok(room)
@@ -225,6 +226,7 @@ impl ReceiptCaps for BuildingCapSource<'_> {
         if !unclaimed(&rules.goods[good]) || building.storage.is_some() {
             return receipt_capacity_ml(rules, building);
         }
-        Ok(self.bare_room(rules, building, good)?.1)
+        let capacity = self.bare_room(rules, building, good)?.1;
+        Ok(capacity.saturating_sub(building.open_feed_ml(rules)?))
     }
 }

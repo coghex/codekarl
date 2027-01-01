@@ -154,6 +154,7 @@ impl Fixture {
                 seed: 42,
                 latitudes: &BTreeMap::new(),
                 marriage_law: false,
+                grazing: crate::grazing::GrazingAccess::all_open(),
             },
         )
     }
@@ -240,14 +241,15 @@ fn ck621_linked_world_and_daily_plans_match_accepted() {
             // CK-778 adds `local_tools` to each building's state. Nothing else moves.
             // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
             // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-            0x7828_a3be_f6b6_86db,
-            0x058c_1782_dc59_23c7,
+            0x8cc9_d191_2902_e7cd,
+            0x1334_0872_0a93_a8b7,
             // B18 adds `pantry_left` to each place of the pending supper; the ledger is unchanged.
             // CK-792 adds `keeping` there; the ledger is unchanged.
             // CK-835 adds `salted_meat_orders` to each place's state. Nothing else moves.
+            // CK-886 adds `herd_starved` and `held_starved` to the ledgers. Nothing else moves.
             // CK-875 adds a good, night soil, and each pop's part of a load of it. Nothing else moves.
-            0x2a06_0ae3_ec51_a517,
-            0xb6ac_429d_68d9_9197,
+            0x61d2_1d40_0463_17a4,
+            0x234e_c5f5_2cf3_cdd9,
         ]
     );
 }

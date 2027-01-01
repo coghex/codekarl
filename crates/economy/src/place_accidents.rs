@@ -792,6 +792,7 @@ mod tests {
             stock: Vec::new(),
             animals: Vec::new(),
             fleece: std::collections::BTreeMap::new(),
+            conditions: crate::herd_condition::Conditions::default(),
             hands: Some(crate::trade::Hands {
                 pop,
                 count: row.count,
@@ -839,6 +840,7 @@ mod tests {
             vehicles: Vec::new(),
             cargo: vec![0; goods],
             fleece: std::collections::BTreeMap::new(),
+            conditions: crate::herd_condition::Conditions::default(),
             supplies: vec![0; goods],
             food: crate::food_expedition::FoodRoster::default(),
             gone: false,
@@ -856,6 +858,7 @@ mod tests {
             market_departure_bought: vec![0; goods],
             market_departure_supplies: vec![0; goods],
             received_fleece: std::collections::BTreeMap::new(),
+            received_conditions: crate::herd_condition::Conditions::default(),
             cargo_spoilage: crate::spoilage::Ages::default(),
             leg: 0,
             done: crate::expedition::ratio(0, 1),

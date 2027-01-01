@@ -77,7 +77,7 @@ note('after_all ' .. #panel_shown)",
     rig.opened();
     assert_eq!(
         pnote(&rig, "ppicker "),
-        "ppicker filter clay,clothing,container,cordage,dairy,fabric,fertilizer,fish,food,fresh fish,fresh meat,fuel,handle,herd,light,meat,milk,roundwood,straw,tools,washing,wood",
+        "ppicker filter animal feed,clay,clothing,container,cordage,dairy,fabric,fertilizer,fish,food,fresh fish,fresh meat,fuel,handle,herd,light,meat,milk,roundwood,straw,tools,washing,wood",
         "the tags the goods carry, with no heading"
     );
     ppick_click(&mut rig, "herd");

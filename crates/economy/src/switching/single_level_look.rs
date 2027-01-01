@@ -244,7 +244,13 @@ pub(super) fn look_in_year_with_context(
                 .zip(&dead)
                 .map(|(slaughter, deaths)| slaughter.saturating_add(*deaths))
                 .collect::<Vec<_>>();
-            let herd_cost = herd_loss(rules, &lost, &founders, prices)?;
+            let herd_cost = herd_loss(
+                rules,
+                &building.recipe_state.conditions,
+                &lost,
+                &founders,
+                prices,
+            )?;
             // Such a building has no year of recipes and herds, so the level earns what it makes itself.
             let losses = [&unpaid, &slow_start, &herd_cost];
             let surplus = gain(&switching, &staying, losses, &margin(rules, old_value));

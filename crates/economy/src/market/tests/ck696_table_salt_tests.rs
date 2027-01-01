@@ -54,6 +54,7 @@ fn monks_build_with(rules: &Rules, place: &mut PlaceState, id: &str, units: u64)
         stock: vec![0; rules.goods.len()],
         animals: vec![0; rules.herd_species.len()],
         fleece: BTreeMap::default(),
+        conditions: crate::herd_condition::Conditions::default(),
         hands: None,
         given_up: None,
     });

@@ -589,6 +589,7 @@ fn what_comes_home_for_a_pop_with_nobody_left_is_slaughtered_or_passed_on_at_onc
     let mut rules = herd_rules();
     // More meat than the place can take.
     rules.herd_species[0].yields[0].units = 100_000_000;
+    fixtures::shear_cattle(&mut rules);
     let mut state = cattle_trip(&mut rules, false);
     let clergy = u32::try_from(CLERGY).unwrap();
     let JobKind::Trade { plan } = &mut state.places[0].trade.jobs[0].kind else {
@@ -600,6 +601,8 @@ fn what_comes_home_for_a_pop_with_nobody_left_is_slaughtered_or_passed_on_at_onc
     let house = storehouse(&rules, &mut state.places[0]);
     tick(&rules, &mut state, at(10, 5));
     assert_eq!(trip_expedition(&state).groups.len(), 1);
+    let trip = &mut state.places[0].trade.expeditions[0];
+    trip.fleece.insert("cattle".into(), 12_000);
     leave_nobody(&mut state.places[0], PEASANT);
     state.places[0].pops[PEASANT].stock.fill(0);
     for hour in 6..15 {
@@ -638,6 +641,8 @@ fn what_comes_home_for_a_pop_with_nobody_left_is_slaughtered_or_passed_on_at_onc
     for yielded in &rules.herd_species[0].yields {
         assert_eq!(received[good(&rules, &yielded.good)], yielded.units);
     }
+    // The wool that has grown on the animal comes too (CK-886).
+    assert_eq!(received[good(&rules, "wool")], 1);
     assert_eq!(
         count.left["return overflow lost"],
         state.places[0].counters.current.lost

@@ -82,7 +82,10 @@ pub(super) fn shed_pop_surplus(
         }
     }
     let (_, capacity) = pop_store_limits(rules, people, 0)?;
-    while volume_used(rules, &pop_occupied_stock(rules, &place.pops[giver])?, None)? > capacity {
+    let home = crate::HomeSize::of(rules, &place.pops[giver])?;
+    while home.used_ml(rules, &pop_occupied_stock(rules, &place.pops[giver])?)?
+        > capacity.max(home.open_ml)
+    {
         let good = (0..rules.goods.len())
             .filter(|&i| {
                 place.pops[giver].stock[i] > 0

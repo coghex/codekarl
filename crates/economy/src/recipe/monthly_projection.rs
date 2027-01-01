@@ -254,6 +254,11 @@ pub(crate) fn monthly_butcher_values(
             if output <= input {
                 continue;
             }
+            let output = price_outputs(&crate::herd_condition::carcass_milli(
+                rules,
+                &recipe.outputs_milli,
+                building.recipe_state.conditions.points(species_index),
+            ))?;
             candidates.push((
                 species_index,
                 ExactRatio::from_signed(i128::from(recipe.work_milli), 1000),
@@ -1040,6 +1045,10 @@ pub(crate) fn monthly_projection_with_tools(
                 grazing_pm: grazing,
                 birth_season_pm: u64::from(*season),
                 care: &care,
+                condition_pm: crate::herd_condition::share_pm(
+                    projected.recipe_state.conditions.points(index),
+                    crate::herd_condition::Give::Births,
+                ),
                 birth_carry: projected
                     .herd_birth_carries
                     .get(index)

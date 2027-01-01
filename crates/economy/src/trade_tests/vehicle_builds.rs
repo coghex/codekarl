@@ -667,3 +667,43 @@ fn a_hired_builder_is_paid_out_of_a_second_account() {
     assert_eq!(accounts.unwrap().pops[PEASANT][oats], units - 1);
     assert_eq!(place.pops[CLERGY].stock[oats], 1);
 }
+
+#[test]
+fn ck886_a_build_whose_animal_starves_stops_and_waits_for_another() {
+    let rules = herd_rules();
+    let mut state = state_of(place(&rules, 3));
+    state.places[0].pops[PEASANT].stock[wood(&rules)] = 2;
+    let now = hours(at(10, 5));
+    state
+        .order_build(&rules, 0, PEASANT, "hand_cart", now)
+        .unwrap();
+    // The cart is to be drawn by one ox, which has all but starved.
+    let job = &mut state.places[0].trade.jobs[0];
+    (job.need_animals[0], job.animals[0]) = (1, 1);
+    job.conditions.set(
+        0,
+        herd_condition::Condition {
+            points: 10_000,
+            ..Default::default()
+        },
+    );
+    run_trade_hour(&rules, &mut state, at(10, 5)).unwrap();
+    assert!(state.places[0].trade.jobs[0].hands.is_some());
+    assert_eq!(state.places[0].trade.held(PEASANT), 1);
+    let noon = at(10, 12);
+    let access = grazing::GrazingAccess::all_open();
+    let grass = grazing::allot(&rules, &state.places[0], noon, access).unwrap();
+    let hunger = grazing::feed(&rules, &mut state.places[0], &grass, noon).unwrap();
+    // It is counted apart from those of the herds.
+    assert_eq!((hunger.held[0], hunger.starved[0]), (1, 0));
+    run_trade_hour(&rules, &mut state, noon).unwrap();
+    let place = &state.places[0];
+    assert!(place.trade.vehicles.is_empty());
+    assert!(place.trade.jobs[0].hands.is_none());
+    assert_eq!(place.trade.jobs[0].animal_lack(0), 1);
+    assert_eq!(place.trade.held(PEASANT), 0);
+    assert!(place.trade.jobs[0].conditions.valid(
+        &place.trade.jobs[0].animals,
+        herd_condition::Fed::Home(7_680_310)
+    ));
+}

@@ -685,6 +685,7 @@ mod tests {
             stock: vec![0; rules.goods.len()],
             animals: vec![0; rules.herd_species.len()],
             fleece: BTreeMap::new(),
+            conditions: crate::herd_condition::Conditions::default(),
             hands: None,
             given_up: None,
         });
@@ -754,6 +755,10 @@ mod tests {
         assert!(wanted[butter]);
     }
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The visitor's whole trip is written out."
+    )]
     fn visitor_cargo_and_wishes_follow_noon_exchange_eligibility() {
         let rules = crate::fixtures::rules();
         let mut state = crate::fixtures::world(vec![
@@ -773,6 +778,7 @@ mod tests {
             groups: vec![],
             vehicles: vec![],
             fleece: BTreeMap::new(),
+            conditions: crate::herd_condition::Conditions::default(),
             gone: false,
             fed: None,
             phase: crate::Phase::Waiting,
@@ -788,6 +794,7 @@ mod tests {
             market_departure_bought: vec![0; rules.goods.len()],
             market_departure_supplies: vec![0; rules.goods.len()],
             received_fleece: BTreeMap::new(),
+            received_conditions: crate::herd_condition::Conditions::default(),
             cargo_spoilage: crate::spoilage::Ages::default(),
             leg: 0,
             done: ck_sim::exact_ratio::ExactRatio::default(),

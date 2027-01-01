@@ -479,7 +479,9 @@ pub(super) fn settle_batch_method(
                     })
                     .ok_or_else(|| missing_data("recipe.forecast".into(), "unknown milk season"))?;
                 let before = made.clone();
-                credit_recipe_amount(made, item, &amount, share);
+                let condition = building.recipe_state.conditions.points(index);
+                let giving = crate::herd_condition::milk_share(&amount, condition);
+                credit_recipe_amount(made, item, &giving, share);
                 let work = &amount * &work_per_head;
                 if let Some(attribution) = output_attribution.as_deref_mut() {
                     attribution.assign(method_index, &work, &before, made)?;
@@ -565,6 +567,10 @@ pub(super) fn settle_batch_method(
                     BigInt::from(1000) * BigInt::from(item.input_units),
                 );
                 let line = herd_standard_level(rules, soft_limits[species].unwrap_or(0));
+                let condition = building.recipe_state.conditions.points(species);
+                let healthy = condition == crate::herd_condition::FULL;
+                let gives =
+                    crate::herd_condition::carcass_milli(rules, &item.outputs_milli, condition);
                 while *capacity > zero()
                     && building.herds[species] > 0
                     && business_surplus.as_ref().map_or_else(
@@ -592,7 +598,7 @@ pub(super) fn settle_batch_method(
                     let mut carcass = WorkInHand {
                         species: animal.clone(),
                         work_milli: item.work_milli,
-                        outputs_milli: item.outputs_milli.clone(),
+                        outputs_milli: gives.clone(),
                         ..WorkInHand::default()
                     };
                     if let Some(definition) =
@@ -600,7 +606,7 @@ pub(super) fn settle_batch_method(
                     {
                         crate::daily_recipe::add_fleece(definition, &mut carcass, taken)?;
                     }
-                    let output_value = if taken == 0 {
+                    let output_value = if taken == 0 && healthy {
                         output_value.clone()
                     } else {
                         carcass_value(rules, prices, &carcass)?

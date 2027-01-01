@@ -111,10 +111,6 @@ pub(crate) fn add_fleece(
     reason = "A commitment uses the day's price, herd limit, date and estate snapshot."
 )]
 #[expect(
-    clippy::too_many_lines,
-    reason = "The full operation is kept together to preserve its ordered accounting."
-)]
-#[expect(
     clippy::collapsible_if,
     reason = "The optional season and its data check are kept together."
 )]
@@ -208,25 +204,19 @@ pub fn commit_carcass(
     {
         return Ok(false);
     }
-    let taken = building
-        .recipe_state
-        .fleece
-        .get(animal)
-        .map(|&total| crate::herd::fleece_share(total, heads, 1))
-        .transpose()?
-        .unwrap_or(0);
-    let remaining = heads.checked_sub(1).ok_or_else(fail)?;
+    // The carcass keeps what the animal gives in the condition it has now, however long the cutting takes.
+    let taken = building.take_heads(rules, species, 1)?;
     let mut work = crate::WorkInHand {
         species: animal.clone(),
         work_milli: recipe.work_milli,
-        outputs_milli: recipe.outputs_milli.clone(),
+        outputs_milli: crate::herd_condition::carcass_milli(
+            rules,
+            &recipe.outputs_milli,
+            taken.condition(),
+        ),
         ..Default::default()
     };
-    add_fleece(definition, &mut work, taken)?;
-    building.herds[species] = remaining;
-    if let Some(fleece) = building.recipe_state.fleece.get_mut(animal) {
-        *fleece -= taken;
-    }
+    add_fleece(definition, &mut work, taken.fleece)?;
     building
         .recipe_state
         .work_in_hand

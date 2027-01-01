@@ -235,10 +235,12 @@ pub(super) fn opening_land_hash(starts: &[ck_economy::StartLocation]) -> String 
     use std::collections::BTreeMap;
     use std::sync::Arc;
     let mut grids = BTreeMap::new();
+    let mut grounds = BTreeMap::new();
     let mut bytes = Vec::new();
     for start in starts {
         let mut land = start.land.clone();
         let ore = land.ore_reach.take();
+        let commons = land.commons.take();
         frame(&mut bytes, &start.id, format!("{land:?}").as_bytes());
         if let Some(ore) = ore {
             let grid = grids
@@ -253,6 +255,12 @@ pub(super) fn opening_land_hash(starts: &[ck_economy::StartLocation]) -> String 
                 )
                 .as_bytes(),
             );
+        }
+        if let Some(commons) = commons {
+            let commons = grounds
+                .entry(Arc::as_ptr(&commons))
+                .or_insert_with(|| super::prepared::digest(format!("{commons:?}").as_bytes()));
+            frame(&mut bytes, "commons", commons.as_bytes());
         }
     }
     super::prepared::digest(&bytes)

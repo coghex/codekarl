@@ -8,6 +8,7 @@ use super::{
     building_good_cap, capacity_bound, fuel, largest_remainder, live_species, missing_data,
     pop_store_limits, receipt_capacity_ml, volume_used, willing_price,
 };
+use crate::herd_condition::HerdTransfer;
 
 mod closing_lots;
 mod fuel_under_year;
@@ -1474,7 +1475,7 @@ impl<'a> GroupMarket<'a> {
         };
         let people = Exchange::people(place, pop)?;
         let (_, capacity) = pop_store_limits(self.rules, people, good)?;
-        let mut used_ml = volume_used(self.rules, &place.pops[pop].stock, None)?;
+        let mut used_ml = self.home_volume(place, pop)?;
         for item in &valuation.goods {
             let pg = item.good;
             if self.live[pg].is_none() && !self.rules.goods[pg].stacked_outside {
@@ -1860,6 +1861,12 @@ impl<'a> GroupMarket<'a> {
         self.building_store_room_from(building, good, building.stock[good], free)
     }
 
+    /// The room that a home's stock and the feed that lies open with it take.
+    fn home_volume(&self, place: &PlaceState, pop: usize) -> Result<u128, DataError> {
+        let home = &place.pops[pop];
+        crate::HomeSize::of(self.rules, home)?.used_ml(self.rules, &home.stock)
+    }
+
     /// Computes a pop's store room for `good` given its stock of `good`, its remaining free volume
     /// (after outgoing goods have left), and whether its store has free volume.
     fn pop_store_room_from(
@@ -2077,7 +2084,7 @@ impl<'a> GroupMarket<'a> {
         let place = &self.places[lp];
         let people = Exchange::people(place, pop)?;
         let (_, capacity) = pop_store_limits(self.rules, people, good)?;
-        let mut used_ml = volume_used(self.rules, &place.pops[pop].stock, None)?;
+        let mut used_ml = self.home_volume(place, pop)?;
         for (&(pg, _), debit) in basket.iter().zip(buyer_debits) {
             if debit.from_own_store > 0 && !self.rules.goods[pg].stacked_outside {
                 let freed = u128::from(debit.from_own_store)
@@ -2112,7 +2119,7 @@ impl<'a> GroupMarket<'a> {
 
         let people = Exchange::people(place, pop)?;
         let (_, pop_capacity) = pop_store_limits(self.rules, people, sale_good)?;
-        let mut pop_used_ml = volume_used(self.rules, &place.pops[pop].stock, None)?;
+        let mut pop_used_ml = self.home_volume(place, pop)?;
         if seller_debit.from_own_store > 0 && !self.rules.goods[sale_good].stacked_outside {
             let freed = u128::from(seller_debit.from_own_store)
                 .saturating_mul(u128::from(self.rules.goods[sale_good].volume_ml));
@@ -2358,11 +2365,11 @@ impl<'a> GroupMarket<'a> {
         let food_out = (food && self.rules.milling_active()).then(|| self.food_out(&plan));
 
         // 1. Debit seller for `q` units of `good`.
-        let (seller_fleece, seller_age) =
+        let (seller_animals, seller_age) =
             self.debit_participant(seller, good, &plan.seller_debit)?;
 
         // 2. Debit buyer for each payment leg.
-        let mut payment_fleece = Vec::with_capacity(plan.payments.len());
+        let mut payment_animals = Vec::with_capacity(plan.payments.len());
         let mut payment_trace = Vec::with_capacity(plan.payments.len());
         for leg in &plan.payments {
             if self.is_fuel_or_clothing(leg.good) {
@@ -2370,7 +2377,7 @@ impl<'a> GroupMarket<'a> {
                 buyer_touched_fuel_or_cloth = true;
             }
             let payment = self.debit_participant(buyer, leg.good, &leg.buyer_debit)?;
-            payment_fleece.push(payment);
+            payment_animals.push(payment);
             payment_trace.push((leg.good, leg.units));
         }
 
@@ -2379,7 +2386,7 @@ impl<'a> GroupMarket<'a> {
             buyer,
             good,
             q,
-            seller_fleece,
+            seller_animals,
             seller_age,
             plan.buyer_deliveries,
             plan.buyer_final_rows,
@@ -2395,19 +2402,14 @@ impl<'a> GroupMarket<'a> {
                     accounts: true,
                     kept: crate::food_plan::Kept::default(),
                 };
-                for (leg, (total_fleece, mut age)) in plan.payments.into_iter().zip(payment_fleece)
+                for (leg, (mut animals, mut age)) in plan.payments.into_iter().zip(payment_animals)
                 {
                     let mut age_units = leg.units;
-                    let mut rem_heads = leg.units;
-                    let mut rem_fleece = total_fleece;
                     for (to_building, part_units, route) in leg.seller_deliveries {
                         let carried = if self.live[leg.good].is_some() {
-                            let c = crate::herd::fleece_share(rem_fleece, rem_heads, part_units)?;
-                            rem_heads -= part_units;
-                            rem_fleece -= c;
-                            c
+                            animals.split(part_units)?
                         } else {
-                            0
+                            HerdTransfer::default()
                         };
                         let mut part_age = crate::spoilage::Ages::default();
                         let key = u32::try_from(leg.good).map_err(|_| {
@@ -2454,7 +2456,7 @@ impl<'a> GroupMarket<'a> {
             }
             ParticipantKind::Caravan { visit_index, .. } => {
                 let visit = &mut self.days[seller_lp].visitors[visit_index];
-                for (leg, (fleece, mut age)) in plan.payments.into_iter().zip(payment_fleece) {
+                for (leg, (animals, mut age)) in plan.payments.into_iter().zip(payment_animals) {
                     let key = u32::try_from(leg.good)
                         .map_err(|_| missing_data("swap.spoilage".into(), "good index overflow"))?;
                     age.transfer(
@@ -2468,21 +2470,22 @@ impl<'a> GroupMarket<'a> {
                     .ok_or_else(|| {
                         missing_data("swap.spoilage".into(), "invalid caravan receipt age")
                     })?;
-                    visit.received[leg.good] += leg.units;
+                    if let Some(species) = self.live[leg.good] {
+                        let starved = visit
+                            .received_herd(self.rules, species, leg.good)
+                            .put(animals)?;
+                        let place = &mut self.places[seller_lp];
+                        crate::herd_condition::record_starved(
+                            self.rules, place, None, species, starved,
+                        )?;
+                    } else {
+                        visit.received[leg.good] += leg.units;
+                    }
                     visit.expedition.received[leg.good] = visit.expedition.received[leg.good]
                         .checked_add(leg.units)
                         .ok_or_else(|| {
                             missing_data("swap.received".into(), "receipt total overflow")
                         })?;
-                    if fleece > 0 {
-                        let total = visit
-                            .received_fleece
-                            .entry(self.rules.goods[leg.good].id.clone())
-                            .or_default();
-                        *total = total
-                            .checked_add(fleece)
-                            .ok_or_else(|| missing_data("swap.fleece".into(), "fleece overflow"))?;
-                    }
                 }
                 visit.expedition.commit_market_packing(&visit.received);
             }
@@ -2622,28 +2625,19 @@ impl<'a> GroupMarket<'a> {
     }
 
     /// Debits `debit` from `part` (updating physical stock/herds/cargo, `book.holding`,
-    /// `parts.spare`, and `book.stock_left`), returning carried fleece for live animals.
+    /// `parts.spare`, and `book.stock_left`), returning the animals themselves for a live good.
     fn debit_participant(
         &mut self,
         part: usize,
         good: usize,
         debit: &SourceDebit,
-    ) -> Result<(u64, crate::spoilage::Ages), DataError> {
+    ) -> Result<(HerdTransfer, crate::spoilage::Ages), DataError> {
         let p = self.participants[part];
         let lp = p.local_place;
         match p.kind {
             ParticipantKind::Caravan { visit_index, .. } => {
                 let total_units: u64 = debit.sources.iter().map(|&(_, u)| u).sum();
                 let visit = &mut self.days[lp].visitors[visit_index];
-                let fleece = if self.live[good].is_some() {
-                    let name = &self.rules.goods[good].id;
-                    let total = visit.cargo_fleece.get(name).copied().unwrap_or(0);
-                    let carried = crate::herd::fleece_share(total, visit.cargo[good], total_units)?;
-                    visit.cargo_fleece.insert(name.clone(), total - carried);
-                    carried
-                } else {
-                    0
-                };
                 let key = u32::try_from(good)
                     .map_err(|_| missing_data("swap.spoilage".into(), "good index overflow"))?;
                 let mut age = crate::spoilage::Ages::default();
@@ -2654,11 +2648,18 @@ impl<'a> GroupMarket<'a> {
                     .ok_or_else(|| {
                         missing_data("swap.spoilage".into(), "invalid caravan cargo age")
                     })?;
-                visit.cargo[good] -= total_units;
+                let animals = if let Some(species) = self.live[good] {
+                    visit
+                        .cargo_herd(self.rules, species, good)
+                        .take(total_units)?
+                } else {
+                    visit.cargo[good] -= total_units;
+                    HerdTransfer::default()
+                };
                 visit.expedition.sold[good] = visit.expedition.sold[good]
                     .checked_add(total_units)
                     .ok_or_else(|| missing_data("swap.sold".into(), "sales total overflow"))?;
-                Ok((fleece, age))
+                Ok((animals, age))
             }
             ParticipantKind::Pop(pop) => {
                 let locks = self.days[lp].estate_locks.clone();
@@ -2668,13 +2669,13 @@ impl<'a> GroupMarket<'a> {
                     accounts: true,
                     kept: self.kept_beside(lp, pop, good, &debit.held)?,
                 };
-                let mut total_fleece = 0_u64;
+                let mut animals = HerdTransfer::default();
                 let mut age = crate::spoilage::Ages::default();
                 let mut age_units = 0;
                 let key = u32::try_from(good)
                     .map_err(|_| missing_data("swap.spoilage".into(), "good index overflow"))?;
                 for &(src, amt) in &debit.sources {
-                    let (fleece, mut part_age) =
+                    let (part, mut part_age) =
                         exchange.pay_source(&mut self.places[lp], src, pop, good, amt)?;
                     part_age
                         .transfer(&mut age, key, amt, amt, age_units, 1)
@@ -2682,9 +2683,7 @@ impl<'a> GroupMarket<'a> {
                             missing_data("swap.spoilage".into(), "invalid combined sale age")
                         })?;
                     age_units += amt;
-                    total_fleece = total_fleece
-                        .checked_add(fleece)
-                        .ok_or_else(|| missing_data("swap.fleece".into(), "fleece overflow"))?;
+                    animals.join(part)?;
                     if src == 0 {
                         self.days[lp].book.holding[pop][good] -= u128::from(amt);
                     } else {
@@ -2702,7 +2701,7 @@ impl<'a> GroupMarket<'a> {
                             })?;
                     }
                 }
-                Ok((total_fleece, age))
+                Ok((animals, age))
             }
         }
     }
@@ -2716,7 +2715,7 @@ impl<'a> GroupMarket<'a> {
         buyer: usize,
         good: usize,
         q: u64,
-        fleece: u64,
+        mut animals: HerdTransfer,
         mut age: crate::spoilage::Ages,
         deliveries: Vec<(Option<usize>, u64, Route)>,
         final_rows: Option<Vec<Want>>,
@@ -2739,21 +2738,22 @@ impl<'a> GroupMarket<'a> {
                 .ok_or_else(|| {
                     missing_data("swap.spoilage".into(), "invalid caravan receipt age")
                 })?;
-                visit.received[good] += q;
+                if let Some(species) = self.live[good] {
+                    let starved = visit
+                        .received_herd(self.rules, species, good)
+                        .put(animals)?;
+                    let place = &mut self.places[lp];
+                    crate::herd_condition::record_starved(
+                        self.rules, place, None, species, starved,
+                    )?;
+                } else {
+                    visit.received[good] += q;
+                }
                 visit.expedition.received[good] = visit.expedition.received[good]
                     .checked_add(q)
                     .ok_or_else(|| {
                         missing_data("swap.received".into(), "receipt total overflow")
                     })?;
-                if fleece > 0 {
-                    let total = visit
-                        .received_fleece
-                        .entry(self.rules.goods[good].id.clone())
-                        .or_default();
-                    *total = total
-                        .checked_add(fleece)
-                        .ok_or_else(|| missing_data("swap.fleece".into(), "fleece overflow"))?;
-                }
                 visit.expedition.commit_market_packing(&visit.received);
                 Ok(())
             }
@@ -2765,17 +2765,12 @@ impl<'a> GroupMarket<'a> {
                     accounts: true,
                     kept: crate::food_plan::Kept::default(),
                 };
-                let mut rem_heads = q;
                 let mut age_units = q;
-                let mut rem_fleece = fleece;
                 for (to_building, part_units, route) in deliveries {
                     let carried = if self.live[good].is_some() {
-                        let c = crate::herd::fleece_share(rem_fleece, rem_heads, part_units)?;
-                        rem_heads -= part_units;
-                        rem_fleece -= c;
-                        c
+                        animals.split(part_units)?
                     } else {
-                        0
+                        HerdTransfer::default()
                     };
                     let mut part_age = crate::spoilage::Ages::default();
                     let key = u32::try_from(good)

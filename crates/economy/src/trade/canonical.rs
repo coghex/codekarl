@@ -61,6 +61,7 @@ impl Canonical for PlaceTrade {
             job.stock.encode(out)?;
             job.animals.encode(out)?;
             job.fleece.encode(out)?;
+            job.conditions.encode(out)?;
             match &job.hands {
                 Some(hands) => {
                     true.encode(out)?;
@@ -182,6 +183,7 @@ impl Canonical for PlaceTrade {
             let stock = Vec::<u64>::decode(input)?;
             let animals = Vec::<u64>::decode(input)?;
             let fleece = BTreeMap::decode(input)?;
+            let conditions = crate::herd_condition::Conditions::decode(input)?;
             let hands = if bool::decode(input)? {
                 let pop = u32::decode(input)?;
                 let count = u64::decode(input)?;
@@ -225,6 +227,7 @@ impl Canonical for PlaceTrade {
                 stock,
                 animals,
                 fleece,
+                conditions,
                 hands,
                 given_up,
             });

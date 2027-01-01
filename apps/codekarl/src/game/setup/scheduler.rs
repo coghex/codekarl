@@ -320,6 +320,7 @@ pub(super) fn register_joint_demography(
                             .as_deref()
                             .map_or_else(BTreeMap::new, WeatherData::latitudes),
                         marriage_law: false,
+                        grazing: ck_economy::grazing::GrazingAccess::all_open(),
                     },
                 )
                 .map_err(io::Error::other)?;

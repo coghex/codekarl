@@ -121,6 +121,7 @@ fn commit_daily_state(state: &mut EconomyState, mut next: EconomyState) {
     forget_resumes(&mut next.places);
     // The homes' answer of the morning ends with the day (CK-809).
     next.places.iter_mut().for_each(fuel::after_homes::forget);
+    next.places.iter_mut().for_each(crate::stored_feed::forget);
     let displaced = std::mem::replace(state, next);
     if displaced.places.len() <= 1 {
         drop(displaced);
@@ -527,11 +528,18 @@ fn run_daily_economy_attempt(
     }
     let contracts = &next.contracts;
     let water_seed = next.waters.seed;
+    let access = joint.map_or(crate::grazing::GrazingAccess::all_open(), |input| {
+        input.grazing
+    });
+    // The grass is given out among the animals of the morning, at all places at once, because neighbours share the common ground
+    // (CK-880). The animals that must be cut up for want of feed (CK-888) will be chosen after this, before the ordinary work.
+    let grass = crate::common_grazing::allot(rules, &next.places, land_by_place, date, access)?;
     let morning: Vec<_> = next
         .places
         .par_iter_mut()
+        .zip(grass)
         .enumerate()
-        .map(|(index, place)| {
+        .map(|(index, (place, grass))| {
             let mut parts = Vec::new();
             let outcome = (|| -> Result<_, DataError> {
                 let (today, crews) =
@@ -780,6 +788,17 @@ fn run_daily_economy_attempt(
                     })?;
                     to_order::hold_planned(rules, definition, building, &plan.recipes)?;
                 }
+                let fed = daily_stage::feed_place(
+                    rules,
+                    place,
+                    &mut plans,
+                    grass,
+                    (date, &day_prices[index]),
+                    contracts,
+                    &stock,
+                )?;
+                parts.push(fed.ledger);
+                let contracts = fed.book.as_ref().unwrap_or(contracts);
                 let raw = daily_stage::RawPlaceDay {
                     rules,
                     contracts,
@@ -796,13 +815,17 @@ fn run_daily_economy_attempt(
                 // Tools draw only unreserved stock, old units first, so they leave every reservation's split as it was. A
                 // workshop that they slowed has already given back what it will not use (CK-657).
                 let mut locks = raw.noon_locks(place)?;
-                let result = raw.settle_after_prepared(
+                let mut result = raw.settle_after_prepared(
                     place,
                     has_repair.then_some(repair_days.as_slice()),
                     Some(&tool_rows),
                     Some(&opened),
                     Some(&other_rows),
                 )?;
+                result
+                    .ledger
+                    .add_feed(&fed.opened)
+                    .ok_or_else(|| missing_data("ledger.feed".into(), "opened feed overflow"))?;
                 let mut raw_segment =
                     daily_ledger::production_segment(daily_ledger::Phase::Raw, &result.ledger)
                         .ok_or_else(|| {
@@ -858,14 +881,16 @@ fn run_daily_economy_attempt(
                     result.level_factors_pm,
                     tool_factors,
                     raw_segment,
+                    fed.herds,
                 ))
             })();
             OrderedProduction { parts, outcome }
         })
         .collect();
     for (index, staged) in morning.into_iter().enumerate() {
-        let (plans, locks, factors, tool_factors, segment) =
+        let (plans, locks, factors, tool_factors, segment, starved) =
             replay_ordered_production(&mut ledger, index, staged)?;
+        daily_stage::release_starved(&mut next.contracts, &next.places[index], &starved)?;
         partial_segments[index].push(segment);
         noon_locks.push(locks);
         daily_factors.push(factors);

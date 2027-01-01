@@ -7,7 +7,9 @@ use super::{
 use crate::{
     BuildingState, BuildingType, DataError, Date, LandCounts, LevelRecord, Method, PlaceState,
     PlaceWaters, Rules,
+    common_grazing::Year,
     manure::{self, Drying},
+    stored_feed::{Eater, Home},
 };
 use ck_sim::exact_ratio::ExactRatio;
 
@@ -17,6 +19,10 @@ pub(super) struct Production {
     /// The share of its work that digging leaves each building today (CK-681).
     pub(super) work_left: Vec<ExactRatio>,
     pub(super) herds: Vec<HerdState>,
+    /// What each building's herds may find on common ground, by month (CK-880).
+    common: Year,
+    /// What each building's herds have out of the stores today, by species in days of one head (CK-887).
+    stored: Vec<Vec<(usize, ExactRatio)>>,
     /// Manure drying at each building, handed over to play at the end (CK-739).
     drying: Vec<Drying>,
     /// What each building's herds give in a year where digging takes no work; staffing and levels stand all year.
@@ -54,11 +60,52 @@ impl Production {
                 .iter()
                 .map(|b| HerdState::new(rules, b, first_day))
                 .collect::<Result<_, _>>()?,
+            common: Year::new(),
+            stored: vec![Vec::new(); place.buildings.len()],
             drying: vec![Drying::default(); place.buildings.len()],
             undug_manure: vec![None; place.buildings.len()],
             first_day,
             waters: place.waters.clone(),
         })
+    }
+
+    /// Let the herds graze their part of the common ground.
+    pub(super) fn graze_common(&mut self, year: &Year) {
+        self.common.clone_from(year);
+    }
+
+    /// The herds that today's grass does not feed.
+    pub(super) fn hungry(
+        &mut self,
+        rules: &Rules,
+        place: &PlaceState,
+        month: u8,
+    ) -> Result<Vec<Eater>, DataError> {
+        let mut eaters = Vec::new();
+        for (index, (building, herd)) in place.buildings.iter().zip(&mut self.herds).enumerate() {
+            if building.abandoned {
+                continue;
+            }
+            let common = common_of(&self.common, month, index);
+            for (species, heads, grazed) in herd.hungry(rules, building, common, month)? {
+                eaters.push(Eater {
+                    home: Home::Building(index),
+                    species,
+                    heads,
+                    grazed,
+                });
+            }
+        }
+        Ok(eaters)
+    }
+
+    /// Let the herds eat this out of the stores today.
+    pub(super) fn serve(&mut self, meals: Vec<(Home, usize, ExactRatio)>) {
+        for (home, species, days) in meals {
+            if let Home::Building(index) = home {
+                self.stored[index].push((species, days));
+            }
+        }
     }
 
     pub(super) fn advance_month(&mut self, rules: &Rules, day: Date) -> Result<(), DataError> {
@@ -115,6 +162,17 @@ impl Production {
             .map(|days| ExactRatio::from(days) * share)
             .collect::<Vec<_>>();
         let manager_pm = crate::manager_factor(def, building, &away, 1)?;
+        // The animals that are left by now, where hunger took some.
+        let heads = self.herds[index].heads();
+        let fewer = heads
+            .iter()
+            .enumerate()
+            .any(|(species, heads)| building.herds.get(species).copied().unwrap_or(0) != *heads)
+            .then(|| BuildingState {
+                herds: heads.to_vec(),
+                ..building.clone()
+            });
+        let building = fewer.as_ref().unwrap_or(building);
         let yearly = manure::yearly_milli(rules, def, building, &pools, &staffed, 1, manager_pm)?;
         if !dug {
             self.undug_manure[index] = Some(yearly);
@@ -122,11 +180,35 @@ impl Production {
         Ok(yearly)
     }
 
-    /// The manure still drying goes on drying in play.
-    pub(super) fn hand_over(self, place: &mut PlaceState) {
-        for (building, drying) in place.buildings.iter_mut().zip(self.drying) {
+    /// The manure still drying goes on drying in play, and the herds go on as the year left them (CK-886). The opening's counts
+    /// stand. A herd of which the year left none begins healthy, and the lines returned name it.
+    pub(super) fn hand_over(self, rules: &Rules, place: &mut PlaceState) -> Vec<String> {
+        let mut starved = Vec::new();
+        let buildings = place.buildings.iter_mut().enumerate();
+        for ((index, building), (drying, herd)) in
+            buildings.zip(self.drying.into_iter().zip(self.herds))
+        {
             building.recipe_state.drying = drying;
+            for (species, &heads) in building.herds.iter().enumerate() {
+                if heads == 0 {
+                    continue;
+                }
+                if herd.heads()[species] == 0 {
+                    starved.push(format!(
+                        "{}: the {} of {} {index} starved in the year before; they begin healthy",
+                        place.id, rules.herd_species[species].animal, building.kind
+                    ));
+                    building.recipe_state.conditions.begin(species);
+                    continue;
+                }
+                let mut condition = herd.conditions.of(species);
+                condition.starved = 0;
+                // Their last day was the one before the start, whatever its hour.
+                condition.new_here = true;
+                building.recipe_state.conditions.set(species, condition);
+            }
         }
+        starved
     }
 
     fn day_without_manure(
@@ -143,6 +225,11 @@ impl Production {
             return Ok(output);
         }
         self.herds[index].begin_day(rules, date);
+        let common = common_of(&self.common, date.month, index);
+        let stored = std::mem::take(&mut self.stored[index]);
+        if self.herds[index].feed(rules, building, common, &stored, date)? {
+            self.undug_manure[index] = None;
+        }
         if building.level_records.is_empty() {
             return Ok(output);
         }
@@ -210,6 +297,13 @@ impl Production {
         }
         Ok(output)
     }
+}
+
+/// What each species of a building's herds may find on common ground in a month.
+fn common_of(year: &Year, month: u8, building: usize) -> &[ExactRatio] {
+    let herds = year.get(usize::from(month) - 1);
+    let common = herds.and_then(|herds| herds.get(building));
+    common.map_or(&[][..], Vec::as_slice)
 }
 
 /// The days of work that a building's present hands bring to each of its methods in a day.
