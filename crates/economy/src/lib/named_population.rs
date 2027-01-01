@@ -4,7 +4,7 @@ use super::{
     BTreeMap, BuildingState, DataError, EconomyState, PlaceState, PopGenetics, PopState, Rules,
     births, building_condition, contracts, deaths, food_energy, last_person_assets::AssetUndo,
     missing_data, place_deaths, population, population_transfer, resolve_place_ownership, security,
-    select_provisional_release, trade, transfer_wage_claims, weight,
+    select_provisional_release, trade, transfer_last_work, transfer_wage_claims, weight,
 };
 
 /// What a removed character head took from a pop, so that it can be put back if the death it belongs to does not commit (CK-364).
@@ -54,6 +54,8 @@ struct StagedMove {
     sick_share_millionths: u32,
     /// Each building's arrears, current claims and worth drawn, before the move.
     claims: Vec<[BTreeMap<u32, u64>; 3]>,
+    /// The days worked at the source's place, before a last-person move.
+    worked_days: Option<BTreeMap<(u32, u32, String), u64>>,
     /// Contract state before a last-person move, for transactional rollback.
     contracts: Option<contracts::ContractBook>,
     /// Destination security state before refilling a zero-person pop, for transactional rollback.
@@ -869,11 +871,14 @@ impl EconomyState {
             .workers
             .checked_add(source.dependents)
             .ok_or_else(overflow)?;
-        let claims = self
+        let source_place = self
             .places
             .iter()
             .find(|place| place.id == from.0)
-            .ok_or_else(|| missing_data("marriage.move".into(), "source place is missing"))?
+            .ok_or_else(|| missing_data("marriage.move".into(), "source place is missing"))?;
+        let worked_days =
+            (source_size == 1).then(|| source_place.trade.worked_days_millionths.clone());
+        let claims = source_place
             .buildings
             .iter()
             .map(|building| {
@@ -1020,6 +1025,7 @@ impl EconomyState {
                     sick_share,
                 ),
                 claims,
+                worked_days,
                 contracts: previous_contracts,
                 security: previous_security,
                 body: previous_body,
@@ -1048,13 +1054,15 @@ impl EconomyState {
             .iter_mut()
             .find(|place| place.id == from.0)
             .ok_or_else(|| missing_data("marriage.move".into(), "source place is missing"))?;
-        if let Err(error) = transfer_wage_claims(
-            source_place,
-            from.1,
-            (from.0 == to.0).then_some(to.1),
-            1,
-            source_size,
-        ) {
+        let destination = (from.0 == to.0).then_some(to.1);
+        let work = if source_size == 1 {
+            transfer_last_work(source_place, from.1, destination)
+        } else {
+            Ok(())
+        };
+        let moved = work
+            .and_then(|()| transfer_wage_claims(source_place, from.1, destination, 1, source_size));
+        if let Err(error) = moved {
             self.restore_character_move(&undo);
             return Err(error);
         }
@@ -1139,6 +1147,9 @@ impl EconomyState {
                 building.wage_arrears.clone_from(arrears);
                 building.wage_current.clone_from(current);
                 building.workers_part.drawn.clone_from(drawn);
+            }
+            if let Some(worked) = &staged.worked_days {
+                place.trade.worked_days_millionths.clone_from(worked);
             }
         }
         self.restore_character_head(&staged.head);

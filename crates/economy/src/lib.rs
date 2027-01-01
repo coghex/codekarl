@@ -605,6 +605,8 @@ use method_rules::ordinary_places_per_level;
 pub use movement_assets::PlannedLevels;
 pub use movement_assets::PlannedMove;
 pub use movement_assets::PlannedSource;
+pub(crate) use movement_assets::end_worked_days;
+use movement_assets::transfer_last_work;
 pub(crate) use movement_assets::transfer_movement_assets;
 use movement_assets::transfer_wage_claims;
 
