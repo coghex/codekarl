@@ -4,7 +4,10 @@ use super::DataError;
 
 /// Add one daily production phase to the enclosing place and world totals.
 /// Each quantity is checked before it is exposed through the daily result.
-pub(crate) fn add_production(
+///
+/// # Errors
+/// Returns an error if the dimensions do not match or a total overflows.
+pub fn add_production(
     world: &mut crate::ProductionLedger,
     index: usize,
     phase: &crate::PlaceProductionLedger,
@@ -82,7 +85,10 @@ pub(crate) fn add_production(
 }
 
 /// Rebuild aggregate snapshots from the place ledgers after daily production.
-pub(crate) fn production_snapshots(world: &mut crate::ProductionLedger) -> Result<(), DataError> {
+///
+/// # Errors
+/// Returns an error if a total overflows.
+pub fn production_snapshots(world: &mut crate::ProductionLedger) -> Result<(), DataError> {
     let fail = || {
         crate::missing_data(
             "ledger.production".into(),

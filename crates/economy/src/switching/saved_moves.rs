@@ -314,12 +314,16 @@ fn saved_move_sources<'a>(
     Ok((free >= needed).then_some(sources))
 }
 
+/// Carry out the changes of levels that the looks of the past month have planned at a place, with its estates and ore claims.
+///
+/// # Errors
+/// Returns an error for plans, land or holds that do not fit the place.
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "Switches update the place, its production ledger and saved estate holds together."
 )]
-pub(crate) fn run_place_switches_with_estates(
+pub fn run_place_switches_with_estates(
     rules: &Rules,
     place: &mut PlaceState,
     land: &LandCounts,

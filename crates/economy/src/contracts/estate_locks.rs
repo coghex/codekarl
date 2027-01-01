@@ -42,7 +42,8 @@ impl PlaceEstateLocks {
     pub(crate) fn status_estates(&self) -> &std::collections::BTreeMap<u64, EstateHold> {
         &self.status_estates
     }
-    pub(crate) fn set_herd_total(&mut self, building: usize, species: u32, held: u64) {
+    /// Set how many animals of a species in a building are held for estates and contracts.
+    pub fn set_herd_total(&mut self, building: usize, species: u32, held: u64) {
         let key = (building, Resource::Herd(species));
         if held == 0 {
             self.buildings.remove(&key);
@@ -72,11 +73,8 @@ impl PlaceEstateLocks {
     /// Hold the workers' part of the food in every building, after the holds that are here already. `reserved` has the units of each good
     /// that a building's recipes have bound today among those holds, by building. They will come from both sides, so what they take of the
     /// part is not held twice.
-    pub(crate) fn hold_parts(
-        &mut self,
-        place: &crate::PlaceState,
-        reserved: &[Vec<u64>],
-    ) -> Option<()> {
+    #[must_use]
+    pub fn hold_parts(&mut self, place: &crate::PlaceState, reserved: &[Vec<u64>]) -> Option<()> {
         for (index, building) in place.buildings.iter().enumerate() {
             for (&good, food) in &building.workers_part.foods {
                 if food.counts == 0 {

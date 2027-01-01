@@ -1,8 +1,22 @@
 //! Shared economy rule, population, accounting and stock fixtures.
 
-use super::*;
+use crate::{
+    BuildingCost, BuildingForm, BuildingState, BuildingType, CounterBuckets, Digging, EconomyState,
+    Employment, EventRules, ExpeditionRules, Genetics, Good, HerdOpening, LevelRecord,
+    LevelRecords, LifeCycle, LocalTools, LookCadence, MATURE_PAYDAYS, Method,
+    OpeningPeasantReservations, Peoples, Personality, PlaceState, PlaceTrade, PlaceWaters,
+    PopConsumption, PopGenetics, PopState, PopType, ProductionJob, RecipeState, Rules,
+    ScenarioEconomy, SexCounts, SpoilageModifiers, StartDefaults, StartOverride,
+    StorehouseAccounts, SupperState, TradeCounters, WAGE_HISTORY_MONTHS, Waters, WorkersPart,
+    births, boat_wear, body, building_condition, clothing, cold, conditions, contracts,
+    culture_goods, deaths, default_security_points, default_status_points, disease, disease_data,
+    food_energy, food_plan, give, good_categories, good_market, ore_claims, peoples, population,
+    security, stored_feed, supply, upkeep, weight, workshop_earnings,
+};
+use std::collections::BTreeMap;
+use std::path::Path;
 
-pub(super) fn fixture_culture(id: &str) -> peoples::Culture {
+pub fn fixture_culture(id: &str) -> peoples::Culture {
     peoples::Culture {
         id: id.to_owned(),
         subgroup: "fixture".into(),
@@ -18,7 +32,7 @@ pub(super) fn fixture_culture(id: &str) -> peoples::Culture {
     clippy::too_many_lines,
     reason = "The compact test rule fixture keeps the complete valid schema visible for every economy vector."
 )]
-pub(crate) fn tiny_rules() -> Rules {
+pub fn tiny_rules() -> Rules {
     Rules {
         building_class_values: BTreeMap::new(),
         building_costs: ["farm", "storehouse", "monastery", "nunnery", "demesne"]
@@ -91,6 +105,7 @@ pub(crate) fn tiny_rules() -> Rules {
             stacked_outside: false,
             stack_spoil_ppm: None,
             clothing_person_days: 0,
+            #[cfg(test)]
             hunger_centi: 100,
             necessities_centi: 0,
             niceties_centi: 0,
@@ -289,7 +304,7 @@ pub(crate) fn tiny_rules() -> Rules {
     }
 }
 
-pub(super) fn add_empty_comfort_profile(rules: &mut Rules, pop_kind: &str) {
+pub fn add_empty_comfort_profile(rules: &mut Rules, pop_kind: &str) {
     rules.comfort_profiles.insert(
         pop_kind.to_owned(),
         BTreeMap::from([
@@ -299,7 +314,7 @@ pub(super) fn add_empty_comfort_profile(rules: &mut Rules, pop_kind: &str) {
     );
 }
 
-pub(super) fn install_fixture_herds(rules: &mut Rules) {
+pub fn install_fixture_herds(rules: &mut Rules) {
     let shipped = shipped_rules();
     for category in &shipped.categories {
         if !rules.categories.iter().any(|item| item.id == category.id) {
@@ -356,7 +371,7 @@ pub(super) fn install_fixture_herds(rules: &mut Rules) {
         .or_insert_with(|| vec![0, 0, 0, 0, 0, 1000, 0, 0, 0, 0, 0, 0]);
 }
 
-pub(super) fn stock_daily_fixture_upkeep(rules: &mut Rules, state: &mut EconomyState) {
+pub fn stock_daily_fixture_upkeep(rules: &mut Rules, state: &mut EconomyState) {
     let tools = good_at(rules, "beeswax");
     rules.goods[tools].tags.push("tools".into());
     rules.goods[tools].supplies.insert("tools".into(), 1000);
@@ -370,7 +385,7 @@ pub(super) fn stock_daily_fixture_upkeep(rules: &mut Rules, state: &mut EconomyS
     }
 }
 
-pub(super) fn add_fixture_maintenance_goods(rules: &mut Rules) {
+pub fn add_fixture_maintenance_goods(rules: &mut Rules) {
     for (id, class) in [
         ("fixture_iron_tool", "tools"),
         ("fixture_stone", "stone"),
@@ -380,7 +395,10 @@ pub(super) fn add_fixture_maintenance_goods(rules: &mut Rules) {
         good.id = id.into();
         good.tags = vec![class.into()];
         good.kcal = 0;
-        good.hunger_centi = 0;
+        #[cfg(test)]
+        {
+            good.hunger_centi = 0;
+        }
         good.necessities_centi = 0;
         good.niceties_centi = 0;
         good.luxuries_centi = 0;
@@ -394,7 +412,7 @@ pub(super) fn add_fixture_maintenance_goods(rules: &mut Rules) {
     clippy::too_many_lines,
     reason = "This daily fixture wires two pops, owner herds, a storehouse account and rules-indexed stocks together."
 )]
-pub(super) fn daily_accounting_fixture() -> (Rules, EconomyState) {
+pub fn daily_accounting_fixture() -> (Rules, EconomyState) {
     let mut rules = tiny_rules();
     for (id, hunger, necessities, niceties, luxuries, cap) in [
         ("beef", 60, 60, 30, 0, 1_000),
@@ -404,6 +422,9 @@ pub(super) fn daily_accounting_fixture() -> (Rules, EconomyState) {
         ("herbs", 0, 10, 20, 30, 1_000),
         ("beeswax", 0, 0, 20, 0, 1_000),
     ] {
+        // Only the tests of this crate have the field that it fills.
+        #[cfg(not(test))]
+        let _ = hunger;
         rules.goods.push(Good {
             unmilled_kcal: 0,
             spoil_ppm: 0,
@@ -427,6 +448,7 @@ pub(super) fn daily_accounting_fixture() -> (Rules, EconomyState) {
             stacked_outside: false,
             stack_spoil_ppm: None,
             clothing_person_days: 0,
+            #[cfg(test)]
             hunger_centi: hunger,
             necessities_centi: necessities,
             niceties_centi: niceties,
@@ -472,6 +494,7 @@ pub(super) fn daily_accounting_fixture() -> (Rules, EconomyState) {
         employment: vec![Employment::default(); 2],
         stock: vec![0; goods],
         consumption: PopConsumption {
+            #[cfg(test)]
             pantry_hunger_centi: vec![0; goods],
             ticking_carries: vec![0; goods],
             necessities_pm,
@@ -674,7 +697,7 @@ pub(super) fn daily_accounting_fixture() -> (Rules, EconomyState) {
 
 // These fixtures predate sex-specific employment. Give their
 // existing jobs explicit people, without adding demographic events.
-pub(crate) fn prepare_test_people(place: &mut PlaceState) {
+pub fn prepare_test_people(place: &mut PlaceState) {
     for pop in &mut place.pops {
         pop.cells = population::Population::default();
         pop.cells.men.adults = pop.workers;
@@ -725,7 +748,7 @@ pub(crate) fn prepare_test_people(place: &mut PlaceState) {
 }
 
 /// Give a payday fixture the worked days that daily attendance now saves.
-pub(crate) fn seed_test_worked_days(place: &mut PlaceState, days: u64) {
+pub fn seed_test_worked_days(place: &mut PlaceState, days: u64) {
     place.trade.worked_days_millionths.clear();
     for (building_index, building) in place.buildings.iter().enumerate() {
         for (pop_index, employment) in building.employment.iter().enumerate() {
@@ -748,7 +771,7 @@ pub(crate) fn seed_test_worked_days(place: &mut PlaceState, days: u64) {
     }
 }
 
-pub(super) fn tiny_start_data() -> ScenarioEconomy {
+pub fn tiny_start_data() -> ScenarioEconomy {
     let ordinary_place = || StartOverride {
         culture: Some("connachta".to_owned()),
         religion: Some("christianity".to_owned()),
@@ -783,7 +806,7 @@ pub(super) fn tiny_start_data() -> ScenarioEconomy {
     }
 }
 
-pub(super) fn reserve_test_pop(people: u64) -> PopState {
+pub fn reserve_test_pop(people: u64) -> PopState {
     PopState {
         delivery_plan: births::DeliveryPlan::default(),
         leave_carry: 0,
@@ -816,7 +839,7 @@ pub(super) fn reserve_test_pop(people: u64) -> PopState {
     }
 }
 
-pub(super) fn reserve_test_building(workers: u64, food_stock: u64) -> BuildingState {
+pub fn reserve_test_building(workers: u64, food_stock: u64) -> BuildingState {
     BuildingState {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
@@ -876,7 +899,7 @@ pub(super) fn reserve_test_building(workers: u64, food_stock: u64) -> BuildingSt
     }
 }
 
-pub(super) fn reserve_test_place(pop: PopState, buildings: Vec<BuildingState>) -> PlaceState {
+pub fn reserve_test_place(pop: PopState, buildings: Vec<BuildingState>) -> PlaceState {
     PlaceState {
         month_food_reference: None,
         market: good_market::Market::default(),
@@ -907,16 +930,16 @@ pub(super) fn reserve_test_place(pop: PopState, buildings: Vec<BuildingState>) -
     }
 }
 
-pub(crate) fn shipped_rules() -> Rules {
+pub fn shipped_rules() -> Rules {
     Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"))
         .unwrap()
 }
 
-pub(crate) fn good_at(rules: &Rules, id: &str) -> usize {
+pub fn good_at(rules: &Rules, id: &str) -> usize {
     rules.goods.iter().position(|good| good.id == id).unwrap()
 }
 
-pub(super) fn direct_diet_fixture() -> Rules {
+pub fn direct_diet_fixture() -> Rules {
     let mut rules = shipped_rules();
     // These inland tests exercise the still-supported direct-good diet contract.
     for profile in rules.diet_profiles.values_mut() {
@@ -933,7 +956,7 @@ pub(super) fn direct_diet_fixture() -> Rules {
     rules
 }
 
-pub(super) fn inland_pop(rules: &Rules, kind: &str, people: u64, held: &[(&str, u64)]) -> PopState {
+pub fn inland_pop(rules: &Rules, kind: &str, people: u64, held: &[(&str, u64)]) -> PopState {
     let goods = rules.goods.len();
     let mut stock = vec![0; goods];
     for (id, units) in held {
@@ -964,6 +987,7 @@ pub(super) fn inland_pop(rules: &Rules, kind: &str, people: u64, held: &[(&str, 
         employment: Vec::new(),
         stock,
         consumption: PopConsumption {
+            #[cfg(test)]
             pantry_hunger_centi: vec![0; goods],
             ticking_carries: vec![0; goods],
             ..PopConsumption::default()
@@ -977,14 +1001,33 @@ pub(super) fn inland_pop(rules: &Rules, kind: &str, people: u64, held: &[(&str, 
     }
 }
 
-pub(super) fn provisional_accounting_state(workers: u64, dependents: u64) -> EconomyState {
+/// A one-place state for the character accounting tests: one peasant pop of `workers` and `dependents`.
+pub fn accounting_state(workers: u64, dependents: u64) -> EconomyState {
+    let mut state = EconomyState {
+        supper: SupperState::default(),
+        contracts: contracts::ContractBook::default(),
+        culture_goods: BTreeMap::new(),
+        culture_samples: BTreeMap::new(),
+        waters: Waters::default(),
+        next_pop_serial: 1,
+        provisional_opening: false,
+        opening_peasant_reservations: OpeningPeasantReservations::default(),
+        places: vec![reserve_test_place(reserve_test_pop(workers), Vec::new())],
+        trade: TradeCounters::default(),
+    };
+    state.places[0].pops[0].dependents = dependents;
+    state.places[0].prices_milli = vec![1000];
+    state
+}
+
+pub fn provisional_accounting_state(workers: u64, dependents: u64) -> EconomyState {
     let mut state = accounting_state(workers, dependents);
     state.begin_provisional_opening();
     state
 }
 
 /// A place with `workers` workers of one pop and the given job counts per building.
-pub(super) fn employed_place(workers: u64, jobs: &[u64]) -> EconomyState {
+pub fn employed_place(workers: u64, jobs: &[u64]) -> EconomyState {
     let buildings = jobs
         .iter()
         .map(|paid| {
@@ -1015,10 +1058,18 @@ pub(super) fn employed_place(workers: u64, jobs: &[u64]) -> EconomyState {
     }
 }
 
-pub(super) fn jobs(state: &EconomyState) -> Vec<u64> {
+pub fn jobs(state: &EconomyState) -> Vec<u64> {
     state.places[0]
         .buildings
         .iter()
         .map(|b| b.employment[0].workers)
         .collect()
+}
+
+pub fn accounting_rules(births_pm_year: u16, worker_deaths_pm_year: u16) -> Rules {
+    let mut rules = tiny_rules();
+    rules.pop_types[0].births_pm_year = births_pm_year;
+    rules.pop_types[0].worker_deaths_pm_year = worker_deaths_pm_year;
+    rules.pop_types[0].dependent_deaths_pm_year = 0;
+    rules
 }

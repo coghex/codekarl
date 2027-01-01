@@ -35,21 +35,22 @@ pub struct BuildingMorning {
     /// The herds have been left as `herd_preview` has them, and fed since.
     pub(crate) herds_settled: bool,
     pub(crate) slaughtered: Vec<u64>,
-    pub(crate) has_herd: bool,
+    /// Whether the building keeps animals.
+    pub has_herd: bool,
     /// What a craft workshop's plan is worked out from again once its tools are known (CK-657).
-    pub(crate) workshop: Option<WorkshopMorning>,
+    pub workshop: Option<WorkshopMorning>,
     /// What the work of a building with butchers is shared out from again once their tools are known (CK-783).
-    pub(crate) butchers: Option<ButcherMorning>,
+    pub butchers: Option<ButcherMorning>,
 }
 
 /// A building with butchers as the morning found it.
-pub(crate) struct ButcherMorning {
+pub struct ButcherMorning {
     /// The day's whole work by method and level.
     work: Vec<Vec<(u32, Fraction)>>,
     /// The most of each species that its herders can look after.
     limits: Vec<Option<u64>>,
     /// The homes' answer of the morning for work on spare fuel, less what the day's upkeep has used (CK-809).
-    pub(crate) spare_fuel: Option<SpareFuel>,
+    pub spare_fuel: Option<SpareFuel>,
     /// The tallow that soap may take today (CK-820).
     spare_tallow: Option<SpareTallow>,
     /// The stores of the homes that have ordered from the building, as they stood for its first plan (CK-877).
@@ -58,8 +59,9 @@ pub(crate) struct ButcherMorning {
 
 /// Every building's plan for a morning, and the place with the herds that they leave, by which its households' standing is
 /// guarded. It is only kept where some household has such a target.
-pub(crate) struct PlaceMorning {
-    pub(crate) plans: Vec<BuildingMorning>,
+pub struct PlaceMorning {
+    /// The plan of each building, in the order of the place.
+    pub plans: Vec<BuildingMorning>,
     guarded: Option<crate::PlaceState>,
 }
 
@@ -77,7 +79,7 @@ fn with_owners(place: &crate::PlaceState, index: usize) -> Result<BuildingState,
 }
 
 /// A craft workshop as the morning found it.
-pub(crate) struct WorkshopMorning {
+pub struct WorkshopMorning {
     /// The building before upkeep and tools drew on it.
     before: BuildingState,
     /// The day's whole work by method and level.
@@ -112,7 +114,8 @@ pub(crate) fn split_reservation(
 }
 
 /// A pure processing-visit test over noon's active recipes and their held inputs.
-pub(crate) fn has_process_input(
+#[must_use]
+pub fn has_process_input(
     rules: &Rules,
     definition: &BuildingType,
     building: &BuildingState,
@@ -226,12 +229,15 @@ pub(crate) fn plan_place_morning_with_exact(
 
 impl PlaceMorning {
     /// Plan a morning with every level at its full work, and with exact post-repair producer days where present.
+    ///
+    /// # Errors
+    /// Returns an error for inconsistent buildings, stock or staffing.
     #[expect(
         clippy::too_many_arguments,
         clippy::too_many_lines,
         reason = "The full operation is kept together to preserve its ordered accounting."
     )]
-    pub(crate) fn plan(
+    pub fn plan(
         rules: &Rules,
         place: &crate::PlaceState,
         book: &crate::contracts::ContractBook,
@@ -483,7 +489,7 @@ impl PlaceMorning {
     ///
     /// # Errors
     /// Rejects speeds that do not fit the place or an invalid plan.
-    pub(crate) fn slow_butchers(
+    pub fn slow_butchers(
         &mut self,
         rules: &Rules,
         place: &crate::PlaceState,
@@ -622,7 +628,8 @@ pub(crate) fn plan_place_morning(
 
 impl BuildingMorning {
     /// The levels of this building that have work today, cut carcasses and wear tools, in record order. Empty if there are none.
-    pub(crate) fn cutters(&self, definition: &BuildingType, building: &BuildingState) -> Vec<bool> {
+    #[must_use]
+    pub fn cutters(&self, definition: &BuildingType, building: &BuildingState) -> Vec<bool> {
         let Some(butchers) = &self.butchers else {
             return Vec::new();
         };
@@ -647,7 +654,7 @@ impl BuildingMorning {
     ///
     /// # Errors
     /// Rejects invalid factors or a plan that no longer matches the morning's inventory.
-    pub(crate) fn slow_to_tools(
+    pub fn slow_to_tools(
         &mut self,
         rules: &Rules,
         building: &mut BuildingState,

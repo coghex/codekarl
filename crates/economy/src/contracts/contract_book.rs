@@ -368,7 +368,11 @@ impl ContractBook {
             .ok_or("estate make allocation invalid")
     }
 
-    pub(crate) fn reconcile_herd_step(
+    /// Bring the animals held in a building into line with a month's births and deaths of its herd, and give how many are still held.
+    ///
+    /// # Errors
+    /// Returns an error if the held animals do not fit the herd.
+    pub fn reconcile_herd_step(
         &mut self,
         place: &str,
         building: u32,

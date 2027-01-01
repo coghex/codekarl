@@ -7,7 +7,8 @@ use super::{
     workshop_earnings,
 };
 
-pub(super) const WAGE_HISTORY_MONTHS: usize = 12;
+/// The calendar months of wages offered, wages paid and years that a building keeps.
+pub const WAGE_HISTORY_MONTHS: usize = 12;
 
 #[expect(
     clippy::too_many_arguments,
@@ -47,12 +48,17 @@ pub(super) fn pay_committed_wages(
     )
 }
 
+/// Pay a building's workers what they have earned and are still owed, out of its output and its unlocked stock, and return what does not fit in
+/// their stores.
+///
+/// # Errors
+/// Returns an error if the saved dimensions do not match or a claim overflows.
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "The three claim classes settle together against output and unlocked stock."
 )]
-pub(super) fn pay_committed_wages_with_locks(
+pub fn pay_committed_wages_with_locks(
     rules: &Rules,
     prices: &[u64],
     pops: &mut [PopState],

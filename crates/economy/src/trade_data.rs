@@ -15,7 +15,7 @@ mod canonical;
 pub(crate) mod expedition;
 mod hands;
 mod jobs;
-mod market_report;
+pub(crate) mod market_report;
 mod vehicle;
 
 pub use apart::TakenApart;
@@ -531,7 +531,11 @@ pub(crate) fn convert(value: usize) -> u32 {
 pub(crate) const MOST_DAYS_AWAY: u64 = 31 << 32;
 
 /// The last hour the game calendar reaches: 23:00 on 31 December 9999.
-pub(crate) fn last_hour() -> u64 {
+///
+/// # Panics
+/// Never: the calendar has that date.
+#[must_use]
+pub fn last_hour() -> u64 {
     GameTime::from_date(Date {
         year: 9999,
         month: 12,

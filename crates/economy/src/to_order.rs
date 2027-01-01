@@ -17,11 +17,12 @@ use super::{
     recipe::{fraction_value, split_fraction},
 };
 
-mod room;
+pub(crate) mod room;
 
+#[cfg(test)]
+pub(crate) use room::note_rooms;
 pub(crate) use room::{
-    Homes, Promised, fit_task, hold_planned, keep_what_fits, note_homes, note_rooms, promise,
-    release, without,
+    Homes, Promised, fit_task, keep_what_fits, note_homes, promise, release, without,
 };
 
 #[cfg(test)]
@@ -445,7 +446,7 @@ pub(crate) fn levels(
 ///
 /// # Errors
 /// Returns an error for an unknown building or invalid saved fractions.
-pub(crate) fn close_month(rules: &Rules, building: &mut BuildingState) -> Result<(), DataError> {
+pub fn close_month(rules: &Rules, building: &mut BuildingState) -> Result<(), DataError> {
     let rows = std::mem::take(&mut building.recipe_state.monthly_inputs);
     let definition = rules.building_def(&building.kind).ok_or_else(fail)?;
     let mut methods = definition.methods.iter();

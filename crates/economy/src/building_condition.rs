@@ -8,7 +8,7 @@ mod tests;
 mod collapse;
 mod condition_state;
 mod condition_value;
-mod repair_economics;
+pub(crate) mod repair_economics;
 mod repair_planning;
 mod repair_progress;
 mod repair_reserves;

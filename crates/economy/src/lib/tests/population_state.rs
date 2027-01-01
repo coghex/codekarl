@@ -64,38 +64,6 @@ fn ck456_aggregate_opening_operations_refuse_initialized_pops_even_when_empty() 
 }
 
 #[test]
-fn ck456_non_joint_daily_path_keeps_population_totals_equal_to_cells() {
-    let rules = fixtures::rules();
-    let mut state = EconomyState {
-        places: vec![fixtures::home_place(&rules, "home", 40, 40)],
-        ..EconomyState::default()
-    };
-    for month in 1..=12 {
-        run_daily_economy(
-            &rules,
-            &mut state,
-            Date {
-                year: 768,
-                month,
-                day: 1,
-                hour: 12,
-            },
-        )
-        .unwrap();
-        for place in &state.places {
-            for pop in &place.pops {
-                assert_eq!(
-                    (pop.workers, pop.dependents),
-                    (pop.cells.workers(), pop.cells.dependents()),
-                    "month {month}, {}",
-                    pop.kind
-                );
-            }
-        }
-    }
-}
-
-#[test]
 fn pop_ids_follow_creation_order_and_survive_state_round_trip() {
     let rules = tiny_rules();
     let data = tiny_start_data();

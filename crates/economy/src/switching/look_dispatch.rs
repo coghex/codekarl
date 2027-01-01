@@ -224,11 +224,17 @@ pub(super) fn forecast_start(date: Date) -> Result<(u16, u8), DataError> {
 }
 
 /// Decide on scheduled days, after exchange and consumption; decisions wait for the next payday.
+///
+/// # Errors
+/// Returns an error for inconsistent buildings or land.
+///
+/// # Panics
+/// Only if the look names a level that the building does not have, which it never does.
 #[expect(
     clippy::too_many_lines,
     reason = "One look day weighs the building's downsize and its best move together."
 )]
-pub(crate) fn plan_place_switches(
+pub fn plan_place_switches(
     rules: &Rules,
     place: &mut PlaceState,
     land: &LandCounts,

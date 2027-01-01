@@ -8,10 +8,10 @@ use super::{
 };
 
 /// The entry of a market segment for the units dug by the day, which are the place's own make. It is there only if any were dug.
-pub(crate) const DUG: &str = "dug to order";
+pub const DUG: &str = "dug to order";
 
 /// What the noon market reads of its day.
-pub(crate) struct NoonDay<'a> {
+pub struct NoonDay<'a> {
     pub(super) date: crate::Date,
     pub(super) quality_by_place: &'a BTreeMap<String, crate::FarmlandQuality>,
     /// None where the rules have no dug goods.
@@ -23,7 +23,9 @@ pub(crate) struct NoonDay<'a> {
 }
 
 impl<'a> NoonDay<'a> {
-    pub(crate) fn new(
+    /// The noon market of `date`, with the ground that can be dug where the rules have dug goods.
+    #[must_use]
+    pub fn new(
         rules: &Rules,
         places: &[PlaceState],
         date: crate::Date,
@@ -41,13 +43,15 @@ impl<'a> NoonDay<'a> {
     }
 
     /// Goes on with the food lots that the noon divided before its jobs loaded, one for each place.
-    pub(crate) fn with_food(mut self, food: Vec<crate::food_lots::FoodLots>) -> Self {
+    #[must_use]
+    pub fn with_food(mut self, food: Vec<crate::food_lots::FoodLots>) -> Self {
         self.food = food;
         self
     }
 
     /// Has the homes order for the sun of their places.
-    pub(crate) fn with_latitudes(mut self, latitudes: &'a BTreeMap<String, i32>) -> Self {
+    #[must_use]
+    pub fn with_latitudes(mut self, latitudes: &'a BTreeMap<String, i32>) -> Self {
         self.latitudes = Some(latitudes);
         self
     }

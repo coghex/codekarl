@@ -123,11 +123,15 @@ pub(super) fn liquidate_insolvent(
     )
 }
 
+/// Abandon a building that owes more in wages than it is worth, and divide its free goods and herds among those it owes.
+///
+/// # Errors
+/// Returns an error for inconsistent holdings or on overflow.
 #[expect(
     clippy::too_many_lines,
     reason = "Liquidation atomically abandons and distributes both goods and herds."
 )]
-pub(super) fn liquidate_insolvent_with_locks(
+pub fn liquidate_insolvent_with_locks(
     rules: &Rules,
     place: &mut PlaceState,
     debtor: usize,

@@ -207,7 +207,7 @@ pub(crate) fn less_drawn(drawn: u64, arrears: &mut u64, current: &mut u64) {
 }
 
 /// The month closes at a building that payday went past. What its workers' homes drew comes off the claims it has saved for them.
-pub(crate) fn settle_unpaid_draws(building: &mut BuildingState) {
+pub fn settle_unpaid_draws(building: &mut BuildingState) {
     let mut part = std::mem::take(&mut building.workers_part);
     for (slot, &drawn) in &part.drawn {
         let mut left = [&building.wage_arrears, &building.wage_current]
@@ -480,7 +480,10 @@ impl PartDay<'_> {
 }
 
 /// Reckons anew, before the day's make, what counts of the workers' part in every building of a place.
-pub(crate) fn begin_day(
+///
+/// # Errors
+/// Returns an error for inconsistent claims or stock.
+pub fn begin_day(
     rules: &Rules,
     place: &mut PlaceState,
     book: &super::contracts::ContractBook,

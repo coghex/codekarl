@@ -8,9 +8,10 @@ use super::{
 };
 
 /// The heads (workers and dependents) of every culture with a pop, over all places.
-pub(super) fn culture_populations(
-    state: &EconomyState,
-) -> Result<BTreeMap<String, u64>, DataError> {
+///
+/// # Errors
+/// Returns an error if the heads overflow.
+pub fn culture_populations(state: &EconomyState) -> Result<BTreeMap<String, u64>, DataError> {
     let mut populations = BTreeMap::<String, u64>::new();
     for pop in state.places.iter().flat_map(|place| &place.pops) {
         let heads = pop.workers.checked_add(pop.dependents).ok_or_else(|| {

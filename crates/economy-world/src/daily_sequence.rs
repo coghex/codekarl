@@ -14,18 +14,14 @@ use super::{
     update_daily_prices_at, upkeep, working_method_levels, workshop_earnings,
 };
 
-use super::daily_consumption::{ConsumptionError, run_noon_consumption_in_transaction};
-use crate::food_lots::{FoodLots, FoodStore};
-
-#[cfg(test)]
-#[path = "daily_sequence_transaction_tests.rs"]
-mod transaction_tests;
+use super::food_lots::{FoodLots, FoodStore};
+use super::{ConsumptionError, run_noon_consumption_in_transaction};
 
 #[expect(
     clippy::too_many_arguments,
     reason = "The daily driver forwards the same captured inputs through a possible replay."
 )]
-pub(super) fn run_daily_economy_impl(
+pub(crate) fn run_daily_economy_impl(
     rules: &Rules,
     state: &mut EconomyState,
     date: Date,
@@ -62,7 +58,7 @@ pub(super) fn run_daily_economy_impl(
     })
 }
 
-pub(super) fn with_consumption_retry<T>(
+pub(crate) fn with_consumption_retry<T>(
     mut attempt: impl FnMut(bool) -> Result<T, ConsumptionError>,
 ) -> Result<T, DataError> {
     match attempt(true) {
@@ -76,7 +72,7 @@ pub(super) fn with_consumption_retry<T>(
 }
 
 /// Make the one private daily attempt, preserving all saved and transient fields.
-fn stage_daily_state(state: &EconomyState) -> EconomyState {
+pub(crate) fn stage_daily_state(state: &EconomyState) -> EconomyState {
     EconomyState {
         supper: state.supper.clone(),
         contracts: state.contracts.clone(),
@@ -106,22 +102,22 @@ fn refresh_reports_at_close(
         .iter()
         .map(|place| place.stock_after.as_slice())
         .collect();
-    crate::trade_data::refresh_market_reports(rules, &mut next.places, &closing)
+    super::trade_data::refresh_market_reports(rules, &mut next.places, &closing)
 }
 
 /// Install the whole successful attempt before releasing its displaced originals.
 /// No mark of a resumed building outlives its noon, whether or not the month's hiring read it (CK-713).
-pub(super) fn forget_resumes(places: &mut [PlaceState]) {
+pub(crate) fn forget_resumes(places: &mut [PlaceState]) {
     for building in places.iter_mut().flat_map(|place| &mut place.buildings) {
         building.resumed = false;
     }
 }
 
-fn commit_daily_state(state: &mut EconomyState, mut next: EconomyState) {
+pub(crate) fn commit_daily_state(state: &mut EconomyState, mut next: EconomyState) {
     forget_resumes(&mut next.places);
     // The homes' answer of the morning ends with the day (CK-809).
     next.places.iter_mut().for_each(fuel::after_homes::forget);
-    next.places.iter_mut().for_each(crate::stored_feed::forget);
+    next.places.iter_mut().for_each(super::stored_feed::forget);
     let displaced = std::mem::replace(state, next);
     if displaced.places.len() <= 1 {
         drop(displaced);
@@ -137,7 +133,7 @@ fn commit_daily_state(state: &mut EconomyState, mut next: EconomyState) {
     clippy::too_many_lines,
     reason = "The daily phase combines production, consumption and the selected demographic path."
 )]
-fn run_daily_economy_attempt(
+pub(crate) fn run_daily_economy_attempt(
     rules: &Rules,
     state: &mut EconomyState,
     date: Date,
@@ -169,7 +165,7 @@ fn run_daily_economy_attempt(
         }
     }
     let mut next = stage_daily_state(state);
-    crate::boat_wear::fill_ways(rules, land_by_place, &mut next)?;
+    super::boat_wear::fill_ways(rules, land_by_place, &mut next)?;
     crate::local_tools::fill(rules, land_by_place, &mut next);
     // Before anything else can change who works where.
     for place in &mut next.places {
@@ -180,7 +176,7 @@ fn run_daily_economy_attempt(
     for place in &mut next.places {
         let opening = total_stored_goods(rules, place)?;
         let losses = spoilage::spoil_place(rules, place, &mut next.contracts)?;
-        crate::food_plan::renew(rules, place, &next.contracts)?;
+        super::food_plan::renew(rules, place, &next.contracts)?;
         let closing = total_stored_goods(rules, place)?;
         let segment = daily_ledger::Segment {
             phase: daily_ledger::Phase::Spoilage,
@@ -392,7 +388,7 @@ fn run_daily_economy_attempt(
         rules.validate("economy rules")?;
         if next.culture_goods.is_empty() {
             for place in &next.places {
-                crate::validate_saved_prices_for_step(rules, place, false)?;
+                super::validate_saved_prices_for_step(rules, place, false)?;
             }
         }
     }
@@ -533,7 +529,7 @@ fn run_daily_economy_attempt(
     });
     // The grass is given out among the animals of the morning, at all places at once, because neighbours share the common ground
     // (CK-880). The animals that must be cut up for want of feed (CK-888) will be chosen after this, before the ordinary work.
-    let grass = crate::common_grazing::allot(rules, &next.places, land_by_place, date, access)?;
+    let grass = super::common_grazing::allot(rules, &next.places, land_by_place, date, access)?;
     let morning: Vec<_> = next
         .places
         .par_iter_mut()
@@ -544,7 +540,7 @@ fn run_daily_economy_attempt(
             let outcome = (|| -> Result<_, DataError> {
                 let (today, crews) =
                     daily_production::sample_attendance_crews(place, date.day == 1)?;
-                crate::workers_part::begin_day(rules, place, contracts, &day_prices[index], date)?;
+                super::workers_part::begin_day(rules, place, contracts, &day_prices[index], date)?;
                 trade::count_days_away(place);
                 let mut repair_days = vec![None; place.buildings.len()];
                 for (building_index, slot) in repair_days.iter_mut().enumerate() {
@@ -604,7 +600,7 @@ fn run_daily_economy_attempt(
                     }
                 }
                 // The homes are asked once, before any work, for the day's work and for its looks (CK-809).
-                let looked = crate::look_days::weighed_today(rules, place, date)?;
+                let looked = super::look_days::weighed_today(rules, place, date)?;
                 let asked = fuel::after_homes::to_ask(rules, place, &looked);
                 if asked.contains(&true) {
                     let locks = contracts::PlaceEstateLocks::snapshot(place, contracts)
@@ -932,7 +928,7 @@ fn run_daily_economy_attempt(
     }
     // The exchange uses moved prices; fuel uses the price as the day began.
     let noon_day =
-        crate::market::NoonDay::new(rules, &next.places, date, land_by_place, quality_by_place)
+        super::market::NoonDay::new(rules, &next.places, date, land_by_place, quality_by_place)
             .with_food(food)
             .with_latitudes(latitudes);
     for (index, exchange) in swap::run_noon_exchange_traced(
@@ -947,7 +943,7 @@ fn run_daily_economy_attempt(
     .into_iter()
     .enumerate()
     {
-        if let Some(dug) = exchange.entered.get(crate::market::DUG) {
+        if let Some(dug) = exchange.entered.get(super::market::DUG) {
             ledger.places[index].add_dug(dug)?;
             for (total, units) in ledger.produced.iter_mut().zip(dug) {
                 *total = total
@@ -1070,7 +1066,7 @@ fn run_daily_economy_attempt(
         let before = total_stored_goods(rules, place)?;
         let locks = contracts::PlaceEstateLocks::snapshot(place, &next.contracts)
             .ok_or_else(|| missing_data("trade.estate".into(), "invalid estate locks"))?;
-        crate::food_plan::tell(rules, place, &locks);
+        super::food_plan::tell(rules, place, &locks);
         trade::start_ready_with_locks(rules, place, &mut next.trade, now, true, &locks)?;
         start_segments.push(
             daily_ledger::unchanged(
@@ -1281,12 +1277,12 @@ fn run_daily_economy_attempt(
             condition_start::apply_food_onsets(rules, place)?;
             let named = vec![population::Population::default(); place.pops.len()];
             let lost = diet_rows::disability_day_in_place(rules, place, &named)?;
-            let day = crate::vacated_jobs::Day {
+            let day = super::vacated_jobs::Day {
                 year: date.year,
                 month: date.month,
                 quality: quality_by_place.get(&place.id),
             };
-            crate::vacated_jobs::fill_vacated_jobs(rules, place, &lost, &day, |_, _, _, _| 0)?;
+            super::vacated_jobs::fill_vacated_jobs(rules, place, &lost, &day, |_, _, _, _| 0)?;
             trade::accumulate_sick_days(rules, place)
         })
         .collect();

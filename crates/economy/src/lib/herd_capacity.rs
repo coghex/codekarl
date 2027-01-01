@@ -250,7 +250,11 @@ pub(super) fn herding_soft_maximums_exact(
     Ok(limits)
 }
 
-pub(super) fn herding_care(
+/// The care that the herders present give the animals of one species, as an exact share of the work their levels ask for.
+///
+/// # Errors
+/// Returns an error if levels, jobs or staffing do not fit together.
+pub fn herding_care(
     definition: &BuildingType,
     building: &BuildingState,
     pools: &[JobPool],

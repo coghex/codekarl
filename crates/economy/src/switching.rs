@@ -30,14 +30,14 @@ mod chains;
 mod herd_switches;
 mod level_settlement;
 mod look_context;
-mod look_dispatch;
+pub(crate) mod look_dispatch;
 mod market_wants;
-mod monthly_pause;
+pub(crate) mod monthly_pause;
 mod more_food;
 mod place_food;
 mod projected_output;
 mod projected_staffing;
-mod saved_moves;
+pub(crate) mod saved_moves;
 mod single_level_look;
 mod spare;
 mod work_given_up;
@@ -68,6 +68,8 @@ use chains::WorkSet;
 pub use crate::fractions::Fraction;
 pub use crate::fractions::SignedFraction;
 use crate::fractions::as_rational;
+#[cfg(test)]
+pub(crate) use monthly_pause::monthly_pause_seeded;
 
 use crate::ground_capacity::Usage;
 use crate::ground_capacity::capacity_grounds;
@@ -129,7 +131,8 @@ pub use look_dispatch::look_in_year_seeded;
 pub(super) use look_dispatch::look_in_year_with_test_offers;
 #[cfg(test)]
 pub(super) use look_dispatch::look_with_test_offers;
-pub(super) use look_dispatch::plan_place_switches;
+#[cfg(test)]
+pub(crate) use look_dispatch::plan_place_switches;
 
 use market_wants::Counted;
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -170,7 +173,6 @@ use crate::forecast::monthly_forecasts::prime_forecast_raw;
 
 #[cfg(test)]
 pub(super) use monthly_pause::monthly_pause;
-pub(super) use monthly_pause::monthly_pause_seeded;
 
 use crate::forecast::monthly_forecasts::add_weight_byproducts;
 use projected_output::output;
@@ -209,7 +211,8 @@ use crate::free_ground::planned_ore_claims;
 use crate::free_ground::release_saved_sources;
 #[cfg(test)]
 pub(super) use saved_moves::run_place_switches;
-pub(super) use saved_moves::run_place_switches_with_estates;
+#[cfg(test)]
+pub(crate) use saved_moves::run_place_switches_with_estates;
 #[cfg(test)]
 use saved_moves::saved_groups;
 

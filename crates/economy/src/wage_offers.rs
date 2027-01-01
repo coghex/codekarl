@@ -65,11 +65,15 @@ pub(crate) fn commit_wage_offers(
     commit_wage_offers_for_days(rules, place, land, month, u64::from(days), quality).map(|_| ())
 }
 
+/// Set the wages that every building of a place offers for the coming month, and give the forecast value of each of its levels.
+///
+/// # Errors
+/// Returns an error for an invalid month or inconsistent buildings.
 #[expect(
     clippy::too_many_lines,
     reason = "The frozen snapshot prices each building and every job before committing any offer."
 )]
-pub(crate) fn commit_wage_offers_for_days(
+pub fn commit_wage_offers_for_days(
     rules: &Rules,
     place: &mut PlaceState,
     land: Option<&LandCounts>,

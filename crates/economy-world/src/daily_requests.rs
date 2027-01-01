@@ -216,7 +216,7 @@ pub fn run_daily_economy_with_degree_hours(
         let time = noon
             .checked_add(offset)
             .ok_or_else(|| missing_data("supper.clock".into(), "day exceeds clock"))?;
-        if time > crate::trade_data::last_hour() {
+        if time > super::trade_data::last_hour() {
             break;
         }
         let hour = ck_sim::GameTime::from_hours(time)
@@ -271,12 +271,12 @@ pub fn run_daily_economy_with_climate(
 
 // Work inside one place may finish after an earlier checked world addition would
 // fail. Replay every successful building before observing the place's later error.
-pub(super) struct OrderedProduction<T> {
-    pub(super) parts: Vec<PlaceProductionLedger>,
-    pub(super) outcome: Result<T, DataError>,
+pub(crate) struct OrderedProduction<T> {
+    pub(crate) parts: Vec<PlaceProductionLedger>,
+    pub(crate) outcome: Result<T, DataError>,
 }
 
-pub(super) fn replay_ordered_production<T>(
+pub(crate) fn replay_ordered_production<T>(
     ledger: &mut ProductionLedger,
     place: usize,
     staged: OrderedProduction<T>,
@@ -343,7 +343,7 @@ pub fn run_joint_daily_economy(
     )
 }
 
-pub(super) fn record_degree_hours(
+pub(crate) fn record_degree_hours(
     place: &mut PlaceState,
     first_of_month: bool,
     daily: u64,

@@ -1,0 +1,22 @@
+//! The daily and monthly step of the economy, above the crates that hold its systems. The application uses the whole economy through this
+//! crate, which passes on all that `ck-economy` shows except its `internal` parts.
+
+#![deny(unsafe_code)]
+
+#[expect(
+    hidden_glob_reexports,
+    reason = "named here, the internal parts are not passed on by the line above"
+)]
+use ck_economy::internal;
+pub use ck_economy::*;
+
+#[cfg(any(test, feature = "test-fixtures"))]
+#[doc(hidden)]
+pub mod fixtures;
+mod step;
+pub use step::{
+    JointDailyInputs, run_closing_payday, run_daily_economy, run_daily_economy_with_climate,
+    run_daily_economy_with_context, run_daily_economy_with_degree_hours,
+    run_daily_economy_with_floors, run_daily_economy_with_land, run_daily_economy_with_quality,
+    run_daily_economy_with_trade_neighbours, run_joint_daily_economy, run_noon_economy,
+};

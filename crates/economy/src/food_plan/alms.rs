@@ -8,7 +8,7 @@ const DAYS: u64 = 60;
 
 /// What is known of the days ahead while a surplus finds its way through a place.
 #[derive(Clone, Debug, Default)]
-pub(crate) enum AlmsDay {
+pub enum AlmsDay {
     /// Only the food that a home holds counts. So it is where no grain must be milled, and in the year before the start, whose homes have no
     /// records to look ahead with.
     #[default]
@@ -19,7 +19,11 @@ pub(crate) enum AlmsDay {
 }
 
 impl AlmsDay {
-    pub(crate) fn of(rules: &Rules, place: &PlaceState) -> Result<Self, DataError> {
+    /// What the food plans of a place tell of the days ahead, where its grain must be milled.
+    ///
+    /// # Errors
+    /// Returns an error if a home's food cannot be reckoned.
+    pub fn of(rules: &Rules, place: &PlaceState) -> Result<Self, DataError> {
         if !rules.milling_active() {
             return Ok(Self::Held);
         }

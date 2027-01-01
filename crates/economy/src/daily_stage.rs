@@ -7,20 +7,19 @@ use crate::{BuildingState, BuildingType, DataError, Rules, daily_production, upk
 #[cfg(test)]
 mod tests;
 
-mod feeding;
-mod morning_planning;
-mod production_ledger;
+pub(crate) mod feeding;
+pub(crate) mod morning_planning;
+pub(crate) mod production_ledger;
 mod raw_building;
 mod raw_place;
 mod recipe_output;
 mod reservations;
-mod work_to_order;
+pub(crate) mod work_to_order;
 
-pub(crate) use feeding::{feed_place, release_starved};
+#[cfg(test)]
+pub(crate) use feeding::feed_place;
 pub use morning_planning::BuildingMorning;
-pub(crate) use morning_planning::PlaceMorning;
 use morning_planning::exact_recipe_work;
-pub(crate) use morning_planning::has_process_input;
 #[cfg(test)]
 pub(crate) use morning_planning::plan_place_morning;
 #[cfg(test)]
@@ -28,10 +27,10 @@ pub(crate) use morning_planning::plan_place_morning_at;
 #[cfg(test)]
 pub(crate) use morning_planning::plan_place_morning_with_exact;
 pub(crate) use morning_planning::work_evening;
+#[cfg(test)]
+pub(crate) use morning_planning::{PlaceMorning, has_process_input};
+#[cfg(test)]
 pub(crate) use work_to_order::work_orders;
-
-pub(crate) use production_ledger::add_production;
-pub(crate) use production_ledger::production_snapshots;
 
 pub use raw_place::PreparedDailyInputs;
 pub use raw_place::RawBuildingDay;

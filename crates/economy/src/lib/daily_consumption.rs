@@ -332,11 +332,14 @@ fn check_noon_boundary(state: &EconomyState, date: Date) -> Result<(), DataError
 }
 
 /// The daily driver owns the whole transaction, including the unmodified caller state.
+///
+/// # Errors
+/// Returns the data error, or asks for a replay in serial order.
 #[expect(
     clippy::too_many_arguments,
     reason = "Noon retains the captured daily inputs."
 )]
-pub(super) fn run_noon_consumption_in_transaction(
+pub fn run_noon_consumption_in_transaction(
     rules: &Rules,
     next: &mut EconomyState,
     date: Date,
@@ -366,8 +369,10 @@ pub(super) fn run_noon_consumption_in_transaction(
     )
 }
 
+/// Why a noon of consumption did not stand.
 #[derive(Debug)]
-pub(super) enum ConsumptionError {
+pub enum ConsumptionError {
+    /// The data are wrong.
     Data(DataError),
     /// Speculative place work failed; the private daily world must be discarded.
     Retry,
@@ -380,7 +385,9 @@ impl From<DataError> for ConsumptionError {
 }
 
 impl ConsumptionError {
-    pub(super) fn data(self) -> DataError {
+    /// The data error. A request for a replay has been met before this is asked.
+    #[must_use]
+    pub fn data(self) -> DataError {
         match self {
             Self::Data(error) => error,
             Self::Retry => {

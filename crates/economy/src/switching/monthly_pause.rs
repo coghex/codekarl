@@ -30,11 +30,15 @@ pub(crate) fn monthly_pause(
     )
 }
 
+/// Pause the levels of a place that would lose by working this month, and resume those that would gain. `forecasts` spares it the forecast.
+///
+/// # Errors
+/// Returns an error for an invalid date or inconsistent buildings.
 #[expect(
     clippy::too_many_lines,
     reason = "Pause decisions and the resulting settlement are one transaction."
 )]
-pub(crate) fn monthly_pause_seeded(
+pub fn monthly_pause_seeded(
     rules: &Rules,
     place: &mut PlaceState,
     date: Date,

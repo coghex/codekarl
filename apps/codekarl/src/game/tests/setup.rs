@@ -1095,6 +1095,7 @@ fn the_build_id_is_the_version_and_the_simulation_source_hash() {
         "crates/sim/Cargo.toml",
         "crates/lua/Cargo.toml",
         "crates/economy/Cargo.toml",
+        "crates/economy-world/Cargo.toml",
         "crates/characters/Cargo.toml",
         "crates/map/Cargo.toml",
     ]
@@ -1104,6 +1105,7 @@ fn the_build_id_is_the_version_and_the_simulation_source_hash() {
         "crates/sim/src",
         "crates/lua/src",
         "crates/economy/src",
+        "crates/economy-world/src",
         "crates/characters/src",
         "crates/map/src",
         "apps/codekarl/src/game",

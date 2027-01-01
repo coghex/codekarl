@@ -313,7 +313,7 @@ fn definition<'a>(
 ///
 /// What the ground of their own feeds them and what common ground adds are kept apart (CK-880).
 #[derive(Clone, Default)]
-pub(crate) struct Grass {
+pub struct Grass {
     /// The day that it was given out for, as [`day_number`] counts them.
     day: u32,
     herds: Vec<Vec<ExactRatio>>,

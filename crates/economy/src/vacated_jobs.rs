@@ -31,11 +31,13 @@ pub(crate) struct Emptied {
 }
 
 /// The day and the ground by which a vacated job is weighed against the others.
-pub(crate) struct Day<'a> {
-    pub(crate) year: u16,
-    pub(crate) month: u8,
+pub struct Day<'a> {
+    /// The year.
+    pub year: u16,
+    /// The month.
+    pub month: u8,
     /// The place's farmland, where the map has any.
-    pub(crate) quality: Option<&'a crate::FarmlandQuality>,
+    pub quality: Option<&'a crate::FarmlandQuality>,
 }
 
 /// Fill the place's vacated jobs, one worker for each, at today's prices of the place. `placed` tells how many of a pop's workers of
@@ -43,7 +45,7 @@ pub(crate) struct Day<'a> {
 ///
 /// # Errors
 /// Rejects an invalid date, inconsistent rosters or a value that cannot be reckoned. The caller drops the whole operation.
-pub(crate) fn fill_vacated_jobs(
+pub fn fill_vacated_jobs(
     rules: &Rules,
     place: &mut PlaceState,
     lost: &LostJobs,

@@ -45,7 +45,11 @@ pub struct CounterBuckets {
     pub closed: bool,
 }
 
-pub(super) fn roll_counter_month(
+/// Close the current month of a counter and begin the next. With prices, the closed month also keeps the value of what was made and used.
+///
+/// # Errors
+/// Returns an error if the counters do not match the prices.
+pub fn roll_counter_month(
     counters: &mut CounterBuckets,
     rollover_prices: Option<&[u64]>,
 ) -> Result<(), DataError> {
@@ -81,7 +85,11 @@ pub(super) fn roll_counter_month(
     Ok(())
 }
 
-pub(super) fn roll_counter_month_preserving_demography(
+/// [`roll_counter_month`], which leaves the births and the deaths of both months as they are.
+///
+/// # Errors
+/// Returns an error if the counters do not match the prices.
+pub fn roll_counter_month_preserving_demography(
     counters: &mut CounterBuckets,
     rollover_prices: Option<&[u64]>,
 ) -> Result<(), DataError> {
@@ -116,7 +124,11 @@ impl CounterBuckets {
     }
 }
 
-pub(super) fn prepare_place_counters(
+/// Give a place's empty month counters one entry for each good.
+///
+/// # Errors
+/// Returns an error if a counter in use has another length.
+pub fn prepare_place_counters(
     counters: &mut CounterBuckets,
     goods: usize,
 ) -> Result<(), DataError> {
@@ -152,7 +164,11 @@ pub(super) fn prepare_place_counters(
     Ok(())
 }
 
-pub(super) fn add_counter_units(
+/// Add whole units of one good to a counter, which is given its length at first use. `path` names it in an error.
+///
+/// # Errors
+/// Returns an error for a good outside the counter or on overflow.
+pub fn add_counter_units(
     values: &mut Vec<u64>,
     goods: usize,
     index: usize,

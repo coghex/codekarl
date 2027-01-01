@@ -92,11 +92,14 @@ pub(super) fn settle_overflow_tracked(
 
 /// Settle goods that did not fit where they were made or paid. Goods with an account pop are its pay and follow the owner's order
 /// for that pop. Goods without one are a building's own output: the building, then its owners, then the common steps (CK-661).
+///
+/// # Errors
+/// Returns an error for inconsistent stores or on overflow.
 #[expect(
     clippy::too_many_arguments,
     reason = "Food credit follows every overflow landing."
 )]
-pub(super) fn settle_overflow_credited(
+pub fn settle_overflow_credited(
     rules: &Rules,
     alms: &AlmsDay,
     pops: &mut [PopState],

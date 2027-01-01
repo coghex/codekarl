@@ -125,14 +125,18 @@ class Levels(CheckFixture):
             by_name["economy.core"].commands(),
             [
                 ["cargo", "test", "-p", "ck-economy", *flags],
+                ["cargo", "test", "-p", "ck-economy-world", *flags],
                 ["cargo", "test", "-p", "ck-characters", *flags],
                 ["cargo", "test", "-p", "ck-economy", "--doc", *flags],
+                ["cargo", "test", "-p", "ck-economy-world", "--doc", *flags],
             ],
         )
         self.assertEqual(
             by_name["economy.core"].paths,
             (
                 "crates/economy/",
+                "crates/economy-test-support/",
+                "crates/economy-world/",
                 "crates/characters/",
                 "assets/game/peoples.toml",
                 "assets/game/genetics/",

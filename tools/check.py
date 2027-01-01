@@ -1130,6 +1130,8 @@ RUST_SOURCE_DIRS = (
     "crates/runtime/",
     "crates/sim/",
     "crates/economy/",
+    "crates/economy-test-support/",
+    "crates/economy-world/",
     "crates/characters/",
     "crates/window/",
     "crates/window-cocoa/",
@@ -1367,6 +1369,8 @@ APP_DEFAULT_TESTS = (
 APP_PATHS = (
     "apps/codekarl/",
     "crates/economy/",
+    "crates/economy-test-support/",
+    "crates/economy-world/",
     "crates/map/tests/network/",
     "crates/map/tests/fixtures/backdrop/",
     "config/",
@@ -1829,6 +1833,8 @@ STEPS = [
             "apps/codekarl/src/game/setup.rs",
             "apps/codekarl/src/game/setup/",
             "crates/economy/",
+            "crates/economy-test-support/",
+            "crates/economy-world/",
         ),
     ),
     # CK-130: each optional scale group owns one crate. Both stay outside every level and run only when named, as `methods.year` and
@@ -1929,13 +1935,17 @@ STEPS = [
         FAST,
         lambda: [
             cargo_test(["-p", "ck-economy"]),
+            cargo_test(["-p", "ck-economy-world"]),
             cargo_test(["-p", "ck-characters"]),
             cargo_test(["-p", "ck-economy", "--doc"]),
+            cargo_test(["-p", "ck-economy-world", "--doc"]),
         ],
         description="The backend-neutral economy data, starting-state and projection primitives (no map, GPU or window).",
         category="full",
         paths=(
             "crates/economy/",
+            "crates/economy-test-support/",
+            "crates/economy-world/",
             "crates/characters/",
             "assets/game/peoples.toml",
             # CK-361: the genetic data (haplogroup tables and trait rules) loads with the rules and seeds every pop.

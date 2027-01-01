@@ -7,7 +7,7 @@
 use crate::{DataError, Good, RecipeInput, Rules, missing_data};
 use ck_sim::exact_ratio::ExactRatio;
 
-mod alms;
+pub(crate) mod alms;
 mod cover;
 mod hold;
 mod home;
@@ -18,7 +18,7 @@ pub(crate) mod runs;
 mod short;
 #[cfg(test)]
 pub(crate) mod tests;
-mod work;
+pub(crate) mod work;
 
 pub(crate) use alms::AlmsDay;
 #[cfg(test)]

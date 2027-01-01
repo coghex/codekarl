@@ -33,7 +33,7 @@ pub struct MorningPlan {
     /// A craft workshop's main goods planned today, in thousandths by good; empty for every other building (CK-657).
     pub(crate) planned_milli: std::collections::BTreeMap<u32, u64>,
     /// The fuel left for a method that burns only what the homes leave, after this plan; none when it stands still (CK-809).
-    pub(crate) spare_fuel: Option<crate::fuel::SpareFuel>,
+    pub spare_fuel: Option<crate::fuel::SpareFuel>,
     /// The daily soap tallow allowance left after this plan; none if tallow does not exist or homes lacked heat (CK-820).
     pub(crate) spare_tallow: Option<crate::fuel::SpareTallow>,
 }

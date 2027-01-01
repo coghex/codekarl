@@ -90,13 +90,14 @@ pub fn choose(
     })
 }
 
-mod monthly;
+pub(crate) mod monthly;
 mod movement;
 mod owners_back;
 mod quitters;
 mod tiers;
 mod turn;
 mod unemployed;
+#[cfg(test)]
 pub(crate) use monthly::monthly_phase_traced;
 pub use monthly::{FillInputs, FillPlacement, MonthlyInputs, fill_places, monthly_phase};
 pub use movement::{

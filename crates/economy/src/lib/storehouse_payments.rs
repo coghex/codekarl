@@ -352,7 +352,12 @@ pub fn storage_keeper_claims(
     storage_keeper_claims_with_days(rules, building, owners, away, days, None)
 }
 
-pub(super) fn storage_keeper_claims_with_days(
+/// What each owner of a storehouse owes each of its keepers for the month, by owner and keeper. `worked` gives the days worked, where they are
+/// recorded.
+///
+/// # Errors
+/// Returns an error if owners, keepers or absences do not fit together.
+pub fn storage_keeper_claims_with_days(
     rules: &Rules,
     building: &BuildingState,
     owners: &[u64],

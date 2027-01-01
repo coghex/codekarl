@@ -14,13 +14,15 @@ fn fail() -> DataError {
 }
 
 /// The feeding of a place, and the contracts on its animals if hunger took any that they held.
-pub(crate) struct FedPlace {
-    pub(crate) ledger: crate::PlaceProductionLedger,
-    pub(crate) book: Option<crate::contracts::ContractBook>,
+pub struct FedPlace {
+    /// What the feeding moved.
+    pub ledger: crate::PlaceProductionLedger,
+    /// The contracts as hunger left them, if it changed them.
+    pub book: Option<crate::contracts::ContractBook>,
     /// The whole units of feed that were opened, by good.
-    pub(crate) opened: Vec<u64>,
+    pub opened: Vec<u64>,
     /// The herds that lost heads, as building and species.
-    pub(crate) herds: Vec<(usize, usize)>,
+    pub herds: Vec<(usize, usize)>,
 }
 
 /// Set feed from the stores aside for the animals that the grass does not feed. Take those chosen for the butchers out of the herds, feed
@@ -30,7 +32,7 @@ pub(crate) struct FedPlace {
 ///
 /// # Errors
 /// Returns an error for plans or grass of another place, impossible herds or contracts.
-pub(crate) fn feed_place(
+pub fn feed_place(
     rules: &Rules,
     place: &mut crate::PlaceState,
     plans: &mut [BuildingMorning],
@@ -112,7 +114,10 @@ fn set_aside(
 }
 
 /// No contract holds more animals of a herd than hunger has left.
-pub(crate) fn release_starved(
+///
+/// # Errors
+/// Returns an error if the held animals do not fit the herd.
+pub fn release_starved(
     book: &mut crate::contracts::ContractBook,
     place: &crate::PlaceState,
     herds: &[(usize, usize)],

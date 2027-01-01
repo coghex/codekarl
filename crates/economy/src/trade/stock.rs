@@ -1089,7 +1089,10 @@ pub(crate) fn take_waiting(
 }
 
 /// The same with the noon's locks, all jobs from the one `store` of food lots.
-pub(crate) fn take_waiting_with_locks(
+///
+/// # Errors
+/// Returns an error for inconsistent jobs or stock.
+pub fn take_waiting_with_locks(
     rules: &Rules,
     place: &mut PlaceState,
     prices: &[u64],

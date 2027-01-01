@@ -88,7 +88,11 @@ pub(crate) fn run_noon_exchange_with_locks(
     run_noon_exchange_traced(rules, state, prices, neighbours, now, reservations, None).map(|_| ())
 }
 
-pub(crate) fn run_noon_exchange_traced(
+/// Hold the noon market of every place and give each place's stock movements.
+///
+/// # Errors
+/// Returns an error for inconsistent places, prices or locks.
+pub fn run_noon_exchange_traced(
     rules: &Rules,
     state: &mut EconomyState,
     prices: &[Vec<u64>],

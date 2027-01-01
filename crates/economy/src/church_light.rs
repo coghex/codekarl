@@ -44,7 +44,10 @@ pub(crate) fn stands(rules: &Rules, building: &BuildingState) -> bool {
 
 /// The lamps of each church of the place that has a choir, by building. The place's clergy, at work or not, are divided equally among its
 /// churches, the odd people one each to the first.
-pub(crate) fn lamps(rules: &Rules, place: &PlaceState) -> Result<BTreeMap<usize, u64>, DataError> {
+///
+/// # Errors
+/// Returns an error if the staffing is inconsistent.
+pub fn lamps(rules: &Rules, place: &PlaceState) -> Result<BTreeMap<usize, u64>, DataError> {
     let churches = (0..place.buildings.len())
         .filter(|&building| stands(rules, &place.buildings[building]))
         .collect::<Vec<_>>();

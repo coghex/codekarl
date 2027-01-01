@@ -18,11 +18,15 @@ pub fn pay_keeper_wages(
     pay_keeper_wages_traced(rules, state, today, claims, opening_prices).map(|_| ())
 }
 
+/// Pay the month's claims of storehouse keepers, each `(debtor, creditor, amount)`, and give for each place the goods paid and received.
+///
+/// # Errors
+/// Returns what is wrong with a claim, its parties, their stock or the prices.
 #[expect(
     clippy::too_many_lines,
     reason = "The full operation is kept together to preserve its ordered accounting."
 )]
-pub(crate) fn pay_keeper_wages_traced(
+pub fn pay_keeper_wages_traced(
     rules: &crate::Rules,
     state: &mut crate::EconomyState,
     today: Date,
@@ -159,11 +163,15 @@ pub fn pay_keeper_debts(
     pay_keeper_debts_traced(rules, state, today, opening_prices).map(|_| ())
 }
 
+/// Pay what is left of the keepers' old debts out of the debtors' free stock, and give for each place the goods paid and received.
+///
+/// # Errors
+/// Returns what is wrong with a debt, its parties, their stock or the prices.
 #[expect(
     clippy::too_many_lines,
     reason = "The debt pass tracks ordered payments and their stock flows together."
 )]
-pub(crate) fn pay_keeper_debts_traced(
+pub fn pay_keeper_debts_traced(
     rules: &crate::Rules,
     state: &mut crate::EconomyState,
     today: Date,

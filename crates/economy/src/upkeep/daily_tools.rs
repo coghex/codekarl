@@ -327,7 +327,7 @@ pub struct ProductionToolAllocation {
 ///
 /// # Errors
 /// Rejects invalid inventory or holds.
-pub(crate) fn tools_compete(
+pub fn tools_compete(
     rules: &Rules,
     building: &BuildingState,
     request: &ProductionToolRequest<'_>,
@@ -382,7 +382,8 @@ pub fn allocate_building_production_tools(
 
 /// The part of its work that each level gets through when it cuts carcasses with the tools it has (CK-783). A level that is none of
 /// the `cutters` has 1.
-pub(crate) fn cutting_speeds(
+#[must_use]
+pub fn cutting_speeds(
     cutters: &[bool],
     effective: &[crate::building_condition::ProductionTools],
 ) -> Vec<ExactRatio> {

@@ -13,7 +13,7 @@ use crate::{
 ///
 /// # Errors
 /// Rejects dimensions that do not match the rules and a herd total that overflows.
-pub(crate) fn refresh_market_reports(
+pub fn refresh_market_reports(
     rules: &Rules,
     places: &mut [PlaceState],
     stored: &[&[u64]],

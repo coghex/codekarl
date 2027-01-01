@@ -136,7 +136,11 @@ pub(crate) fn start_ready(
     )
 }
 
-pub(crate) fn start_ready_with_locks(
+/// Start every job of a place whose goods, vehicles and hands are ready, out of what the locks leave free.
+///
+/// # Errors
+/// Returns an error for inconsistent jobs or stock.
+pub fn start_ready_with_locks(
     rules: &Rules,
     place: &mut PlaceState,
     counters: &mut TradeCounters,
@@ -321,7 +325,7 @@ pub(crate) fn give_vehicle(
 ///
 /// # Errors
 /// Vehicle numbers used up.
-pub(crate) fn give_freed_boats(
+pub fn give_freed_boats(
     rules: &Rules,
     places: &mut [PlaceState],
     counters: &mut TradeCounters,

@@ -88,6 +88,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "ck-economy-test-support"
+version = "0.1.0"
+dependencies = [
+ "ck-economy",
+]
+
+[[package]]
+name = "ck-economy-world"
+version = "0.1.0"
+dependencies = [
+ "ck-economy",
+ "ck-economy-test-support",
+ "ck-economy-world",
+ "ck-sim",
+ "rayon",
+]
+
+[[package]]
 name = "ck-gpu-metal"
 version = "0.1.0"
 dependencies = [
@@ -206,7 +224,7 @@ name = "codekarl"
 version = "0.1.0"
 dependencies = [
  "ck-characters",
- "ck-economy",
+ "ck-economy-world",
  "ck-gpu-metal",
  "ck-gpu-vulkan",
  "ck-input",
