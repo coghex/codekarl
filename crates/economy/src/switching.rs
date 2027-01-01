@@ -193,8 +193,6 @@ use projected_staffing::staffing;
 
 use crate::fresh_food::FreshWants;
 use crate::fresh_food::household_wants;
-#[cfg(test)]
-use crate::opening_fresh_food::opening_salted_orders;
 
 use crate::free_ground::claims_after;
 use crate::free_ground::cutting_reach;

@@ -263,11 +263,13 @@ impl FoodEnergyRules {
 
 /// A year's food by calendar month, January first, in whole kcal: what came on each month's first day and what on its other days.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct YearFood {
-    pub(crate) first: [u64; 12],
-    pub(crate) other: [u64; 12],
+pub struct YearFood {
+    /// What came on each month's first day.
+    pub first: [u64; 12],
+    /// What came on the other days of each month.
+    pub other: [u64; 12],
     /// Of the other days' food of the month in progress, what has come so far.
-    pub(crate) so_far: u64,
+    pub so_far: u64,
 }
 
 /// Food received or paid out in the month in progress and the eleven before it, and in this month last year. A month turns at its
@@ -302,7 +304,8 @@ impl FoodHistory {
     }
 
     /// The record of a year that ends in the course of this calendar month (1 to 12).
-    pub(crate) fn of_year(year: &YearFood, month: u8) -> Option<Self> {
+    #[must_use]
+    pub fn of_year(year: &YearFood, month: u8) -> Option<Self> {
         let now = usize::from(month.checked_sub(1)?);
         let prior_other = *year.other.get(now)?;
         let from_now = |months: &[u64; 12]| std::array::from_fn(|after| months[(now + after) % 12]);

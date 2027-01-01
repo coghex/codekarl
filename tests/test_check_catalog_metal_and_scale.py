@@ -309,10 +309,11 @@ class MethodsYearGroup(unittest.TestCase):
         }
     )
 
-    # CK-668, CK-676: the economy crate's six, likewise the test's copy of `check.ECONOMY_YEAR_SCALE_TESTS`.
+    # CK-668, CK-676: the economy crates' six, likewise the test's copy of `check.ECONOMY_YEAR_SCALE_TESTS` and, for the one that
+    # stands above the opening (CK-914), of `check.ECONOMY_WORLD_YEAR_SCALE_TESTS`.
+    ECONOMY_WORLD_YEAR_SCALE = frozenset({"two_years_of_the_real_start_follow_seeded_opening"})
     ECONOMY_YEAR_SCALE = frozenset(
         {
-            "two_years_of_the_real_start_follow_seeded_opening",
             "shipped_herd_daily_pause_witness",
             "shipped_herd_starvation_pause_witness",
             "category_labels_do_not_change_production",
@@ -384,18 +385,30 @@ class MethodsYearGroup(unittest.TestCase):
         self,
     ) -> None:
         step = next(item for item in check.STEPS if item.name == "methods.year")
-        app, economy = step.commands()
+        app, economy, world = step.commands()
         self.assertEqual(app[app.index("-p") + 1], "codekarl")
-        filters = economy.index("--nocapture") + 1
-        self.assertEqual(
-            " ".join(economy[:filters]),
-            "cargo test -p ck-economy --lib --locked -- --ignored --nocapture",
-        )
-        self.assertEqual(sorted(economy[filters:]), sorted(self.ECONOMY_YEAR_SCALE))
-        sources = self.library_sources("crates/economy/src")
-        for name in sorted(self.ECONOMY_YEAR_SCALE):
-            self.assertEqual(self.year_ignore_state(sources, name), [True], name)
-        self.assertEqual(self.ignored_for_methods_year(sources), set(self.ECONOMY_YEAR_SCALE))
+        for command, start, library, expected in (
+            (economy, "-p ck-economy --lib", "crates/economy/src", self.ECONOMY_YEAR_SCALE),
+            (
+                world,
+                "-p ck-economy-world --test whole_day",
+                "crates/economy-world",
+                self.ECONOMY_WORLD_YEAR_SCALE,
+            ),
+        ):
+            filters = command.index("--nocapture") + 1
+            self.assertEqual(
+                " ".join(command[:filters]),
+                f"cargo test {start} --locked -- --ignored --nocapture",
+            )
+            self.assertEqual(sorted(command[filters:]), sorted(expected))
+            sources = self.library_sources(library)
+            for name in sorted(expected):
+                self.assertEqual(self.year_ignore_state(sources, name), [True], name)
+            self.assertEqual(self.ignored_for_methods_year(sources), set(expected))
+        # The crate between the two has none.
+        opening = self.library_sources("crates/economy-opening/src")
+        self.assertEqual(self.ignored_for_methods_year(opening), set())
 
     def test_the_ordinary_groups_never_run_an_ignored_test(self) -> None:
         # An ordinary group runs without `--ignored`, so it never runs an ignored test.

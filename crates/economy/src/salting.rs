@@ -21,7 +21,8 @@ pub(crate) fn salts(method: &Method) -> bool {
 }
 
 /// The place of salted meat among the goods, if the rules have it.
-pub(crate) fn good(rules: &Rules) -> Option<usize> {
+#[must_use]
+pub fn good(rules: &Rules) -> Option<usize> {
     rules.goods.iter().position(|good| good.id == GOOD)
 }
 

@@ -44,7 +44,11 @@ pub(super) fn protection(
     )
 }
 
-pub(super) fn household_need(
+/// What the homes of a place need in the year, of food, fuel and clothes.
+///
+/// # Errors
+/// Returns an error for a pop that does not fit the rules.
+pub fn household_need(
     rules: &Rules,
     place: &PlaceState,
     degree_hours: u64,

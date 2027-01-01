@@ -5,10 +5,10 @@ use ck_sim::{Canonical, CanonicalError, Date, GameTime, Reader};
 #[cfg(test)]
 mod tests;
 
-mod asset_stage;
+pub(crate) mod asset_stage;
 mod closeout;
 mod contract_book;
-mod contract_records;
+pub(crate) mod contract_records;
 mod credit_and_rewards;
 mod estate_locks;
 mod estate_settlement;

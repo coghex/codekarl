@@ -10,20 +10,25 @@ use rayon::prelude::*;
 use std::fmt::Write as _;
 
 /// What a look decides.
-#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
-pub(super) enum Decision {
+#[cfg_attr(any(test, feature = "test-fixtures"), derive(Debug, PartialEq, Eq))]
+pub enum Decision {
     /// Carry out a plan with vehicles the trader has free, or on foot.
     Trade(Box<Plan>),
     /// Build a vehicle of the kind for a trip, of these parts.
     Build {
+        /// Its kind in the rules.
         kind: usize,
+        /// What it is made of, where the trader has it.
         parts: Option<VehicleParts>,
+        /// The trip it is for.
         trip: Box<Trip>,
     },
     /// The opening's choice with a vehicle the trader lacks: carry out the plan with the vehicles of `held`, in the plan's order, each
     /// as `(kind, number)` where the number is the trader's own free vehicle's, or none for one that is given, already built (r141).
     Given {
+        /// The plan carried out.
         plan: Box<Plan>,
+        /// The vehicles of the plan, each as its kind and its number.
         held: Vec<(usize, Option<u64>)>,
     },
 }
@@ -68,32 +73,40 @@ pub(super) struct Worked {
 }
 
 /// One trader's look.
-pub(super) struct Looker<'a> {
-    pub(super) rules: &'a Rules,
-    pub(super) state: &'a EconomyState,
-    pub(super) now: u64,
-    pub(super) ways: &'a mut dyn Ways,
-    pub(super) observer: &'a mut dyn LookObserver,
-    pub(super) cache: &'a mut LookCache,
+pub struct Looker<'a> {
+    /// The rules of the game.
+    pub rules: &'a Rules,
+    /// The economy it looks at.
+    pub state: &'a EconomyState,
+    /// The hour of the look.
+    pub now: u64,
+    /// The ways it can take.
+    pub ways: &'a mut dyn Ways,
+    /// Who keeps what the look finds.
+    pub observer: &'a mut dyn LookObserver,
+    /// What earlier looks of the hour worked out.
+    pub cache: &'a mut LookCache,
     /// Whether this is the opening's first look (CK-434): a vehicle the trader lacks is given, already built, and no yearly test is made.
-    pub(super) opening: bool,
+    pub opening: bool,
     /// Why the look decided nothing, one reason of the decision and never of the search (the look trace, CK-455).
-    pub(super) reason: &'static str,
+    pub reason: &'static str,
     /// What the look chose, as the look trace writes it, when the observer keeps one.
-    pub(super) chosen: Option<String>,
+    pub chosen: Option<String>,
     /// The place the trader's rotation reaches with this look, when it looked closely at eight markets only (CK-653).
-    pub(super) rotation: Option<u32>,
+    pub rotation: Option<u32>,
 }
 
 /// The presence fixed at the start of the destination's current economy day.
-pub(crate) struct LookTaste<'a> {
+pub struct LookTaste<'a> {
     cultures: &'a BTreeMap<String, Vec<crate::culture_goods::CultureGood>>,
     present: Vec<bool>,
     latitude_e4: Option<i32>,
 }
 
 impl LookTaste<'_> {
-    pub(crate) fn snapshot(&self) -> crate::TasteSnapshot<'_> {
+    /// The tastes as the market reads them.
+    #[must_use]
+    pub fn snapshot(&self) -> crate::TasteSnapshot<'_> {
         crate::TasteSnapshot {
             cultures: self.cultures,
             present: &self.present,
@@ -102,7 +115,11 @@ impl LookTaste<'_> {
     }
 }
 
-pub(crate) fn look_taste<'a>(
+/// What the people of a place like to trade for, from the goods that were on its market today. There is none while no culture has goods of its own.
+///
+/// # Errors
+/// Returns an error when the saved record of the day does not fit the goods.
+pub fn look_taste<'a>(
     rules: &Rules,
     state: &'a EconomyState,
     place: &PlaceState,
@@ -131,9 +148,11 @@ pub(super) struct Want {
 }
 
 /// What a place has to make a vehicle of, in the opening: goods by rules order, animals above the standard level by herd species.
-pub(crate) struct Available {
-    pub(crate) goods: Vec<u128>,
-    pub(crate) animals: Vec<u64>,
+pub struct Available {
+    /// By goods.
+    pub goods: Vec<u128>,
+    /// Above the standard level, by herd species.
+    pub animals: Vec<u64>,
 }
 
 impl Available {
@@ -145,7 +164,8 @@ impl Available {
     /// Whether all of the kinds could be made at once from the one pool: each input and animal takes from what the kinds before it left
     /// (a plan with a cart and a boat cannot count the same wood or the same head twice, §10 rule 3, §11c.5 rule 19). A category input
     /// takes goods in the rules' order until the category's amount is supplied.
-    pub(crate) fn makes_all(&self, rules: &Rules, kinds: &[&crate::VehicleKind]) -> bool {
+    #[must_use]
+    pub fn makes_all(&self, rules: &Rules, kinds: &[&crate::VehicleKind]) -> bool {
         let (mut goods, mut animals) = (self.goods.clone(), self.animals.clone());
         // First what is named: the specific goods and the animals of every kind are reserved before any category input picks a substitute,
         // so that a flexible input (a wagon's fabric, which a hide or linen can supply) does not spend the good another kind needs by name
@@ -348,7 +368,10 @@ impl Looker<'_> {
     }
 
     /// One look: what it decides, and, when the observer keeps the look trace, its record (CK-455, section 1).
-    pub(super) fn look(&mut self, home: usize, pop: usize) -> Result<Option<Decision>, DataError> {
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules.
+    pub fn look(&mut self, home: usize, pop: usize) -> Result<Option<Decision>, DataError> {
         let decision = self.decide(home, pop)?;
         if self.observer.tracing() {
             let line = self.look_line(home, pop, decision.as_ref());

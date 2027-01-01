@@ -17,8 +17,9 @@ use ck_sim::exact_ratio::ExactRatio;
 use super::pans::seen_by;
 use crate::building_records::unclaimed;
 
+/// The caps of one building.
 #[derive(Debug)]
-pub(super) struct BuildingCaps {
+pub struct BuildingCaps {
     kind: String,
     form: BuildingForm,
     units: u32,
@@ -28,8 +29,10 @@ pub(super) struct BuildingCaps {
     condition_value: u32,
     recovery_carry: ExactRatio,
     repair_intent: Option<RepairIntent>,
-    pub(super) target: BTreeMap<usize, u64>,
-    pub(super) own_make: BTreeMap<usize, u64>,
+    /// The most it takes in, by good.
+    pub target: BTreeMap<usize, u64>,
+    /// The most it keeps of its own make, by good.
+    pub own_make: BTreeMap<usize, u64>,
     /// The standing places and the capacity for a good that gives heat: without those of a pan (CK-697), and with the room that opened feed
     /// takes, which changes from day to day.
     bare_room: Option<(u128, u128)>,
@@ -69,13 +72,16 @@ impl BuildingCaps {
     }
 }
 
+/// What each store holds at most of each good, worked out once and kept until the building changes.
 #[derive(Debug, Default)]
-pub(super) struct CapTable {
-    pub(super) entries: RefCell<BTreeMap<usize, BuildingCaps>>,
+pub struct CapTable {
+    /// The caps worked out so far, by building.
+    pub entries: RefCell<BTreeMap<usize, BuildingCaps>>,
 }
 
 impl CapTable {
-    pub(super) fn at(&self, index: usize) -> BuildingCapSource<'_> {
+    /// The caps of one building.
+    pub fn at(&self, index: usize) -> BuildingCapSource<'_> {
         BuildingCapSource { table: self, index }
     }
 
@@ -92,7 +98,8 @@ impl CapTable {
     }
 }
 
-pub(super) struct BuildingCapSource<'a> {
+/// The caps of one building in the table of its place.
+pub struct BuildingCapSource<'a> {
     table: &'a CapTable,
     index: usize,
 }

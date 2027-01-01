@@ -107,7 +107,8 @@ pub use quitters::{Quitter, QuitterInputs, move_quitter, quitter_surplus, quitte
 use tiers::HireTiers;
 use turn::run_turn_inner;
 pub use turn::{CommitInputs, TurnInputs, TurnResult, commit_hire, run_turn};
-pub(crate) use unemployed::{Idle, most_idle};
+pub use unemployed::Idle;
+pub use unemployed::most_idle;
 pub use unemployed::{UnemployedPool, hire_unemployed, unemployed_pools, unemployed_turn};
 
 #[cfg(test)]

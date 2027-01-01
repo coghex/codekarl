@@ -122,28 +122,28 @@ GUARDS_APP: tuple[Guard, ...] = (
     Guard("crates/economy/src/fuel.rs", "economy.core", ("assets/game/economy.toml",)),
     # CK-404: the start-by-need tests check the shipped fuel-rate and method data.
     Guard(
-        "crates/economy/src/start_levels_tests.rs",
+        "crates/economy-opening/src/start_levels_tests.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),
     Guard(
-        "crates/economy/src/start_levels_tests/demand.rs",
+        "crates/economy-opening/src/start_levels_tests/demand.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),
     Guard(
-        "crates/economy/src/start_levels_tests/allocation.rs",
+        "crates/economy-opening/src/start_levels_tests/allocation.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),
     Guard(
-        "crates/economy/src/start_levels_tests/authored_rules.rs",
+        "crates/economy-opening/src/start_levels_tests/authored_rules.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),
     # CK-660: the tests of food work by need check the shipped foods and methods.
     Guard(
-        "crates/economy/src/start_levels/need_tests.rs",
+        "crates/economy-opening/src/start_levels/need_tests.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),

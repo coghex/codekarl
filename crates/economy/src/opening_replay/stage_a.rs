@@ -149,7 +149,11 @@ fn validate_structural_place(rules: &Rules, place: &PlaceState) -> Result<(), Da
     Ok(())
 }
 
-pub(super) fn validate_holdings(rules: &Rules, place: &PlaceState) -> Result<(), DataError> {
+/// Checks that every store of a place agrees with the ages of its goods.
+///
+/// # Errors
+/// Returns an error that names what does not agree.
+pub fn validate_holdings(rules: &Rules, place: &PlaceState) -> Result<(), DataError> {
     for pop in &place.pops {
         if pop.stock.len() != rules.goods.len()
             || !pop.consumption.stock_spoilage.valid_for(&pop.stock)
@@ -255,7 +259,7 @@ fn carry_holding(
 /// structural build left it, and what the hungry ate out of the buildings on its last evening, which the next pass of spoilage counts
 /// (CK-832). So is the feed that lies open (CK-887). Nothing else of that year is carried: no pay owed, no other opened unit, no balance,
 /// no digging, no record (CK-788).
-pub(super) fn carry_goods(rules: &Rules, left: &PlaceState, place: &mut PlaceState) {
+pub fn carry_goods(rules: &Rules, left: &PlaceState, place: &mut PlaceState) {
     for (old, pop) in left.pops.iter().zip(&mut place.pops) {
         carry_holding(
             rules,
@@ -300,7 +304,11 @@ pub(super) fn carry_goods(rules: &Rules, left: &PlaceState, place: &mut PlaceSta
     }
 }
 
-pub(super) fn persist_balances(
+/// Writes what each home had opened and not yet used up.
+///
+/// # Errors
+/// Returns an error for more than one opened unit.
+pub fn persist_balances(
     rules: &Rules,
     place: &mut PlaceState,
     history: &super::Households,
@@ -332,7 +340,11 @@ pub(super) fn persist_balances(
     Ok(())
 }
 
-pub(super) fn export_surplus(
+/// What a place can send away of each good it made, after what it keeps for itself.
+///
+/// # Errors
+/// Returns an error for stock that does not fit the rules.
+pub fn export_surplus(
     rules: &Rules,
     place: &PlaceState,
     ledger: &PlaceLedger,

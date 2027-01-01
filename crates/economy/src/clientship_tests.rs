@@ -6,8 +6,8 @@ use ck_sim::exact_ratio::ExactRatio;
 use ck_sim::{Canonical, Date, GameTime, Reader};
 
 use crate::{
-    BuildingState, DataError, EconomyState, Employment, NearbyPlace, OpeningContract, PlaceState,
-    Rules, ScenarioEconomy, StartLocation,
+    BuildingState, EconomyState, Employment, NearbyPlace, OpeningContract, PlaceState, Rules,
+    ScenarioEconomy,
     clientship::{self, build_render_bundle, hospitality_groups},
     contracts::{
         self, BundleItem, Contract, ContractBook, Credit, Direction, OrderedBundle, Period,
@@ -21,7 +21,6 @@ use crate::{
 mod harvest_labour;
 mod hospitality;
 mod obligations;
-mod opening;
 mod opening_fiefs;
 mod part_fiefs;
 mod support;

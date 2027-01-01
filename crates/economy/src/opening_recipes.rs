@@ -29,11 +29,17 @@ pub(crate) fn project(
 
 /// As `project`, with the `given` herds, the heads of each kind of animal, in place of 70% of their room, and with the hands that each
 /// of the levels has: a herd without its herders gives less, and milkers and butchers work the days they have.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+///
+/// # Panics
+/// Panics for an input that the rules do not allow.
 #[expect(
     clippy::too_many_lines,
     reason = "The projection follows each opening month in settlement order"
 )]
-pub(crate) fn project_herds(
+pub fn project_herds(
     rules: &Rules,
     definition: &BuildingType,
     (records, hands): (&[LevelRecord], Option<&[LevelHands]>),

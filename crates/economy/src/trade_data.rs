@@ -523,7 +523,12 @@ impl PlaceTrade {
     }
 }
 
-pub(crate) fn convert(value: usize) -> u32 {
+/// An index of a pop, a building or a kind, as a job keeps it.
+///
+/// # Panics
+/// Panics when the index does not fit 32 bits.
+#[must_use]
+pub fn convert(value: usize) -> u32 {
     u32::try_from(value).expect("a pop, building or kind index fits 32 bits")
 }
 

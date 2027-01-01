@@ -17,7 +17,7 @@ pub(crate) struct Part {
 
 /// What one vehicle is to be made of. Its order asks for exactly this.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct VehicleParts {
+pub struct VehicleParts {
     /// Each with the line of the kind's inputs that it fills.
     pub(crate) goods: Vec<(usize, Part)>,
     pub(crate) animals: Vec<AnimalPart>,

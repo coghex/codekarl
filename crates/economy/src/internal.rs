@@ -7,12 +7,12 @@ pub use crate::counter_records::{
     add_counter_units, prepare_place_counters, roll_counter_month,
     roll_counter_month_preserving_demography,
 };
+pub use crate::culture_targets::culture_populations;
 pub use crate::culture_targets::record_trial_contacts;
 pub use crate::daily_consumption::{ConsumptionError, run_noon_consumption_in_transaction};
 pub use crate::herd_capacity::herding_care;
 pub use crate::liquidation_payday::liquidate_insolvent_with_locks;
 pub use crate::market_prices::{update_daily_prices_at, validate_saved_prices_for_step};
-pub use crate::opening_population::culture_populations;
 pub use crate::overflow_settlement::settle_overflow_credited;
 pub use crate::ownership_shares::record_workshop_owners;
 pub use crate::payday_credits::PendingOverflow;
@@ -21,6 +21,10 @@ pub use crate::staffed_production::{manager_factor, pool_staffing};
 pub use crate::stock_ledger::{reconcile_intervening_stock, total_herds, total_stored_goods};
 pub use crate::storehouse_payments::storage_keeper_claims_with_days;
 pub use crate::wage_payments::{WAGE_HISTORY_MONTHS, pay_committed_wages_with_locks};
+
+pub mod opening;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod testing;
 
 /// The wear of boats.
 pub mod boat_wear {

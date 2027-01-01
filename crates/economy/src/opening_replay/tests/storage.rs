@@ -246,6 +246,6 @@ fn ck887_open_feed_takes_the_same_room_from_receipts_of_the_day_as_from_deliveri
         takes
     };
     assert!(fits(&place));
-    place.pops[0].consumption.open_feed = stored_feed::tests::lying(&rules, husks, 875, 0);
+    place.pops[0].consumption.open_feed = crate::fixtures::lying(&rules, husks, 875, 0);
     assert!(!fits(&place));
 }

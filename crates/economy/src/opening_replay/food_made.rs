@@ -13,7 +13,7 @@ struct Source {
 }
 
 /// What was made on each day of the year, kept or not.
-pub(super) struct FoodMade {
+pub struct FoodMade {
     /// The last day of the replayed year.
     last: Date,
     /// Each food and its kcal a unit.

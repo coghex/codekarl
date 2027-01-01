@@ -329,7 +329,10 @@ pub fn spoil_place(
 }
 
 /// Advance the isolated expedition holdings by one daily spoilage step.
-pub(crate) fn spoil_expedition(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn spoil_expedition(
     rules: &crate::Rules,
     trip: &mut crate::trade_data::expedition::Expedition,
 ) -> Result<Vec<crate::daily_ledger::SpoilageEntry>, crate::DataError> {

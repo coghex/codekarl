@@ -20,12 +20,13 @@ use std::{
 
 /// The simulation's fixed source files, by workspace-relative path: the dependency versions (the Lua `mlua` builds included),
 /// the toolchain, and the manifests of the two crates whose code can change a result.
-const SOURCE_FILES: [&str; 8] = [
+const SOURCE_FILES: [&str; 9] = [
     "Cargo.lock",
     "rust-toolchain.toml",
     "crates/sim/Cargo.toml",
     "crates/lua/Cargo.toml",
     "crates/economy/Cargo.toml",
+    "crates/economy-opening/Cargo.toml",
     "crates/economy-world/Cargo.toml",
     "crates/characters/Cargo.toml",
     "crates/map/Cargo.toml",
@@ -33,10 +34,11 @@ const SOURCE_FILES: [&str; 8] = [
 
 /// The source directories: every `.rs` file under each is part of the set. `apps/codekarl/src/game/` holds all of the
 /// application's simulation code, and test files in these directories count too, which errs on the safe side.
-const SOURCE_DIRECTORIES: [&str; 7] = [
+const SOURCE_DIRECTORIES: [&str; 8] = [
     "crates/sim/src",
     "crates/lua/src",
     "crates/economy/src",
+    "crates/economy-opening/src",
     "crates/economy-world/src",
     "crates/characters/src",
     "crates/map/src",

@@ -19,7 +19,7 @@ struct FreshGood {
 
 /// What the households can eat of fresh food in each month, in kcal.
 #[derive(Clone, Default)]
-pub(crate) struct FreshWants {
+pub struct FreshWants {
     /// The fresh goods, by good index. They have no yearly food order.
     goods: Arc<Vec<Option<FreshGood>>>,
     /// What is left of each diet entry's months.
@@ -102,7 +102,10 @@ fn fresh_by_good(rules: &Rules) -> Result<(Vec<Option<FreshGood>>, Vec<String>),
 /// With a latitude, a pop whose body is short of a nutrient first buys what mends it (CK-799). Without one it orders by its diet alone.
 ///
 /// The fresh food of a diet entry is eaten first, in its months. The goods of the entry that keep are ordered for the rest.
-pub(crate) fn household_wants(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn household_wants(
     rules: &Rules,
     place: &PlaceState,
     produced: &[Fraction],

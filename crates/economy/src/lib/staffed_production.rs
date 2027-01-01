@@ -437,7 +437,11 @@ pub(super) fn attributed_job_days_exact(
     Ok(result)
 }
 
-pub(super) fn good_staffing(
+/// The part of its people that makes a good in a building.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn good_staffing(
     method: &Method,
     good: &str,
     pools: &[JobPool],

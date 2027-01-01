@@ -88,6 +88,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ck-economy-opening"
+version = "0.1.0"
+dependencies = [
+ "ck-economy",
+ "ck-economy-test-support",
+ "ck-sim",
+ "num-bigint",
+ "rayon",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "ck-economy-test-support"
 version = "0.1.0"
 dependencies = [
@@ -99,6 +112,7 @@ name = "ck-economy-world"
 version = "0.1.0"
 dependencies = [
  "ck-economy",
+ "ck-economy-opening",
  "ck-economy-test-support",
  "ck-economy-world",
  "ck-sim",

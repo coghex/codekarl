@@ -11,27 +11,31 @@ use crate::{
 
 /// The adults of a place that no level has taken yet, by kind.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct FreeHands {
+pub struct FreeHands {
     free: BTreeMap<String, u64>,
 }
 
 /// The people one level has for one job.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct JobHands {
+pub struct JobHands {
     pub(crate) places: u64,
-    pub(crate) filled: u64,
+    /// How many of its places have somebody.
+    pub filled: u64,
     /// Whom it took, in the order of the job's kinds.
     taken: Vec<(String, u64)>,
 }
 
 /// The people of one level, for each job of its method in order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct LevelHands {
-    pub(crate) jobs: Vec<JobHands>,
+pub struct LevelHands {
+    /// The people of each job, in the order of the method.
+    pub jobs: Vec<JobHands>,
 }
 
 impl FreeHands {
-    pub(crate) fn of(pops: &[PopState]) -> Self {
+    /// The adults of these pops, by kind.
+    #[must_use]
+    pub fn of(pops: &[PopState]) -> Self {
         let mut free = BTreeMap::new();
         for pop in pops {
             let adults: &mut u64 = free.entry(pop.kind.clone()).or_default();
@@ -41,7 +45,7 @@ impl FreeHands {
     }
 
     /// Take up to `places` people of the `kinds`, each kind to its last before the next.
-    pub(crate) fn take(&mut self, kinds: &[String], places: u64) -> JobHands {
+    pub fn take(&mut self, kinds: &[String], places: u64) -> JobHands {
         let mut open = places;
         let mut taken = Vec::new();
         for kind in kinds {
@@ -63,14 +67,14 @@ impl FreeHands {
     }
 
     /// Give back the people of a level that makes way for another.
-    pub(crate) fn give_back(&mut self, level: LevelHands) {
+    pub fn give_back(&mut self, level: LevelHands) {
         for (kind, hands) in level.jobs.into_iter().flat_map(|job| job.taken) {
             *self.free.entry(kind).or_default() += hands;
         }
     }
 
     /// Take the people a trial gave a level, who are all still here.
-    pub(crate) fn spend(&mut self, level: &LevelHands) {
+    pub fn spend(&mut self, level: &LevelHands) {
         for (kind, hands) in level.jobs.iter().flat_map(|job| &job.taken) {
             if let Some(free) = self.free.get_mut(kind) {
                 *free = free.saturating_sub(*hands);
@@ -81,12 +85,13 @@ impl FreeHands {
 
 impl JobHands {
     /// Whether somebody of the `kinds` has the job.
-    pub(crate) fn has(&self, kinds: &[String]) -> bool {
+    #[must_use]
+    pub fn has(&self, kinds: &[String]) -> bool {
         self.taken.iter().any(|(kind, _)| kinds.contains(kind))
     }
 
     /// Give up one person of the `kinds`, the last taken first. Returns whether there was one.
-    pub(crate) fn give_one(&mut self, kinds: &[String]) -> bool {
+    pub fn give_one(&mut self, kinds: &[String]) -> bool {
         let Some(index) = self
             .taken
             .iter()
@@ -105,30 +110,35 @@ impl JobHands {
 
 impl LevelHands {
     /// Whether somebody does the work of the level: a manager alone does not.
-    pub(crate) fn works(&self, method: &Method) -> bool {
+    #[must_use]
+    pub fn works(&self, method: &Method) -> bool {
         let mut jobs = method.jobs.iter().zip(&self.jobs);
         jobs.any(|(job, hands)| !job.manager && hands.filled > 0)
     }
 
     /// Whether as many are at each piece of the work as `before`.
-    pub(crate) fn works_as(&self, before: &Self, method: &Method) -> bool {
+    #[must_use]
+    pub fn works_as(&self, before: &Self, method: &Method) -> bool {
         let mut jobs = method.jobs.iter().zip(self.jobs.iter().zip(&before.jobs));
         jobs.all(|(job, (now, before))| job.manager || now.filled >= before.filled)
     }
 
     /// The filled and all places of the jobs that make `good`, as `good_staffing` picks them.
-    pub(crate) fn making(&self, method: &Method, good: &str) -> (u64, u64) {
+    #[must_use]
+    pub fn making(&self, method: &Method, good: &str) -> (u64, u64) {
         let maker = method.made_by.get(good);
         self.sum(method, |job| maker.map_or(!job.manager, |id| job.id == *id))
     }
 
     /// The filled and all places of the job that works the method's recipes.
-    pub(crate) fn producing(&self, method: &Method) -> (u64, u64) {
+    #[must_use]
+    pub fn producing(&self, method: &Method) -> (u64, u64) {
         self.sum(method, |job| Some(&job.id) == method.producer.as_ref())
     }
 
     /// The filled and all places of the work itself, without the managers.
-    pub(crate) fn working(&self, method: &Method) -> (u64, u64) {
+    #[must_use]
+    pub fn working(&self, method: &Method) -> (u64, u64) {
         self.sum(method, |job| !job.manager)
     }
 
@@ -159,7 +169,7 @@ pub(crate) fn worked(units: u128, (filled, places): (u64, u64)) -> u128 {
 
 /// The people a level of `method` gets from `free`: everybody it can use where nobody is counted, as at a demesne, which finds its
 /// people afterwards (CK-704). A `record` across the water has the places its boat can keep busy.
-pub(crate) fn crew(
+pub fn crew(
     free: &mut Option<FreeHands>,
     method: &Method,
     record: Option<&LevelRecord>,
@@ -181,7 +191,7 @@ pub(crate) fn crew(
 }
 
 /// As `crew`, but none and nobody taken where nobody would do the work.
-pub(crate) fn working_crew(
+pub fn working_crew(
     free: &mut Option<FreeHands>,
     method: &Method,
     record: Option<&LevelRecord>,
@@ -197,12 +207,7 @@ pub(crate) fn working_crew(
 
 /// Leave of the `output` of a level what its people make of it: each good by the job that makes it, and what comes with their harvest by
 /// weight.
-pub(crate) fn work_output(
-    rules: &Rules,
-    method: &Method,
-    hands: &LevelHands,
-    output: &mut LevelOutput,
-) {
+pub fn work_output(rules: &Rules, method: &Method, hands: &LevelHands, output: &mut LevelOutput) {
     for (good, units) in output.iter_mut() {
         *units = worked(*units, hands.making(method, &rules.goods[*good].id));
     }
@@ -245,22 +250,26 @@ pub(crate) fn weight_byproducts(
 
 /// The people a candidate would have, for its level and then each one placed with it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Crew {
-    pub(crate) hands: Vec<LevelHands>,
+pub struct Crew {
+    /// The people of each level.
+    pub hands: Vec<LevelHands>,
     /// The methods left out of it because nobody was left to work them.
-    pub(crate) without: Vec<usize>,
+    pub without: Vec<usize>,
 }
 
 /// Levels of a building, each with the people it has.
 #[derive(Clone, Default)]
-pub(crate) struct Levels {
-    pub(crate) records: Vec<LevelRecord>,
-    pub(crate) hands: Vec<LevelHands>,
+pub struct Levels {
+    /// The levels.
+    pub records: Vec<LevelRecord>,
+    /// The people of each level, in the order of `records`.
+    pub hands: Vec<LevelHands>,
 }
 
 impl Levels {
     /// The `records` with every place filled.
-    pub(crate) fn full(building: &BuildingType, records: &[LevelRecord]) -> Self {
+    #[must_use]
+    pub fn full(building: &BuildingType, records: &[LevelRecord]) -> Self {
         let full = |record: &LevelRecord| {
             let method = &building.methods[record.method as usize];
             crew(&mut None, method, Some(record))
@@ -271,13 +280,17 @@ impl Levels {
         }
     }
 
-    pub(crate) fn push(&mut self, record: LevelRecord, hands: LevelHands) {
+    /// Add a level with its people.
+    pub fn push(&mut self, record: LevelRecord, hands: LevelHands) {
         self.records.push(record);
         self.hands.push(hands);
     }
 
     /// What the herds of these levels and the work on them make in a year.
-    pub(crate) fn project(
+    ///
+    /// # Errors
+    /// Returns an error when the building does not fit the rules or an amount overflows.
+    pub fn project(
         &self,
         rules: &Rules,
         building: &BuildingType,
@@ -288,7 +301,3 @@ impl Levels {
         opening_recipes::project_herds(rules, building, levels, None, culture, calendar)
     }
 }
-
-#[cfg(test)]
-#[path = "opening_hands/tests.rs"]
-pub(crate) mod tests;

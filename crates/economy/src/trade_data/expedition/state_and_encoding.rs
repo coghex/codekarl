@@ -768,7 +768,8 @@ impl Expedition {
     }
 
     /// How many people go with it.
-    pub(crate) fn people(&self) -> u64 {
+    #[must_use]
+    pub fn people(&self) -> u64 {
         self.groups
             .iter()
             .fold(0_u64, |sum, group| sum.saturating_add(group.count))

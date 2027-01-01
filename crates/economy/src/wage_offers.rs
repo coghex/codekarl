@@ -17,7 +17,9 @@ use crate::{
     staffed_production::definition,
 };
 
-pub(crate) fn paid_share(
+/// The part of the full wage that a building pays.
+#[must_use]
+pub fn paid_share(
     pops: &[PopState],
     building: &BuildingState,
     job: &crate::ProductionJob,
@@ -52,8 +54,11 @@ pub(crate) fn paid_share(
 }
 
 /// Price every job from one building-wide expected profit per weighted place.
-#[cfg(test)]
-pub(crate) fn commit_wage_offers(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn commit_wage_offers(
     rules: &Rules,
     place: &mut PlaceState,
     land: Option<&LandCounts>,

@@ -21,7 +21,10 @@ const RENT_BASKET_DIVISOR: u128 = 20;
 /// The value, in thousandths of a value unit at the place's local prices, of one person's
 /// necessities for `days` days: the units the food target gives one person of `kind`, each
 /// valued at its local price.
-pub(super) fn rent_basket_milli(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn rent_basket_milli(
     rules: &Rules,
     place: &PlaceState,
     kind: &str,
@@ -225,8 +228,8 @@ fn rent_snapshot(
 /// # Errors
 /// Refuses malformed saved state or checked arithmetic overflow; `place` is then partly updated and
 /// the caller discards it with the rest of the monthly state.
-#[cfg(test)]
-pub(super) fn collect_monthly_rent(
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn collect_monthly_rent(
     rules: &Rules,
     place: &mut PlaceState,
     fill: &HousingFill,

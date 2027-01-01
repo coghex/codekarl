@@ -7,8 +7,12 @@ use super::{
     validate_carries_across_levels,
 };
 
-#[cfg(test)]
-pub(crate) fn monthly_pause(
+/// Pauses and reopens the levels of a place on the first of a month.
+///
+/// # Errors
+/// Returns an error for a place that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn monthly_pause(
     rules: &Rules,
     place: &mut PlaceState,
     month: u8,

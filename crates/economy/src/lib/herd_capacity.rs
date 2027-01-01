@@ -355,10 +355,10 @@ pub fn herd_maximums(
 
 /// The animals a building's herds offer above their standard levels and want below them, by species: `(offer, want)`, both zero where
 /// the building keeps no such herd. This is the one place that reads the standard level.
-pub(crate) fn herd_levels(
-    rules: &Rules,
-    building: &BuildingState,
-) -> Result<Vec<(u64, u64)>, DataError> {
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn herd_levels(rules: &Rules, building: &BuildingState) -> Result<Vec<(u64, u64)>, DataError> {
     herd_maximums(rules, building)?
         .into_iter()
         .enumerate()

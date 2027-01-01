@@ -86,8 +86,6 @@ mod opening_jobs;
 mod opening_land;
 #[path = "tests/opening_outputs.rs"]
 mod opening_outputs;
-#[path = "tests/opening_wages.rs"]
-mod opening_wages;
 #[path = "tests/owner_order.rs"]
 pub(crate) mod owner_order;
 #[path = "tests/owner_shares.rs"]
@@ -112,12 +110,8 @@ mod recruitment;
 mod satisfaction;
 #[path = "tests/seasonal_levels.rs"]
 mod seasonal_levels;
-#[path = "tests/shearing_opening.rs"]
-mod shearing_opening;
 #[path = "tests/shipped_data.rs"]
 mod shipped_data;
-#[path = "tests/shipped_levels_witness.rs"]
-mod shipped_levels_witness;
 #[path = "tests/soap.rs"]
 mod soap;
 #[path = "tests/step_errors.rs"]
@@ -144,8 +138,7 @@ mod water_and_extraction;
 mod worker_moves;
 use crate::fixtures::{FLAT, SEPTEMBER_DAY, accounting_rules, without_horses};
 use crate::fixtures::{
-    accounting_state, add_empty_comfort_profile, add_fixture_maintenance_goods,
-    daily_accounting_fixture, direct_diet_fixture, employed_place, fixture_culture, inland_pop,
+    accounting_state, daily_accounting_fixture, direct_diet_fixture, employed_place, inland_pop,
     install_fixture_herds, jobs, provisional_accounting_state, reserve_test_building,
     reserve_test_place, reserve_test_pop, stock_daily_fixture_upkeep, tiny_start_data,
 };

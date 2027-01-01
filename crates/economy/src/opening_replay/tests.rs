@@ -1,26 +1,16 @@
 use super::*;
 use crate::{
     BuildingState, Employment, LevelRecord,
-    fixtures::{good, place, shipped},
+    fixtures::{
+        good, place,
+        replay::{date, empty_fixture, farm, land},
+        shipped,
+    },
     fuel::Origin,
     swap_tests::{add_building, building_state, storehouse},
     tests::sync_levels,
 };
 use std::collections::BTreeMap;
-
-/// The common ground that the herds of a place alone on its map use in the year before.
-fn common(
-    rules: &Rules,
-    place: &PlaceState,
-    land: &LandCounts,
-    start: Date,
-) -> crate::common_grazing::Year {
-    let lands = BTreeMap::from([(place.id.clone(), land.clone())]);
-    let places = std::slice::from_ref(place);
-    crate::common_grazing::year_before(rules, places, &lands, start)
-        .unwrap()
-        .remove(0)
-}
 
 mod calendar_production;
 mod consumption;
@@ -39,27 +29,14 @@ mod owner_order;
 mod payday;
 mod protection;
 mod recipes;
-mod room_proof;
 mod salt;
 mod salt_containers;
-mod sea_catch;
 mod sharing;
 mod spoilage;
 mod stage_a;
 mod storage;
-mod whole_window;
 mod workers_part;
 mod workshop_month;
-mod year_twice;
-
-fn date(year: u16, month: u8, day: u8, hour: u8) -> Date {
-    Date {
-        year,
-        month,
-        day,
-        hour,
-    }
-}
 
 /// The building made these units in the month and still keeps them.
 fn add_make(make: &mut MonthMake, building: usize, good: usize, amount: u64) {
@@ -76,51 +53,6 @@ fn made_and_kept(rules: &Rules, place: &PlaceState, units: &[(usize, usize, u64)
         add_make(&mut make, building, good, amount);
     }
     make
-}
-
-fn land(fertility: u16) -> LandCounts {
-    LandCounts {
-        fertile_cells: 1,
-        fertility_pm: BTreeMap::from([("pasture".into(), u64::from(fertility))]),
-        ..LandCounts::default()
-    }
-}
-
-fn farm(rules: &Rules, levels: &[(&str, u32)], ground: &str) -> BuildingState {
-    let mut building = building_state(
-        rules,
-        "farm",
-        levels.iter().map(|(_, count)| count).sum(),
-        1,
-    );
-    let def = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
-    for (id, count) in levels {
-        let index = def.methods.iter().position(|m| m.id == *id).unwrap();
-        building.method_levels[index] = *count;
-    }
-    sync_levels(rules, &mut building);
-    for record in &mut building.level_records {
-        record.ground = Some(ground.into());
-    }
-    let pools = crate::level_job_pools(def, &building.method_levels).unwrap();
-    let jobs = pools
-        .iter()
-        .map(|p| (p.job.id.clone(), p.places))
-        .collect::<BTreeMap<_, _>>();
-    building.employment[0] = Employment {
-        workers: jobs.values().sum(),
-        jobs,
-        ..Employment::default()
-    };
-    building
-}
-
-fn empty_fixture(rules: &Rules, building: BuildingState) -> PlaceState {
-    let mut place = place(rules, 1);
-    place.pops[0].cells = crate::population::Population::default();
-    place.pops[0].employment = vec![building.employment[0].clone()];
-    place.buildings.push(building);
-    place
 }
 
 #[test]

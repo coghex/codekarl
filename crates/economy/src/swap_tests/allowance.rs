@@ -301,27 +301,3 @@ fn a_partner_is_not_charged_and_keeps_its_own_allowance_for_its_own_turn() {
     assert_eq!(position(&rules, &place, THIRD, "barley"), (0, 0));
     assert_eq!(position(&rules, &place, CLERGY, "white_fish"), (0, 0));
 }
-
-#[test]
-fn the_noon_step_runs_with_the_largest_building_allowance_the_rules_accept() {
-    // Two to the sixty-second ml a level is a valid number (a TOML integer): it must not stop the day at noon, whatever the levels.
-    let mut rules = hunger_rules();
-    for item in &mut rules.buildings {
-        item.market_capacity_ml_per_unit = 1 << 62;
-    }
-    rules.validate("rules").unwrap();
-    let mut state = fort(&rules);
-    for building in &mut state.places[0].buildings {
-        building.levels = 4;
-    }
-    let day = on(1, 2);
-    let ledger = run_daily_economy_with_context(
-        &rules,
-        &mut state,
-        day,
-        &BTreeMap::new(),
-        &BTreeMap::from([("fort".to_owned(), 30)]),
-        &BTreeMap::new(),
-    );
-    assert!(ledger.is_ok(), "{:?}", ledger.err());
-}

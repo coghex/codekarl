@@ -603,7 +603,7 @@ impl<'a> FoodStore<'a> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 impl FoodStore<'static> {
     /// The same in a game without cultures.
     pub(crate) fn plain(

@@ -629,7 +629,7 @@ GUARDS_CORE: tuple[Guard, ...] = (
         ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),
     Guard(
-        "crates/economy/src/clientship_tests/opening.rs",
+        "crates/economy-opening/src/lib/tests/clientship.rs",
         "economy.core",
         ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),
@@ -637,12 +637,15 @@ GUARDS_CORE: tuple[Guard, ...] = (
     Guard("crates/economy/src/culture_arrival_tests.rs", "economy.core", ("assets/game/",)),
     Guard("crates/economy/src/lumber_camp_tests.rs", "economy.core", ("assets/game/",)),
     Guard(
-        "crates/economy/src/lumber_camp_tests/camp_opening.rs", "economy.core", ("assets/game/",)
+        "crates/economy-opening/src/lumber_camp_tests/camp_opening.rs",
+        "economy.core",
+        ("assets/game/",),
     ),
     Guard(
-        "crates/economy/src/lumber_camp_tests/camp_production.rs", "economy.core", ("assets/game/",)
+        "crates/economy-world/tests/whole_day/camp_production.rs", "economy.core", ("assets/game/",)
     ),
     Guard("crates/economy/src/lumber_camp_tests/tool_inputs.rs", "economy.core", ("assets/game/",)),
+    Guard("crates/economy-opening/src/lumber_camp_tests.rs", "economy.core", ("assets/game/",)),
     Guard("crates/economy/src/ore_claims.rs", "economy.core", ("assets/game/economy.toml",)),
     Guard("crates/economy/src/ore_claims/tests.rs", "economy.core", ("assets/game/economy.toml",)),
     Guard(
@@ -695,6 +698,15 @@ GUARDS_CORE: tuple[Guard, ...] = (
             ("assets/game/economy.toml",),
         )
         for topic in ("production", "synthetic")
+    ),
+    # CK-914: the opening's own cases of iron and smithies start from the shipped rules and Ireland.
+    *(
+        Guard(
+            f"crates/economy-opening/src/lib/tests/{topic}.rs",
+            "economy.core",
+            ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
+        )
+        for topic in ("iron_start", "smithy_start")
     ),
     # CK-913: the tests of `ck-economy` that run whole days compile the step of `ck-economy-world` by path until they move out.
     Guard(

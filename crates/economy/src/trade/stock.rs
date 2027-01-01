@@ -1077,8 +1077,11 @@ pub(crate) fn fill_job_with_locks(
 
 /// Each waiting job takes again what its trader has come to hold of what it lacks, the jobs of a trader oldest first (r5 3.4). Run
 /// each noon before the exchange, at the prices the exchange begins with.
-#[cfg(test)]
-pub(crate) fn take_waiting(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn take_waiting(
     rules: &Rules,
     place: &mut PlaceState,
     prices: &[u64],

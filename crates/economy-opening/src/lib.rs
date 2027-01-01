@@ -1,0 +1,189 @@
+//! The start of the economy: how the levels of a place's buildings are chosen, who is hired, and what its people and stores begin with.
+
+#![deny(unsafe_code)]
+
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "the modules keep the names that they had below, through the root of the crate"
+    )
+)]
+use ck_economy::internal::opening::*;
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "the modules keep the names that they had below, through the root of the crate"
+    )
+)]
+use ck_economy::*;
+
+// lower modules
+use ck_economy::internal::opening::{
+    building_records, choose, expedition, fresh_food, herd, land_claims, market, meal_energy,
+    opening_hands, ownership_shares, population_moves, salting, start_formulas, storage_capacity,
+    swap, to_order, trade, wage_offers,
+};
+use ck_sim::{Date, days_in_month};
+use std::collections::BTreeMap;
+
+#[cfg(test)]
+use ck_economy::internal::testing::*;
+#[cfg(test)]
+use ck_economy::internal::{
+    manager_factor, pool_staffing, storage_keeper_claims_with_days, total_stored_goods,
+    update_daily_prices_at,
+};
+#[cfg(test)]
+use ck_economy_test_support as fixtures;
+
+#[doc(hidden)]
+pub mod internal;
+
+mod building_condition {
+    pub(crate) use ck_economy::building_condition::*;
+}
+mod clientship {
+    pub(crate) use ck_economy::clientship::*;
+}
+mod contracts {
+    pub(crate) use ck_economy::contracts::*;
+}
+mod daily_recipe {
+    pub(crate) use ck_economy::daily_recipe::*;
+    pub(crate) use ck_economy::internal::opening::daily_recipe::*;
+}
+mod food_energy {
+    pub(crate) use ck_economy::food_energy::*;
+}
+mod food_plan {
+    pub(crate) use ck_economy::food_plan::*;
+}
+mod fuel {
+    pub(crate) use ck_economy::fuel::*;
+}
+mod good_market {
+    pub(crate) use ck_economy::good_market::*;
+}
+mod opening_replay {
+    pub(crate) use ck_economy::internal::opening::opening_replay::*;
+    pub(crate) use ck_economy::opening_replay::*;
+}
+mod place_hiring {
+    pub(crate) use ck_economy::internal::opening::place_hiring::*;
+    #[cfg(test)]
+    pub(crate) use ck_economy::place_hiring::*;
+}
+mod recipe {
+    pub(crate) use ck_economy::internal::opening::recipe::*;
+}
+mod spoilage {
+    pub(crate) use ck_economy::internal::opening::spoilage::*;
+    pub(crate) use ck_economy::spoilage::*;
+}
+mod status {
+    pub(crate) use ck_economy::internal::opening::status::*;
+}
+mod supply {
+    pub(crate) use ck_economy::internal::opening::supply::*;
+    pub(crate) use ck_economy::supply::*;
+}
+mod upkeep {
+    pub(crate) use ck_economy::internal::opening::upkeep::*;
+}
+// end of lower modules
+
+#[path = "lib/herd_opening.rs"]
+mod herd_opening;
+#[cfg(test)]
+mod lumber_camp_tests;
+#[cfg(test)]
+mod noble_tests;
+mod opening;
+#[path = "lib/opening_buildings.rs"]
+mod opening_buildings;
+#[path = "lib/opening_employment.rs"]
+mod opening_employment;
+#[path = "lib/opening_free_ground.rs"]
+mod opening_free_ground;
+mod opening_fresh_food;
+#[path = "lib/opening_house_places.rs"]
+mod opening_house_places;
+#[path = "lib/opening_level_selection.rs"]
+mod opening_level_selection;
+#[path = "lib/opening_operations.rs"]
+mod opening_operations;
+#[path = "lib/opening_population.rs"]
+mod opening_population;
+#[path = "lib/opening_shearing.rs"]
+mod opening_shearing;
+#[cfg(test)]
+mod opening_tests;
+#[cfg(test)]
+mod replay_tests;
+#[path = "lib/salt_asks.rs"]
+mod salt_asks;
+mod start_levels;
+#[cfg(test)]
+mod start_levels_tests;
+#[path = "lib/start_requests.rs"]
+mod start_requests;
+#[path = "lib/starting_state_builder.rs"]
+mod starting_state_builder;
+#[path = "lib/storage_opening.rs"]
+mod storage_opening;
+#[cfg(test)]
+#[path = "lib/tests.rs"]
+mod tests;
+
+#[cfg(test)]
+use herd_opening::herd_counts;
+use herd_opening::horse_keep_chance;
+use herd_opening::opening_herds;
+use herd_opening::owned_horse_grazing;
+pub use opening::imports::{ImportReport, import_goods};
+pub use opening::{OpeningReport, run_opening};
+use opening_buildings::assign_opening_owners;
+use opening_buildings::place_camp;
+use opening_employment::fill_starting_employment;
+pub use opening_employment::reconcile_named_staff;
+use opening_free_ground::{CampsByNeed, FreeGround, camp_owner, own_level};
+use opening_house_places::place_staffing_report;
+pub use opening_house_places::{NamedPeople, OpeningPeople, opening_staffing_report};
+use opening_level_selection::Placing;
+#[cfg(test)]
+use opening_level_selection::assign_building_levels;
+use opening_level_selection::level_candidates;
+use opening_level_selection::{
+    Clothing, LaterCamps, divide_clothed, empty_crafts, stands_settled, year_of_wear,
+};
+use opening_level_selection::{Ground, KeptLevels, Opening, Site, counts_hands};
+use opening_level_selection::{
+    PlaceNeed, cheapest_pan, divide_place, has_salt_pans, with_dairy_herds,
+};
+use opening_level_selection::{keeps_sheep, kept_levels};
+pub use opening_operations::{complete_stage_a, finalize_opening_cold};
+use opening_population::EstateHousehold;
+use opening_population::labourer_household_heads;
+use opening_shearing::place_opening_shearing;
+use opening_shearing::report_unstaffed_shearers;
+use opening_shearing::settle_shearers;
+use opening_shearing::trade_food_for_opening_shearing;
+use start_levels::{Candidate, StartDemand};
+pub use start_requests::StartFuelClimate;
+pub use start_requests::StartLocation;
+use start_requests::first_payday_for_start;
+use start_requests::opening_fleece_for_payday;
+pub use start_requests::starting_state;
+pub use start_requests::starting_state_at;
+pub use start_requests::starting_state_at_seed;
+pub use start_requests::starting_state_at_seed_with_fuel_climate;
+pub use start_requests::{
+    build_structural_state, build_structural_state_with_ways, starting_state_for_opening,
+};
+use starting_state_builder::starting_state_with_payday;
+use storage_opening::OpeningTurn;
+use storage_opening::opening_storage;
+use storage_opening::starting_vacancies;
+use storage_opening::storehouse_kinds;

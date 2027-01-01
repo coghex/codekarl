@@ -393,11 +393,14 @@ fn owner_shares(
 }
 
 /// Capture all status components before the day's other phases.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
 #[expect(
     clippy::too_many_lines,
     reason = "The monthly snapshot samples every building before any pop is updated."
 )]
-pub(crate) fn sample_place(
+pub fn sample_place(
     rules: &crate::Rules,
     place: &mut crate::PlaceState,
     book: &crate::contracts::ContractBook,

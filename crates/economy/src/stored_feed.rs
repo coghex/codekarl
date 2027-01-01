@@ -16,7 +16,7 @@ use crate::{
 
 mod grain;
 mod offer;
-mod ration;
+pub(crate) mod ration;
 mod stores;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -251,7 +251,7 @@ impl OpenFeed {
         Some(())
     }
 
-    fn set(&mut self, good: u32, ticks: u64, age: u128) {
+    pub(crate) fn set(&mut self, good: u32, ticks: u64, age: u128) {
         if ticks == 0 {
             self.ticks.remove(&good);
             self.ages.set(good, 0);

@@ -62,16 +62,10 @@ impl<'a> NoonDay<'a> {
 }
 
 /// Result of running the noon market across all groups.
-pub(crate) struct NoonMarketOutcome {
+pub struct NoonMarketOutcome {
     pub(crate) segments: Vec<crate::daily_ledger::Segment>,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "Used by market tests to verify deterministic trace order."
-        )
-    )]
-    pub(crate) trace: Vec<MarketFill>,
+    /// The trades, in the order in which they were settled.
+    pub trace: Vec<MarketFill>,
 }
 
 /// Runs the noon market in three phases (CK-473 rules 5c–5d):
@@ -101,8 +95,11 @@ pub(crate) fn run_noon_market(
 }
 
 /// The noon market of no given day: nobody digs, and no home keeps fuel for the days ahead.
-#[cfg(test)]
-pub(crate) fn run_noon_market_traced(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn run_noon_market_traced(
     rules: &Rules,
     state: &mut EconomyState,
     prices: &[Vec<u64>],
@@ -114,7 +111,10 @@ pub(crate) fn run_noon_market_traced(
 }
 
 /// Run the single synthetic opening market, always departing after its exchange.
-pub(crate) fn run_opening_market(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn run_opening_market(
     rules: &Rules,
     state: &mut EconomyState,
     prices: &[Vec<u64>],

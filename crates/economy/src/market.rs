@@ -31,7 +31,7 @@ mod group_market;
 pub(crate) mod opening_and_dispatch;
 mod own_supply;
 pub(crate) mod own_workshops;
-mod prices_and_days;
+pub(crate) mod prices_and_days;
 mod repair_orders;
 
 use digging::DigDay;
@@ -56,7 +56,7 @@ pub(crate) use opening_and_dispatch::NoonDay;
 pub(crate) use opening_and_dispatch::run_noon_market;
 #[cfg(test)]
 pub(crate) use opening_and_dispatch::run_noon_market_traced;
-pub(crate) use opening_and_dispatch::run_opening_market;
+pub use opening_and_dispatch::run_opening_market;
 #[cfg(test)]
 pub(crate) use opening_and_dispatch::stage_visits;
 

@@ -653,7 +653,7 @@ fn replay_opening_history(
     clippy::too_many_lines,
     reason = "Opening validation resolves seats, parties, terms and history replay together."
 )]
-pub(crate) fn record_opening_contracts(
+pub fn record_opening_contracts(
     rules: &Rules,
     data: &ScenarioEconomy,
     state: &mut EconomyState,

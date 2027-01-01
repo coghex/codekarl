@@ -78,18 +78,23 @@ pub(crate) fn willing_price(day_price: u128, target: u128, want: u128) -> u128 {
 
 /// One settled trade recorded by a group's market, in deterministic group/settlement order.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct MarketFill {
+pub struct MarketFill {
     pub(crate) group_first_place: usize,
     pub(crate) round: usize,
     pub(crate) sale_id: usize,
     pub(crate) seller_place: usize,
-    pub(crate) seller: ParticipantKind,
-    pub(crate) buyer_place: usize,
-    pub(crate) buyer: ParticipantKind,
-    pub(crate) good: usize,
+    /// Who sold.
+    pub seller: ParticipantKind,
+    /// The place of the buyer.
+    pub buyer_place: usize,
+    /// Who bought.
+    pub buyer: ParticipantKind,
+    /// The good sold.
+    pub good: usize,
     /// What one unit fetched, in thousandths of the good's price at full condition (CK-881).
     pub(crate) pm: u16,
-    pub(crate) quantity: u64,
+    /// The units sold.
+    pub quantity: u64,
     pub(crate) price_milli: u128,
     /// What the whole deal is worth: the price of its units, or what was paid where only the bid makes the payment fair (CK-720).
     pub(crate) value_milli: u128,
@@ -98,10 +103,14 @@ pub(crate) struct MarketFill {
 
 /// Identifies a participant inside a place for trace and market logic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ParticipantKind {
+pub enum ParticipantKind {
+    /// A pop of the place, by its index.
     Pop(usize),
+    /// An expedition that visits the place.
     Caravan {
+        /// Its index among the visits of the day.
         visit_index: usize,
+        /// The number of the expedition.
         expedition_number: u64,
     },
 }

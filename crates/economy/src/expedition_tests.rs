@@ -20,15 +20,14 @@ use super::*;
 mod dispatch_wages_and_livestock;
 mod pace_and_loads;
 mod provisions_and_delays;
-mod support;
 mod teams;
 mod transfers_and_cargo;
 mod trip_lifecycle_and_map;
 mod validation_and_reload;
 mod wear_timing_and_averages;
 
-pub(crate) use support::{
+pub(crate) use super::fixtures::expeditions::{
     add_vehicle, at, cattle_trip, date_of, fixed_leg, hours, kind, run_trip, the_plan, tick,
     trip_expedition, two_places,
 };
-use support::{first_noon_plan, four_hour_road, goods, road, vehicles};
+use super::fixtures::expeditions::{first_noon_plan, four_hour_road, goods, road, vehicles};

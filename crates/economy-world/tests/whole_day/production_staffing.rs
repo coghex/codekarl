@@ -1,6 +1,8 @@
 //! Whole days: production staffing.
 
 use super::*;
+use ck_economy::internal::opening::camp_building;
+use ck_economy_opening::internal::{FreeGround, StartDemand, place_camp};
 
 #[test]
 #[expect(
@@ -483,4 +485,64 @@ fn zero_fertility_suppresses_farm_output_but_keeps_fishing_unchanged() {
         fish_carry
     );
     assert!(baseline.produced[fish] > 0 || fish_carry > 0);
+}
+
+#[test]
+fn forestry_cannot_use_todays_hardwood_as_tools() {
+    // The woodcutting of the lumber camp (CK-498): one level, ten fellers, standing where the fixture's farm did.
+    let mut rules = shipped_rules();
+    flatten_pasture(&mut rules);
+    let mut land = LandCounts {
+        land_cells: BTreeMap::from([("forest".to_owned(), 4)]),
+        ..LandCounts::default()
+    };
+    let assignment = place_camp(
+        &rules,
+        "fixture",
+        0,
+        &CampStart {
+            levels: 1,
+            owner_type: "peasant".to_owned(),
+        },
+        &mut land,
+        &mut 0,
+        &mut StartDemand::fixture(&rules, 0, 100_000_000),
+        &FarmlandQuality::uniform(1000),
+        None,
+        &mut FreeGround::default(),
+        (768, 1),
+    )
+    .unwrap();
+    let mut state = shipped_production_fixture(&rules);
+    let mut camp =
+        camp_building(&rules, state.places[0].pops.len(), assignment, "peasant").unwrap();
+    let fellers = Employment {
+        sex_jobs: BTreeMap::new(),
+        jobs: BTreeMap::from([("fellers".to_owned(), 10)]),
+        workers: 10,
+        labour: BTreeMap::new(),
+    };
+    camp.employment[0] = fellers.clone();
+    state.places[0].pops[0].employment[0] = fellers;
+    let wood = good_at(&rules, "hardwood");
+    camp.stock[wood] = 0;
+    state.places[0].buildings[0] = camp;
+    prepare_test_people(&mut state.places[0]);
+    rehydrate_market_prices(&rules, &mut state).unwrap();
+    let ledger = run_daily_economy(
+        &rules,
+        &mut state,
+        Date {
+            year: 768,
+            month: 1,
+            day: 15,
+            hour: 12,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        ledger.produced[wood], 48,
+        "missing tools halve output under CK-499"
+    );
+    assert_eq!(ledger.recipe_inputs_opened[wood], 0);
 }

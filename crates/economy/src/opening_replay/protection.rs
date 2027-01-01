@@ -5,7 +5,7 @@
 //! it is given is held. Of the fuel that homes burn nothing is reserved for a salt pan (CK-697).
 
 mod climate;
-mod household;
+pub(crate) mod household;
 
 use std::collections::{BTreeMap, BTreeSet};
 

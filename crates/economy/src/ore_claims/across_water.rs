@@ -219,7 +219,7 @@ impl<'a> LevelYear<'a> {
 }
 
 /// The boat of a class of water: the first kind of vehicle that goes on it.
-fn boat_of(rules: &Rules, class: &str) -> Option<usize> {
+pub(crate) fn boat_of(rules: &Rules, class: &str) -> Option<usize> {
     rules
         .vehicles
         .iter()

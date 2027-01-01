@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::expedition::{Delays, room_for_more};
@@ -2177,49 +2176,6 @@ impl Ways for TwoWays {
     }
 }
 
-#[derive(Default)]
-struct ParallelWays(AtomicUsize);
-
-impl Ways for ParallelWays {
-    fn neighbours(&self, a: &str, b: &str) -> bool {
-        TwoWays.neighbours(a, b)
-    }
-
-    fn destinations(&mut self, home: &str, party: &Party) -> Result<Vec<String>, String> {
-        TwoWays.destinations(home, party)
-    }
-
-    fn journey(
-        &mut self,
-        home: &str,
-        other: &str,
-        party: &Party,
-        modes: Modes,
-        way: Way,
-    ) -> Result<Option<Journey>, String> {
-        TwoWays.journey(home, other, party, modes, way)
-    }
-
-    fn concurrent_journey(&mut self) -> Option<ConcurrentJourney<'_>> {
-        Some(Box::new(|home, other, _, _, _| {
-            assert!(rayon::current_thread_index().is_some());
-            self.0.fetch_add(1, Ordering::Relaxed);
-            Ok(TwoWays::route(home, other))
-        }))
-    }
-
-    fn freeze(
-        &mut self,
-        home: &str,
-        other: &str,
-        party: &Party,
-        modes: Modes,
-        way: Way,
-    ) -> Result<Option<Journey>, String> {
-        TwoWays.freeze(home, other, party, modes, way)
-    }
-}
-
 fn tie_fixture() -> (Rules, EconomyState) {
     let mut rules = rules_with(&["ox_cart"]);
     let barley = good(&rules, "barley");
@@ -2232,118 +2188,6 @@ fn tie_fixture() -> (Rules, EconomyState) {
     let mut state = world(vec![home, first, second]);
     seed_planning_cells(&mut state);
     (rules, state)
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The tied-destination fixture compares serial and pooled live and opening choices together."
-)]
-fn destinations_tie_in_gain_and_time_on_both_pools_and_the_serial_network() {
-    let (rules, state) = tie_fixture();
-    let run = |ways: &mut dyn Ways| {
-        let mut cache = LookCache::new(state.places.len());
-        let mut observed = Observed::default();
-        let decision = Looker {
-            rules: &rules,
-            state: &state,
-            now: 240,
-            ways,
-            observer: &mut observed,
-            cache: &mut cache,
-            opening: false,
-            reason: "",
-            chosen: None,
-            rotation: None,
-        }
-        .look(0, PEASANT)
-        .unwrap();
-        let snapshots: Vec<_> = cache
-            .places
-            .into_iter()
-            .map(|slot| {
-                slot.map(|entry| {
-                    let (want, spare) = entry.snapshot.place_totals();
-                    (
-                        want.to_vec(),
-                        spare.to_vec(),
-                        entry.snapshot.funded_orders().clone(),
-                    )
-                })
-            })
-            .collect();
-        (decision, observed, snapshots)
-    };
-    let serial = run(&mut TwoWays);
-    let Some(Decision::Trade(plan)) = &serial.0 else {
-        panic!("fixture chose no trip: {:?}", serial.1);
-    };
-    assert_eq!(
-        plan.destination, 2,
-        "a-place wins over the identical z-place"
-    );
-    assert_eq!(
-        serial
-            .1
-            .events
-            .iter()
-            .filter(|&&event| event == LookEvent::Destination)
-            .count(),
-        2
-    );
-    assert_eq!(serial.1.trace.len(), 1);
-    assert!(serial.2.iter().all(Option::is_some));
-    for threads in [1, 8] {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap();
-        let parallel = pool.install(|| {
-            let mut ways = ParallelWays::default();
-            let result = run(&mut ways);
-            assert!(ways.0.load(Ordering::Relaxed) > 0);
-            result
-        });
-        assert_eq!(serial, parallel);
-    }
-    let first_looks = |ways: &mut dyn Ways| {
-        let mut state = state.clone();
-        let handoff = crate::fixtures::no_imports(&rules, &mut state);
-        let first = ck_sim::GameTime::from_date(ck_sim::Date {
-            year: 768,
-            month: 10,
-            day: 9,
-            hour: 6,
-        })
-        .unwrap()
-        .hours();
-        let mut observed = Observed::default();
-        let report = crate::run_opening(
-            &rules,
-            &mut state,
-            &handoff,
-            None,
-            first,
-            42,
-            ways,
-            &mut observed,
-        )
-        .unwrap();
-        (report, state, observed)
-    };
-    let serial_opening = first_looks(&mut TwoWays);
-    assert!(serial_opening.2.events.contains(&LookEvent::Destination));
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(8)
-        .build()
-        .unwrap();
-    let parallel_opening = pool.install(|| {
-        let mut ways = ParallelWays::default();
-        let result = first_looks(&mut ways);
-        assert!(ways.0.load(Ordering::Relaxed) > 0);
-        result
-    });
-    assert_eq!(serial_opening, parallel_opening);
 }
 
 #[test]

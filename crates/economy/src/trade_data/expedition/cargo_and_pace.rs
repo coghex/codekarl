@@ -247,7 +247,8 @@ pub(crate) fn first_fit(rooms: &mut [Room], item: &Item) -> Option<Vec<(usize, u
 }
 
 /// Which species index an animal good is, if it is one.
-pub(crate) fn species_of(rules: &Rules, good: usize) -> Option<usize> {
+#[must_use]
+pub fn species_of(rules: &Rules, good: usize) -> Option<usize> {
     let id = &rules.goods.get(good)?.id;
     rules
         .herd_species
@@ -439,7 +440,8 @@ pub(super) fn leg_load<'a>(
 }
 
 /// How many more units of one good the carriers' summed room could take.
-pub(crate) fn room_for_more(
+#[must_use]
+pub fn room_for_more(
     rules: &Rules,
     vehicles: &[ExpeditionVehicle],
     people: u64,

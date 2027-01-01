@@ -103,7 +103,7 @@ impl Worked {
 
 /// The parts of all buildings of a place, and the food its workers were paid.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct WorkersPart {
+pub struct WorkersPart {
     /// The calories of a unit of each good. A good without any is no food and has no part.
     kcal: Vec<u64>,
     /// None for a building without a worker's home.
@@ -112,7 +112,11 @@ pub(super) struct WorkersPart {
 }
 
 impl WorkersPart {
-    pub(super) fn new(rules: &Rules, place: &PlaceState) -> Result<Self, DataError> {
+    /// The parts before the first day of the year.
+    ///
+    /// # Errors
+    /// Returns an error for a place that does not fit the rules.
+    pub fn new(rules: &Rules, place: &PlaceState) -> Result<Self, DataError> {
         let crews = place.buildings.iter().enumerate().map(|(index, building)| {
             let (owners, _) = owner_shares_readonly(place, index)?;
             if building.abandoned {

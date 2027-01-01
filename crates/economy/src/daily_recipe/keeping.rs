@@ -27,7 +27,7 @@ impl Hour {
 }
 
 /// Whether a recipe's main input from stock is fresh food and it makes food that is not. A by-product does not decide it.
-pub(crate) fn is_keeping(rules: &Rules, recipe: &Recipe) -> bool {
+pub fn is_keeping(rules: &Rules, recipe: &Recipe) -> bool {
     let makes_kept_food = recipe.outputs_milli.keys().any(|id| {
         let made = rules.goods.iter().find(|good| good.id == *id);
         made.is_some_and(|good| good.kcal > 0 && !is_fresh(good))

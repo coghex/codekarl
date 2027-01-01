@@ -1156,7 +1156,11 @@ impl EconomyState {
     }
 }
 
-pub(super) fn select_provisional_release(
+/// Which of a pop's people leave a job first, in a start that is not settled.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn select_provisional_release(
     rules: &Rules,
     place: &PlaceState,
     pop_index: usize,

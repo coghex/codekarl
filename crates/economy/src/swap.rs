@@ -4,7 +4,7 @@
 
 use crate::animal_lots::{AnimalLot, Stand};
 use crate::food_lots::{KeptAgain, PlaceFood};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 use crate::food_plan::short_of_food;
 use crate::{
     DataError, EconomyState, PlaceState, Rules, comfort_groups, fuel, live_species, missing_data,
@@ -33,8 +33,8 @@ pub(crate) type HerdWants = Vec<Vec<Vec<u64>>>;
 ///
 /// # Errors
 /// The first data error, leaving `state` partly changed: the caller works on a copy.
-#[cfg(test)]
-pub(crate) fn run_daily_swaps(rules: &Rules, state: &mut EconomyState) -> Result<(), DataError> {
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn run_daily_swaps(rules: &Rules, state: &mut EconomyState) -> Result<(), DataError> {
     let prices: Vec<_> = state
         .places
         .iter()
@@ -43,7 +43,7 @@ pub(crate) fn run_daily_swaps(rules: &Rules, state: &mut EconomyState) -> Result
     run_daily_swaps_at_prices(rules, state, &prices)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) fn run_daily_swaps_at_prices(
     rules: &Rules,
     state: &mut EconomyState,
@@ -64,8 +64,11 @@ pub(crate) fn run_neighbour_swaps_at_prices(
 }
 
 /// The noon market at every place, with expeditions arrived by 11:00 taking part at their destination.
-#[cfg(test)]
-pub(crate) fn run_noon_exchange(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn run_noon_exchange(
     rules: &Rules,
     state: &mut EconomyState,
     prices: &[Vec<u64>],
@@ -76,7 +79,7 @@ pub(crate) fn run_noon_exchange(
 }
 
 /// The same noon market using a caller-frozen place inventory view.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) fn run_noon_exchange_with_locks(
     rules: &Rules,
     state: &mut EconomyState,
@@ -116,7 +119,7 @@ pub(crate) struct Position {
 
 /// A pop's position for a good: the holding is its store plus its storehouse account, the target the one its orders use. The exchange
 /// keeps the same figures in its [`Book`]; this reads them afresh from the place.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) fn pop_position(
     rules: &Rules,
     place: &PlaceState,
@@ -237,14 +240,14 @@ impl MarketStockFlow {
 }
 
 impl Book {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     fn new(rules: &Rules, place: &PlaceState, opening: &[u64]) -> Result<Self, DataError> {
         Self::new_with(rules, place, opening, &[])
     }
 
     /// The day's book with a row after the pops' for each waiting expedition: what it holds to trade is its holding and what it is to
     /// bring home its want, so the shares and the sizes of a swap read it as they read a pop (T45).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     fn new_with(
         rules: &Rules,
         place: &PlaceState,
@@ -254,7 +257,7 @@ impl Book {
         Self::new_with_taste(rules, place, opening, visits, None)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     fn new_with_taste(
         rules: &Rules,
         place: &PlaceState,
@@ -265,7 +268,7 @@ impl Book {
         Self::new_with_views(rules, place, place, opening, visits, taste, None)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     fn new_with_views(
         rules: &Rules,
         place: &PlaceState,
@@ -1204,7 +1207,7 @@ pub(crate) struct HouseholdMarket {
 /// Cached resident-only (`visitors = 0`) market snapshot for one place within a look pass (CK-532).
 /// Never passed to live exchanges with visiting traders (which construct `BuildingParts` with
 /// `visits.len()` visitor rows).
-pub(crate) struct PlaceMarketSnapshot {
+pub struct PlaceMarketSnapshot {
     book: Book,
     parts: BuildingParts,
     want: Vec<u128>,
@@ -1300,11 +1303,18 @@ impl PlaceMarketSnapshot {
         &self.households
     }
 
-    pub(crate) fn place_totals(&self) -> (&[u128], &[u128]) {
+    /// The wants and the spare of the whole place, by good.
+    #[must_use]
+    pub fn place_totals(&self) -> (&[u128], &[u128]) {
         (&self.want, &self.spare)
     }
 
-    pub(crate) fn funded_orders(&self) -> &crate::budget::FundedOrders {
+    /// The orders that the homes can pay for.
+    ///
+    /// # Panics
+    /// Panics for a snapshot without its orders, which is never built.
+    #[must_use]
+    pub fn funded_orders(&self) -> &crate::budget::FundedOrders {
         self.book
             .funded
             .as_ref()
@@ -1395,12 +1405,12 @@ pub(crate) fn place_totals_with_locks(
 
 /// One pop's position for every good as the exchange counts it, without what its jobs lack (which is not a want of its own): what it
 /// wants (a deficit against its target) and what it can offer (its spare and its shares of the buildings'), and whether it is hungry
-/// (under [`crate::food_plan::FOOD_DAYS_KEPT`] days of food, rule 18).
-pub(crate) struct TraderView {
+/// (under `crate::food_plan::FOOD_DAYS_KEPT` days of food, rule 18).
+pub struct TraderView {
     /// The deficit against its target, by good.
-    pub(crate) deficit: Vec<u128>,
+    pub deficit: Vec<u128>,
     /// The target, by good.
-    pub(crate) target: Vec<u128>,
+    pub target: Vec<u128>,
     /// The target its own prices are reckoned with in the market, by good ([`Book::price_target`]).
     pub(crate) price_target: Vec<u128>,
     /// What it could offer, by good.
@@ -1422,7 +1432,11 @@ pub(crate) fn trader_view(
     trader_view_with_taste(rules, place, pop, None)
 }
 
-pub(crate) fn trader_view_with_taste(
+/// What a pop knows of its place when it trades, with the tastes of its culture where they are given.
+///
+/// # Errors
+/// Returns an error when the saved state of the pop or the place does not fit the rules.
+pub fn trader_view_with_taste(
     rules: &Rules,
     place: &PlaceState,
     pop: usize,

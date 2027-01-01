@@ -6,7 +6,9 @@ use super::{
     missing_data, pool_staffing,
 };
 
-pub(super) fn seasonal_accounts(
+/// The empty accounts of a level for the crops of its method that are paid by the season.
+#[must_use]
+pub fn seasonal_accounts(
     rules: &Rules,
     building: &BuildingType,
     method: &Method,
@@ -19,7 +21,11 @@ pub(super) fn seasonal_accounts(
         .collect()
 }
 
-pub(super) fn seed_unpaid_work(
+/// Give each level at the start the work that its people have put into the crops of the season and that no harvest has paid yet.
+///
+/// # Errors
+/// Returns an error when the rules lack a building or a season, or a number overflows.
+pub fn seed_unpaid_work(
     rules: &Rules,
     pops: &[PopState],
     buildings: &mut [BuildingState],
@@ -212,7 +218,9 @@ pub fn farmed_suitability(
         .sum()
 }
 
-pub(super) fn method_suitability_pm(
+/// How well the ground suits a method, in parts of a thousand.
+#[must_use]
+pub fn method_suitability_pm(
     rules: &Rules,
     building: &BuildingType,
     method: &Method,
@@ -243,7 +251,9 @@ pub(super) fn method_suitability_pm(
     u16::try_from(suitability).unwrap_or(0)
 }
 
-pub(super) fn production_season<'a>(method: &Method, good: &'a str) -> &'a str {
+/// The name of the season in which a method makes a good: that of its resource, or of all grain for a kind of grain, else that of the good.
+#[must_use]
+pub fn production_season<'a>(method: &Method, good: &'a str) -> &'a str {
     match method.resource.as_str() {
         "clay" => "clay",
         "fieldstone" => "stone",

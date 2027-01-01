@@ -20,6 +20,12 @@ use super::{
 };
 
 #[cfg(any(test, feature = "test-fixtures"))]
+pub mod expeditions;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod islands;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod nobles;
+#[cfg(any(test, feature = "test-fixtures"))]
 mod places;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use places::{
@@ -28,6 +34,10 @@ pub use places::{
 };
 #[cfg(any(test, feature = "test-fixtures"))]
 mod production;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod replay;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod swaps;
 #[cfg(any(test, feature = "test-fixtures"))]
 mod synthetic;
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -98,7 +108,7 @@ pub fn daily_water_factor_sum(
 }
 
 /// Gives a food so much of every nutrient that a home that eats a little of it lacks none, and takes no helping before the keeper.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub fn enrich(rules: &mut Rules, id: &str) {
     let food = good(rules, id);
     let food = &mut rules.goods[food];
@@ -789,8 +799,8 @@ pub fn save_fixture_prices(state: &mut EconomyState) {
 }
 
 /// The shipped rules as they were before grain was ground (CK-877), for the cases that compare the goods of older rules.
-#[cfg(test)]
-pub(crate) fn without_milling(mut rules: Rules) -> Rules {
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn without_milling(mut rules: Rules) -> Rules {
     // Hay came after them, and no animal eats from the stores without the husks (CK-887).
     const GROUND: [&str; 4] = ["oatmeal", "barley_flour", "husks", "hay"];
     rules.animal_feed = crate::stored_feed::AnimalFeed::default();
@@ -824,6 +834,11 @@ pub(crate) fn without_byproducts(rules: &mut Rules) {
         method.byproducts.clear();
         method.weight_byproducts.clear();
     }
+}
+
+/// The rules as every forecast takes them, with the work to order set apart (CK-877), for a test that asks for a forecast itself.
+pub fn forecast_rules(rules: &Rules) -> &Rules {
+    rules.judging()
 }
 
 /// A place's annual estimate, in thousandths of a load, of the tools-class good its forestry levels make, at the staffing the place
@@ -891,33 +906,20 @@ pub fn opening_forestry_estimate_milli(
     Ok(u128::try_from((total * BigInt::from(1000)).to_integer()).unwrap_or(0))
 }
 
-/// Historical handoff for a hand-built test state with no opening imports.
-#[must_use]
-pub fn no_imports(rules: &Rules, state: &mut EconomyState) -> crate::opening_replay::StageAHandoff {
-    // Hand-built trading fixtures provide current prices, but formerly did
-    // not need a month-opening vector until settling prices. Imports need
-    // all three derived vectors before that step, as a Stage A result has.
-    for place in &mut state.places {
-        if place.month_opening_prices_milli.is_empty() {
-            place
-                .month_opening_prices_milli
-                .clone_from(&place.prices_milli);
-        }
-    }
-    crate::opening_replay::StageAHandoff {
-        rule_version: crate::opening_replay::OPENING_STOCKS_RULE_VERSION,
-        places: state
-            .places
-            .iter()
-            .map(|place| crate::opening_replay::StageAPlace {
-                place_id: place.id.clone(),
-                gross_produced: vec![0; rules.goods.len()],
-                export_surplus: vec![0; rules.goods.len()],
-            })
-            .collect(),
-        staffing: Vec::new(),
-        herds: Vec::new(),
-    }
+/// The start that the scenario of Ireland in 768 writes.
+pub fn shipped_scenario() -> crate::ScenarioEconomy {
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    crate::ScenarioEconomy::load(assets.join("scenarios/ireland-768/economy.toml")).unwrap()
+}
+
+#[cfg(any(test, feature = "test-fixtures"))]
+/// So many grams of a good lying open, with the part of a tick that they have lost.
+pub fn lying(rules: &Rules, good: usize, grams: u64, age: u128) -> crate::stored_feed::OpenFeed {
+    let ticks = u128::from(grams) * crate::stored_feed::ration::TICKS_PER_G;
+    assert!(rules.goods[good].weight_g > 0);
+    let mut feed = crate::stored_feed::OpenFeed::default();
+    feed.set(u32::try_from(good).unwrap(), ticks.try_into().unwrap(), age);
+    feed
 }
 
 /// Clear one physical good from a test place, preserving unrelated goods and
@@ -962,8 +964,8 @@ pub fn clear_fixture_pop_stock(pop: &mut PopState) {
 }
 
 /// A smithy of one level with a full year of everything it wants, owned by this household (CK-802).
-#[cfg(test)]
-pub(crate) fn full_smithy(rules: &Rules, place: &mut PlaceState, pop: usize) -> usize {
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn full_smithy(rules: &Rules, place: &mut PlaceState, pop: usize) -> usize {
     let mut smithy =
         crate::craft_workshop(rules, place.pops.len(), "smithy", 1, Some("isles".into())).unwrap();
     smithy.opening_owner = Some(u32::try_from(pop).unwrap());
@@ -982,8 +984,8 @@ pub(crate) fn full_smithy(rules: &Rules, place: &mut PlaceState, pop: usize) -> 
 }
 
 /// What a building's plan keeps and wants at the place's prices.
-#[cfg(test)]
-pub(crate) fn building_wants(
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn building_wants(
     rules: &Rules,
     place: &PlaceState,
     building: usize,
@@ -995,8 +997,8 @@ pub(crate) fn building_wants(
 }
 
 /// How many handles a smithy still needs for its year, in thousandths rounded up.
-#[cfg(test)]
-pub(crate) fn handles_needed(rules: &Rules, place: &PlaceState, shop: usize) -> u64 {
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn handles_needed(rules: &Rules, place: &PlaceState, shop: usize) -> u64 {
     let plan = building_wants(rules, place, shop);
     let need = plan
         .choices
@@ -1006,8 +1008,8 @@ pub(crate) fn handles_needed(rules: &Rules, place: &PlaceState, shop: usize) -> 
 }
 
 /// Leaves a smithy with so little wood and bone that it needs this many handles, or less than one fewer.
-#[cfg(test)]
-pub(crate) fn handles_short(rules: &Rules, place: &mut PlaceState, shop: usize, handles: u64) {
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn handles_short(rules: &Rules, place: &mut PlaceState, shop: usize, handles: u64) {
     let [wood, bone] = ["hardwood", "bone"].map(|id| good(rules, id));
     place.buildings[shop].stock[wood] = 0;
     place.buildings[shop].stock[bone] = 0;

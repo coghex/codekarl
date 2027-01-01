@@ -9,12 +9,16 @@ use super::{
     storehouse_physical_stock_checked, sum_world_stock, total_stored_goods, value_at_price, wages,
 };
 
+/// Pays one fee out of a pop's goods.
+///
+/// # Errors
+/// Returns an error for stock that does not fit the rules.
 #[expect(
     clippy::too_many_arguments,
     reason = "The local prices and month index belong to the atomic fee accounting step."
 )]
-#[cfg(test)]
-pub(super) fn pay_storehouse_fee(
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn pay_storehouse_fee(
     rules: &Rules,
     place_id: &str,
     prices_milli: &[u64],
@@ -45,7 +49,7 @@ pub(super) fn pay_storehouse_fee(
     clippy::too_many_arguments,
     reason = "The fee step shares the live state and its estate-lock snapshot."
 )]
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn pay_storehouse_fee_with_locks(
     rules: &Rules,
     place_id: &str,
@@ -430,8 +434,12 @@ pub fn storage_keeper_claims_with_days(
     Ok(claims)
 }
 
-#[cfg(test)]
-pub(super) fn charge_storehouse_fees(
+/// Charges the month's fee for what the pops keep in the place's storehouses.
+///
+/// # Errors
+/// Returns an error for accounts that do not fit the place.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn charge_storehouse_fees(
     rules: &Rules,
     state: &mut EconomyState,
     month_index: usize,

@@ -501,3 +501,171 @@ fn shipped_seasons_drive_grain_apples_fish_and_herd_births() {
         );
     }
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "This literal vector pins each herd formula and the June-only wool output in one monthly fixture."
+)]
+fn roomless_herds_die_without_automatic_products_or_slaughter() {
+    let mut rules = tiny_rules();
+    for id in ["beef", "pork", "mutton", "cow_milk", "wool", "hides"] {
+        rules.goods.push(Good {
+            unmilled_kcal: 0,
+            spoil_ppm: 0,
+            category: "grain".to_owned(),
+            learn_pm: 50,
+            kcal: 0,
+            protein_g: 0,
+            vitamin_c_mg: 0,
+            vitamin_a_ug: 0,
+            iron_mg: 0,
+            iodine_ug: 0,
+            vitamin_d_ug: 0,
+            calcium_mg: 0,
+
+            id: id.to_owned(),
+            tags: Vec::new(),
+            supplies: BTreeMap::new(),
+            unit: "unit".to_owned(),
+            weight_g: 1,
+            volume_ml: 1,
+            stacked_outside: false,
+            stack_spoil_ppm: None,
+            clothing_person_days: 0,
+            necessities_centi: 0,
+            niceties_centi: 0,
+            luxuries_centi: 0,
+            base_price: 100,
+            pop_limit_milli: 1_000_000,
+        });
+    }
+    rules.buildings[0].methods[0]
+        .annual_output
+        .insert("food".to_owned(), 0);
+    rules.seasons.insert(
+        "food".to_owned(),
+        [1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0].into(),
+    );
+    rules.seasons.insert(
+        "herd_births".to_owned(),
+        [1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0].into(),
+    );
+    rules.seasons.insert(
+        "cow_milk".to_owned(),
+        [1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0].into(),
+    );
+    rules.seasons.insert(
+        "wool".to_owned(),
+        [0, 0, 0, 0, 1000, 0, 0, 0, 0, 0, 0, 0].into(),
+    );
+    install_fixture_herds(&mut rules);
+    rules.buildings[0].methods[0]
+        .annual_output
+        .insert("cow_milk".into(), 0);
+    let (mut state, _) = starting_state(
+        &rules,
+        &tiny_start_data(),
+        &[StartLocation {
+            id: "fort".to_owned(),
+            kind: "ringfort".to_owned(),
+            size: 1,
+            latitude_e4: 530_000,
+            land: LandCounts {
+                land_cells: BTreeMap::from([("pasture".to_owned(), 2)]),
+                fertility_pm: BTreeMap::from([("pasture".to_owned(), 2000)]),
+                fertile_cells: 2,
+                fertile_cells_by_terrain: BTreeMap::new(),
+                sea: 0,
+                ..Default::default()
+            },
+        }],
+        10,
+    )
+    .unwrap();
+    let farm = state.places[0]
+        .buildings
+        .iter_mut()
+        .find(|building| building.kind == "farm")
+        .unwrap();
+    farm.herds = vec![20, 12, 1];
+    farm.herd_birth_carries = vec![999_999_999_999; 3];
+    farm.herd_death_carries = vec![11_999; 3];
+
+    let january = run_closing_payday(
+        &rules,
+        &mut state,
+        Date {
+            year: 768,
+            month: 1,
+            day: 1,
+            hour: 12,
+        },
+    )
+    .unwrap();
+    assert_eq!(january.herd_births, [0, 0, 0]);
+    assert_eq!(january.herd_deaths, [2, 2, 1]);
+    assert_eq!(january.herd_slaughter, [0, 0, 0]);
+    assert_eq!(january.herds_after, [18, 10, 0]);
+    let output = &january.produced;
+    assert_eq!(
+        output[rules
+            .goods
+            .iter()
+            .position(|good| good.id == "beef")
+            .unwrap()],
+        0
+    );
+    assert_eq!(
+        output[rules
+            .goods
+            .iter()
+            .position(|good| good.id == "pork")
+            .unwrap()],
+        0
+    );
+    assert_eq!(
+        output[rules
+            .goods
+            .iter()
+            .position(|good| good.id == "hides")
+            .unwrap()],
+        0
+    );
+    assert_eq!(
+        output[rules
+            .goods
+            .iter()
+            .position(|good| good.id == "cow_milk")
+            .unwrap()],
+        0
+    );
+    assert_eq!(
+        output[rules
+            .goods
+            .iter()
+            .position(|good| good.id == "wool")
+            .unwrap()],
+        0
+    );
+
+    let june = run_closing_payday(
+        &rules,
+        &mut state,
+        Date {
+            year: 768,
+            month: 6,
+            day: 1,
+            hour: 12,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        june.produced[rules
+            .goods
+            .iter()
+            .position(|good| good.id == "wool")
+            .unwrap()],
+        0
+    );
+}

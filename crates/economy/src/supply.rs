@@ -12,7 +12,7 @@ use crate::{
     fuel, missing_data, recipe,
 };
 
-mod group;
+pub(crate) mod group;
 
 /// Runtime identity for one immutable set of rules; never serialized.
 #[derive(Debug, Default)]
@@ -422,8 +422,11 @@ struct BuildingTargets {
 }
 
 /// Look up the same planner result for the exact building view at this read.
-#[cfg(test)]
-pub(crate) fn cached_plan(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn cached_plan(
     rules: &Rules,
     place: &crate::PlaceState,
     index: usize,
@@ -1086,7 +1089,10 @@ pub(crate) use planning::repairs_first;
 use planning::units_alone;
 pub(crate) use planning::work_tool;
 
-pub(crate) use walk::{Claims, Walked, claimed_stock, walk_purposes};
+pub(crate) use walk::Claims;
+pub use walk::Walked;
+pub(crate) use walk::claimed_stock;
+pub use walk::walk_purposes;
 
 pub use targets::annual_targets;
 use targets::annual_targets_parts;

@@ -30,7 +30,10 @@ fn next(mut date: Date) -> Date {
 }
 
 /// The days of the calendar year before `start`, in their order.
-pub(crate) fn window(start: Date) -> Result<Vec<Date>, DataError> {
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn window(start: Date) -> Result<Vec<Date>, DataError> {
     let days = ck_sim::days_in_month(start.year, start.month)
         .map_err(|_| error("invalid scenario start date"))?;
     if start.day == 0 || start.day > days || start.hour > 23 {

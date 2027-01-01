@@ -857,7 +857,10 @@ pub(super) fn resolve_all_shares(
 }
 
 /// Place a pop's surplus as far as it goes and return what is lost.
-pub(super) fn route_pop_surplus(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn route_pop_surplus(
     rules: &Rules,
     alms: &AlmsDay,
     pops: &mut [PopState],

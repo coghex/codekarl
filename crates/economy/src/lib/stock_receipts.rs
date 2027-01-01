@@ -10,7 +10,10 @@ use super::{
 
 /// How much of `offered` a pop's store (its stock `stock`, for `people` people) takes: the good's per-person limit and the store's
 /// volume, as every receipt checks them.
-pub(super) fn pop_store_limits(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn pop_store_limits(
     rules: &Rules,
     people: u64,
     good_index: usize,
@@ -29,14 +32,18 @@ pub(super) fn pop_store_limits(
 
 /// What the room of a home's store depends on beside its stock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct HomeSize {
+pub struct HomeSize {
     pub(super) people: u64,
     /// The volume of the feed that lies open in its store (CK-887).
     pub(super) open_ml: u128,
 }
 
 impl HomeSize {
-    pub(super) fn of(rules: &Rules, pop: &PopState) -> Result<Self, DataError> {
+    /// The size of the home of `pop`.
+    ///
+    /// # Errors
+    /// Returns an error when the number of its people or the volume of its open feed overflows.
+    pub fn of(rules: &Rules, pop: &PopState) -> Result<Self, DataError> {
         let people = pop.workers.checked_add(pop.dependents);
         Ok(Self {
             people: people
@@ -58,14 +65,18 @@ impl HomeSize {
 }
 
 /// A home with no feed open. Only cases that have none may leave it out.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 impl From<u64> for HomeSize {
     fn from(people: u64) -> Self {
         Self { people, open_ml: 0 }
     }
 }
 
-pub(super) fn pop_store_accepts(
+/// How much of `offered` a home has room for, by its limit for the good and by its space.
+///
+/// # Errors
+/// Returns an error when the good or the stock does not fit the rules.
+pub fn pop_store_accepts(
     rules: &Rules,
     home: impl Into<HomeSize>,
     stock: &[u64],
@@ -92,7 +103,11 @@ pub(super) fn pop_occupied_stock<'a>(
     Ok(Cow::Borrowed(&pop.stock))
 }
 
-pub(super) fn receive_pop(
+/// Put a good into the store of a home and give what found no room.
+///
+/// # Errors
+/// Returns an error when the good or the stock does not fit the rules, or a number overflows.
+pub fn receive_pop(
     rules: &Rules,
     pop: &mut PopState,
     good_index: usize,
@@ -113,7 +128,11 @@ pub(super) fn receive_pop(
     Ok(offered - accepted)
 }
 
-pub(super) fn receive_building(
+/// Put a good into the store of a building and give what found no room.
+///
+/// # Errors
+/// Returns an error when the good or the store does not fit the rules, or a number overflows.
+pub fn receive_building(
     rules: &Rules,
     building: &mut BuildingState,
     good_index: usize,
@@ -122,7 +141,11 @@ pub(super) fn receive_building(
     receive_building_with_caps(rules, building, good_index, offered, &LiveCaps)
 }
 
-pub(super) fn receive_building_with_caps(
+/// Puts goods into a building's store, by the caps given, and returns what did not fit.
+///
+/// # Errors
+/// Returns an error for stock that does not fit the rules.
+pub fn receive_building_with_caps(
     rules: &Rules,
     building: &mut BuildingState,
     good_index: usize,
@@ -275,7 +298,11 @@ pub(super) fn own_store_room_without(
     left.own_make_accepts(rules, building, good, u64::MAX, &LiveCaps)
 }
 
-pub(super) fn receive_storehouse(
+/// Put a good into a storehouse, on the account of a pop or on the common one, and give what found no room.
+///
+/// # Errors
+/// Returns an error when the accounts are missing or do not fit the rules, or a number overflows.
+pub fn receive_storehouse(
     rules: &Rules,
     building: &mut BuildingState,
     account_pop: Option<usize>,
@@ -285,7 +312,11 @@ pub(super) fn receive_storehouse(
     receive_storehouse_with_caps(rules, building, account_pop, good_index, offered, &LiveCaps)
 }
 
-pub(super) fn receive_storehouse_with_caps(
+/// Puts goods into a storehouse, by the caps given, and returns what did not fit.
+///
+/// # Errors
+/// Returns an error for stock that does not fit the rules.
+pub fn receive_storehouse_with_caps(
     rules: &Rules,
     building: &mut BuildingState,
     account_pop: Option<usize>,
@@ -411,7 +442,11 @@ fn ordinary_make_accepts(
     room_by_cap_and_volume(rules, &stock, good, cap, capacity, None, offered)
 }
 
-pub(super) fn receive_own_make_with_caps(
+/// Puts what a building made into its own store, by the caps given, and returns what did not fit.
+///
+/// # Errors
+/// Returns an error for stock that does not fit the rules.
+pub fn receive_own_make_with_caps(
     rules: &Rules,
     building: &mut BuildingState,
     good: usize,
@@ -455,7 +490,7 @@ pub(super) fn receive_own_make_with_caps(
 
 /// Today's projected physical holdings. Personal accounts stay borrowed from
 /// the original building; only communal stock receives the day's receipts.
-pub(super) struct ProjectedStock {
+pub struct ProjectedStock {
     pub(super) stock: Vec<u64>,
     pub(super) communal: Option<Vec<u64>>,
 }
@@ -471,7 +506,11 @@ impl ProjectedStock {
         Ok(())
     }
 
-    pub(super) fn building_accepts(
+    /// How much of an offer a building has room for.
+    ///
+    /// # Errors
+    /// Returns an error for a place that does not fit the rules.
+    pub fn building_accepts(
         &self,
         rules: &Rules,
         building: &BuildingState,
@@ -485,7 +524,11 @@ impl ProjectedStock {
         ordinary_building_accepts(rules, building, &self.stock, good, offered, caps)
     }
 
-    pub(super) fn storehouse_accepts(
+    /// How much of an offer a storehouse has room for.
+    ///
+    /// # Errors
+    /// Returns an error for a place that does not fit the rules.
+    pub fn storehouse_accepts(
         &self,
         rules: &Rules,
         building: &BuildingState,
@@ -528,7 +571,11 @@ impl ProjectedStock {
         Ok(accepted)
     }
 
-    pub(super) fn own_make_accepts(
+    /// How much of its own make a building has room for.
+    ///
+    /// # Errors
+    /// Returns an error for a place that does not fit the rules.
+    pub fn own_make_accepts(
         &self,
         rules: &Rules,
         building: &BuildingState,
@@ -551,7 +598,11 @@ impl ProjectedStock {
     }
 }
 
-pub(super) fn storehouse_physical_stock_checked(
+/// What lies in a storehouse over all its accounts.
+///
+/// # Errors
+/// Returns an error when an account does not fit the goods or a sum overflows.
+pub fn storehouse_physical_stock_checked(
     rules: &Rules,
     accounts: &StorehouseAccounts,
 ) -> Result<Vec<u64>, DataError> {

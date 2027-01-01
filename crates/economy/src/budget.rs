@@ -49,8 +49,9 @@ impl Destination {
     }
 }
 
+/// One line of what a home orders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Want {
+pub struct Want {
     pub(super) tier: usize,
     pub(super) units: u128,
     pub(super) value: u128,
@@ -516,7 +517,7 @@ fn heat_reference(rules: &Rules, destination: Destination) -> Option<(usize, u12
         })
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 type FoodTargets = Vec<Vec<u128>>;
 pub(crate) type FundedOrders = Vec<Vec<Want>>;
 
@@ -597,7 +598,7 @@ pub(crate) fn building_plan_for_view(
 /// What a building sets aside and wants to buy, before anyone's budget or its own room limits it, or nothing for one that does not
 /// stand.
 /// The building's `view` is left as the stock those wants were planned from.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) fn building_plan(
     rules: &Rules,
     place: &PlaceState,
@@ -1025,7 +1026,7 @@ fn prepare_budget_pop_order(
 /// computed alongside them, for reuse by resident-only market snapshots (CK-532).
 pub(super) struct OrdersWithParts {
     pub(super) funded: FundedOrders,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(super) food_by_pop: FoodTargets,
     pub(super) pop_preps: Vec<PopOrderPrep>,
     pub(super) herds: Vec<Vec<Vec<u64>>>,
@@ -1036,8 +1037,12 @@ pub(super) struct OrdersWithParts {
     pub(super) plans: Vec<PaidPlan>,
 }
 
-#[cfg(test)]
-pub(super) fn orders_with_views(
+/// What the homes of a place order, and the food each of them is to have.
+///
+/// # Errors
+/// Returns an error for a place that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn orders_with_views(
     rules: &Rules,
     place: &PlaceState,
     supply: &PlaceState,
@@ -1099,7 +1104,7 @@ pub(super) fn orders_with_views_and_parts(
     let mut precomputed = precomputed_pops.map(Vec::into_iter);
     let mut pop_preps = Vec::with_capacity(place.pops.len());
     let mut result = Vec::with_capacity(place.pops.len());
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     let mut food_by_pop = Vec::with_capacity(place.pops.len());
     let mut budgets = Vec::with_capacity(place.pops.len());
     for (pop_index, pop) in place.pops.iter().enumerate() {
@@ -1281,7 +1286,7 @@ pub(super) fn orders_with_views_and_parts(
         }
         result.push(rows);
         budgets.push(budget);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-fixtures"))]
         food_by_pop.push(prep.food_targets.clone());
         pop_preps.push(prep);
     }
@@ -1299,7 +1304,7 @@ pub(super) fn orders_with_views_and_parts(
     }
     Ok(OrdersWithParts {
         funded: result,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-fixtures"))]
         food_by_pop,
         pop_preps,
         herds,

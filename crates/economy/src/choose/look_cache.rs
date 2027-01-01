@@ -88,9 +88,11 @@ impl Forecasts {
     }
 }
 
-pub(super) struct CachedPlace {
+/// What the looks of one hour have worked out of a place.
+pub struct CachedPlace {
     pub(super) locks: crate::contracts::PlaceEstateLocks,
-    pub(super) snapshot: swap::PlaceMarketSnapshot,
+    /// The place as its market sees it.
+    pub snapshot: swap::PlaceMarketSnapshot,
     /// Locked supply view retained from `PlaceMarketSnapshot::new_with_supply_view` when `locks` is non-empty.
     locked_view: Option<PlaceState>,
     /// Read-only building sells and contract ownership shares shared by outbound previews and vehicle makeability.
@@ -176,9 +178,10 @@ impl CachedPlace {
 
 /// Per-hour look cache across `run_looks` and `run_first_looks` (CK-532).
 /// Invalidated for `place` (and `forecasts`) whenever a look commits a decision.
-pub(super) struct LookCache {
+pub struct LookCache {
     pub(super) enabled: bool,
-    pub(super) places: Vec<Option<CachedPlace>>,
+    /// What a look has worked out of each place.
+    pub places: Vec<Option<CachedPlace>>,
     pub(super) forecasts: Option<Forecasts>,
     /// The places' latitudes. None in the opening's looks.
     pub(super) latitudes: Vec<Option<i32>>,
@@ -189,7 +192,9 @@ pub(super) struct LookCache {
 }
 
 impl LookCache {
-    pub(super) fn new(place_count: usize) -> Self {
+    /// A cache for so many places, with nothing in it.
+    #[must_use]
+    pub fn new(place_count: usize) -> Self {
         Self {
             enabled: true,
             places: (0..place_count).map(|_| None).collect(),

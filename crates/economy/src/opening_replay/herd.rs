@@ -335,7 +335,13 @@ impl HerdState {
 
 /// The whole pounds of wool that the shearers among these levels take from the flocks of `heads` in the year from `calendar`, by good: the
 /// year before the start works it out in the same way (CK-816).
-pub(crate) fn year_clip(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+///
+/// # Panics
+/// Panics for an input that the rules do not allow.
+pub fn year_clip(
     rules: &Rules,
     definition: &BuildingType,
     (records, hands): (&[LevelRecord], Option<&[LevelHands]>),

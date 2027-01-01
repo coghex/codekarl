@@ -275,12 +275,14 @@ pub type Hours = ExactRatio;
 const MOST_RATIO_BYTES: usize = 2048;
 
 /// A whole number as an exact ratio.
-pub(crate) fn whole(value: u64) -> Hours {
+#[must_use]
+pub fn whole(value: u64) -> Hours {
     ExactRatio::from(value)
 }
 
 /// The ratio `numer / denom`, which must have a positive denominator.
-pub(crate) fn ratio(numer: u128, denom: u128) -> Hours {
+#[must_use]
+pub fn ratio(numer: u128, denom: u128) -> Hours {
     ExactRatio::from_unsigned(numer, denom)
 }
 

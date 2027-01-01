@@ -12,9 +12,9 @@ use std::collections::BTreeMap;
 
 use crate::{DataError, Rules, missing_data};
 
-mod cargo_and_pace;
+pub(crate) mod cargo_and_pace;
 mod leg_fit;
-mod legs_and_timing;
+pub(crate) mod legs_and_timing;
 mod rules_and_ratios;
 mod state_and_encoding;
 mod travel;
@@ -39,13 +39,14 @@ pub(crate) use cargo_and_pace::assign_market_load;
 pub(crate) use cargo_and_pace::first_fit;
 pub(crate) use cargo_and_pace::pace_of;
 pub(crate) use cargo_and_pace::room_for_more;
-pub(crate) use cargo_and_pace::species_of;
+pub use cargo_and_pace::species_of;
 pub(crate) use cargo_and_pace::unit_load;
 pub(crate) use cargo_and_pace::vehicle_pace;
 pub use state_and_encoding::PanelMetrics;
 
 pub(crate) use leg_fit::LegFit;
-pub(crate) use travel::{gate_open, step};
+pub(crate) use travel::gate_open;
+pub use travel::step;
 
 pub use legs_and_timing::Delays;
 pub(crate) use legs_and_timing::HoursTotal;
@@ -59,8 +60,8 @@ pub use legs_and_timing::Term;
 pub use rules_and_ratios::DrivenAnimal;
 pub use rules_and_ratios::ExpeditionRules;
 pub use rules_and_ratios::Hours;
-pub(crate) use rules_and_ratios::OpeningRules;
+pub use rules_and_ratios::OpeningRules;
 pub(crate) use rules_and_ratios::decode_ratio;
 pub(crate) use rules_and_ratios::encode_ratio;
-pub(crate) use rules_and_ratios::ratio;
-pub(crate) use rules_and_ratios::whole;
+pub use rules_and_ratios::ratio;
+pub use rules_and_ratios::whole;

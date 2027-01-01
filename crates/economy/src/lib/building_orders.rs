@@ -18,7 +18,11 @@ pub(super) fn no_building_fuel_reserves(
 
 type BuildingStock = Vec<Vec<u64>>;
 
-pub(super) fn building_supply_protection(
+/// What a building keeps back of each good for its own work.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn building_supply_protection(
     rules: &Rules,
     place: &PlaceState,
     prices: &[u64],

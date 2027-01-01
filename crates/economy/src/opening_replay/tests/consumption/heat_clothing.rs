@@ -371,7 +371,7 @@ fn ck887_open_feed_leaves_less_room_for_the_clothes_that_a_home_fetches() {
         let b = owned(&rules, &mut place, "farm", 0);
         place.buildings[b].stock[wool] = 20;
         place.pops[0].stock[wool] = 710;
-        let feed = stored_feed::tests::lying(&rules, husks, grams, 0);
+        let feed = crate::fixtures::lying(&rules, husks, grams, 0);
         place.pops[0].consumption.open_feed = feed;
         let mut home = place.pops[0].clone();
         assert_eq!(
