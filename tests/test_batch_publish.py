@@ -57,11 +57,8 @@ class BatchGatePublish(BatchGateBase):
         pipeline.clone(Path(pointer.read_pointer(self.hub)["repo"]), docs_source, self.hub)
         (docs_source / "README.md").write_text("advance base\n")
         did = docsqueue.Queue(self.hub).capture(docs_source, "advance", ["README.md"])
-        pointer.atomic_bytes(
-            batch.batch_path(self.hub, bid) / "cancelled.json",
-            pointer.canonical({"reason": "advance fixture"}),
-        )
-        self.assertEqual(docsqueue.Queue(self.hub).flush(), 1)
+        with mock.patch.object(docsqueue, "_active", return_value=None):
+            self.assertEqual(docsqueue.Queue(self.hub).flush(), 1)
         self.assertEqual(
             json.loads((self.hub / ".pipeline/docs" / f"{did}.json").read_bytes())["state"],
             "published",

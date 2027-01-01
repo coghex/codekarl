@@ -35,6 +35,7 @@ COLLECTED = "controller checkpoint was collected; rerun the command"
 ANNOUNCE = "CK_LEASE_FDS"  # tells a child which of its inherited descriptors are leases
 
 _held: list[tuple[int, Path]] = []
+_held_lock = threading.RLock()
 _adopted = False
 
 
@@ -75,17 +76,19 @@ def acquire(path: Path | str, wait: float = WAIT) -> int:
     except BaseException:
         os.close(descriptor)
         raise
-    _held.append((descriptor, path))
+    with _held_lock:
+        _held.append((descriptor, path))
     return descriptor
 
 
 def release(descriptor: int) -> None:
     """Close this process's copy; children that inherited the descriptor keep the lease."""
-    for entry in list(_held):
-        if entry[0] == descriptor:
-            _held.remove(entry)
-    with contextlib.suppress(OSError):
-        os.close(descriptor)
+    with _held_lock:
+        for entry in list(_held):
+            if entry[0] == descriptor:
+                _held.remove(entry)
+        with contextlib.suppress(OSError):
+            os.close(descriptor)
 
 
 def adopt() -> None:
@@ -96,47 +99,50 @@ def adopt() -> None:
     descriptor is adopted only if it is still a directory with the announced device and inode and a
     shared lock can be taken on it; anything else is ignored, so a stale announcement grants nothing."""
     global _adopted  # noqa: PLW0603  # adoption happens once per process
-    if _adopted:
-        return
-    _adopted = True
-    try:
-        entries = json.loads(os.environ.get(ANNOUNCE) or "[]")
-    except ValueError:
-        return
-    for entry in entries if isinstance(entries, list) else []:
+    with _held_lock:
+        if _adopted:
+            return
+        _adopted = True
         try:
-            descriptor, device, inode, path = entry
-            info = os.fstat(descriptor)
-            if not stat.S_ISDIR(info.st_mode) or (info.st_dev, info.st_ino) != (device, inode):
+            entries = json.loads(os.environ.get(ANNOUNCE) or "[]")
+        except ValueError:
+            return
+        for entry in entries if isinstance(entries, list) else []:
+            try:
+                descriptor, device, inode, path = entry
+                info = os.fstat(descriptor)
+                if not stat.S_ISDIR(info.st_mode) or (info.st_dev, info.st_ino) != (device, inode):
+                    continue
+                fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except (TypeError, ValueError, OSError):
                 continue
-            fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except (TypeError, ValueError, OSError):
-            continue
-        if descriptor not in [held_descriptor for held_descriptor, _ in _held]:
-            _held.append((descriptor, Path(path)))
+            if descriptor not in [held_descriptor for held_descriptor, _ in _held]:
+                _held.append((descriptor, Path(path)))
 
 
 def announcement() -> str:
     """The value of `CK_LEASE_FDS` that lets a child adopt every lease this process holds."""
     entries = []
-    for descriptor, path in held():
-        info = os.fstat(descriptor)
-        entries.append([descriptor, info.st_dev, info.st_ino, str(path)])
+    with _held_lock:
+        for descriptor, path in held():
+            info = os.fstat(descriptor)
+            entries.append([descriptor, info.st_dev, info.st_ino, str(path)])
     return json.dumps(entries)
 
 
 def held() -> list[tuple[int, Path]]:
     """(descriptor, directory) of every lease this process still holds, inherited ones included."""
-    adopt()
-    live = []
-    for entry in list(_held):
-        try:
-            os.fstat(entry[0])
-        except OSError:
-            _held.remove(entry)  # closed behind our back: nothing to pass on
-        else:
-            live.append(entry)
-    return live
+    with _held_lock:
+        adopt()
+        live = []
+        for entry in list(_held):
+            try:
+                os.fstat(entry[0])
+            except OSError:
+                _held.remove(entry)  # closed behind our back: nothing to pass on
+            else:
+                live.append(entry)
+        return live
 
 
 def descriptors() -> tuple[int, ...]:
@@ -150,6 +156,45 @@ def leased(path: Path | str) -> Iterator[int]:
         yield descriptor
     finally:
         release(descriptor)
+
+
+def _same_directory(path: Path, descriptor: int) -> bool:
+    """Whether `path` still names the directory open on `descriptor`."""
+    try:
+        return os.path.samestat(path.stat(), os.fstat(descriptor))
+    except OSError:
+        return False
+
+
+@contextlib.contextmanager
+def share(path: Path | str) -> Iterator[int]:
+    """Own a shared lease descriptor on `path`, duplicating a held one or acquiring one.
+
+    Duplicating an already-held descriptor under `_held_lock` avoids a second `acquire` call when
+    the caller already holds `path` (such as inside `source`), while giving each caller its own
+    descriptor in `_held` so another caller releasing the original cannot close ours."""
+    target = Path(path)
+    duplicate: int | None = None
+    with _held_lock:
+        for descriptor, _ in held():
+            if _same_directory(target, descriptor):
+                duplicate = os.dup(descriptor)
+                try:
+                    os.set_inheritable(duplicate, True)
+                    _held.append((duplicate, target))
+                except BaseException:
+                    with contextlib.suppress(OSError):
+                        os.close(duplicate)
+                    raise
+                break
+    if duplicate is not None:
+        try:
+            yield duplicate
+        finally:
+            release(duplicate)
+        return
+    with leased(target) as descriptor:
+        yield descriptor
 
 
 class HasRepo(TypedDict):
@@ -468,9 +513,9 @@ def _child_environment(env: Mapping[str, str] | None, inherit: bool) -> dict[str
 
 
 class _Spawn:
-    """The streams and environment a child is started with, decided before anything is spawned."""
+    """The streams and options a child is started with; leases are read under `_held_lock` at spawn."""
 
-    def __init__(  # one attribute per Popen argument
+    def __init__(  # one attribute per Popen option
         self,
         options: SpawnOptions,
         *,
@@ -483,9 +528,16 @@ class _Spawn:
         self.stderr: Stream = subprocess.PIPE if capture_output else options.get("stderr")
         self.stdin: Stream = subprocess.PIPE if input_given else options.get("stdin")
         self.cwd = options.get("cwd")
-        self.pass_fds = _inherit(options.get("pass_fds", ()), inherit)
-        self.env = _child_environment(options.get("env"), inherit)
+        self._extra_fds = options.get("pass_fds", ())
+        self._base_env = options.get("env")
+        self._inherit_leases = inherit
         self.group = group
+
+    def prepare(self) -> tuple[tuple[int, ...], dict[str, str]]:
+        return (
+            _inherit(self._extra_fds, self._inherit_leases),
+            _child_environment(self._base_env, self._inherit_leases),
+        )
 
 
 def _execute(  # noqa: PLR0913  # the whole contract of one spawn
@@ -506,7 +558,8 @@ def _execute(  # noqa: PLR0913  # the whole contract of one spawn
     try:
         if len(_causes) == mark:  # a cause recorded before the spawn starts nothing
             try:
-                process = spawn()
+                with _held_lock:
+                    process = spawn()
                 _unended.add(process.pid)
                 result = _wait(process, input, timeout, mark)
             except BaseException as error:  # re-raised below, after the cleanup
@@ -577,14 +630,15 @@ def _run(  # noqa: PLR0913  # the whole option set of `run`
             raise TypeError("input must be a str when the output is read as text")
 
         def spawn_text() -> subprocess.Popen[str]:
+            pass_fds, env = spawn.prepare()
             return subprocess.Popen(
                 arguments,
                 stdin=spawn.stdin,
                 stdout=spawn.stdout,
                 stderr=spawn.stderr,
                 cwd=spawn.cwd,
-                env=spawn.env,
-                pass_fds=spawn.pass_fds,
+                env=env,
+                pass_fds=pass_fds,
                 process_group=process_group,
                 text=True,
                 encoding=encoding,
@@ -598,14 +652,15 @@ def _run(  # noqa: PLR0913  # the whole option set of `run`
         raise TypeError("input must be bytes when the output is read as bytes")
 
     def spawn_bytes() -> subprocess.Popen[bytes]:
+        pass_fds, env = spawn.prepare()
         return subprocess.Popen(
             arguments,
             stdin=spawn.stdin,
             stdout=spawn.stdout,
             stderr=spawn.stderr,
             cwd=spawn.cwd,
-            env=spawn.env,
-            pass_fds=spawn.pass_fds,
+            env=env,
+            pass_fds=pass_fds,
             process_group=process_group,
         )
 

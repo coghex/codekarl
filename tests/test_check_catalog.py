@@ -679,7 +679,7 @@ class Command(unittest.TestCase):
         self.assertNotIn("native.window", names)
         self.assertNotIn("metal.gpu", names)
         self.assertEqual(
-            names[:7], ["fmt", "ruff", "shellcheck", "file-sizes", "doctor", "clippy", "doc"]
+            names[:7], ["doctor", "fmt", "ruff", "shellcheck", "file-sizes", "clippy", "doc"]
         )
 
     def test_03_group_names_a_group_and_runs_no_native_group_unless_named(self) -> None:
@@ -748,7 +748,8 @@ class Command(unittest.TestCase):
             mock.patch.dict(os.environ),
         ):
             os.environ.pop("CK_CI_LOCK_FD", None)
-            code = check.execute(REPO, REPO, "planned", steps=[check.STEPS[0]])
+            fmt = next(step for step in check.STEPS if step.name == "fmt")
+            code = check.execute(REPO, REPO, "planned", steps=[fmt])
         self.assertEqual(code, 0)
         self.assertTrue(any(line.startswith("check: recipe planned;") for line in printed), printed)
         self.assertFalse(any("recipe full" in line for line in printed))

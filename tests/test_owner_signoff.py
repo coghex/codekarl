@@ -590,11 +590,8 @@ class OwnerSignoff(test_batch.BatchGateSpecification):
         pipeline.clone(Path(pointer.read_pointer(self.hub)["repo"]), docs_source, self.hub)
         (docs_source / "README.md").write_text("advance base\n")
         docsqueue.Queue(self.hub).capture(docs_source, "advance", ["README.md"])
-        pointer.atomic_bytes(
-            batch.batch_path(self.hub, bid) / "cancelled.json",
-            pointer.canonical({"reason": "advance fixture"}),
-        )
-        self.assertEqual(docsqueue.Queue(self.hub).flush(), 1)
+        with mock.patch.object(docsqueue, "_active", return_value=None):
+            self.assertEqual(docsqueue.Queue(self.hub).flush(), 1)
         with self.assertRaisesRegex(RuntimeError, "base advanced"):
             manager.publish(bid)
 

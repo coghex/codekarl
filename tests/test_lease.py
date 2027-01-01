@@ -705,8 +705,10 @@ while not os.path.exists(hold + "/finish"):
 
 
 # Stands in for the hub's ruff: the first call announces itself and waits for the release file, then
-# leaves a detached writer behind (when `$CK_WRITE` is set) and runs the real ruff.
+# leaves a detached writer behind (when `$CK_WRITE` is set) and runs the real ruff. The doctor's question
+# comes before every step and is not one: the real hub's ruff answers it.
 RUFF_HOOK = """#!/bin/sh
+if [ "$1" = "--version" ]; then exec "$CK_HUB_RUFF" "$@"; fi
 if [ ! -e "$CK_HOLD/ready" ]; then
     : > "$CK_HOLD/ready"
     while [ ! -e "$CK_HOLD/release" ]; do sleep 0.05; done
@@ -1097,6 +1099,7 @@ class Candidates(HubFixture):
         (tools_bin / "ruff").chmod(0o755)
         # The hook is not here to lint: it only has to hold the step, so the real ruff is `true`.
         self.real_ruff = "/usr/bin/true"
+        self.hub_ruff = real_hub / ".tools/python/bin/ruff"
 
     def candidate(self, bootstrap: bool = True) -> Path:
         path = self.directory("candidate")
@@ -1122,6 +1125,7 @@ class Candidates(HubFixture):
         return clean_environment(
             CK_HOLD=str(self.hold),
             CK_REAL=self.real_ruff,
+            CK_HUB_RUFF=str(self.hub_ruff),
             CK_WRITE=str(writer),
             CK_DETACH=DETACH,
         )
@@ -1205,9 +1209,7 @@ class Candidates(HubFixture):
         with mock.patch.dict(os.environ, self.hook_environment(writer)):
             thread = threading.Thread(target=run_check)
             thread.start()
-            wait_until(
-                (self.hold / "ready").exists, "the candidate's check to reach its second step"
-            )
+            wait_until((self.hold / "ready").exists, "the candidate's check to reach its ruff step")
             (self.hold / "release").touch()
             thread.join(timeout=BOUND * 4)
         self.assertFalse(thread.is_alive())
@@ -1981,6 +1983,7 @@ class SurvivingCiDescendants(test_batch.BatchGateSpecification):
     """Test 6 (CK-24@r2): the real `batch prepare` failure path with a real flocked `ci.lock`."""
 
     DETACHING_RUFF = """#!/bin/sh
+if [ "$1" = "--version" ]; then exec "$CK_HUB_RUFF" "$@"; fi
 if [ ! -e "$CK_HOLD/started" ]; then
     : > "$CK_HOLD/started"
     python3 -c "$CK_DETACH" "$CK_HOLD" "$CK_WRITE"
@@ -2019,6 +2022,7 @@ exec /usr/bin/true "$@"
         environment = {
             "CK_HOLD": str(hold),
             "CK_DETACH": DETACH,
+            "CK_HUB_RUFF": str(real_hub / ".tools/python/bin/ruff"),  # answers the doctor
             "CK_WRITE": "target/progress",  # relative to the candidate, the step's working directory
         }
         with (
