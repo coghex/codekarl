@@ -43,7 +43,9 @@ a failed combined run; each passing subset is a new candidate. The CI lock is
 released while the validated batch waits for integration review. Changed
 membership or code needs fresh CI and integration approval. `ck batch publish`
 rechecks the base, manifests, captures, reviews and receipts under the state
-and metadata locks before atomically replacing the accepted pointer.
+and metadata locks before atomically replacing the accepted pointer. It refuses
+a batch that was cancelled, rejected or failed, even one approved before that
+(CK-865): such a batch is over, and a new one is prepared.
 
 **Single-submission batches (CK-38).** If the batch has exactly one member and its candidate is byte-identical to the
 approved capture, `ck batch publish` needs no separate integration review. Under the publication locks it requires the
@@ -131,7 +133,8 @@ Every step has a 3-hour watchdog (CK-893; 15 minutes before), the owner-only gro
 watchdog fires the check kills the
 step's process group and exits 75, which the gate treats as an infrastructure failure rather than a patch failure. A failed `doctor`
 or `doctor.graphics` step exits 75 too (CK-800): it examines the machine, not the patches. Where a patch changed a pinned tool version or the
-doctor itself, that patch is the cause. The exact catalog
+doctor itself, that patch is the cause. The doctor runs before every
+other step (CK-864), so a missing or wrong tool is named before a step fails on it. `--quick` runs without it. The exact catalog
 (groups, paths, commands, classes) is in `tools/check.py` and its worker report,
 `.pipeline/coordination/runtime-m3/ck77-worker-result.md`.
 

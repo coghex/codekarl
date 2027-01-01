@@ -635,7 +635,7 @@ digest, the CI receipt digest and the membership manifest digests.
 The command holds `state.lock` and `meta.lock` continuously, from the first
 check through the docs flush. Every one of these must hold:
 
-- the batch is `approved`, **or** it qualifies for the **single-submission basis** (CK-38): exactly one member; the member's frozen
+- the batch is `approved` and has no `rejected`, `cancelled` or `failed` record (CK-865), **or** it qualifies for the **single-submission basis** (CK-38): exactly one member; the member's frozen
   capture fingerprint equals the validated candidate fingerprint; the member's base and patches equal the batch base and the
   candidate's added patches; fresh AI submission coverage (an owner submission receipt alone does not qualify); no `rejected`,
   `cancelled` or `failed` record and no non-approving batch receipt; and the CI log, whose digest `ci_log_sha256` was bound at
@@ -678,7 +678,8 @@ A changed base or membership requires `cancel` and a new `prepare`.
 
 ### 7.5 `ck batch cancel BID --reason R`
 
-- **From `validated` or `approved`:** under `state.lock`, write
+- **From `validated` or `approved`:** under `state.lock`, look for
+  `publishing.json` again and refuse if it exists (CK-865), then write
   `cancelled.json`, return the members to the queue with their approvals
   intact, and drain docs.
 - **From `frozen` or `validating`:** cancel first attempts `ci.lock` without
@@ -1383,8 +1384,8 @@ to the accepted pre-gate `tools/ck`, `tools/pipeline.py` and
     passing-subset candidate that needs its own review.
 16. Mixed-family membership needs integration reviews from both families.
 17. Rejection with `--blame` blocks only the blamed submissions.
-18. Publish refuses if any of these happened after approval: the base
-    advanced, the fingerprint changed, a member was revoked or a spec edited,
+18. Publish refuses if any of these happened after approval: the batch was
+    cancelled or rejected (CK-865), the base advanced, the fingerprint changed, a member was revoked or a spec edited,
     or the receipt binds a different validated record. A spec edit attempted
     while publish holds the locks waits and then makes the next evaluation
     fail.

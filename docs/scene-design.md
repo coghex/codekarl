@@ -445,7 +445,7 @@ change the engine so that it can" (`owner-direction-designer-r2.md`). This slice
     `compatibility_decision_uses_only_the_scene_when_a_top_layer_is_present`.
 
   No new window or GPU test was added. The presenter's window cases of the instance budget
-  (`crates/gpu-metal/tests/presenter_scene/instanced.rs`) expect the larger buffer.
+  (`crates/gpu-metal/tests/presenter_scene/instanced/checker.rs`) expect the larger buffer.
 
 ## 9. Frame scheduling and timing
 
