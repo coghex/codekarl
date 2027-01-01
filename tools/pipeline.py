@@ -230,17 +230,6 @@ def _fast_copy(source: Path, copy: Path, recorded: set[str]) -> None:
         raise _NoFastCopy(str(error)) from error
 
 
-@contextlib.contextmanager
-def _leased(source: Path) -> Iterator[int]:
-    """The lease on `source` that this process holds already, or else one for this copy."""
-    for descriptor, _ in lease.held():
-        if _names(source, descriptor):
-            yield descriptor
-            return
-    with lease.leased(source) as descriptor:
-        yield descriptor
-
-
 def _names(path: Path, descriptor: int) -> bool:
     """Whether the path still names the directory that is open."""
     try:
@@ -259,7 +248,7 @@ def clone(source: Path, destination: Path, hub: Path) -> None:
     It is built and checked in a private container and gets its name last, so the name never shows
     an unfinished copy. Where files cannot be cloned, Pijul's own clone does the work (CK-841)."""
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with _leased(source) as descriptor:
+    with lease.share(source) as descriptor:
         before = _recorded(source)
         container = owned.Container(destination.parent, f".{destination.name}-copy-")
         try:

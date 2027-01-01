@@ -33,12 +33,12 @@ class Levels(CheckFixture):
         self.assertEqual(
             check.select("fast"),
             [
+                "doctor",
+                "doctor.graphics",
                 "fmt",
                 "ruff",
                 "shellcheck",
                 "file-sizes",
-                "doctor",
-                "doctor.graphics",
                 "clippy",
                 "doc",
                 *(
@@ -54,12 +54,12 @@ class Levels(CheckFixture):
         self.assertEqual(
             check.select("full"),
             [
+                "doctor",
+                "doctor.graphics",
                 "fmt",
                 "ruff",
                 "shellcheck",
                 "file-sizes",
-                "doctor",
-                "doctor.graphics",
                 "clippy",
                 "doc",
                 *(

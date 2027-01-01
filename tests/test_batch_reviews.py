@@ -1,7 +1,9 @@
 """Batch gate review provenance, brand independence and receipt checks."""
 
+import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -19,6 +21,7 @@ from gate import (
     batch,
     docsqueue,
     gc,
+    locks,
     pointer,
     procscan,
 )
@@ -374,6 +377,68 @@ class BatchGateReviews(BatchGateBase):
         self.approve(again, new_bid, "rc1-second")
         again.publish(new_bid)
         self.assertEqual(pointer.read_pointer(self.hub)["submissions"], ["strand"])
+
+    def refused_ended(self, manager: batch.Manager, bid: str, record: str) -> None:
+        """A batch that has `record` is refused, and publication writes nothing."""
+        directory = batch.batch_path(self.hub, bid)
+        before = (self.hub / ".pipeline/accepted-v2.json").read_bytes()
+        with self.assertRaisesRegex(RuntimeError, rf"{bid} has {re.escape(record)}.*prepare a new"):
+            manager.publish(bid)
+        self.assertEqual((self.hub / ".pipeline/accepted-v2.json").read_bytes(), before)
+        self.assertFalse((directory / "publishing.json").exists())
+        self.assertFalse((directory / "published.json").exists())
+
+    def test_an_approved_batch_that_was_cancelled_is_not_published(self) -> None:
+        manager, bid = self.prepared("cancelled-member")
+        self.approve(manager, bid)
+        manager.cancel(bid, "changed my mind")
+        self.assertIn("approved", manager.status(bid))
+        self.refused_ended(manager, bid, "cancelled.json")
+
+    def test_an_approved_batch_that_was_rejected_without_blame_is_not_published(self) -> None:
+        manager, bid = self.prepared("rejected-member")
+        self.approve(manager, bid)
+        self.integration_receipt(bid, "second-review", verdict="rejected")
+        manager.reject(bid, [])
+        self.assertIn("approved", manager.status(bid))
+        self.refused_ended(manager, bid, "rejected.json")
+
+    def test_a_batch_whose_validation_failed_is_not_published(self) -> None:
+        self.submission("failing")
+
+        def failing(repo: Path, log: Path, fd: int) -> bool:
+            log.write_text("failed")
+            return False
+
+        manager = batch.Manager(self.hub, failing)
+        with self.assertRaisesRegex(RuntimeError, "No submission group passed full CI"):
+            manager.prepare()
+        (directory,) = (self.hub / ".pipeline/batches").glob("*/")
+        self.assertFalse((directory / "validated.json").exists())
+        self.refused_ended(manager, directory.name, "failed.json")
+
+    def test_a_cancel_that_meets_the_intent_only_at_its_locks_is_refused(self) -> None:
+        manager, bid = self.prepared("raced")
+        self.approve(manager, bid)
+        interrupted = batch.Manager(
+            self.hub, self.passing, hook=self.crash_at("after_publish_intent")
+        )
+        real_ci = locks.ci
+
+        def publish_first(hub: Path) -> contextlib.AbstractContextManager[int]:
+            # cancel has looked for the intent and holds no lock yet.
+            with self.assertRaisesRegex(RuntimeError, "injected after_publish_intent"):
+                interrupted.publish(bid)
+            return real_ci(hub)
+
+        with (
+            mock.patch.object(locks, "ci", publish_first),
+            self.assertRaisesRegex(RuntimeError, "Cannot cancel after publication intent"),
+        ):
+            manager.cancel(bid, "too late")
+        self.assertFalse((batch.batch_path(self.hub, bid) / "cancelled.json").exists())
+        manager.publish(bid)
+        self.assertIn("published", manager.status(bid))
 
     def test_rc1_07_publication_refuses_a_passing_receipt_that_binds_nothing(self) -> None:
         manager, bid = self.prepared()

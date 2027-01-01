@@ -247,9 +247,9 @@ class Quick(unittest.TestCase):
         # CK-130: an optional step (`metal.scale`) has no level, so no level selects it.
         everything = [step.name for step in check.STEPS if step.levels]
         self.assertEqual(check.select("full"), everything)
+        by_name = {step.name: step for step in check.STEPS}
         self.assertEqual(
-            check.select("planned", [check.STEPS[0], check.STEPS[3]]),
-            [check.STEPS[0].name, check.STEPS[3].name],
+            check.select("planned", [by_name["fmt"], by_name["file-sizes"]]), ["fmt", "file-sizes"]
         )
         self.assertEqual(check.select("planned", []), [])
 

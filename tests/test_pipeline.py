@@ -6,10 +6,13 @@ import fcntl
 import io
 import json
 import os
+import select
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import tomllib
 import unittest
 from collections.abc import Callable, Iterator
@@ -525,6 +528,183 @@ class LocalCopies(unittest.TestCase):
                 self.copy(taken.name)
         self.assertEqual(sorted(self.made.iterdir()), [folder, link])
         self.assertEqual((list(folder.iterdir()), link.readlink()), ([], Path("nowhere")))
+
+    def test_concurrent_clones_keep_independent_source_leases(self) -> None:
+        real = pipeline._fast_copy
+        first_entered, release_first = threading.Event(), threading.Event()
+        second_entered, release_second = threading.Event(), threading.Event()
+        first_id = threading.Event()
+        errors: list[tuple[str, BaseException]] = []
+        created: dict[str, Path] = {}
+
+        def paused_fast_copy(source: Path, copy: Path, recorded: set[str]) -> None:
+            if not first_id.is_set():
+                first_id.set()
+                first_entered.set()
+                self.assertTrue(release_first.wait(timeout=5))
+            else:
+                second_entered.set()
+                self.assertTrue(release_second.wait(timeout=5))
+            real(source, copy, recorded)
+
+        def clone_worker(name: str) -> None:
+            try:
+                created[name], _ = self.copy(name)
+            except BaseException as error:  # pragma: no cover - recorded for assertion below
+                errors.append((name, error))
+
+        with mock.patch.object(pipeline, "_fast_copy", paused_fast_copy):
+            first = threading.Thread(target=clone_worker, args=("first",))
+            second = threading.Thread(target=clone_worker, args=("second",))
+            first.start()
+            self.assertTrue(first_entered.wait(timeout=5))
+            second.start()
+            self.assertTrue(second_entered.wait(timeout=5))
+            # Let the first thread finish and release its own descriptor while the second waits.
+            release_first.set()
+            first.join(timeout=10)
+            self.assertFalse(first.is_alive())
+            release_second.set()
+            second.join(timeout=10)
+            self.assertFalse(second.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(hashes(created["first"]), hashes(self.source))
+        self.assertEqual(hashes(created["second"]), hashes(self.source))
+
+    def test_held_and_release_do_not_race_during_enumeration(self) -> None:
+        held_dir = self.base / "lease-held-race"
+        held_dir.mkdir()
+        target = lease.acquire(held_dir)
+        entered = threading.Event()
+        release_started, release_done = threading.Event(), threading.Event()
+        real_fstat = os.fstat
+        enumerated: list[list[tuple[int, Path]]] = []
+
+        def slow_fstat(descriptor: int) -> os.stat_result:
+            if descriptor == target:
+                entered.set()
+                self.assertTrue(release_started.wait(timeout=5))
+                self.assertFalse(release_done.wait(timeout=0.05))
+            return real_fstat(descriptor)
+
+        def release_worker() -> None:
+            self.assertTrue(entered.wait(timeout=5))
+            release_started.set()
+            lease.release(target)
+            release_done.set()
+
+        releaser = threading.Thread(target=release_worker)
+        releaser.start()
+        with mock.patch.object(os, "fstat", side_effect=slow_fstat):
+            enumerated.append(lease.held())
+        self.assertTrue(release_done.wait(timeout=5))
+        releaser.join(timeout=5)
+        self.assertFalse(releaser.is_alive())
+        self.assertIn(target, [descriptor for descriptor, _ in enumerated[0]])
+        self.assertNotIn(target, lease.descriptors())
+
+    def test_release_does_not_wait_for_flock_polling(self) -> None:
+        directory = self.base / "lease-flock-wait"
+        directory.mkdir()
+        locked_dir = self.base / "lease-exclusively-locked"
+        locked_dir.mkdir()
+        blocker = os.open(locked_dir, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, blocker)
+        fcntl.flock(blocker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        waiting_started = threading.Event()
+        acquire_errors: list[BaseException] = []
+
+        def blocked_acquire() -> None:
+            waiting_started.set()
+            try:
+                lease.acquire(locked_dir, wait=0.3)
+            except BaseException as error:
+                acquire_errors.append(error)
+
+        waiter = threading.Thread(target=blocked_acquire)
+        waiter.start()
+        self.assertTrue(waiting_started.wait(timeout=5))
+        probe_fd = lease.acquire(directory)
+        self.assertIn(probe_fd, lease.descriptors())
+        lease.release(probe_fd)
+        self.assertTrue(waiter.is_alive())
+        waiter.join(timeout=5)
+        self.assertEqual(len(acquire_errors), 1)
+        self.assertIsInstance(acquire_errors[0], lease.LeaseUnavailable)
+
+    def test_release_cannot_close_descriptor_mid_spawn_or_wait_for_child(self) -> None:
+        directory = self.base / "lease-spawn-race"
+        directory.mkdir()
+        other = lease.acquire(directory)
+        real_announcement = lease.announcement
+        spawn_ready = threading.Event()
+        release_started, release_done = threading.Event(), threading.Event()
+        read_end, write_end = os.pipe()
+        gate_read, gate_write = os.pipe()
+
+        def close_fd(descriptor: int) -> None:
+            with contextlib.suppress(OSError):
+                os.close(descriptor)
+
+        for descriptor in (read_end, write_end, gate_read, gate_write):
+            self.addCleanup(close_fd, descriptor)
+
+        def slow_announcement() -> str:
+            value = real_announcement()
+            spawn_ready.set()
+            self.assertTrue(release_started.wait(timeout=5))
+            self.assertFalse(release_done.wait(timeout=0.05))
+            return value
+
+        def child_runner() -> subprocess.CompletedProcess[str]:
+            with mock.patch.object(lease, "announcement", slow_announcement):
+                return lease.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        "import os, sys; os.write(int(sys.argv[1]), b'ready\\n'); "
+                        "os.read(int(sys.argv[2]), 1); print('done')",
+                        str(write_end),
+                        str(gate_read),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                    pass_fds=(write_end, gate_read),
+                )
+
+        run_result: list[subprocess.CompletedProcess[str]] = []
+        run_errors: list[BaseException] = []
+
+        def run_worker() -> None:
+            try:
+                run_result.append(child_runner())
+            except BaseException as error:  # pragma: no cover - recorded for assertion below
+                run_errors.append(error)
+
+        runner = threading.Thread(target=run_worker)
+        runner.start()
+        self.assertTrue(spawn_ready.wait(timeout=5))
+        release_started.set()
+        lease.release(other)
+        release_done.set()
+        expected, ready = b"ready\n", b""
+        deadline = time.monotonic() + 5.0
+        while len(ready) < len(expected) and time.monotonic() < deadline:
+            if select.select([read_end], [], [], 0.05)[0]:
+                ready += os.read(read_end, len(expected) - len(ready))
+            elif not runner.is_alive():
+                break
+        self.assertEqual(run_errors, [])
+        self.assertEqual(ready, expected)
+        self.assertTrue(runner.is_alive())  # child is still running after release() finished
+        close_fd(write_end)
+        close_fd(gate_read)
+        close_fd(gate_write)
+        runner.join(timeout=5)
+        self.assertFalse(runner.is_alive())
+        self.assertEqual(run_result[0].stdout.strip(), "done")
 
 
 if __name__ == "__main__":

@@ -937,7 +937,7 @@ class Manager:
             raise RuntimeError("The recipe header does not match the bound selection")
         return {**expected, "log": str(log), "log_sha256": file_digest(log)}
 
-    def _single_plan(  # noqa: PLR0911, PLR0912  # one early return per refused condition, in the spec's order
+    def _single_plan(  # noqa: PLR0911  # one early return per refused condition, in the spec's order
         self,
         bid: str,
         validated: BatchValidated,
@@ -961,9 +961,6 @@ class Manager:
             return (
                 "the candidate differs from the member's capture (the base advanced before prepare)"
             )
-        for name in ("rejected", "cancelled", "failed"):
-            if (directory / f"{name}.json").exists():
-                return f"the batch has {name}.json"
         batch_subject = subject(self.hub, bid)
         for row in receipts:
             if row.get("subject") == batch_subject and row.get("verdict") != "approved":
@@ -1037,6 +1034,20 @@ class Manager:
             f"Batch requires fresh integration review before publication ({reason}); "
             f"request an integration review: `ck review batch {bid} …`"
         )
+
+    @staticmethod
+    def _refuse_ended(bid: str, directory: Path) -> None:
+        """A cancelled, rejected or failed batch is over, whatever else it holds; only a publication
+        whose intent is already written is still finished."""
+        if (directory / "publishing.json").exists():
+            return
+        for name in ("rejected", "cancelled", "failed"):
+            if (directory / f"{name}.json").exists():
+                raise RuntimeError(
+                    f"Batch {bid} has {name}.json: it is over and is never published; prepare a new "
+                    "batch with `ck batch prepare` and, where that one needs it, request an "
+                    "integration review of it"
+                )
 
     def _publication_basis(self, bid: str, directory: Path) -> dict[str, object]:
         """The basis `publish` would use now, for `status`: advisory and read-only; `publish`
@@ -1138,6 +1149,8 @@ class Manager:
         if (directory / "validating.json").exists() and not (directory / "validated.json").exists():
             raise RuntimeError("Cannot cancel a validating batch")
         with locks.ci(self.hub), locks.state(self.hub):
+            if (directory / "publishing.json").exists():
+                raise RuntimeError("Cannot cancel after publication intent; rerun publish recovery")
             if (directory / "validating.json").exists() and not (
                 directory / "validated.json"
             ).exists():
@@ -1237,6 +1250,7 @@ class Manager:
         pipeline = pipeline_api.load()
         directory = batch_path(self.hub, bid)
         with locks.state(self.hub), locks.meta(self.store.repo):
+            self._refuse_ended(bid, directory)
             validated = read_validated(directory)
             state = pointer.read_pointer(self.hub)
             intent_path = directory / "publishing.json"

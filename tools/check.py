@@ -1403,34 +1403,7 @@ ECONOMY_YEAR_SCALE_TESTS = (
 )
 
 STEPS = [
-    Step(
-        "fmt",
-        QUICK,
-        lambda: [["cargo", "fmt", "--all", "--", "--check"]],
-        description="rustfmt over the workspace.",
-        category="floor",
-    ),
-    Step(
-        "ruff",
-        QUICK,
-        ruff_commands,
-        description="Ruff lint and format check over the Python tools and tests.",
-        category="floor",
-    ),
-    Step(
-        "shellcheck",
-        QUICK,
-        shellcheck_commands,
-        description="ShellCheck over the tracked shell sources.",
-        category="floor",
-    ),
-    Step(
-        "file-sizes",
-        QUICK,
-        action=lambda: check_file_sizes(),
-        description="No tracked file is over 95,000,000 bytes: GitHub would refuse it.",
-        category="floor",
-    ),
+    # The doctor comes first: a missing tool is then reported as a fault of the machine, not as a failed check.
     Step(
         "doctor",
         FAST,
@@ -1459,6 +1432,34 @@ STEPS = [
         description="GLFW 3.4 or newer 3.x, the Vulkan loader and the Khronos validation layer are installed "
         "(a missing piece fails, naming the install command).",
         paths=("tools/bootstrap", "tools/bootstrap/"),
+    ),
+    Step(
+        "fmt",
+        QUICK,
+        lambda: [["cargo", "fmt", "--all", "--", "--check"]],
+        description="rustfmt over the workspace.",
+        category="floor",
+    ),
+    Step(
+        "ruff",
+        QUICK,
+        ruff_commands,
+        description="Ruff lint and format check over the Python tools and tests.",
+        category="floor",
+    ),
+    Step(
+        "shellcheck",
+        QUICK,
+        shellcheck_commands,
+        description="ShellCheck over the tracked shell sources.",
+        category="floor",
+    ),
+    Step(
+        "file-sizes",
+        QUICK,
+        action=lambda: check_file_sizes(),
+        description="No tracked file is over 95,000,000 bytes: GitHub would refuse it.",
+        category="floor",
     ),
     Step(
         "clippy",
