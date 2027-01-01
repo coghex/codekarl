@@ -169,6 +169,11 @@ author's record, moved here from the design round's notes; the files, hashes and
 - **Who and how:** ck-worker-1 (Codex), 2026-11-23, drew both from plain pixel shapes using the existing goods palette. No other game's or icon set's artwork was viewed, copied or traced.
 - **Review:** the owner judges the appearance in the running game. The generator's `--check` verifies the images.
 
+## Stand-ins for hand milling (CK-877)
+
+- **What:** oatmeal, barley flour and husks show the icons of oats, barley and straw, and hand milling that of mixed farming, by the lists in `scripts/ui/lib/goods_art.lua`. Nothing new was drawn.
+- They stay until these goods have icons of their own.
+
 ## Bone and sheepskin goods icons (CK-802)
 
 - **What:** 9 × 9 pixel icons of a slanted bone with a knuckle at each end and of a dried sheepskin with a tab at each corner, in

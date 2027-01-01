@@ -299,6 +299,8 @@ The numbers are placeholders for tuning.
 | hardwood, peat | load | – | | | | farm wood focus or turf cutting |
 | oats | bushel | high | ✓ | | | farm, monastery |
 | barley | bushel | high | ✓ | | | farm, monastery |
+| oatmeal, barley flour | bag | none yet | | | | hand milling, to order (CK-877); homes do not eat it yet |
+| husks | sack | none | | | | left by hand milling (CK-877) |
 | cattle, pigs, sheep, horses (live) | head | – | | | | the herds (§3.14); horses are not eaten |
 | beef, pork, mutton | pound (salted) | medium | ✓ | ✓ | | the herds' slaughtered surplus (§3.14) |
 | dairy (butter, cheese) | pound | medium | ✓ | ✓ | | the cattle herd, by season (§3.14; Research: the main value of cattle; butter keeps) |
