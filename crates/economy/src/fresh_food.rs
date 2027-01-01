@@ -39,7 +39,7 @@ fn take(from: &mut Fraction, amount: &Fraction) -> Fraction {
 impl FreshWants {
     /// Take what is eaten of a year's `quantity` of `good` in the months it comes, and return those units and their kcal by the
     /// month.
-    pub(crate) fn eat(&mut self, good: usize, quantity: &Fraction) -> (Fraction, [Fraction; 12]) {
+    pub fn eat(&mut self, good: usize, quantity: &Fraction) -> (Fraction, [Fraction; 12]) {
         let mut months = <[Fraction; 12]>::default();
         let goods = Arc::clone(&self.goods);
         let Some(Some(fresh)) = goods.get(good) else {

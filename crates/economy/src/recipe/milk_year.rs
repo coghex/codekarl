@@ -7,7 +7,7 @@ use super::{
 };
 
 /// The milk that a settlement makes, in units of each good.
-pub(crate) struct MilkMade<'a> {
+pub struct MilkMade<'a> {
     pub(crate) made: &'a mut [ExactRatio],
     /// Whether the settlement works the milking methods and leaves out all others.
     pub(crate) alone: bool,

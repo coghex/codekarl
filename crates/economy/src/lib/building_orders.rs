@@ -8,7 +8,7 @@ use super::{
 };
 
 /// Zero reserve for each building: survival fuel is held in personal stores.
-pub(super) fn no_building_fuel_reserves(
+pub fn no_building_fuel_reserves(
     rules: &Rules,
     place: &PlaceState,
     _prices: &[u64],

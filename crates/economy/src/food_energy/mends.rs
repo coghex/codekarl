@@ -51,11 +51,22 @@ pub(crate) fn short_of(body: &NutrientStatus) -> [bool; STORES] {
 
 /// Units of a food that the home buys before the rest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Mend {
+pub struct Mend {
+    /// The food.
     pub(crate) good: usize,
+    /// How many.
     pub(crate) units: u128,
     /// Its place in the order. Foods that mend equally for their price have the same.
     pub(crate) rank: usize,
+}
+
+impl Mend {
+    /// The good that mends, for the tests of the crates above.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub fn good(&self) -> usize {
+        self.good
+    }
 }
 
 /// One food in the complete rule 4d order, with its tie rank from gain per price.

@@ -9,12 +9,15 @@ use super::{
 };
 
 /// Settle each method's recipes against one work budget and shared input ledgers.
-#[cfg(test)]
+///
+/// # Errors
+/// Returns an error if the building or its method does not fit the rules, or a total overflows.
+#[cfg(any(test, feature = "test-fixtures"))]
 #[expect(
     clippy::too_many_arguments,
     reason = "Mixed recipes must rank and consume their inputs against one shared method budget."
 )]
-pub(crate) fn settle_all_exact(
+pub fn settle_all_exact(
     rules: &Rules,
     definition: &BuildingType,
     building: &mut BuildingState,

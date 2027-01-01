@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use crate::{DataError, LandCounts, missing_data};
 
-pub(crate) const MATERIALS: [&str; 5] = [
+/// The resources that are dug from a layer of the ground.
+pub const MATERIALS: [&str; 5] = [
     "clay",
     "fieldstone",
     "quality_stone",
@@ -13,17 +14,21 @@ pub(crate) const MATERIALS: [&str; 5] = [
 ];
 
 /// A material layer is a separate budget measured in thousandths of a cell.
-pub(crate) struct MaterialClaims {
+pub struct MaterialClaims {
     pub(crate) total: u64,
-    pub(crate) used: u64,
+    /// What is claimed, in thousandths of a cell.
+    pub used: u64,
 }
 
 impl MaterialClaims {
-    pub(crate) fn new(total: u64) -> Self {
+    /// A layer of so many thousandths of a cell, with nothing claimed.
+    #[must_use]
+    pub fn new(total: u64) -> Self {
         Self { total, used: 0 }
     }
 
-    pub(crate) fn reserve(&mut self, cells: u64) -> bool {
+    /// Claim whole cells, if the layer still has them. Says whether it had.
+    pub fn reserve(&mut self, cells: u64) -> bool {
         let Some(next) = cells
             .checked_mul(1000)
             .and_then(|n| self.used.checked_add(n))
@@ -45,7 +50,8 @@ impl MaterialClaims {
 /// All claims on a terrain before the proposed pick.
 #[derive(Clone, Debug, Default)]
 pub struct TerrainClaims {
-    pub(crate) cells: u64,
+    /// The cells of the terrain.
+    pub cells: u64,
     /// The fertility of the free cells together.
     pub fertility: u64,
     /// The fertility that herds and crops have claimed.

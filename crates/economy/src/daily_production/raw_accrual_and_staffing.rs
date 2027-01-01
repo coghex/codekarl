@@ -292,11 +292,15 @@ pub fn accrue_raw_good(
     )
 }
 
+/// Add a day's work of a method's levels to what the building has under way of a good.
+///
+/// # Errors
+/// Returns an error if the levels or the crew do not fit the building, or a total overflows.
 #[expect(
     clippy::too_many_arguments,
     reason = "The building stage shares one frozen crew snapshot across its raw goods."
 )]
-pub(crate) fn accrue_raw_pooled(
+pub fn accrue_raw_pooled(
     rules: &crate::Rules,
     definition: &crate::BuildingType,
     building: &mut crate::BuildingState,

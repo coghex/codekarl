@@ -10,8 +10,12 @@ use crate::{
     give, missing_data,
 };
 
-#[cfg(test)]
-pub(crate) fn trim_jobs(
+/// Free the workers above the places of each job.
+///
+/// # Errors
+/// Returns an error if workers or jobs do not fit the building.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn trim_jobs(
     rules: &Rules,
     prices: &[u64],
     pops: &mut [PopState],
@@ -75,11 +79,14 @@ impl RankedJob {
 }
 
 /// The jobs of the levels that a forecast judges, from the best to the least. Work to order has no rank (CK-877).
+///
+/// # Errors
+/// Returns an error if workers, jobs or pay do not fit the building.
 #[expect(
     clippy::too_many_arguments,
     reason = "The rank pass uses the same frozen decision inputs for every job."
 )]
-pub(crate) fn ranked_jobs(
+pub fn ranked_jobs(
     rules: &Rules,
     pops: &[PopState],
     prices: &[u64],
@@ -182,12 +189,16 @@ pub(crate) fn job_values(
     Ok(ranked)
 }
 
-#[cfg(test)]
+/// As `trim_and_rank_jobs_for_days`, for a month of a common year.
+///
+/// # Errors
+/// Returns an error if workers, jobs or pay do not fit the building.
+#[cfg(any(test, feature = "test-fixtures"))]
 #[expect(
     clippy::too_many_arguments,
     reason = "Tests supply the same frozen transfer inputs as production."
 )]
-pub(crate) fn trim_and_rank_jobs(
+pub fn trim_and_rank_jobs(
     rules: &Rules,
     prices: &[u64],
     pops: &mut [PopState],
@@ -432,11 +443,15 @@ impl Released {
     }
 }
 
+/// Free the workers above the places of each job, and give them the best paid jobs that are left, by the pay of the month.
+///
+/// # Errors
+/// Returns an error if workers, jobs or pay do not fit the building.
 #[expect(
     clippy::too_many_arguments,
     reason = "One transfer releases excess, freezes ranks and places the released workers."
 )]
-pub(crate) fn trim_and_rank_jobs_for_days(
+pub fn trim_and_rank_jobs_for_days(
     rules: &Rules,
     prices: &[u64],
     pops: &mut [PopState],

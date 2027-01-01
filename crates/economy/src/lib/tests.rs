@@ -143,7 +143,7 @@ use crate::fixtures::{
     reserve_test_place, reserve_test_pop, stock_daily_fixture_upkeep, tiny_start_data,
 };
 pub(crate) use crate::fixtures::{
-    farm_with, flatten_pasture, homes_keep_none, level, level_rules, set_monastery_staffing,
+    farm_with, flatten_pasture, level, level_rules, set_monastery_staffing,
     shipped_production_fixture, stock_fixture_upkeep, sync_levels, two_method_staffing_fixture,
     with_farm_wood,
 };

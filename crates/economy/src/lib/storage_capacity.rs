@@ -79,11 +79,11 @@ pub fn storehouse_group(good_id: &str) -> Option<usize> {
     }
 }
 
-pub(super) fn volume_used(
-    rules: &Rules,
-    stock: &[u64],
-    group: Option<usize>,
-) -> Result<u128, DataError> {
+/// The room that a stock takes, of one group of goods or of all.
+///
+/// # Errors
+/// Returns an error if the stock does not fit the rules, or a total overflows.
+pub fn volume_used(rules: &Rules, stock: &[u64], group: Option<usize>) -> Result<u128, DataError> {
     rules
         .goods
         .iter()

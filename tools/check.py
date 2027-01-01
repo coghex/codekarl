@@ -1482,6 +1482,8 @@ ECONOMY_YEAR_SCALE_TESTS = (
     "shipped_herd_daily_pause_witness",
     "shipped_herd_starvation_pause_witness",
     "category_labels_do_not_change_production",
+)
+SWITCHING_YEAR_SCALE_TESTS = (
     "where_no_move_passes_two_years_are_day_for_day_the_build_without_switching",
     "a_five_year_daily_replay_has_deterministic_first_of_month_moves",
 )
@@ -1909,6 +1911,19 @@ _BASE_STEPS = [
                 "--ignored",
                 "--nocapture",
                 *ECONOMY_WORLD_YEAR_SCALE_TESTS,
+            ],
+            [
+                "cargo",
+                "test",
+                "-p",
+                "ck-economy-world",
+                "--test",
+                "switching_daily",
+                "--locked",
+                "--",
+                "--ignored",
+                "--nocapture",
+                *SWITCHING_YEAR_SCALE_TESTS,
             ],
         ],
         category="optional",

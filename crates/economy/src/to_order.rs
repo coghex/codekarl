@@ -326,7 +326,8 @@ impl Rules {
     /// the place.
     ///
     /// They are made once, and like the other derived tables they rest on rules that do not change any more.
-    pub(crate) fn judging(&self) -> &Self {
+    #[must_use]
+    pub fn judging(&self) -> &Self {
         self.supply_rules_identity.judging(self)
     }
 }
@@ -382,7 +383,7 @@ fn set_apart(method: &Method) -> Method {
 }
 
 /// The building type as [`Rules::judging`] has it, for whoever was given it beside the rules.
-pub(crate) fn judging_type<'a>(rules: &'a Rules, definition: &'a BuildingType) -> &'a BuildingType {
+pub fn judging_type<'a>(rules: &'a Rules, definition: &'a BuildingType) -> &'a BuildingType {
     if definition.methods.iter().all(judged) {
         return definition;
     }
@@ -391,14 +392,15 @@ pub(crate) fn judging_type<'a>(rules: &'a Rules, definition: &'a BuildingType) -
 }
 
 /// A forecast that is handed the real work to order has missed [`Rules::judging`]. A debug build refuses a building type that has any of it.
-/// This crate's own tests may call the parts of a forecast with the rules they have, so there a level of it must stand.
+/// The unit tests of this crate and of the planner may call the parts of a forecast with the rules they have, so there a level of it must
+/// stand.
 #[inline]
-pub(crate) fn refuse_real(definition: &BuildingType, levels: &[LevelRecord]) {
+pub fn refuse_real(definition: &BuildingType, levels: &[LevelRecord]) {
     let real = |method: &Method| !judged(method) && method.apart.is_none();
     let standing = |method: usize| levels.iter().any(|level| level.method as usize == method);
     debug_assert!(
-        !(definition.methods.iter().enumerate())
-            .any(|(index, method)| real(method) && (!cfg!(test) || standing(index))),
+        !(definition.methods.iter().enumerate()).any(|(index, method)| real(method)
+            && (!cfg!(any(test, feature = "lenient-forecasts")) || standing(index))),
         "a forecast got the real rules for the work to order of a {}",
         definition.id
     );
@@ -422,13 +424,14 @@ pub fn judged(method: &Method) -> bool {
 }
 
 /// Whether this level is none that works to order ([`judged`]).
-pub(crate) fn judges(definition: &BuildingType, record: &LevelRecord) -> bool {
+pub fn judges(definition: &BuildingType, record: &LevelRecord) -> bool {
     let method = definition.methods.get(record.method as usize);
     method.is_none_or(judged)
 }
 
 /// The numbers of the levels that work to order.
-pub(crate) fn levels(
+#[must_use]
+pub fn levels(
     definition: &BuildingType,
     building: &BuildingState,
 ) -> std::collections::BTreeSet<u32> {

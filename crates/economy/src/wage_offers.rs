@@ -419,8 +419,11 @@ pub fn commit_wage_offers_for_days(
 }
 
 /// Full-staffing annual production plus herd assets and recurring products at base prices.
-#[cfg(test)]
-pub(crate) fn business_value(
+///
+/// # Errors
+/// Returns an error if the building or its method does not fit the rules, or a total overflows.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn business_value(
     rules: &Rules,
     place: &PlaceState,
     building: &BuildingState,
@@ -442,11 +445,15 @@ pub(crate) fn business_value(
     )
 }
 
+/// What a building is worth to its owners by a year of its work at the prices of the day.
+///
+/// # Errors
+/// Returns an error if the building does not fit the rules, or a total overflows.
 #[expect(
     clippy::too_many_lines,
     reason = "The value combines the building's production, stock and yearly maintenance."
 )]
-pub(crate) fn business_value_at(
+pub fn business_value_at(
     rules: &Rules,
     place: &PlaceState,
     building: &BuildingState,
@@ -574,11 +581,11 @@ pub(crate) fn business_value_at(
     .map_err(|_| missing_data("business.value".into(), "value exceeds u64"))
 }
 
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "Forecast callers share a fallible interface"
-)]
-pub(crate) fn herd_output(
+/// The output that a herd has by itself: none of any good.
+///
+/// # Errors
+/// Never fails: the forecasts that call it share one fallible form.
+pub fn herd_output(
     rules: &Rules,
     _place: &PlaceState,
     _building: &BuildingState,

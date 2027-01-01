@@ -84,7 +84,7 @@ impl Reckoning {
 
 /// A building's daily tallow allowance for soap on spare fuel, in thousandths (CK-820).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct SpareTallow {
+pub struct SpareTallow {
     /// Good index of tallow.
     pub good: u32,
     /// What other purposes at the building claimed at the first morning plan.
@@ -99,14 +99,16 @@ pub(crate) struct SpareTallow {
 
 /// The home fuels and tallow allowance left by the morning's check of the homes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct MorningSpare {
+pub struct MorningSpare {
+    /// The home fuels that are spare.
     pub fuels: SpareFuel,
+    /// The tallow that is spare.
     pub tallow: Option<SpareTallow>,
 }
 
 /// What the homes' answer of the morning leaves for the looks of the same day.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) enum LookFuel {
+pub enum LookFuel {
     /// Nobody has asked, as in a look outside a day's sequence.
     #[default]
     NotAsked,
@@ -129,17 +131,15 @@ fn is_comfort_good(rules: &Rules, good: &crate::Good) -> bool {
 }
 
 /// Whether `input` is the fuel of a method that burns only what the homes leave.
-pub(crate) fn only_spare_fuel(method: &Method, input: &supply::Input) -> bool {
+#[must_use]
+pub fn only_spare_fuel(method: &Method, input: &supply::Input) -> bool {
     method.fuel_after_homes && matches!(input, supply::Input::Class { id, .. } if id == "fuel")
 }
 
 /// Whether `input` takes zero annual procurement or storage capacity: fuel or comfort goods on a `fuel_after_homes` method, and anything on
 /// a method that works to order, as nobody knows a year ahead what will be ordered (CK-877).
-pub(crate) fn is_zero_procurement_input(
-    rules: &Rules,
-    method: &Method,
-    input: &supply::Input,
-) -> bool {
+#[must_use]
+pub fn is_zero_procurement_input(rules: &Rules, method: &Method, input: &supply::Input) -> bool {
     if method.made_to_order.is_some() {
         return true;
     }
@@ -395,7 +395,8 @@ fn spare_tallow_with_claims(
 
 /// Strict per-fuel margin filter (CK-820 rule 10): true when either the rule does not apply or the fuel's heat cost is
 /// strictly below the recipe's margin over its primary input.
-pub(crate) fn fuel_margin_allows(
+#[must_use]
+pub fn fuel_margin_allows(
     rules: &Rules,
     prices: &[u64],
     method: &Method,
@@ -717,7 +718,7 @@ pub(crate) fn reckon(
 ///
 /// # Errors
 /// Returns an error for invalid shares, stock, rules or prices.
-pub(crate) fn weighed(
+pub fn weighed(
     rules: &Rules,
     place: &PlaceState,
     index: usize,
@@ -764,7 +765,7 @@ pub(crate) fn weighed(
 }
 
 /// Store a [`weighed`] answer on `building`'s recipe state.
-pub(crate) fn set_weighed(building: &mut BuildingState, spare: Option<MorningSpare>) {
+pub fn set_weighed(building: &mut BuildingState, spare: Option<MorningSpare>) {
     if let Some(spare) = spare {
         building.recipe_state.spare_fuel = Some(spare.fuels);
         building.recipe_state.spare_tallow = spare.tallow;
@@ -779,7 +780,7 @@ pub(crate) fn set_weighed(building: &mut BuildingState, spare: Option<MorningSpa
 ///
 /// # Errors
 /// Returns an error for invalid shares, stock, rules or prices.
-pub(crate) fn asked(
+pub fn asked(
     rules: &Rules,
     place: &PlaceState,
     index: usize,

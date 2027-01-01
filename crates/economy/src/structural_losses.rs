@@ -12,7 +12,8 @@ use crate::{
     worker_settlement::settle_sex_jobs,
 };
 
-pub(crate) type HerdSwitch = (Vec<u64>, Vec<u64>, Vec<u64>, Vec<u64>);
+/// The heads of a building after a change of levels, and what becomes of the others, by kind in the order of the rules.
+pub type HerdSwitch = (Vec<u64>, Vec<u64>, Vec<u64>, Vec<u64>);
 
 /// Complete a staged structural collapse with the normal job and herd transitions.
 /// The caller installs the place and its estate book together after all place
@@ -51,12 +52,15 @@ pub fn settle_collapse(
 
 /// Settle the structural transition of a collapse, or of a downsize (CK-541 §3.6) when `order` names the records it removes after
 /// the unused units. The two share every step but the choice of records.
+///
+/// # Errors
+/// Returns an error if the building or its method does not fit the rules, or a total overflows.
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "A collapse settles geometry, workers, herd and estate holds together."
 )]
-pub(crate) fn settle_lost_units(
+pub fn settle_lost_units(
     rules: &Rules,
     place: &mut PlaceState,
     building_index: usize,
@@ -459,11 +463,17 @@ pub fn settle_place_structural_upkeep(
     Ok(collapsed)
 }
 
-pub(crate) fn is_land(method: &Method) -> bool {
+/// Whether a method stands on fields, forest or bog.
+#[must_use]
+pub fn is_land(method: &Method) -> bool {
     ["usable_land", "forest", "bog"].contains(&method.resource.as_str())
 }
 
-pub(crate) fn switching_heads_for(
+/// The heads that the given levels keep, and what becomes of the others.
+///
+/// # Errors
+/// Returns an error if the herd or the levels do not fit the building.
+pub fn switching_heads_for(
     rules: &Rules,
     building: &BuildingState,
     def: &BuildingType,
@@ -561,7 +571,11 @@ pub(crate) fn switching_heads_for(
     Ok((next, gone, founders, dead))
 }
 
-pub(crate) fn validate_carries_across_levels(
+/// Check the unfinished work of a building against its levels before and after a change.
+///
+/// # Errors
+/// Returns an error if unfinished work does not fit the levels.
+pub fn validate_carries_across_levels(
     rules: &Rules,
     building: &mut BuildingState,
     definition: &BuildingType,

@@ -104,12 +104,15 @@ fn kept_after_offers(
 
 /// Apply the sex and held-place rule to a changed building, then try the released home workers in transfer order. Returns the open
 /// jobs that lost everybody by it, for [`crate::vacated_jobs::fill_emptied`] once the building is complete.
+///
+/// # Errors
+/// Returns an error if workers, jobs or pay do not fit the building.
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "The shared switch and pause settlement uses the complete dated building context."
 )]
-pub(crate) fn settle_sex_jobs(
+pub fn settle_sex_jobs(
     rules: &Rules,
     prices: &[u64],
     pops: &mut [PopState],
@@ -291,21 +294,36 @@ pub(crate) fn settle_sex_jobs(
 
 /// One worker without a place who may take another in the same building, and the job they had there, where it is known.
 #[derive(Clone)]
-pub(crate) struct Freed {
+pub struct Freed {
+    /// Their pop.
     pub(crate) pop: usize,
+    /// Their sex.
     pub(crate) sex: crate::population::Sex,
+    /// The job that they had.
     pub(crate) job: Option<String>,
+}
+
+impl Freed {
+    /// A worker of this pop and sex who had this job, for the tests of the crates above.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub fn worker(pop: usize, sex: crate::population::Sex, job: Option<String>) -> Self {
+        Self { pop, sex, job }
+    }
 }
 
 /// Offer freed workers the building's open jobs, best first. `owners` holds the households that owned the building before the
 /// workers were freed: theirs take a place whatever it pays (CK-700). Where the building has a job of several kinds, each job is
 /// offered to all of them before the next one: to its first kind, and then to those of its later kinds who had such a job here
 /// before. The others wait for the month's hiring (CK-818).
+///
+/// # Errors
+/// Returns an error if workers, jobs or pay do not fit the building.
 #[expect(
     clippy::too_many_arguments,
     reason = "Returns and switches share the dated building context."
 )]
-pub(crate) fn offer_released(
+pub fn offer_released(
     rules: &Rules,
     prices: &[u64],
     pops: &[PopState],
@@ -637,9 +655,12 @@ fn settle_returns(
     Ok(())
 }
 
+/// The sex of a worker who goes from a job to another.
 #[derive(Clone, Copy)]
-pub(crate) enum TransferSex {
+pub enum TransferSex {
+    /// The job has no count by sex, as in old fixtures.
     Legacy,
+    /// A worker of this sex.
     Known(crate::population::Sex),
 }
 
@@ -650,7 +671,11 @@ impl From<crate::population::Sex> for TransferSex {
 }
 
 // A missing source split is accepted only for legacy aggregate fixtures.
-pub(crate) fn transfer_sex(
+/// The sex of the next worker to go from a job to another: none where nobody may.
+///
+/// # Errors
+/// Returns an error if the workers do not fit the job.
+pub fn transfer_sex(
     building: &BuildingState,
     source_id: &str,
     destination: &crate::JobPool,
@@ -741,12 +766,16 @@ pub(crate) fn transfer_sex(
     Ok(None)
 }
 
+/// Move workers of a building to its better paid open jobs, for a month of a common year.
+///
+/// # Errors
+/// Returns an error if workers, jobs or pay do not fit the building.
 #[expect(
     clippy::too_many_arguments,
     reason = "Placement uses a frozen building and monthly price snapshot."
 )]
-#[cfg(test)]
-pub(crate) fn place_internal(
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn place_internal(
     rules: &Rules,
     prices: &[u64],
     pops: &mut [PopState],
@@ -933,3 +962,6 @@ pub(crate) fn place_internal_for_days(
     }
     Ok(moves)
 }
+
+#[cfg(test)]
+mod placement_tests;

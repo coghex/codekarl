@@ -1,7 +1,7 @@
 //! Whole days: shipped levels witness.
 
 use super::*;
-use ck_economy::internal::testing::look_with_test_offers;
+use ck_economy_switching::internal::look_with_test_offers;
 use ck_sim::days_in_month;
 
 // ---------------------------------------------------------------- CK-406: two years of the real start, day by day

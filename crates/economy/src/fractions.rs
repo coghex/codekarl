@@ -95,14 +95,22 @@ impl Default for Fraction {
 }
 
 impl Fraction {
-    pub(crate) fn positive(&self) -> bool {
+    /// Whether it is above zero.
+    #[inline]
+    #[must_use]
+    pub fn positive(&self) -> bool {
         !self.numerator.is_zero()
     }
+    /// The fraction of two whole numbers, in lowest terms. It panics on a denominator of zero.
+    ///
+    /// # Panics
+    /// Panics at a denominator of zero.
     #[expect(
         clippy::needless_pass_by_value,
         reason = "Callers construct these integers for reduction and hand ownership to the fraction."
     )]
-    pub(crate) fn new(numerator: Big, denominator: Big) -> Self {
+    #[must_use]
+    pub fn new(numerator: Big, denominator: Big) -> Self {
         assert!(!denominator.is_zero(), "zero denominator");
         if numerator.is_zero() {
             return Self::integer(0);
@@ -199,7 +207,12 @@ impl Fraction {
             Self::reduced(div_exact_u128(n, g), div_exact_u128(d, g))
         }
     }
-    pub(crate) fn add(&self, other: &Self) -> Self {
+    /// The sum.
+    ///
+    /// # Panics
+    /// Panics at a denominator of zero.
+    #[must_use]
+    pub fn add(&self, other: &Self) -> Self {
         assert!(
             !self.denominator.is_zero() && !other.denominator.is_zero(),
             "zero denominator"
@@ -283,7 +296,12 @@ impl Fraction {
             self.denominator.mul(&other.denominator),
         )
     }
-    pub(crate) fn sub(&self, other: &Self) -> Option<Self> {
+    /// The difference, or none below zero.
+    ///
+    /// # Panics
+    /// Panics at a denominator of zero.
+    #[must_use]
+    pub fn sub(&self, other: &Self) -> Option<Self> {
         assert!(
             !self.denominator.is_zero() && !other.denominator.is_zero(),
             "zero denominator"
@@ -364,11 +382,17 @@ impl Fraction {
             .map(|n| Self::new(n, self.denominator.mul(&other.denominator)))
     }
     /// The whole units, rounded down, if they fit.
-    pub(crate) fn whole(&self) -> Option<u128> {
+    #[must_use]
+    pub fn whole(&self) -> Option<u128> {
         self.numerator.divmod(&self.denominator).0.to_u128()
     }
 
-    pub(crate) fn mul(&self, other: &Self) -> Self {
+    /// The product.
+    ///
+    /// # Panics
+    /// Panics at a denominator of zero.
+    #[must_use]
+    pub fn mul(&self, other: &Self) -> Self {
         assert!(
             !self.denominator.is_zero() && !other.denominator.is_zero(),
             "zero denominator"
@@ -396,7 +420,12 @@ impl Fraction {
             self.denominator.mul(&other.denominator),
         )
     }
-    pub(crate) fn div(&self, other: &Self) -> Self {
+    /// The quotient. It panics on a divisor of zero.
+    ///
+    /// # Panics
+    /// Panics at a divisor of zero.
+    #[must_use]
+    pub fn div(&self, other: &Self) -> Self {
         assert!(
             !self.denominator.is_zero()
                 && !other.numerator.is_zero()
@@ -430,7 +459,13 @@ impl Fraction {
             self.denominator.mul(&other.numerator),
         )
     }
-    pub(crate) fn cmp(&self, other: &Self) -> Ordering {
+    /// The order of two amounts.
+    #[expect(
+        clippy::should_implement_trait,
+        reason = "the order of amounts takes references and is called by name"
+    )]
+    #[must_use]
+    pub fn cmp(&self, other: &Self) -> Ordering {
         if let (Some(n1), Some(d1), Some(n2), Some(d2)) = (
             self.numerator.to_u128(),
             self.denominator.to_u128(),
@@ -446,14 +481,20 @@ impl Fraction {
             .mul(&other.denominator)
             .cmp(&other.numerator.mul(&self.denominator))
     }
-    pub(crate) fn min(&self, other: &Self) -> Self {
+    /// The smaller of two amounts.
+    #[inline]
+    #[must_use]
+    pub fn min(&self, other: &Self) -> Self {
         if self.cmp(other) == Ordering::Greater {
             other.clone()
         } else {
             self.clone()
         }
     }
-    pub(crate) fn saturating_sub(&self, other: &Self) -> Self {
+    /// The difference, or zero where the other is larger.
+    #[inline]
+    #[must_use]
+    pub fn saturating_sub(&self, other: &Self) -> Self {
         self.sub(other).unwrap_or_else(|| Self::integer(0))
     }
 }
@@ -468,13 +509,17 @@ pub struct SignedFraction {
 }
 
 impl SignedFraction {
-    pub(crate) fn from_rational(value: &ExactRatio) -> Self {
+    /// The same amount as a fraction with a sign.
+    #[must_use]
+    pub fn from_rational(value: &ExactRatio) -> Self {
         Self {
             negative: value.is_negative(),
             magnitude: Fraction::from_magnitude(value),
         }
     }
-    pub(crate) fn add(&self, other: &Self) -> Self {
+    /// The sum.
+    #[must_use]
+    pub fn add(&self, other: &Self) -> Self {
         match (self.negative, other.negative) {
             (false, false) => {
                 Self::difference(&self.magnitude.add(&other.magnitude), &Fraction::integer(0))
@@ -486,7 +531,12 @@ impl SignedFraction {
             (true, false) => Self::difference(&other.magnitude, &self.magnitude),
         }
     }
-    pub(crate) fn difference(a: &Fraction, b: &Fraction) -> Self {
+    /// What the first has above the second, negative where it has less.
+    ///
+    /// # Panics
+    /// Panics at a denominator of zero.
+    #[must_use]
+    pub fn difference(a: &Fraction, b: &Fraction) -> Self {
         if let Some(magnitude) = a.sub(b) {
             Self {
                 negative: false,
@@ -499,10 +549,19 @@ impl SignedFraction {
             }
         }
     }
-    pub(crate) fn positive(&self) -> bool {
+    /// Whether it is above zero.
+    #[inline]
+    #[must_use]
+    pub fn positive(&self) -> bool {
         !self.negative && self.magnitude.numerator != Big::default()
     }
-    pub(crate) fn cmp(&self, other: &Self) -> Ordering {
+    /// The order of two amounts.
+    #[expect(
+        clippy::should_implement_trait,
+        reason = "the order of amounts takes references and is called by name"
+    )]
+    #[must_use]
+    pub fn cmp(&self, other: &Self) -> Ordering {
         match (self.negative, other.negative) {
             (true, false) => Ordering::Less,
             (false, true) => Ordering::Greater,
@@ -512,11 +571,18 @@ impl SignedFraction {
     }
 }
 
-pub(crate) fn as_rational(value: &Fraction) -> ExactRatio {
+/// The same amount as an exact ratio.
+#[must_use]
+pub fn as_rational(value: &Fraction) -> ExactRatio {
     value.to_exact_ratio()
 }
 
-pub(crate) fn amount(n: &[u128], d: &[u128]) -> Fraction {
+/// The product of the numerators over the product of the denominators.
+///
+/// # Panics
+/// Panics at a denominator of zero.
+#[must_use]
+pub fn amount(n: &[u128], d: &[u128]) -> Fraction {
     // Guard zero denominator factors before any zero-numerator shortcut.
     assert!(!d.contains(&0), "zero denominator");
     if n.contains(&0) {

@@ -571,7 +571,11 @@ pub fn manager_factor(
         .expect("penalty fits"))
 }
 
-pub(crate) fn definition<'a>(
+/// The kind of a building in the rules.
+///
+/// # Errors
+/// Returns an error if the rules do not have it.
+pub fn definition<'a>(
     rules: &'a Rules,
     building: &BuildingState,
 ) -> Result<&'a BuildingType, DataError> {

@@ -14,49 +14,79 @@ use crate::{
     herd_supplies, manager_factor, method_suitability_pm, missing_data, pool_staffing,
 };
 
+/// What a building makes, uses and loses in a forecast year of all its levels together.
 #[derive(Clone)]
-pub(crate) struct JointProjection {
-    pub(crate) output: Vec<Fraction>,
+pub struct JointProjection {
+    /// What the year makes of each good.
+    pub output: Vec<Fraction>,
     /// The part of `output` that comes from cutting carcasses. It is worth its price whether ordered or not (CK-783).
-    pub(crate) cut: Vec<Fraction>,
-    pub(crate) lost_mature: Vec<Fraction>,
-    pub(crate) lost_mature_by_level: Vec<Vec<Fraction>>,
-    pub(crate) lost_ramped: Vec<Fraction>,
-    pub(crate) lost_ramped_by_level: Vec<Vec<Fraction>>,
-    pub(crate) debit: Fraction,
+    pub cut: Vec<Fraction>,
+    /// What the year fails to make of each good for want of upkeep, as if all levels were full grown.
+    pub lost_mature: Vec<Fraction>,
+    /// The same by level.
+    pub lost_mature_by_level: Vec<Vec<Fraction>>,
+    /// What the year fails to make of each good for want of upkeep, at the age that the levels have.
+    pub lost_ramped: Vec<Fraction>,
+    /// The same by level.
+    pub lost_ramped_by_level: Vec<Vec<Fraction>>,
+    /// What the year uses, in money.
+    pub debit: Fraction,
     /// The heat burnt by work on spare fuel (CK-809).
-    pub(crate) burnt_heat: Fraction,
+    pub burnt_heat: Fraction,
     /// The whole units of each good that the recipes took from the building's stock, which `debit` holds at their prices.
-    pub(crate) used: Vec<u64>,
+    pub used: Vec<u64>,
     /// The salted meat that it made, and the most that it had made at any time (CK-835).
-    pub(crate) salting: crate::salting::Forecast,
+    pub salting: crate::salting::Forecast,
     /// The goods that recipes both made and used up within the building, which `output` leaves out.
-    pub(crate) used_as_made: Vec<bool>,
-    pub(crate) growth: SignedFraction,
+    pub used_as_made: Vec<bool>,
+    /// What the heads born are worth above those that die.
+    pub growth: SignedFraction,
     /// The summed tool need the projection scheduled, which follows the nominal staffed days (CK-459 §2.4).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) tool_need: ExactRatio,
 }
 
-pub(crate) struct LookUpkeep<'a> {
-    pub(crate) place: &'a PlaceState,
-    pub(crate) quality: &'a crate::FarmlandQuality,
-    pub(crate) reserved: &'a [u64],
-    /// What the other buildings have to spare of each good for this building's work; empty where a forecast receives nothing.
-    pub(crate) spare: &'a [Fraction],
-    /// The pounds of salted meat that the building may make in the year (CK-835). `None` for a forecast that goes by no orders.
-    pub(crate) salting: Option<&'a ExactRatio>,
+impl JointProjection {
+    /// The tool need that the projection scheduled, for the tests of the crates above.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub fn tool_need(&self) -> &ExactRatio {
+        &self.tool_need
+    }
 }
 
-// Carry only nonzero quantities, in the original rules order.
-pub(crate) fn sparse_output(row: Vec<Fraction>) -> Vec<(usize, Fraction)> {
+/// What a forecast year knows of the place around the building.
+pub struct LookUpkeep<'a> {
+    /// The place as it stands.
+    /// The place as it stands.
+    /// The place as it stands.
+    pub place: &'a PlaceState,
+    /// How good the land of the place is.
+    /// How good the land of the place is.
+    /// How good the land of the place is.
+    pub quality: &'a crate::FarmlandQuality,
+    /// What is reserved of the building's stock, by good.
+    /// What is reserved of the building's stock, by good.
+    /// What is reserved of the building's stock, by good.
+    pub reserved: &'a [u64],
+    /// What the other buildings have to spare of each good for this building's work; empty where a forecast receives nothing.
+    pub spare: &'a [Fraction],
+    /// The pounds of salted meat that the building may make in the year (CK-835). `None` for a forecast that goes by no orders.
+    pub salting: Option<&'a ExactRatio>,
+}
+
+/// Carry only nonzero quantities, in the original rules order.
+#[must_use]
+pub fn sparse_output(row: Vec<Fraction>) -> Vec<(usize, Fraction)> {
     row.into_iter()
         .enumerate()
         .filter(|(_, amount)| !amount.numerator.is_zero())
         .collect()
 }
 
-pub(crate) fn raw_gross(row: &[(usize, Fraction)], prices: &[u64]) -> ExactRatio {
+/// What a month's output is worth at the prices.
+#[must_use]
+pub fn raw_gross(row: &[(usize, Fraction)], prices: &[u64]) -> ExactRatio {
     row.iter()
         .filter_map(|(good, amount)| prices.get(*good).map(|price| (amount, *price)))
         .fold(ExactRatio::ZERO, |sum, (amount, price)| {
@@ -89,13 +119,33 @@ impl MonthOutputKey<'_> {
     }
 }
 
-pub(crate) struct MonthOutput {
+/// The output of a level in a month.
+pub struct MonthOutput {
+    /// How much of each good that it makes.
     pub(crate) sparse: Vec<(usize, Fraction)>,
+    /// What it is worth.
     pub(crate) gross: ExactRatio,
 }
 
+impl MonthOutput {
+    /// How much of each good that it makes, for the tests of the crates above.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub fn sparse(&self) -> &[(usize, Fraction)] {
+        &self.sparse
+    }
+
+    /// What it is worth, for the tests of the crates above.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub fn gross(&self) -> ExactRatio {
+        self.gross.clone()
+    }
+}
+
+/// The months' output that a look has worked out, kept for the other levels like it.
 #[derive(Default)]
-pub(crate) struct MonthOutputRows<'a> {
+pub struct MonthOutputRows<'a> {
     entries: Vec<(MonthOutputKey<'a>, MonthOutput)>,
 }
 
@@ -104,7 +154,11 @@ impl<'a> MonthOutputRows<'a> {
         self.entries.clear();
     }
 
-    pub(crate) fn get_or_compute(
+    /// The row of a record's output, worked out if no level like it has one.
+    ///
+    /// # Errors
+    /// Returns an error if the output cannot be worked out.
+    pub fn get_or_compute(
         &mut self,
         record: &'a LevelRecord,
         count: u8,
@@ -145,7 +199,9 @@ impl<'a> MonthOutputRows<'a> {
         Ok(index)
     }
 
-    pub(crate) fn row(&self, index: usize) -> &MonthOutput {
+    /// A row by its index.
+    #[must_use]
+    pub fn row(&self, index: usize) -> &MonthOutput {
         &self.entries[index].1
     }
 }
@@ -163,11 +219,15 @@ fn accumulate_loss(
     }
 }
 
+/// What one level makes in a month, by good, at the staffing that is given.
+///
+/// # Errors
+/// Returns an error if the level, its method or its season does not fit the rules.
 #[expect(
     clippy::too_many_arguments,
     reason = "A look month uses the frozen candidate's staffing and level maturity."
 )]
-pub(crate) fn look_month_output(
+pub fn look_month_output(
     rules: &Rules,
     place: &PlaceState,
     def: &BuildingType,
@@ -353,7 +413,7 @@ struct KeptMonth {
     gross: Vec<ExactRatio>,
     /// Each level's maturity and its row of the month's output.
     raw_by_level: Vec<(u8, usize)>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     tool_need: ExactRatio,
 }
 
@@ -497,7 +557,7 @@ impl<'src> LookMonth<'_, 'src> {
                 closes_year: month == 12,
             },
         )?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-fixtures"))]
         let tool_need = needs
             .iter()
             .filter(|need| need.class == "tools")
@@ -556,18 +616,22 @@ impl<'src> LookMonth<'_, 'src> {
             forecast,
             gross,
             raw_by_level,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-fixtures"))]
             tool_need,
         })
     }
 }
 
-#[cfg(test)]
+/// The forecast year of all levels together without the place around the building.
+///
+/// # Errors
+/// Returns an error if the building does not fit the rules, or a total overflows.
+#[cfg(any(test, feature = "test-fixtures"))]
 #[expect(
     clippy::too_many_arguments,
     reason = "Tests exercise the joint projection without upkeep context."
 )]
-pub(crate) fn joint_projection(
+pub fn joint_projection(
     rules: &Rules,
     building: &BuildingState,
     def: &BuildingType,
@@ -583,12 +647,19 @@ pub(crate) fn joint_projection(
     )
 }
 
+/// The forecast year of all levels together, month by month from the given one, with the upkeep and the inputs that the place leaves it.
+///
+/// # Errors
+/// Returns an error if the building, its herd or its stock does not fit the rules, or a total overflows.
+///
+/// # Panics
+/// Only if a herd with room has no growth factors, which never happens.
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "The projection advances one frozen staffing, herd and input snapshot month by month."
 )]
-pub(crate) fn joint_projection_with_upkeep(
+pub fn joint_projection_with_upkeep(
     rules: &Rules,
     building: &BuildingState,
     def: &BuildingType,
@@ -622,7 +693,7 @@ pub(crate) fn joint_projection_with_upkeep(
     let mut debit = Fraction::integer(0);
     let mut used = vec![0_u64; rules.goods.len()];
     let mut used_as_made = vec![false; rules.goods.len()];
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     let mut tool_need = ExactRatio::ZERO;
     let mut births_value = Fraction::integer(0);
     let mut deaths_value = Fraction::integer(0);
@@ -665,7 +736,7 @@ pub(crate) fn joint_projection_with_upkeep(
             salting: crate::salting::Forecast::default(),
             used_as_made,
             growth: SignedFraction::difference(&births_value, &deaths_value),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-fixtures"))]
             tool_need,
         });
     }
@@ -891,10 +962,10 @@ pub(crate) fn joint_projection_with_upkeep(
                 forecast,
                 gross: _,
                 raw_by_level,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-fixtures"))]
                     tool_need: month_tools,
             } = kept;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-fixtures"))]
             {
                 tool_need += month_tools;
             }
@@ -1086,12 +1157,16 @@ pub(crate) fn joint_projection_with_upkeep(
         salting,
         used_as_made,
         growth: SignedFraction::difference(&births_value, &deaths_value),
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-fixtures"))]
         tool_need,
     })
 }
 
-pub(crate) fn current_joint_projection(
+/// The forecast year of a building as it stands, with its present workers.
+///
+/// # Errors
+/// Returns an error if the building does not fit the rules, or a total overflows.
+pub fn current_joint_projection(
     rules: &Rules,
     building: &BuildingState,
     def: &BuildingType,

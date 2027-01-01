@@ -22,9 +22,20 @@ use super::{
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod expeditions;
 #[cfg(any(test, feature = "test-fixtures"))]
+mod ground;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use ground::{oats_only, pasture_and_bog, rules_without_farm_upkeep, two_fields};
+#[cfg(any(test, feature = "test-fixtures"))]
 pub mod islands;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod nobles;
+#[cfg(any(test, feature = "test-fixtures"))]
+mod placement;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use placement::{
+    add_abandoned_camp, ranked_transfer_fixture, released_man, return_to_an_abandoned_camp,
+    storehouse_after_a_peasant_farm, two_producers,
+};
 #[cfg(any(test, feature = "test-fixtures"))]
 mod places;
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -828,8 +839,8 @@ pub fn without_milling(mut rules: Rules) -> Rules {
 
 /// Rules whose methods make their annual output alone: no fixed by-product (CK-495: brushwood) and no good made of the weight of a
 /// grain (straw), for the cases that weigh the primary output of a method without them.
-#[cfg(test)]
-pub(crate) fn without_byproducts(rules: &mut Rules) {
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn without_byproducts(rules: &mut Rules) {
     for method in rules
         .buildings
         .iter_mut()

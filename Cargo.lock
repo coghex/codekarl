@@ -93,6 +93,7 @@ name = "ck-economy-opening"
 version = "0.1.0"
 dependencies = [
  "ck-economy",
+ "ck-economy-switching",
  "ck-economy-test-support",
  "ck-economy-trade",
  "ck-sim",
@@ -100,6 +101,18 @@ dependencies = [
  "rayon",
  "serde",
  "toml",
+]
+
+[[package]]
+name = "ck-economy-switching"
+version = "0.1.0"
+dependencies = [
+ "ck-economy",
+ "ck-economy-test-support",
+ "ck-economy-trade",
+ "ck-sim",
+ "num-bigint",
+ "rayon",
 ]
 
 [[package]]
@@ -127,6 +140,7 @@ version = "0.1.0"
 dependencies = [
  "ck-economy",
  "ck-economy-opening",
+ "ck-economy-switching",
  "ck-economy-test-support",
  "ck-economy-trade",
  "ck-economy-world",

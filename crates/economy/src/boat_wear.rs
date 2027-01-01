@@ -106,11 +106,10 @@ pub(crate) fn due_days(
 }
 
 /// Whether a level's boat owes wear. After the settling of the 1st the level is then in arrears.
-pub(crate) fn owes(
-    rules: &Rules,
-    method: &Method,
-    record: &LevelRecord,
-) -> Result<bool, DataError> {
+///
+/// # Errors
+/// Returns an error if the level has no boat that the rules know.
+pub fn owes(rules: &Rules, method: &Method, record: &LevelRecord) -> Result<bool, DataError> {
     Ok(!record.boat_wear.days.is_zero()
         && due_days(rules, method, record)?.is_some_and(|due| record.boat_wear.days >= due))
 }

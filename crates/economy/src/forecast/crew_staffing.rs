@@ -7,7 +7,8 @@ use crate::{
 };
 
 /// A pool's output factor as an exact fraction; one for a factor that does not fit.
-pub(crate) fn scale_fraction(scale: &ExactRatio) -> Fraction {
+#[must_use]
+pub fn scale_fraction(scale: &ExactRatio) -> Fraction {
     match scale.unsigned_parts() {
         Some((numerator, denominator)) => Fraction::ratio(numerator, denominator),
         _ => Fraction::integer(1),
@@ -16,7 +17,10 @@ pub(crate) fn scale_fraction(scale: &ExactRatio) -> Fraction {
 
 /// The staffing of each pool of `building` that its production reads (CK-459 §2.4): the held crew at its own cells' output
 /// factor, and with `fill` every open place at one (an estimated hire), as an offer values a full pool.
-pub(crate) fn crew_production_staffing(
+///
+/// # Errors
+/// Returns an error if the crew does not fit the building, or a total overflows.
+pub fn crew_production_staffing(
     rules: &Rules,
     pops: &[PopState],
     building: &BuildingState,

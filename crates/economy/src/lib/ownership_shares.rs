@@ -298,7 +298,8 @@ fn storage_owner_weights(
 
 /// The people of the pops of an owner type: `religious` is the clergy, `noble` the nobles and `peasant` the peasants.
 /// The kind of pop that a building of its sort belongs to, whoever holds it now.
-pub(crate) fn owner_pop_kind(building: &BuildingState) -> &'static str {
+#[must_use]
+pub fn owner_pop_kind(building: &BuildingState) -> &'static str {
     match building.owner_type.as_deref() {
         Some("religious") => "clergy",
         Some("noble") => "noble",

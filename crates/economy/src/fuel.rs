@@ -12,9 +12,10 @@ pub(crate) mod floor;
 mod schedule;
 pub(crate) mod surplus;
 
+#[cfg(test)]
+pub(crate) use after_homes::only_spare_fuel;
 pub(crate) use after_homes::{
     LookFuel, SpareFuel, SpareTallow, is_zero_procurement_input, is_zero_procurement_recipe_input,
-    only_spare_fuel,
 };
 pub(crate) use schedule::Schedule;
 pub(crate) use surplus::{Homes, Origin, Rounds, SurplusDay, is_home_fuel};
@@ -113,7 +114,10 @@ pub(crate) fn cheapest_class_member(
 }
 
 /// Rank class members by price per effective class unit, preserving good order on ties.
-pub(super) fn class_ranking(
+///
+/// # Errors
+/// Returns an error if the class has no member with a price, or a total overflows.
+pub fn class_ranking(
     rules: &Rules,
     prices: &[u64],
     class: &str,

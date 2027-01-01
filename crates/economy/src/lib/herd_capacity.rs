@@ -90,7 +90,11 @@ pub fn live_species(rules: &Rules) -> Vec<Option<usize>> {
 }
 
 /// A herd's standard level (r163): its maximum times the standard per-mille, rounded down.
-pub(crate) fn herd_standard_level(rules: &Rules, maximum: u64) -> u64 {
+///
+/// # Panics
+/// Panics if the standard share is above the whole.
+#[must_use]
+pub fn herd_standard_level(rules: &Rules, maximum: u64) -> u64 {
     u64::try_from(u128::from(maximum) * u128::from(rules.herd_standard_pm) / 1000)
         .expect("a share of a u64 fits a u64")
 }
@@ -186,7 +190,11 @@ fn herding_soft_maximums(
     herding_soft_maximums_exact(rules, definition, building, &pools, &staffed)
 }
 
-pub(super) fn herding_soft_maximums_exact(
+/// The heads that the present herders can look after, by kind, where a method sets a number.
+///
+/// # Errors
+/// Returns an error if the pools do not fit the building.
+pub fn herding_soft_maximums_exact(
     rules: &Rules,
     definition: &BuildingType,
     building: &BuildingState,

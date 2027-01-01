@@ -356,7 +356,10 @@ pub(crate) fn held_units(building: &BuildingState, good: usize) -> u64 {
 }
 
 /// Whether less than half the room for the main good of any of its working methods is free, so that no level is added.
-pub(crate) fn crowded(rules: &Rules, building: &BuildingState) -> Result<bool, DataError> {
+///
+/// # Errors
+/// Returns an error if the building or its method does not fit the rules, or a total overflows.
+pub fn crowded(rules: &Rules, building: &BuildingState) -> Result<bool, DataError> {
     if !is_craft_workshop(&building.kind) {
         return Ok(false);
     }

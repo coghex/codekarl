@@ -222,11 +222,15 @@ pub(super) fn check_unpaid_accounts(
     Ok(())
 }
 
+/// Check the saved records of a building's levels.
+///
+/// # Errors
+/// Returns an error if a record does not fit the building or the rules.
 #[expect(
     clippy::too_many_lines,
     reason = "The record checks report each invariant in validation order."
 )]
-pub(super) fn check_level_records(
+pub fn check_level_records(
     rules: &Rules,
     definition: &BuildingType,
     building: &BuildingState,
@@ -363,11 +367,15 @@ pub(super) fn check_level_records(
     Ok(())
 }
 
+/// Check the saved carries of a building's production.
+///
+/// # Errors
+/// Returns an error if a carry does not fit the building or the rules.
 #[expect(
     clippy::too_many_lines,
     reason = "The full operation is kept together to preserve its ordered accounting."
 )]
-pub(super) fn check_production_carries(
+pub fn check_production_carries(
     rules: &Rules,
     definition: &BuildingType,
     building: &BuildingState,

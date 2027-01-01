@@ -1,6 +1,7 @@
 //! Tallow boiled out of old bones, on fuel the homes can spare (CK-809).
 
 use super::*;
+pub(crate) use crate::fixtures::rules_without_farm_upkeep;
 use crate::{
     contracts::ContractBook, daily_stage::BuildingMorning, fixtures, fuel::after_homes, supply,
     swap_tests,
@@ -15,15 +16,6 @@ fn method(rules: &Rules, id: &str) -> usize {
 
 fn good(rules: &Rules, id: &str) -> usize {
     fixtures::good(rules, id)
-}
-
-/// The shipped rules with farms whose upkeep takes no wood, so that every load a test gives one is spare.
-pub(crate) fn rules_without_farm_upkeep() -> Rules {
-    let mut rules = shipped_rules();
-    for cost in rules.building_costs.get_mut("farm").unwrap().values_mut() {
-        (cost.timber, cost.wood) = (0, 0);
-    }
-    rules
 }
 
 /// A farm of one home with `levels` and `stock`, and the home warm for the year.

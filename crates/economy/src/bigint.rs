@@ -114,7 +114,10 @@ impl Big {
         }
     }
 
-    pub(crate) fn is_zero(&self) -> bool {
+    /// Whether it is zero.
+    #[inline]
+    #[must_use]
+    pub fn is_zero(&self) -> bool {
         matches!(self.0, Repr::Small(0))
     }
 
@@ -136,7 +139,9 @@ impl Big {
         Self::from_limbs(limbs)
     }
 
-    pub(crate) fn to_le_bytes(&self) -> Vec<u8> {
+    /// The bytes of the limbs, the lowest first.
+    #[must_use]
+    pub fn to_le_bytes(&self) -> Vec<u8> {
         match &self.0 {
             Repr::Small(value) => {
                 let (limbs, count) = small_to_limbs(*value);

@@ -16,14 +16,14 @@ use crate::{
 #[cfg(test)]
 mod tests;
 
-mod batch_settlement;
+pub(crate) mod batch_settlement;
 mod cutting;
 mod goods_settlement;
 mod herd_settlement;
 mod input_allocation;
-mod milk_year;
+pub(crate) mod milk_year;
 pub(crate) mod monthly_projection;
-mod pooled_settlement;
+pub(crate) mod pooled_settlement;
 mod yearly_projection;
 
 pub(crate) use batch_settlement::ForecastTrace;

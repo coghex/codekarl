@@ -14,11 +14,15 @@ use crate::{
     wage_offers::paid_share,
 };
 
+/// What a level makes in a month, at the prices.
+///
+/// # Errors
+/// Returns an error if the level does not fit the rules, or a good has no price.
 #[expect(
     clippy::too_many_arguments,
     reason = "A standing level is valued against its place and month"
 )]
-pub(crate) fn monthly_level_value(
+pub fn monthly_level_value(
     rules: &Rules,
     def: &BuildingType,
     prices: &[u64],
@@ -58,12 +62,16 @@ pub(crate) fn monthly_level_value(
 
 /// The output factor of each job's standing crew over a full pool (CK-459 §2.4): its present workers at their own cells'
 /// factor and every open place at one (an estimated hire), as the offers and the pause decision value a level at full staffing.
-pub(crate) struct CrewFactors {
+pub struct CrewFactors {
     by_job: BTreeMap<String, ExactRatio>,
 }
 
 impl CrewFactors {
-    pub(crate) fn of(
+    /// The factors of the workers that a building has.
+    ///
+    /// # Errors
+    /// Returns an error if the workers do not fit the building.
+    pub fn of(
         rules: &Rules,
         pops: &[PopState],
         building: &BuildingState,
@@ -83,12 +91,8 @@ impl CrewFactors {
 
     /// The factor of the job that makes `good` on a level of `method`; where no one job does, the places-weighted mean of its
     /// jobs'. A level held by its boat makes no more with a strong crew (CK-740).
-    pub(crate) fn good_factor(
-        &self,
-        method: &Method,
-        good: &str,
-        record: &LevelRecord,
-    ) -> Fraction {
+    #[must_use]
+    pub fn good_factor(&self, method: &Method, good: &str, record: &LevelRecord) -> Fraction {
         let factor = self.crew_factor(method, good, record);
         let one = Fraction::integer(1);
         if record.held_by_boat() && factor.cmp(&one) == std::cmp::Ordering::Greater {
@@ -125,7 +129,7 @@ impl CrewFactors {
 
 /// The span a method's units are projected over.
 #[derive(Clone, Copy)]
-pub(crate) enum Span {
+pub enum Span {
     /// A mature year.
     Year,
     /// One month, the numbered one: a growing method's twelfth of its year, any other method's season share.
@@ -135,7 +139,10 @@ pub(crate) enum Span {
 /// The units of each good one standing level makes over a span at full staffing and maturity: its annual output on its ground and its
 /// fixed by-products (CK-495: brushwood, which no ground, fertility or water changes and which keeps its season on a growing method),
 /// and the goods made of the weight of its grain (straw). A good no job of the method makes counts for nothing.
-pub(crate) fn method_units(
+///
+/// # Errors
+/// Returns an error if the building or its method does not fit the rules, or a total overflows.
+pub fn method_units(
     rules: &Rules,
     def: &BuildingType,
     method: &Method,
@@ -226,11 +233,15 @@ pub(crate) fn method_units(
     Ok(units)
 }
 
+/// What a level of a method makes in a month at full staffing, at the prices.
+///
+/// # Errors
+/// Returns an error if the method does not fit the rules, or a good has no price.
 #[expect(
     clippy::too_many_arguments,
     reason = "Business projections use the same normal output valuation as wage offers."
 )]
-pub(crate) fn normal_forecast_value(
+pub fn normal_forecast_value(
     rules: &Rules,
     def: &BuildingType,
     prices: &[u64],
@@ -246,7 +257,10 @@ pub(crate) fn normal_forecast_value(
 }
 
 /// Signed full-staffing herd growth value of one standing record per month, for a herd in the condition of the building's.
-pub(crate) fn monthly_herding_value(
+///
+/// # Errors
+/// Returns an error if the building or its method does not fit the rules, or a total overflows.
+pub fn monthly_herding_value(
     rules: &Rules,
     def: &BuildingType,
     prices: &[u64],
@@ -302,7 +316,9 @@ pub(crate) fn monthly_herding_value(
     })
 }
 
-pub(crate) fn needed_raw_goods(
+/// Whether each good goes into a recipe of the building's levels.
+#[must_use]
+pub fn needed_raw_goods(
     rules: &Rules,
     definition: &BuildingType,
     source: &BuildingState,
@@ -366,11 +382,15 @@ pub(crate) fn receive_forecast(
     }
 }
 
+/// Put the raw goods that the levels make in a month into the stock of a forecast, for its recipes.
+///
+/// # Errors
+/// Returns an error if the levels or the stock do not fit the rules.
 #[expect(
     clippy::too_many_arguments,
     reason = "Priming uses the same frozen monthly output inputs and table as the look."
 )]
-pub(crate) fn prime_forecast_raw_cached<'a>(
+pub fn prime_forecast_raw_cached<'a>(
     rules: &Rules,
     place: &PlaceState,
     definition: &BuildingType,
@@ -412,7 +432,10 @@ pub(crate) fn prime_forecast_raw_cached<'a>(
 /// `staffing` gives the look's own pools and production staffing: the raw output primed is then that crew's, from the levels
 /// that are active in the projection (CK-459 §2.4, CK-519 §9). The monthly wage and pause projection passes `None` and primes
 /// from a full pool with every level standing.
-pub(crate) fn prime_forecast_raw(
+///
+/// # Errors
+/// Returns an error if the place does not fit the rules, or a total overflows.
+pub fn prime_forecast_raw(
     rules: &Rules,
     place: &PlaceState,
     definition: &BuildingType,
@@ -476,7 +499,10 @@ impl LevelForecast {
 }
 
 /// Each level's forecast at its own distance factor, for the pause decision and the rank of its jobs.
-pub(crate) fn monthly_forecast_values(
+///
+/// # Errors
+/// Returns an error if the place does not fit the rules, or a total overflows.
+pub fn monthly_forecast_values(
     rules: &Rules,
     place: &PlaceState,
     building_index: usize,
@@ -732,11 +758,15 @@ fn projected_upkeep(
     Ok((gross_by_level, forecast))
 }
 
+/// What a level earns its owners in a month: its output at the prices with the gain or loss of its herd, less the wages that they pay.
+///
+/// # Errors
+/// Returns an error if the level or its workers do not fit the rules.
 #[expect(
     clippy::too_many_arguments,
     reason = "The decision uses one frozen building, ownership and price snapshot."
 )]
-pub(crate) fn monthly_level_profit(
+pub fn monthly_level_profit(
     rules: &Rules,
     pops: &[PopState],
     prices: &[u64],
@@ -796,7 +826,10 @@ pub(crate) fn monthly_level_profit(
 
 /// The goods a method makes of the weight of the grain it harvests (CK-495: straw), added to the values of its output: the weight of each
 /// grain's value at the ratio, in units of the good.
-pub(crate) fn add_weight_byproducts(
+///
+/// # Errors
+/// Returns an error if a good is not in the rules, or a total overflows.
+pub fn add_weight_byproducts(
     rules: &Rules,
     method: &Method,
     values: &mut [Fraction],

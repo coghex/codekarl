@@ -10,7 +10,7 @@ pub struct LostJobs(pub(crate) BTreeMap<usize, BTreeSet<String>>);
 
 impl LostJobs {
     /// One job of a building.
-    pub(crate) fn add(&mut self, building: usize, job: String) {
+    pub fn add(&mut self, building: usize, job: String) {
         self.0.entry(building).or_default().insert(job);
     }
 

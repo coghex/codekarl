@@ -194,7 +194,7 @@ fn in_harness_it_counts(points: u32) {
         true
     });
     state.places[0].trade.vehicles.push(given.unwrap());
-    let heads_held = switching::Fraction::integer;
+    let heads_held = fractions::Fraction::integer;
     assert_eq!(held(&state), heads_held(6));
     state.places[0].trade.vehicles[1].animals[CATTLE] = 0;
     assert_eq!(held(&state), five);

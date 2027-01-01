@@ -110,7 +110,7 @@ pub fn carcass_units(
 ///
 /// # Errors
 /// Returns an error for a good that the rules do not know and for an amount beyond the numbers.
-pub(crate) fn carcasses(
+pub fn carcasses(
     rules: &Rules,
     species: usize,
     animals: &HerdTransfer,
@@ -173,7 +173,8 @@ pub fn worth(healthy: u64, points: u32) -> u64 {
 }
 
 /// The yearly births less the deaths of animals in this condition, in millionths of a head.
-pub(crate) fn net_births(species: &crate::HerdSpecies, points: u32) -> i128 {
+#[must_use]
+pub fn net_births(species: &crate::HerdSpecies, points: u32) -> i128 {
     i128::from(species.births_pm_year) * i128::from(share_pm(points, Give::Births))
         - 1000 * i128::from(species.deaths_pm_year)
 }
@@ -676,7 +677,7 @@ impl HerdTransfer {
     ///
     /// # Errors
     /// Returns an error when there are not so many, or their fleece is impossible.
-    pub(crate) fn split(&mut self, heads: u64) -> Result<Self, DataError> {
+    pub fn split(&mut self, heads: u64) -> Result<Self, DataError> {
         let fleece = crate::herd::fleece_share(self.fleece, self.heads, heads)?;
         if heads == self.heads {
             return Ok(std::mem::take(self));
@@ -938,7 +939,7 @@ impl crate::BuildingState {
     ///
     /// # Errors
     /// Returns an error when a count overflows.
-    pub(crate) fn put_heads(
+    pub fn put_heads(
         &mut self,
         rules: &Rules,
         species: usize,

@@ -12,12 +12,7 @@ use std::collections::BTreeSet;
 
 #[path = "start_formulas/months_food.rs"]
 mod months_food;
-pub use months_food::Division;
-pub(crate) use months_food::Food;
-pub(crate) use months_food::FoodYear;
-pub(crate) use months_food::Room;
-pub use months_food::YEAR_KCAL;
-pub(crate) use months_food::foods;
+pub use months_food::{Division, Food, FoodYear, Room, YEAR_KCAL, foods};
 
 /// The yearly count of days the opening's needs and orders are worked for.
 pub const YEAR_DAYS: u128 = 365;
@@ -31,7 +26,7 @@ pub const FUEL: usize = 1;
 pub const MONTH_DAYS: [u16; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 /// A food that keeps fewer days than this is fresh.
-pub(crate) const KEEPS_DAYS: u16 = 30;
+pub const KEEPS_DAYS: u16 = 30;
 
 /// One level's yearly output as the start works it out, by good index, in whole units.
 pub type LevelOutput = Vec<(usize, u128)>;

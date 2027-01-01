@@ -1,8 +1,8 @@
 //! What the homes of a place order of salted meat: the start and the farm's winter look reckon the same (CK-835).
 
 use super::*;
-use ck_economy::internal::switching::plan_place_switches;
 use ck_economy_opening::internal::opening_salted_orders;
+use ck_economy_switching::internal::plan_place_switches;
 
 const GOOD: &str = "salted_meat";
 

@@ -6,9 +6,9 @@
 #[cfg(test)]
 mod tests;
 
-mod carry_and_day_yields;
+pub(crate) mod carry_and_day_yields;
 pub(crate) mod holds_debits_and_attendance;
-mod raw_accrual_and_staffing;
+pub(crate) mod raw_accrual_and_staffing;
 
 pub use carry_and_day_yields::CatchDay;
 pub use carry_and_day_yields::MilkDay;

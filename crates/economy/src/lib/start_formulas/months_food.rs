@@ -8,12 +8,14 @@ use super::{
 pub const YEAR_KCAL: u128 = 2400 * YEAR_DAYS;
 
 /// A year of one food in kcal: by the month for food that is eaten fresh, and in one sum, the last, for food that keeps.
-pub(crate) type FoodYear = [u128; 13];
+pub type FoodYear = [u128; 13];
 
 /// One food as people can eat it.
-pub(crate) struct Food {
-    pub(crate) good: usize,
-    pub(crate) kcal: u128,
+pub struct Food {
+    /// The good, by its index in the rules.
+    pub good: usize,
+    /// What a unit feeds, in kcal.
+    pub kcal: u128,
     /// The part of a year's units that comes in each month, for food that is eaten fresh.
     months: Option<[(u128, u128); 12]>,
     /// What the people may hold of it, in kcal.
@@ -22,7 +24,8 @@ pub(crate) struct Food {
 
 impl Food {
     /// A year's `units` of the food.
-    pub(crate) fn year(&self, units: u128) -> FoodYear {
+    #[must_use]
+    pub fn year(&self, units: u128) -> FoodYear {
         let mut year = [0; 13];
         if let Some(months) = &self.months {
             for (kcal, (part, whole)) in year.iter_mut().zip(months) {
@@ -37,7 +40,10 @@ impl Food {
 
 /// The foods among the goods that `counts` names, for so many people, in the order the count takes them: those that keep and
 /// then the fresh ones, each in the order of the goods.
-pub(crate) fn foods(
+///
+/// # Errors
+/// Returns an error if a good is not in the rules.
+pub fn foods(
     rules: &Rules,
     people: u128,
     counts: impl Fn(usize) -> bool,
@@ -71,7 +77,7 @@ pub(crate) fn foods(
 
 /// What people can still eat in a year, in kcal: of fresh food no more than a month's part of their need, of food that keeps
 /// what they may hold, and in all no more than `year`.
-pub(crate) struct Room {
+pub struct Room {
     months: [u128; 12],
     holds: Vec<u128>,
     year: u128,
@@ -88,7 +94,8 @@ impl Room {
     }
 
     /// The same, up to their need.
-    pub(crate) fn new(foods: &[Food], need: u128) -> Self {
+    #[must_use]
+    pub fn new(foods: &[Food], need: u128) -> Self {
         Self {
             year: need,
             ..Self::endless(foods, need)
@@ -96,7 +103,7 @@ impl Room {
     }
 
     /// Eat of the food at `at` as far as there is room, and return what is eaten.
-    pub(crate) fn eat(&mut self, at: usize, food: &FoodYear) -> FoodYear {
+    pub fn eat(&mut self, at: usize, food: &FoodYear) -> FoodYear {
         let mut eaten = [0; 13];
         let rooms = self.months.iter_mut().chain([&mut self.holds[at]]);
         for ((eaten, kcal), room) in eaten.iter_mut().zip(food).zip(rooms) {

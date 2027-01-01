@@ -26,8 +26,6 @@ pub use crate::supply::cached_plan;
 pub use crate::swap::run_daily_swaps;
 pub use crate::swap::run_noon_exchange;
 pub use crate::swap::run_noon_exchange_with_locks;
-pub use crate::switching::look_dispatch::look_with_test_offers;
-pub use crate::switching::monthly_pause::monthly_pause;
 pub use crate::wage_offers::commit_wage_offers;
 pub use crate::wage_payments::pay_committed_wages;
 
@@ -258,4 +256,40 @@ pub fn supply_own_buildings(
 ) -> Result<(), DataError> {
     let locks = PlaceEstateLocks::default();
     crate::market::supply_own_buildings(rules, place, prices, &locks, None, None).map(|_| ())
+}
+
+/// The staffed days since a level's boat was last paid for.
+#[must_use]
+pub fn boat_wear_days(record: &crate::LevelRecord) -> ck_sim::exact_ratio::ExactRatio {
+    record.boat_wear.days.clone()
+}
+
+/// Sets the staffed days since a level's boat was last paid for.
+pub fn set_boat_wear_days(record: &mut crate::LevelRecord, days: ck_sim::exact_ratio::ExactRatio) {
+    record.boat_wear.days = days;
+}
+
+/// The ages of what a building has opened.
+#[must_use]
+pub fn pantry_ages(building: &BuildingState) -> &crate::spoilage::Ages {
+    &building.recipe_state.pantry_spoilage
+}
+
+/// Sets the age of a good that a building has opened.
+pub fn set_pantry_age(building: &mut BuildingState, good: u32, age: u128) {
+    building.recipe_state.pantry_spoilage.set(good, age);
+}
+
+/// Gives the workers of a building a share of a main input that lies opened in it.
+pub fn set_opened_share(
+    building: &mut BuildingState,
+    good: u32,
+    share: crate::daily_rounding::MonthlyRound,
+) {
+    building.recipe_state.to_order.theirs.insert(good, share);
+}
+
+/// Has the look of a building find no fuel to spare.
+pub fn refuse_look_fuel(building: &mut BuildingState) {
+    building.recipe_state.look_fuel = crate::fuel::LookFuel::Refused;
 }
