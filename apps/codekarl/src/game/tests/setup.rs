@@ -1084,19 +1084,17 @@ fn rust_files(root: &Path, relative: &str, found: &mut Vec<String>) {
     }
 }
 
-#[test]
-fn the_build_id_is_the_version_and_the_simulation_source_hash() {
-    // The source set: the lock file and the toolchain, the manifests of `ck-sim` and `ck-lua`, every `.rs` under
-    // `crates/sim/src`, `crates/lua/src` and `apps/codekarl/src/game`.
-    let root = workspace();
+fn is_discovered_economy_crate(name: &str) -> bool {
+    (name == "economy" || (name.starts_with("economy-") && name.len() > "economy-".len()))
+        && name != "economy-test-support"
+}
+
+fn simulation_source_files(root: &Path) -> Vec<String> {
     let mut files: Vec<String> = [
         "Cargo.lock",
         "rust-toolchain.toml",
         "crates/sim/Cargo.toml",
         "crates/lua/Cargo.toml",
-        "crates/economy/Cargo.toml",
-        "crates/economy-opening/Cargo.toml",
-        "crates/economy-world/Cargo.toml",
         "crates/characters/Cargo.toml",
         "crates/map/Cargo.toml",
     ]
@@ -1105,24 +1103,54 @@ fn the_build_id_is_the_version_and_the_simulation_source_hash() {
     for directory in [
         "crates/sim/src",
         "crates/lua/src",
-        "crates/economy/src",
-        "crates/economy-opening/src",
-        "crates/economy-world/src",
         "crates/characters/src",
         "crates/map/src",
         "apps/codekarl/src/game",
     ] {
-        rust_files(&root, directory, &mut files);
+        rust_files(root, directory, &mut files);
+    }
+    let mut economy_crates = Vec::new();
+    for entry in fs::read_dir(root.join("crates")).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name().into_string().unwrap();
+        if !is_discovered_economy_crate(&name) {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() && path.join("Cargo.toml").is_file() && path.join("src").is_dir() {
+            economy_crates.push(name);
+        }
+    }
+    economy_crates.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    for crate_name in &economy_crates {
+        files.push(format!("crates/{crate_name}/Cargo.toml"));
+        let build_script = format!("crates/{crate_name}/build.rs");
+        if root.join(&build_script).is_file() {
+            files.push(build_script);
+        }
+        rust_files(root, &format!("crates/{crate_name}/src"), &mut files);
     }
     files.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    files
+}
+
+fn frame_simulation_sources(root: &Path, files: &[String]) -> Vec<u8> {
     let mut framed = Vec::new();
-    for file in &files {
+    for file in files {
         let contents = fs::read(root.join(file)).unwrap();
         framed.extend_from_slice(&u32::try_from(file.len()).unwrap().to_le_bytes());
         framed.extend_from_slice(file.as_bytes());
         framed.extend_from_slice(&(contents.len() as u64).to_le_bytes());
         framed.extend_from_slice(&contents);
     }
+    framed
+}
+
+#[test]
+fn the_build_id_is_the_version_and_the_simulation_source_hash() {
+    let root = workspace();
+    let files = simulation_source_files(&root);
+    let framed = frame_simulation_sources(&root, &files);
     let expected = format!("{:016x}", fnv1a(&framed));
     assert_eq!(env!("CK_SIM_SOURCES"), expected);
     assert_eq!(
@@ -1166,6 +1194,140 @@ fn the_build_id_is_the_version_and_the_simulation_source_hash() {
         assert_ne!(fnv1a(&changed), fnv1a(&framed));
     }
     assert!(files.iter().any(|file| file == "crates/map/src/lib.rs"));
+}
+
+fn create_synthetic_simulation_workspace() -> (Dir, Vec<String>) {
+    let dir = Dir::new();
+    let root = &dir.0;
+    fs::write(root.join("Cargo.lock"), "lock = 1\n").unwrap();
+    fs::write(root.join("rust-toolchain.toml"), "channel = \"1.91\"\n").unwrap();
+    for fixed_crate in [
+        "crates/sim",
+        "crates/lua",
+        "crates/characters",
+        "crates/map",
+        "crates/economy",
+        "crates/economy-world",
+    ] {
+        let src = root.join(fixed_crate).join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            root.join(fixed_crate).join("Cargo.toml"),
+            format!("[package]\nname = \"{fixed_crate}\"\n"),
+        )
+        .unwrap();
+        fs::write(src.join("lib.rs"), format!("// {fixed_crate}\n")).unwrap();
+    }
+    fs::create_dir_all(root.join("apps/codekarl/src/game")).unwrap();
+    fs::write(root.join("apps/codekarl/src/game/mod.rs"), "// game\n").unwrap();
+    let support = root.join("crates/economy-test-support");
+    fs::create_dir_all(support.join("src")).unwrap();
+    fs::write(
+        support.join("Cargo.toml"),
+        "[package]\nname = \"support\"\n",
+    )
+    .unwrap();
+    fs::write(support.join("build.rs"), "fn main() {}\n").unwrap();
+    fs::write(support.join("src/lib.rs"), "// support\n").unwrap();
+
+    let mut fixed_list: Vec<String> = [
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        "crates/sim/Cargo.toml",
+        "crates/lua/Cargo.toml",
+        "crates/economy/Cargo.toml",
+        "crates/economy-world/Cargo.toml",
+        "crates/characters/Cargo.toml",
+        "crates/map/Cargo.toml",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for directory in [
+        "crates/sim/src",
+        "crates/lua/src",
+        "crates/economy/src",
+        "crates/economy-world/src",
+        "crates/characters/src",
+        "crates/map/src",
+        "apps/codekarl/src/game",
+    ] {
+        rust_files(root, directory, &mut fixed_list);
+    }
+    fixed_list.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    (dir, fixed_list)
+}
+
+#[test]
+fn the_simulation_source_hash_discovers_economy_crates_and_skips_test_support() {
+    let (dir, fixed_list) = create_synthetic_simulation_workspace();
+    let root = &dir.0;
+
+    // Fixed-list parity on a workspace without an economy `build.rs`, while skipping test-support.
+    let dynamic_before = simulation_source_files(root);
+    assert_eq!(dynamic_before, fixed_list);
+    let baseline = fnv1a(&frame_simulation_sources(root, &dynamic_before));
+
+    // Editing `crates/economy-test-support` must leave the simulation hash untouched.
+    fs::write(
+        root.join("crates/economy-test-support/src/lib.rs"),
+        "// edited support\n",
+    )
+    .unwrap();
+    assert_eq!(
+        fnv1a(&frame_simulation_sources(
+            root,
+            &simulation_source_files(root)
+        )),
+        baseline
+    );
+
+    // Adding `crates/economy-example` includes Cargo.toml, build.rs, and src/lib.rs, and is sensitive to each.
+    let example = root.join("crates/economy-example");
+    fs::create_dir_all(example.join("src")).unwrap();
+    fs::write(
+        example.join("Cargo.toml"),
+        "[package]\nname = \"ck-economy-example\"\n",
+    )
+    .unwrap();
+    fs::write(
+        example.join("build.rs"),
+        "fn main() { println!(\"ok\"); }\n",
+    )
+    .unwrap();
+    fs::write(example.join("src/lib.rs"), "pub fn example() -> u8 { 1 }\n").unwrap();
+
+    let discovered = simulation_source_files(root);
+    for expected in [
+        "crates/economy-example/Cargo.toml",
+        "crates/economy-example/build.rs",
+        "crates/economy-example/src/lib.rs",
+    ] {
+        assert!(discovered.iter().any(|file| file == expected), "{expected}");
+    }
+    assert!(
+        !discovered
+            .iter()
+            .any(|file| file.starts_with("crates/economy-test-support/"))
+    );
+
+    let with_example = fnv1a(&frame_simulation_sources(root, &discovered));
+    for rel in [
+        "crates/economy-example/Cargo.toml",
+        "crates/economy-example/build.rs",
+        "crates/economy-example/src/lib.rs",
+    ] {
+        let path = root.join(rel);
+        let original = fs::read(&path).unwrap();
+        let mut flipped = original.clone();
+        flipped[0] ^= 1;
+        fs::write(&path, &flipped).unwrap();
+        let modified = fnv1a(&frame_simulation_sources(
+            root,
+            &simulation_source_files(root),
+        ));
+        assert_ne!(modified, with_example, "{rel}");
+        fs::write(&path, &original).unwrap();
+    }
 }
 
 #[test]

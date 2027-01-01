@@ -37,9 +37,10 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import traceback
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import FrameType
 from typing import IO, TYPE_CHECKING
@@ -1117,27 +1118,66 @@ PYTHON_PATHS = (
     "CLAUDE.md",
 )
 TOOLCHAIN_PATHS = ("Cargo.toml", "Cargo.lock", "clippy.toml", "rust-toolchain.toml", ".cargo/")
-RUST_SOURCE_DIRS = (
-    "apps/codekarl/",
-    "crates/gpu-metal/",
-    "crates/gpu-vulkan/",
-    "crates/input/",
-    "crates/log/",
-    "crates/lua/",
-    "crates/map/",
-    "crates/render-2d/",
-    "crates/resources/",
-    "crates/runtime/",
-    "crates/sim/",
-    "crates/economy/",
-    "crates/economy-opening/",
-    "crates/economy-test-support/",
-    "crates/economy-world/",
-    "crates/characters/",
-    "crates/window/",
-    "crates/window-cocoa/",
-    "crates/window-glfw/",
-)
+
+
+def economy_crate_dirs(root: Path = ROOT) -> tuple[str, ...]:
+    """Repository-relative directory patterns for on-disk `crates/economy` and `crates/economy-*` crates."""
+    crates = root / "crates"
+    if not crates.is_dir():
+        return ()
+    names = sorted(
+        (
+            entry.name
+            for entry in crates.iterdir()
+            if entry.is_dir()
+            and (
+                entry.name == "economy"
+                or (entry.name.startswith("economy-") and len(entry.name) > len("economy-"))
+            )
+            and (entry / "Cargo.toml").is_file()
+        ),
+        key=lambda name: name.encode("utf-8"),
+    )
+    return tuple(f"crates/{name}/" for name in names)
+
+
+def economy_test_packages(root: Path = ROOT) -> tuple[str, ...]:
+    """Cargo package names of testable `crates/economy*` crates (excluding `crates/economy-test-support/`)."""
+    packages: list[str] = []
+    for relative in economy_crate_dirs(root):
+        if relative == "crates/economy-test-support/":
+            continue
+        manifest = tomllib.loads((root / relative / "Cargo.toml").read_text(encoding="utf-8"))
+        package = manifest["package"]
+        assert isinstance(package, dict) and isinstance(package["name"], str)
+        packages.append(package["name"])
+    return tuple(packages)
+
+
+def rust_source_dirs_for(root: Path = ROOT) -> tuple[str, ...]:
+    """Workspace Rust crate directory patterns including dynamically discovered `crates/economy*` crates."""
+    return (
+        "apps/codekarl/",
+        "crates/gpu-metal/",
+        "crates/gpu-vulkan/",
+        "crates/input/",
+        "crates/log/",
+        "crates/lua/",
+        "crates/map/",
+        "crates/render-2d/",
+        "crates/resources/",
+        "crates/runtime/",
+        "crates/sim/",
+        *economy_crate_dirs(root),
+        "crates/characters/",
+        "crates/window/",
+        "crates/window-cocoa/",
+        "crates/window-glfw/",
+    )
+
+
+ECONOMY_CRATE_DIRS = economy_crate_dirs(ROOT)
+RUST_SOURCE_DIRS = rust_source_dirs_for(ROOT)
 # CK-263: the catalog tests parse these Rust test commands and their cross-file inputs, so edits to
 # scanned Rust sources select the inventory test as well as the owning crate groups.
 CATALOG_PATHS = (*PYTHON_PATHS, *RUST_SOURCE_DIRS)
@@ -1367,19 +1407,56 @@ APP_DEFAULT_TESTS = (
     "the_glfw_vulkan_composition_accepts_the_metrics_mark",
 )
 
-APP_PATHS = (
-    "apps/codekarl/",
-    "crates/economy/",
-    "crates/economy-opening/",
-    "crates/economy-test-support/",
-    "crates/economy-world/",
-    "crates/map/tests/network/",
-    "crates/map/tests/fixtures/backdrop/",
-    "config/",
-    "scripts/",
-    "assets/",
-    "specs/",
-)
+
+def app_paths_for(root: Path = ROOT) -> tuple[str, ...]:
+    """Path patterns claiming application and dynamically discovered `crates/economy*` edits."""
+    return (
+        "apps/codekarl/",
+        *economy_crate_dirs(root),
+        "crates/map/tests/network/",
+        "crates/map/tests/fixtures/backdrop/",
+        "config/",
+        "scripts/",
+        "assets/",
+        "specs/",
+    )
+
+
+APP_PATHS = app_paths_for(ROOT)
+
+
+def economy_core_commands(root: Path = ROOT) -> list[list[str]]:
+    """Cargo unit and doctest commands for all testable on-disk economy crates and `ck-characters`."""
+    packages = economy_test_packages(root)
+    return [
+        *[cargo_test(["-p", package]) for package in packages],
+        cargo_test(["-p", "ck-characters"]),
+        *[cargo_test(["-p", package, "--doc"]) for package in packages],
+    ]
+
+
+def _economy_core_paths(econ_dirs: Sequence[str]) -> tuple[str, ...]:
+    return (
+        *econ_dirs,
+        "crates/characters/",
+        "assets/game/peoples.toml",
+        # CK-361: the genetic data (haplogroup tables and trait rules) loads with the rules and seeds every pop.
+        "assets/game/genetics/",
+        # CK-362: the personality data loads with the rules; the characters tests build characters from it.
+        "assets/game/personality.toml",
+        # CK-363: the character event data loads with the rules; the characters tests run the events.
+        "assets/game/events/",
+        # CK-364: the life-cycle and name data load with the rules; the characters tests run death, births and names.
+        "assets/game/lifecycle/",
+        # shipped_economy_and_ireland_start_data_are_strictly_valid loads these rules and start.
+        "assets/game/economy.toml",
+        # CK-456/457: demographic and disease data are exercised by economy and character tests.
+        "assets/game/causes.toml",
+        "assets/game/diseases.toml",
+        "assets/game/weather.toml",  # CK-446: the bog-only fuel witness reads hourly weather rules.
+        "assets/scenarios/ireland-768/economy.toml",
+    )
+
 
 # CK-509: the tests of `methods.year` by name: twelve of the `codekarl` library, then six of the economy crates (CK-668, CK-676). Each
 # carries `#[ignore]` naming `methods.year`, so `rust.app` and `economy.core` skip it; the group runs them with `--ignored`.
@@ -1409,7 +1486,7 @@ ECONOMY_YEAR_SCALE_TESTS = (
     "a_five_year_daily_replay_has_deterministic_first_of_month_moves",
 )
 
-STEPS = [
+_BASE_STEPS = [
     # The doctor comes first: a missing tool is then reported as a fault of the machine, not as a failed check.
     Step(
         "doctor",
@@ -1848,10 +1925,7 @@ STEPS = [
         paths=(
             "apps/codekarl/src/game/setup.rs",
             "apps/codekarl/src/game/setup/",
-            "crates/economy/",
-            "crates/economy-opening/",
-            "crates/economy-test-support/",
-            "crates/economy-world/",
+            *ECONOMY_CRATE_DIRS,
         ),
     ),
     # CK-130: each optional scale group owns one crate. Both stay outside every level and run only when named, as `methods.year` and
@@ -1950,40 +2024,10 @@ STEPS = [
     Step(
         "economy.core",
         FAST,
-        lambda: [
-            cargo_test(["-p", "ck-economy"]),
-            cargo_test(["-p", "ck-economy-opening"]),
-            cargo_test(["-p", "ck-economy-world"]),
-            cargo_test(["-p", "ck-characters"]),
-            cargo_test(["-p", "ck-economy", "--doc"]),
-            cargo_test(["-p", "ck-economy-opening", "--doc"]),
-            cargo_test(["-p", "ck-economy-world", "--doc"]),
-        ],
+        lambda: economy_core_commands(ROOT),
         description="The backend-neutral economy data, starting-state and projection primitives (no map, GPU or window).",
         category="full",
-        paths=(
-            "crates/economy/",
-            "crates/economy-opening/",
-            "crates/economy-test-support/",
-            "crates/economy-world/",
-            "crates/characters/",
-            "assets/game/peoples.toml",
-            # CK-361: the genetic data (haplogroup tables and trait rules) loads with the rules and seeds every pop.
-            "assets/game/genetics/",
-            # CK-362: the personality data loads with the rules; the characters tests build characters from it.
-            "assets/game/personality.toml",
-            # CK-363: the character event data loads with the rules; the characters tests run the events.
-            "assets/game/events/",
-            # CK-364: the life-cycle and name data load with the rules; the characters tests run death, births and names.
-            "assets/game/lifecycle/",
-            # shipped_economy_and_ireland_start_data_are_strictly_valid loads these rules and start.
-            "assets/game/economy.toml",
-            # CK-456/457: demographic and disease data are exercised by economy and character tests.
-            "assets/game/causes.toml",
-            "assets/game/diseases.toml",
-            "assets/game/weather.toml",  # CK-446: the bog-only fuel witness reads hourly weather rules.
-            "assets/scenarios/ireland-768/economy.toml",
-        ),
+        paths=_economy_core_paths(ECONOMY_CRATE_DIRS),
     ),
     # CK-90: the 2D renderer's core (images, the scene bridge and the `Renderer` over a fake backend). It has no
     # GPU feature and opens no window, so every test target of the crate is one plain group, selected by the
@@ -2172,6 +2216,41 @@ STEPS = [
 ]
 
 
+def build_steps(root: Path = ROOT) -> list[Step]:
+    """Construct the check catalog for `root`, discovering `crates/economy*` crates from disk."""
+    econ_dirs = economy_crate_dirs(root)
+    app_paths = app_paths_for(root)
+    catalog_paths = (*PYTHON_PATHS, *rust_source_dirs_for(root))
+    year_paths = ("apps/codekarl/src/game/setup.rs", "apps/codekarl/src/game/setup/", *econ_dirs)
+    econ_paths = _economy_core_paths(econ_dirs)
+    built: list[Step] = []
+    for step in _BASE_STEPS:
+        if step.name in ("rust.app", "rust.app-default"):
+            built.append(replace(step, paths=app_paths))
+        elif step.name == "methods.year":
+            built.append(replace(step, paths=year_paths))
+        elif step.name == "economy.core":
+
+            def _economy_commands() -> list[list[str]]:
+                return economy_core_commands(root)
+
+            built.append(
+                replace(
+                    step,
+                    commands=_economy_commands,
+                    paths=econ_paths,
+                )
+            )
+        elif step.name == "unittest-catalog":
+            built.append(replace(step, paths=catalog_paths))
+        else:
+            built.append(step)
+    return built
+
+
+STEPS = build_steps(ROOT)
+
+
 def select(level: str, steps: Sequence[Step] | None = None) -> list[str]:
     """The names of the steps a level runs, in order. A planned level runs the steps it is given."""
     return [
@@ -2224,10 +2303,40 @@ def touches(pattern: str, entry: str) -> bool:
     return pattern.startswith(entry) or (pattern.endswith("/") and entry.startswith(pattern))
 
 
+ECONOMY_ANCHOR_PATTERNS = frozenset(
+    (
+        "apps/codekarl/",
+        "apps/codekarl/src/game/setup.rs",
+        "crates/characters/",
+        "assets/game/economy.toml",
+    )
+)
+
+
+def is_economy_crate_entry(entry: str) -> bool:
+    """Whether `entry` names or lies beneath `crates/economy/` or `crates/economy-<suffix>/`."""
+    if not entry.startswith("crates/"):
+        return False
+    crate, slash, _ = entry.removeprefix("crates/").partition("/")
+    if not slash:
+        return False
+    return crate == "economy" or (crate.startswith("economy-") and len(crate) > len("economy-"))
+
+
+def claims_economy_crates(patterns: Iterable[str]) -> bool:
+    """Whether a pattern set owns `crates/economy*` crates (even when absent from disk)."""
+    return any(
+        pattern in ECONOMY_ANCHOR_PATTERNS or is_economy_crate_entry(pattern)
+        for pattern in patterns
+    )
+
+
 def is_claimed(steps: Sequence[Step], entry: str) -> bool:
     """Whether some group claims the entry. A directory entry is claimed only when it lies wholly inside
     one group's directory pattern; otherwise it may hold files no group has agreed to cover."""
     patterns = [pattern for step in steps for pattern in step.paths]
+    if is_economy_crate_entry(entry) and claims_economy_crates(patterns):
+        return True
     if not is_directory_entry(entry):
         return any(claims(pattern, entry) for pattern in patterns)
     return any(pattern.endswith("/") and entry.startswith(pattern) for pattern in patterns)
@@ -2319,6 +2428,10 @@ def abbreviate(items: Sequence[str], limit: int) -> str:
 def matched(step: Step, changed: Sequence[str]) -> tuple[bool, str]:
     """Whether a changed path matches one of the group's patterns, and the reason either way."""
     hits = [(path, pattern) for path in changed for pattern in step.paths if touches(pattern, path)]
+    if not hits and claims_economy_crates(step.paths):
+        economy_hits = [path for path in changed if is_economy_crate_entry(path)]
+        if economy_hits:
+            hits = [(path, "crates/economy*/") for path in economy_hits]
     if not hits:
         return False, "no changed path matches its patterns"
     path, pattern = hits[0]

@@ -5,6 +5,8 @@ import io
 import itertools
 import subprocess
 import sys
+import tempfile
+import tomllib
 import unittest
 from collections.abc import Sequence
 from pathlib import Path
@@ -25,6 +27,37 @@ from check_fix import (
     CheckFixture,
     clean_environment,
 )
+
+
+def _filesystem_economy_spec(root: Path = REPO) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Independently discover on-disk `crates/economy*` directories and non-support package names."""
+    crates = root / "crates"
+    if not crates.is_dir():
+        return (), ()
+    names = sorted(
+        (
+            entry.name
+            for entry in crates.iterdir()
+            if entry.is_dir()
+            and (
+                entry.name == "economy"
+                or (entry.name.startswith("economy-") and len(entry.name) > len("economy-"))
+            )
+            and (entry / "Cargo.toml").is_file()
+        ),
+        key=lambda name: name.encode("utf-8"),
+    )
+    dirs = tuple(f"crates/{name}/" for name in names)
+    packages = tuple(
+        str(
+            tomllib.loads((root / directory / "Cargo.toml").read_text(encoding="utf-8"))["package"][
+                "name"
+            ]
+        )
+        for directory in dirs
+        if directory != "crates/economy-test-support/"
+    )
+    return dirs, packages
 
 
 class Levels(CheckFixture):
@@ -124,22 +157,21 @@ class Levels(CheckFixture):
         self.assertEqual(
             by_name["economy.core"].commands(),
             [
-                ["cargo", "test", "-p", "ck-economy", *flags],
-                ["cargo", "test", "-p", "ck-economy-opening", *flags],
-                ["cargo", "test", "-p", "ck-economy-world", *flags],
+                *(
+                    ["cargo", "test", "-p", package, *flags]
+                    for package in _filesystem_economy_spec()[1]
+                ),
                 ["cargo", "test", "-p", "ck-characters", *flags],
-                ["cargo", "test", "-p", "ck-economy", "--doc", *flags],
-                ["cargo", "test", "-p", "ck-economy-opening", "--doc", *flags],
-                ["cargo", "test", "-p", "ck-economy-world", "--doc", *flags],
+                *(
+                    ["cargo", "test", "-p", package, "--doc", *flags]
+                    for package in _filesystem_economy_spec()[1]
+                ),
             ],
         )
         self.assertEqual(
             by_name["economy.core"].paths,
             (
-                "crates/economy/",
-                "crates/economy-opening/",
-                "crates/economy-test-support/",
-                "crates/economy-world/",
+                *_filesystem_economy_spec()[0],
                 "crates/characters/",
                 "assets/game/peoples.toml",
                 "assets/game/genetics/",
@@ -449,6 +481,81 @@ class Levels(CheckFixture):
         )
         self.assertNotIn("build", by_name)  # Phase B: no separate cargo build step ...
         self.assertNotIn("probes", by_name)  # ... and no Python executable probes
+
+    def test_01c_economy_crates_are_discovered_from_disk_and_test_support_runs_no_tests(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Only `crates/economy` is a workspace member; valid unlisted crates on disk still count.
+            (root / "Cargo.toml").write_text(
+                '[workspace]\nmembers = ["crates/economy"]\n', encoding="utf-8"
+            )
+            for directory, pkg_name in (
+                ("economy", "ck-economy"),
+                ("economy-example", "ck-economy-example"),
+                ("economy-test-support", "ck-economy-test-support"),
+                ("economy-unlisted", "ck-economy-unlisted"),
+                ("economy-world", "ck-economy-world"),
+                ("economyfoo", "ck-economyfoo"),
+            ):
+                crate = root / "crates" / directory
+                crate.mkdir(parents=True)
+                (crate / "Cargo.toml").write_text(
+                    f'[package]\nname = "{pkg_name}"\nversion = "0.1.0"\n',
+                    encoding="utf-8",
+                )
+            (root / "crates" / "economy-").mkdir()
+            (root / "crates" / "economy-" / "Cargo.toml").write_text(
+                '[package]\nname = "ck-economy-dash"\n', encoding="utf-8"
+            )
+            (root / "crates" / "economy-empty").mkdir()
+
+            expected_dirs, expected_packages = _filesystem_economy_spec(root)
+            self.assertEqual(
+                expected_dirs,
+                (
+                    "crates/economy/",
+                    "crates/economy-example/",
+                    "crates/economy-test-support/",
+                    "crates/economy-unlisted/",
+                    "crates/economy-world/",
+                ),
+            )
+            self.assertEqual(
+                expected_packages,
+                ("ck-economy", "ck-economy-example", "ck-economy-unlisted", "ck-economy-world"),
+            )
+            self.assertEqual(check.economy_crate_dirs(root), expected_dirs)
+            self.assertEqual(check.economy_test_packages(root), expected_packages)
+            by_name = {step.name: step for step in check.build_steps(root)}
+            flags = ("--all-features", "--locked")
+            self.assertEqual(
+                by_name["economy.core"].commands(),
+                [
+                    ["cargo", "test", "-p", "ck-economy", *flags],
+                    ["cargo", "test", "-p", "ck-economy-example", *flags],
+                    ["cargo", "test", "-p", "ck-economy-unlisted", *flags],
+                    ["cargo", "test", "-p", "ck-economy-world", *flags],
+                    ["cargo", "test", "-p", "ck-characters", *flags],
+                    ["cargo", "test", "-p", "ck-economy", "--doc", *flags],
+                    ["cargo", "test", "-p", "ck-economy-example", "--doc", *flags],
+                    ["cargo", "test", "-p", "ck-economy-unlisted", "--doc", *flags],
+                    ["cargo", "test", "-p", "ck-economy-world", "--doc", *flags],
+                ],
+            )
+            for group in (
+                "economy.core",
+                "methods.year",
+                "rust.app",
+                "rust.app-default",
+                "unittest-catalog",
+            ):
+                self.assertIn("crates/economy-example/", by_name[group].paths, group)
+                self.assertIn("crates/economy-unlisted/", by_name[group].paths, group)
+                self.assertIn("crates/economy-test-support/", by_name[group].paths, group)
+                self.assertNotIn("crates/economyfoo/", by_name[group].paths, group)
+                self.assertNotIn("crates/economy-/", by_name[group].paths, group)
 
     def test_01a_each_selected_step_runs_once_in_order_without_running_cargo(self) -> None:
         for level in ALL:

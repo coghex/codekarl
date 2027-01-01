@@ -19,31 +19,54 @@ use std::{
 };
 
 /// The simulation's fixed source files, by workspace-relative path: the dependency versions (the Lua `mlua` builds included),
-/// the toolchain, and the manifests of the two crates whose code can change a result.
-const SOURCE_FILES: [&str; 9] = [
+/// the toolchain, and the fixed non-economy manifests whose code can change a result. Economy crates under `crates/economy*`
+/// are discovered dynamically from disk.
+const SOURCE_FILES: [&str; 6] = [
     "Cargo.lock",
     "rust-toolchain.toml",
     "crates/sim/Cargo.toml",
     "crates/lua/Cargo.toml",
-    "crates/economy/Cargo.toml",
-    "crates/economy-opening/Cargo.toml",
-    "crates/economy-world/Cargo.toml",
     "crates/characters/Cargo.toml",
     "crates/map/Cargo.toml",
 ];
 
-/// The source directories: every `.rs` file under each is part of the set. `apps/codekarl/src/game/` holds all of the
+/// The fixed source directories: every `.rs` file under each is part of the set. `apps/codekarl/src/game/` holds all of the
 /// application's simulation code, and test files in these directories count too, which errs on the safe side.
-const SOURCE_DIRECTORIES: [&str; 8] = [
+const SOURCE_DIRECTORIES: [&str; 5] = [
     "crates/sim/src",
     "crates/lua/src",
-    "crates/economy/src",
-    "crates/economy-opening/src",
-    "crates/economy-world/src",
     "crates/characters/src",
     "crates/map/src",
     "apps/codekarl/src/game",
 ];
+
+fn is_discovered_economy_crate(name: &str) -> bool {
+    (name == "economy" || (name.starts_with("economy-") && name.len() > "economy-".len()))
+        && name != "economy-test-support"
+}
+
+fn discover_economy_crates(root: &Path) -> Vec<String> {
+    let crates_dir = root.join("crates");
+    let entries = std::fs::read_dir(&crates_dir)
+        .unwrap_or_else(|error| panic!("cannot read crates: {error}"));
+    let mut crates = Vec::new();
+    for entry in entries {
+        let entry = entry.unwrap_or_else(|error| panic!("cannot read crates: {error}"));
+        let name = entry.file_name();
+        let name = name
+            .to_str()
+            .unwrap_or_else(|| panic!("crates holds a non-UTF-8 name"));
+        if !is_discovered_economy_crate(name) {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() && path.join("Cargo.toml").is_file() && path.join("src").is_dir() {
+            crates.push(name.to_owned());
+        }
+    }
+    crates.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    crates
+}
 
 /// FNV-1a 64 of `bytes`, written inline because a build script cannot use `ck-sim`.
 fn fnv1a(bytes: &[u8]) -> u64 {
@@ -55,8 +78,15 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
-/// Adds the `.rs` files under `directory` to `files` as workspace-relative paths with `/` separators.
-fn collect_rust_files(root: &Path, relative: &str, files: &mut Vec<String>) {
+/// Adds the `.rs` files under `directory` to `files` as workspace-relative paths with `/` separators,
+/// recording every visited directory in `visited_dirs`.
+fn collect_rust_files(
+    root: &Path,
+    relative: &str,
+    files: &mut Vec<String>,
+    visited_dirs: &mut Vec<String>,
+) {
+    visited_dirs.push(relative.to_owned());
     let entries = std::fs::read_dir(root.join(relative))
         .unwrap_or_else(|error| panic!("cannot read {relative}: {error}"));
     for entry in entries {
@@ -70,7 +100,7 @@ fn collect_rust_files(root: &Path, relative: &str, files: &mut Vec<String>) {
             .file_type()
             .unwrap_or_else(|error| panic!("cannot stat {child}: {error}"));
         if kind.is_dir() {
-            collect_rust_files(root, &child, files);
+            collect_rust_files(root, &child, files, visited_dirs);
         } else if kind.is_file()
             && Path::new(name)
                 .extension()
@@ -91,9 +121,27 @@ fn simulation_sources() {
         .parent()
         .and_then(Path::parent)
         .expect("the application lives two levels below the workspace root");
+    let economy_crates = discover_economy_crates(root);
     let mut files: Vec<String> = SOURCE_FILES.iter().map(|file| (*file).to_owned()).collect();
+    let mut rerun_paths: Vec<String> = Vec::new();
+    rerun_paths.push("crates".to_owned());
+    rerun_paths.extend(SOURCE_FILES.iter().map(|file| (*file).to_owned()));
     for directory in SOURCE_DIRECTORIES {
-        collect_rust_files(root, directory, &mut files);
+        collect_rust_files(root, directory, &mut files, &mut rerun_paths);
+    }
+    for crate_name in &economy_crates {
+        let crate_dir = format!("crates/{crate_name}");
+        let manifest_rel = format!("{crate_dir}/Cargo.toml");
+        let build_script_rel = format!("{crate_dir}/build.rs");
+        let src_rel = format!("{crate_dir}/src");
+        rerun_paths.push(crate_dir);
+        rerun_paths.push(manifest_rel.clone());
+        files.push(manifest_rel);
+        if root.join(&build_script_rel).is_file() {
+            rerun_paths.push(build_script_rel.clone());
+            files.push(build_script_rel);
+        }
+        collect_rust_files(root, &src_rel, &mut files, &mut rerun_paths);
     }
     files.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
     let mut framed = Vec::new();
@@ -109,8 +157,9 @@ fn simulation_sources() {
         framed.extend_from_slice(&(contents.len() as u64).to_le_bytes());
         framed.extend_from_slice(&contents);
     }
-    // Each listed file and each listed directory, so that adding a file there rebuilds too.
-    for path in SOURCE_FILES.iter().chain(SOURCE_DIRECTORIES.iter()) {
+    rerun_paths.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    rerun_paths.dedup();
+    for path in &rerun_paths {
         println!("cargo::rerun-if-changed={}", root.join(path).display());
     }
     println!("cargo::rustc-env=CK_SIM_SOURCES={:016x}", fnv1a(&framed));
