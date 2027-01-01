@@ -1,5 +1,5 @@
 //! The daily and monthly step of the economy, above the crates that hold its systems. The application uses the whole economy through this
-//! crate, which passes on all that `ck-economy` shows except its `internal` parts.
+//! crate, which passes on all that `ck-economy` and `ck-economy-opening` show except their `internal` parts.
 
 #![deny(unsafe_code)]
 
@@ -9,6 +9,7 @@
 )]
 use ck_economy::internal;
 pub use ck_economy::*;
+pub use ck_economy_opening::*;
 
 #[cfg(any(test, feature = "test-fixtures"))]
 #[doc(hidden)]

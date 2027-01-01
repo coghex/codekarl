@@ -2,7 +2,6 @@
 
 use super::chain_support::{FarmOf, place_of};
 use super::chains::coast;
-use super::fresh_food::people;
 use super::*;
 use crate::contracts::ContractBook;
 use crate::salting::GOOD;
@@ -494,9 +493,4 @@ fn only_the_live_look_writes_what_the_homes_order() {
         }
     }
     assert_eq!(written, [orders]);
-    // The builder's forecast gives the start its first orders, for the homes alone.
-    let mut start = people(&rules);
-    assert_eq!(opening_salted_orders(&rules, &start).unwrap(), orders);
-    start.pops.clear();
-    assert_eq!(opening_salted_orders(&rules, &start).unwrap(), 0);
 }

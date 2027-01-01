@@ -5,18 +5,20 @@ use super::{
 };
 
 /// A household asked for its next local without work.
-pub(crate) struct Idle<'a> {
-    pub(crate) pop: usize,
-    pub(crate) kind: &'a str,
+pub struct Idle<'a> {
+    /// Its index among the pops of the place.
+    pub pop: usize,
+    /// Its kind.
+    pub kind: &'a str,
     /// Its adults of the sex asked for who are free.
-    pub(crate) free: u64,
+    pub free: u64,
     /// All its adults of that sex, those at work among them.
-    pub(crate) adults: u64,
+    pub adults: u64,
 }
 
 /// The household that gives the next local (CK-745): of the first kind in the order asked that has anybody free, the one with the
 /// largest part of its adults free. Of equal parts the earlier gives.
-pub(crate) fn most_idle<'a>(asked: impl Iterator<Item = Idle<'a>>) -> Option<usize> {
+pub fn most_idle<'a>(asked: impl Iterator<Item = Idle<'a>>) -> Option<usize> {
     let part = |one: &Idle<'_>, other: &Idle<'_>| u128::from(one.free) * u128::from(other.adults);
     asked
         .filter(|row| row.free > 0)

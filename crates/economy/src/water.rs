@@ -109,7 +109,8 @@ pub fn abundance(seed: u64, keys: &[&str], current: u16) -> u16 {
 }
 
 /// Spread of each water method, or `None` for ordinary production.
-pub(super) fn spread(method: &str) -> Option<u16> {
+#[must_use]
+pub fn spread(method: &str) -> Option<u16> {
     match method {
         "sea_fishing" => Some(800),
         "river_fishing" => Some(400),

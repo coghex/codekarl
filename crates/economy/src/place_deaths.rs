@@ -119,11 +119,15 @@ pub fn remove(
     )
 }
 
+/// Takes the dead out of a place, with what they leave.
+///
+/// # Errors
+/// Returns an error for a place that does not fit the rules.
 #[expect(
     clippy::too_many_arguments,
     reason = "The event and optional saved estate book are passed together."
 )]
-pub(crate) fn remove_with_estates(
+pub fn remove_with_estates(
     rules: &Rules,
     place: &mut PlaceState,
     pop_index: usize,

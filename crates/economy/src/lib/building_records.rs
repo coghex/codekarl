@@ -1,9 +1,10 @@
 //! Building records.
 
 use super::{
-    BTreeMap, BuildingForm, Canonical, CanonicalError, Employment, Good, PlannedMove, Reader,
-    WAGE_HISTORY_MONTHS, bigint, building_condition, daily_rounding, encode_length, ore_claims,
-    population, spoilage, upkeep, workshop_earnings,
+    BTreeMap, BuildingForm, Canonical, CanonicalError, DataError, Employment, Good, PlannedMove,
+    Reader, Rules, WAGE_HISTORY_MONTHS, bigint, building_condition, daily_rounding,
+    derive_level_sums, encode_length, is_craft_workshop, missing_data, ore_claims, population,
+    spoilage, upkeep, workshop_earnings,
 };
 
 /// Completed paydays at which a level is mature: it earns its seasonal goods in full.
@@ -156,13 +157,13 @@ pub struct RecipeState {
     /// Saved per-good spoilage age of opened input milli-units.
     pub(crate) pantry_spoilage: spoilage::Ages,
     /// Saved age of an ordinary building's whole stock.
-    pub(crate) stock_spoilage: spoilage::Ages,
+    pub stock_spoilage: spoilage::Ages,
     /// Saved age of a storehouse's communal account.
-    pub(crate) communal_spoilage: spoilage::Ages,
+    pub communal_spoilage: spoilage::Ages,
     /// Saved age of unpaid storehouse fees.
     pub(crate) fee_spoilage: spoilage::Ages,
     /// Saved ages of storehouse private accounts, by pop slot.
-    pub(crate) account_spoilage: BTreeMap<u32, spoilage::Ages>,
+    pub account_spoilage: BTreeMap<u32, spoilage::Ages>,
     /// Fractions smaller than one thousandth of an opened input unit.
     pub pantry_fractions: BTreeMap<String, RecipeFraction>,
     /// Output fractions in thousandths of a unit.
@@ -182,7 +183,7 @@ pub struct RecipeState {
     /// Culture saved from the opening or the last owner.
     pub culture: Option<String>,
     /// Manure drying at the building (CK-739).
-    pub(crate) drying: crate::manure::Drying,
+    pub drying: crate::manure::Drying,
     /// Light that a church has opened and its lamps have not burned (CK-801).
     pub(crate) church_light: u64,
     /// The fresh food that the hungry ate out of the building's own store since the last pass of spoilage (CK-832).
@@ -607,7 +608,8 @@ pub(super) fn decode_level_records(
 
 /// Whether a pan has no claim on a good: any that gives heat. Of these it burns the fuel of the homes, above the floor of the store, and
 /// nothing else, for tallow is their light.
-pub(crate) fn unclaimed(good: &Good) -> bool {
+#[must_use]
+pub fn unclaimed(good: &Good) -> bool {
     good.category_supplied("fuel", 1) > 0
 }
 
@@ -618,4 +620,130 @@ pub(crate) fn keeps_a_month(building: &BuildingState) -> bool {
         && (!building.level_records.is_empty()
             || (building.levels > 0
                 && (building.storehouse_accounts.is_some() || building.storage.is_some())))
+}
+
+/// Build an authored craft workshop with the wright's ownership and storage rules.
+///
+/// # Errors
+/// Returns an error for an unknown workshop or overflowing capacity.
+pub fn craft_workshop(
+    rules: &Rules,
+    pops: usize,
+    kind: &str,
+    levels: u32,
+    culture: Option<String>,
+) -> Result<BuildingState, DataError> {
+    if !is_craft_workshop(kind) {
+        return Err(missing_data(
+            "buildings.workshop".into(),
+            "unknown workshop",
+        ));
+    }
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == kind)
+        .ok_or_else(|| missing_data(format!("buildings.{kind}"), "definition is missing"))?;
+    let records = (0..levels)
+        .map(|number| LevelRecord {
+            ore_claim: None,
+            ore_factor_pm: 1000,
+            weight_pm: 1000,
+            boat: None,
+            boat_wear: crate::boat_wear::BoatWear::default(),
+            paused: false,
+            number,
+            method: 0,
+            ground: None,
+            paydays: MATURE_PAYDAYS,
+            unpaid_work: BTreeMap::new(),
+            last_switch: None,
+            byproduct_carries: BTreeMap::new(),
+            upkeep_year: BTreeMap::new(),
+            unpaid_month: BTreeMap::new(),
+            shear_month: upkeep::ShearMonth::default(),
+            paydays_at_pause: None,
+            paused_month: None,
+        })
+        .collect::<Vec<_>>();
+    let (method_suitability, herd_grazing_sums) = derive_level_sums(rules, definition, &records)?;
+    let species = rules.herd_species.len();
+    Ok(BuildingState {
+        form: BuildingForm::Timber,
+        condition: building_condition::StructuralCondition::default(),
+        monthly_make: BTreeMap::new(),
+        workers_part: crate::WorkersPart::default(),
+        digging: crate::Digging::default(),
+        storage: None,
+        hire_carries: BTreeMap::new(),
+        fuel_hands: BTreeMap::new(),
+        records_version: 0,
+        planned_move: None,
+        paused_owners: BTreeMap::new(),
+        resumed: false,
+        local_tools: crate::LocalTools::default(),
+        heir: None,
+        opening_owner: None,
+        owner_type: None,
+        abandoned: false,
+        kind: kind.to_owned(),
+        levels,
+        units: levels
+            .checked_mul(definition.methods[0].size_units)
+            .ok_or_else(|| missing_data("buildings.wright".into(), "units overflow"))?,
+        method_levels: vec![levels],
+        level_records: records.into(),
+        herds: vec![0; species],
+        employment: vec![Employment::default(); pops],
+        stock: vec![0; rules.goods.len()],
+        storehouse_accounts: None,
+        production_carries: vec![vec![0; rules.goods.len()]; definition.methods.len()],
+        method_suitability,
+        herd_grazing_sums,
+        herd_birth_carries: vec![0; species],
+        herd_death_carries: vec![0; species],
+        recipe_state: RecipeState {
+            culture,
+            ..RecipeState::default()
+        },
+        herd_product_carries: vec![0; rules.herd_species.iter().map(|s| s.products.len()).sum()],
+        wage_offers: BTreeMap::new(),
+        wage_arrears: BTreeMap::new(),
+        wage_current: BTreeMap::new(),
+        fee_pending: vec![0; rules.goods.len()],
+        last_made: Vec::new(),
+        current_made: Vec::new(),
+        fee_carries: Vec::new(),
+        wage_history: vec![0; 12],
+        paid_history: vec![0; WAGE_HISTORY_MONTHS],
+        paid_years: vec![0; WAGE_HISTORY_MONTHS],
+        labour_days: BTreeMap::new(),
+        earnings: workshop_earnings::WorkshopEarnings::default(),
+    })
+}
+
+/// A wright's workshop of `levels` levels of its one method, standing unstaffed (CK-495).
+///
+/// # Errors
+/// Returns an error when the rules have no wright's workshop or the units overflow.
+pub fn wright_workshop(
+    rules: &Rules,
+    pops: usize,
+    levels: u32,
+    culture: Option<String>,
+) -> Result<BuildingState, DataError> {
+    craft_workshop(rules, pops, "wright", levels, culture)
+}
+
+/// The recipe state of a building at the start: the culture whose recipes it follows and the fleece that its sheep carry.
+#[must_use]
+pub fn recipe_state_at_start(
+    culture: Option<String>,
+    fleece: BTreeMap<String, u64>,
+) -> RecipeState {
+    RecipeState {
+        fleece,
+        culture,
+        ..RecipeState::default()
+    }
 }

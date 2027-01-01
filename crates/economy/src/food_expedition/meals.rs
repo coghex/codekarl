@@ -4,7 +4,7 @@ use super::PackMeal;
 use crate::{DataError, PlaceState, Rules, missing_data, trade_data::expedition::Expedition};
 
 /// Meals occur at the start of the evening tick.
-pub(crate) const SUPPER: u64 = 18;
+pub const SUPPER: u64 = 18;
 
 /// The last completed meal when the clock is about to run `now`.
 pub(crate) fn last_supper_before(now: u64) -> Option<u64> {
@@ -20,7 +20,10 @@ pub(crate) fn supper_count(left: u64, home: u64) -> u64 {
 
 /// Each expedition eats from its supplies at supper: a person-day each, whole goods opened as the pop's own eating does and
 /// the part of a day not eaten kept for the next. When nothing to eat is left its supplies are gone, and it goes at half pace (T25).
-pub(crate) fn feed(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn feed(
     rules: &Rules,
     place: &mut PlaceState,
     now: u64,
@@ -37,7 +40,10 @@ pub(crate) fn feed(
 }
 
 /// One expedition's eating at the supper `now`.
-pub(crate) fn feed_one(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn feed_one(
     rules: &Rules,
     expedition: &mut Expedition,
     now: u64,

@@ -206,7 +206,11 @@ pub(super) fn comfort_holding(
     heat.checked_add(u128::from(hearth)).ok_or_else(overflow)
 }
 
-pub(super) fn fuel_holding(rules: &Rules, stock: &[u64], hearth: u64) -> Result<u128, DataError> {
+/// The heat of the fuel in `stock` and in the hearth, in thousandths of a fuel unit.
+///
+/// # Errors
+/// Returns an error when the stock does not fit the goods or the sum overflows.
+pub fn fuel_holding(rules: &Rules, stock: &[u64], hearth: u64) -> Result<u128, DataError> {
     if stock.len() != rules.goods.len() {
         return Err(missing_data(
             "fuel.stock".to_owned(),
@@ -314,7 +318,11 @@ pub(super) fn debit_comfort_first(rules: &Rules, pop: &mut PopState, good: usize
     pop.consumption.comfort_milli -= u64::try_from(debit).expect("bounded by comfort balance");
 }
 
-pub(super) fn fuel_spare(
+/// The fuel that a pop can spare.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn fuel_spare(
     rules: &Rules,
     stock: &[u64],
     hearth: u64,
@@ -334,12 +342,20 @@ pub(super) fn fuel_spare(
     Ok(spare)
 }
 
-#[cfg(test)]
-pub(super) fn fuel_daily_need(rules: &Rules, pop: &PopState) -> Result<u128, DataError> {
+/// The fuel that a pop needs on one day.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn fuel_daily_need(rules: &Rules, pop: &PopState) -> Result<u128, DataError> {
     fuel_daily_need_at(rules, pop, 0)
 }
 
-pub(crate) fn fuel_daily_need_at(
+/// The fuel that a pop needs on a day of so many degree-hours.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn fuel_daily_need_at(
     rules: &Rules,
     pop: &PopState,
     degree_hours: u64,
@@ -358,7 +374,11 @@ pub(crate) fn fuel_daily_need_at(
     )
 }
 
-pub(super) fn initial_cold_coverage(
+/// How far the fuel and clothes of a pop keep out the cold at the start.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn initial_cold_coverage(
     rules: &Rules,
     pop: &PopState,
     degree_hours: u64,
@@ -424,7 +444,11 @@ fn seasonal_need(
     cooking.checked_add(heating).ok_or_else(overflow)
 }
 
-pub(super) fn fuel_year_need(
+/// The fuel that a home burns against the cold in `days` days with this many degree-hours.
+///
+/// # Errors
+/// Returns an error for an unknown kind of pop or an overflow.
+pub fn fuel_year_need(
     rules: &Rules,
     pop: &PopState,
     days: u64,
@@ -449,7 +473,11 @@ pub(super) fn fuel_year_need(
         .ok_or_else(overflow)
 }
 
-pub(super) fn fuel_year_target(
+/// The fuel that a home burns in a year against the cold, by the weather of the place's last twelve months.
+///
+/// # Errors
+/// Returns an error when the months are not twelve or the sum overflows.
+pub fn fuel_year_target(
     rules: &Rules,
     place: &PlaceState,
     pop: &PopState,
@@ -474,7 +502,11 @@ pub(super) fn fuel_year_target(
     fuel_year_need(rules, pop, days, degree_hours)
 }
 
-pub(super) fn comfort_target(
+/// The fuel that a home would burn in a year for comfort, by the weather of the place's last twelve months.
+///
+/// # Errors
+/// Returns an error for an unknown kind of pop or an overflow.
+pub fn comfort_target(
     rules: &Rules,
     place: &PlaceState,
     pop: &PopState,
@@ -527,7 +559,11 @@ pub(super) fn assign_comfort(rules: &Rules, place: &mut PlaceState) -> Result<()
     assign_comfort_with_locks(rules, place, &crate::contracts::PlaceEstateLocks::default())
 }
 
-pub(super) fn assign_comfort_with_locks(
+/// Set aside what each home keeps of its fuel for comfort, leaving out what an estate holds locked.
+///
+/// # Errors
+/// Returns an error for a lock that does not fit the stock, or an overflow.
+pub fn assign_comfort_with_locks(
     rules: &Rules,
     place: &mut PlaceState,
     locks: &crate::contracts::PlaceEstateLocks,
@@ -569,8 +605,12 @@ pub(super) fn assign_comfort_with_locks(
     Ok(())
 }
 
-#[cfg(test)]
-pub(super) fn draw_and_burn(
+/// Draws the fuel of one day and burns it.
+///
+/// # Errors
+/// Returns an error for stock that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn draw_and_burn(
     rules: &Rules,
     place: &mut PlaceState,
     pop_index: usize,
@@ -594,7 +634,7 @@ pub(super) fn draw_and_burn(
     clippy::too_many_arguments,
     reason = "The daily draw shares ownership, allowances, prices, ledger and weather."
 )]
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn draw_and_burn_with_owners(
     rules: &Rules,
     place: &mut PlaceState,

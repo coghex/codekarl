@@ -5,7 +5,7 @@ use super::{
 };
 
 /// The food a person needs in a year.
-pub(crate) const YEAR_KCAL: u128 = 2400 * YEAR_DAYS;
+pub const YEAR_KCAL: u128 = 2400 * YEAR_DAYS;
 
 /// A year of one food in kcal: by the month for food that is eaten fresh, and in one sum, the last, for food that keeps.
 pub(crate) type FoodYear = [u128; 13];
@@ -110,15 +110,20 @@ impl Room {
 
 /// What a trial division of a place makes, as far as its people can eat it, and what they need in a year, in kcal.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Division {
-    pub(crate) food: u128,
-    pub(crate) need: u128,
+pub struct Division {
+    /// The food made that its people can eat.
+    pub food: u128,
+    /// The food they need.
+    pub need: u128,
 }
 
 impl Division {
     /// Count the food in `made`, a year's units of every good by its index, for people who need `need`: fresh food in the
     /// month it comes and no further than that month's part of the need, and food that keeps as far as they may hold it.
-    pub(crate) fn of(rules: &Rules, made: &[u128], need: u128) -> Result<Self, DataError> {
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules.
+    pub fn of(rules: &Rules, made: &[u128], need: u128) -> Result<Self, DataError> {
         let foods = foods(rules, need / YEAR_KCAL, |good| made[good] > 0)?;
         let mut room = Room::endless(&foods, need);
         let food = foods
@@ -129,13 +134,16 @@ impl Division {
         Ok(Self { food, need })
     }
 
-    pub(crate) const fn short(self) -> u128 {
+    /// What the food falls short of the need.
+    #[must_use]
+    pub const fn short(self) -> u128 {
         self.need.saturating_sub(self.food)
     }
 
     /// Whether the levels that lead from the division `last` to this one are kept: the place makes its need, or both are
     /// short and this one by less.
-    pub(crate) const fn follows(self, last: Self) -> bool {
+    #[must_use]
+    pub const fn follows(self, last: Self) -> bool {
         self.short() == 0 || self.short() < last.short()
     }
 }

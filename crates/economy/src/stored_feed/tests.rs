@@ -1,6 +1,7 @@
 //! Cases of stored feed (CK-887).
 
 use super::*;
+use crate::fixtures::lying;
 use crate::{
     PlaceState,
     fixtures::good,
@@ -76,15 +77,6 @@ fn at_farm(place: &PlaceState, farm: usize) -> OpenFeed {
 fn part(place: &PlaceState, building: usize, holder: Holder) -> OpenFeed {
     let open = &place.buildings[building].recipe_state.open_feed;
     open.get(&holder).cloned().unwrap_or_default()
-}
-
-/// So many grams of a good lying open, with the part of a tick that they have lost.
-pub(crate) fn lying(rules: &Rules, good: usize, grams: u64, age: u128) -> OpenFeed {
-    let ticks = u128::from(grams) * ration::TICKS_PER_G;
-    assert!(rules.goods[good].weight_g > 0);
-    let mut feed = OpenFeed::default();
-    feed.set(u32::try_from(good).unwrap(), ticks.try_into().unwrap(), age);
-    feed
 }
 
 #[test]

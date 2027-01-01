@@ -13,8 +13,10 @@ use crate::{
 };
 use ck_sim::exact_ratio::ExactRatio;
 
-pub(super) struct Production {
-    pub(super) carry: Vec<Vec<Vec<ExactRatio>>>,
+/// What the levels of one place make, day by day.
+pub struct Production {
+    /// The part of a unit that each method has begun of each good, by building.
+    pub carry: Vec<Vec<Vec<ExactRatio>>>,
     pub(super) work: Vec<Vec<ExactRatio>>,
     /// The share of its work that digging leaves each building today (CK-681).
     pub(super) work_left: Vec<ExactRatio>,
@@ -32,11 +34,11 @@ pub(super) struct Production {
 }
 
 impl Production {
-    pub(super) fn new(
-        rules: &Rules,
-        place: &PlaceState,
-        first_day: Date,
-    ) -> Result<Self, DataError> {
+    /// The levels of a place before its year.
+    ///
+    /// # Errors
+    /// Returns an error for a place that does not fit the rules.
+    pub fn new(rules: &Rules, place: &PlaceState, first_day: Date) -> Result<Self, DataError> {
         if place.waters.oily_share_pm > 1000 || !(50..=2000).contains(&place.waters.abundance_pm) {
             return Err(error(&format!(
                 "place {}: invalid water conditions",
@@ -118,7 +120,11 @@ impl Production {
         Ok(())
     }
 
-    pub(super) fn day(
+    /// What one building makes in a day, by good.
+    ///
+    /// # Errors
+    /// Returns an error for a place that does not fit the rules.
+    pub fn day(
         &mut self,
         rules: &Rules,
         building: &BuildingState,

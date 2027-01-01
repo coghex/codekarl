@@ -261,7 +261,7 @@ pub fn advance_markets(
 }
 
 /// Initialize opening membership without treating a price iteration as a day.
-pub(crate) fn opening_markets(
+pub fn opening_markets(
     rules: &crate::Rules,
     state: &crate::EconomyState,
     markets: &mut [Market],

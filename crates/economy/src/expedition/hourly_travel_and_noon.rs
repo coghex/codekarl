@@ -8,7 +8,7 @@ use crate::herd_condition::{Conditions, Group, HerdTransfer};
 use crate::last_person_assets::nobody_left;
 use crate::receive_goods;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 use super::{SUPPER, count_people, feed_one, ratio, step};
 
 /// Unloads an expedition that has come home, in the hour it arrives (r134): what it brings goes to its trader's store and accounts by
@@ -313,8 +313,8 @@ pub(super) fn last_noon_before(now: u64) -> Option<u64> {
 ///
 /// # Errors
 /// An expedition that cannot be found or cannot be moved.
-#[cfg(test)]
-pub(crate) fn advance_opening(
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn advance_opening(
     rules: &Rules,
     place: &mut PlaceState,
     number: u64,

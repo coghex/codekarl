@@ -6,10 +6,10 @@ use super::{
     weight,
 };
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 use super::{Rules, assign_worker, transfer_movement_assets};
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn ensure_pop(
     place: &mut PlaceState,
     kind: &str,
@@ -93,7 +93,7 @@ pub(super) fn ensure_pop_with_estates(
 }
 
 /// Add a household at the end of the place's, with its rows in every record of employment and in every storehouse's accounts.
-pub(super) fn append_pop(place: &mut PlaceState, mut pop: PopState) -> usize {
+pub fn append_pop(place: &mut PlaceState, mut pop: PopState) -> usize {
     let goods = place.prices_milli.len();
     pop.employment = vec![Employment::default(); place.buildings.len()];
     let index = place.pops.len();
@@ -183,7 +183,7 @@ pub(super) fn weighted_average(
     clippy::too_many_lines,
     reason = "The transfer commits population, employment, goods, pantry, balances, and storehouse claims together so refusals cannot leave partial state."
 )]
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn transfer_pop(
     rules: &Rules,
     places: &mut [PlaceState],

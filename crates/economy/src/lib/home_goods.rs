@@ -12,7 +12,7 @@ use crate::{
 
 /// Units of one good that a home gives, by where they lie.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct HomeParts {
+pub struct HomeParts {
     /// Out of its own store.
     pub(crate) store: u64,
     /// Out of its account in each of these buildings, in their order. None is empty.

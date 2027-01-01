@@ -143,7 +143,14 @@ pub(crate) fn fleece_share(total: u64, heads: u64, leaving: u64) -> Result<u64, 
     )
 }
 
-pub(crate) fn opening_fleece(heads: u64, start_month: u8, months: &[u8]) -> Result<u64, DataError> {
+/// The fleece that `heads` sheep carry at the start, grown since the end of the shearing season in `months`.
+///
+/// # Errors
+/// Returns an error for a month outside the year or an overflow.
+///
+/// # Panics
+/// Panics for an input that the rules do not allow.
+pub fn opening_fleece(heads: u64, start_month: u8, months: &[u8]) -> Result<u64, DataError> {
     if months.is_empty() {
         return Ok(0);
     }

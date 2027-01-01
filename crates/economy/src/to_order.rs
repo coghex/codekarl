@@ -416,7 +416,8 @@ pub(crate) fn places_apart(definition: &BuildingType, building: &BuildingState) 
 }
 
 /// Whether a method is none that works to order. What does is never founded, given up, paused or ranked by a judgement (CK-877).
-pub(crate) fn judged(method: &Method) -> bool {
+#[must_use]
+pub fn judged(method: &Method) -> bool {
     method.made_to_order.is_none()
 }
 

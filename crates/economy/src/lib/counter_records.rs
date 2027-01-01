@@ -102,7 +102,9 @@ pub fn roll_counter_month_preserving_demography(
 }
 
 impl MonthlyCounters {
-    pub(super) fn for_goods(goods: usize) -> Self {
+    /// Empty counters of a month for so many goods.
+    #[must_use]
+    pub fn for_goods(goods: usize) -> Self {
         Self {
             produced: vec![0; goods],
             used_by_pops: vec![0; goods],
@@ -115,7 +117,9 @@ impl MonthlyCounters {
 }
 
 impl CounterBuckets {
-    pub(super) fn for_place(goods: usize) -> Self {
+    /// Empty counters for a place with this many goods.
+    #[must_use]
+    pub fn for_place(goods: usize) -> Self {
         Self {
             current: MonthlyCounters::for_goods(goods),
             last: MonthlyCounters::for_goods(goods),

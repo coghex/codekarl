@@ -52,7 +52,10 @@ impl WorkshopEarnings {
     }
 
     /// An empty record for a workshop that goes on with what is in its store.
-    pub(crate) fn begin(rules: &Rules, building: &BuildingState) -> Result<Self, DataError> {
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules.
+    pub fn begin(rules: &Rules, building: &BuildingState) -> Result<Self, DataError> {
         Ok(Self {
             store: main_good_in_store(rules, building)?.0,
             ..Self::default()

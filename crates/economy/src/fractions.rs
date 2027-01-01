@@ -163,7 +163,9 @@ impl Fraction {
         }
     }
 
-    pub(crate) fn integer(n: u128) -> Self {
+    /// The whole number `n`.
+    #[must_use]
+    pub fn integer(n: u128) -> Self {
         Self {
             numerator: Big::new(n),
             denominator: Big::new(1),
@@ -177,7 +179,12 @@ impl Fraction {
         }
     }
 
-    pub(crate) fn ratio(n: u128, d: u128) -> Self {
+    /// One number over another.
+    ///
+    /// # Panics
+    /// Panics for nothing below the line.
+    #[must_use]
+    pub fn ratio(n: u128, d: u128) -> Self {
         assert_ne!(d, 0, "zero denominator");
         if n == 0 {
             return Self::integer(0);

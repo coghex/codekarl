@@ -10,7 +10,7 @@ const START: Date = Date {
 };
 
 fn scenario(entries: Vec<OpeningContract>) -> ScenarioEconomy {
-    let mut data = opening::shipped_scenario();
+    let mut data = fixtures::shipped_scenario();
     data.opening_contracts = entries;
     data
 }

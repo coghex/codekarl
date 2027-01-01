@@ -11,7 +11,7 @@ use super::{
 
 /// One purpose of a building, with what the walk gave it.
 #[derive(Clone, Debug)]
-pub(crate) struct Walked {
+pub struct Walked {
     /// The purpose: its input, yearly target and daily use.
     pub purpose: Purpose,
     /// Whole units and open pantry balances assigned to it, and its remaining shortfall.
@@ -27,7 +27,7 @@ pub(crate) struct Walked {
 ///
 /// # Errors
 /// Returns an error for invalid rules, records, prices or dimensions.
-pub(crate) fn walk_purposes(
+pub fn walk_purposes(
     rules: &Rules,
     building: &crate::BuildingState,
     year: u16,

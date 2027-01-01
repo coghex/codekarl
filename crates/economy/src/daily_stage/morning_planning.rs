@@ -188,14 +188,14 @@ pub fn has_process_input(
         })
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 /// Construct all buildings' morning recipe commitments from one attendance
 /// snapshot. The caller can pass their reservations into `RawPlaceDay` and
 /// retain their fixed splits through the noon exchange.
 ///
 /// # Errors
 /// Returns an error for inconsistent attendance, holds or recipe data.
-pub(crate) fn plan_place_morning_at(
+pub fn plan_place_morning_at(
     rules: &Rules,
     place: &crate::PlaceState,
     book: &crate::contracts::ContractBook,
@@ -207,7 +207,7 @@ pub(crate) fn plan_place_morning_at(
     plan_place_morning_with_exact(rules, place, book, prices, date, today, crews, None)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 /// Plan the same morning with exact post-repair producer days where present.
 #[expect(
     clippy::too_many_arguments,

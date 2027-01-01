@@ -619,13 +619,19 @@ pub(crate) fn monthly_goods_values(
     Ok(values)
 }
 
-pub(crate) struct MonthlyRecipeProjection {
+/// What the recipes of a building are expected to do in a month.
+pub struct MonthlyRecipeProjection {
+    /// What they are worth, by level.
     pub values: Vec<ExactRatio>,
+    /// The building as the month leaves it.
     pub projected: BuildingState,
+    /// What they make, by method and good.
     pub nominal: Vec<BTreeMap<String, ExactRatio>>,
     /// The part of `nominal` that comes from cutting carcasses.
     pub cuts: Vec<BTreeMap<String, ExactRatio>>,
+    /// The people at each job.
     pub pools: Vec<JobPool>,
+    /// How fully each method is staffed.
     pub staffed: Vec<ExactRatio>,
 }
 
@@ -809,7 +815,11 @@ pub(crate) fn clear_primed_milk(
     Ok(internal_opened)
 }
 
-pub(crate) fn monthly_recipe_projection(
+/// What the recipes of a building are expected to do in a month.
+///
+/// # Errors
+/// Returns an error for a place that does not fit the rules.
+pub fn monthly_recipe_projection(
     rules: &Rules,
     definition: &BuildingType,
     building: &BuildingState,

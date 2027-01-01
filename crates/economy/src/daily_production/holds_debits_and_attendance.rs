@@ -223,8 +223,11 @@ pub(crate) fn worked_pay(
 
 /// Save this morning's effective work for each building, pop and job.
 /// The closing payday has already run; on the first this opens a new month.
-#[cfg(test)]
-pub(crate) fn sample_attendance(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn sample_attendance(
     place: &mut crate::PlaceState,
     first: bool,
 ) -> Result<JobDays, crate::DataError> {

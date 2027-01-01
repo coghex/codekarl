@@ -168,8 +168,12 @@ pub fn look_in_year_seeded(
     )
 }
 
-#[cfg(test)]
-pub(crate) fn look_with_test_offers(
+/// The look of a month with the offers that a test gives it.
+///
+/// # Errors
+/// Returns an error for a place that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn look_with_test_offers(
     rules: &Rules,
     place: &PlaceState,
     land: &LandCounts,
@@ -181,7 +185,7 @@ pub(crate) fn look_with_test_offers(
     look_in_year_with_test_offers(rules, place, land, building, month, None, prices, jobs)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 #[expect(
     clippy::too_many_arguments,
     reason = "The fixture wrapper preserves the forecast API."

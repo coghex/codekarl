@@ -6,63 +6,13 @@ use std::sync::Arc;
 use ck_sim::{Canonical, Reader};
 
 use super::*;
-use crate::ore_claims::{OreGrid, OreHolder, OreHolders, OreSite, validate_saved_claims};
+pub(crate) use crate::fixtures::islands::strip;
+use crate::ore_claims::{OreGrid, OreHolder, OreHolders, validate_saved_claims};
 
 const REACH: OutsideReach = OutsideReach {
     limit_m: 10_000,
     half_m: 10_000,
 };
-
-/// A map of one row at 100 metres a cell, around the place at `P`, whose own land ends at its cell: `f` free forest,
-/// `b` free bog, `F` and `B` the same owned by another place, `.` other free land and `~` sea.
-pub(crate) fn strip(row: &str) -> OreReach {
-    let mut piece = 1;
-    let pieces: Vec<u32> = row
-        .bytes()
-        .map(|byte| {
-            if byte == b'~' {
-                piece += 1;
-                0
-            } else {
-                piece
-            }
-        })
-        .collect();
-    let x = row.find('P').expect("the place stands on the map");
-    OreReach {
-        grid: Arc::new(OreGrid {
-            width: u32::try_from(row.len()).unwrap(),
-            height: 1,
-            ore_pm: vec![0; row.len()],
-            unowned_land: row
-                .bytes()
-                .map(|byte| matches!(byte, b'f' | b'b' | b'.'))
-                .collect(),
-            cut: CutMap {
-                ground: row
-                    .bytes()
-                    .map(|byte| match byte {
-                        b'f' | b'F' => Some(CutGround::Forest),
-                        b'b' | b'B' => Some(CutGround::Bog),
-                        _ => None,
-                    })
-                    .collect(),
-                pieces: pieces.clone(),
-            },
-        }),
-        site: OreSite {
-            x: u32::try_from(x).unwrap(),
-            y: 0,
-            // 839 metres of the map are 100 metres of ground.
-            row_scale: 7_812,
-            catchment_metres: 0,
-        },
-        piece: Some(pieces[x]),
-        across: None,
-        place: 0,
-        holders: Arc::new(OreHolders::default()),
-    }
-}
 
 fn distances(place: &OreReach, ground: CutGround) -> Vec<(usize, u32)> {
     place

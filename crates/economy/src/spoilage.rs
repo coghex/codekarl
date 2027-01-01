@@ -7,7 +7,9 @@ pub(crate) const SCALE: u128 = 1_000_000;
 pub struct Ages(std::collections::BTreeMap<u32, u128>);
 
 impl Ages {
-    pub(crate) fn is_empty(&self) -> bool {
+    /// Whether no good has an age.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
@@ -16,11 +18,14 @@ impl Ages {
         self.0.keys().copied()
     }
 
-    pub(crate) fn get(&self, good: u32) -> u128 {
+    /// The age of a good, or 0 when it has none.
+    #[must_use]
+    pub fn get(&self, good: u32) -> u128 {
         self.0.get(&good).copied().unwrap_or(0)
     }
 
-    pub(crate) fn set(&mut self, good: u32, value: u128) {
+    /// Set the age of a good. An age of 0 is not kept.
+    pub fn set(&mut self, good: u32, value: u128) {
         if value == 0 {
             self.0.remove(&good);
         } else {
@@ -168,10 +173,10 @@ impl ck_sim::Canonical for Ages {
 }
 
 /// Resolve a good's multiplier, refusing disagreeing overlapping classes.
-pub(crate) fn multiplier(
-    modifiers: &crate::SpoilageModifiers,
-    good: &crate::Good,
-) -> Result<u16, String> {
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn multiplier(modifiers: &crate::SpoilageModifiers, good: &crate::Good) -> Result<u16, String> {
     if let Some(&direct) = modifiers.goods.get(&good.id) {
         return Ok(direct);
     }
@@ -249,7 +254,8 @@ pub(crate) fn daily_loss_with_stack(
 }
 
 /// Forecast the same daily passes used by live travelling holdings.
-pub(crate) fn forecast_survivors(
+#[must_use]
+pub fn forecast_survivors(
     mut stock: u64,
     mut remainder: u128,
     rate: u32,
@@ -315,7 +321,8 @@ pub(crate) fn forecast_market_payment(
 }
 
 /// Split a holding's saved age in proportion to a whole-unit outflow.
-pub(crate) fn moved_remainder(stock: u64, remainder: u128, moved: u64) -> Option<u128> {
+#[must_use]
+pub fn moved_remainder(stock: u64, remainder: u128, moved: u64) -> Option<u128> {
     if moved > stock || (stock == 0 && remainder != 0) {
         return None;
     }
@@ -333,7 +340,8 @@ pub(crate) fn moved_remainder(stock: u64, remainder: u128, moved: u64) -> Option
 }
 
 /// Apply a building multiplier, fading boosts with structural condition.
-pub(crate) fn effective_rate(rate: u32, multiplier: u16, condition: u32) -> Option<u32> {
+#[must_use]
+pub fn effective_rate(rate: u32, multiplier: u16, condition: u32) -> Option<u32> {
     if rate > 1_000_000 || multiplier > 10_000 || condition > 120_000 {
         return None;
     }
@@ -387,11 +395,11 @@ static KEEP_DAY_THRESHOLDS: [u32; 365] = [
 ];
 
 /// Half-life in whole days; slow goods retain the ordinary target.
-#[expect(
-    clippy::option_option,
-    reason = "The outer option rejects an invalid rate; the inner option means no spoilage. "
-)]
-pub(crate) fn keep_days(rate: u32) -> Option<Option<u16>> {
+///
+/// # Panics
+/// Never for a rate of the rules: the table has 366 days. The outer option rejects an invalid rate; the inner one means no spoilage.
+#[must_use]
+pub fn keep_days(rate: u32) -> Option<Option<u16>> {
     if rate > 1_000_000 {
         return None;
     }
@@ -404,7 +412,8 @@ pub(crate) fn keep_days(rate: u32) -> Option<Option<u16>> {
 
 /// Whole units a ranked class member may fill in the remaining purpose room.
 /// `perishable_used` includes earlier perishable lots in effective units.
-pub(crate) fn member_allowance(
+#[must_use]
+pub fn member_allowance(
     room: &ck_sim::exact_ratio::ExactRatio,
     daily_use: &ck_sim::exact_ratio::ExactRatio,
     perishable_used: &ck_sim::exact_ratio::ExactRatio,
@@ -700,7 +709,7 @@ pub enum StoreHolding {
 pub(crate) mod eaten_early;
 pub(crate) mod losses;
 pub(crate) use eaten_early::coming_loss;
-pub(crate) use losses::spoil_expedition;
+pub use losses::spoil_expedition;
 #[cfg(test)]
 pub(crate) use losses::spoil_place;
 

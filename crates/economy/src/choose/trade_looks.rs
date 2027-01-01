@@ -402,7 +402,7 @@ pub struct FirstLooks {
 ///
 /// # Errors
 /// A malformed state or a way the network cannot give; the looks made before the error stand.
-pub(crate) fn run_first_looks(
+pub fn run_first_looks(
     rules: &Rules,
     state: &mut EconomyState,
     now: u64,

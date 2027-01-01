@@ -31,13 +31,13 @@ use crate::{DataError, EconomyState, PlaceState, Rules, missing_data};
 mod tests;
 
 mod evaluation;
-mod journeys;
-mod look_cache;
-mod look_search;
-mod makeable;
+pub(crate) mod journeys;
+pub(crate) mod look_cache;
+pub(crate) mod look_search;
+pub(crate) mod makeable;
 mod market_choice;
 mod return_loads;
-mod trade_looks;
+pub(crate) mod trade_looks;
 
 #[cfg(test)]
 use evaluation::Timing;
@@ -62,17 +62,15 @@ use look_cache::CachedPlace;
 use look_cache::LookCache;
 use look_cache::expected_market_days;
 
-#[cfg(test)]
-pub(crate) use look_search::Available;
 use look_search::Decision;
 use look_search::LookInputs;
-pub(crate) use look_search::LookTaste;
+pub use look_search::LookTaste;
 use look_search::Looker;
 use look_search::Want;
 use look_search::Worked;
 #[cfg(test)]
 use look_search::cargo_goods;
-pub(crate) use look_search::look_taste;
+pub use look_search::look_taste;
 use look_search::price;
 #[cfg(test)]
 pub(crate) use look_search::trips_in_a_year;
@@ -102,7 +100,7 @@ pub use trade_looks::LookObserver;
 pub use trade_looks::LookReport;
 pub use trade_looks::LookTrace;
 use trade_looks::gather_destinations;
-pub(crate) use trade_looks::run_first_looks;
+pub use trade_looks::run_first_looks;
 #[cfg(test)]
 use trade_looks::run_first_looks_with_cache;
 pub(crate) use trade_looks::run_looks;

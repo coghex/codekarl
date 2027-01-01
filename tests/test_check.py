@@ -125,9 +125,11 @@ class Levels(CheckFixture):
             by_name["economy.core"].commands(),
             [
                 ["cargo", "test", "-p", "ck-economy", *flags],
+                ["cargo", "test", "-p", "ck-economy-opening", *flags],
                 ["cargo", "test", "-p", "ck-economy-world", *flags],
                 ["cargo", "test", "-p", "ck-characters", *flags],
                 ["cargo", "test", "-p", "ck-economy", "--doc", *flags],
+                ["cargo", "test", "-p", "ck-economy-opening", "--doc", *flags],
                 ["cargo", "test", "-p", "ck-economy-world", "--doc", *flags],
             ],
         )
@@ -135,6 +137,7 @@ class Levels(CheckFixture):
             by_name["economy.core"].paths,
             (
                 "crates/economy/",
+                "crates/economy-opening/",
                 "crates/economy-test-support/",
                 "crates/economy-world/",
                 "crates/characters/",

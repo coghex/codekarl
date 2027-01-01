@@ -644,22 +644,32 @@ GUARDS_SIM: tuple[Guard, ...] = (
         ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),
     Guard(
-        "crates/economy/src/noble_tests/support.rs",
+        "crates/economy-opening/src/noble_tests.rs",
         "economy.core",
         ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),
     Guard(
-        "crates/economy/src/noble_tests/shipped_data.rs",
+        "crates/economy-world/tests/whole_day/noble_daily.rs",
         "economy.core",
         ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),
     Guard(
-        "crates/economy/src/noble_tests/opening.rs",
+        "crates/economy/src/fixtures/nobles.rs",
         "economy.core",
         ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),
     Guard(
-        "crates/economy/src/noble_tests/production.rs",
+        "crates/economy-opening/src/noble_tests/shipped_data.rs",
+        "economy.core",
+        ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
+    ),
+    Guard(
+        "crates/economy-opening/src/noble_tests/opening.rs",
+        "economy.core",
+        ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
+    ),
+    Guard(
+        "crates/economy-opening/src/noble_tests/production.rs",
         "economy.core",
         ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),

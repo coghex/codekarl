@@ -5,11 +5,16 @@ use num_bigint::BigInt;
 use super::Input;
 use crate::{DataError, Rules, fuel, missing_data, recipe_batch};
 
+/// One recipe of a group that can take the place of the others.
 #[derive(Clone, Debug)]
-pub(super) struct Alternative {
+pub struct Alternative {
+    /// What a batch needs.
     pub requirements: Vec<recipe_batch::Requirement>,
+    /// Whether each need is brought in.
     pub procured: Vec<bool>,
+    /// The batches of the year.
     pub batches: ExactRatio,
+    /// What a batch needs of a container.
     pub container_per_batch: ExactRatio,
     /// The work of a batch, in thousandths of a day.
     pub work_milli: u64,
@@ -21,12 +26,18 @@ pub(super) struct Alternative {
     pub makes: Vec<usize>,
 }
 
+/// The recipes of a method that can take each other's place.
 #[derive(Clone, Debug)]
-pub(super) struct Group {
+pub struct Group {
+    /// The first of them among the method's recipes.
     pub start: usize,
+    /// The one after the last.
     pub end: usize,
+    /// The recipes.
     pub recipes: Vec<Alternative>,
+    /// The one that the building prefers.
     pub preferred: usize,
+    /// The containers that a full year needs.
     pub full_containers: ExactRatio,
 }
 
@@ -79,7 +90,10 @@ fn working_days(
 }
 
 /// Locate groups in the unchanged full-year purposes used for holding caps.
-pub(super) fn groups(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn groups(
     rules: &Rules,
     def: &crate::BuildingType,
     building: &crate::BuildingState,

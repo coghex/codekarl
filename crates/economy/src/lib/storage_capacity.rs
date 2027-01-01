@@ -41,7 +41,9 @@ pub(super) fn split_with_caps(
     Ok(result)
 }
 
-pub(super) fn empty_storehouse_accounts(rules: &Rules, pop_count: usize) -> StorehouseAccounts {
+/// The accounts of an empty storehouse, one for each pop and the common one.
+#[must_use]
+pub fn empty_storehouse_accounts(rules: &Rules, pop_count: usize) -> StorehouseAccounts {
     let empty = vec![0; rules.goods.len()];
     StorehouseAccounts {
         pops: vec![empty.clone(); pop_count],
@@ -49,7 +51,9 @@ pub(super) fn empty_storehouse_accounts(rules: &Rules, pop_count: usize) -> Stor
     }
 }
 
-pub(super) fn storehouse_physical_stock(rules: &Rules, accounts: &StorehouseAccounts) -> Vec<u64> {
+/// What lies in a storehouse over all its accounts, for accounts that are known to fit the goods.
+#[must_use]
+pub fn storehouse_physical_stock(rules: &Rules, accounts: &StorehouseAccounts) -> Vec<u64> {
     (0..rules.goods.len())
         .map(|good| {
             accounts
@@ -62,7 +66,9 @@ pub(super) fn storehouse_physical_stock(rules: &Rules, accounts: &StorehouseAcco
         .collect()
 }
 
-pub(super) fn storehouse_group(good_id: &str) -> Option<usize> {
+/// Which kind of storehouse keeps a good: 0 for grain, 1 for fresh food and 2 for drink. Other goods have none.
+#[must_use]
+pub fn storehouse_group(good_id: &str) -> Option<usize> {
     match good_id {
         "oats" | "barley" | "peas_beans" => Some(0),
         "cow_milk" | "beef" | "pork" | "mutton" | "white_fish" | "oily_fish" | "salmon"
@@ -94,7 +100,11 @@ pub(super) fn volume_used(
         })
 }
 
-pub(super) fn standing_places(rules: &Rules, building: &BuildingState) -> Result<u128, DataError> {
+/// The places of the levels that stand.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn standing_places(rules: &Rules, building: &BuildingState) -> Result<u128, DataError> {
     let definition = rules
         .buildings
         .iter()
@@ -215,7 +225,11 @@ fn good_has_building_target_cap(
         })
 }
 
-pub(super) fn building_target_cap(
+/// The most of a good that a building stores for its own work.
+///
+/// # Errors
+/// Returns an error when the building does not fit the rules or a number overflows.
+pub fn building_target_cap(
     rules: &Rules,
     building: &BuildingState,
     good: usize,
@@ -440,13 +454,22 @@ impl<'a> BuildingRoomContext<'a> {
 
 // Receipt code asks for these two caps only when the corresponding live
 // calculation would have been reached. The ordinary game uses LiveCaps.
-pub(super) trait ReceiptCaps {
+/// How much a store takes in of each good.
+pub trait ReceiptCaps {
+    /// The most of a good that the store takes in.
+    ///
+    /// # Errors
+    /// Returns an error for a building that does not fit the rules.
     fn target(
         &self,
         rules: &Rules,
         building: &BuildingState,
         good: usize,
     ) -> Result<u64, DataError>;
+    /// The most of a good that the store keeps of its own make.
+    ///
+    /// # Errors
+    /// Returns an error for a building that does not fit the rules.
     fn own_make(
         &self,
         rules: &Rules,
@@ -454,6 +477,9 @@ pub(super) trait ReceiptCaps {
         good: usize,
     ) -> Result<u64, DataError>;
     /// The standing places whose people the building keeps a good for.
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules.
     fn places(
         &self,
         rules: &Rules,
@@ -463,6 +489,9 @@ pub(super) trait ReceiptCaps {
         standing_places(rules, building)
     }
     /// The volume open to new receipts of a good.
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules.
     fn capacity(
         &self,
         rules: &Rules,
@@ -473,7 +502,8 @@ pub(super) trait ReceiptCaps {
     }
 }
 
-pub(super) struct LiveCaps;
+/// The caps of a store as it stands.
+pub struct LiveCaps;
 
 impl ReceiptCaps for LiveCaps {
     fn target(
@@ -505,14 +535,19 @@ fn room_days(kind: &str) -> u128 {
 }
 
 /// The room for a good that so many standing places give a building, whatever its recipes want. None if it overflows.
-pub(crate) fn room_by_places(kind: &str, good: &Good, places: u128) -> Option<u64> {
+#[must_use]
+pub fn room_by_places(kind: &str, good: &Good, places: u128) -> Option<u64> {
     let room = u128::from(good.pop_limit_milli)
         .checked_mul(places)?
         .checked_mul(room_days(kind))?;
     u64::try_from(room / (450 * 1000)).ok()
 }
 
-pub(super) fn building_good_cap(
+/// The most of a good that a building stores.
+///
+/// # Errors
+/// Returns an error when the good or the building does not fit the rules, or a number overflows.
+pub fn building_good_cap(
     rules: &Rules,
     building: &BuildingState,
     good_index: usize,
@@ -611,10 +646,11 @@ pub(super) fn open_stack(
     Ok((held.saturating_sub(limit), rate))
 }
 
-pub(super) fn storehouse_group_levels(
-    building: &BuildingState,
-    group: usize,
-) -> Result<u32, DataError> {
+/// The levels that a storehouse has of one kind of storage.
+///
+/// # Errors
+/// Returns an error when the building has no such kind.
+pub fn storehouse_group_levels(building: &BuildingState, group: usize) -> Result<u32, DataError> {
     building.method_levels.get(group).copied().ok_or_else(|| {
         missing_data(
             "storehouse.levels".to_owned(),
@@ -623,7 +659,11 @@ pub(super) fn storehouse_group_levels(
     })
 }
 
-pub(super) fn storehouse_good_cap(
+/// The most of a good that a storehouse stores.
+///
+/// # Errors
+/// Returns an error when the good or the storehouse does not fit the rules, or a number overflows.
+pub fn storehouse_good_cap(
     rules: &Rules,
     building: &BuildingState,
     good_index: usize,
@@ -656,7 +696,14 @@ pub(super) fn storehouse_good_cap_with_caps(
         .map_err(|_| missing_data("storehouse.cap".to_owned(), "good cap exceeds u64"))
 }
 
-pub(super) fn room_by_cap_and_volume(
+/// How much of `offered` fits under a limit for the good and into the space that is left.
+///
+/// # Errors
+/// Returns an error when the good or the stock does not fit the rules, or the volume overflows.
+///
+/// # Panics
+/// Panics for an input that the rules do not allow.
+pub fn room_by_cap_and_volume(
     rules: &Rules,
     stock: &[u64],
     good_index: usize,

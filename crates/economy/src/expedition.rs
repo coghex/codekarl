@@ -18,32 +18,54 @@ use crate::{DataError, PlaceState, Rules, missing_data};
 mod tests;
 
 mod dispatch_and_returns;
-mod hourly_travel_and_noon;
+pub(crate) mod hourly_travel_and_noon;
 mod validation_and_opening;
 
+pub use crate::food_expedition::SUPPER;
 #[cfg(test)]
 pub(crate) use crate::food_expedition::feed;
-pub(crate) use crate::food_expedition::{SUPPER, feed_one, last_supper_before, supper_count};
+pub use crate::food_expedition::feed_one;
+pub(crate) use crate::food_expedition::last_supper_before;
+pub(crate) use crate::food_expedition::supper_count;
+pub(crate) use crate::trade_data::expedition::Delays;
+pub(crate) use crate::trade_data::expedition::Expedition;
+pub(crate) use crate::trade_data::expedition::ExpeditionVehicle;
+pub(crate) use crate::trade_data::expedition::Group;
+pub use crate::trade_data::expedition::Hours;
+pub(crate) use crate::trade_data::expedition::HoursTotal;
+pub(crate) use crate::trade_data::expedition::Leg;
+pub(crate) use crate::trade_data::expedition::LegFit;
+pub(crate) use crate::trade_data::expedition::Limiter;
+pub(crate) use crate::trade_data::expedition::MOST_LEG_PATH;
+pub(crate) use crate::trade_data::expedition::MOST_LEGS;
+pub(crate) use crate::trade_data::expedition::MOST_UNITS;
+pub(crate) use crate::trade_data::expedition::Mode;
+pub use crate::trade_data::expedition::OpeningRules;
+pub use crate::trade_data::expedition::Phase;
+pub(crate) use crate::trade_data::expedition::Plan;
+pub(crate) use crate::trade_data::expedition::assign_leg;
+pub(crate) use crate::trade_data::expedition::gate_open;
+pub(crate) use crate::trade_data::expedition::pace_of;
+pub use crate::trade_data::expedition::ratio;
+pub(crate) use crate::trade_data::expedition::room_for_more;
+pub use crate::trade_data::expedition::species_of;
+pub use crate::trade_data::expedition::step;
+pub use crate::trade_data::expedition::whole;
 #[cfg(test)]
 pub(crate) use crate::trade_data::expedition::{
     Assigned, Item, Room, Speed, Term, advance, assign_after_losses, assign_market_load,
     decode_ratio, encode_ratio, first_fit,
 };
-pub(crate) use crate::trade_data::expedition::{
-    Delays, Expedition, ExpeditionVehicle, Group, Hours, HoursTotal, Leg, LegFit, Limiter,
-    MOST_LEG_PATH, MOST_LEGS, MOST_UNITS, Mode, OpeningRules, Phase, Plan, assign_leg, gate_open,
-    pace_of, ratio, room_for_more, species_of, step, whole,
-};
 
-pub(crate) use dispatch_and_returns::complete_return;
+pub use dispatch_and_returns::complete_return;
 pub(crate) use dispatch_and_returns::count_noon_all;
 pub(crate) use dispatch_and_returns::count_noon_for;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 use dispatch_and_returns::count_people;
 pub(crate) use dispatch_and_returns::move_expeditions;
 #[cfg(test)]
 pub(crate) use dispatch_and_returns::plan_days;
-pub(crate) use dispatch_and_returns::plan_ticks;
+pub use dispatch_and_returns::plan_ticks;
 pub(crate) use dispatch_and_returns::start_trade;
 pub(crate) use dispatch_and_returns::ticks_of;
 use hourly_travel_and_noon::NOON;

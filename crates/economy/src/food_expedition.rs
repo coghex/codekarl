@@ -6,8 +6,12 @@ use crate::{
     population::{Sex, Stage},
 };
 
-mod meals;
-pub(crate) use meals::{SUPPER, feed, feed_one, last_supper_before, supper_count};
+pub(crate) mod meals;
+pub use meals::SUPPER;
+pub(crate) use meals::feed;
+pub use meals::feed_one;
+pub(crate) use meals::last_supper_before;
+pub(crate) use meals::supper_count;
 
 /// The people one contributing pop sent: its men and women, and what the party's body is (CK-538 rule 21). A party
 /// holds the man's weight in grams, the men's and the women's normal weights and the floor as they were at leaving,

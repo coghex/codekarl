@@ -226,7 +226,11 @@ pub(crate) fn apply_daily_price_step(
     Ok(())
 }
 
-pub(super) fn update_daily_prices_selected(
+/// Set the prices of the day in the places that `active` names, or in all.
+///
+/// # Errors
+/// Returns an error when a list does not fit the places, or saved market data does not fit the rules.
+pub fn update_daily_prices_selected(
     rules: &Rules,
     state: &mut EconomyState,
     _now: u64,

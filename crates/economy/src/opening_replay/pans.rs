@@ -60,7 +60,10 @@ pub(super) fn is_pan(rules: &Rules, kind: &str, method: &Method) -> Result<bool,
 
 /// The building as it would stand without its pans, or None if it has no pan: without their levels, and without their part of its
 /// units and so of its upkeep and its standing places. What it holds is unchanged.
-pub(crate) fn without_pans(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn without_pans(
     rules: &Rules,
     building: &BuildingState,
 ) -> Result<Option<BuildingState>, DataError> {
@@ -106,7 +109,10 @@ pub(crate) fn without_pans(
 }
 
 /// The building that everything reads which orders, keeps or receives this good: for a good that gives heat the one without its pans.
-pub(crate) fn seen_by<'a>(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn seen_by<'a>(
     rules: &Rules,
     building: &'a BuildingState,
     good: usize,

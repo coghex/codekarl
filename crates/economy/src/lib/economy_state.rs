@@ -163,17 +163,17 @@ impl Canonical for Waters {
 #[doc(hidden)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeldPeasant {
-    pub(crate) building: usize,
-    pub(crate) job: String,
-    pub(crate) giver_slot: usize,
-    pub(crate) sex: population::Sex,
+    pub building: usize,
+    pub job: String,
+    pub giver_slot: usize,
+    pub sex: population::Sex,
 }
 
 /// The peasants whom the start keeps for the places of workshops and camps, by place, until the opening's last turn of hiring (CK-821).
 /// Never saved, and no part of what makes two states equal.
 #[doc(hidden)]
 #[derive(Clone, Debug, Default)]
-pub struct OpeningPeasantReservations(pub(crate) Vec<Vec<HeldPeasant>>);
+pub struct OpeningPeasantReservations(pub Vec<Vec<HeldPeasant>>);
 
 impl PartialEq for OpeningPeasantReservations {
     fn eq(&self, _other: &Self) -> bool {
@@ -246,7 +246,11 @@ impl Default for EconomyState {
     }
 }
 
-pub(super) fn allocate_pop_id(next: &mut u64) -> Result<u64, DataError> {
+/// Take the next number of a pop and give its identity.
+///
+/// # Errors
+/// Returns an error when no number is left.
+pub fn allocate_pop_id(next: &mut u64) -> Result<u64, DataError> {
     let serial = *next;
     *next = serial
         .checked_add(1)

@@ -45,7 +45,8 @@ pub(super) type Keeper<'a> = dyn FnMut(
     ) -> Result<Vec<Vec<u64>>, DataError>
     + 'a;
 
-pub(super) struct Households {
+/// The homes of a place through the replayed year.
+pub struct Households {
     pub(super) kitchen: food::Kitchen,
     pub(super) pops: Vec<PopHistory>,
     pub(super) upkeep: upkeep::Upkeep,

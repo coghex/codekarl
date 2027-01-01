@@ -1130,6 +1130,7 @@ RUST_SOURCE_DIRS = (
     "crates/runtime/",
     "crates/sim/",
     "crates/economy/",
+    "crates/economy-opening/",
     "crates/economy-test-support/",
     "crates/economy-world/",
     "crates/characters/",
@@ -1369,6 +1370,7 @@ APP_DEFAULT_TESTS = (
 APP_PATHS = (
     "apps/codekarl/",
     "crates/economy/",
+    "crates/economy-opening/",
     "crates/economy-test-support/",
     "crates/economy-world/",
     "crates/map/tests/network/",
@@ -1379,7 +1381,7 @@ APP_PATHS = (
     "specs/",
 )
 
-# CK-509: the tests of `methods.year` by name: twelve of the `codekarl` library, then six of the `ck-economy` crate (CK-668, CK-676). Each
+# CK-509: the tests of `methods.year` by name: twelve of the `codekarl` library, then six of the economy crates (CK-668, CK-676). Each
 # carries `#[ignore]` naming `methods.year`, so `rust.app` and `economy.core` skip it; the group runs them with `--ignored`.
 # A test that steps 365 or more simulated days of the shipped game, a shipped scenario, the economy soak or a fixture it builds belongs
 # here (a shorter test stays in its group, however long it takes).
@@ -1397,8 +1399,9 @@ YEAR_SCALE_TESTS = (
     "a_year_of_the_shipped_game_with_seeded_herds_and_levels_that_switch",
     "the_shipped_economy_runs_ten_years_with_levels_that_switch_without_an_error",
 )
+# The one that begins with a real start runs whole days above the opening (CK-914).
+ECONOMY_WORLD_YEAR_SCALE_TESTS = ("two_years_of_the_real_start_follow_seeded_opening",)
 ECONOMY_YEAR_SCALE_TESTS = (
-    "two_years_of_the_real_start_follow_seeded_opening",
     "shipped_herd_daily_pause_witness",
     "shipped_herd_starvation_pause_witness",
     "category_labels_do_not_change_production",
@@ -1817,14 +1820,27 @@ STEPS = [
                 "--nocapture",
                 *ECONOMY_YEAR_SCALE_TESTS,
             ],
+            [
+                "cargo",
+                "test",
+                "-p",
+                "ck-economy-world",
+                "--test",
+                "whole_day",
+                "--locked",
+                "--",
+                "--ignored",
+                "--nocapture",
+                *ECONOMY_WORLD_YEAR_SCALE_TESTS,
+            ],
         ],
         category="optional",
-        description="Year-scale tests, twelve of the codekarl library and six of the ck-economy crate, CK-509: a test that steps "
+        description="Year-scale tests, twelve of the codekarl library and six of the economy crates, CK-509: a test that steps "
         "365 or more simulated days of the shipped game, "
         "a shipped scenario, the economy soak or a fixture it builds. The shipped Ireland year's monthly production-method "
         "look, ten years of the shipped game with levels that switch (CK-409), the soak's years and herds, the authored "
         "islands' ten years, the shipped scenario's year in the economy, the game and the seeded opening, and the fixture "
-        "years (five switching years saved and loaded, the daily weather year, the stretches year). In the economy crate "
+        "years (five switching years saved and loaded, the daily weather year, the stretches year). In the economy crates "
         "(CK-668, CK-676): two years of the shipped-levels fixture and of the herd fixture, fed and unfed, a year of production "
         "with and without category labels, and two and five years of switching. Owner-only "
         "(CK-513): it runs only when the owner asks for it specifically, with `--group methods.year`; no level, planned "
@@ -1833,6 +1849,7 @@ STEPS = [
             "apps/codekarl/src/game/setup.rs",
             "apps/codekarl/src/game/setup/",
             "crates/economy/",
+            "crates/economy-opening/",
             "crates/economy-test-support/",
             "crates/economy-world/",
         ),
@@ -1935,15 +1952,18 @@ STEPS = [
         FAST,
         lambda: [
             cargo_test(["-p", "ck-economy"]),
+            cargo_test(["-p", "ck-economy-opening"]),
             cargo_test(["-p", "ck-economy-world"]),
             cargo_test(["-p", "ck-characters"]),
             cargo_test(["-p", "ck-economy", "--doc"]),
+            cargo_test(["-p", "ck-economy-opening", "--doc"]),
             cargo_test(["-p", "ck-economy-world", "--doc"]),
         ],
         description="The backend-neutral economy data, starting-state and projection primitives (no map, GPU or window).",
         category="full",
         paths=(
             "crates/economy/",
+            "crates/economy-opening/",
             "crates/economy-test-support/",
             "crates/economy-world/",
             "crates/characters/",

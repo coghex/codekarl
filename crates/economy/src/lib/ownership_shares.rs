@@ -12,7 +12,8 @@ mod may_leave;
 pub(crate) use may_leave::may_leave;
 
 /// The kind of people that owns a building of this `kind`, if one does.
-pub(crate) fn owner_kind(kind: &str) -> Option<&'static str> {
+#[must_use]
+pub fn owner_kind(kind: &str) -> Option<&'static str> {
     match kind {
         kind if is_farm_like(kind) => Some("peasant"),
         "monastery" | "nunnery" => Some("clergy"),
@@ -21,7 +22,9 @@ pub(crate) fn owner_kind(kind: &str) -> Option<&'static str> {
     }
 }
 
-pub(super) fn opening_recipe_culture(pops: &[PopState], kind: &str) -> Option<String> {
+/// The culture whose recipes a building follows at the start: that of the largest pop of the kind that owns it, else of the largest pop.
+#[must_use]
+pub fn opening_recipe_culture(pops: &[PopState], kind: &str) -> Option<String> {
     let owner_kind = owner_kind(kind).unwrap_or_default();
     let largest = |owner_only: bool| {
         pops.iter()
@@ -59,7 +62,9 @@ pub(super) fn update_recipe_culture(
     }
 }
 
-pub(super) fn is_craft_workshop(kind: &str) -> bool {
+/// Whether a building of this kind is a craft workshop.
+#[must_use]
+pub fn is_craft_workshop(kind: &str) -> bool {
     matches!(
         kind,
         "wright" | "masons_yard" | "lime_kiln" | "charcoal_pile" | "bloomery" | "smithy"
@@ -68,7 +73,8 @@ pub(super) fn is_craft_workshop(kind: &str) -> bool {
 
 /// Whether the start keeps peasants without work for the places of a building, to become labourers there: a craft workshop or a lumber
 /// camp (CK-821).
-pub(super) fn is_workshop_or_camp(kind: &str) -> bool {
+#[must_use]
+pub fn is_workshop_or_camp(kind: &str) -> bool {
     kind == "lumber_camp" || is_craft_workshop(kind)
 }
 
@@ -448,11 +454,15 @@ fn normalized_ruin_owners(
     }
 }
 
+/// Settle who owns a building now and give the share of each pop.
+///
+/// # Errors
+/// Returns an error for a building that is not there or a number that overflows.
 #[expect(
     clippy::too_many_lines,
     reason = "Ownership resolution retains and releases every saved ownership form."
 )]
-pub(super) fn resolve_owner_shares_for(
+pub fn resolve_owner_shares_for(
     pops: &[PopState],
     buildings: &mut [BuildingState],
     building_index: usize,
@@ -579,7 +589,10 @@ pub(super) fn resolve_owner_shares_for(
 
 /// Read-only ownership shares under `OwnershipRead::Existing` (used by market/building callers
 /// that deliberately preserve CK-532's pre-ruin semantics without mutating `PlaceState`).
-pub(crate) fn owner_shares_readonly(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn owner_shares_readonly(
     place: &PlaceState,
     building_index: usize,
 ) -> Result<(Vec<u64>, bool), DataError> {

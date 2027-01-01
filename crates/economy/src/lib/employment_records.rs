@@ -13,7 +13,8 @@ pub struct SexCounts {
 
 impl SexCounts {
     /// The people of one sex.
-    pub(crate) fn of(&self, sex: population::Sex) -> u64 {
+    #[must_use]
+    pub fn of(&self, sex: population::Sex) -> u64 {
         match sex {
             population::Sex::Woman => self.women,
             population::Sex::Man => self.men,

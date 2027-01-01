@@ -2,37 +2,47 @@
 //! It uses no module that places the opening's levels or hires for them (CK-911).
 
 use super::{
-    BTreeMap, BuildingType, DataError, LevelRecord, Method, PlaceState, RecipeInput, Rules,
+    BTreeMap, BuildingForm, BuildingState, BuildingType, DataError, Employment, LevelRecord,
+    Method, PlaceState, RecipeInput, RecipeState, Rules, WAGE_HISTORY_MONTHS, building_condition,
     days_in_month, diet_classes, method_suitability_pm, missing_data, opening_recipes,
     owner_shares_readonly, spoilage,
 };
 use crate::opening_hands::{LevelHands, crew, weight_byproducts, worked};
+use std::collections::BTreeSet;
 
 #[path = "start_formulas/months_food.rs"]
 mod months_food;
-pub(crate) use months_food::{Division, Food, FoodYear, Room, YEAR_KCAL, foods};
+pub use months_food::Division;
+pub(crate) use months_food::Food;
+pub(crate) use months_food::FoodYear;
+pub(crate) use months_food::Room;
+pub use months_food::YEAR_KCAL;
+pub(crate) use months_food::foods;
 
 /// The yearly count of days the opening's needs and orders are worked for.
-pub(super) const YEAR_DAYS: u128 = 365;
+pub const YEAR_DAYS: u128 = 365;
 
-pub(crate) const FOOD: usize = 0;
-pub(crate) const FUEL: usize = 1;
+/// The place of food among the two needs of a start.
+pub const FOOD: usize = 0;
+/// The place of fuel among the two needs of a start.
+pub const FUEL: usize = 1;
 
 /// The days of each month of the opening's 365-day year.
-pub(super) const MONTH_DAYS: [u16; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+pub const MONTH_DAYS: [u16; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 /// A food that keeps fewer days than this is fresh.
 pub(crate) const KEEPS_DAYS: u16 = 30;
 
 /// One level's yearly output as the start works it out, by good index, in whole units.
-pub(super) type LevelOutput = Vec<(usize, u128)>;
+pub type LevelOutput = Vec<(usize, u128)>;
 
 /// The fresh goods, by good index, each with the index of its one room, and the diet entry of each room.
 type FreshGoods = (Vec<(usize, usize)>, Vec<String>);
 
 /// The part of a year that falls in a month, counted from 0, and the whole it is a part of: by the season of that name, else
 /// by the days.
-pub(super) fn month_part(rules: &Rules, season: &str, month: usize) -> (u128, u128) {
+#[must_use]
+pub fn month_part(rules: &Rules, season: &str, month: usize) -> (u128, u128) {
     match rules.seasons.get(season) {
         Some(shares) => (u128::from(shares[month]), 1000),
         None => (u128::from(MONTH_DAYS[month]), YEAR_DAYS),
@@ -41,7 +51,10 @@ pub(super) fn month_part(rules: &Rules, season: &str, month: usize) -> (u128, u1
 
 /// The fresh goods with their rooms, and the diet entry of each room. A good's room is the entry
 /// that names it, else the first class entry by id that holds it.
-pub(super) fn fresh_goods(rules: &Rules) -> Result<FreshGoods, DataError> {
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn fresh_goods(rules: &Rules) -> Result<FreshGoods, DataError> {
     let mut entry_of = vec![None::<(bool, String)>; rules.goods.len()];
     for (kind, profile) in &rules.diet_profiles {
         let invalid = || missing_data(format!("diet_profiles.{kind}"), "invalid entry");
@@ -75,7 +88,8 @@ pub(super) fn fresh_goods(rules: &Rules) -> Result<FreshGoods, DataError> {
 }
 
 /// Whether a herd gives the good: butchering or milking an animal makes it.
-pub(super) fn from_herds(rules: &Rules, good: &str) -> bool {
+#[must_use]
+pub fn from_herds(rules: &Rules, good: &str) -> bool {
     rules
         .buildings
         .iter()
@@ -88,7 +102,7 @@ pub(super) fn from_herds(rules: &Rules, good: &str) -> bool {
 }
 
 /// What a level with `output` provides towards a need.
-pub(crate) fn contribution(rules: &Rules, need: usize, output: &LevelOutput) -> u128 {
+pub fn contribution(rules: &Rules, need: usize, output: &LevelOutput) -> u128 {
     output
         .iter()
         .map(|(good_index, units)| {
@@ -103,16 +117,22 @@ pub(crate) fn contribution(rules: &Rules, need: usize, output: &LevelOutput) -> 
 }
 
 /// Fuel contributed by the opening's expected annual output.
-pub(super) fn fuel_credit(rules: &Rules, output: &LevelOutput) -> u128 {
+#[must_use]
+pub fn fuel_credit(rules: &Rules, output: &LevelOutput) -> u128 {
     contribution(rules, FUEL, output)
 }
 
 /// A yearly amount at a level's factor.
-pub(super) fn carried(units: u128, factor_pm: u16) -> u128 {
+#[must_use]
+pub fn carried(units: u128, factor_pm: u16) -> u128 {
     units.saturating_mul(u128::from(factor_pm)) / 1000
 }
 
-pub(super) fn starting_method_output(
+/// What one level makes of a good in a year at the start, by the suitability of its ground.
+///
+/// # Errors
+/// Returns an error when the rules lack a season or the amount overflows.
+pub fn starting_method_output(
     rules: &Rules,
     building: &BuildingType,
     method: &Method,
@@ -153,7 +173,10 @@ pub(super) fn starting_method_output(
 }
 
 /// Rebuild the final startup supply from the records that survived the food pass and trade.
-pub(super) fn opening_output_for_records(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn opening_output_for_records(
     rules: &Rules,
     building: &BuildingType,
     records: &[LevelRecord],
@@ -167,7 +190,10 @@ pub(super) fn opening_output_for_records(
 
 /// As `opening_output_for_records`, with the given `herds`, the heads of each kind of animal, and with the people that each level has,
 /// where some are given. With people it has what comes by weight with their harvest, as a level's pick has (CK-815).
-pub(super) fn opening_output_of_herds(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn opening_output_of_herds(
     rules: &Rules,
     building: &BuildingType,
     (records, hands): (&[LevelRecord], Option<&[LevelHands]>),
@@ -320,7 +346,8 @@ fn opening_drink_projection(
 }
 
 /// Whether each recipe of `method` takes fuel and no other input, and there is no other work in it.
-pub(crate) fn burns_only_fuel(method: &Method) -> bool {
+#[must_use]
+pub fn burns_only_fuel(method: &Method) -> bool {
     !method.recipes.is_empty()
         && method.resource == "none"
         && method.herding.is_none()
@@ -333,7 +360,8 @@ pub(crate) fn burns_only_fuel(method: &Method) -> bool {
 }
 
 /// Whether a level of `method` makes clothing of goods that lie there.
-pub(crate) fn makes_clothing(rules: &Rules, method: &Method) -> bool {
+#[must_use]
+pub fn makes_clothing(rules: &Rules, method: &Method) -> bool {
     let clothes = |id: &String| {
         let mut goods = rules.goods.iter();
         goods.any(|good| good.id == *id && good.clothing_person_days > 0)
@@ -347,7 +375,9 @@ pub(crate) fn makes_clothing(rules: &Rules, method: &Method) -> bool {
 }
 
 // Length-prefix each identifier to keep keys independent of list order and unambiguous.
-pub(crate) fn herd_draw(seed: u64, keys: &[&str]) -> u64 {
+/// A random number of the seed for these keys, always the same for the same keys.
+#[must_use]
+pub fn herd_draw(seed: u64, keys: &[&str]) -> u64 {
     let mut h = seed ^ 0xcbf2_9ce4_8422_2325;
     for key in keys {
         for byte in (key.len() as u64)
@@ -365,7 +395,10 @@ pub(crate) fn herd_draw(seed: u64, keys: &[&str]) -> u64 {
 }
 
 /// The owners' shares of the buildings whose make a household is forecast to eat from.
-pub(crate) fn food_shares(place: &PlaceState) -> Result<Vec<(usize, Vec<u64>)>, DataError> {
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn food_shares(place: &PlaceState) -> Result<Vec<(usize, Vec<u64>)>, DataError> {
     place
         .buildings
         .iter()
@@ -378,4 +411,113 @@ pub(crate) fn food_shares(place: &PlaceState) -> Result<Vec<(usize, Vec<u64>)>, 
         })
         .map(|(index, _)| Ok((index, owner_shares_readonly(place, index)?.0)))
         .collect()
+}
+
+/// The levels that a building gets at the start, and what they use and make.
+#[derive(Clone)]
+pub struct BuildingAssignment {
+    /// How many levels work by each method.
+    pub method_levels: Vec<u32>,
+    /// The levels.
+    pub level_records: Vec<LevelRecord>,
+    /// The sums of suitability, by method and good.
+    pub method_suitability: Vec<Vec<u64>>,
+    /// The sums of grazing, by species.
+    pub herd_grazing_sums: Vec<u64>,
+    /// The cells of land in use.
+    pub used_land: u32,
+    /// The cells of sea in use.
+    pub used_sea: u32,
+    /// The units of work in use.
+    pub used_units: u32,
+    /// What the levels make in a year, by good.
+    pub output: BTreeMap<String, u64>,
+    /// The people that the start counts at each level of `level_records` (CK-815).
+    pub hands: Vec<LevelHands>,
+    /// The methods left out because nobody was left to work them.
+    pub without: BTreeSet<usize>,
+    /// Why the building's levels were cut, when they were.
+    pub short: Option<Short>,
+    /// Whether the trial that fixed its herds would have kept one more, had there been people for it.
+    pub no_herders: bool,
+    /// The people of each job that a camp may call from other work, where levels were added to it by need (CK-740).
+    pub fuel_hands: BTreeMap<String, u64>,
+}
+
+/// Why a building has fewer levels than it was to have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Short {
+    /// No method had room.
+    Room,
+    /// A method had room and none served food or an unmet need.
+    Need,
+    /// A level would have gone in, but nobody was left to work it.
+    Hands,
+}
+
+/// A lumber camp's building state from its placed levels (CK-498): standing unstaffed with the owner type it was placed with.
+///
+/// # Errors
+/// Returns an error when the rules have no lumber camp.
+pub fn camp_building(
+    rules: &Rules,
+    pops: usize,
+    assignment: BuildingAssignment,
+    owner_type: &str,
+) -> Result<BuildingState, DataError> {
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == "lumber_camp")
+        .ok_or_else(|| missing_data("buildings.lumber_camp".into(), "definition is missing"))?;
+    let species = rules.herd_species.len();
+    let levels = u32::try_from(assignment.level_records.len())
+        .map_err(|_| missing_data("buildings.lumber_camp".into(), "level count overflow"))?;
+    Ok(BuildingState {
+        form: BuildingForm::Timber,
+        condition: building_condition::StructuralCondition::default(),
+        storage: None,
+        owner_type: Some(owner_type.to_owned()),
+        hire_carries: BTreeMap::new(),
+        fuel_hands: assignment.fuel_hands,
+        records_version: 0,
+        planned_move: None,
+        paused_owners: BTreeMap::new(),
+        resumed: false,
+        local_tools: crate::LocalTools::default(),
+        heir: None,
+        opening_owner: None,
+        abandoned: false,
+        kind: "lumber_camp".to_owned(),
+        levels,
+        units: assignment.used_units,
+        method_levels: assignment.method_levels,
+        level_records: assignment.level_records.into(),
+        herds: vec![0; species],
+        employment: vec![Employment::default(); pops],
+        stock: vec![0; rules.goods.len()],
+        monthly_make: BTreeMap::new(),
+        workers_part: crate::WorkersPart::default(),
+        digging: crate::Digging::default(),
+        storehouse_accounts: None,
+        production_carries: vec![vec![0; rules.goods.len()]; definition.methods.len()],
+        method_suitability: assignment.method_suitability,
+        herd_grazing_sums: assignment.herd_grazing_sums,
+        herd_birth_carries: vec![0; species],
+        herd_death_carries: vec![0; species],
+        recipe_state: RecipeState::default(),
+        herd_product_carries: vec![0; rules.herd_species.iter().map(|s| s.products.len()).sum()],
+        wage_offers: BTreeMap::new(),
+        wage_arrears: BTreeMap::new(),
+        wage_current: BTreeMap::new(),
+        fee_pending: vec![0; rules.goods.len()],
+        last_made: Vec::new(),
+        current_made: Vec::new(),
+        fee_carries: Vec::new(),
+        wage_history: vec![0; 12],
+        paid_history: vec![0; WAGE_HISTORY_MONTHS],
+        paid_years: vec![0; WAGE_HISTORY_MONTHS],
+        labour_days: BTreeMap::new(),
+        earnings: crate::workshop_earnings::WorkshopEarnings::default(),
+    })
 }

@@ -2,7 +2,7 @@
 
 use super::{DataError, PlaceState, PopState, Rules, missing_data, pop_wage_per_head};
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 use super::{
     BTreeMap, JobBudget, building_job_pools, hire_offer_turn, hire_special_turn, hiring_cap,
     largest_remainder, leave_allowance, release_excess_employment, tag_moved_job, transfer_pop,
@@ -59,7 +59,7 @@ pub(super) fn source_order(
     clippy::too_many_arguments,
     reason = "The function applies different monk and labourer transfer rules to one source and destination move."
 )]
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn move_recruits_with_serial(
     rules: &Rules,
     places: &mut [PlaceState],
@@ -244,7 +244,7 @@ pub(super) fn accrue_leave(
     clippy::too_many_lines,
     reason = "Destination, monk-first, local-first, then nearest-neighbour ordering is the recruitment rule and stays explicit here."
 )]
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn move_open_positions_with_serial(
     rules: &Rules,
     places: &mut [PlaceState],
@@ -587,7 +587,7 @@ pub(super) fn move_open_positions_with_serial(
     Ok(movement_by_pop)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn recruitable(requested: u64, workers: u64, dependents: u64, removable: u64) -> u64 {
     if workers == 0 {
         return 0;

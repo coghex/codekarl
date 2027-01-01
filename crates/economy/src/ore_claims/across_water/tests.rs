@@ -2,95 +2,13 @@
 //! three hands, a currach 800 kilograms with four.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
-use super::CutGround::{Bog, Forest};
+use super::CutGround::Forest;
 use super::*;
+pub(crate) use crate::fixtures::islands::*;
 use crate::ore_claims::SavedOreClaim;
-use crate::ore_claims::free_ground::{CutMap, tests::strip};
 use crate::ore_claims::validate_saved_claims;
 use crate::{EconomyState, LandCounts, LevelRecord};
-
-/// The ground across the water that a class reaches: what it is, its index, metres over land and metres over sea.
-pub(crate) type Reached = (CutGround, usize, u32, u64);
-
-/// An island place whose own ground lies across the water or not, with for each class the sea to its own ground and what it
-/// reaches. The map is one row of sixty cells of another piece of land.
-pub(crate) fn island(
-    rules: &Rules,
-    own: ByGround<bool>,
-    classes: &[(&str, Option<u64>, &[Reached])],
-) -> OreReach {
-    const CELLS: usize = 60;
-    let mut ground = vec![None; CELLS];
-    let mut pieces = vec![2; CELLS];
-    pieces[0] = 1;
-    let classes = classes
-        .iter()
-        .map(|&(class, own, cells)| {
-            let over = |sea| Crossing::over(rules, class, sea, 0);
-            let mut found = ClassAcross {
-                class: class.to_owned(),
-                own: ByGround {
-                    forest: own.and_then(over),
-                    bog: own.and_then(over),
-                },
-                ..ClassAcross::default()
-            };
-            for &(kind, index, land_metres, sea) in cells {
-                ground[index] = Some(kind);
-                found.cells.of_mut(kind).push(CellAcross {
-                    index,
-                    land_metres,
-                    crossing: over(sea).unwrap(),
-                });
-            }
-            found
-        })
-        .collect();
-    let mut place = strip(&format!("P{}", ".".repeat(CELLS - 1)));
-    Arc::make_mut(&mut place.grid).cut = CutMap { ground, pieces };
-    place.across = Some(Arc::new(AcrossWater { own, classes }));
-    place
-}
-
-/// The four cells of forest behind a shore 6,000 metres away.
-pub(crate) const SHORE: [Reached; 4] = [
-    (Forest, 10, 1_000, 6_000),
-    (Forest, 11, 1_000, 6_000),
-    (Forest, 12, 1_118, 6_000),
-    (Forest, 13, 1_118, 6_000),
-];
-
-/// An island with sea that only currachs use before that shore.
-pub(crate) fn currach_island(rules: &Rules) -> OreReach {
-    island(rules, ByGround::default(), &[("currach", None, &SHORE)])
-}
-
-/// An island beside the mainland, 500 metres off, with forest and bog 2,000 metres beyond its edge; a sea mark keeps barges away.
-pub(crate) fn joined_island(rules: &Rules, marked: bool) -> OreReach {
-    let across = ByGround {
-        forest: true,
-        bog: true,
-    };
-    let cells = [
-        (Forest, 20, 2_000, 500),
-        (Forest, 21, 2_000, 500),
-        (Forest, 22, 2_000, 500),
-        (Forest, 23, 2_000, 500),
-        (Bog, 24, 2_000, 500),
-        (Bog, 25, 2_000, 500),
-    ];
-    let classes: [(&str, Option<u64>, &[Reached]); 2] =
-        [("barge", Some(500), &cells), ("currach", Some(500), &cells)];
-    let mut place = island(rules, across, &classes[usize::from(marked)..]);
-    place.piece = None;
-    place
-}
-
-pub(crate) fn boat(rules: &Rules, class: &str) -> Option<u32> {
-    boat_of(rules, class).map(|kind| u32::try_from(kind).unwrap())
-}
 
 fn method<'a>(rules: &'a Rules, id: &str) -> &'a Method {
     rules

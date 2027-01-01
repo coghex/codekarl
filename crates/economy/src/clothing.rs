@@ -231,8 +231,11 @@ pub(super) fn spare(
 }
 
 /// Draw toward a year of clothing when holdings fall below sixty days.
-#[cfg(test)]
-pub(super) fn draw(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn draw(
     rules: &crate::Rules,
     place: &mut crate::PlaceState,
     pop_index: usize,

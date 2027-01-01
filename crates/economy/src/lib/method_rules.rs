@@ -2,7 +2,7 @@
 
 use super::{BTreeMap, Deserialize, FOOD_NEED, SexShares, default_activity};
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 use super::BuildingType;
 
 /// One ordered kind of position offered by a production method or building.
@@ -33,7 +33,8 @@ pub struct ProductionJob {
 /// How a job that several kinds of people may hold asks them (CK-818).
 impl ProductionJob {
     /// Whether several kinds of people may hold it.
-    pub(crate) const fn is_mixed(&self) -> bool {
+    #[must_use]
+    pub const fn is_mixed(&self) -> bool {
         self.pop_types.len() > 1
     }
 
@@ -47,17 +48,20 @@ impl ProductionJob {
     }
 
     /// The kinds asked after the first.
-    pub(crate) fn later_kinds(&self) -> &[String] {
+    #[must_use]
+    pub fn later_kinds(&self) -> &[String] {
         self.pop_types.get(1..).unwrap_or_default()
     }
 
     /// Whether the start asks its later kinds only once the peasants without work had their turn to become labourers (CK-707).
-    pub(crate) fn asks_peasants_second(&self) -> bool {
+    #[must_use]
+    pub fn asks_peasants_second(&self) -> bool {
         self.is_mixed() && self.pop_types[0] == "labourer"
     }
 
     /// The kind that people from other work or other places become when they take it.
-    pub(crate) fn newcomers_become(&self) -> Option<&str> {
+    #[must_use]
+    pub fn newcomers_become(&self) -> Option<&str> {
         let first = self.pop_types.first()?.as_str();
         matches!(first, "clergy" | "labourer").then_some(first)
     }
@@ -294,8 +298,10 @@ pub enum LookCadence {
     None,
 }
 
-#[cfg(test)]
-pub(super) fn ordinary_places_per_level(definition: &BuildingType) -> u64 {
+/// The places of one level that are no manager's.
+#[cfg(any(test, feature = "test-fixtures"))]
+#[must_use]
+pub fn ordinary_places_per_level(definition: &BuildingType) -> u64 {
     definition.methods.first().map_or(0, |method| {
         method
             .jobs

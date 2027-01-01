@@ -15,7 +15,7 @@ const DRYING_DAYS: usize = 14;
 
 /// Manure drying at one building, in parts of a bundle.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Drying {
+pub struct Drying {
     /// What each of the last fourteen days gathered, the next to be dry first. Empty when nothing dries and nothing is left over.
     due: Vec<u64>,
     /// Dry parts that do not yet make a bundle.
@@ -23,7 +23,9 @@ pub(crate) struct Drying {
 }
 
 impl Drying {
-    pub(crate) fn is_empty(&self) -> bool {
+    /// Whether nothing dries.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
         self.due.is_empty() && self.carry == 0
     }
 

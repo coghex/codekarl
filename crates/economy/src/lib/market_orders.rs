@@ -185,15 +185,19 @@ pub(super) fn live_pop_target_units(
 }
 
 /// Cultural tastes and actual goods present at one price or exchange snapshot.
-pub(super) struct TasteSnapshot<'a> {
+pub struct TasteSnapshot<'a> {
     pub(super) cultures: &'a BTreeMap<String, Vec<culture_goods::CultureGood>>,
     pub(super) present: &'a [bool],
     /// The place's latitude, for the sun on its homes. None in the opening's market, which does not ask what a body lacks (CK-799).
     pub(super) latitude_e4: Option<i32>,
 }
 
+/// What the pops of a place order on one day.
+///
+/// # Errors
+/// Returns an error for a pop that does not fit the rules.
 #[cfg(any(test, feature = "test-fixtures"))]
-pub(super) fn daily_market_orders(
+pub fn daily_market_orders(
     rules: &Rules,
     place: &PlaceState,
 ) -> Result<DailyMarketOrders, DataError> {

@@ -44,21 +44,27 @@ impl MaterialClaims {
 
 /// All claims on a terrain before the proposed pick.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct TerrainClaims {
+pub struct TerrainClaims {
     pub(crate) cells: u64,
-    pub(crate) fertility: u64,
-    pub(crate) used_fertility: u64,
-    pub(crate) extraction_cells: u64,
+    /// The fertility of the free cells together.
+    pub fertility: u64,
+    /// The fertility that herds and crops have claimed.
+    pub used_fertility: u64,
+    /// The cells that are dug or cut in.
+    pub extraction_cells: u64,
 }
 
 /// Shared claims across all the buildings placed at one location.
 #[derive(Clone)]
-pub(crate) struct LandBudget {
-    pub(crate) terrains: BTreeMap<String, TerrainClaims>,
+pub struct LandBudget {
+    /// The claims on each terrain.
+    pub terrains: BTreeMap<String, TerrainClaims>,
 }
 
 impl LandBudget {
-    pub(crate) fn new(land: &LandCounts) -> Self {
+    /// A place whose land nobody has claimed yet.
+    #[must_use]
+    pub fn new(land: &LandCounts) -> Self {
         let terrains = land
             .land_cells
             .iter()
@@ -76,7 +82,11 @@ impl LandBudget {
         Self { terrains }
     }
 
-    pub(crate) fn claim_herd(&mut self, terrain: &str, fertility: u64) -> Result<(), DataError> {
+    /// Claim `fertility` of a terrain for a herd.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown terrain or one without that much left.
+    pub fn claim_herd(&mut self, terrain: &str, fertility: u64) -> Result<(), DataError> {
         let item = self
             .terrains
             .get_mut(terrain)
@@ -88,7 +98,11 @@ impl LandBudget {
         Ok(())
     }
 
-    pub(crate) fn claim_crop(&mut self, terrain: &str, fertility: u64) -> Result<(), DataError> {
+    /// Claim `fertility` of a terrain for a crop.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown terrain or one without that much left.
+    pub fn claim_crop(&mut self, terrain: &str, fertility: u64) -> Result<(), DataError> {
         let item = self
             .terrains
             .get_mut(terrain)
@@ -100,7 +114,11 @@ impl LandBudget {
         Ok(())
     }
 
-    pub(crate) fn claim_extraction(&mut self, terrain: &str, cells: u64) -> Result<(), DataError> {
+    /// Claim `cells` of a terrain to dig or cut in.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown terrain or one without that many left.
+    pub fn claim_extraction(&mut self, terrain: &str, cells: u64) -> Result<(), DataError> {
         let item = self
             .terrains
             .get_mut(terrain)
@@ -118,7 +136,8 @@ impl LandBudget {
 
 impl TerrainClaims {
     /// A herding level takes fertility-equivalents from the shared budget.
-    pub(crate) fn can_herd(&self, fertility: u64) -> bool {
+    #[must_use]
+    pub fn can_herd(&self, fertility: u64) -> bool {
         self.can_crop(fertility)
     }
 
@@ -130,7 +149,8 @@ impl TerrainClaims {
     }
 
     /// A crop level takes fertility left by all other terrain claims.
-    pub(crate) fn can_crop(&self, fertility: u64) -> bool {
+    #[must_use]
+    pub fn can_crop(&self, fertility: u64) -> bool {
         if self.cells == 0 || self.fertility == 0 {
             return false;
         }
@@ -143,7 +163,8 @@ impl TerrainClaims {
     }
 
     /// Wood and turf share the same terrain with crops and herds.
-    pub(crate) fn can_extract(&self, cells: u64) -> bool {
+    #[must_use]
+    pub fn can_extract(&self, cells: u64) -> bool {
         let next = u128::from(self.extraction_cells) + u128::from(cells);
         if self.fertility == 0 {
             return self.used_fertility == 0 && next <= u128::from(self.cells);

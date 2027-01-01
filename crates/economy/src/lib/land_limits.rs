@@ -275,7 +275,8 @@ pub fn can_build(
 /// The kind of ground with room for a level where it yields most, or for a herd grazes best.
 ///
 /// `land` holds the room that is left and `quality` the map's figures, which the room taken does not change.
-pub(super) fn choose_terrain(
+#[must_use]
+pub fn choose_terrain(
     rules: &Rules,
     method: &Method,
     land: &LandCounts,

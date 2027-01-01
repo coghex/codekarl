@@ -118,8 +118,11 @@ fn try_start(
 /// Starts every ready job of a place, in the order of their numbers (11b.2 rule 4).
 /// `moves_now` is whether an expedition started in this call moves in this very tick: a job started in the noon's daily step does (the
 /// hourly step follows it in the same tick), one started in an hour's own step moves from the next tick.
-#[cfg(test)]
-pub(crate) fn start_ready(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn start_ready(
     rules: &Rules,
     place: &mut PlaceState,
     counters: &mut TradeCounters,
@@ -162,7 +165,10 @@ pub fn start_ready_with_locks(
 
 /// Starts what the hour's looks have made ready at a place: a job whose goods its trader already held starts in the hour it was made
 /// (part B rule 3), moving from the next tick.
-pub(crate) fn start_new_job(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn start_new_job(
     rules: &Rules,
     state: &mut EconomyState,
     place: usize,
@@ -302,7 +308,7 @@ fn free_hands(
 ///
 /// # Errors
 /// Vehicle numbers used up, or a kind that cannot be made of anything.
-pub(crate) fn give_vehicle(
+pub fn give_vehicle(
     rules: &Rules,
     place: &mut PlaceState,
     counters: &mut TradeCounters,

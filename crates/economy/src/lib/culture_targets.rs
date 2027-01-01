@@ -381,3 +381,21 @@ pub(super) fn credit_culture_use(
     }
     Ok(())
 }
+
+/// The heads (workers and dependents) of every culture with a pop, over all places.
+///
+/// # Errors
+/// Returns an error if the heads overflow.
+pub fn culture_populations(state: &EconomyState) -> Result<BTreeMap<String, u64>, DataError> {
+    let mut populations = BTreeMap::<String, u64>::new();
+    for pop in state.places.iter().flat_map(|place| &place.pops) {
+        let heads = pop.workers.checked_add(pop.dependents).ok_or_else(|| {
+            missing_data("culture_goods.population".into(), "population overflow")
+        })?;
+        let count = populations.entry(pop.culture.clone()).or_default();
+        *count = count.checked_add(heads).ok_or_else(|| {
+            missing_data("culture_goods.population".into(), "population overflow")
+        })?;
+    }
+    Ok(populations)
+}

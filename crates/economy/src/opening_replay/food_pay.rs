@@ -9,7 +9,7 @@ use crate::{
 
 /// The year's food by household and calendar month, in kcal.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct FoodPay {
+pub struct FoodPay {
     /// The calendar month, counted from nothing, and whether it is the month's first day.
     day: (usize, bool),
     /// What each household's work earned, wherever it then went.
@@ -79,7 +79,10 @@ impl FoodPay {
 
     /// Write the year into the households' records: the food each is forecast from its own buildings on the days they made food, and the
     /// workers' pay on the days they had it.
-    pub(super) fn write(&self, place: &mut PlaceState, made: &FoodMade) -> Result<(), DataError> {
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules.
+    pub fn write(&self, place: &mut PlaceState, made: &FoodMade) -> Result<(), DataError> {
         let record = |mut year: YearFood, pay: &YearFood| {
             let months = year.first.iter_mut().chain(&mut year.other);
             for (month, &food) in months.zip(pay.first.iter().chain(&pay.other)) {

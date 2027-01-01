@@ -10,7 +10,7 @@ pub(crate) use super::fixtures::{
     spare, target, want,
 };
 use super::market::PlacePool;
-use super::swap::{Position, pop_position};
+use super::swap::Position;
 use super::*;
 
 mod allowance;
@@ -28,7 +28,7 @@ pub(crate) use super::fixtures::{
     account, add_building, building_state, capacity, cattle_farm, head, hire_kinds, leave_nobody,
     own, small, stock, storehouse,
 };
-use daily_timing::{fort, on};
+use daily_timing::on;
 pub(crate) use support::exchange;
 use support::{
     at_its_limit, example_a, fill_grain_room_to, goods_everywhere, hunger_rules, position, total,

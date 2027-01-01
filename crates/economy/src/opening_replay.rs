@@ -2,32 +2,33 @@
 
 mod allocation;
 mod calendar;
-pub(crate) use calendar::window as year_before;
-mod caps;
-mod consumption;
+pub use calendar::window as year_before;
+pub(crate) mod caps;
+pub(crate) mod consumption;
 mod credit;
 mod digging;
 mod firewood;
-mod food_made;
-mod food_pay;
+pub(crate) mod food_made;
+pub(crate) mod food_pay;
 mod herd;
-pub(crate) use herd::year_clip;
+pub use herd::year_clip;
 mod losses;
 mod make;
 mod material;
 mod pans;
-pub(crate) use pans::{seen_by, without_pans};
+pub use pans::seen_by;
+pub use pans::without_pans;
 mod pantry;
 mod payday;
-mod production;
-mod protection;
+pub(crate) mod production;
+pub(crate) mod protection;
 mod readiness;
-mod receipts;
-mod recipes;
+pub(crate) mod receipts;
+pub(crate) mod recipes;
 mod salt_containers;
-mod stage_a;
+pub(crate) mod stage_a;
 mod surplus;
-mod workers_part;
+pub(crate) mod workers_part;
 
 use crate::{
     DataError, Date, LandCounts, PlaceState, Rules, daily_recipe::keeping::Hour,
@@ -214,7 +215,11 @@ pub struct PlaceLedger {
 }
 
 impl PlaceLedger {
-    fn new(rules: &Rules, place: &PlaceState) -> Result<Self, DataError> {
+    /// The books of a place before its year.
+    ///
+    /// # Errors
+    /// Returns an error for a place that does not fit the rules.
+    pub fn new(rules: &Rules, place: &PlaceState) -> Result<Self, DataError> {
         let empty = vec![0; rules.goods.len()];
         Ok(Self {
             place_id: place.id.clone(),
@@ -247,7 +252,10 @@ impl PlaceLedger {
     }
 
     /// Close the ledger of one replay of Stage A, which began with these goods beside the structural herds.
-    fn finish_checkpoint(
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules.
+    pub fn finish_checkpoint(
         &mut self,
         rules: &Rules,
         place: &PlaceState,
@@ -333,7 +341,9 @@ impl PlaceLedger {
     }
 }
 
-fn error(problem: &str) -> DataError {
+/// The refusal of a replay, with its reason.
+#[must_use]
+pub fn error(problem: &str) -> DataError {
     missing_data("opening_replay".into(), problem)
 }
 
@@ -390,15 +400,22 @@ pub fn replay_place(
     Ok(replay_place_inner(rules, place, land, latitude_e4, &common[0], start)?.ledger)
 }
 
-struct ReplayEnd {
-    ledger: PlaceLedger,
-    households: Households,
-    food_pay: FoodPay,
-    food_made: FoodMade,
+/// What a replayed year leaves behind.
+pub struct ReplayEnd {
+    /// The books of the year.
+    pub ledger: PlaceLedger,
+    /// The homes as the year left them.
+    pub households: Households,
+    /// The food paid out in the year.
+    pub food_pay: FoodPay,
+    /// The food made in the year.
+    pub food_made: FoodMade,
     /// The herds that the year left empty.
     starved: Vec<String>,
-    date: Date,
-    degree_hours: u64,
+    /// The day after the last.
+    pub date: Date,
+    /// The cold of the year, in degree hours.
+    pub degree_hours: u64,
 }
 
 /// What every building makes of the land and the herds on one day, routed in building and good order.
@@ -516,11 +533,15 @@ fn finished(
     Ok(ledger)
 }
 
+/// The replay of one year at one place, with the homes and the pay that the checkpoint still writes.
+///
+/// # Errors
+/// Returns an error for a place that does not fit the rules.
 #[expect(
     clippy::too_many_lines,
     reason = "The steps of a day stand together in their order."
 )]
-fn replay_place_inner(
+pub fn replay_place_inner(
     rules: &Rules,
     place: &mut PlaceState,
     land: &LandCounts,

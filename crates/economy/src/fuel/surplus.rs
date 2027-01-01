@@ -17,7 +17,7 @@ const FLAT_DAYS: u64 = 365;
 
 /// Where a day's output of a building comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Origin {
+pub enum Origin {
     /// Cut, dug or gathered, by the season of its good.
     Raw,
     /// Made by a recipe, on any day.

@@ -32,7 +32,8 @@ pub(crate) fn plan_days(
 }
 
 /// Forecast arrival, last market noon and home tick using dispatch's saved loads.
-pub(crate) fn plan_ticks(
+#[must_use]
+pub fn plan_ticks(
     rules: &Rules,
     vehicles: &[ExpeditionVehicle],
     people: u64,
@@ -435,11 +436,14 @@ pub(crate) fn move_expeditions(
 }
 
 /// Complete one returned expedition using the same receipt and hand-release path.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
 #[expect(
     clippy::too_many_arguments,
     reason = "A return needs the place, clock, rules, locks and release ledger."
 )]
-pub(crate) fn complete_return(
+pub fn complete_return(
     rules: &Rules,
     place: &mut PlaceState,
     counters: &mut TradeCounters,

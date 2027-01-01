@@ -187,11 +187,15 @@ impl ScenarioEconomy {
         Ok(data)
     }
 
+    /// Check that the start numbers, the horses and the contracts of a scenario fit together.
+    ///
+    /// # Errors
+    /// Returns an error that names the entry of `file` that is wrong.
     #[expect(
         clippy::too_many_lines,
         reason = "Scenario validation checks defaults, start overrides, horses and opening contracts together."
     )]
-    pub(super) fn validate(&self, file: &str) -> Result<(), DataError> {
+    pub fn validate(&self, file: &str) -> Result<(), DataError> {
         for (kind, sizes) in &self.defaults {
             for size in sizes.keys() {
                 if size.parse::<u8>().map_or(true, |size| size == 0) {

@@ -18,15 +18,14 @@ pub(crate) fn gate_open(rules: &Rules, leg: &Leg, now: u64) -> bool {
 }
 
 /// One hour of one expedition's travel. Returns whether it has come home.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
 #[expect(
     clippy::too_many_lines,
     reason = "The hour's travel, with the wear settled and the pace reckoned at each transfer, is one all-or-nothing move of the expedition."
 )]
-pub(crate) fn step(
-    rules: &Rules,
-    expedition: &mut Expedition,
-    now: u64,
-) -> Result<bool, DataError> {
+pub fn step(rules: &Rules, expedition: &mut Expedition, now: u64) -> Result<bool, DataError> {
     if expedition.phase == Phase::Waiting {
         return Ok(false);
     }

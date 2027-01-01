@@ -19,11 +19,27 @@ pub(crate) mod stock;
 mod validation;
 mod wages;
 
-pub(crate) use crate::trade_data::{
-    BuildParts, Hands, Job, JobKind, Look, MOST_DAYS_AWAY, TradeCounters, Trip, Vehicle, convert,
-    free_hand_count, good_index, in_harness, is_here, lacks, last_hour, open_market_reports,
-    place_head, pop_wage, reserve_hands, units_of,
-};
+pub(crate) use crate::trade_data::BuildParts;
+pub(crate) use crate::trade_data::Hands;
+pub(crate) use crate::trade_data::Job;
+pub(crate) use crate::trade_data::JobKind;
+pub use crate::trade_data::Look;
+pub(crate) use crate::trade_data::MOST_DAYS_AWAY;
+pub(crate) use crate::trade_data::TradeCounters;
+pub(crate) use crate::trade_data::Trip;
+pub(crate) use crate::trade_data::Vehicle;
+pub use crate::trade_data::convert;
+pub(crate) use crate::trade_data::free_hand_count;
+pub(crate) use crate::trade_data::good_index;
+pub(crate) use crate::trade_data::in_harness;
+pub(crate) use crate::trade_data::is_here;
+pub(crate) use crate::trade_data::lacks;
+pub(crate) use crate::trade_data::last_hour;
+pub(crate) use crate::trade_data::open_market_reports;
+pub(crate) use crate::trade_data::place_head;
+pub(crate) use crate::trade_data::pop_wage;
+pub(crate) use crate::trade_data::reserve_hands;
+pub(crate) use crate::trade_data::units_of;
 
 #[cfg(test)]
 pub(crate) use crate::trade_data::{Need, let_go, number_held, take_apart};
@@ -34,7 +50,7 @@ pub(crate) use stock::fill_job_with_locks;
 pub(crate) use stock::own_lots;
 #[cfg(test)]
 pub(crate) use stock::take;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) use stock::take_waiting;
 #[cfg(test)]
 pub(crate) use stock::take_waiting_with_locks;
@@ -50,13 +66,13 @@ pub(crate) use wages::{WageOrder, wage_goods_in, wage_goods_with_locks};
 
 #[cfg(test)]
 pub(crate) use lifecycle::give_freed_boats;
-pub(crate) use lifecycle::give_vehicle;
+pub use lifecycle::give_vehicle;
 pub use lifecycle::run_trade_hour;
 pub use lifecycle::run_trade_hour_with_looks;
 pub use lifecycle::run_trade_hour_with_looks_and_quality;
 pub use lifecycle::run_trade_hour_with_quality;
 pub(crate) use lifecycle::start_new_job;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) use lifecycle::start_ready;
 
 pub use validation::validate_trade_state;

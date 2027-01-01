@@ -220,11 +220,8 @@ pub(crate) fn burned_daily(rules: &Rules, good: &Good) -> bool {
 
 /// The members of a class burned daily with what a unit supplies, in thousandths: the cheapest for its supply first, on a tie the one
 /// that supplies less, then the rules' order (CK-728). A good without a price here has the rules' price.
-pub(crate) fn class_burning_order(
-    rules: &Rules,
-    class: &str,
-    prices_milli: &[u64],
-) -> Vec<(usize, u128)> {
+#[must_use]
+pub fn class_burning_order(rules: &Rules, class: &str, prices_milli: &[u64]) -> Vec<(usize, u128)> {
     let price = |index: usize| {
         prices_milli.get(index).map_or_else(
             || u128::from(rules.goods[index].base_price) * 1000,

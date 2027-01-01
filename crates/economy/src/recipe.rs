@@ -22,7 +22,7 @@ mod goods_settlement;
 mod herd_settlement;
 mod input_allocation;
 mod milk_year;
-mod monthly_projection;
+pub(crate) mod monthly_projection;
 mod pooled_settlement;
 mod yearly_projection;
 

@@ -24,9 +24,11 @@ use crate::{
     supply::reserve::{workshop_lacks, workshop_month},
 };
 
+/// The goods that a place receives in a month of the replay.
 #[derive(Clone, Debug)]
-pub(super) struct Receipts {
-    pub(super) today_own_make: Vec<Vec<u64>>,
+pub struct Receipts {
+    /// What each building made today and still has, by good.
+    pub today_own_make: Vec<Vec<u64>>,
     /// Everything made today, whether its building keeps it or it goes on.
     pub(super) today_made: Vec<Vec<u64>>,
     building_other: Vec<Vec<u64>>,
@@ -134,8 +136,9 @@ impl PartialEq for Receipts {
 impl Eq for Receipts {}
 
 impl Receipts {
-    #[cfg(test)]
-    pub(super) fn new(rules: &Rules, place: &PlaceState) -> Self {
+    /// The books of a month in which nothing has come yet.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub fn new(rules: &Rules, place: &PlaceState) -> Self {
         Self::new_with_caps(rules, place, Rc::default())
     }
 
@@ -238,7 +241,11 @@ impl Receipts {
         Ok(all.map(u128::from).sum())
     }
 
-    pub(super) fn building_projection(
+    /// A building as it stands with what the month has given it.
+    ///
+    /// # Errors
+    /// Returns an error for a place that does not fit the rules.
+    pub fn building_projection(
         &self,
         rules: &Rules,
         place: &PlaceState,
@@ -260,7 +267,11 @@ impl Receipts {
         Ok(building)
     }
 
-    pub(super) fn projected_stock(
+    /// The stock of a building with what the month has given it.
+    ///
+    /// # Errors
+    /// Returns an error for a place that does not fit the rules.
+    pub fn projected_stock(
         &self,
         rules: &Rules,
         place: &PlaceState,
@@ -512,7 +523,10 @@ impl Receipts {
     /// The homes' part of a day's wood on schedule (CK-760), then the first two
     /// hops of the daily route, updating the receipts before another output can
     /// compete for the same room. Return the undelivered part.
-    pub(super) fn route_operational(
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules.
+    pub fn route_operational(
         &mut self,
         rules: &Rules,
         place: &PlaceState,

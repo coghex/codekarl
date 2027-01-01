@@ -13,8 +13,11 @@ use crate::home_goods::HomeParts;
 
 /// A place's yearly units of a food: the sum of its pops' amounts, which the start's orders
 /// (`projected_pop_order_units`) are built from.
-#[cfg(test)]
-pub(super) fn projected_buy_units(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn projected_buy_units(
     rules: &Rules,
     pops: &[PopState],
     good_id: &str,
@@ -85,8 +88,11 @@ pub(super) fn projected_pop_food_units(
 
 /// The whole units of a good one pop orders for a year when the opening places levels: the larger
 /// of its food amount and its comfort amount, as the live market takes the larger within a pop.
-#[cfg(test)]
-pub(super) fn projected_pop_order_units(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn projected_pop_order_units(
     rules: &Rules,
     pop: &PopState,
     good_index: usize,
@@ -104,7 +110,10 @@ pub(super) fn projected_pop_order_units(
 }
 
 /// Compute the complete yearly order once, sharing a class allocation across goods.
-pub(super) fn projected_pop_orders(rules: &Rules, pop: &PopState) -> Result<Vec<u128>, DataError> {
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn projected_pop_orders(rules: &Rules, pop: &PopState) -> Result<Vec<u128>, DataError> {
     let people = pop
         .workers
         .checked_add(pop.dependents)
@@ -218,7 +227,11 @@ pub(super) fn default_class_food_orders(
     )
 }
 
-pub(super) fn tier_target_units(
+/// The units of a good that a pop wants in one tier.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn tier_target_units(
     rules: &Rules,
     pop_kind: &str,
     people: u64,
@@ -236,7 +249,10 @@ pub(super) fn tier_target_units(
 }
 
 /// A comfort tier's target units for `days` of the pop's need.
-pub(super) fn tier_target_units_for_days(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn tier_target_units_for_days(
     rules: &Rules,
     pop_kind: &str,
     people: u64,
@@ -327,8 +343,11 @@ pub(super) fn tier_target_units_for_days(
 }
 
 /// A pop's target for a good: the larger of its 240-day food target and its comfort target.
-#[cfg(test)]
-pub(super) fn pop_target_units(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn pop_target_units(
     rules: &Rules,
     pop_kind: &str,
     people: u64,
@@ -609,7 +628,10 @@ fn ordinary_home_food(
 }
 
 /// The home's food targets without a culture's taste, against the lots of the place as it stands.
-pub(super) fn live_food_targets(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn live_food_targets(
     rules: &Rules,
     place: &PlaceState,
     pop_index: usize,

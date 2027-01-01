@@ -2,13 +2,13 @@
 
 use super::{DataError, PlaceState, Rules, building_job_pools, missing_data, wages};
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 use super::{
     BTreeMap, Employment, ProductionJob, SexCounts, give, largest_remainder,
     move_open_positions_with_serial, resolve_owner_shares,
 };
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn release_excess_employment(place: &mut PlaceState) -> Result<(), DataError> {
     for pop_index in 0..place.pops.len() {
         let mut entries = Vec::new();
@@ -67,13 +67,18 @@ pub(super) fn release_excess_employment(place: &mut PlaceState) -> Result<(), Da
     Ok(())
 }
 
+/// The places still open in one job.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct JobBudget {
+pub struct JobBudget {
     pub(super) id: String,
     pub(super) remaining: u64,
 }
 
-pub(super) fn fill_monthly_hiring(
+/// Fills the empty places of a place's buildings on the first of the month.
+///
+/// # Errors
+/// Returns an error for a job that no pop of the rules may hold.
+pub fn fill_monthly_hiring(
     rules: &Rules,
     place: &mut PlaceState,
 ) -> Result<Vec<Vec<JobBudget>>, DataError> {
@@ -179,7 +184,11 @@ pub(super) fn fill_monthly_hiring(
     Ok(budgets)
 }
 
-pub(super) fn hiring_cap(open: u64, hire_pm: u16) -> Result<u64, DataError> {
+/// The most that a building may hire in one month.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn hiring_cap(open: u64, hire_pm: u16) -> Result<u64, DataError> {
     if open == 0 {
         return Ok(0);
     }
@@ -193,7 +202,7 @@ pub(super) fn hiring_cap(open: u64, hire_pm: u16) -> Result<u64, DataError> {
     Ok(scaled.max(1))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn unemployed_workers(place: &PlaceState, pop_index: usize) -> Result<u64, DataError> {
     let pop = &place.pops[pop_index];
     let employed = pop.employment.iter().try_fold(0_u64, |sum, job| {
@@ -205,7 +214,7 @@ pub(super) fn unemployed_workers(place: &PlaceState, pop_index: usize) -> Result
         .ok_or_else(|| missing_data("employment".to_owned(), "employed heads exceed pop workers"))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn assign_worker(
     place: &mut PlaceState,
     building_index: usize,
@@ -225,8 +234,12 @@ pub(super) fn assign_worker(
     Ok(())
 }
 
-#[cfg(test)]
-pub(super) fn assign_job(
+/// Gives a pop so many places of one job in a building.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn assign_job(
     place: &mut PlaceState,
     building: usize,
     pop: usize,
@@ -249,7 +262,7 @@ pub(super) fn assign_job(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn tag_moved_job(
     place: &mut PlaceState,
     building: usize,
@@ -276,7 +289,7 @@ pub(super) fn tag_moved_job(
     clippy::too_many_arguments,
     reason = "One job turn shares its budget and leave allowance across quitters and hires."
 )]
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn hire_offer_turn(
     rules: &Rules,
     place: &mut PlaceState,
@@ -388,7 +401,7 @@ pub(super) fn hire_offer_turn(
     Ok((open, budget))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn hire_special_turn(
     place: &mut PlaceState,
     building: usize,
@@ -429,8 +442,12 @@ pub(super) fn hire_special_turn(
     Ok((open, budget))
 }
 
-#[cfg(test)]
-pub(super) fn fill_local_hiring(rules: &Rules, place: &mut PlaceState) -> Result<(), DataError> {
+/// Fills the empty places of a place's buildings from its own pops.
+///
+/// # Errors
+/// Returns an error for a job that no pop of the rules may hold.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn fill_local_hiring(rules: &Rules, place: &mut PlaceState) -> Result<(), DataError> {
     let budgets = fill_monthly_hiring(rules, place)?;
     move_open_positions_with_serial(
         rules,
@@ -443,7 +460,7 @@ pub(super) fn fill_local_hiring(rules: &Rules, place: &mut PlaceState) -> Result
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn leave_allowance(workers: u64, away: u64, leave_pm: u16) -> Result<u64, DataError> {
     u64::try_from(u128::from(workers.saturating_sub(away)) * u128::from(leave_pm) / 1000)
         .map_err(|_| missing_data("employment.leave_pm".to_owned(), "leave budget exceeds u64"))
