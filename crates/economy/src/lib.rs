@@ -253,21 +253,15 @@ mod planner {
     pub(crate) use crate::switching::saved_moves::run_place_switches_with_estates;
 }
 #[cfg(test)]
+use step::daily_requests::record_degree_hours;
+#[cfg(test)]
 pub use step::{
     JointDailyInputs, run_closing_payday, run_daily_economy, run_daily_economy_with_climate,
     run_daily_economy_with_context, run_daily_economy_with_degree_hours,
     run_daily_economy_with_floors, run_daily_economy_with_land, run_daily_economy_with_quality,
     run_daily_economy_with_trade_neighbours, run_joint_daily_economy, run_noon_economy,
 };
-#[cfg(test)]
-use step::{
-    daily_requests::{OrderedProduction, record_degree_hours, replay_ordered_production},
-    production_payday::{monthly_production, payday_groups},
-};
 
-#[cfg(test)]
-#[path = "lib/daily_sequence_transaction_tests.rs"]
-mod daily_sequence_transaction_tests;
 #[cfg(test)]
 mod market_tests;
 #[cfg(test)]

@@ -97,8 +97,6 @@ mod quitters;
 mod tiers;
 mod turn;
 mod unemployed;
-#[cfg(test)]
-pub(crate) use monthly::monthly_phase_traced;
 pub use monthly::{FillInputs, FillPlacement, MonthlyInputs, fill_places, monthly_phase};
 pub use movement::{
     HireSource, MovementInputs, MovementPool, NextHire, NextInputs, movement_candidates, next_hire,
