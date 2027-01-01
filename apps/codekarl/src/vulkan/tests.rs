@@ -1136,11 +1136,12 @@ fn unsafe_words(text: &str) -> usize {
 /// test support's `fcntl` calls. The Vulkan integration's five are in `src/vulkan/real.rs`. A source that
 /// is not here has none; a new `unsafe` anywhere (this crate's `lib.rs` included) changes a count and
 /// fails [`every_unsafe_of_codekarl_is_the_accepted_baseline_plus_the_five_of_the_vulkan_integration`].
-const BASELINE: [(&str, usize); 16] = [
+const BASELINE: [(&str, usize); 17] = [
     ("src/native.rs", 1),
     ("src/signals.rs", 16),
     ("src/lifecycle.rs", 1),
-    ("src/boundary.rs", 2),
+    ("src/boundary/failure_paths.rs", 1),
+    ("src/boundary/split_readers.rs", 1),
     ("src/lib.rs", 1),
     // CK-195: the simulation's `getentropy`, for the master seed of a new game, with a SAFETY comment.
     ("src/game/setup.rs", 1),
