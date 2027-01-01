@@ -212,7 +212,7 @@ pub(super) fn default_class_food_orders(
     class_orders(
         rules,
         people,
-        &class_diet(rules, profile, diet_kcal(people, days)?)?.entries,
+        &class_diet(rules, profile, diet_kcal(people, days)?)?,
         &[],
     )
 }
@@ -413,6 +413,8 @@ impl Beside {
                 .collect(),
             mends: Vec::new(),
             mend_plan: None,
+            orders: Vec::new(),
+            known: None,
         }
     }
 }
@@ -439,6 +441,8 @@ struct DietRoom {
     daily: u64,
     /// Units of each good that the home buys first.
     first: Vec<u128>,
+    /// Whether the noon may order again for the classes (CK-874).
+    keep: bool,
 }
 
 fn holding_after_deductions(
@@ -541,7 +545,13 @@ fn home_food_with_plan(
         ];
         let (kcal, daily) = food_total(rules, place, pop_index)?;
         let first = vec![0; rules.goods.len()];
-        let room = DietRoom { kcal, daily, first };
+        let keep = keep_mend_plan;
+        let room = DietRoom {
+            kcal,
+            daily,
+            first,
+            keep,
+        };
         let present = vec![false; rules.goods.len()];
         return class_home_food(
             rules,
@@ -655,7 +665,12 @@ pub fn live_food_targets_cultured(
     let lots = FoodLots::divide(rules, place, &place.prices_milli)?;
     let (kcal, daily) = food_total(rules, place, pop_index)?;
     let first = vec![0; rules.goods.len()];
-    let room = DietRoom { kcal, daily, first };
+    let room = DietRoom {
+        kcal,
+        daily,
+        first,
+        keep: false,
+    };
     Ok(diet_home_food(
         rules,
         place,
@@ -703,6 +718,7 @@ fn cultured_home_food(
             kcal,
             daily,
             first: vec![0; rules.goods.len()],
+            keep: keep_mend_plan,
         };
         return diet_home_food(rules, place, pop_index, known, lots, &room, deductions);
     }
@@ -712,7 +728,7 @@ fn cultured_home_food(
         pop_index,
         known,
         lots,
-        (kcal, daily),
+        (kcal, daily, keep_mend_plan),
         mends,
         mend_plan,
         deductions,
@@ -729,7 +745,7 @@ fn apply_mends_to_diet(
     pop_index: usize,
     known: (&[culture_goods::CultureGood], &[bool]),
     lots: &FoodLots,
-    (kcal, daily): (u128, u64),
+    (kcal, daily, keep): (u128, u64, bool),
     mends: Vec<food_energy::mends::Mend>,
     mend_plan: Option<Box<HomeMendPlan>>,
     deductions: Option<&[u64]>,
@@ -738,6 +754,7 @@ fn apply_mends_to_diet(
         kcal,
         daily,
         first: vec![0; rules.goods.len()],
+        keep,
     };
     let overflow = || missing_data("market.food".into(), "food target overflow");
     for mend in &mends {
@@ -765,7 +782,7 @@ fn apply_mends_to_diet(
     Ok(home)
 }
 
-/// Recomputes a home's rule 4d/rule 5 `HomeFood` bounded by live offers (`CK-834`). Returns `None`
+/// Recomputes a home's rule 4d/rule 5 `HomeFood` with its first food bounded by live offers (`CK-834`). Returns `None`
 /// if no offered food gains any first units over `first_mends`.
 #[expect(
     clippy::too_many_arguments,
@@ -812,7 +829,7 @@ pub(crate) fn revised_home_food(
         pop_index,
         (&plan_data.culture, &plan_data.present),
         lots,
-        (plan_data.kcal, plan_data.daily),
+        (plan_data.kcal, plan_data.daily, true),
         revised,
         None,
         None,
@@ -915,6 +932,28 @@ fn home_mends_with_plan(
     Ok((mends, mend_plan))
 }
 
+/// The orders of a diet that names goods only: what each `direct` target has above the units `held` of it.
+fn named_orders(
+    rows: &[culture_goods::ProfileRow],
+    direct: &[u128],
+    held: &[(usize, u128)],
+) -> Vec<diet_classes::FoodOrder> {
+    let lacking = held.iter().filter(|&&(good, held)| direct[good] > held);
+    let mut orders: Vec<_> = lacking
+        .map(|&(good, held)| diet_classes::FoodOrder {
+            kind: if rows[good].known {
+                diet_classes::FoodUseKind::Direct
+            } else {
+                diet_classes::FoodUseKind::Trial
+            },
+            good,
+            units: direct[good] - held,
+        })
+        .collect();
+    orders.sort_by_key(|order| order.kind);
+    orders
+}
+
 /// A home's food by its culture's diet.
 fn diet_home_food(
     rules: &Rules,
@@ -1003,18 +1042,22 @@ fn diet_home_food(
         });
     }
     if !has_trial {
-        return Ok(beside.home(direct, counted.into_iter()));
+        let orders = named_orders(&rows, &direct, &selected);
+        let home = beside.home(direct, counted.into_iter());
+        return Ok(HomeFood { orders, ..home });
     }
     let room = total.saturating_sub(all_counted);
     let orders = culture_goods::joint_food_orders(room, &exact_rows).ok_or_else(fail)?;
-    for ((index, held), order) in selected.into_iter().zip(orders) {
+    for (&(index, held), order) in selected.iter().zip(orders) {
         direct[index] = if order == 0 {
             direct[index].min(held)
         } else {
             held.checked_add(order).ok_or_else(fail)?
         };
     }
-    Ok(beside.home(direct, counted.into_iter()))
+    let orders = named_orders(&rows, &direct, &selected);
+    let home = beside.home(direct, counted.into_iter());
+    Ok(HomeFood { orders, ..home })
 }
 
 fn class_home_food(
@@ -1074,6 +1117,15 @@ fn class_home_food(
             (u128::from(good.pop_limit_milli) * u128::from(people) / 1000).saturating_sub(*first)
         })
         .collect::<Vec<_>>();
+    let rates = rules
+        .goods
+        .iter()
+        .map(|good| good.spoil_ppm)
+        .collect::<Vec<_>>();
+    // What the home has goes by its taste, and what it buys by the price of the calories (CK-874).
+    let buying = prepared
+        .to_buy(&kcal, &rates, &place.prices_milli)
+        .ok_or_else(fail)?;
     let input = diet_classes::FoodConversion {
         total,
         kcal: &kcal,
@@ -1082,12 +1134,8 @@ fn class_home_food(
         person_limits: &limits,
         entries: &prepared.entries,
         trials: &prepared.targets.trials,
+        buying: &buying,
     };
-    let rates = rules
-        .goods
-        .iter()
-        .map(|good| good.spoil_ppm)
-        .collect::<Vec<_>>();
     let spoils =
         |good: &usize| matches!(spoilage::keep_days(rates[*good]), Some(Some(days)) if days < 366);
     let mut members = prepared.weights.iter().flat_map(|entry| &entry.members);
@@ -1113,14 +1161,25 @@ fn class_home_food(
         diet_classes::convert_food(&input)
     }
     .ok_or_else(fail)?;
+    class_food(food, &beside, room.keep).ok_or_else(fail)
+}
+
+/// A home's food by a diet with classes. With `keep` it has what the noon needs to order again for them.
+fn class_food(food: diet_classes::FoodUse, beside: &Beside, keep: bool) -> Option<HomeFood> {
     let targets = food
         .orders
         .iter()
         .zip(&food.units)
         .map(|(orders, units)| orders.checked_add(*units))
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(fail)?;
-    Ok(beside.home(targets, food.other.into_iter()))
+        .collect::<Option<Vec<_>>>()?;
+    let of_class =
+        |order: &diet_classes::FoodOrder| matches!(order.kind, diet_classes::FoodUseKind::Class(_));
+    let kept = keep && food.by_use.iter().any(of_class);
+    Some(HomeFood {
+        orders: food.by_use,
+        known: food.known.filter(|_| kept).map(Box::new),
+        ..beside.home(targets, food.other.into_iter())
+    })
 }
 
 pub(super) fn normalized_diet_shares(

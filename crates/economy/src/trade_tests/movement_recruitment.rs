@@ -146,9 +146,10 @@ fn chosen_hires_commit_source_leave_and_carry_only_after_success() {
         building: destination,
         job: &pool.job,
         places: pool.places,
-        offer: 100,
+        offer: 100_000,
         pass: 2,
         carry: &carry,
+        placed: None,
     };
     let selected = place_hiring::next_hire(&rules, &economy.places[0], &input)
         .unwrap()
@@ -185,9 +186,10 @@ fn chosen_hires_commit_source_leave_and_carry_only_after_success() {
         building: destination,
         job: &pool.job,
         places: pool.places,
-        offer: 100,
+        offer: 100_000,
         pass: 2,
         carry: &carry,
+        placed: None,
     };
     let selected = place_hiring::next_hire(&rules, &economy.places[0], &input)
         .unwrap()

@@ -237,6 +237,7 @@ pub(super) fn register_joint_demography(
     );
     let mut archive_cache = ArchiveCache::default();
     let hour_rules = Arc::clone(&rules);
+    let hour_quality = quality.clone();
     let hour_weather = weather.clone();
     let hour_storage = storage.clone();
     let hour_names = names.clone();
@@ -271,6 +272,7 @@ pub(super) fn register_joint_demography(
                 &hour_rules,
                 &mut state.economy,
                 &ck_economy::place_hour::Inputs {
+                    quality: &hour_quality,
                     named: &census,
                     temperature: &temperature,
                     seed: tick.seed(),

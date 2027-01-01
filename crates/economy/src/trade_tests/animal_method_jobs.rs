@@ -394,3 +394,171 @@ fn a_milker_death_after_the_last_turn_waits_until_next_month() {
         2
     );
 }
+
+/// CK-873: a demesne with a milker, whose work is fatal to women, and a herdsman of a lower job. The milkers are its managers, so that
+/// their work ranks first whatever it makes. The herdsman may be away for it.
+fn dairy(offer: u64, away: bool) -> (Rules, EconomyState, usize) {
+    use population::{Memberships, Population, Sex, Stage};
+    let mut rules = fixtures::shipped();
+    let defs = &mut rules.buildings;
+    let demesne = defs.iter_mut().find(|item| item.id == "demesne").unwrap();
+    let mut levels = vec![0; demesne.methods.len()];
+    for (index, method) in demesne.methods.iter_mut().enumerate() {
+        match method.id.as_str() {
+            "milking" => method.jobs[0].manager = true,
+            "cattle_herding" => {}
+            _ => continue,
+        }
+        levels[index] = 1;
+    }
+    for row in &mut rules.causes.work_risk {
+        row.injury_ppm_year = [0; 2];
+        row.death_ppm_year = [0, if row.job == "milkers" { u32::MAX } else { 0 }];
+    }
+    let mut place = place(&rules, 1);
+    let pop = &mut place.pops[0];
+    pop.kind = "labourer".into();
+    (pop.workers, pop.dependents) = (2, 0);
+    pop.cells = Population::default();
+    (pop.cells.men.adults, pop.cells.women.adults) = (1, 1);
+    let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    let mut members = std::array::from_fn(|_| Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap());
+    for sex in [Sex::Man, Sex::Woman] {
+        let cell = deaths::DeathPlans::index(sex, Stage::Adult);
+        pop.disease_state.plague[cell] = disease::PlagueCell::new(1, 0, 0, 0);
+        cells[cell] = disease::DiseaseCell::new(1, 0, 0);
+        // Conditions are kept only of those at home.
+        let home = u64::from(!(away && sex == Sex::Man));
+        members[cell] = Memberships::new(home, vec![vec![home, 0, 0, 0]]).unwrap();
+    }
+    pop.disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells,
+        },
+    );
+    pop.condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], members).unwrap());
+    let building = add_building(&rules, &mut place, "demesne", 2);
+    place.buildings[building].method_levels = levels;
+    tests::sync_levels(&rules, &mut place.buildings[building]);
+    let offers = &mut place.buildings[building].wage_offers;
+    offers.insert("milkers".into(), offer);
+    offers.insert("herder".into(), 1_000_000);
+    let entry = &mut place.buildings[building].employment[0];
+    assert!(entry.add_sex_job("milkers", Sex::Woman, 1));
+    assert!(entry.add_sex_job("herder", Sex::Man, 1));
+    place.pops[0].employment[building] = entry.clone();
+    if away {
+        let man = deaths::DeathPlans::index(Sex::Man, Stage::Adult);
+        let pop = &mut place.pops[0].disease_state;
+        pop.plague[man] = disease::PlagueCell::new(0, 0, 0, 0);
+        pop.diseases.get_mut("smallpox").unwrap().cells[man] = disease::DiseaseCell::default();
+        place.trade.jobs.push(Job {
+            number: 1,
+            pop: 0,
+            kind: JobKind::Build {
+                vehicle: 0,
+                trip: None,
+            },
+            made: 0,
+            need_goods: vec![],
+            need_animals: vec![],
+            stock: vec![],
+            animals: vec![],
+            fleece: BTreeMap::new(),
+            hands: Some(Hands {
+                pop: 0,
+                count: 1,
+                by_building: vec![(u32::try_from(building).unwrap(), 1)],
+                rows: vec![away::AwayRow {
+                    building: Some(u32::try_from(building).unwrap()),
+                    job: Some("herder".into()),
+                    sex: Sex::Man,
+                    count: 1,
+                    flagged: 0,
+                    disease: BTreeMap::new(),
+                    conditions: BTreeMap::new(),
+                    plague: [1, 0, 0, 0],
+                }],
+                started: 0,
+                done: u64::MAX,
+                paid: vec![],
+            }),
+            given_up: None,
+        });
+    }
+    place_death_plan::opening(&rules, &mut place, 12).unwrap();
+    (rules, state_of(place), building)
+}
+
+/// The next hour of the dairy, counted from noon of the 2nd.
+fn dairy_hour(rules: &Rules, world: &mut EconomyState, hour: u64) {
+    let id = world.places[0].id.clone();
+    place_hour::apply(
+        rules,
+        world,
+        &place_hour::Inputs {
+            quality: &BTreeMap::new(),
+            named: &BTreeMap::from([(id.clone(), vec![population::Population::default()])]),
+            temperature: &BTreeMap::from([(id, 140)]),
+            seed: 42,
+            when: GameTime::from_hours(hours(at(2, 12)) + hour),
+        },
+    )
+    .unwrap();
+}
+
+/// Go on until the milker has died, and return the hours it took.
+fn until_her_death(rules: &Rules, world: &mut EconomyState) -> u64 {
+    for hour in 0..23 {
+        dairy_hour(rules, world, hour);
+        if world.places[0].pops[0].cells.women.adults == 0 {
+            return hour + 1;
+        }
+    }
+    panic!("nobody died of the most dangerous work");
+}
+
+#[test]
+fn ck873_the_last_milkers_death_moves_the_herdsman_in_the_same_hour() {
+    let (rules, mut world, building) = dairy(1_000_000, false);
+    let hour = until_her_death(&rules, &mut world);
+    let place = &world.places[0];
+    let entry = &place.buildings[building].employment[0];
+    assert_eq!(entry.workers, 1);
+    assert_eq!(
+        entry.sex_jobs,
+        BTreeMap::from([("milkers".to_owned(), SexCounts { men: 1, women: 0 })])
+    );
+    assert_eq!(place.pops[0].employment[building], *entry);
+
+    // A save made right after the death holds the change, and play goes on from it as without a save.
+    let mut restored = EconomyState::from_bytes(&world.to_bytes().unwrap()).unwrap();
+    rehydrate_market_prices(&rules, &mut restored).unwrap();
+    assert_eq!(restored.places[0].buildings[building].employment[0], *entry);
+    if hour < 23 {
+        dairy_hour(&rules, &mut world, hour);
+        dairy_hour(&rules, &mut restored, hour);
+    }
+    assert_eq!(
+        restored.places[0].buildings[building],
+        world.places[0].buildings[building]
+    );
+    assert_eq!(restored.places[0].pops, world.places[0].pops);
+}
+
+#[test]
+fn ck873_the_last_milkers_place_waits_without_an_eligible_worker_at_home() {
+    for (offer, away) in [(0, false), (1_000_000, true)] {
+        let (rules, mut world, building) = dairy(offer, away);
+        until_her_death(&rules, &mut world);
+        let entry = &world.places[0].buildings[building].employment[0];
+        assert_eq!(
+            entry.sex_jobs,
+            BTreeMap::from([("herder".to_owned(), SexCounts { men: 1, women: 0 })]),
+            "offer {offer}, away {away}"
+        );
+    }
+}

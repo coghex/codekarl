@@ -1,9 +1,10 @@
 //! Rank diet members and allocate food orders and keep-time limits.
 
 use super::{
-    Entry, FoodConversion, FoodUse, HeldAssignment, KeepRoom, PreparedDiet, Trial,
-    assign_held_with_other, share_out, split_trial_units, trial_weights,
+    Entry, FoodConversion, FoodOrder, FoodUse, HeldAssignment, KeepRoom, KnownRoom, PreparedDiet,
+    Purchase, Trial, assign_held_with_other, share_out, split_trial_units, trial_weights,
 };
+use crate::supply::fill;
 
 /// A diet-class member's price, kcal and culture-specific knowledge and taste.
 #[derive(Clone, Copy, Debug)]
@@ -82,17 +83,16 @@ pub fn orders_without_trials(
     let mut remaining = limits.to_vec();
     let mut orders = vec![0_u128; kcal.len()];
     for entry in entries {
-        let mut shortfall = entry.shortfall;
-        for &good in &entry.members {
-            if shortfall == 0 {
-                break;
-            }
-            let unit = u128::from(kcal[good]);
-            let wanted = shortfall.div_ceil(unit);
-            let units = wanted.min(remaining[good]);
+        let useful = entry.members.iter().map(|&good| u128::from(kcal[good]));
+        let filled = fill(&entry.shortfall, useful, |at, asked| {
+            let left = &mut remaining[entry.members[at]];
+            let units = asked.min(*left);
+            *left -= units;
+            Ok(units)
+        })
+        .ok()?;
+        for (&good, units) in entry.members.iter().zip(filled.units) {
             orders[good] = orders[good].checked_add(units)?;
-            remaining[good] -= units;
-            shortfall = shortfall.saturating_sub(units.checked_mul(unit)?);
         }
     }
     Some(orders)
@@ -213,83 +213,10 @@ pub fn trial_orders_with_keep_days(
             }
         }
     }
-    let known_room = left;
-    let mut unmet = Vec::with_capacity(allocation.entries.len());
-    for (index, entry) in allocation.entries.iter().enumerate() {
-        let budget = known_room.checked_mul(u128::from(entry.share_ppm))? / 1_000_000;
-        let mut requested = entry.shortfall.min(budget);
-        let mut earned = 0_u128;
-        for &good in &entry.members {
-            let unit = input.kcal[good];
-            let allowed = u128::from(crate::spoilage::member_allowance_whole(
-                requested,
-                daily[index],
-                used[index],
-                u128::from(unit),
-                rates[good],
-            )?);
-            let units = allowed.min(limits[good]).min(left / u128::from(unit));
-            orders[good] = orders[good].checked_add(units)?;
-            limits[good] -= units;
-            left -= units * u128::from(unit);
-            let energy = units.checked_mul(u128::from(unit))?;
-            requested = requested.saturating_sub(energy);
-            earned = earned.checked_add(energy)?;
-            if matches!(crate::spoilage::keep_days(rates[good])?, Some(days) if days < 366) {
-                used[index] = used[index].checked_add(energy)?;
-            }
-        }
-        unmet.push(entry.shortfall.saturating_sub(earned));
-    }
-    loop {
-        let mut candidates = Vec::new();
-        for (index, entry) in allocation.entries.iter().enumerate() {
-            if unmet[index] == 0 {
-                continue;
-            }
-            for &good in &entry.members {
-                let unit = input.kcal[good];
-                if limits[good] == 0 || u128::from(unit) > left {
-                    continue;
-                }
-                let allowed = crate::spoilage::member_allowance_whole(
-                    unmet[index],
-                    daily[index],
-                    used[index],
-                    u128::from(unit),
-                    rates[good],
-                )?;
-                if allowed > 0 {
-                    candidates.push((index, good, allowed));
-                    break;
-                }
-            }
-        }
-        candidates.sort_by(|a, b| unmet[b.0].cmp(&unmet[a.0]).then(a.0.cmp(&b.0)));
-        let Some(&(index, good, allowed)) = candidates.first() else {
-            break;
-        };
-        let unit = u128::from(input.kcal[good]);
-        let ceiling = if let Some((other, _, _)) = candidates.get(1) {
-            unmet[index].saturating_sub(unmet[*other])
-        } else {
-            unmet[index]
-        };
-        let wanted = ceiling.div_ceil(unit).max(1);
-        let units = wanted
-            .min(u128::from(allowed))
-            .min(limits[good])
-            .min(left / unit);
-        orders[good] = orders[good].checked_add(units)?;
-        limits[good] -= units;
-        left -= units * unit;
-        let energy = units.checked_mul(unit)?;
-        unmet[index] = unmet[index].saturating_sub(energy);
-        if matches!(crate::spoilage::keep_days(rates[good])?, Some(days) if days < 366) {
-            used[index] = used[index].checked_add(energy)?;
-        }
-    }
-    food.orders = orders;
+    food.order_trials(&orders)?;
+    let known = KnownRoom::new(&allocation.entries, input.buying, daily, &used, &limits)?
+        .beside_trials(left, true);
+    food.order_known(known, input.kcal, rates)?;
     Some(food)
 }
 
@@ -302,60 +229,62 @@ pub fn orders_with_keep_days(
     daily: &[u128],
     assignment: &HeldAssignment,
 ) -> Option<Vec<u128>> {
+    let buying = as_ranked(&assignment.entries);
+    let known = room_with_keep_days(kcal, rates, limits, daily, assignment, &buying)?;
+    units_by_good(&known.orders(kcal, rates)?, kcal.len())
+}
+
+/// Entries that are bought for in the order of their members.
+pub(super) fn as_ranked(entries: &[Entry]) -> Vec<Purchase> {
+    let ranked = entries.iter().map(|entry| Purchase {
+        class: true,
+        members: entry.members.clone(),
+    });
+    ranked.collect()
+}
+
+fn units_by_good(orders: &[FoodOrder], goods: usize) -> Option<Vec<u128>> {
+    let mut units = vec![0_u128; goods];
+    for order in orders {
+        units[order.good] = units[order.good].checked_add(order.units)?;
+    }
+    Some(units)
+}
+
+/// The room of entries without a trial, each food that spoils within the days it keeps.
+pub(super) fn room_with_keep_days(
+    kcal: &[u64],
+    rates: &[u32],
+    limits: &[u128],
+    daily: &[u128],
+    assignment: &HeldAssignment,
+    buying: &[Purchase],
+) -> Option<KnownRoom> {
     if kcal.len() != rates.len()
         || kcal.len() != limits.len()
-        || daily.len() != assignment.entries.len()
         || daily.len() != assignment.assigned.len()
         || daily.len() != assignment.assigned_other.len()
         || daily.len() != assignment.counted.len()
         || assignment
             .assigned
             .iter()
-            .any(|row| row.len() != kcal.len())
-        || assignment
-            .assigned_other
-            .iter()
+            .chain(&assignment.assigned_other)
             .chain(&assignment.counted)
             .any(|row| row.len() != kcal.len())
     {
         return None;
     }
-    let mut remaining = limits.to_vec();
-    let mut orders = vec![0_u128; kcal.len()];
-    for (index, entry) in assignment.entries.iter().enumerate() {
-        let mut shortfall = entry.shortfall;
-        let mut perishable_held = 0_u128;
+    let mut spoiling = Vec::with_capacity(daily.len());
+    for (entry, counted) in assignment.entries.iter().zip(&assignment.counted) {
+        let mut held = 0_u128;
         for &good in &entry.members {
-            if good >= kcal.len() || kcal[good] == 0 {
-                return None;
-            }
-            if matches!(crate::spoilage::keep_days(rates[good])?, Some(days) if days < 366) {
-                perishable_held = perishable_held.checked_add(assignment.counted[index][good])?;
+            if matches!(crate::spoilage::keep_days(*rates.get(good)?)?, Some(days) if days < 366) {
+                held = held.checked_add(counted[good])?;
             }
         }
-        for &good in &entry.members {
-            if shortfall == 0 {
-                break;
-            }
-            let unit = u128::from(kcal[good]);
-            let allowance = crate::spoilage::member_allowance_whole(
-                shortfall,
-                daily[index],
-                perishable_held,
-                unit,
-                rates[good],
-            )?;
-            let units = u128::from(allowance).min(remaining[good]);
-            orders[good] = orders[good].checked_add(units)?;
-            remaining[good] -= units;
-            let energy = units.checked_mul(unit)?;
-            shortfall = shortfall.saturating_sub(energy);
-            if matches!(crate::spoilage::keep_days(rates[good])?, Some(days) if days < 366) {
-                perishable_held = perishable_held.checked_add(energy)?;
-            }
-        }
+        spoiling.push(held);
     }
-    Some(orders)
+    KnownRoom::new(&assignment.entries, buying, daily, &spoiling, limits)
 }
 
 /// Convert a group containing trials to whole-good orders inside its kcal room.
@@ -390,12 +319,29 @@ pub fn joint_orders(
     {
         return None;
     }
+    let mut trials = trials.to_vec();
+    trials.sort_by_key(|row| row.good);
+    let (mut orders, known) =
+        joint_room(room, kcal, limits, &trials, entries, &as_ranked(entries))?;
+    for order in known.orders(kcal, &vec![0; kcal.len()])? {
+        orders[order.good] = orders[order.good].checked_add(order.units)?;
+    }
+    Some(orders)
+}
+
+/// The orders of the trials, and the room that they leave to the known entries, none of whose goods spoils.
+pub(super) fn joint_room(
+    room: u128,
+    kcal: &[u64],
+    limits: &[u128],
+    trials: &[Trial],
+    entries: &[Entry],
+    buying: &[Purchase],
+) -> Option<(Vec<u128>, KnownRoom)> {
     let mut left = room;
     let mut remaining = limits.to_vec();
     let mut orders = vec![0_u128; kcal.len()];
-    let mut trials = trials.to_vec();
-    trials.sort_by_key(|row| row.good);
-    for trial in &trials {
+    for trial in trials {
         let unit = u128::from(kcal[trial.good]);
         let wanted = trial.shortfall.div_ceil(unit);
         let units = wanted.min(remaining[trial.good]).min(left / unit);
@@ -403,55 +349,7 @@ pub fn joint_orders(
         remaining[trial.good] -= units;
         left -= units * unit;
     }
-    let known_room = left;
-    let mut unmet = Vec::with_capacity(entries.len());
-    for entry in entries {
-        let budget = known_room.checked_mul(u128::from(entry.share_ppm))? / 1_000_000;
-        let mut allocation = entry.shortfall.min(budget);
-        let mut earned = 0_u128;
-        for &good in &entry.members {
-            let unit = u128::from(kcal[good]);
-            let wanted = allocation / unit;
-            let units = wanted.min(remaining[good]).min(left / unit);
-            orders[good] = orders[good].checked_add(units)?;
-            remaining[good] -= units;
-            left -= units * unit;
-            let provided = units.checked_mul(unit)?;
-            allocation = allocation.saturating_sub(provided);
-            earned = earned.checked_add(provided)?;
-        }
-        unmet.push(entry.shortfall.saturating_sub(earned));
-    }
-    loop {
-        let mut candidates = Vec::new();
-        for (index, entry) in entries.iter().enumerate() {
-            if unmet[index] == 0 {
-                continue;
-            }
-            if let Some(&good) = entry
-                .members
-                .iter()
-                .find(|&&good| remaining[good] > 0 && u128::from(kcal[good]) <= left)
-            {
-                candidates.push((index, good));
-            }
-        }
-        candidates.sort_by(|a, b| unmet[b.0].cmp(&unmet[a.0]).then_with(|| a.0.cmp(&b.0)));
-        let Some(&(entry, good)) = candidates.first() else {
-            break;
-        };
-        let unit = u128::from(kcal[good]);
-        let ceiling = if let Some((other, _)) = candidates.get(1) {
-            unmet[entry].saturating_sub(unmet[*other])
-        } else {
-            unmet[entry]
-        };
-        let run = ceiling.div_ceil(unit).max(1);
-        let units = run.min(remaining[good]).min(left / unit);
-        orders[good] = orders[good].checked_add(units)?;
-        remaining[good] -= units;
-        left -= units * unit;
-        unmet[entry] = unmet[entry].saturating_sub(units.checked_mul(unit)?);
-    }
-    Some(orders)
+    let none = vec![0; entries.len()];
+    let known = KnownRoom::new(entries, buying, &none, &none, &remaining)?;
+    Some((orders, known.beside_trials(left, false)))
 }

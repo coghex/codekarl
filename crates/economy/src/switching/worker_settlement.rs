@@ -4,6 +4,7 @@ use super::{
     BTreeMap, BuildingState, BuildingType, DataError, ExactRatio, PlaceState, PopState, Rules,
     building_job_pools, definition, give, had_as_later_kind, missing_data, ranked_jobs,
     ranking_owners, resolve_alone, resolve_alone_in_place,
+    vacated_jobs::{Emptied, Kept, could_fill, occupied},
 };
 
 #[derive(Clone, Copy)]
@@ -58,7 +59,40 @@ fn held_places(trade: &crate::trade::PlaceTrade, building: usize, job: &str) -> 
     rows
 }
 
-/// Apply the sex and held-place rule to a changed building, then try the released home workers in transfer order.
+/// Who stays where they are when a job is filled after a trim: those away, and those who were just offered their place.
+fn kept_after_offers(
+    trade: &crate::trade::PlaceTrade,
+    building: &BuildingState,
+    index: usize,
+    before_offers: &[crate::Employment],
+) -> Option<Kept> {
+    let mut kept: Kept = vec![BTreeMap::new(); building.employment.len()];
+    for (pop, (entry, before)) in building.employment.iter().zip(before_offers).enumerate() {
+        for (job, now) in &entry.sex_jobs {
+            let before = before.sex_jobs.get(job).cloned().unwrap_or_default();
+            let taken = crate::SexCounts {
+                women: now.women.saturating_sub(before.women),
+                men: now.men.saturating_sub(before.men),
+            };
+            kept[pop].insert(job.clone(), taken);
+        }
+    }
+    for job in occupied(building) {
+        for held in held_places(trade, index, job) {
+            let away = held.row.count.checked_sub(held.row.flagged)?;
+            let counts = kept.get_mut(held.pop)?.entry(job.clone()).or_default();
+            let count = match held.row.sex {
+                crate::population::Sex::Man => &mut counts.men,
+                crate::population::Sex::Woman => &mut counts.women,
+            };
+            *count = count.checked_add(away)?;
+        }
+    }
+    Some(kept)
+}
+
+/// Apply the sex and held-place rule to a changed building, then try the released home workers in transfer order. Returns the open
+/// jobs that lost everybody by it, for [`super::vacated_jobs::fill_emptied`] once the building is complete.
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -79,7 +113,7 @@ pub(crate) fn settle_sex_jobs(
     quality: &crate::FarmlandQuality,
     forecast: Option<&[ExactRatio]>,
     waters: &crate::PlaceWaters,
-) -> Result<(), DataError> {
+) -> Result<Option<Emptied>, DataError> {
     use crate::population::Sex;
     let failure = || {
         missing_data(
@@ -98,13 +132,12 @@ pub(crate) fn settle_sex_jobs(
         return Err(failure());
     }
     let pools = building_job_pools(definition, building)?;
-    let ids = building
-        .employment
-        .iter()
-        .flat_map(|entry| entry.jobs.keys().cloned())
+    let ids = occupied(building)
+        .into_iter()
+        .cloned()
         .collect::<std::collections::BTreeSet<_>>();
     let mut released = Vec::new();
-    for id in ids {
+    for id in ids.iter().cloned() {
         let pool = pools.iter().find(|pool| pool.job.id == id);
         let places = pool.map_or(0, |pool| pool.places);
         let maximum = |sex| {
@@ -202,6 +235,16 @@ pub(crate) fn settle_sex_jobs(
             }
         }
     }
+    let month_days = u64::from(
+        ck_sim::days_in_month(when.date().map_err(|_| failure())?.year, month)
+            .map_err(|_| failure())?,
+    );
+    // A job that stays open can still lose everybody, by a limit on a sex.
+    let building = &buildings[building_index];
+    let held = occupied(building);
+    let mut emptied = ids;
+    emptied.retain(|id| !held.contains(id));
+    let freed = could_fill(building, definition, &emptied)?.then(|| building.employment.clone());
     offer_released(
         rules,
         prices,
@@ -210,21 +253,29 @@ pub(crate) fn settle_sex_jobs(
         building_index,
         definition,
         month,
-        u64::from(
-            ck_sim::days_in_month(when.date().map_err(|_| failure())?.year, month)
-                .map_err(|_| failure())?,
-        ),
+        month_days,
         quality,
         released,
         &owners,
         forecast,
         waters,
     )?;
+    let vacated = freed
+        .map(|freed| {
+            let building = &buildings[building_index];
+            let kept = kept_after_offers(trade, building, building_index, &freed);
+            kept.map(|kept| Emptied {
+                jobs: emptied,
+                kept,
+            })
+            .ok_or_else(failure)
+        })
+        .transpose()?;
     for (pop, entry) in pops.iter_mut().zip(&buildings[building_index].employment) {
         pop.employment[building_index] = entry.clone();
     }
     resolve_alone(pops, buildings, building_index)?;
-    Ok(())
+    Ok(vacated)
 }
 
 /// One worker without a place who may take another in the same building, and the job they had there, where it is known.
@@ -566,6 +617,12 @@ pub(super) enum TransferSex {
     Known(crate::population::Sex),
 }
 
+impl From<crate::population::Sex> for TransferSex {
+    fn from(sex: crate::population::Sex) -> Self {
+        Self::Known(sex)
+    }
+}
+
 // A missing source split is accepted only for legacy aggregate fixtures.
 pub(super) fn transfer_sex(
     building: &BuildingState,
@@ -689,8 +746,69 @@ pub(crate) fn place_internal(
         held,
         &crate::PlaceWaters::default(),
     )
+    .map(|_| ())
 }
 
+/// One worker moved to a better job of the same building.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct InternalMove {
+    /// The mover's pop.
+    pub(crate) pop: usize,
+    /// The job left.
+    pub(crate) source: String,
+    /// The job taken.
+    pub(crate) destination: String,
+    /// The mover's sex.
+    pub(crate) sex: crate::population::Sex,
+    /// How many of the pop and sex who may move are left in the job.
+    pub(crate) left: u64,
+}
+
+/// Move one worker of a pop between two jobs of a building. `away` counts those of the source who hold it from a journey.
+pub(super) fn transfer_one(
+    entry: &mut crate::Employment,
+    away: Option<&crate::SexCounts>,
+    pop: usize,
+    source: String,
+    destination: String,
+    sex: TransferSex,
+) -> Result<Option<InternalMove>, DataError> {
+    let TransferSex::Known(sex) = sex else {
+        entry.sex_jobs.clear();
+        let remaining = entry.jobs[&source] - 1;
+        if remaining == 0 {
+            entry.jobs.remove(&source);
+        } else {
+            entry.jobs.insert(source, remaining);
+        }
+        *entry.jobs.entry(destination).or_default() += 1;
+        return Ok(None);
+    };
+    let mut updated = entry.clone();
+    if !updated.remove_sex_job(&source, sex, 1) || !updated.add_sex_job(&destination, sex, 1) {
+        return Err(missing_data(
+            "employment.jobs".into(),
+            "cannot transfer sex-specific job",
+        ));
+    }
+    let left = updated
+        .sex_jobs
+        .get(&source)
+        .map_or(0, |counts| counts.of(sex))
+        .saturating_sub(away.map_or(0, |counts| counts.of(sex)))
+        .saturating_sub(updated.labour_count(&source, sex));
+    *entry = updated;
+    Ok(Some(InternalMove {
+        pop,
+        source,
+        destination,
+        sex,
+        left,
+    }))
+}
+
+/// Fill the building's open jobs, best first, from its lower ones, and return the moves in order. A move of legacy counts without
+/// sexes, which only old fixtures have, is not among them.
 #[expect(
     clippy::too_many_arguments,
     reason = "Placement uses a frozen building and monthly price snapshot."
@@ -707,7 +825,8 @@ pub(crate) fn place_internal_for_days(
     quality: &crate::FarmlandQuality,
     held: &[BTreeMap<String, crate::SexCounts>],
     waters: &crate::PlaceWaters,
-) -> Result<(), DataError> {
+) -> Result<Vec<InternalMove>, DataError> {
+    let mut moves = Vec::new();
     let owners = resolve_alone(pops, buildings, building_index)?;
     let building = &mut buildings[building_index];
     let pools = building_job_pools(def, building)?;
@@ -782,26 +901,9 @@ pub(crate) fn place_internal_for_days(
             break;
         };
         let entry = &mut building.employment[pop];
-        if let TransferSex::Known(sex) = sex {
-            let mut updated = entry.clone();
-            if !updated.remove_sex_job(&source, sex, 1) || !updated.add_sex_job(&dest, sex, 1) {
-                return Err(missing_data(
-                    "employment.jobs".into(),
-                    "cannot transfer sex-specific job",
-                ));
-            }
-            *entry = updated;
-        } else {
-            entry.sex_jobs.clear();
-            let remaining = entry.jobs[&source] - 1;
-            if remaining == 0 {
-                entry.jobs.remove(&source);
-            } else {
-                entry.jobs.insert(source, remaining);
-            }
-            *entry.jobs.entry(dest).or_default() += 1;
-        }
+        let away = held.get(pop).and_then(|jobs| jobs.get(&source));
+        moves.extend(transfer_one(entry, away, pop, source, dest, sex)?);
         pops[pop].employment[building_index] = entry.clone();
     }
-    Ok(())
+    Ok(moves)
 }

@@ -6,7 +6,8 @@
 use std::{borrow::Cow, collections::BTreeMap};
 
 use crate::{
-    BuildingState, DataError, PlaceState, Rules, TasteSnapshot, food_targets, missing_data,
+    BuildingState, DataError, PlaceState, Rules, TasteSnapshot, diet_classes, food_targets,
+    missing_data,
     swap::{single_owner_index, wide_shares},
 };
 
@@ -216,6 +217,10 @@ pub(crate) struct HomeFood {
     pub(crate) mends: Vec<crate::food_energy::mends::Mend>,
     /// First-pass inputs and rule 4d ranking kept for second sharing when `mends` is non-empty (CK-834).
     pub(crate) mend_plan: Option<Box<food_targets::HomeMendPlan>>,
+    /// The other units that it wants by its diet's uses, the use that is served first at the front (CK-874).
+    pub(crate) orders: Vec<diet_classes::FoodOrder>,
+    /// What its classes had to order by, kept for live exchange where it orders for any.
+    pub(crate) known: Option<Box<diet_classes::KnownRoom>>,
 }
 
 /// Every home's food at one moment, with what each can spare in the buildings.

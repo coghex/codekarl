@@ -432,11 +432,13 @@ fn monthly_storage_hiring_fills_all_keeper_places_without_intake_cap() {
         &place_hiring::QuitterInputs {
             named: &named,
             destination_building: 1,
+            destination_job: "keepers",
             offer: 50_000,
             leave: &leave,
             eligible: &eligible,
             pass: 1,
             pop_types: &[],
+            placed: None,
         },
     )
     .unwrap();

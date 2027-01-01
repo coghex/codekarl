@@ -78,6 +78,8 @@ pub(super) fn open_places(
 
 /// Inputs for internal owner placement before job turns.
 pub struct FillPlacement<'a> {
+    /// Calendar year.
+    pub year: u16,
     /// Calendar month.
     pub month: u8,
     /// Number of days in the calendar month.
@@ -143,11 +145,12 @@ fn fill_places_traced(
                 error.problem = format!("{}; hiring snapshot", error.problem);
                 error
             })?;
-    let placements: Vec<Result<(), DataError>> = next
+    let placements: Vec<Result<Vec<_>, DataError>> = next
         .places
         .par_iter_mut()
         .enumerate()
         .map(|(place_index, place)| {
+            let mut placed = Vec::new();
             crate::fill_monthly_hiring(rules, place)?;
             if let Some(placement) = &input.placement {
                 let prices = placement.prices.get(place_index).ok_or_else(fail)?;
@@ -184,7 +187,7 @@ fn fill_places_traced(
                         &mut place.buildings[building_index],
                         spare,
                     );
-                    crate::switching::place_internal_for_days(
+                    let moves = crate::switching::place_internal_for_days(
                         rules,
                         prices,
                         &mut place.pops,
@@ -208,13 +211,16 @@ fn fill_places_traced(
                         &mut place.buildings[building_index],
                         None,
                     );
+                    placed.push((building_index, moves));
                 }
             }
-            Ok(())
+            Ok(placed)
         })
         .collect();
-    for placement in placements {
-        placement?;
+    for (place, placed) in placements.into_iter().enumerate() {
+        for (building, moves) in placed? {
+            ledger.record_internal(place, building, &moves)?;
+        }
     }
     let leaves: Vec<Result<Vec<u64>, DataError>> = next
         .places
@@ -352,6 +358,7 @@ fn fill_places_traced(
             })?;
         }
     }
+    let placements = ledger.placements();
     let movement = ledger
         .settle_with_movement(rules, &mut next, &named)
         .map_err(|mut error| {
@@ -359,8 +366,43 @@ fn fill_places_traced(
             error
         })?;
     let stock_flows = ledger.stock_flows().to_vec();
+    if let Some(placement) = &input.placement {
+        settle_vacated(rules, economy, &mut next, placement, &placements)?;
+    }
     *economy = next;
     Ok((movement, stock_flows))
+}
+
+/// Fill the jobs that the whole month's quits, hires and moves left without anybody. Who was placed this month stays.
+fn settle_vacated(
+    rules: &Rules,
+    before: &crate::EconomyState,
+    next: &mut crate::EconomyState,
+    placement: &FillPlacement<'_>,
+    placements: &crate::place_movement::Placements,
+) -> Result<(), DataError> {
+    let filled: Vec<Result<(), DataError>> = next
+        .places
+        .par_iter_mut()
+        .zip(before.places.par_iter())
+        .enumerate()
+        .map(|(index, (place, before))| {
+            let lost = crate::switching::LostJobs::between(before, place);
+            let day = crate::switching::Day {
+                year: placement.year,
+                month: placement.month,
+                quality: placement.quality.get(&place.id),
+            };
+            crate::switching::fill_vacated_jobs(
+                rules,
+                place,
+                &lost,
+                &day,
+                |building, pop, job, sex| placements.placed(index, pop, building, job, sex),
+            )
+        })
+        .collect();
+    filled.into_iter().collect()
 }
 
 /// Inputs for the monthly housing, rent, hiring, movement and satisfaction phase.
@@ -471,6 +513,7 @@ pub(crate) fn monthly_phase_traced(
             nearby: input.nearby,
             degree_hours: input.degree_hours,
             placement: Some(FillPlacement {
+                year: input.date.year,
                 month: input.date.month,
                 month_days: u64::from(days),
                 prices: input.prices,

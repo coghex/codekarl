@@ -447,9 +447,14 @@ fn a_mend_that_nobody_sells_passes_its_money_to_the_next() {
     ];
     let mut rows = rows.to_vec();
     fund(&mut rows, 60).unwrap();
-    fund_again(&mut rows, 60, false, &[], |destination| {
-        destination != mend(0, 0)
-    })
+    fund_again(
+        &mut rows,
+        60,
+        false,
+        &Fewer::default(),
+        &[],
+        |destination| destination != mend(0, 0),
+    )
     .unwrap();
     let paid = rows.iter().map(|row| row.funded).collect::<Vec<_>>();
     // The first keeps its row for the report.

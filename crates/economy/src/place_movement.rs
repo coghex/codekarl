@@ -96,12 +96,54 @@ struct StagedPair {
     memberships: Option<crate::population_transfer::MembershipStage>,
 }
 
+type PlacedJobs = BTreeMap<(usize, usize, u32, String, u8), u64>;
+
+fn marked(
+    jobs: &PlacedJobs,
+    place: usize,
+    pop: usize,
+    building: usize,
+    job: &str,
+    sex: Sex,
+) -> u64 {
+    let Ok(building) = u32::try_from(building) else {
+        return 0;
+    };
+    let key = (
+        place,
+        pop,
+        building,
+        job.to_owned(),
+        u8::from(sex == Sex::Woman),
+    );
+    jobs.get(&key).copied().unwrap_or(0)
+}
+
+/// Who took which job in a month's hiring.
+pub(crate) struct Placements(PlacedJobs);
+
+impl Placements {
+    /// How many of a pop's workers in a job took their place there.
+    pub(crate) fn placed(
+        &self,
+        place: usize,
+        pop: usize,
+        building: usize,
+        job: &str,
+        sex: Sex,
+    ) -> u64 {
+        marked(&self.0, place, pop, building, job, sex)
+    }
+}
+
 /// Monthly primary arrivals and the original source snapshots awaiting settlement.
 #[derive(Clone, Default)]
 pub struct StagedLedger {
     sources: BTreeMap<(usize, usize), StagedSource>,
     pairs: BTreeMap<(usize, usize, usize, usize), StagedPair>,
-    incoming_jobs: BTreeMap<(usize, usize, u32, String, u8), u64>,
+    /// Workers by place, pop, building, job and sex who took that job this month, arrivals or not. Nobody recruits them again
+    /// before the next month (CK-873).
+    incoming_jobs: PlacedJobs,
     stock_flows: Vec<(Vec<u64>, Vec<u64>)>,
     /// Places where a primary was the last to leave a pop. A later arrival can fill the slot
     /// before the settlement, which then cannot see it from the head counts.
@@ -197,7 +239,8 @@ impl StagedLedger {
         Ok(())
     }
 
-    fn record_incoming_job(
+    /// Mark one worker as placed in a job this month: a hire, an arrival, or a move from another job.
+    pub(crate) fn record_placed(
         &mut self,
         place: usize,
         pop: usize,
@@ -217,11 +260,74 @@ impl StagedLedger {
         Ok(())
     }
 
-    /// Move one local quitter, taking an original resident before a staged arrival.
-    /// A staged arrival's job marker follows it, while its memberships remain staged.
+    /// Take back the mark of one worker in a job: who came home to their own building may still take a better job (CK-713).
     ///
     /// # Errors
-    /// Rejects an inconsistent roster or unavailable hire without mutation.
+    /// Rejects a job without a marked worker.
+    pub(crate) fn unmark(
+        &mut self,
+        place: usize,
+        pop: usize,
+        building: usize,
+        job: &str,
+        sex: Sex,
+    ) -> Result<(), DataError> {
+        let key = (
+            place,
+            pop,
+            u32::try_from(building).map_err(|_| fail())?,
+            job.to_owned(),
+            u8::from(sex == Sex::Woman),
+        );
+        let count = self.incoming_jobs.get_mut(&key).ok_or_else(fail)?;
+        *count = count.checked_sub(1).ok_or_else(fail)?;
+        if *count == 0 {
+            self.incoming_jobs.remove(&key);
+        }
+        Ok(())
+    }
+
+    /// How many of a pop's workers in a job took their place there this month.
+    pub(crate) fn placed(
+        &self,
+        place: usize,
+        pop: usize,
+        building: usize,
+        job: &str,
+        sex: Sex,
+    ) -> u64 {
+        marked(&self.incoming_jobs, place, pop, building, job, sex)
+    }
+
+    /// Everybody's marks of this month, to outlast the settlement of the households.
+    pub(crate) fn placements(&self) -> Placements {
+        Placements(self.incoming_jobs.clone())
+    }
+
+    /// Record the moves within one building before the month's hiring turns. Who moves on from a job where nobody else is left to
+    /// move takes their mark along.
+    ///
+    /// # Errors
+    /// Rejects an overflowing count.
+    pub(crate) fn record_internal(
+        &mut self,
+        place: usize,
+        building: usize,
+        moves: &[crate::switching::InternalMove],
+    ) -> Result<(), DataError> {
+        for step in moves {
+            if self.placed(place, step.pop, building, &step.source, step.sex) > step.left {
+                self.unmark(place, step.pop, building, &step.source, step.sex)?;
+            }
+            self.record_placed(place, step.pop, building, &step.destination, step.sex)?;
+        }
+        Ok(())
+    }
+
+    /// Move one local quitter who has held their job since before the month's hiring, and protect them in the new one.
+    ///
+    /// # Errors
+    /// Rejects an inconsistent roster, a source with only this month's arrivals or an unavailable hire without mutation.
     #[expect(
         clippy::too_many_arguments,
         reason = "The local quitter retains its census, source and destination job and leave budget."
@@ -237,29 +343,32 @@ impl StagedLedger {
         job: &str,
         leave: &mut u64,
     ) -> Result<(), DataError> {
-        let mut next_place = place.clone();
-        let mut next_ledger = self.clone();
-        let mut next_leave = *leave;
         let sex_index = usize::from(quitter.sex == Sex::Woman);
         let source_building = u32::try_from(quitter.building).map_err(|_| fail())?;
-        let key = (
+        let placed = self.placed(
             place_index,
             quitter.pop,
-            source_building,
-            quitter.job.clone(),
-            u8::try_from(sex_index).map_err(|_| fail())?,
+            quitter.building,
+            &quitter.job,
+            quitter.sex,
         );
-        let arrived = next_ledger.incoming_jobs.get(&key).copied().unwrap_or(0);
-        let rosters =
-            crate::place_ageing::rosters(rules, &next_place, quitter.pop).ok_or_else(fail)?;
+        let rosters = crate::place_ageing::rosters(rules, place, quitter.pop).ok_or_else(fail)?;
+        let labour = place
+            .buildings
+            .get(quitter.building)
+            .and_then(|building| building.employment.get(quitter.pop))
+            .map_or(0, |entry| entry.labour_count(&quitter.job, quitter.sex));
         let live = rosters[sex_index]
             .iter()
             .find(|row| row.building == source_building && row.job == quitter.job)
-            .map_or(0, |row| row.count);
-        if live < arrived || live == 0 {
+            .map_or(0, |row| row.count)
+            .saturating_sub(labour);
+        if live <= placed {
             return Err(fail());
         }
-        let moving_arrival = live == arrived;
+        let mut next_place = place.clone();
+        let mut next_ledger = self.clone();
+        let mut next_leave = *leave;
         crate::place_hiring::move_quitter(
             rules,
             &mut next_place,
@@ -269,20 +378,7 @@ impl StagedLedger {
             job,
             &mut next_leave,
         )?;
-        if moving_arrival {
-            if arrived == 1 {
-                next_ledger.incoming_jobs.remove(&key);
-            } else {
-                next_ledger.incoming_jobs.insert(key, arrived - 1);
-            }
-            next_ledger.record_incoming_job(
-                place_index,
-                quitter.pop,
-                destination,
-                job,
-                quitter.sex,
-            )?;
-        }
+        next_ledger.record_placed(place_index, quitter.pop, destination, job, quitter.sex)?;
         *place = next_place;
         *self = next_ledger;
         *leave = next_leave;

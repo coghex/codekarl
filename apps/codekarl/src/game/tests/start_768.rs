@@ -3312,6 +3312,7 @@ fn opening_population_runs_joint_noon_demography() {
         .map(|p| (p.id.clone(), ck_economy::LandCounts::default()))
         .collect();
     let inputs = ck_economy::place_demography::Inputs {
+        quality: &std::collections::BTreeMap::new(),
         named: &named,
         shelter: &shelter,
         neighbours: &neighbours,
@@ -3378,6 +3379,7 @@ fn opening_population_runs_anonymous_hour_in_work_delivery_cold_order() {
     let mut incomplete = temperature.clone();
     incomplete.remove(&economy.places.last().unwrap().id);
     let bad = ck_economy::place_hour::Inputs {
+        quality: &std::collections::BTreeMap::new(),
         named: &named,
         temperature: &incomplete,
         seed: 42,
@@ -3870,6 +3872,7 @@ fn opening_world_runs_joint_noon_after_consumption() {
         .map(|place| (place.id.clone(), 100_i64))
         .collect();
     let hour = ck_economy::place_hour::Inputs {
+        quality: &std::collections::BTreeMap::new(),
         named: &after_named,
         temperature: &temperature,
         seed: 42,

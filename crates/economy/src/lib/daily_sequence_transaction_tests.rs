@@ -156,6 +156,7 @@ fn complete_day(
                 rules,
                 state,
                 &place_hour::Inputs {
+                    quality: &BTreeMap::new(),
                     named: &named,
                     temperature: &temperature,
                     seed: 42,

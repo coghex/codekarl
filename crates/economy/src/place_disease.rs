@@ -5,6 +5,7 @@ use crate::{
     disease::{self, DailyFlows, DiseaseCell},
     missing_data,
     population::{Population, Sex, Stage},
+    switching::LostJobs,
 };
 use ck_sim::exact_ratio::ExactRatio;
 use rayon::prelude::*;
@@ -266,6 +267,7 @@ fn regular(
     named: &[Population],
     plan: &CellPlan,
     row: &crate::disease_data::Disease,
+    lost: &mut LostJobs,
 ) -> Result<u64, DataError> {
     let (sex, stage) = cell_parts(plan.cell).ok_or_else(fail)?;
     let (infections, survivors, disabled) = {
@@ -292,14 +294,14 @@ fn regular(
     for _ in 0..disabled {
         let fixed = Some(crate::place_deaths::CausePool::Disease(&plan.disease, 1));
         let target = if stage == Stage::Adult {
-            crate::place_disability::move_adult(
+            lost.add_choice(crate::place_disability::move_adult(
                 rules,
                 place,
                 plan.pop,
                 &named[plan.pop],
                 sex,
                 fixed,
-            )?;
+            )?);
             crate::deaths::DeathPlans::index(sex, Stage::Disabled)
         } else {
             crate::place_disability::mark_child(
@@ -513,12 +515,18 @@ fn apply_inner(
         crowding_pm,
         imports,
         options,
+        &mut LostJobs::default(),
     )?;
     *place = next;
     Ok(plans)
 }
 
 /// Mutates `next` directly inside a caller-owned transaction; on error the caller must discard `next`.
+/// The jobs of those disabled join `lost`, which the caller settles.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The day's inputs, with the jobs that it leaves without their worker."
+)]
 pub(crate) fn apply_inner_in_place(
     rules: &Rules,
     next: &mut PlaceState,
@@ -527,6 +535,7 @@ pub(crate) fn apply_inner_in_place(
     crowding_pm: &[u64],
     imports: &BTreeMap<String, ExactRatio>,
     options: Option<&Reintroduction>,
+    lost: &mut LostJobs,
 ) -> Result<Vec<CellPlan>, DataError> {
     let (plans, home) = snapshot_with_home(rules, next, named, month, crowding_pm, imports)?;
     let mut disease_rows = HashMap::<&str, &crate::disease_data::Disease>::new();
@@ -552,7 +561,7 @@ pub(crate) fn apply_inner_in_place(
         } else if plan.disease == "plague_pneumonic" {
             return Err(fail());
         } else {
-            let count = regular(next, rules, named, plan, row)?;
+            let count = regular(next, rules, named, plan, row, lost)?;
             add(plan.pop, &plan.disease, count)?;
             index += 1;
         }
@@ -701,16 +710,18 @@ pub fn apply_world(
     let mut next = economy.clone();
     let result = apply_imported(rules, &mut next, inputs, imported)?;
     *economy = next;
-    Ok(result)
+    let plans = result.into_iter().map(|(id, (plans, _))| (id, plans));
+    Ok(plans.collect())
 }
 
 /// Apply world disease to a private transaction. If any operation fails,
 /// the caller must discard the whole target, which may be partly changed.
+/// With each place's plans come the jobs of those disabled, which the caller settles.
 pub(crate) fn apply_world_in_transaction(
     rules: &Rules,
     economy: &mut crate::EconomyState,
     inputs: &WorldInputs<'_>,
-) -> Result<BTreeMap<String, Vec<CellPlan>>, DataError> {
+) -> Result<BTreeMap<String, (Vec<CellPlan>, LostJobs)>, DataError> {
     let imported = freeze_imports(rules, economy, inputs)?;
     apply_imported(rules, economy, inputs, imported)
 }
@@ -743,7 +754,7 @@ fn apply_imported(
     next: &mut crate::EconomyState,
     inputs: &WorldInputs<'_>,
     imported: Vec<BTreeMap<String, ExactRatio>>,
-) -> Result<BTreeMap<String, Vec<CellPlan>>, DataError> {
+) -> Result<BTreeMap<String, (Vec<CellPlan>, LostJobs)>, DataError> {
     let mut result = BTreeMap::new();
     let outcomes: Vec<Result<_, DataError>> = next
         .places
@@ -757,6 +768,7 @@ fn apply_imported(
                 when: inputs.when,
                 sea_access: inputs.land.get(&place.id).is_some_and(|land| land.sea > 0),
             };
+            let mut lost = LostJobs::default();
             let plans = apply_inner_in_place(
                 rules,
                 place,
@@ -765,8 +777,9 @@ fn apply_imported(
                 crowding,
                 &imports,
                 Some(&options),
+                &mut lost,
             )?;
-            Ok((place.id.clone(), plans))
+            Ok((place.id.clone(), (plans, lost)))
         })
         .collect();
     for outcome in outcomes {

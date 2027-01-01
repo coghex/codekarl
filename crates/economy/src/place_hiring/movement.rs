@@ -71,6 +71,8 @@ pub struct NextInputs<'a> {
     pub pass: u8,
     /// The job's saved carry before this hire.
     pub carry: &'a crate::population::HireCarry,
+    /// The place's index and the month's ledger, which protects those who took a place this month.
+    pub placed: Option<(usize, &'a crate::place_movement::StagedLedger)>,
 }
 
 /// Whether a camp holds its fuel hands: from there up to its places it takes only its own place's people without work (CK-740).
@@ -109,11 +111,13 @@ pub fn next_hire(
     let quitter_input = QuitterInputs {
         named: input.named,
         destination_building: input.building,
+        destination_job: &input.job.id,
         offer: input.offer,
         leave: input.leave,
         eligible: input.eligible,
         pass: input.pass,
         pop_types: &input.job.pop_types,
+        placed: input.placed,
     };
     let special = place.buildings[input.building].kind == "storehouse"
         || place.buildings[input.building].storage.is_some()

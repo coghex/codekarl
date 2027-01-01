@@ -49,12 +49,19 @@ fn share(
 ) -> (Vec<Paid>, Vec<(usize, u128)>, u128) {
     let mut rows = rows.to_vec();
     fund(&mut rows, budget).unwrap();
-    let handed = fund_again(&mut rows, budget, false, inputs, |wish| match wish {
-        Destination::Household(good)
-        | Destination::Mend { good, .. }
-        | Destination::BuildingInput { good, .. } => !unsold.contains(&good),
-        _ => true,
-    })
+    let handed = fund_again(
+        &mut rows,
+        budget,
+        false,
+        &Fewer::default(),
+        inputs,
+        |wish| match wish {
+            Destination::Household(good)
+            | Destination::Mend { good, .. }
+            | Destination::BuildingInput { good, .. } => !unsold.contains(&good),
+            _ => true,
+        },
+    )
     .unwrap();
     let paid = rows.iter().map(|row| (row.funded, row.funded_value));
     (
@@ -224,4 +231,35 @@ fn only_the_need_steps_have_such_money_and_a_first_purchase_is_one() {
         &[CHEESE],
     );
     assert_eq!(paid[2], (100, 100));
+}
+
+#[test]
+fn ck872_only_the_units_a_row_can_count_on_are_paid() {
+    let rows = [
+        food(0, 600, CHEESE),
+        input(100, 100, SALT),
+        input(50, 50, FISH),
+    ];
+    let share = |limit: u128| {
+        let mut rows = rows.to_vec();
+        fund(&mut rows, 700).unwrap();
+        let salt = up_to(&rows[1], limit).unwrap();
+        let mut dairy = Vec::new();
+        if salt.value > 0 {
+            dairy.push((1, vec![(salt.value.into(), &[CHEESE][..])]));
+        }
+        let fewer = Fewer {
+            units: BTreeMap::from([(1, limit)]),
+            ..Fewer::default()
+        };
+        let sold = |wish| wish != Destination::Household(CHEESE);
+        let handed = fund_again(&mut rows, 700, false, &fewer, &dairy, sold).unwrap();
+        // The wishes stay whole for the report.
+        assert_eq!((rows[1].units, rows[1].value), (100, 100));
+        let paid = [rows[1].funded, rows[2].funded];
+        (paid, handed.redirect[&CHEESE], handed.later)
+    };
+    // The money for cheese pays for 40 units of salt, and what the needs leave for the fish.
+    assert_eq!(share(40), ([40, 50], 560, 50));
+    assert_eq!(share(0), ([0, 50], 600, 50));
 }

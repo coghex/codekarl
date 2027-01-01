@@ -133,18 +133,20 @@ pub fn disability_day(
     named: &[crate::population::Population],
 ) -> Result<(), crate::DataError> {
     let mut next = place.clone();
-    disability_day_in_place(rules, &mut next, named)?;
+    let _ = disability_day_in_place(rules, &mut next, named)?;
     *place = next;
     Ok(())
 }
 
 /// Mutates `place` directly inside a caller-owned transaction. On error `place` may be partially modified.
+/// Returns the jobs of those disabled, which the caller settles.
 pub(crate) fn disability_day_in_place(
     rules: &Rules,
     next: &mut crate::PlaceState,
     named: &[crate::population::Population],
-) -> Result<(), crate::DataError> {
+) -> Result<crate::switching::LostJobs, crate::DataError> {
     use crate::place_deaths::CausePool;
+    let mut lost = crate::switching::LostJobs::default();
     let fail = || {
         crate::missing_data(
             "diet.disability".into(),
@@ -191,9 +193,9 @@ pub(crate) fn disability_day_in_place(
                     for _ in 0..whole {
                         let fixed = Some(CausePool::Condition(&row.id, 1));
                         if stage == Stage::Adult {
-                            crate::place_disability::move_adult(
+                            lost.add_choice(crate::place_disability::move_adult(
                                 rules, next, pop_index, census, sex, fixed,
-                            )?;
+                            )?);
                         } else {
                             crate::place_disability::mark_child(
                                 next, pop_index, census, sex, stage, fixed,
@@ -204,7 +206,7 @@ pub(crate) fn disability_day_in_place(
             }
         }
     }
-    Ok(())
+    Ok(lost)
 }
 
 /// The day's meal and work for a pop.

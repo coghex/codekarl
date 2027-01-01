@@ -13,7 +13,7 @@ fn fail() -> DataError {
     )
 }
 
-/// Move an anonymous at-home adult, preserving condition memberships and releasing any job.
+/// Move an anonymous at-home adult, preserving condition memberships and releasing any job, which is returned.
 /// The optional cause fixes its selected condition state without advancing that allocation carry.
 ///
 /// # Errors
@@ -25,7 +25,7 @@ pub fn move_adult(
     named: &Population,
     sex: Sex,
     fixed: Option<CausePool<'_>>,
-) -> Result<(), DataError> {
+) -> Result<EmploymentChoice, DataError> {
     move_inner(rules, place, pop_index, named, sex, fixed, None)
 }
 
@@ -44,7 +44,7 @@ pub fn move_adult_from_job(
     if !matches!(job, EmploymentChoice::Job { .. }) {
         return Err(fail());
     }
-    move_inner(rules, place, pop_index, named, sex, None, Some(job))
+    move_inner(rules, place, pop_index, named, sex, None, Some(job)).map(|_| ())
 }
 
 fn move_inner(
@@ -55,7 +55,7 @@ fn move_inner(
     sex: Sex,
     fixed: Option<CausePool<'_>>,
     fixed_job: Option<&EmploymentChoice>,
-) -> Result<(), DataError> {
+) -> Result<EmploymentChoice, DataError> {
     let mut next = place.clone();
     let pop = next.pops.get(pop_index).ok_or_else(fail)?;
     let home = next
@@ -87,14 +87,14 @@ fn move_inner(
             .take(unemployed, &jobs[sex_index])
             .ok_or_else(fail)?
     };
-    if let EmploymentChoice::Job { building, job } = choice {
-        let building = usize::try_from(building).map_err(|_| fail())?;
+    if let EmploymentChoice::Job { building, job } = &choice {
+        let building = usize::try_from(*building).map_err(|_| fail())?;
         let employment = next
             .buildings
             .get_mut(building)
             .and_then(|b| b.employment.get_mut(pop_index))
             .ok_or_else(fail)?;
-        if !employment.remove_sex_job(&job, sex, 1) {
+        if !employment.remove_sex_job(job, sex, 1) {
             return Err(fail());
         }
         next.pops[pop_index].employment[building] = employment.clone();
@@ -139,7 +139,7 @@ fn move_inner(
     pop.workers = pop.cells.workers();
     pop.dependents = pop.cells.dependents();
     *place = next;
-    Ok(())
+    Ok(choice)
 }
 
 /// Mark one anonymous infant or child who became disabled, without moving their cell.

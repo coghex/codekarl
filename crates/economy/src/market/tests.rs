@@ -21,3 +21,4 @@ mod ck802_handle_tests;
 mod ck813_material_tests;
 mod ck833_family_tools_tests;
 mod ck834_next_food_tests;
+mod ck874_diet_tests;

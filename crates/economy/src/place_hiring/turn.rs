@@ -106,6 +106,13 @@ pub(super) fn commit_hire_inner(
                 input.places,
                 input.selected.choice.sex,
             )?;
+            next_ledger.record_placed(
+                destination,
+                *pop,
+                input.destination_building,
+                &input.job.id,
+                input.selected.choice.sex,
+            )?;
         }
         HireSource::Movement {
             source_place,
@@ -388,6 +395,7 @@ pub(super) fn run_turn_inner(
                 offer: input.offer,
                 pass: input.pass,
                 carry: &carry,
+                placed: Some((input.destination_place, &*next_ledger)),
             },
         )?;
         let Some(selected) = selected else {

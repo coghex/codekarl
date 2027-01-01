@@ -1,10 +1,11 @@
 //! Level replacement, carry validation and settlement of a proposed move.
 
 use super::{
-    BTreeMap, BuildingState, BuildingType, DataError, Date, LevelGroup, LevelRecord, PlaceState,
-    PopState, Rules, add_counter_units, definition, derive_level_sums, is_land, level_claim,
-    level_job_pools, missing_data, monthly_forecast_values, seasonal_accounts, settle_overflow,
-    settle_sex_jobs, switching_heads_for, trim_and_rank_jobs_for_days,
+    BTreeMap, BuildingState, BuildingType, DataError, Date, Day, LevelGroup, LevelRecord,
+    PlaceState, PopState, Rules, add_counter_units, definition, derive_level_sums, fill_emptied,
+    is_land, level_claim, level_job_pools, missing_data, monthly_forecast_values,
+    seasonal_accounts, settle_overflow, settle_sex_jobs, switching_heads_for,
+    trim_and_rank_jobs_for_days,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -257,7 +258,8 @@ fn replace_levels_owned(
     building.method_levels = counts;
     let new_working = crate::working_method_levels(building)?;
     validate_carries_across_levels(rules, building, def, &old_working, &new_working)?;
-    let forecast = if let Some(mut snapshot) = forecast_place {
+    let mut rest = forecast_place;
+    let forecast = if let Some(snapshot) = &mut rest {
         snapshot.prices_milli.clear();
         snapshot.prices_milli.extend_from_slice(prices);
         snapshot.supply_year = year;
@@ -271,7 +273,7 @@ fn replace_levels_owned(
             std::mem::swap(context.trade, &mut snapshot.trade);
         }
         let values =
-            monthly_forecast_values(rules, &snapshot, building_index, def, month, days, quality);
+            monthly_forecast_values(rules, snapshot, building_index, def, month, days, quality);
         if lend_trade && let Some(context) = &mut settlement {
             std::mem::swap(context.trade, &mut snapshot.trade);
         }
@@ -281,11 +283,12 @@ fn replace_levels_owned(
     } else {
         None
     };
+    let mut emptied = None;
     if let Some(context) = settlement.filter(|_| {
         pops.iter()
             .any(|pop| !pop.disease_state.diseases.is_empty())
     }) {
-        settle_sex_jobs(
+        emptied = settle_sex_jobs(
             rules,
             prices,
             pops,
@@ -323,6 +326,19 @@ fn replace_levels_owned(
     let (suitability, grazing) = derive_level_sums(rules, def, &building.level_records)?;
     building.method_suitability = suitability;
     building.herd_grazing_sums = grazing;
+    if let Some(snapshot) = &mut rest {
+        let day = Day {
+            year: year.max(1),
+            month,
+            quality: Some(quality),
+        };
+        std::mem::swap(buildings, &mut snapshot.buildings);
+        std::mem::swap(pops, &mut snapshot.pops);
+        let filled = fill_emptied(rules, snapshot, building_index, prices, &day, emptied);
+        std::mem::swap(pops, &mut snapshot.pops);
+        std::mem::swap(buildings, &mut snapshot.buildings);
+        filled?;
+    }
     Ok(())
 }
 

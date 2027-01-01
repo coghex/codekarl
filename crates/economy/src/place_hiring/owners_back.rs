@@ -130,6 +130,7 @@ impl OwnersTurn<'_> {
                 offer: 0,
                 pass,
                 carry: &carry,
+                placed: Some((self.destination, &*self.ledger)),
             },
         )?;
         let Some(selected) = selected else {
@@ -150,6 +151,10 @@ impl OwnersTurn<'_> {
                 degree_hours: 0,
             },
         )?;
+        // They are workers like any other from now on, and a better job may still take them.
+        let sex = selected.choice.sex;
+        self.ledger
+            .unmark(self.destination, pop, self.building, &self.pool.job.id, sex)?;
         Ok(true)
     }
 }

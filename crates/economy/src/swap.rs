@@ -3,11 +3,9 @@
 //! The noon market core itself lives in [`crate::market`] (CK-473).
 
 use crate::food_lots::PlaceFood;
-#[cfg(test)]
-use crate::pop_target_from_food;
 use crate::{
     DataError, EconomyState, PlaceState, Rules, comfort_groups, fuel, live_species, missing_data,
-    pop_market_holding, trade,
+    pop_market_holding, pop_target_from_food, trade,
 };
 use std::collections::BTreeMap;
 
@@ -279,13 +277,14 @@ pub(crate) struct Book {
     pub(crate) target: Vec<Vec<u128>>,
     /// Per-pop sale floor kept separate from `target` when `CK-834` revises a home's first food.
     pub(crate) sale_floor: Option<Vec<Vec<u128>>>,
-    /// Per-pop comfort/group data kept only when the pop has `CK-799` first purchases (CK-834).
-    pub(crate) mend_contexts: Vec<Option<crate::budget::MendPopContext>>,
+    /// Per-pop comfort/group data kept only when the noon may order other food for the pop (CK-834, CK-874).
+    pub(crate) food_contexts: Vec<Option<crate::budget::FoodPopContext>>,
     pub(crate) holding: Vec<Vec<u128>>,
     /// Whether each pop holds less than [`FOOD_DAYS_KEPT`] days of food, counted once when the exchange begins (rule 18).
     pub(crate) hungry: Vec<bool>,
     fuel: Vec<Vec<Option<Position>>>,
-    fuel_prices: Vec<u64>,
+    /// The day's opening prices.
+    pub(crate) fuel_prices: Vec<u64>,
     pub(crate) funded: Option<Vec<Vec<crate::budget::Want>>>,
     /// What each pop could set aside for its wishes, at base prices, when the day's list was made.
     pub(crate) budgets: Vec<u128>,
@@ -454,7 +453,7 @@ impl Book {
             pops: place.pops.len(),
             target: Vec::with_capacity(rows),
             sale_floor: None,
-            mend_contexts: Vec::with_capacity(place.pops.len()),
+            food_contexts: Vec::with_capacity(place.pops.len()),
             holding: Vec::with_capacity(rows),
             hungry: Vec::with_capacity(rows),
             fuel: Vec::new(),
@@ -500,15 +499,23 @@ impl Book {
         for (pop_index, (pop, prep)) in place.pops.iter().zip(pop_preps).enumerate() {
             let hungry = prep.short_of_food;
             let groups = prep.groups;
-            let mend_context = (!prep.mends.is_empty()).then(|| crate::budget::MendPopContext {
-                comfort_targets: prep
-                    .comfort_targets
-                    .unwrap_or_else(|| vec![0; rules.goods.len()]),
-                group_members: (0..rules.goods.len())
-                    .map(|g| comfort_groups::group_of(&groups, g).is_some())
-                    .collect(),
-            });
-            book.mend_contexts.push(mend_context);
+            let food_context = if prep.mends.is_empty() && !prep.by_class {
+                None
+            } else {
+                let comfort = |good| pop_target_from_food(rules, pop, good, 0, hungry);
+                Some(crate::budget::FoodPopContext {
+                    comfort_targets: match prep.comfort_targets {
+                        Some(targets) => targets,
+                        None => (0..rules.goods.len())
+                            .map(comfort)
+                            .collect::<Result<_, _>>()?,
+                    },
+                    group_members: (0..rules.goods.len())
+                        .map(|g| comfort_groups::group_of(&groups, g).is_some())
+                        .collect(),
+                })
+            };
+            book.food_contexts.push(food_context);
             let mut store = vec![0; rules.goods.len()];
             for group in &groups {
                 for &(good, _) in &group.members {

@@ -128,7 +128,7 @@ fn apply_local_deferred(
             false,
             0,
         )?;
-        next_ledger.record_incoming_job(
+        next_ledger.record_placed(
             place_index,
             request.destination_pop,
             request.destination_building,
@@ -534,7 +534,7 @@ fn apply_remote_deferred(
             formed && index == 0,
             request.degree_hours,
         )?;
-        next_ledger.record_incoming_job(
+        next_ledger.record_placed(
             request.destination_place,
             destination_pop,
             request.destination_building,

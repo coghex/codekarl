@@ -88,11 +88,13 @@ receipts immutable outside the commands that own them.
    the unaffected approvals.
 5. **Accepted.** The manager publishes with `tools/ck batch publish BID`. The
    publisher locks and rechecks exact base, membership, captures, CI receipt,
-   reviews and issue state, then atomically advances the v2 pointer and
-   records the publication basis. Its gates are the authorization. `ck accept`
-   is removed. Verify the accepted IDs and receipt before announcing
-   completion. Only accepted work is project state. Keep failed and quarantined
-   groups visible.
+   reviews and issue state, and refuses a batch that was cancelled, rejected or
+   failed even if it was approved earlier (except finishing an interrupted
+   publication whose intent is already written). It then atomically advances
+   the v2 pointer and records the publication basis. Its gates are the
+   authorization. `ck accept` is removed. Verify the accepted IDs and receipt
+   before announcing completion. Only accepted work is project state. Keep
+   failed and quarantined groups visible.
 
 Workers hand off submissions to the manager and report them as awaiting review
 until a real acceptance receipt exists. The reviewer issues verdicts. The

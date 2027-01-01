@@ -144,7 +144,7 @@ impl PopDiet {
             }
             order
                 .into_iter()
-                .zip(class_diet(rules, profile, year)?.entries)
+                .zip(class_diet(rules, profile, year)?)
                 .map(|(named, entry)| DietEntry {
                     id: named.id,
                     kcal: entry.shortfall,
@@ -257,12 +257,13 @@ pub(super) fn diet_kcal(people: u64, days: u64) -> Result<u128, DataError> {
         .ok_or_else(|| missing_data("market.food".into(), "invalid class projection or overflow"))
 }
 
-/// What people with this diet eat of each of its entries in `total` kcal, when they know every good.
+/// What people with this diet eat of each of its entries in `total` kcal when they know every good, the goods of each in the order
+/// to buy them at the base prices.
 pub(super) fn class_diet(
     rules: &Rules,
     profile: &BTreeMap<String, u16>,
     total: u128,
-) -> Result<diet_classes::PreparedDiet, DataError> {
+) -> Result<Vec<diet_classes::Entry>, DataError> {
     let fail = || missing_data("market.food".into(), "invalid class projection or overflow");
     let knowledge = vec![
         diet_classes::Knowledge {
@@ -272,10 +273,18 @@ pub(super) fn class_diet(
         };
         rules.goods.len()
     ];
-    let prices = rules
-        .goods
-        .iter()
-        .map(|good| good.base_price)
-        .collect::<Vec<_>>();
-    diet_classes::prepare_diet(rules, profile, &knowledge, &prices, total, 0, 1000).ok_or_else(fail)
+    let of_goods = |read: fn(&crate::Good) -> u64| rules.goods.iter().map(read).collect::<Vec<_>>();
+    let prices = of_goods(|good| good.base_price);
+    let kcal = of_goods(|good| good.kcal);
+    let rates: Vec<_> = rules.goods.iter().map(|good| good.spoil_ppm).collect();
+    let diet = diet_classes::prepare_diet(rules, profile, &knowledge, &prices, total, 0, 1000)
+        .ok_or_else(fail)?;
+    let buying = diet.to_buy(&kcal, &rates, &prices).ok_or_else(fail)?;
+    let entries = diet.entries.into_iter().zip(buying);
+    Ok(entries
+        .map(|(entry, buy)| diet_classes::Entry {
+            members: buy.members,
+            ..entry
+        })
+        .collect())
 }

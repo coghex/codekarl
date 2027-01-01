@@ -455,12 +455,16 @@ class LocalCopies(unittest.TestCase):
 
         with mock.patch.object(pipeline, "_clonefile", refuse):
             self.ordinary("refused-after-the-database", "clonefile refused")
+        timeout_said = io.StringIO()
         with (  # Pijul itself would wait for this writer, so only the reason is looked at
             self.locks(fcntl.LOCK_EX),
-            mock.patch.object(lease, "WAIT", 0.1),
+            contextlib.redirect_stderr(timeout_said),
+            mock.patch.object(time, "monotonic", side_effect=[0.0, pipeline.DATABASE_WAIT + 1.0]),
             self.assertRaisesRegex(pipeline._NoFastCopy, "stayed locked"),
         ):
             pipeline._copy_database(self.source / ".pijul/pristine", self.made)
+        self.assertEqual(len(timeout_said.getvalue().splitlines()), 1)
+        self.assertIn("waiting up to 300 s for a Pijul database lock", timeout_said.getvalue())
         pijul(self.source, "move", "engine.txt", "moved.txt")
         self.ordinary("unrecorded-move", "reset")
         pijul(self.source, "reset")
@@ -705,6 +709,62 @@ class LocalCopies(unittest.TestCase):
         runner.join(timeout=5)
         self.assertFalse(runner.is_alive())
         self.assertEqual(run_result[0].stdout.strip(), "done")
+
+    def test_fast_copy_waits_past_five_seconds_for_database_lock(self) -> None:
+        held = threading.Event()
+        contended = threading.Event()
+        contended_at: list[float] = []
+        errors: list[BaseException] = []
+        pristine = self.source / ".pijul/pristine"
+        real_flock = fcntl.flock
+
+        def watch_flock(fd: int, op: int) -> None:
+            try:
+                real_flock(fd, op)
+            except BlockingIOError:
+                if not contended.is_set():
+                    contended_at.append(time.monotonic())
+                    contended.set()
+                raise
+
+        def writer() -> None:
+            try:
+                # Match `pijul status`: shared db.lock0 (so `_recorded` proceeds) and exclusive db.lock1.
+                with (
+                    (pristine / "db.lock0").open() as lock0,
+                    (pristine / "db.lock1").open() as lock1,
+                ):
+                    real_flock(lock0, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    real_flock(lock1, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    held.set()
+                    if not contended.wait(timeout=10):
+                        raise TimeoutError("_no_writer never observed database-lock contention")
+                    time.sleep(lease.WAIT + 0.3)
+            except BaseException as error:  # pragma: no cover - recorded for assertion below
+                errors.append(error)
+            finally:
+                held.set()
+
+        thread = threading.Thread(target=writer)
+        thread.start()
+        self.addCleanup(thread.join, timeout=10)
+        self.addCleanup(contended.set)
+        self.assertTrue(held.wait(timeout=5))
+        with (
+            mock.patch.object(pipeline, "pijul", side_effect=pijul) as commands,
+            mock.patch.object(fcntl, "flock", watch_flock),
+        ):
+            copy, said = self.copy("waited-for-writer")
+        finished_at = time.monotonic()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(len(contended_at), 1)
+        self.assertGreater(finished_at - contended_at[0], lease.WAIT)
+        self.assertEqual([c for c in commands.call_args_list if c.args[1] == "clone"], [])
+        self.assertEqual(len(said), 1)
+        self.assertIn("waiting up to 300 s for a Pijul database lock", said[0])
+        self.assertEqual(hashes(copy), hashes(self.source))
 
 
 if __name__ == "__main__":

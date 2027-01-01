@@ -1,6 +1,7 @@
 //! The whole-kcal test and its held food, meal and order cases.
 
 use super::*;
+use crate::diet_classes::orders::as_ranked;
 
 fn ck518_daily_use_assigns_trials_to_their_entries() {
     assert_eq!(split_trial_units(5, &[1, 1]), Some(vec![3, 2]));
@@ -94,6 +95,7 @@ fn ck518_trial_row_shares_each_entrys_remaining_keep_room() {
             other_kcal: &other,
             person_limits: &limits,
             entries: &entries,
+            buying: &as_ranked(&entries),
             trials: &trials,
         };
         assert_eq!(
@@ -244,6 +246,7 @@ fn conversion_shares_room_between_known_class_and_one_trial() {
         other_kcal: &other,
         person_limits: &limits,
         entries: &entries,
+        buying: &as_ranked(&entries),
         trials: &trials,
     };
     assert_eq!(
@@ -569,6 +572,7 @@ fn dairy_orders_five_buttermilk_when_milk_is_dearer_per_kcal() {
         other_kcal: &other,
         person_limits: &limits,
         entries: &prepared.entries,
+        buying: &as_ranked(&prepared.entries),
         trials: &prepared.targets.trials,
     })
     .unwrap()
@@ -624,6 +628,7 @@ fn prepared_overlapping_diet_orders_one_trial_and_counts_held_once() {
             other_kcal: &other,
             person_limits: &limits,
             entries: &prepared.entries,
+            buying: &as_ranked(&prepared.entries),
             trials: &prepared.targets.trials,
         })
         .unwrap()
@@ -778,6 +783,11 @@ fn the_wanting_of_food_works_in_whole_kcal() {
     fresh_food_counts_for_the_days_it_keeps();
     overlapping_entries_count_fresh_food_once_each_within_its_own_days();
     the_last_fresh_unit_earns_no_more_than_the_days_it_keeps();
+    ck874_calories_are_bought_by_price_alone();
+    ck874_what_is_held_goes_by_taste_and_what_is_bought_by_price();
+    ck874_a_class_is_ordered_again_by_what_is_on_offer();
+    ck874_a_second_order_keeps_the_trial_and_its_room();
+    ck874_a_second_order_keeps_to_the_days_that_food_keeps();
 }
 
 /// A thousand kcal of a class whose first member keeps two days at 100 kcal a day, and whose second is grain.
@@ -808,6 +818,7 @@ fn fresh_food_counts_for_the_days_it_keeps() {
             other_kcal: &other,
             person_limits: &limits,
             entries: &entries,
+            buying: &as_ranked(&entries),
             trials: &[],
         };
         let food = food_without_trials(&input, keep).unwrap();
@@ -836,6 +847,7 @@ fn fresh_food_counts_for_the_days_it_keeps() {
         };
         let tried = FoodConversion {
             entries: &entries,
+            buying: &as_ranked(&entries),
             trials: &trials,
             ..input
         };
@@ -862,6 +874,7 @@ fn the_last_fresh_unit_earns_no_more_than_the_days_it_keeps() {
         other_kcal: &[0, 0, 0],
         person_limits: &[1_000; 3],
         entries: &entries,
+        buying: &as_ranked(&entries),
         trials: &[],
     };
     let food = food_without_trials(&input, keep).unwrap();
@@ -889,6 +902,7 @@ fn the_last_fresh_unit_earns_no_more_than_the_days_it_keeps() {
     };
     let tried = FoodConversion {
         entries: &entries,
+        buying: &as_ranked(&entries),
         trials: &trials,
         ..input
     };
@@ -914,6 +928,7 @@ fn overlapping_entries_count_fresh_food_once_each_within_its_own_days() {
             other_kcal: &[100 * units, 0],
             person_limits: &[1_000; 2],
             entries: &entries,
+            buying: &as_ranked(&entries),
             trials: &[],
         };
         let food = food_without_trials(&input, keep).unwrap();
@@ -921,4 +936,187 @@ fn overlapping_entries_count_fresh_food_once_each_within_its_own_days() {
         // The second entry orders the fresh unit it still has room for.
         assert_eq!(food.orders, [u128::from(units == 2), 7]);
     }
+}
+
+fn ck874_calories_are_bought_by_price_alone() {
+    let max = u64::MAX;
+    let order = |kcal: &[u64], rates: &[u32], prices: &[u64]| {
+        let known: Vec<_> = (0..kcal.len()).collect();
+        buying_order(kcal, rates, prices, &known)
+    };
+    // Prices and calories at the top of their words are compared exactly.
+    assert_eq!(order(&[1, max], &[0, 0], &[max, max]), Some(vec![1, 0]));
+    assert_eq!(
+        order(&[max, max - 1], &[0, 0], &[max, max]),
+        Some(vec![0, 1])
+    );
+    // Of equal ones the first to spoil comes first, one that never spoils last, and then the earlier good.
+    assert_eq!(
+        order(
+            &[200, 100, 300, 100],
+            &[0, 1_000, 300_000, 0],
+            &[4, 2, 6, 2]
+        ),
+        Some(vec![2, 1, 0, 3])
+    );
+    assert_eq!(order(&[0], &[0], &[1]), None);
+}
+
+/// A gives 200 kcal for 4 and B for 5, and B tastes twice as good.
+fn ck874_what_is_held_goes_by_taste_and_what_is_bought_by_price() {
+    let kcal = [200, 200];
+    let rates = [0, 0];
+    let prices = [4, 5];
+    let member = |good: usize, factor_pm| Member {
+        good,
+        price: prices[good],
+        kcal: 200,
+        factor_pm,
+        known: true,
+    };
+    let members = rank_members(&[member(0, 1000), member(1, 2000)]).unwrap();
+    assert_eq!(members, [1, 0]);
+    let buying = [Purchase {
+        class: true,
+        members: buying_order(&kcal, &rates, &prices, &members).unwrap(),
+    }];
+    let food = |held: [u128; 2], lacks| {
+        let entries = [Entry {
+            shortfall: lacks,
+            share_ppm: 1_000_000,
+            members: members.clone(),
+        }];
+        let input = FoodConversion {
+            total: lacks,
+            kcal: &kcal,
+            held: &held,
+            other_kcal: &[0, 0],
+            person_limits: &[100; 2],
+            entries: &entries,
+            buying: &buying,
+            trials: &[],
+        };
+        let keep = KeepRoom {
+            rates: &rates,
+            daily: &[10],
+        };
+        let food = food_without_trials(&input, keep).unwrap();
+        (food.units, food.orders)
+    };
+    assert_eq!(food([1, 1], 200), (vec![0, 1], vec![0, 0]));
+    assert_eq!(food([0, 0], 200), (vec![0, 0], vec![1, 0]));
+    assert_eq!(food([1, 1], 1_000), (vec![1, 1], vec![3, 0]));
+    assert_eq!(food([0, 0], 1_000), (vec![0, 0], vec![5, 0]));
+}
+
+fn class_order(class: usize, good: usize, units: u128) -> FoodOrder {
+    let kind = FoodUseKind::Class(class);
+    FoodOrder { kind, good, units }
+}
+
+/// The room of entries that lack this much, each with the goods it buys, and whether it is a class.
+fn room_of(entries: &[(u128, u32, bool, &[usize])], daily: &[u128], limits: &[u128]) -> KnownRoom {
+    let (mut lacking, mut buying) = (Vec::new(), Vec::new());
+    for &(shortfall, share_ppm, class, members) in entries {
+        let members = members.to_vec();
+        buying.push(Purchase {
+            class,
+            members: members.clone(),
+        });
+        lacking.push(Entry {
+            shortfall,
+            share_ppm,
+            members,
+        });
+    }
+    let none = vec![0; entries.len()];
+    KnownRoom::new(&lacking, &buying, daily, &none, limits).unwrap()
+}
+
+fn ck874_a_class_is_ordered_again_by_what_is_on_offer() {
+    let room = room_of(&[(1_000, 0, true, &[0, 1])], &[10], &[100, 100]);
+    let order = |mut offers: [u128; 2]| {
+        let first = room.orders(&[200, 200], &[0, 0]).unwrap();
+        assert_eq!(first, [class_order(0, 0, 5)]);
+        let offer = OnOffer {
+            units: &mut offers,
+            first: &first,
+        };
+        room.orders_again(&[200, 200], &[0, 0], offer)
+            .unwrap()
+            .orders
+    };
+    let (a, b) = (
+        |units| class_order(0, 0, units),
+        |units| class_order(0, 1, units),
+    );
+    assert_eq!(order([2, 9]), [a(2), b(3)]);
+    assert_eq!(order([1, 9]), [a(1), b(4)]);
+    assert_eq!(order([0, 9]), [b(5)]);
+    assert_eq!(order([1, 1]), [a(1), b(1)]);
+    assert_eq!(order([0, 0]), []);
+
+    // Two classes with a good in common count each unit of it once.
+    let both = [(400, 0, true, &[0, 1][..]), (400, 0, true, &[0, 2])];
+    let room = room_of(&both, &[10, 10], &[100; 3]);
+    let kcal = [200; 3];
+    let first = room.orders(&kcal, &[0; 3]).unwrap();
+    assert_eq!(first, [class_order(0, 0, 2), class_order(1, 0, 2)]);
+    let mut units = [3, 9, 9];
+    let offer = OnOffer {
+        units: &mut units,
+        first: &first,
+    };
+    let again = room.orders_again(&kcal, &[0; 3], offer).unwrap().orders;
+    assert_eq!(
+        again,
+        [
+            class_order(0, 0, 2),
+            class_order(1, 0, 1),
+            class_order(1, 2, 1)
+        ]
+    );
+    assert_eq!(units, [0, 9, 8]);
+}
+
+fn ck874_a_second_order_keeps_the_trial_and_its_room() {
+    // Beside a trial, 900 kcal are left for a named good and a class of a cheap and a dear one, half each.
+    let entries = [
+        (450, 500_000, false, &[0][..]),
+        (450, 500_000, true, &[1, 2]),
+    ];
+    let kcal = [150, 100, 200];
+    let room = room_of(&entries, &[0, 0], &[50; 3]).beside_trials(900, false);
+    let first = room.orders(&kcal, &[0; 3]).unwrap();
+    let direct = FoodOrder {
+        kind: FoodUseKind::Direct,
+        good: 0,
+        units: 3,
+    };
+    assert_eq!(first, [direct, class_order(1, 1, 4)]);
+    // With one of the cheap on offer the rest is of the dear, and never above the room.
+    let mut units = [0, 1, 9];
+    let offer = OnOffer {
+        units: &mut units,
+        first: &first,
+    };
+    let again = room.orders_again(&kcal, &[0; 3], offer).unwrap().orders;
+    assert_eq!(again, [direct, class_order(1, 1, 1), class_order(1, 2, 1)]);
+}
+
+fn ck874_a_second_order_keeps_to_the_days_that_food_keeps() {
+    // The cheap one keeps a year, the next two days at 100 kcal a day, and the last a year.
+    let rates = [0, 300_000, 0];
+    let room = room_of(&[(1_000, 0, true, &[0, 1, 2])], &[100], &[100; 3]);
+    let kcal = [100; 3];
+    let first = room.orders(&kcal, &rates).unwrap();
+    assert_eq!(first, [class_order(0, 0, 10)]);
+    let mut units = [3, 9, 9];
+    let offer = OnOffer {
+        units: &mut units,
+        first: &first,
+    };
+    let again = room.orders_again(&kcal, &rates, offer).unwrap().orders;
+    let expected = [(0, 3), (1, 2), (2, 5)].map(|(good, units)| class_order(0, good, units));
+    assert_eq!(again, expected);
 }

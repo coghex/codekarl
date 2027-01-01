@@ -38,6 +38,38 @@ pub(super) fn trim_jobs(
     Ok(())
 }
 
+/// A job of a building and what a place in it makes in a month, none where that cannot be told.
+pub(super) struct RankedJob {
+    pub(super) id: String,
+    manager: bool,
+    /// Its position among the building's jobs as authored.
+    order: usize,
+    pub(super) value: Option<SignedFraction>,
+}
+
+impl RankedJob {
+    /// By management, then by value, a job without one last. The authored order does not count.
+    fn worth(&self, other: &Self) -> Ordering {
+        self.manager
+            .cmp(&other.manager)
+            .then_with(|| match (&self.value, &other.value) {
+                (Some(left), Some(right)) => left.cmp(right),
+                (left, right) => left.is_some().cmp(&right.is_some()),
+            })
+    }
+
+    /// Whether it is worth less than another job. Of two equal ones neither is.
+    pub(super) fn is_below(&self, other: &Self) -> bool {
+        self.worth(other) == Ordering::Less
+    }
+
+    /// The order in which jobs give a worker up: the least worth first, equal ones as authored.
+    pub(super) fn lowest_first(&self, other: &Self) -> Ordering {
+        self.worth(other).then_with(|| self.order.cmp(&other.order))
+    }
+}
+
+/// The building's jobs from the best to the least.
 #[expect(
     clippy::too_many_arguments,
     reason = "The rank pass uses the same frozen decision inputs for every job."
@@ -55,6 +87,30 @@ pub(super) fn ranked_jobs(
     forecast: Option<&[ExactRatio]>,
     waters: &crate::PlaceWaters,
 ) -> Result<Vec<String>, DataError> {
+    let ranked = job_values(
+        rules, pops, prices, building, def, owners, month, month_days, quality, forecast, waters,
+    )?;
+    Ok(ranked.into_iter().map(|job| job.id).collect())
+}
+
+/// As [`ranked_jobs`], with the value of each.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The rank pass uses the same frozen decision inputs for every job."
+)]
+pub(super) fn job_values(
+    rules: &Rules,
+    pops: &[PopState],
+    prices: &[u64],
+    building: &BuildingState,
+    def: &BuildingType,
+    owners: &[u64],
+    month: u8,
+    month_days: u64,
+    quality: &crate::FarmlandQuality,
+    forecast: Option<&[ExactRatio]>,
+    waters: &crate::PlaceWaters,
+) -> Result<Vec<RankedJob>, DataError> {
     let pools = building_job_pools(def, building)?;
     let recipe_values = if let Some(forecast) = forecast {
         forecast.to_vec()
@@ -108,19 +164,15 @@ pub(super) fn ranked_jobs(
                 best = Some(per_place);
             }
         }
-        ranked.push((pool.job.manager, order, pool.job.id.clone(), best));
+        ranked.push(RankedJob {
+            id: pool.job.id.clone(),
+            manager: pool.job.manager,
+            order,
+            value: best,
+        });
     }
-    ranked.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then_with(|| match (&a.3, &b.3) {
-                (Some(left), Some(right)) => right.cmp(left),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => Ordering::Equal,
-            })
-            .then_with(|| a.1.cmp(&b.1))
-    });
-    Ok(ranked.into_iter().map(|(_, _, id, _)| id).collect())
+    ranked.sort_by(|a, b| b.worth(a).then_with(|| a.order.cmp(&b.order)));
+    Ok(ranked)
 }
 
 #[cfg(test)]

@@ -629,6 +629,7 @@ fn ck519_shipped_five_day_stock_segments_reconcile() {
                 rules,
                 &mut state.economy,
                 &ck_economy::place_hour::Inputs {
+                    quality: &BTreeMap::new(),
                     named: &named,
                     temperature: &temperature,
                     seed: 42,

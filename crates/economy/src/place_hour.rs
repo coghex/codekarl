@@ -60,6 +60,8 @@ pub struct Inputs<'a> {
     pub named: &'a BTreeMap<String, Vec<Population>>,
     /// Place temperature in tenths of a degree Celsius.
     pub temperature: &'a BTreeMap<String, i64>,
+    /// Farmland by place, for a job that loses its last worker this hour.
+    pub quality: &'a BTreeMap<String, crate::FarmlandQuality>,
     /// Master game seed.
     pub seed: u64,
     /// The current game hour.
@@ -141,6 +143,13 @@ pub fn apply(
                     temperature,
                     Some(contracts),
                 )?;
+                let day = crate::switching::Day {
+                    year: date.year,
+                    month: date.month,
+                    quality: inputs.quality.get(&place.id),
+                };
+                let lost = crate::switching::LostJobs::between(place, &next);
+                crate::switching::fill_vacated_jobs(rules, &mut next, &lost, &day, |_, _, _, _| 0)?;
                 if let Some(joined) = estate_job_goods(rules, place, &next)? {
                     supper
                         .get_or_insert_with(|| economy.supper.clone())

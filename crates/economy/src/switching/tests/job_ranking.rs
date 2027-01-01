@@ -406,3 +406,134 @@ fn placement_skips_a_blocked_manager_and_promotes_to_fillable_job() {
             .contains_key("manager")
     );
 }
+
+/// CK-873: a building with one place each in `high`, `middle` and `low`, by value, and these people in them.
+fn staffed(at_work: &[(usize, &str)]) -> (Rules, PlaceState) {
+    let (rules, mut place, _) = ranked_transfer_fixture();
+    for pop in &mut place.pops {
+        pop.employment[0] = crate::Employment::default();
+    }
+    for &(pop, job) in at_work {
+        let entry = &mut place.buildings[0].employment[pop];
+        assert!(entry.add_sex_job(job, crate::population::Sex::Man, 1));
+        place.pops[pop].employment[0] = entry.clone();
+    }
+    (rules, place)
+}
+
+/// Fill these jobs after a loss, with so many in each job placed just before, and return who has which job.
+fn lose(rules: &Rules, place: &mut PlaceState, jobs: &[&str], placed: u64) -> Vec<(usize, String)> {
+    let workers = |place: &PlaceState| {
+        let rows = place.buildings[0].employment.iter();
+        rows.map(|entry| entry.workers).collect::<Vec<_>>()
+    };
+    let before = workers(place);
+    let mut lost = LostJobs::default();
+    for job in jobs {
+        lost.add(0, (*job).into());
+    }
+    let day = Day {
+        year: 768,
+        month: 1,
+        quality: None,
+    };
+    let placed = |_: usize, _: usize, _: &str, sex| match sex {
+        crate::population::Sex::Man => placed,
+        crate::population::Sex::Woman => 0,
+    };
+    fill_vacated_jobs(rules, place, &lost, &day, placed).unwrap();
+    assert_eq!(workers(place), before, "nobody is hired or dismissed");
+    let mut held = Vec::new();
+    for (pop, entry) in place.buildings[0].employment.iter().enumerate() {
+        assert_eq!(place.pops[pop].employment[0], *entry);
+        for (job, count) in &entry.jobs {
+            assert_eq!(entry.sex_jobs[job].men, *count);
+            held.extend((0..*count).map(|_| (pop, job.clone())));
+        }
+    }
+    held
+}
+
+fn held(rows: &[(usize, &str)]) -> Vec<(usize, String)> {
+    rows.iter().map(|&(pop, job)| (pop, job.into())).collect()
+}
+
+#[test]
+fn ck873_a_vacated_job_takes_one_worker_from_the_lowest_job_below_it() {
+    let (rules, mut place) = staffed(&[(0, "low"), (1, "middle")]);
+    assert_eq!(
+        lose(&rules, &mut place, &["high"], 0),
+        held(&[(0, "high"), (1, "middle")])
+    );
+    // The job that gave its worker is not filled in its turn, and nobody goes down.
+    assert_eq!(
+        lose(&rules, &mut place, &["low"], 0),
+        held(&[(0, "high"), (1, "middle")])
+    );
+    // A job that somebody still holds has not lost its last worker.
+    assert_eq!(
+        lose(&rules, &mut place, &["high", "middle"], 0),
+        held(&[(0, "high"), (1, "middle")])
+    );
+}
+
+#[test]
+fn ck873_a_lowest_job_without_an_eligible_worker_is_passed_over() {
+    let (rules, mut place) = staffed(&[(0, "low"), (1, "middle")]);
+    for (pop, need) in [(0, 1000), (1, 0)] {
+        place.pops[pop].consumption.necessities_pm = need;
+        place.pops[pop].consumption.food_part_pm = need;
+    }
+    let least = |pop: usize| {
+        let pop = &place.pops[pop];
+        crate::wages::pop_minimum_wage(&rules, &place.prices_milli, pop, &pop.kind).unwrap()
+    };
+    let (poor, modest) = (least(0), least(1));
+    assert!(poor > modest);
+    let offer = |place: &PlaceState, offer: u64| {
+        let mut place = place.clone();
+        place.buildings[0].wage_offers.insert("high".into(), offer);
+        place
+    };
+    let mut under = offer(&place, poor - 1);
+    assert_eq!(
+        lose(&rules, &mut under, &["high"], 0),
+        held(&[(0, "low"), (1, "high")])
+    );
+    // What a household needs is enough, whatever the lower job pays.
+    let mut equal = offer(&place, poor);
+    assert_eq!(
+        lose(&rules, &mut equal, &["high"], 0),
+        held(&[(0, "high"), (1, "middle")])
+    );
+}
+
+#[test]
+fn ck873_a_job_of_equal_value_gives_nobody() {
+    let (mut rules, mut place) = staffed(&[(1, "middle")]);
+    let mut farms = rules.buildings.iter_mut();
+    let farm = farms.find(|def| def.id == "farm").unwrap();
+    farm.methods[1].annual_output = farm.methods[0].annual_output.clone();
+    assert_eq!(
+        lose(&rules, &mut place, &["high"], 0),
+        held(&[(1, "middle")])
+    );
+}
+
+#[test]
+fn ck873_of_two_vacated_jobs_the_better_takes_the_only_worker() {
+    let (rules, mut place) = staffed(&[(0, "low")]);
+    let both = ["middle", "high"];
+    assert_eq!(lose(&rules, &mut place, &both, 0), held(&[(0, "high")]));
+    let (rules, mut place) = staffed(&[(0, "low"), (1, "low")]);
+    assert_eq!(
+        lose(&rules, &mut place, &both, 0),
+        held(&[(0, "high"), (1, "middle")])
+    );
+}
+
+#[test]
+fn ck873_whoever_took_the_lower_job_just_now_stays_in_it() {
+    let (rules, mut place) = staffed(&[(0, "low")]);
+    assert_eq!(lose(&rules, &mut place, &["high"], 1), held(&[(0, "low")]));
+}

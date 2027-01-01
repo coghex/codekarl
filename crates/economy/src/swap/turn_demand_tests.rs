@@ -78,7 +78,7 @@ fn fixture(goods: usize) -> Book {
         pops: 3,
         target: vec![vec![20; goods]; 3],
         sale_floor: None,
-        mend_contexts: Vec::new(),
+        food_contexts: Vec::new(),
         holding: vec![vec![30, 10, 0, 60, 8, 2, 90, 10]; 3],
         hungry: vec![false; 3],
         fuel: vec![vec![None; goods]; 3],
