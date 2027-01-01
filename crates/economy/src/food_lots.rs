@@ -20,7 +20,7 @@ pub(crate) struct FoodLots {
 }
 
 impl FoodLots {
-    fn empty(place: &PlaceState, goods: usize) -> Self {
+    pub(crate) fn empty(place: &PlaceState, goods: usize) -> Self {
         let pops = place.pops.len();
         Self {
             pops,
@@ -99,6 +99,12 @@ impl FoodLots {
     /// A household's units of a food in a building.
     pub(crate) fn of(&self, building: usize, pop: usize, good: usize) -> u64 {
         self.units[self.at(building, pop, good)]
+    }
+
+    /// All the units of a food in a building that are divided.
+    pub(crate) fn free(&self, building: usize, good: usize) -> Option<u64> {
+        let mut lots = (0..self.pops).map(|pop| self.of(building, pop, good));
+        lots.try_fold(0_u64, u64::checked_add)
     }
 
     /// Takes units that leave a building off their owner's lot.
@@ -196,14 +202,22 @@ impl FoodLots {
                     .ok_or_else(|| missing_data("market.food".into(), "food hold above its lot"))?;
             }
         }
+        for (building, good, units) in home.grain.in_buildings() {
+            let left = spare.get_mut(building).and_then(|row| row.get_mut(good));
+            let left = left.and_then(|left| {
+                *left = left.checked_sub(units)?;
+                Some(())
+            });
+            left.ok_or_else(|| missing_data("market.food".into(), "grain hold above its lot"))?;
+        }
         Ok(spare)
     }
 }
 
-/// Whether a good is divided and held as food.
+/// Whether a good is divided and held as food, grain that must be milled first included.
 pub(crate) fn is_market_food(rules: &Rules, live: &[Option<usize>], good: usize) -> bool {
     let item = &rules.goods[good];
-    item.kcal > 0 && live[good].is_none() && rules.fuel_supply(good) == 0
+    item.food_value() > 0 && live[good].is_none() && rules.fuel_supply(good) == 0
 }
 
 /// What a home's food target makes of all it has.
@@ -221,6 +235,9 @@ pub(crate) struct HomeFood {
     pub(crate) orders: Vec<diet_classes::FoodOrder>,
     /// What its classes had to order by, kept for live exchange where it orders for any.
     pub(crate) known: Option<Box<diet_classes::KnownRoom>>,
+    /// The unmilled grain that it keeps for its last resort and for the mill, by where it lies (CK-894). What it keeps in its own store and
+    /// accounts is among its targets too.
+    pub(crate) grain: crate::food_plan::Kept,
 }
 
 /// Every home's food at one moment, with what each can spare in the buildings.
@@ -372,7 +389,7 @@ impl PlaceFood {
         supply: &PlaceState,
         pop: usize,
         taste: Option<&TasteSnapshot<'_>>,
-        deductions: &[u64],
+        deductions: &[crate::home_goods::HomeParts],
     ) -> Result<Vec<Vec<u64>>, DataError> {
         let home = food_targets::home_food_with_deductions(
             rules,
@@ -383,6 +400,17 @@ impl PlaceFood {
             Some(deductions),
         )?;
         self.lots.spare(rules, pop, &home)
+    }
+
+    /// The lots that the homes were read against, as the store of a load.
+    pub(crate) fn store<'a>(&self, taste: Option<&TasteSnapshot<'a>>) -> FoodStore<'a> {
+        static NONE: Cultures = BTreeMap::new();
+        FoodStore {
+            lots: self.lots.clone(),
+            cultures: taste.map_or(&NONE, |taste| taste.cultures),
+            present: taste.map_or_else(Vec::new, |taste| taste.present.to_vec()),
+            latitude_e4: taste.and_then(|taste| taste.latitude_e4),
+        }
     }
 
     /// What all the owners together can part with of a food in a building.
@@ -404,7 +432,7 @@ impl FoodThen {
     pub(crate) fn of(rules: &Rules, supply: &PlaceState) -> Result<Self, DataError> {
         let goods = rules.goods.iter().enumerate();
         let foods: Vec<usize> = goods
-            .filter(|row| row.1.kcal > 0)
+            .filter(|row| row.1.food_value() > 0)
             .map(|row| row.0)
             .collect();
         let held = (0..supply.pops.len())

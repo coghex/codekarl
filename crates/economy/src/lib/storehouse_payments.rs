@@ -4,8 +4,8 @@ use super::{
     BTreeMap, BuildingState, CounterBuckets, DataError, EconomyState, GoodsMovements,
     IndexedParallelIterator, IntoParallelRefMutIterator, ParallelIterator, PlaceProductionLedger,
     PopState, ProductionLedger, Rules, WAGE_HISTORY_MONTHS, building_job_pools, contracts,
-    daily_production, food_credit, largest_remainder, missing_data, receive_pop,
-    record_stock_change, settle_overflow_credited, spoilage, staffed_job_days,
+    daily_production, food_credit, food_plan::AlmsDay, largest_remainder, missing_data,
+    receive_pop, record_stock_change, settle_overflow_credited, spoilage, staffed_job_days,
     storehouse_physical_stock_checked, sum_world_stock, total_stored_goods, value_at_price, wages,
 };
 
@@ -61,6 +61,7 @@ pub(super) fn pay_storehouse_fee_with_locks(
 ) -> Result<(), DataError> {
     pay_storehouse_fee_traced(
         rules,
+        &AlmsDay::Held,
         place_id,
         prices_milli,
         month_index,
@@ -82,6 +83,7 @@ pub(super) fn pay_storehouse_fee_with_locks(
 )]
 fn pay_storehouse_fee_traced(
     rules: &Rules,
+    alms: &AlmsDay,
     place_id: &str,
     prices_milli: &[u64],
     month_index: usize,
@@ -310,6 +312,7 @@ fn pay_storehouse_fee_traced(
         if !overflow.is_empty() {
             settle_overflow_credited(
                 rules,
+                alms,
                 pops,
                 buildings,
                 building_index,
@@ -483,6 +486,7 @@ pub(super) fn charge_storehouse_fees_traced(
                 {
                     let (paid, received) = pay_storehouse_fee_traced(
                         rules,
+                        &AlmsDay::of(rules, place)?,
                         &place.id,
                         &place.prices_milli,
                         month_index,

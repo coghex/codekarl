@@ -62,6 +62,8 @@ pub struct PlaceState {
     /// opening's last hiring has shared it out among the final owners (CK-775). Empty after that, and never saved.
     #[doc(hidden)]
     pub opening_food: Vec<(usize, BTreeMap<String, u64>)>,
+    /// The supper already eaten today and the flour on its way, as a view of other records. Never saved (CK-894).
+    pub food_day: crate::food_plan::FoodDay,
 }
 
 // The trace digest uses this stable representation; derived memoization is not state.

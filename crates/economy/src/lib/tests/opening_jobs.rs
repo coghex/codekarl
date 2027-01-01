@@ -500,6 +500,7 @@ fn starting_state_fills_jobs_without_monthly_limits() {
             trade: PlaceTrade::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            food_day: food_plan::FoodDay::default(),
             salted_meat_orders: 0,
             security: security::PlaceRecord {
                 violence: security::ViolenceRecord::for_month(1, 10),

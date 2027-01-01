@@ -1,9 +1,16 @@
 //! A household plans its food to the leanest month until the next harvest (CK-786).
 
 use super::*;
+use crate::Rules;
 use crate::food_energy::{
     FoodEnergyRules, YearFood, food_target, requested_intake, sustainability,
 };
+use crate::food_plan::{
+    Delivery, Gap, GrainPlace, GrainSource, GrainUse, HomePlan, Lot, Wear,
+    runs::Run,
+    tests::{OAT_MEAL, marked},
+};
+use ck_sim::exact_ratio::ExactRatio;
 
 /// A day of a household's burn, in kcal.
 const DAY: u64 = 1_000;
@@ -37,7 +44,11 @@ fn plan(
     today: CalendarDay,
     cargoes: &[Cargo],
 ) -> FoodAhead {
-    let records = Records { received, paid };
+    let records = Records {
+        received,
+        paid,
+        milled: None,
+    };
     FoodAhead::build(today, &records, 0, records.still_to_come(), cargoes).unwrap()
 }
 
@@ -164,7 +175,7 @@ fn food_paid_out_is_gone_by_its_point_and_no_food_is_below_nothing() {
 fn a_cargo_feeds_no_day_before_it_comes() {
     let cargo = |arrives| {
         [Cargo {
-            kcal: u128::from(100 * DAY),
+            kcal: i128::from(100 * DAY),
             arrives,
         }]
     };
@@ -177,7 +188,7 @@ fn a_cargo_feeds_no_day_before_it_comes() {
     // With no arrival known it counts from now, and there is no point in the month.
     let unknown = plan(&paid, &none, today, &cargo(None));
     assert_eq!(unknown.points.len(), MONTH_ENDS);
-    assert_eq!(unknown.points[0].cargo, u128::from(100 * DAY));
+    assert_eq!(unknown.points[0].cargo, i128::from(100 * DAY));
     assert_eq!(leanest(&unknown, 15), (15 + 100 + 11 * 100, 396));
 
     // October's other days brought 30 last year. 28 of those days are over by the 29th; the first is none of them.
@@ -213,7 +224,7 @@ fn a_cargo_feeds_no_day_before_it_comes() {
     );
     assert_eq!(first.points.len(), MONTH_ENDS);
     assert_eq!(first.points[0].cargo, 0);
-    assert_eq!(first.points[1].cargo, u128::from(100 * DAY));
+    assert_eq!(first.points[1].cargo, i128::from(100 * DAY));
 }
 
 /// A trip home with iron, or with nothing, gives a household no day to look to (CK-786).
@@ -267,7 +278,7 @@ fn a_forecast_row_reads_as_that_days_meal_will() {
     let none = FoodHistory::default();
     // On 15 September a home that burns and eats 20 a day holds 320, so nothing on the 30th.
     let today = day(768, 9, 15);
-    let row = |other: u64, cargoes: &[(u128, CalendarDay)]| {
+    let row = |other: u64, cargoes: &[(i128, CalendarDay)]| {
         let mut year = YearFood {
             first: [10_000; 12],
             ..YearFood::default()
@@ -284,6 +295,7 @@ fn a_forecast_row_reads_as_that_days_meal_will() {
         let records = Records {
             received: &received,
             paid: &none,
+            milled: None,
         };
         let rows = first_days(&records, cargoes.clone(), today, 20, 20, 320).unwrap();
         assert_eq!(rows.len(), 12);
@@ -296,7 +308,8 @@ fn a_forecast_row_reads_as_that_days_meal_will() {
         let (home, on_the_way): (Vec<_>, Vec<_>) = cargoes
             .into_iter()
             .partition(|cargo| cargo.arrives.unwrap() < october);
-        let held = 310 + home.iter().map(|cargo| cargo.kcal).sum::<u128>();
+        let held = 310 + home.iter().map(|cargo| cargo.kcal).sum::<i128>();
+        let held = u128::try_from(held).unwrap();
         let point = plan(&received, &none, october, &on_the_way);
         let point = point.leanest(held).unwrap();
         let meal = sustainability(point.food, 20 * u128::from(point.days)).unwrap();
@@ -341,6 +354,7 @@ fn the_morning_of_a_first_before_its_payday_is_the_last_day_of_the_month_before(
     let records = Records {
         received: &received,
         paid: &received,
+        milled: None,
     };
     let date = |year, month, day| Date {
         year,
@@ -371,6 +385,7 @@ fn the_morning_of_a_first_before_its_payday_is_the_last_day_of_the_month_before(
     let records = Records {
         received: &turned,
         paid: &turned,
+        milled: None,
     };
     assert_eq!(record_day(&records, date(769, 1, 1)), Some(day(769, 1, 1)));
 }
@@ -413,7 +428,7 @@ fn first_days_from_whole_plans(
         on_the_way = later;
         let coming = month.first.plus(month.other).unwrap().net().unwrap();
         let eaten = i128::from(daily_eaten) * (i128::from(end.day - from.day) + 1);
-        let home = i128::try_from(arrived(&home, end).unwrap()).unwrap();
+        let home = arrived(&home, end).unwrap();
         holding = (holding + coming + home - eaten).max(0);
         from = from.next_month().unwrap();
         month = records.month(after);
@@ -448,6 +463,7 @@ fn the_years_forecast_is_that_of_the_whole_plan_of_every_first_day() {
         let records = Records {
             received: &received,
             paid: &paid,
+            milled: None,
         };
         // Leap years and common ones, and the calendar's first morning.
         let year = [0, 767, 768, 1_100][case % 4];
@@ -462,7 +478,7 @@ fn the_years_forecast_is_that_of_the_whole_plan_of_every_first_day() {
                 }
                 arrives.day = u8::try_from(1 + below(28)).unwrap();
                 Cargo {
-                    kcal: u128::from(below(200_000)),
+                    kcal: i128::from(below(200_000)),
                     arrives: (below(4) > 0).then_some(arrives),
                 }
             })
@@ -479,4 +495,178 @@ fn the_years_forecast_is_that_of_the_whole_plan_of_every_first_day() {
     }
     // The cases hold every kind of household.
     assert!(with_cargo > 500 && empty > 1_000 && fed > 1_000);
+}
+
+// ---- Grain that must be milled (CK-894) ----
+
+/// What the people of the examples burn in a day. Half of it is a bushel of oats.
+const BURN: u64 = 81_200;
+const BUSHEL: u128 = 40_600;
+
+/// Days on end with this much food coming in on each.
+fn even(days: u64, kcal: i128) -> Runs {
+    Runs(vec![Run {
+        days,
+        first: 0,
+        spread: kcal * i128::from(days),
+    }])
+}
+
+/// A home with so much ready food and so many bushels of oats, which lose nothing.
+fn home(rules: &Rules, ready: u64, runs: Runs, oats: u64) -> HomePlan {
+    let good = crate::fixtures::good(rules, "oats");
+    let lot = Lot::sure(oats, rules.goods[good].food_value(), Wear::default(), 0);
+    assert_eq!(u128::from(lot.value), BUSHEL);
+    HomePlan::for_test(BURN, ready, runs, good, lot)
+}
+
+/// The bushels that it keeps for its last resort, and those that are free.
+fn kept(home: &HomePlan) -> (u64, u64) {
+    let rows = home.grain().unwrap();
+    assert_eq!(rows.len(), 1);
+    (rows[0].own_food_only, rows[0].free)
+}
+
+/// Bags of oat meal from so many bushels, five of a bushel, for the meals from this day on.
+fn bags(rules: &Rules, by: u32, oats: u64) -> Delivery {
+    let good = crate::fixtures::good(rules, "oats");
+    let source = GrainSource {
+        pop: 0,
+        at: GrainPlace::Store,
+        good,
+    };
+    Delivery {
+        pop: 0,
+        good: crate::fixtures::good(rules, OAT_MEAL),
+        bags: oats * 5,
+        by,
+        grain: vec![GrainUse {
+            source,
+            units: ExactRatio::from(oats),
+        }],
+    }
+}
+
+#[test]
+fn ck894_a_home_keeps_a_bushel_for_each_day_without_food() {
+    let rules = marked();
+    let none = || even(30, 0);
+    assert_eq!(kept(&home(&rules, 0, none(), 100)), (30, 70));
+    // Ten whole days of ready food.
+    assert_eq!(kept(&home(&rules, 812_000, none(), 100)), (20, 80));
+    // It has twelve only, and the other days stay without.
+    let poor = home(&rules, 0, none(), 12);
+    assert_eq!(kept(&poor), (12, 0));
+    assert_eq!(poor.uncovered().unwrap(), 18 * BUSHEL);
+    // What comes in every day counts, but more than half on one day saves nothing for another.
+    assert_eq!(kept(&home(&rules, 0, even(30, 50_000), 100)), (0, 100));
+    assert_eq!(kept(&home(&rules, 0, even(30, 30_000), 100)), (8, 92));
+    let mut late = none();
+    late.add(20, 30 * i128::from(BURN)).unwrap();
+    assert_eq!(kept(&home(&rules, 0, late, 100)), (20, 80));
+}
+
+#[test]
+fn ck894_the_grain_for_the_mill_is_not_free_and_feeds_nobody_twice() {
+    let rules = marked();
+    let mut plan = home(&rules, 0, even(30, 0), 100);
+    let order = bags(&rules, 0, 80);
+    assert_eq!(plan.accept(&rules, &order).unwrap(), Some(order));
+    // Its four hundred bags are forty days of food. The eighty bushels are spoken for, and only the other twenty are free.
+    assert_eq!(kept(&plan), (0, 20));
+    assert_eq!(plan.gaps(30).unwrap(), []);
+    // A second order finds the twenty and no more, and a third nothing.
+    let taken = plan.accept(&rules, &bags(&rules, 0, 50)).unwrap();
+    assert_eq!(taken, Some(bags(&rules, 0, 20)));
+    assert_eq!(kept(&plan), (0, 0));
+    assert_eq!(plan.accept(&rules, &bags(&rules, 0, 1)).unwrap(), None);
+}
+
+#[test]
+fn ck894_the_meals_before_the_first_bag_come_first() {
+    let mut rules = marked();
+    let meal = crate::fixtures::good(&rules, OAT_MEAL);
+    rules.goods[meal].spoil_ppm = 0;
+    let rules = rules.clone();
+    let mut plan = home(&rules, 0, even(30, 0), 100);
+    let order = bags(&rules, 5, 25);
+    assert_eq!(plan.accept(&rules, &order).unwrap(), Some(order));
+    // Five days before the bags, then twelve days and a half of them, and twelve days after.
+    assert_eq!(kept(&plan), (17, 58));
+    let gap = |from, days, kcal| Gap { from, days, kcal };
+    let all = [
+        gap(0, 5, BUSHEL * 10),
+        gap(17, 1, BUSHEL),
+        gap(18, 12, BUSHEL * 24),
+    ];
+    let whole = |gaps: &[Gap]| gaps.iter().map(|gap| gap.kcal).sum::<u128>();
+    let gaps = plan.gaps(30).unwrap();
+    assert_eq!(whole(&gaps), whole(&all));
+    assert!(
+        all.iter()
+            .all(|gap| gaps.iter().any(|it| it.from == gap.from))
+    );
+    // Rows only where the days change, however long the plan is.
+    let rows = [30, 365].map(|days| {
+        let gaps = home(&rules, 0, even(days, 0), 100).gaps(days).unwrap();
+        assert_eq!(whole(&gaps), BUSHEL * 2 * u128::from(days));
+        gaps.len()
+    });
+    assert!(rows[0] == rows[1] && rows[0] <= 3, "{rows:?}");
+    // With twenty bushels the mill gets what the five days leave.
+    let mut plan = home(&rules, 0, even(30, 0), 20);
+    let taken = plan.accept(&rules, &bags(&rules, 5, 25)).unwrap();
+    assert_eq!(taken, Some(bags(&rules, 5, 15)));
+    assert_eq!(kept(&plan), (5, 0));
+    assert_eq!(plan.uncovered().unwrap(), 17 * BUSHEL);
+}
+
+#[test]
+fn ck894_the_grain_lasts_to_the_end_of_the_harvest_month() {
+    let mut rules = marked();
+    let days = |rules: &Rules, month, day| {
+        let date = Date {
+            year: 768,
+            month,
+            day,
+            hour: 12,
+        };
+        harvest_month_end(rules, date).unwrap().0
+    };
+    // The tools' half a year is no rule here.
+    assert_eq!(
+        [(9, 1), (9, 30), (8, 31)].map(|(m, d)| days(&rules, m, d)),
+        [30, 1, 31]
+    );
+    assert_eq!(days(&rules, 10, 9), 357);
+    // A month later in the year, the same home keeps a month more.
+    let harvest = rules.seasons.get_mut("grain").unwrap();
+    harvest.rotate_right(1);
+    let rules = rules.clone();
+    assert_eq!(
+        [(9, 1), (10, 31), (11, 1)].map(|(m, d)| days(&rules, m, d)),
+        [61, 1, 365]
+    );
+    let [early, late] = [30, 61].map(|days| kept(&home(&rules, 0, even(days, 0), 100)));
+    assert_eq!((early, late), ((30, 70), (61, 39)));
+}
+
+#[test]
+fn ck894_what_it_keeps_for_long_covers_its_losses_too() {
+    let rules = marked();
+    let oats = crate::fixtures::good(&rules, "oats");
+    let rate = rules.goods[oats].spoil_ppm;
+    let value = rules.goods[oats].food_value();
+    let lot = Lot::sure(
+        1_000,
+        value,
+        Wear {
+            rate,
+            ..Wear::default()
+        },
+        rate,
+    );
+    let plan = HomePlan::for_test(BURN, 0, even(365, 0), oats, lot);
+    // Half of 365 bushels lie for the year on average. Counted noon by noon, with what each bushel takes along, eight of them are lost.
+    assert_eq!(kept(&plan), (373, 627));
 }

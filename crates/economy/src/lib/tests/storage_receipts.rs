@@ -199,7 +199,16 @@ fn surplus_fills_owned_buildings_then_granaries_then_barns() {
     let granary = make_storage("granary", "raised_timber");
     let mut buildings = vec![farm, barn, granary];
     assert_eq!(
-        route_pop_surplus(&rules, &mut pops, &mut buildings, 0, oats, 2_000).unwrap(),
+        route_pop_surplus(
+            &rules,
+            &food_plan::AlmsDay::default(),
+            &mut pops,
+            &mut buildings,
+            0,
+            oats,
+            2_000
+        )
+        .unwrap(),
         0
     );
     assert_eq!(buildings[0].stock[oats], original_farm + 10);
@@ -234,7 +243,16 @@ fn ck821_surplus_enters_a_workshop_or_camp_only_if_it_has_use_for_it() {
         place.pops[1].employment = vec![Employment::default()];
         let good = good_at(&rules, id);
         let mut buildings = vec![building];
-        route_pop_surplus(&rules, &mut place.pops, &mut buildings, 0, good, 4).unwrap();
+        route_pop_surplus(
+            &rules,
+            &food_plan::AlmsDay::default(),
+            &mut place.pops,
+            &mut buildings,
+            0,
+            good,
+            4,
+        )
+        .unwrap();
         assert_eq!(buildings[0].stock[good], enters, "{kind} {id}");
         if kind == "smithy" && id == "oats" {
             // Two places have 200 litres beside the room for the tools. 500 pounds of iron leave 100 of them, for 166 pounds of bone.
@@ -243,8 +261,16 @@ fn ck821_surplus_enters_a_workshop_or_camp_only_if_it_has_use_for_it() {
             for (id, enters) in [("bone", 166), ("iron_tools", 100), ("hardwood", 4)] {
                 let good = good_at(&rules, id);
                 let offered = if id == "bone" { 200 } else { enters };
-                route_pop_surplus(&rules, &mut place.pops, &mut buildings, 0, good, offered)
-                    .unwrap();
+                route_pop_surplus(
+                    &rules,
+                    &food_plan::AlmsDay::default(),
+                    &mut place.pops,
+                    &mut buildings,
+                    0,
+                    good,
+                    offered,
+                )
+                .unwrap();
                 assert_eq!(buildings[0].stock[good], enters, "{id} beside iron");
             }
         }
@@ -282,7 +308,17 @@ fn ck821_what_a_smithy_refuses_goes_on_with_its_age_or_is_lost_once() {
         let mut age = spoilage::Ages::default();
         age.set(key, 500);
         let (pops, buildings) = (&mut place.pops, &mut place.buildings);
-        let lost = route_pop_surplus_aged(&rules, pops, buildings, 0, good, 1, &mut age).unwrap();
+        let lost = route_pop_surplus_aged(
+            &rules,
+            &food_plan::AlmsDay::default(),
+            pops,
+            buildings,
+            0,
+            good,
+            1,
+            &mut age,
+        )
+        .unwrap();
         assert_eq!(buildings[smithy].stock[good], 0, "{id}");
         assert_eq!(pops[1].stock[good] - before, u64::from(ready), "{id}");
         assert_eq!(lost, u64::from(!ready), "{id}");
@@ -402,7 +438,16 @@ fn surplus_prefers_the_larger_storage_owner_share() {
     let mut buildings = vec![shared, inherited];
     let oats = good_at(&rules, "oats");
     assert_eq!(
-        route_pop_surplus(&rules, &mut pops, &mut buildings, 0, oats, 100).unwrap(),
+        route_pop_surplus(
+            &rules,
+            &food_plan::AlmsDay::default(),
+            &mut pops,
+            &mut buildings,
+            0,
+            oats,
+            100
+        )
+        .unwrap(),
         0
     );
     assert_eq!(buildings[0].stock[oats], 0);

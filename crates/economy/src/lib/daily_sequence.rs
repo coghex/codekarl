@@ -179,6 +179,7 @@ fn run_daily_economy_attempt(
     for place in &mut next.places {
         let opening = total_stored_goods(rules, place)?;
         let losses = spoilage::spoil_place(rules, place, &mut next.contracts)?;
+        crate::food_plan::renew(rules, place, &next.contracts)?;
         let closing = total_stored_goods(rules, place)?;
         let segment = daily_ledger::Segment {
             phase: daily_ledger::Phase::Spoilage,
@@ -1039,6 +1040,7 @@ fn run_daily_economy_attempt(
         let before = total_stored_goods(rules, place)?;
         let locks = contracts::PlaceEstateLocks::snapshot(place, &next.contracts)
             .ok_or_else(|| missing_data("trade.estate".into(), "invalid estate locks"))?;
+        crate::food_plan::tell(rules, place, &locks);
         trade::start_ready_with_locks(rules, place, &mut next.trade, now, true, &locks)?;
         start_segments.push(
             daily_ledger::unchanged(

@@ -495,9 +495,11 @@ pub(super) fn monthly_production(
             )?;
             pending_overflow.extend(overflow);
         }
+        let alms = crate::food_plan::AlmsDay::of(rules, place)?;
         for (building_index, good_index, contributions) in pending_overflow {
             settle_overflow_credited(
                 rules,
+                &alms,
                 &mut place.pops,
                 &mut place.buildings,
                 building_index,
@@ -595,6 +597,7 @@ pub(super) fn monthly_production(
         }
         let locks = contracts::PlaceEstateLocks::snapshot(place, &next.contracts)
             .ok_or_else(|| missing_data("production.estate".into(), "invalid estate locks"))?;
+        crate::food_plan::tell(rules, place, &locks);
         let scale = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
         let quality_pm = quality_by_place.get(&place.id).unwrap_or(&scale);
         for building_index in 0..place.buildings.len() {

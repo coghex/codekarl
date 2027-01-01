@@ -171,7 +171,7 @@ impl RulesClassIndex {
         let mut caloric_fuel_candidates = Vec::new();
         let mut market_foods = Vec::new();
         for good in 0..rules.goods.len() {
-            if rules.goods[good].kcal > 0 && live[good].is_none() {
+            if rules.goods[good].food_value() > 0 && live[good].is_none() {
                 caloric_non_animal.push(good);
                 let fuel_zero = rules.goods[good].category_supplied("fuel", 1) == 0;
                 if is_fuel[good] {

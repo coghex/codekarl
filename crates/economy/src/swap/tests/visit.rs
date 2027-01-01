@@ -880,6 +880,7 @@ fn free_unsold_food_follows_raw_need_without_spending_buy_orders() {
             estate_locks: None,
             rules: &rules,
             accounts: false,
+            kept: crate::food_plan::Kept::default(),
         };
         let mut flow = MarketStockFlow::new(rules.goods.len());
         let mut age = crate::spoilage::Ages::default();

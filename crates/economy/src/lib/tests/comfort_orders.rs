@@ -144,6 +144,7 @@ fn luxury_dominant_comfort_want_uses_the_larger_tier_target() {
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        food_day: food_plan::FoodDay::default(),
         salted_meat_orders: 0,
     };
     assert_eq!(tier_target_units(&rules, "clergy", 10, mead, 1), Ok(22));
@@ -237,6 +238,7 @@ fn comfort_goods_use_the_same_target_for_pop_buys_and_sells() {
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            food_day: food_plan::FoodDay::default(),
             salted_meat_orders: 0,
         };
         place.pops[0].cells.men.adults = 10;
@@ -514,6 +516,7 @@ fn pop_comfort_orders_subtract_pop_storehouse_accounts_once() {
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        food_day: food_plan::FoodDay::default(),
         salted_meat_orders: 0,
     };
     assert_account_order_targets(&rules, &place);

@@ -91,6 +91,13 @@ impl MealRecord {
 }
 
 impl EconomyState {
+    /// Tells every place the hour of the last completed supper, for its homes' food plans (CK-894).
+    pub(crate) fn tell_supper(&mut self) {
+        for place in &mut self.places {
+            place.food_day.supper = self.supper.last_completed;
+        }
+    }
+
     /// The hour of the last completed supper, or `None` before the campaign's first.
     #[must_use]
     pub fn last_supper(&self) -> Option<u64> {

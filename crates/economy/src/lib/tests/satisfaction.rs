@@ -201,6 +201,7 @@ fn monthly_satisfaction_drift_runs_on_day_one_only() {
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            food_day: food_plan::FoodDay::default(),
             salted_meat_orders: 0,
         }],
         trade: TradeCounters::default(),
@@ -257,6 +258,7 @@ fn missing_ticking_rate_is_refused_by_good_name() {
         .ticking_rates_million
         .insert("herbs".to_owned(), BTreeMap::new());
     rules.goods.push(Good {
+        unmilled_kcal: 0,
         spoil_ppm: 0,
         category: "grain".to_owned(),
         learn_pm: 50,
@@ -353,6 +355,7 @@ fn missing_ticking_rate_is_refused_by_good_name() {
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            food_day: food_plan::FoodDay::default(),
             salted_meat_orders: 0,
         }],
         trade: TradeCounters::default(),
@@ -379,6 +382,7 @@ fn missing_ticking_rate_is_refused_by_good_name() {
 fn zero_hunger_tick_spends_goods_and_contributes_tier_benefits() {
     let mut rules = tiny_rules();
     rules.goods.push(Good {
+        unmilled_kcal: 0,
         spoil_ppm: 0,
         category: "grain".to_owned(),
         learn_pm: 50,
@@ -478,6 +482,7 @@ fn zero_hunger_tick_spends_goods_and_contributes_tier_benefits() {
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            food_day: food_plan::FoodDay::default(),
             salted_meat_orders: 0,
         }],
         trade: TradeCounters::default(),
@@ -547,6 +552,7 @@ fn wool_and_hides_are_held_without_ticking_or_niceties() {
     let mut rules = tiny_rules();
     for id in ["wool", "hides"] {
         rules.goods.push(Good {
+            unmilled_kcal: 0,
             spoil_ppm: 0,
             category: "grain".to_owned(),
             learn_pm: 50,
@@ -643,6 +649,7 @@ fn wool_and_hides_are_held_without_ticking_or_niceties() {
             security: security::PlaceRecord::default(),
             dug_ground: Vec::new(),
             opening_food: Vec::new(),
+            food_day: food_plan::FoodDay::default(),
             salted_meat_orders: 0,
         }],
         trade: TradeCounters::default(),

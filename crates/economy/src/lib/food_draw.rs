@@ -464,6 +464,7 @@ pub(super) fn butcher_emergency_with_locks(
                         receive_pop(rules, &mut place.pops[pop_index], good_index, item.units)?;
                     let lost = route_pop_surplus(
                         rules,
+                        &crate::food_plan::AlmsDay::of(rules, place)?,
                         &mut place.pops,
                         &mut place.buildings,
                         pop_index,

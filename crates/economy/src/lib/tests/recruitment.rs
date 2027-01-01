@@ -234,6 +234,7 @@ pub(super) fn monastery_movement_fixture() -> (Rules, PlaceState) {
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        food_day: food_plan::FoodDay::default(),
         salted_meat_orders: 0,
     };
     (rules, place)
@@ -395,6 +396,10 @@ fn movement_counts_filled_positions_by_the_original_pop_index() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The fixture lists every field of a place."
+)]
 fn one_source_leave_budget_is_shared_across_two_destinations() {
     let (mut rules, fixture) = monastery_movement_fixture();
     rules.leave_pm = 500;
@@ -463,6 +468,7 @@ fn one_source_leave_budget_is_shared_across_two_destinations() {
         security: security::PlaceRecord::default(),
         dug_ground: Vec::new(),
         opening_food: Vec::new(),
+        food_day: food_plan::FoodDay::default(),
         salted_meat_orders: 0,
     };
     let mut places = vec![

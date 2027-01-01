@@ -266,6 +266,7 @@ pub(crate) fn receive_goods(
     left = if nobody_left(&place.pops[pop]) {
         crate::route_past_account(
             rules,
+            &crate::food_plan::AlmsDay::of(rules, place)?,
             &mut place.pops,
             &mut place.buildings,
             pop,
@@ -276,6 +277,7 @@ pub(crate) fn receive_goods(
     } else {
         crate::route_pop_surplus_aged(
             rules,
+            &crate::food_plan::AlmsDay::of(rules, place)?,
             &mut place.pops,
             &mut place.buildings,
             pop,

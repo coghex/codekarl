@@ -71,10 +71,25 @@ struct Home {
     hungry: bool,
     /// The kcal in its own store and account above the twenty days it keeps.
     food: u128,
+    /// Where grain must be milled, its food plan and the units by good of its food that it has sent: they say what it can spare instead.
+    plan: Option<Arc<crate::food_plan::HomePlan>>,
+    sent: Vec<(usize, u64)>,
     /// The heat its parts of its buildings hold beyond what the home lacks for its year.
     heat: u128,
     /// Units by good that it would offer at market, and so may give for work. Empty where it has nothing its buildings work with.
     offers: Vec<u64>,
+}
+
+impl Home {
+    /// Of so many units of a good those that it can spare by its food plan, if it has one and the good is food. Fewer are asked for again.
+    fn spare(&self, kcal: u64, good: usize, units: u128) -> Result<u128, DataError> {
+        let Some(plan) = self.plan.as_ref().filter(|_| kcal > 0) else {
+            return Ok(units);
+        };
+        let limit = u64::try_from(units).unwrap_or(u64::MAX);
+        let most = plan.most(crate::swap::FOOD_DAYS_KEPT, &self.sent, good, limit)?;
+        Ok(most.into())
+    }
 }
 
 impl<'a> OwnSupply<'a> {
@@ -237,6 +252,8 @@ impl<'a> OwnSupply<'a> {
         Ok(Home {
             hungry: food < line,
             food: food.saturating_sub(line),
+            plan: crate::food_plan::HomePlan::of(self.rules, supply_ref, pop, None, None)?,
+            sent: Vec::new(),
             heat: heat.saturating_sub(lacks),
             offers,
         })
@@ -526,9 +543,12 @@ impl<'a> OwnSupply<'a> {
         if item.kcal > 0 && home.hungry {
             return Ok(0);
         }
-        Ok(match source {
+        let free = match source {
             Source::Store => {
                 let free = store_free(self.rules, place, self.locks, pop, good)?;
+                if home.plan.is_some() {
+                    return home.spare(item.kcal, good, free);
+                }
                 let food = home.food.checked_div(u128::from(item.kcal));
                 free.min(food.unwrap_or(u128::MAX))
             }
@@ -540,7 +560,8 @@ impl<'a> OwnSupply<'a> {
                     part
                 }
             }
-        })
+        };
+        home.spare(item.kcal, good, free)
     }
 
     /// A household's part of what a building can spare of a good.
@@ -567,10 +588,18 @@ impl<'a> OwnSupply<'a> {
         offered: u64,
     ) -> Result<u64, DataError> {
         self.limits(place, receiver)?;
+        let item = &self.rules.goods[good];
+        let offered = if item.kcal > 0 && self.homes[pop].plan.is_some() {
+            // Its food plan is asked for just what would move now, beside all that has moved before.
+            let takes = store_room(self.rules, &place.buildings[receiver], good, offered)?;
+            let spare = self.homes[pop].spare(item.kcal, good, takes.into())?;
+            u64::try_from(spare).unwrap_or(takes)
+        } else {
+            offered
+        };
         let moved = deliver(
             self.rules, place, self.locks, source, pop, receiver, good, offered,
         )?;
-        let item = &self.rules.goods[good];
         if moved > 0 && item.kcal > 0 {
             self.food_moved = true;
         }
@@ -591,8 +620,11 @@ impl<'a> OwnSupply<'a> {
             if item.kcal > 0 {
                 self.lots.take(building, pop, good, moved)?;
             }
-        } else {
+        } else if home.plan.is_none() {
             home.food -= u128::from(moved) * u128::from(item.kcal);
+        }
+        if home.plan.is_some() && moved > 0 && item.kcal > 0 {
+            home.sent.push((good, moved));
         }
         self.limits(place, receiver)?.count(good, moved)?;
         Ok(moved)
@@ -918,6 +950,11 @@ fn deliver(
         estate_locks: Some(locks),
         // A home supplies its workshops out of its own store only.
         accounts: false,
+        kept: if rules.goods[good].is_unmilled() && from == 0 {
+            crate::food_plan::kept_at(rules, place, pop, locks)?
+        } else {
+            crate::food_plan::Kept::default()
+        },
     };
     let (_, mut age) = exchange.pay_source(place, from, pop, good, moved)?;
     let building = &mut place.buildings[receiver];

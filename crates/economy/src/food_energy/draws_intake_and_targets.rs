@@ -1137,6 +1137,8 @@ pub struct PlaceFoodContext {
     protected: Vec<Vec<u64>>,
     /// The stores less what others hold of them, if anything is held.
     free: Option<FreeStores>,
+    /// What they hold, where a home's food plan must know it too (CK-894).
+    locks: Option<crate::contracts::PlaceEstateLocks>,
 }
 
 /// The stores of a place less what is held of them. It has only the buildings that something is held of.
@@ -1166,6 +1168,7 @@ impl PlaceFoodContext {
             owners,
             protected,
             free: None,
+            locks: None,
         })
     }
 
@@ -1208,6 +1211,7 @@ impl PlaceFoodContext {
                 buildings,
                 pops: locks.free_personal_stocks(place)?,
             }),
+            locks: rules.milling_active().then(|| locks.clone()),
         })
     }
 
@@ -1254,6 +1258,12 @@ impl PlaceFoodContext {
         if burn == 0 {
             return None;
         }
+        let told = self.locks.as_ref().map(|locks| {
+            let mut place = place.clone();
+            place.food_day.tell_locks(locks.clone());
+            place
+        });
+        let place = told.as_ref().unwrap_or(place);
         super::food_ahead::year_ahead(rules, place, pop_index, today, burn, daily_eaten, held)
     }
 }
@@ -1278,7 +1288,10 @@ pub fn year_projection(
         }
         (live_burn, live_burn)
     };
-    let context = PlaceFoodContext::new(rules, place)?;
+    let context = match place.food_day.holds().filter(|_| rules.milling_active()) {
+        Some(locks) => PlaceFoodContext::with_locks(rules, place, locks)?,
+        None => PlaceFoodContext::new(rules, place)?,
+    };
     let held = context.held_kcal(rules, place, pop_index)?;
     super::food_ahead::year_ahead(rules, place, pop_index, today, burn, daily_eaten, held)
 }

@@ -408,3 +408,245 @@ fn ck833_the_spare_food_may_lie_in_a_second_storehouse() {
         );
     }
 }
+
+#[test]
+fn ck894_grain_for_the_mill_is_no_food_until_the_harvest_but_pays_when_it_is_free() {
+    let mut rules = tool_rules();
+    let mut place = farm(&mut rules, 0);
+    let [oats, barley] = ["oats", "barley"].map(|id| good(&rules, id));
+    crate::food_plan::tests::mark(&mut rules.goods[oats]);
+    for diet in rules.diet_profiles.values_mut() {
+        *diet = BTreeMap::from([("barley".to_owned(), 1000)]);
+    }
+    let rules = rules.clone();
+    on(&mut place, 9, 9);
+    let burn = crate::food_energy::household_burn(&rules, &place, PEASANT);
+    let burn = u128::from(burn.unwrap().total);
+    // Oats for two years are no food of this half year, so what ready food it has is not for tools. Of the oats it keeps half a burn a
+    // day until the harvest month is over, and the rest may pay like any other good.
+    let bushels = u64::try_from((burn * 730).div_ceil(40_600)).unwrap();
+    place.pops[PEASANT].stock[oats] = bushels;
+    place.pops[PEASANT].stock[barley] = 1;
+    let hungry = purse(&rules, &place, PEASANT).unwrap();
+    assert_eq!([hungry.own[barley], hungry.all[barley]], [0, 0]);
+    let locks = PlaceEstateLocks::default();
+    let kept = crate::food_plan::kept_at(&rules, &place, PEASANT, &locks).unwrap();
+    let kept = kept.of(oats, true);
+    assert!(kept > 0);
+    assert_eq!(hungry.own[oats], u128::from(bushels - kept));
+    // With barley for the half year it owes the last resort nothing, and every bushel may pay.
+    let full = (burn * 183).div_ceil(u128::from(rules.goods[barley].kcal));
+    place.pops[PEASANT].stock[barley] = u64::try_from(full).unwrap();
+    let fed = purse(&rules, &place, PEASANT).unwrap();
+    assert_eq!(fed.own[oats], bushels.into());
+}
+
+/// On 9 September, 183 days before the tools' horizon ends, a family with just the wood that it keeps. A unit of butter or barley is a day's food
+/// for it. Butter is gone tomorrow, and barley keeps. Monks sell tools and want barley. With the rules come butter and barley.
+fn butter_and_barley() -> (Rules, PlaceState, usize, usize) {
+    let mut rules = tool_rules();
+    let mut place = farm(&mut rules, 0);
+    let [oats, barley, butter] = ["oats", "barley", "butter"].map(|id| good(&rules, id));
+    crate::food_plan::tests::mark(&mut rules.goods[oats]);
+    for diet in rules.diet_profiles.values_mut() {
+        *diet = BTreeMap::from([("barley".to_owned(), 1000)]);
+    }
+    on(&mut place, 9, 9);
+    let burn = crate::food_energy::household_burn(&rules, &place, PEASANT);
+    for (item, rate) in [(butter, 1_000_000), (barley, 0)] {
+        rules.goods[item].kcal = burn.as_ref().unwrap().total;
+        rules.goods[item].spoil_ppm = rate;
+    }
+    let rules = rules.clone();
+    place.pops[PEASANT].stock[oats] = 0;
+    let wood = good(&rules, WOOD);
+    let warm = Floors::new(&rules, &place, PEASANT).unwrap().fuel_milli;
+    let home = &mut place.pops[PEASANT];
+    let warm = warm + u128::from(home.consumption.comfort_milli);
+    home.stock[wood] = u64::try_from(warm.div_ceil(rules.fuel_supply(wood))).unwrap();
+    place.pops[CLERGY].stock[barley] = 0;
+    want(&rules, &mut place, CLERGY, "barley", 300);
+    (rules, place, butter, barley)
+}
+
+/// Prices of barley and butter: by turns either is the dearer one.
+const PRICES: [(u64, u64); 2] = [(9000, 3000), (3000, 9000)];
+
+#[test]
+fn ck894_a_tool_is_not_paid_with_the_meal_of_the_last_day() {
+    let (rules, mut place, butter, barley) = butter_and_barley();
+    for (barley_price, butter_price) in PRICES {
+        (place.prices_milli[barley], place.prices_milli[butter]) = (barley_price, butter_price);
+        // By the units of butter and barley, those that may pay for a tool: 183 days must be fed, and butter feeds only the first.
+        for ((fat, grain), may) in [
+            ((2, 182), (1, 0)),
+            // What is dearer goes first. With the spare barley all the butter can go, or one of it with more of the barley.
+            (
+                (2, 185),
+                if barley_price > butter_price {
+                    (1, 3)
+                } else {
+                    (2, 2)
+                },
+            ),
+            ((1, 182), (0, 0)),
+            ((0, 182), (0, 0)),
+            ((0, 184), (0, 1)),
+        ] {
+            place.pops[PEASANT].stock[butter] = fat;
+            place.pops[PEASANT].stock[barley] = grain;
+            let list = purse(&rules, &place, PEASANT).unwrap();
+            assert_eq!(list.all[good(&rules, WOOD)], 0);
+            let found = (list.own[butter], list.own[barley]);
+            let whole = (list.all[butter], list.all[barley]);
+            assert_eq!(found, whole);
+            assert_eq!(found, may, "{fat} {grain} at {barley_price}");
+            let floors = Floors::for_tool(&rules, &place, PEASANT, (good(&rules, TOOL), 183));
+            let allow = |basket: &[(usize, u64)]| {
+                let floors = floors.as_ref().unwrap();
+                let allowed = floors.allow(&rules, &place, PEASANT, basket);
+                allowed.unwrap()
+            };
+            let units = |units: u128| u64::try_from(units).unwrap();
+            let all = [(butter, units(may.0)), (barley, units(may.1))];
+            // The whole list together, and not one more of the barley.
+            assert!(allow(&all) || may == (0, 0));
+            assert!(!allow(&[all[0], (barley, all[1].1 + 1)]));
+        }
+    }
+}
+
+#[test]
+fn ck894_the_food_of_a_payment_is_looked_at_again_when_it_is_paid() {
+    let (rules, mut place, butter, barley) = butter_and_barley();
+    for (barley_price, butter_price) in PRICES {
+        (place.prices_milli[barley], place.prices_milli[butter]) = (barley_price, butter_price);
+        // Three units of barley may go. Once they have gone another way, or an estate holds them, the same floors allow none.
+        place.pops[PEASANT].stock[butter] = 2;
+        place.pops[PEASANT].stock[barley] = 185;
+        let floors = Floors::for_tool(&rules, &place, PEASANT, (good(&rules, TOOL), 183)).unwrap();
+        let none = PlaceEstateLocks::default();
+        let allow = |place: &PlaceState, locks: &PlaceEstateLocks| {
+            let mut place = place.clone();
+            crate::food_plan::tell(&rules, &mut place, locks);
+            let allowed = floors.allow(&rules, &place, PEASANT, &[(barley, 1)]);
+            allowed.unwrap()
+        };
+        assert!(allow(&place, &none));
+        let mut drawn = place.clone();
+        drawn.pops[PEASANT].stock[barley] -= 3;
+        assert!(!allow(&drawn, &none));
+        let hold = crate::contracts::EstateHold {
+            pop: place.pops[PEASANT].id,
+            place: place.id.clone(),
+            personal: BTreeMap::from([(u32::try_from(barley).unwrap(), 3)]),
+            ..Default::default()
+        };
+        let mut book = crate::contracts::ContractBook::default();
+        book.estates.insert(hold.pop, hold);
+        let locks = PlaceEstateLocks::before_parts(&place, &book).unwrap();
+        assert!(!allow(&place, &locks));
+        // A seller who wants barley alone gets none of it, and no tool is sold.
+        place.pops[PEASANT].stock[butter] = 2;
+        place.pops[PEASANT].stock[barley] = 182;
+        let sold = |place: &PlaceState| {
+            let mut market = group(&rules, place);
+            market.run().unwrap();
+            let stocks = |market: &GroupMarket<'_>| {
+                let place = &market.places[0];
+                let tools = place.buildings[0].stock[good(&rules, TOOL)];
+                (place.pops[PEASANT].stock[barley], tools)
+            };
+            let before = stocks(&market);
+            market.run_repair_step().unwrap();
+            let after = stocks(&market);
+            (before.0 - after.0, after.1 - before.1)
+        };
+        assert_eq!(sold(&place), (0, 0));
+        // With more of it one is sold.
+        place.pops[PEASANT].stock[barley] = 300;
+        let (barley, tools) = sold(&place);
+        assert!(barley > 0 && tools > 0, "{barley} {tools}");
+    }
+}
+
+/// Whether the family may pay with this much for a tool, by its list and by the basket, when an estate holds so much in these accounts.
+fn may_pay(
+    rules: &Rules,
+    place: &PlaceState,
+    locks: &PlaceEstateLocks,
+    good: (usize, u64),
+) -> [bool; 2] {
+    let tool = crate::fixtures::good(rules, TOOL);
+    let mut place = place.clone();
+    crate::food_plan::tell(rules, &mut place, locks);
+    let floors = Floors::for_tool(rules, &place, PEASANT, (tool, 183)).unwrap();
+    let market = group(rules, &place);
+    let list = Purse::new(rules, &place, locks, &market.days[0].parts, PEASANT, floors).unwrap();
+    let list = list.unwrap().all[good.0] >= good.1.into();
+    [list, floors.allow(rules, &place, PEASANT, &[good]).unwrap()]
+}
+
+#[test]
+fn ck894_a_payment_out_of_two_stores_is_never_forgotten() {
+    // A day's food in its own store and 183 in its farm: one may go, and two may not, together or at any other division.
+    let (rules, mut place, _, barley) = butter_and_barley();
+    let none = PlaceEstateLocks::default();
+    for home in [0, 1, 2, 100, 184] {
+        place.pops[PEASANT].stock[barley] = home;
+        place.buildings[0].stock[barley] = 184 - home;
+        let plan = crate::food_plan::HomePlan::of(&rules, &place, PEASANT, None, None).unwrap();
+        let plan = plan.unwrap();
+        let fed = [1, 2].map(|units| plan.feeds(183, &[(barley, units)]).unwrap());
+        assert_eq!(fed, [true, false], "{home} at home");
+        assert_eq!(plan.most(183, &[], barley, 2).unwrap(), 1);
+        assert!(!plan.feeds(183, &[(barley, 1), (barley, 1)]).unwrap());
+        assert!(!may_pay(&rules, &place, &none, (barley, 2))[1]);
+        assert!(!may_pay(&rules, &place, &none, (barley, 2))[0]);
+        assert!(may_pay(&rules, &place, &none, (barley, 1))[1]);
+    }
+}
+
+#[test]
+fn ck894_old_butter_does_not_last_because_fresh_butter_is_held() {
+    let (mut rules, mut place, butter, barley) = butter_and_barley();
+    let burn = rules.goods[barley].kcal;
+    // Eels feed one day and are gone tomorrow. A unit of butter feeds two days, and a hundredth of it is lost a day.
+    let quick = good(&rules, "eels");
+    (rules.goods[quick].kcal, rules.goods[quick].spoil_ppm) = (burn, 1_000_000);
+    (rules.goods[butter].kcal, rules.goods[butter].spoil_ppm) = (2 * burn, 10_000);
+    let rules = rules.clone();
+    // Barley is the dearest and is offered first.
+    for (item, price) in [(barley, 9000), (butter, 3000), (quick, 1000)] {
+        place.prices_milli[item] = price;
+    }
+    let house = crate::swap_tests::storehouse(&rules, &mut place);
+    let key = |good: usize| u32::try_from(good).unwrap();
+    place.pops[PEASANT].stock[quick] = 1;
+    place.pops[PEASANT].stock[barley] = 182;
+    place.pops[PEASANT].stock[butter] = 1;
+    crate::swap_tests::account(&mut place, house, PEASANT, butter, 1);
+    let hold = crate::contracts::EstateHold {
+        pop: place.pops[PEASANT].id,
+        place: place.id.clone(),
+        accounts: BTreeMap::from([(key(house), BTreeMap::from([(key(butter), 1)]))]),
+        ..Default::default()
+    };
+    let mut book = crate::contracts::ContractBook::default();
+    book.estates.insert(hold.pop, hold);
+    let locks = PlaceEstateLocks::before_parts(&place, &book).unwrap();
+    let owner = key(PEASANT);
+    for (own, held, may) in [(990_000, 0, false), (0, 990_000, true)] {
+        let mut place = place.clone();
+        let ages = &mut place.pops[PEASANT].consumption.stock_spoilage;
+        ages.set(key(butter), own);
+        let ages = &mut place.buildings[house].recipe_state.account_spoilage;
+        ages.entry(owner).or_default().set(key(butter), held);
+        // Its own butter is lost at the next noon, and then no barley is to spare. If the held one is the old one, there is.
+        assert_eq!(
+            may_pay(&rules, &place, &locks, (barley, 1)),
+            [may; 2],
+            "{own} {held}"
+        );
+    }
+}

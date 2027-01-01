@@ -1026,6 +1026,7 @@ pub(super) fn starting_state_with_payday(
             security: security::PlaceRecord::for_month(start_year, start_month),
             dug_ground: Vec::new(),
             opening_food: food_forecasts,
+            food_day: crate::food_plan::FoodDay::default(),
             salted_meat_orders: 0,
         });
     }

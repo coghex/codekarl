@@ -312,6 +312,10 @@ fn remove_inner(
         crate::ForgottenOwner::clear(&mut next, pop_index);
         crate::resolve_place_ownership(&mut next)?;
     }
+    if let Some(book) = &staged_book {
+        // What the estate holds now is nobody's flour or reserve.
+        crate::food_plan::renew(rules, &mut next, book)?;
+    }
     *place = next;
     if let (Some(book), Some(staged)) = (book, staged_book) {
         *book = staged;

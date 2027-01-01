@@ -146,7 +146,7 @@ fn ck699_the_line_counts_stores_accounts_and_opened_food() {
     let burn = crate::food_energy::household_burn(&rules, &place, CLERGY)
         .unwrap()
         .total;
-    let line = u64::try_from(u128::from(burn) * FOOD_DAYS_KEPT).unwrap();
+    let line = burn * FOOD_DAYS_KEPT;
     let opened = line - 5 * rules.goods[oats].kcal;
     for (kcal, short) in [(opened, false), (opened - 1, true)] {
         place.pops[CLERGY].consumption.pantry_kcal[oats] = kcal;

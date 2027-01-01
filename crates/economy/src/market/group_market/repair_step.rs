@@ -251,6 +251,11 @@ impl GroupMarket<'_> {
         let Some(size) = self.pool_share(sale_idx, q, basket, check_pool) else {
             return Ok(None);
         };
+        // What it gives at once is looked at together, with the food that it has now.
+        let place = &self.places[lp];
+        if purse.is_some() && !order.floors.allow(self.rules, place, order.payer, basket)? {
+            return Ok(None);
+        }
         let mut debits = Vec::with_capacity(basket.len());
         for &(good, units) in basket {
             let debit = match purse {

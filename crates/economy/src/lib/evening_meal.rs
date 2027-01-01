@@ -173,6 +173,7 @@ pub(super) fn serve<'c>(
     if !keeping.is_empty() {
         let locks = contracts::PlaceEstateLocks::snapshot(place, book)
             .ok_or_else(|| missing_data("consumption.estate".into(), "invalid estate locks"))?;
+        crate::food_plan::tell(rules, place, &locks);
         table
             .after_keeper(place, &mut evening, locks, &kept.received)
             .ok_or_else(fail)?;

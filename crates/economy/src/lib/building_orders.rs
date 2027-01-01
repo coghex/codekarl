@@ -197,7 +197,7 @@ pub(super) fn building_market_sells(
                 sells[building_index][good_index] = u128::from(herd_offers[species].0);
                 continue;
             }
-            if good.kcal > 0 {
+            if good.food_value() > 0 {
                 sells[building_index][good_index] = 0;
                 continue;
             }

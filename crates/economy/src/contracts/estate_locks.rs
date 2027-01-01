@@ -616,6 +616,7 @@ impl PlaceEstateLocks {
     #[must_use]
     fn supply_view_whole(&self, place: &crate::PlaceState) -> Option<crate::PlaceState> {
         let mut view = place.clone();
+        view.food_day.set_apart(self.clone());
         for (&(pop, good), &units) in &self.personal {
             let stock = view.pops.get_mut(pop)?.stock.get_mut(good)?;
             *stock = stock.checked_sub(units)?;

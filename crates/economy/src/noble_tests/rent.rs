@@ -722,3 +722,81 @@ fn a_rent_counter_past_u64_is_a_named_error_never_a_silent_cap() {
         ("counters.rent", "rent counter exceeds u64")
     );
 }
+
+#[test]
+fn ck894_rent_takes_no_grain_that_the_tenants_need_to_the_harvest() {
+    let mut rules = rent_rules();
+    let [oats, eels] = ["oats", "eels"].map(|id| good(&rules, id));
+    for diet in rules.diet_profiles.values_mut() {
+        *diet = BTreeMap::from([("eels".to_owned(), 1000)]);
+    }
+    rules.goods[eels].spoil_ppm = 0;
+    rules.goods[oats].spoil_ppm = 1_000;
+    // The farm keeps grain badly, so its tenants eat what is there first.
+    let farm = rules.buildings.iter_mut().find(|kind| kind.id == "farm");
+    farm.unwrap().spoil_pm.default_pm = 2_000;
+    let labourers = Tenant::new("labourer", "a", 10).job(0, 0, 10);
+    let nobles = Tenant::new("noble", "b", 12).job(0, 1, 0);
+    let mut place = place_of(
+        &rules,
+        &[("demesne", 1), ("farm", 1)],
+        vec![labourers, nobles],
+        &[("oats", 1_000), ("eels", 1_000)],
+    );
+    swap_tests::small(&mut place, 10);
+    swap_tests::own(&mut place, 1, 0, 1);
+    // Ten days to the end of the harvest month, and a bushel for each.
+    let date = fixtures::noon(768, 9, 21);
+    place.now = ck_sim::GameTime::from_date(date).unwrap();
+    let burn = food_energy::household_burn(&rules, &place, 0)
+        .unwrap()
+        .total;
+    food_plan::tests::mark(&mut rules.goods[oats]);
+    rules.goods[oats].unmilled_kcal = burn / 2;
+    // An eel is a day in full. The two that go for the rent have to be kept in grain instead.
+    rules.goods[eels].kcal = burn;
+    let rules = rules.clone();
+    let fill = HousingFill {
+        housed: vec![vec![1_000_000, 0], vec![0, 0]],
+        ..HousingFill::default()
+    };
+    let none = contracts::PlaceEstateLocks::default();
+    let hold = contracts::EstateHold {
+        pop: place.pops[1].id,
+        place: place.id.clone(),
+        buildings: BTreeMap::from([(
+            1,
+            BTreeMap::from([(contracts::Resource::Good(u32::try_from(oats).unwrap()), 12)]),
+        )]),
+        ..Default::default()
+    };
+    // Its own store, its farm, its ready food, whether an estate holds what is in the farm, and what the rent leaves it of the store.
+    for (store, barn, ready, estate, left) in [
+        (14, 0, 0, false, 10),
+        (14, 0, 2, false, 10),
+        (14, 12, 0, false, 0),
+        (14, 12, 0, true, 10),
+    ] {
+        let mut place = place.clone();
+        place.pops[0].stock[oats] = store;
+        place.pops[0].stock[eels] = ready;
+        place.buildings[1].stock[oats] = barn;
+        let mut locks = none.clone();
+        if estate {
+            let mut book = contracts::ContractBook::default();
+            book.estates.insert(70, hold.clone());
+            locks = contracts::PlaceEstateLocks::snapshot(&place, &book).unwrap();
+        }
+        let mut ledger =
+            PlaceProductionLedger::new("fixture", rules.goods.len(), rules.herd_species.len());
+        ledger.stock_after = total_stored_goods(&rules, &place).unwrap();
+        collect_monthly_rent_traced(&rules, &mut place, &fill, 30, &locks, &mut ledger).unwrap();
+        let case = (store, barn, ready, estate);
+        assert_eq!(place.pops[0].stock[eels], 0, "{case:?}");
+        assert!(place.pops[0].short_on_rent, "{case:?}");
+        assert_eq!(place.pops[0].stock[oats], left, "{case:?}");
+        let kept = food_plan::kept_at(&rules, &place, 0, &locks).unwrap();
+        let in_store = kept.at(food_plan::GrainPlace::Store, oats);
+        assert_eq!(in_store, left, "{case:?}");
+    }
+}

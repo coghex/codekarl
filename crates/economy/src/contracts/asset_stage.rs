@@ -1,6 +1,24 @@
 //! Stage allowances, stock receipts, and transfers at a place.
 
 use super::{ContractBook, EstateHold, PlaceEstateLocks, Resource, whole_share};
+use crate::{
+    food_lots::FoodLots,
+    food_plan::{GrainPlace, Kept},
+};
+
+/// What a payment may take of grain that must be milled out of a home's lot in a building. Another good has no such bound.
+fn free_lot(
+    kept: Option<&Kept>,
+    lots: Option<&FoodLots>,
+    (building, pop, good): (usize, usize, usize),
+) -> u64 {
+    match (kept, lots) {
+        (Some(kept), Some(lots)) => lots
+            .of(building, pop, good)
+            .saturating_sub(kept.at(GrainPlace::Share(building), good)),
+        _ => u64::MAX,
+    }
+}
 
 /// One day's remaining allowances keyed by pop, building and resource.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -587,6 +605,8 @@ impl PlaceAssetStage {
             requested,
             locks,
             &std::collections::BTreeMap::new(),
+            None,
+            None,
         )
         .map(|(units, _)| units)
     }
@@ -598,17 +618,26 @@ impl PlaceAssetStage {
         pop: usize,
         good: usize,
         locks: &std::collections::BTreeMap<(u32, Resource), u64>,
+        kept: Option<&Kept>,
+        lots: Option<&FoodLots>,
     ) -> Option<u64> {
         let resource = Resource::Good(u32::try_from(good).ok()?);
-        let mut total = *place.pops.get(pop)?.stock.get(good)?;
+        let free = |at: GrainPlace, units: u64| {
+            units.saturating_sub(kept.map_or(0, |kept| kept.at(at, good)))
+        };
+        let mut total = free(GrainPlace::Store, *place.pops.get(pop)?.stock.get(good)?);
         for (index, building) in place.buildings.iter().enumerate() {
             let units = if let Some(accounts) = &building.storehouse_accounts {
-                *accounts.pops.get(pop)?.get(good)?
+                free(
+                    GrainPlace::Account(index),
+                    *accounts.pops.get(pop)?.get(good)?,
+                )
             } else if *self.shares.get(index)?.get(pop)? > 0 {
                 let slot = u32::try_from(index).ok()?;
                 let locked = locks.get(&(slot, resource)).copied().unwrap_or(0);
                 let unlocked = building.stock.get(good)?.checked_sub(locked)?;
-                unlocked.min(self.remaining_allowance(pop, index, resource)?)
+                let allowed = unlocked.min(self.remaining_allowance(pop, index, resource)?);
+                allowed.min(free_lot(kept, lots, (index, pop, good)))
             } else {
                 0
             };
@@ -618,6 +647,7 @@ impl PlaceAssetStage {
     }
 
     #[expect(
+        clippy::too_many_arguments,
         clippy::too_many_lines,
         reason = "Each stock source and its age move atomically. "
     )]
@@ -629,7 +659,12 @@ impl PlaceAssetStage {
         requested: u64,
         locks: &std::collections::BTreeMap<(u32, Resource), u64>,
         made_locks: &std::collections::BTreeMap<(u32, u32), u64>,
+        kept: Option<&Kept>,
+        mut lots: Option<&mut FoodLots>,
     ) -> Option<(u64, crate::spoilage::Ages)> {
+        let free = |at: GrainPlace, units: u64| {
+            units.saturating_sub(kept.map_or(0, |kept| kept.at(at, good)))
+        };
         let mut next = place.clone();
         let mut stage = self.clone();
         if stage.shares.len() != next.buildings.len()
@@ -645,7 +680,7 @@ impl PlaceAssetStage {
         let key = u32::try_from(good).ok()?;
         let payer = next.pops.get_mut(pop)?;
         let personal = *payer.stock.get(good)?;
-        let from_personal = requested.min(personal);
+        let from_personal = requested.min(free(GrainPlace::Store, personal));
         let mut age = crate::spoilage::Ages::default();
         payer
             .consumption
@@ -682,9 +717,15 @@ impl PlaceAssetStage {
                 .get(&(slot, u32::try_from(good).ok()?))
                 .unwrap_or(&0);
             let unlocked = stock.checked_sub(total_locked)?;
+            let unlocked = unlocked.min(free_lot(kept, lots.as_deref(), (index, pop, good)));
             let amount = stage
                 .allowances
                 .draw(pop_slot, slot, resource, remaining, unlocked)?;
+            if let Some(lots) = &mut lots {
+                // What a building keeps for its work is in nobody's lot, and a payment of other goods may still take it.
+                let units = amount.min(lots.of(index, pop, good));
+                lots.take(index, pop, good, units).ok()?;
+            }
             let split = crate::daily_production::HoldSplit {
                 old: total_locked.checked_sub(locked_make)?,
                 made: locked_make,
@@ -706,7 +747,7 @@ impl PlaceAssetStage {
             )?;
             remaining -= amount;
         }
-        for building in &mut next.buildings {
+        for (index, building) in next.buildings.iter_mut().enumerate() {
             if remaining == 0 {
                 break;
             }
@@ -714,7 +755,7 @@ impl PlaceAssetStage {
                 continue;
             };
             let available = *accounts.pops.get(pop)?.get(good)?;
-            let amount = remaining.min(available);
+            let amount = remaining.min(free(GrainPlace::Account(index), available));
             let owner = u32::try_from(pop).ok()?;
             let ages = building
                 .recipe_state
@@ -893,8 +934,10 @@ impl PlaceAssetStage {
         )?;
         let personal = offered - remaining;
         // The contract's own shares decide what the pop owns, as they do when it pays.
+        let alms = crate::food_plan::AlmsDay::of(rules, &next).ok()?;
         let mut goods = crate::LiveSurplus::new(
             rules,
+            &alms,
             &mut next.pops,
             &mut next.buildings,
             good,

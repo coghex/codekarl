@@ -315,7 +315,13 @@ fn an_owner_fed_by_its_share_of_the_lot_takes_no_alms_of_it() {
     let rules = rules("oats", 0);
     let good = cured(&rules);
     let mut place = nearly_fed(&rules, |place, home| {
-        let order = crate::alms_order(&rules, &place.pops, &[]).unwrap();
+        let order = crate::alms_order(
+            &rules,
+            &crate::food_plan::AlmsDay::default(),
+            &place.pops,
+            &[],
+        )
+        .unwrap();
         order.contains(&home)
     });
     // Fifteen pounds are the second home's, and then it is fed.

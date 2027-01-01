@@ -152,6 +152,7 @@ pub(super) fn shed_pop_surplus(
     for (good, amount, mut age) in shed {
         let lost = route_pop_surplus_aged(
             rules,
+            &crate::food_plan::AlmsDay::of(rules, place)?,
             &mut place.pops,
             &mut place.buildings,
             giver,
@@ -872,6 +873,7 @@ fn consume_in_transaction(
                 .hours(),
         );
         next.supper.pending = None;
+        next.tell_supper();
     }
     Ok((intake_by_place, ledger))
 }
@@ -1034,6 +1036,7 @@ impl PlaceConsumptionInputs<'_> {
             .transpose()?;
         let mut locks = contracts::PlaceEstateLocks::snapshot(place, self.contracts)
             .ok_or_else(|| missing_data("consumption.estate".into(), "invalid estate locks"))?;
+        crate::food_plan::tell(rules, place, &locks);
         let place_degree_hours = *self.degree_hours.get(&place.id).unwrap_or(&0);
         prepare_place_counters(&mut place.counters, good_count)?;
         let (owners, mut allowances) = daily_ownership(place, good_count)?;

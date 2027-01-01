@@ -519,6 +519,7 @@ fn paydays_and_overflow() {
         for (building, good, lots) in overflow {
             crate::settle_overflow_credited(
                 &rules,
+                &crate::food_plan::AlmsDay::default(),
                 &mut place.pops,
                 &mut place.buildings,
                 building,

@@ -6,7 +6,15 @@ use crate::expedition::{Delays, room_for_more};
 use crate::fixtures::{
     CLERGY, PEASANT, dest_place, good, home_place, rules_with, seed_planning_cells, spare, world,
 };
+use crate::home_goods::HomeParts;
 use crate::swap_tests::{account, add_building, own, storehouse};
+
+/// Where the monks' units of each good come from when so many are drawn.
+fn drawn_from(place: &PlaceState, units: &[u64]) -> Vec<HomeParts> {
+    let kept = crate::food_plan::Kept::default();
+    let of = |(good, &units)| HomeParts::of(place, None, CLERGY, good, units, &kept).unwrap();
+    units.iter().enumerate().map(of).collect()
+}
 
 fn leg(mode: Mode, hours: u64) -> Leg {
     Leg {
@@ -1459,7 +1467,7 @@ fn preview_take_ages_matches_reference_with_cultured_diet_and_nutrient_shortage(
                       state: &EconomyState,
                       farm: usize,
                       building_good: usize,
-                      deductions: &[u64]| {
+                      deductions: &[HomeParts]| {
         let entry = CachedPlace::build_at(rules_arg, state, 0, Some(530_000)).unwrap();
         let day = look_taste(
             rules_arg,
@@ -1544,8 +1552,9 @@ fn preview_take_ages_matches_reference_with_cultured_diet_and_nutrient_shortage(
     // flipping `short_of_food_at_with_deductions` from false to true, turning off `home_mends`,
     // and reducing the building's spare barley. Requesting `spare_after + 1` straddles the boundary.
     let (state_a, farm_a, burn_a, oats_day_a) = build_state(12, 12);
-    let mut deductions_a = vec![0_u64; rules.goods.len()];
-    deductions_a[oats] = oats_day_a * 24;
+    let mut drawn_a = vec![0_u64; rules.goods.len()];
+    drawn_a[oats] = oats_day_a * 24;
+    let deductions_a = drawn_from(&state_a.places[0], &drawn_a);
     assert_eq!(
         swap::short_of_food_at_with_deductions(&rules, &state_a.places[0], CLERGY, burn_a, None),
         Ok(false)
@@ -1593,8 +1602,9 @@ fn preview_take_ages_matches_reference_with_cultured_diet_and_nutrient_shortage(
     // drawing personal cow_cheese (cheaper member of `dairy`) increases the barn sheep_cheese
     // hold and reduces building sheep_cheese spare under `class_home_food`.
     let (state_b, farm_b, burn_b, _oats_day_b) = build_state(15, 15);
-    let mut deductions_b = vec![0_u64; rules.goods.len()];
-    deductions_b[cow_cheese] = 200;
+    let mut drawn_b = vec![0_u64; rules.goods.len()];
+    drawn_b[cow_cheese] = 200;
+    let deductions_b = drawn_from(&state_b.places[0], &drawn_b);
     assert_eq!(
         swap::short_of_food_at_with_deductions(
             &rules,
@@ -1655,8 +1665,9 @@ fn preview_take_ages_matches_reference_with_cultured_diet_and_nutrient_shortage(
         .consumption
         .stock_spoilage
         .set(cow_key, 20_u128 * 250_000);
-    let mut deductions_c = vec![0_u64; rules.goods.len()];
-    deductions_c[cow_cheese] = 20;
+    let mut drawn_c = vec![0_u64; rules.goods.len()];
+    drawn_c[cow_cheese] = 20;
+    let deductions_c = drawn_from(&state_c.places[0], &drawn_c);
     let (_, spare_before_c, spare_after_c) =
         spare_pair(&rules, &state_c, farm_c, sheep_cheese, &deductions_c);
     assert!(

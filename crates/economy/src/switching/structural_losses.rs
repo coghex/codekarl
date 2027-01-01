@@ -204,6 +204,7 @@ pub(super) fn settle_lost_units(
                 .map_err(|_| fail())?;
         }
     }
+    let alms = crate::food_plan::AlmsDay::of(rules, &staged)?;
     for (good, &units) in output.iter().enumerate() {
         if units == 0 {
             continue;
@@ -220,6 +221,7 @@ pub(super) fn settle_lost_units(
             .ok_or_else(fail)?;
         settle_overflow(
             rules,
+            &alms,
             &mut staged.pops,
             &mut staged.buildings,
             building_index,

@@ -37,6 +37,7 @@ fn liquidated_goods(
     .ok_or_else(|| missing_data("liquidation.spoilage".into(), "invalid recipient age"))?;
     let lost = route_pop_surplus_excluding(
         rules,
+        &crate::food_plan::AlmsDay::of(rules, place)?,
         &mut place.pops,
         &mut place.buildings,
         pop,

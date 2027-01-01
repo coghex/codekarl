@@ -143,6 +143,7 @@ fn payment_skips_locked_personal_goods_and_uses_only_unlocked_account() {
         rules: &rules,
         accounts: true,
         estate_locks: Some(&locks),
+        kept: crate::food_plan::Kept::default(),
     };
     exchange.pay_source(&mut place, 0, 0, oats, 5).unwrap();
     assert_eq!(place.pops[0].stock[oats], 4);

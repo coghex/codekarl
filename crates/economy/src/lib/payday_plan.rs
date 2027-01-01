@@ -207,7 +207,7 @@ pub(super) fn plan(
     let mut free = lots.clone();
     let goods = kept.iter().zip(&rules.goods);
     let kept_from_hired =
-        free.part(goods.map(|(&units, good)| if good.kcal > 0 { 0 } else { units }));
+        free.part(goods.map(|(&units, good)| if good.food_value() > 0 { 0 } else { units }));
     let mut hired = if kept_from_hired == nothing {
         Hired::plan(prices, free, nothing, claims)?
     } else {

@@ -278,6 +278,7 @@ impl<'a> GroupMarket<'a> {
             rules: self.rules,
             estate_locks: Some(&self.days[lp].estate_locks),
             accounts: true,
+            kept: crate::food_plan::Kept::default(),
         }
     }
 
@@ -2354,6 +2355,7 @@ impl<'a> GroupMarket<'a> {
                     rules: self.rules,
                     estate_locks: Some(&locks),
                     accounts: true,
+                    kept: crate::food_plan::Kept::default(),
                 };
                 for (leg, (total_fleece, mut age)) in plan.payments.into_iter().zip(payment_fleece)
                 {
@@ -2616,6 +2618,7 @@ impl<'a> GroupMarket<'a> {
                     rules: self.rules,
                     estate_locks: Some(&locks),
                     accounts: true,
+                    kept: self.days[lp].parts.food.home(pop)?.grain.clone(),
                 };
                 let mut total_fleece = 0_u64;
                 let mut age = crate::spoilage::Ages::default();
@@ -2708,6 +2711,7 @@ impl<'a> GroupMarket<'a> {
                     rules: self.rules,
                     estate_locks: Some(&locks),
                     accounts: true,
+                    kept: crate::food_plan::Kept::default(),
                 };
                 let mut rem_heads = q;
                 let mut age_units = q;

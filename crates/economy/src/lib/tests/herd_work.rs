@@ -578,6 +578,7 @@ fn roomless_herds_die_without_automatic_products_or_slaughter() {
     let mut rules = tiny_rules();
     for id in ["beef", "pork", "mutton", "cow_milk", "wool", "hides"] {
         rules.goods.push(Good {
+            unmilled_kcal: 0,
             spoil_ppm: 0,
             category: "grain".to_owned(),
             learn_pm: 50,

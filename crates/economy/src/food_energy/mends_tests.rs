@@ -631,3 +631,20 @@ fn fewest_linear_overflow_falls_back_to_binary_search_and_propagates_midpoint_ov
         None
     );
 }
+
+#[test]
+fn ck894_grain_that_must_be_milled_mends_nothing() {
+    let without = Case::new(FIFTH)
+        .may("vegetables", 20)
+        .may("cow_cheese", 100);
+    let mut with = Case::new(FIFTH);
+    let oats = with.good("oats");
+    crate::food_plan::tests::mark(&mut with.rules.goods[oats]);
+    with.foods = Foods::new(&with.rules.goods).unwrap();
+    let with = with
+        .holds("oats", 10)
+        .may("vegetables", 20)
+        .may("cow_cheese", 100)
+        .may("oats", 50);
+    assert_eq!(with.buys(), without.buys());
+}

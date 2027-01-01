@@ -390,3 +390,52 @@ fn a_job_that_takes_the_homes_beef_leaves_the_pork_in_the_barn() {
         assert_eq!(preview, taken.goods);
     }
 }
+
+#[test]
+fn ck894_each_owner_of_a_farm_keeps_its_own_grain_there_and_no_bushel_counts_twice() {
+    let mut rules = crate::fixtures::rules();
+    let oats = good(&rules, "oats");
+    crate::food_plan::tests::mark(&mut rules.goods[oats]);
+    let eels_only = BTreeMap::from([("eels".to_owned(), 1000)]);
+    for diet in rules.diet_profiles.values_mut() {
+        diet.clone_from(&eels_only);
+    }
+    let rules = rules.clone();
+    let mut place = crate::fixtures::place(&rules, 2);
+    crate::swap_tests::small(&mut place, 1);
+    for pop in &mut place.pops {
+        pop.kind = "peasant".into();
+    }
+    let farm = farm(&rules, &mut place, &[(0, 600), (1, 400)], oats, 1_000);
+    place.pops[0].stock[oats] = 3;
+    let burn = crate::food_energy::household_burn(&rules, &place, 0).unwrap();
+    let date = place.now.date().unwrap();
+    let (days, _) = crate::food_energy::harvest_month_end(&rules, date).unwrap();
+    let bushels = (u128::from(burn.total / 2) * u128::from(days)).div_ceil(40_600);
+    assert!(bushels > 3);
+
+    let locks = locked(&place, farm, oats, 200);
+    for (locks, shares) in [
+        (PlaceEstateLocks::default(), [600, 400]),
+        (locks, [480, 320]),
+    ] {
+        let view = locks.supply_view(&place, &rules).unwrap();
+        let food = read(&rules, &view);
+        for (pop, share) in shares.into_iter().enumerate() {
+            let grain = crate::food_plan::kept_at(&rules, &place, pop, &locks).unwrap();
+            let at_farm = grain.at(crate::food_plan::GrainPlace::Share(farm), oats);
+            // What it offers in the farm is what its plan calls free, and what it keeps is enough for all its days.
+            assert_eq!(food.spare(farm, pop, oats), share - at_farm);
+            let kept = grain.of(oats, false);
+            assert!(u128::from(kept) >= bushels);
+            // All that the barn loses by then may fall on it, and no more.
+            let lost = 1_000 * u128::from(rules.goods[oats].spoil_ppm) * u128::from(days);
+            assert!(
+                u128::from(kept) <= bushels + lost.div_ceil(1_000_000) + 3,
+                "{kept}"
+            );
+            let own = grain.of(oats, true);
+            assert_eq!(food.home(pop).unwrap().targets[oats], u128::from(own));
+        }
+    }
+}

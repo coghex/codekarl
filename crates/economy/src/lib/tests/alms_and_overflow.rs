@@ -176,6 +176,7 @@ fn overflow_moves_from_building_through_alms_then_source_accounts() {
     let mut ledger = PlaceProductionLedger::new("fort", 1, 3);
     settle_overflow(
         &rules,
+        &food_plan::AlmsDay::default(),
         &mut pops,
         &mut buildings,
         0,
@@ -215,7 +216,13 @@ fn alms_go_to_a_home_with_less_than_sixty_days_of_food_of_its_own() {
         pop.stock[food] = units;
         pop.consumption.pantry_kcal[food] = opened;
         assert_eq!(
-            alms_order(&rules, std::slice::from_ref(pop), &[]).unwrap(),
+            alms_order(
+                &rules,
+                &food_plan::AlmsDay::default(),
+                std::slice::from_ref(pop),
+                &[]
+            )
+            .unwrap(),
             order
         );
     }
@@ -256,12 +263,18 @@ fn alms_order_puts_labourers_first_then_the_hungriest_pop() {
         pending_deaths: 0,
     };
     let pops = vec![pop("peasant", 0), pop("clergy", 10), pop("labourer", 100)];
-    assert_eq!(alms_order(&rules, &pops, &[]).unwrap(), [2, 0, 1]);
+    assert_eq!(
+        alms_order(&rules, &food_plan::AlmsDay::default(), &pops, &[]).unwrap(),
+        [2, 0, 1]
+    );
     rules.goods[0].kcal = 10;
     let mut fractional = vec![pop("peasant", 1), pop("clergy", 1), pop("labourer", 100)];
     fractional[0].consumption.last_food_burn = 2;
     fractional[1].consumption.last_food_burn = 3;
-    assert_eq!(alms_order(&rules, &fractional, &[]).unwrap(), [2, 1, 0]);
+    assert_eq!(
+        alms_order(&rules, &food_plan::AlmsDay::default(), &fractional, &[]).unwrap(),
+        [2, 1, 0]
+    );
 }
 
 #[test]
@@ -466,6 +479,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     let mut paid_ledger = PlaceProductionLedger::new("fort", 1, 3);
     settle_overflow_tracked(
         &route_rules,
+        &food_plan::AlmsDay::default(),
         &mut paid_pops,
         &mut paid_buildings,
         0,
@@ -484,8 +498,16 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         paid_pops[1].consumption.food_history.expected_kcal(),
         u128::from(route_rules.goods[0].kcal) * 4
     );
-    let lost =
-        route_pop_surplus(&route_rules, &mut route_pops, &mut route_buildings, 0, 0, 8).unwrap();
+    let lost = route_pop_surplus(
+        &route_rules,
+        &food_plan::AlmsDay::default(),
+        &mut route_pops,
+        &mut route_buildings,
+        0,
+        0,
+        8,
+    )
+    .unwrap();
     assert_eq!(lost, 0);
     assert_eq!(
         route_buildings[2]
@@ -518,6 +540,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     let mut overhead_ledger = PlaceProductionLedger::new("fort", 1, 3);
     settle_overflow(
         &route_rules,
+        &food_plan::AlmsDay::default(),
         &mut overhead_pops,
         &mut overhead_buildings,
         0,
@@ -553,7 +576,16 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     let mut owner_pops = vec![pop("labourer", 450), pop("peasant", 450)];
     let mut owned_buildings = vec![owned, work_only];
     assert_eq!(
-        route_pop_surplus(&route_rules, &mut owner_pops, &mut owned_buildings, 0, 0, 4).unwrap(),
+        route_pop_surplus(
+            &route_rules,
+            &food_plan::AlmsDay::default(),
+            &mut owner_pops,
+            &mut owned_buildings,
+            0,
+            0,
+            4
+        )
+        .unwrap(),
         0
     );
     assert_eq!(owned_buildings[0].stock[0], 60);
@@ -568,6 +600,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     assert_eq!(
         route_pop_surplus(
             &route_rules,
+            &food_plan::AlmsDay::default(),
             &mut split_pops,
             &mut split_buildings,
             0,
@@ -591,7 +624,16 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     weighted[0].employment[0].workers = 2;
     weighted[1].employment[0].workers = 1;
     assert_eq!(
-        route_pop_surplus(&route_rules, &mut split_pops, &mut weighted, 0, 0, 6).unwrap(),
+        route_pop_surplus(
+            &route_rules,
+            &food_plan::AlmsDay::default(),
+            &mut split_pops,
+            &mut weighted,
+            0,
+            0,
+            6
+        )
+        .unwrap(),
         0
     );
     assert_eq!((weighted[0].stock[0], weighted[1].stock[0]), (3, 3));
@@ -610,7 +652,16 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     }
     let mut full_pops = vec![pop("labourer", 450), pop("peasant", 450)];
     assert_eq!(
-        route_pop_surplus(&route_rules, &mut full_pops, &mut workplaces, 0, 0, 6).unwrap(),
+        route_pop_surplus(
+            &route_rules,
+            &food_plan::AlmsDay::default(),
+            &mut full_pops,
+            &mut workplaces,
+            0,
+            0,
+            6
+        )
+        .unwrap(),
         0
     );
     assert_eq!((workplaces[0].stock[0], workplaces[1].stock[0]), (3, 3));
@@ -625,7 +676,16 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     full_store.storehouse_accounts.as_mut().unwrap().communal[0] = 22_500;
     let mut stores = vec![full_store, worker_store];
     assert_eq!(
-        route_pop_surplus(&route_rules, &mut full_pops, &mut stores, 0, 0, 3).unwrap(),
+        route_pop_surplus(
+            &route_rules,
+            &food_plan::AlmsDay::default(),
+            &mut full_pops,
+            &mut stores,
+            0,
+            0,
+            3
+        )
+        .unwrap(),
         0
     );
     let accounts = stores[1].storehouse_accounts.as_ref().unwrap();
@@ -649,7 +709,16 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         ];
     }
     assert_eq!(
-        route_pop_surplus(&route_rules, &mut full_pops, &mut churches, 0, 0, 6).unwrap(),
+        route_pop_surplus(
+            &route_rules,
+            &food_plan::AlmsDay::default(),
+            &mut full_pops,
+            &mut churches,
+            0,
+            0,
+            6
+        )
+        .unwrap(),
         0
     );
     assert_eq!((churches[0].stock[0], churches[1].stock[0]), (2, 4));
@@ -672,6 +741,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     assert_eq!(
         route_pop_surplus(
             &route_rules,
+            &food_plan::AlmsDay::default(),
             &mut unemployed,
             std::slice::from_mut(&mut church),
             0,
@@ -692,6 +762,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     assert_eq!(
         route_pop_surplus(
             &route_rules,
+            &food_plan::AlmsDay::default(),
             &mut church_pops,
             std::slice::from_mut(&mut church),
             0,
@@ -715,6 +786,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     assert_eq!(
         route_pop_surplus(
             &route_rules,
+            &food_plan::AlmsDay::default(),
             &mut alms_pops,
             std::slice::from_mut(&mut empty_store),
             0,
@@ -746,6 +818,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     let mut ledger = PlaceProductionLedger::new("fort", 1, 2);
     settle_overflow(
         &route_rules,
+        &food_plan::AlmsDay::default(),
         &mut alms_pops,
         &mut destinations,
         0,
@@ -790,6 +863,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         let mut ledger = PlaceProductionLedger::new("fort", 1, 3);
         settle_overflow(
             &route_rules,
+            &food_plan::AlmsDay::default(),
             &mut ordered_pops,
             &mut ordered,
             0,
@@ -819,6 +893,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     let mut ledger = PlaceProductionLedger::new("fort", 1, 3);
     settle_overflow(
         &rules,
+        &food_plan::AlmsDay::default(),
         &mut pops,
         &mut buildings,
         0,

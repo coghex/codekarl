@@ -39,6 +39,7 @@ fn ck517_overflow_credits_the_owner_whose_account_takes_it_and_unowned_stock_cre
             PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
         settle_overflow_tracked(
             &rules,
+            &food_plan::AlmsDay::default(),
             &mut place.pops,
             &mut place.buildings,
             farm,
@@ -108,6 +109,7 @@ fn ck517_shared_production_receipt_splits_calories() {
         PlaceProductionLedger::new(&place.id, rules.goods.len(), place.buildings.len());
     settle_overflow_tracked(
         &rules,
+        &food_plan::AlmsDay::default(),
         &mut place.pops,
         &mut place.buildings,
         farm,
@@ -244,6 +246,7 @@ fn ck517_stock_wage_overflow_credits_its_actual_building_owners() {
     for (source, good, contributions) in pending {
         settle_overflow_credited(
             &rules,
+            &food_plan::AlmsDay::default(),
             &mut place.pops,
             &mut place.buildings,
             source,
@@ -296,6 +299,7 @@ fn ck517_harvest_and_stock_wages_count_every_calorie_once() {
     let harvest = food_credit::CreditLot::new(100, 4_060_000).unwrap();
     settle_overflow_credited(
         &rules,
+        &food_plan::AlmsDay::default(),
         &mut place.pops,
         &mut place.buildings,
         farm,

@@ -116,6 +116,7 @@ fn only_a_makers_own_wood_and_turf_stay_and_only_when_no_one_has_room() {
     let mut received = ledger(&rules, &place);
     settle_overflow(
         &rules,
+        &food_plan::AlmsDay::default(),
         &mut place.pops,
         &mut place.buildings,
         farm,

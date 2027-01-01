@@ -484,6 +484,7 @@ pub(super) fn make_move(
             .checked_add(units)
             .ok_or_else(|| missing_data("ledger.production".into(), "production total overflow"))?;
     }
+    let alms = crate::food_plan::AlmsDay::of(rules, place)?;
     for (good_index, units) in output
         .into_iter()
         .enumerate()
@@ -491,6 +492,7 @@ pub(super) fn make_move(
     {
         settle_overflow(
             rules,
+            &alms,
             &mut place.pops,
             &mut place.buildings,
             building_index,
