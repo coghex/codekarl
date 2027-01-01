@@ -17,6 +17,9 @@ Extracted verbatim from [docs/economy-design.md](../economy-design.md) (§3.12�
 | peat | load | 50 kg | 150 L | – | – | – | – | 6 |
 | oats | bushel | 14.5 kg | 35 L | 18 | 18 | – | – | 100 |
 | barley | bushel | 21.8 kg | 35 L | 28 | 28 | – | – | 120 |
+| oatmeal (CK-877) | bag | 2.1 kg | 4.2 L | – | – | – | – | 26 |
+| barley flour (CK-877) | bag | 3.8 kg | 7.6 L | – | – | – | – | 33 |
+| husks (CK-877) | sack | 4 kg | 32 L | – | – | – | – | 1 |
 | peas and beans | bushel | 27 kg | 35 L | 46 | 46 | – | – | 120 |
 | vegetables | bushel | 20 kg | 35 L | 3 | 3 | 1 | – | 40 |
 | apples | bushel | 18 kg | 35 L | 4.7 | 4.7 | 10 | 10 | 150 |
@@ -287,6 +290,24 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
   - **Light comes first.** From free whole and opened tallow left un-claimed by the building's other purposes in the morning, soap may use only what exceeds the owning homes' shortfall to one month of personal light (each owner's `near` light minus held light, converted at tallow's light supply) plus the month of light that a religious house keeps for its services (CK-801). Opened light, and goods that burn before tallow, count towards that month first, and tallow that other work claims is not taken off twice.
   - **Morning lock and zero procurement.** Neither tallow nor spare fuel is ordered, given storage room or reserved for soap in supply plans. Both passes of the day and the yearly look respect the morning's spare fuel and soap tallow allowances and leave no heat credit from soap's tallow in the look (`burnt_heat`), while valuing both boiling recipes together after other work in `switching/downsize/valuation.rs`.
   - **Washing at the start.** Monks and nobles burn `5,500` millionths of washing a person a day and keep `240` days of soap (`15`‰ and `11`‰ of niceties, taken from ale); labourers and peasants keep and burn none. At the start no building boils soap and no home holds any.
+- **Hand milling (CK-877).** Farms, monasteries, nunneries and demesnes can have a level of `hand_milling`, one unit with one `miller`. A day's work grinds 20 kg of grain.
+
+  | Grain | Days of work | Stone | Makes |
+  |---|---|---|---|
+  | 1 bushel of oats, 14.5 kg | 0.725 | 29/40 of a thousandth of a load | 5 bags of oatmeal and 1 sack of husks |
+  | 1 bushel of barley, 21.8 kg | 1.09 | 109/100 | 5 bags of barley flour and 0.7 of a sack |
+
+  - **Nothing is lost.** The goods weigh what the grain weighs, and the bags hold all its food. The husks hold none for people. The data are refused if this does not add up.
+  - **Only to order.** The method is marked `made_to_order = "flour"`. Each day the building is told who wants how many bags, and works down that list (`ToOrder` in `to_order.rs`). It begins no bag that has no room to go to, in the home that ordered it or in the building's own store; then the next order has its turn. The room that the grain leaves when it is opened counts. An order takes room only for what its grain, stone and time really allow, so one without grain leaves the room to the next.
+    Milling is planned once a day, in the morning, and is the first work of a place after the noon market, before any other building works. The mills go one by one. Each looks at the homes as they are then, with the bags that the mills before it have promised them, drops the bags that no longer find room, uses its grain and stone for the rest and puts its goods away. Nothing is planned in place of dropped bags: the miller's time for them is lost, and the order comes again the next day. In the mill's own store only the sacks that the milling itself opens make room.
+    Without an order it takes no grain, wears no stone and makes nothing. Nothing sets orders yet, and the game makes no such level, at the start or later. So no forecast counts any milling, and no building buys stone for it: both come with the next parts of the milling line.
+  - **Parts of a bag** stay with the home, or the sale, that they are made for, through paydays, pauses and saved games. Husks collect in the building until they fill a sack. When the last quern of a building is
+    given up, what it had begun is lost.
+  - **The stone is the quern.** One load of 100 kg does 1,000 days of work, whatever the grain and however many levels share it. Without stone nothing is ground. What payday used to forget of an input that was paid for and not yet used is kept here.
+  - **No iron.** `worker_tools_milli` says how much of a tool a worker of a method wears out in a year, 100 thousandths where the data do not say. Millers have none, work at full speed without iron tools and do not
+    change what the others need.
+  - **A poor building** (condition under 60 %) grinds more slowly. Other work loses part of what it made instead.
+  - Only the field hands count for the crops of a mixed field now. Before, a weaver or tanner at the same farm made the field look less fully staffed and cost it part of its harvest.
 - **Weaving and tanning (CK-812, CK-813).** Farms, demesnes, monasteries and nunneries can have weavers and tanners, one unit and one worker each. The amounts, work and
   prices are guesses set for balance.
 
@@ -674,7 +695,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
       day, after their wages and before the owners' share. What cannot be paid then lapses. No debt passes into the second
       replay of the year or into play.
     - **Clothing before extra fields (CK-816)** is in `economy-design.md`, section 3.4.
-    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792, 32 with CK-787, 33 with CK-802, 34 with CK-818, CK-821 and CK-823, 35 with CK-809, 36 with CK-820, 42 with batch 35, the hunger rules, 44 with batch 37: CK-812, CK-813, CK-816, CK-832, CK-835 and CK-836, 45 with batch 44: CK-872, CK-873 and CK-874, 46 with CK-875).
+    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792, 32 with CK-787, 33 with CK-802, 34 with CK-818, CK-821 and CK-823, 35 with CK-809, 36 with CK-820, 42 with batch 35, the hunger rules, 44 with batch 37: CK-812, CK-813, CK-816, CK-832, CK-835 and CK-836, 45 with batch 44: CK-872, CK-873 and CK-874, 46 with CK-875, 48 with CK-877).
     1. **Historical imports.** With looks on, the opening imports goods demanded by households and buildings from reachable places.
        The replay handoff records each place's gross production and unreserved export surplus, which bound the estimated imports.
        Import quantities also depend on distance, the seeded share, survival in transit and receipt room. Cold coverage and fuel
