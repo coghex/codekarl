@@ -199,6 +199,20 @@ impl GroupMarket<'_> {
         basket: &Basket,
         debits: &[SourceDebit],
     ) -> Result<Option<BuyerReceiptPlan>, DataError> {
+        let need = |row: &&mut Want| row.destination == Destination::Fuel;
+        self.plan_own_receipt(lp, pop, (good, units), basket, debits, need)
+    }
+
+    /// Whether a home can receive all `units` of a good in its own store for some of its wishes alone, after its payment has left.
+    pub(super) fn plan_own_receipt(
+        &self,
+        lp: usize,
+        pop: usize,
+        (good, units): (usize, u64),
+        basket: &Basket,
+        debits: &[SourceDebit],
+        need: impl Fn(&&mut Want) -> bool,
+    ) -> Result<Option<BuyerReceiptPlan>, DataError> {
         if self.paid_from_herds(good, basket, debits) {
             return Ok(None);
         }
@@ -206,8 +220,7 @@ impl GroupMarket<'_> {
         let Some(mut rows) = funded.and_then(|rows| rows.get(pop)).cloned() else {
             return Ok(None);
         };
-        let need = |row: &&mut Want| row.destination == Destination::Fuel;
-        let order: Vec<_> = rows.iter_mut().filter(need).map(|row| *row).collect();
+        let order: Vec<_> = rows.iter_mut().filter(&need).map(|row| *row).collect();
         let data = &self.rules.goods[good];
         let mut route = crate::budget::route(
             &order,
@@ -223,7 +236,7 @@ impl GroupMarket<'_> {
         if route.units != u128::from(units) {
             return Ok(None);
         }
-        for (row, left) in rows.iter_mut().filter(need).zip(&route.rows) {
+        for (row, left) in rows.iter_mut().filter(&need).zip(&route.rows) {
             *row = *left;
         }
         route.rows.clone_from(&rows);

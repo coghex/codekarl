@@ -6,8 +6,8 @@
 
 use super::{DataError, Destination, GroupMarket, ParticipantKind, missing_data};
 use crate::budget::{
-    ClassOrder, NoonFood, Portion, food_rows, fund, fund_again, input_parts, noon_food, plan_noon,
-    rebuild_food_rows, up_to,
+    ClassOrder, NoonFood, Portion, food_rows, fund, fund_again, fund_food, input_parts, noon_food,
+    plan_noon, rebuild_food_rows, up_to,
 };
 use crate::food_lots::HomeFood;
 
@@ -51,6 +51,7 @@ impl GroupMarket<'_> {
             let fuel = any(&|good| good.category_supplied("fuel", 1) > 0);
             let comfort = any(&|good| crate::fuel::comfort_heat(good, 1) > 0);
             let clothing = any(&|good| good.clothing_person_days > 0);
+            let held = self.held_money(home, pop)?;
             let book = &mut self.days[home].book;
             let budget = book.budgets[pop];
             let Some(rows) = book.funded.as_mut().and_then(|rows| rows.get_mut(pop)) else {
@@ -105,6 +106,9 @@ impl GroupMarket<'_> {
                     | Destination::Job { good, .. } => on_offer[good],
                 },
             )?;
+            if held > 0 {
+                fund_food(self.rules, rows, &offered, &fewer, held)?;
+            }
             book.handed_on[pop] = handed_on;
         }
         Ok(())

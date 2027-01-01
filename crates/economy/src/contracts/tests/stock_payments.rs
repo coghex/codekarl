@@ -540,8 +540,9 @@ fn ck894_no_payment_takes_the_grain_of_the_last_resort() {
 #[test]
 fn ck894_what_another_owner_pays_leaves_a_home_its_own_grain() {
     use crate::food_plan::reader_tests::case;
-    // Six days are left. The first home has other food for all of them, and the second needs its six of the twelve bushels in the farm.
-    for (held, estate) in [(12, 0), (18, 6)] {
+    // Six days are left. The first home has other food for all of them, and the second needs six bushels. They own a farm with equal shares, so
+    // twelve have to stay there, however many the first home would have to spare of its own half.
+    for (held, estate, free) in [(12, 0, 0), (18, 6, 0), (16, 0, 2), (20, 6, 1), (40, 0, 14)] {
         let mut case = case(3, 9, 25);
         let farm = crate::swap_tests::add_building(&case.rules, &mut case.place, "farm", 1);
         for owner in [0, 1] {
@@ -568,19 +569,52 @@ fn ck894_what_another_owner_pays_leaves_a_home_its_own_grain() {
         for order in [[1, 2], [2, 1]] {
             let mut assets = WorldAssets::new(&case.rules, &state, &book, 0).unwrap();
             for payer in order {
-                let free = if payer == 1 { 6 } else { 0 };
+                // In two draws, so that the second sees what the first has left. What the other owner pays changes nothing.
                 assert_eq!(assets.available(payer, oats), Ok(free), "{order:?}");
-                // In two draws, so that the second sees what the first has left.
-                assert_eq!(assets.transfer(payer, 3, oats, 4), Ok(free.min(4)));
-                assert_eq!(assets.available(payer, oats), Ok(free.saturating_sub(4)));
-                assert_eq!(
-                    assets.transfer(payer, 3, oats, 4),
-                    Ok(free.saturating_sub(4))
-                );
+                assert_eq!(assets.transfer(payer, 3, oats, 1), Ok(free.min(1)));
+                let rest = free.saturating_sub(1);
+                assert_eq!(assets.available(payer, oats), Ok(rest));
+                assert_eq!(assets.transfer(payer, 3, oats, 90), Ok(rest));
             }
+            // The next stage divides what is left anew.
             let left = assets.state.places[0].buildings[farm].stock[case.oats];
-            assert_eq!(left, held - 6);
+            assert_eq!(left, held - 2 * free);
+            assert!(left - estate >= 12, "{held} {estate}");
         }
+    }
+}
+
+#[test]
+fn ck895_an_owner_whose_people_are_away_leaves_the_other_its_grain() {
+    use crate::food_plan::reader_tests::{case, joint::nobody_home};
+    use crate::food_plan::{GrainPlace, GrainSource, GrainUse};
+    // The second home needs six bushels for its last resort, or has other food and was promised flour of four.
+    for (flour, held, free) in [(false, 12, 0), (false, 16, 2), (true, 8, 0), (true, 12, 2)] {
+        let mut case = case(3, 9, 25);
+        let farm = crate::swap_tests::add_building(&case.rules, &mut case.place, "farm", 1);
+        for owner in [0, 1] {
+            crate::swap_tests::own(&mut case.place, farm, owner, 1);
+        }
+        case.place.buildings[farm].stock[case.oats] = held;
+        nobody_home(&mut case, 0);
+        if flour {
+            case.feed(1, 400);
+            let at = GrainPlace::Share(farm);
+            let mut bags = case.bags(3, &[(at, 20)]);
+            bags.pop = 1;
+            let GrainUse { source, .. } = &mut bags.grain[0];
+            *source = GrainSource { pop: 1, ..*source };
+            assert_eq!(case.accept(&[bags], &[]).unwrap()[0].bags, 20);
+        }
+        let oats = Resource::Good(u32::try_from(case.oats).unwrap());
+        let state = crate::fixtures::world(vec![case.place]);
+        let book = ContractBook::default();
+        let mut assets = WorldAssets::new(&case.rules, &state, &book, 0).unwrap();
+        assert_eq!(assets.available(1, oats), Ok(free), "{flour} {held}");
+        assert_eq!(assets.transfer(1, 3, oats, 90), Ok(free));
+        // Each has half of what is left.
+        let left = assets.state.places[0].buildings[farm].stock[case.oats];
+        assert!(left / 2 >= if flour { 4 } else { 6 }, "{flour} {held}");
     }
 }
 

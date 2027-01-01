@@ -20,6 +20,7 @@ use ck_sim::{Canonical, Reader, exact_ratio::ExactRatio};
 use std::collections::BTreeMap;
 
 mod held;
+pub(crate) mod joint;
 
 pub(crate) struct Case {
     pub(crate) rules: Rules,
@@ -104,7 +105,7 @@ impl Case {
         let locks = PlaceEstateLocks::default();
         let food = PlaceFood::now(rules, place, &place.prices_milli, None).unwrap();
         [
-            line(rules, place, 0, self.burn, 20, None).unwrap() / burn,
+            line(rules, place, 0, (self.burn, 20), None, None).unwrap() / burn,
             fed.unwrap(),
             crate::food_targets::food_total(rules, place, 0).unwrap().0 / burn,
             kept_at(rules, place, 0, &locks)
@@ -137,7 +138,7 @@ impl Case {
     }
 }
 
-fn reload(place: &PlaceState) -> PlaceState {
+pub(crate) fn reload(place: &PlaceState) -> PlaceState {
     let mut bytes = Vec::new();
     fixtures::world(vec![place.clone()])
         .encode(&mut bytes)
@@ -149,7 +150,7 @@ fn reload(place: &PlaceState) -> PlaceState {
     loaded
 }
 
-const STORE: GrainPlace = GrainPlace::Store;
+pub(crate) const STORE: GrainPlace = GrainPlace::Store;
 
 #[test]
 fn ck894_a_bag_counts_for_every_reader_from_its_day_on() {
@@ -183,7 +184,8 @@ fn ck894_a_bag_counts_for_every_reader_from_its_day_on() {
         assert!(readers[2] <= none[2], "from day {by}");
     }
     // Nobody counts on a day's bags twice, and the tools' half a year sees them too.
-    let half = |case: &Case| line(&case.rules, &case.place, 0, case.burn, 183, None).unwrap();
+    let half =
+        |case: &Case| line(&case.rules, &case.place, 0, (case.burn, 183), None, None).unwrap();
     let before = half(&case);
     let bags = case.bags(30, &[(STORE, 20)]);
     case.accept(&[bags], &[]).unwrap();
@@ -431,7 +433,7 @@ fn ck894_work_that_is_told_again_after_a_reload_gives_the_same_plan() {
 }
 
 /// A job of the first home that waits for so many units.
-fn waits(rules: &Rules, place: &mut PlaceState, good: usize, units: u64) {
+pub(crate) fn waits(rules: &Rules, place: &mut PlaceState, good: usize, units: u64) {
     let mut need_goods = vec![0; rules.goods.len()];
     need_goods[good] = units;
     place.trade.jobs.push(Job {
@@ -881,6 +883,8 @@ fn ck894_a_share_of_a_barn_may_lose_its_unit_first() {
         let mut case = case(2, 9, 29);
         case.rules.goods[case.oats].spoil_ppm = rate;
         case.feed(0, 1);
+        // The other owner needs nothing of it.
+        case.feed(1, 9);
         let farm = crate::swap_tests::add_building(&case.rules, &mut case.place, "farm", 1);
         case.place.buildings[farm].stock[case.oats] = 10;
         for pop in 0..2 {

@@ -18,6 +18,7 @@ mod fetch;
 mod food_ahead;
 mod from_stores;
 pub(crate) mod last_helping;
+pub(crate) mod last_resort;
 mod meals_and_nutrients;
 pub(crate) mod mends;
 pub(crate) mod plate;
@@ -63,6 +64,7 @@ pub use draws_intake_and_targets::year_projection;
 use draws_intake_and_targets::{MealDiet, Store, take};
 use draws_intake_and_targets::{brings_food_home, cargo_kcal};
 
+pub(crate) use fetch::Errand;
 pub use food_ahead::{FoodAhead, Leanest};
 pub(crate) use food_ahead::{days_to_harvest, harvest_month_end, holds_milled, runs};
 

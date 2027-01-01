@@ -308,8 +308,16 @@ pub(super) fn feed_at_prices_in_place(
     )?;
     let before = next.pops[pop].stock.clone();
     let pantry_before = next.pops[pop].consumption.pantry_kcal.clone();
-    let diet = ready.diet(rules, next, pop, prices, culture, locks, cache)?;
-    let eaten = if locks.is_empty() {
+    let diet = ready.diet(
+        rules,
+        next,
+        pop,
+        prices,
+        culture,
+        locks,
+        cache.as_deref_mut(),
+    )?;
+    let mut eaten = if locks.is_empty() {
         eat_kcal_with_diet(rules, &mut next.pops[pop], ready.requested, Some(&diet))?
     } else {
         eat_kcal_with_locks(
@@ -327,6 +335,36 @@ pub(super) fn feed_at_prices_in_place(
         let opened = old.checked_sub(new)?;
         opened_units.push(opened);
         count_opened(rules, &mut next.pops[pop], next_ledger, index, opened)?;
+    }
+    if rules.milling_active() {
+        let errand = Errand {
+            rules,
+            pop,
+            owners,
+            prices,
+            locks,
+        };
+        let mut none = super::last_resort::GrainRights::default();
+        let rights = cache.as_deref_mut().map_or(&mut none, |it| &mut it.grain);
+        let sum = |eaten: &[u128]| {
+            let all = eaten
+                .iter()
+                .try_fold(0_u128, |sum, n| sum.checked_add(*n))?;
+            u64::try_from(all).ok()
+        };
+        let had = (household.total, sum(&eaten)?);
+        let raw = rights.eat(&errand, next, next_allowances, had, next_ledger)?;
+        raw.join(&mut eaten, &mut opened_units)?;
+        let had = (household.total, sum(&eaten)?);
+        if super::last_resort::slaughter(&errand, next, had, turn, next_ledger)? {
+            let more = ready.requested.saturating_sub(had.1);
+            let meat =
+                super::last_resort::eat_ready(&errand, next, more, Some(&diet), next_ledger)?;
+            meat.join(&mut eaten, &mut opened_units)?;
+        }
+        if let Some(cache) = cache {
+            cache.invalidate();
+        }
     }
     let people = household.people();
     let salt = use_household_salt(rules, &mut next.pops[pop], people, next_ledger)?;
@@ -600,7 +638,8 @@ pub(super) fn prepare_meal(
         drawable = drawable.checked_add(fetched)?;
     }
     let mut butchered = false;
-    if drawable < floor {
+    // Where grain must be milled, the home eats its last resort before it kills an animal (CK-895).
+    if drawable < floor && !rules.milling_active() {
         crate::butcher_emergency_with_locks(rules, next, pop, floor, next_ledger, locks, turn)
             .ok()?;
         butchered = true;
@@ -873,14 +912,14 @@ pub struct MealNutrients {
 pub fn meal_nutrients(items: &[(&crate::Good, u128)]) -> Option<MealNutrients> {
     let mut result = MealNutrients::default();
     for (good, eaten) in items {
-        if good.kcal == 0 && *eaten != 0 {
+        if good.food_value() == 0 && *eaten != 0 {
             return None;
         }
         if *eaten == 0 {
             continue;
         }
         let eaten = i128::try_from(*eaten).ok()?;
-        let kcal = i128::from(good.kcal);
+        let kcal = i128::from(good.food_value());
         let share = |content: u64| -> Option<u128> {
             u128::try_from(nearest(
                 eaten.checked_mul(i128::from(content))?.checked_mul(1000)?,

@@ -4,6 +4,7 @@ use super::{
     Delivery, Gap, GrainPlace, GrainSource, UsableGrain,
     cover::{self, Food, Part},
     hold::{self, Hold, Lack, Lot, Wear},
+    joint,
     runs::Runs,
     work::HomeWork,
 };
@@ -18,7 +19,7 @@ use crate::{
 use ck_sim::exact_ratio::ExactRatio;
 use std::sync::{Arc, OnceLock};
 
-fn fail() -> DataError {
+pub(super) fn fail() -> DataError {
     missing_data("food_plan".into(), "invalid food plan or arithmetic")
 }
 
@@ -59,6 +60,8 @@ pub(super) struct Facts {
     /// The kcal of it in its own store and accounts, opened food included, as whoever counts them in this place finds them. Where the place
     /// still has what estates hold there, that is among them.
     own: u128,
+    /// What last resorts have left of their bushels, by good. Only the next last resort may eat it, and it eats it first (CK-895).
+    opened: Vec<Food>,
     /// Its unmilled grain. Nothing of it is claimed yet.
     sources: Vec<Source>,
     /// The deliveries that it was promised, and the flour that each would bring.
@@ -129,6 +132,27 @@ impl HomePlan {
             burn
         };
         Self::burning(rules, place, pop, lots, drawn, burn).map(Some)
+    }
+
+    /// The plan that says what a home keeps of its grain. A home that nobody eats in has one too while it is promised flour.
+    pub(super) fn that_keeps(
+        rules: &Rules,
+        place: &PlaceState,
+        pop: usize,
+        lots: &FoodLots,
+        drawn: Option<&[HomeParts]>,
+    ) -> Result<Option<Arc<Self>>, DataError> {
+        let plan = Self::of(rules, place, pop, Some(lots), drawn)?;
+        if plan.is_some()
+            || place
+                .food_day
+                .work_for(place.now, pop)
+                .deliveries
+                .is_empty()
+        {
+            return Ok(plan);
+        }
+        Self::of_all(rules, place, pop, Some(lots), drawn)
     }
 
     /// The same for a home that burns this much a day.
@@ -286,6 +310,7 @@ impl HomePlan {
             days,
             runs,
             ready: vec![food],
+            opened: Vec::new(),
             own: ready.into(),
             sources: vec![Source {
                 at,
@@ -332,10 +357,11 @@ impl HomePlan {
         self.sources.iter().map(Source::left).collect()
     }
 
-    /// What its meals of the days before `until` lack of half its burn.
+    /// What its meals of the days before `until` lack of half its burn, once the bushels that are open are eaten up.
     fn halves(&self, until: u64) -> Option<Vec<Lack>> {
         let missing = hold::first_days(&self.missing, until.min(self.facts.harvest))?;
-        hold::to_half(&missing, self.facts.burn)
+        let lacks = hold::to_half(&missing, self.facts.burn)?;
+        cover::eat(&self.facts.opened, &[], lacks)
     }
 
     /// What it keeps for its last resort, by source, and what it still lacks then.
@@ -451,16 +477,47 @@ impl HomePlan {
         Ok(Some(taken))
     }
 
-    /// The whole units by source that are not free: those for the last resort and those for the mill.
-    fn kept(&self) -> Result<Kept, DataError> {
-        let rows = self.grain()?.into_iter().zip(&self.sources);
-        let rows = rows.map(|(grain, source)| {
-            let begun = source.begun().ok_or_else(fail)?;
-            let units = grain.own_food_only.checked_add(begun).ok_or_else(fail)?;
-            Ok((grain.source.at, grain.source.good, units))
-        });
-        let rows = rows.collect::<Result<Vec<_>, DataError>>()?;
-        Ok(Kept(rows.into_iter().filter(|row| row.2 > 0).collect()))
+    /// The units of a source that are neither for the last resort nor for the mill.
+    pub(super) fn free_at(&self, source: GrainSource) -> Result<u64, DataError> {
+        let grain = self.grain()?;
+        let row = grain.iter().find(|row| row.source == source);
+        Ok(row.map_or(0, |row| row.free))
+    }
+
+    /// The whole units by source that may not leave the home: those for the last resort, those for the mill, and of a stock with other owners
+    /// those without which the next division would leave one of them without its own.
+    fn kept(
+        &self,
+        rules: &Rules,
+        place: &PlaceState,
+        pop: usize,
+        lots: &FoodLots,
+    ) -> Result<Kept, DataError> {
+        let mut owners = None;
+        let mut kept = Kept::default();
+        for (grain, source) in self.grain()?.into_iter().zip(&self.sources) {
+            let GrainSource { at, good, .. } = grain.source;
+            let mut units = source.lot.units.checked_sub(grain.free).ok_or_else(fail)?;
+            let mut for_food = grain.own_food_only;
+            if let GrainPlace::Share(building) = at {
+                let owners = match &mut owners {
+                    Some(owners) => owners,
+                    none => none.insert(joint::joint_owners(place)?),
+                };
+                if let Some(shares) = owners.get(building).ok_or_else(fail)? {
+                    let at = (pop, building, good);
+                    (units, for_food) =
+                        joint::kept_in(rules, place, lots, at, shares, (units, for_food))?;
+                }
+            }
+            if units > 0 {
+                kept.rows.push((at, good, units));
+            }
+            if for_food > 0 {
+                kept.for_food.push((at, good, for_food));
+            }
+        }
+        Ok(kept)
     }
 }
 
@@ -640,6 +697,29 @@ fn rows(
     Ok(found)
 }
 
+/// What a last resort has left of a bushel, if anything. The next bushel is opened into the same pantry and shares the losses that have begun
+/// there. So they are taken off at once, in whole kcal and one more, however early the rest is eaten.
+fn rest_of(good: usize, item: &Good, (opened, age): (u64, u128), early: bool) -> Option<Food> {
+    let begun = match age {
+        0 => 0,
+        // It is never so large that one more does not fit.
+        _ => age.div_ceil(spoilage::SCALE) + 1,
+    };
+    let kcal = u128::from(opened).saturating_sub(begun);
+    let part = Part {
+        kcal,
+        rate: item.spoil_ppm,
+        early,
+        ..Part::default()
+    };
+    (kcal > 0).then(|| Food {
+        good,
+        unit: 1,
+        rate: item.spoil_ppm,
+        parts: vec![part],
+    })
+}
+
 /// The food of a good that is ready to eat in a home: what lies in `found`, and its pantry with so many kcal and these losses begun.
 fn ready_food(
     item: &Good,
@@ -691,6 +771,7 @@ impl Facts {
         let early = date.hour < 12;
         let mut ready = Vec::new();
         let mut own = 0_u128;
+        let mut rests = Vec::new();
         let mut sources = Vec::new();
         for (good, item) in rules.goods.iter().enumerate() {
             if item.food_value() == 0 {
@@ -698,7 +779,11 @@ impl Facts {
             }
             let drawn = drawn.and_then(|drawn| drawn.get(good));
             let found = rows(rules, place, pop, good, lots, drawn)?;
+            let opened = state.pantry_kcal.get(good).copied().unwrap_or(0);
+            let key = u32::try_from(good).map_err(|_| fail())?;
+            let opened = (opened, state.pantry_spoilage.get(key));
             if item.is_unmilled() {
+                rests.extend(rest_of(good, item, opened, early));
                 let found = found.iter().filter(|row| row.units > 0);
                 sources.extend(found.map(|row| Source {
                     at: GrainSource {
@@ -711,9 +796,6 @@ impl Facts {
                 }));
                 continue;
             }
-            let opened = state.pantry_kcal.get(good).copied().unwrap_or(0);
-            let key = u32::try_from(good).map_err(|_| fail())?;
-            let opened = (opened, state.pantry_spoilage.get(key));
             own = own.checked_add(opened.0.into()).ok_or_else(fail)?;
             for row in &found {
                 if matches!(row.at, GrainPlace::Share(_)) {
@@ -735,6 +817,7 @@ impl Facts {
                 ready.push(food);
             }
         }
+        cover::in_order(&mut rests);
         let over = place.food_day.supper_is_over(place.now);
         let flour = work.deliveries.iter().map(|row| flour(rules, row));
         Ok(Self {
@@ -748,6 +831,7 @@ impl Facts {
             days,
             runs,
             ready,
+            opened: rests,
             own,
             sources,
             flour: flour.collect::<Result<_, _>>()?,
@@ -758,19 +842,23 @@ impl Facts {
 
 /// The whole units of unmilled grain that a home keeps, by where they lie. Nothing else may take them. Empty where no grain must be milled.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Kept(Vec<(GrainPlace, usize, u64)>);
+pub(crate) struct Kept {
+    rows: Vec<(GrainPlace, usize, u64)>,
+    /// Those of them for its last resort that it may still give for ready food, in the same exchange alone (CK-895).
+    for_food: Vec<(GrainPlace, usize, u64)>,
+}
 
 impl Kept {
     /// What is kept of a good in one place.
     pub(crate) fn at(&self, place: GrainPlace, good: usize) -> u64 {
-        let mut rows = self.0.iter();
+        let mut rows = self.rows.iter();
         rows.find(|row| (row.0, row.1) == (place, good))
             .map_or(0, |row| row.2)
     }
 
     /// What is kept in the buildings, by building and good.
     pub(crate) fn in_buildings(&self) -> impl Iterator<Item = (usize, usize, u64)> + '_ {
-        self.0.iter().filter_map(|&(at, good, units)| match at {
+        self.rows.iter().filter_map(|&(at, good, units)| match at {
             GrainPlace::Share(building) => Some((building, good, units)),
             _ => None,
         })
@@ -778,10 +866,28 @@ impl Kept {
 
     /// What is kept of a good in all places, or in its own store and accounts alone.
     pub(crate) fn of(&self, good: usize, own: bool) -> u64 {
-        let rows = self.0.iter().filter(|row| row.1 == good);
+        let rows = self.rows.iter().filter(|row| row.1 == good);
         let rows = rows.filter(|row| !(own && matches!(row.0, GrainPlace::Share(_))));
         // They are no more than what the home holds.
         rows.map(|row| row.2).sum()
+    }
+
+    /// What it may still give for ready food, by where it lies and by good.
+    pub(crate) fn for_food(&self) -> &[(GrainPlace, usize, u64)] {
+        &self.for_food
+    }
+
+    /// Lets go of units that go for ready food. None of them where the home may not give them.
+    pub(crate) fn release(&mut self, at: GrainPlace, good: usize, units: u64) -> Option<()> {
+        let of = |rows: &[(GrainPlace, usize, u64)]| {
+            let row = rows.iter().position(|row| (row.0, row.1) == (at, good))?;
+            Some((row, rows[row].2.checked_sub(units)?))
+        };
+        let (row, left) = of(&self.rows)?;
+        let (given, still) = of(&self.for_food)?;
+        self.rows[row].2 = left;
+        self.for_food[given].2 = still;
+        Some(())
     }
 }
 
@@ -795,11 +901,8 @@ pub(crate) fn keep_grain(
     drawn: Option<&[HomeParts]>,
     home: &mut HomeFood,
 ) -> Result<(), DataError> {
-    let Some(plan) = HomePlan::of(rules, place, pop, Some(lots), drawn)? else {
-        return Ok(());
-    };
-    home.grain = plan.kept()?;
-    for &(at, good, units) in &home.grain.0 {
+    home.grain = kept_after(rules, place, pop, lots, drawn)?;
+    for &(at, good, units) in &home.grain.rows {
         if !matches!(at, GrainPlace::Share(_)) {
             let target = home.targets.get_mut(good).ok_or_else(fail)?;
             *target = target.checked_add(units.into()).ok_or_else(fail)?;
@@ -809,23 +912,28 @@ pub(crate) fn keep_grain(
 }
 
 /// The kcal of ready food in its own store and accounts below which a home is short of food for the coming `days`, counted as `place` has
-/// them, less what is `drawn` already. Where no grain must be milled it is the burn of all of them, whatever is still to come.
+/// them, less what is `drawn` already, with its `lots` in the buildings if they are not those of a new division. Where no grain must be milled
+/// it is the burn of all of them, whatever is still to come.
 pub(crate) fn line(
     rules: &Rules,
     place: &PlaceState,
     pop: usize,
-    burn: u64,
-    days: u64,
+    (burn, days): (u64, u64),
+    lots: Option<&FoodLots>,
     drawn: Option<&[HomeParts]>,
 ) -> Result<u128, DataError> {
     if !rules.milling_active() || burn == 0 {
         return Ok(u128::from(burn) * u128::from(days));
     }
-    HomePlan::burning(rules, place, pop, None, drawn, burn)?.line(days)
+    HomePlan::burning(rules, place, pop, lots, drawn, burn)?.line(days)
 }
 
 /// What a good loses a day in a building, in millionths.
-fn rate_in(rules: &Rules, building: &BuildingState, good: usize) -> Result<u32, DataError> {
+pub(crate) fn rate_in(
+    rules: &Rules,
+    building: &BuildingState,
+    good: usize,
+) -> Result<u32, DataError> {
     let definition = rules.building_def(&building.kind).ok_or_else(fail)?;
     let item = &rules.goods[good];
     let modifier = spoilage::multiplier(&definition.spoil_pm, item).map_err(|_| fail())?;
@@ -853,8 +961,37 @@ pub(crate) fn kept_after(
     lots: &FoodLots,
     drawn: Option<&[HomeParts]>,
 ) -> Result<Kept, DataError> {
-    let plan = HomePlan::of(rules, place, pop, Some(lots), drawn)?;
-    plan.map_or_else(|| Ok(Kept::default()), |plan| plan.kept())
+    if !rules.milling_active() {
+        return Ok(Kept::default());
+    }
+    HomePlan::that_keeps(rules, place, pop, lots, drawn)?.map_or_else(
+        || kept_for_others(rules, place, pop, lots),
+        |plan| plan.kept(rules, place, pop, lots),
+    )
+}
+
+/// What a home that plans no meals of its own leaves in its stocks with other owners, for what they need there.
+fn kept_for_others(
+    rules: &Rules,
+    place: &PlaceState,
+    pop: usize,
+    lots: &FoodLots,
+) -> Result<Kept, DataError> {
+    let mut kept = Kept::default();
+    for (building, shares) in joint::joint_owners(place)?.into_iter().enumerate() {
+        let Some(shares) = shares else { continue };
+        for (good, item) in rules.goods.iter().enumerate() {
+            if !item.is_unmilled() || lots.of(building, pop, good) == 0 {
+                continue;
+            }
+            let at = (pop, building, good);
+            let (units, _) = joint::kept_in(rules, place, lots, at, &shares, (0, 0))?;
+            if units > 0 {
+                kept.rows.push((GrainPlace::Share(building), good, units));
+            }
+        }
+    }
+    Ok(kept)
 }
 
 /// The same with the lots divided now, without what `locks` hold for estates.

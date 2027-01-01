@@ -7,7 +7,7 @@ use super::{error, people};
 use crate::{
     BuildingState, DataError, FreshRights, OwnerTurn, PlaceState, Rules, TurnPool,
     debit_storehouse,
-    food_energy::{last_helping::Offers, plate::Foods},
+    food_energy::{last_helping::Offers, last_resort::Bushels, plate::Foods},
     largest_remainder, needs_draw_order, owner_shares_readonly, pop_store_accepts,
     spoilage::{self, Ages},
     supply,
@@ -49,6 +49,8 @@ pub(in crate::opening_replay) struct DayDraw<'a> {
     /// What each home may still take at that meal of the food that keeps which the buildings have set aside for their recipes. It is divided
     /// when a home first asks for it (CK-795).
     recipes: Option<FreshRights>,
+    /// The same of all the unmilled grain in the buildings, for a last resort (CK-895).
+    grain: Option<FreshRights>,
 }
 
 impl<'a> DayDraw<'a> {
@@ -118,6 +120,7 @@ impl<'a> DayDraw<'a> {
             meal: None,
             eats: Vec::new(),
             recipes: None,
+            grain: None,
         })
     }
 
@@ -141,6 +144,7 @@ impl<'a> DayDraw<'a> {
         self.meal = Some(rights);
         self.eats = eats.to_vec();
         self.recipes = None;
+        self.grain = None;
         Ok(())
     }
 
@@ -210,6 +214,107 @@ impl<'a> DayDraw<'a> {
     pub(in crate::opening_replay) fn end_meal(&mut self) {
         self.meal = None;
         self.recipes = None;
+        self.grain = None;
+    }
+
+    /// The bushels of unmilled grain that the home may open as its last resort, its own first. What its buildings have set aside for their work
+    /// is among them, and what is the workers' is not (CK-895).
+    pub(in crate::opening_replay) fn grain(
+        &mut self,
+        pop: usize,
+    ) -> Result<Vec<Bushels<Holding>>, DataError> {
+        let goods = &self.rules.goods;
+        let marked: Vec<_> = (0..goods.len())
+            .filter(|&good| goods[good].is_unmilled())
+            .collect();
+        if self.grain.is_none() {
+            let mut rights = FreshRights::of_recipes(goods.len());
+            for building in 0..self.place.buildings.len() {
+                let shares = self.eating(building, &self.eats);
+                if self.place.buildings[building].abandoned || shares.iter().all(|&n| n == 0) {
+                    continue;
+                }
+                for &good in &marked {
+                    rights.divide(building, good, self.owned(building, good), &shares)?;
+                }
+            }
+            self.grain = Some(rights);
+        }
+        let mut sources = vec![Holding::Pop(pop)];
+        let accounts = crate::storehouses(&self.place.buildings)
+            .filter(|&building| !self.place.buildings[building].abandoned)
+            .map(|building| Holding::PopAccount { building, pop });
+        sources.extend(accounts);
+        let common = |&building: &usize| {
+            self.place.buildings[building].storehouse_accounts.is_none()
+                || Some(building) == self.storehouse
+        };
+        let buildings = self.buildings.iter().copied().filter(common);
+        sources.extend(buildings.map(|building| {
+            if Some(building) == self.storehouse {
+                Holding::Communal(building)
+            } else {
+                Holding::Building(building)
+            }
+        }));
+        let mut found = Vec::new();
+        for &good in &marked {
+            for &from in &sources {
+                let right = |building| {
+                    let there = self.owned(building, good);
+                    let rights = self.grain.as_ref();
+                    rights.map_or(0, |rights| rights.most(pop, building, good, there))
+                };
+                let (units, building) = match from {
+                    Holding::Pop(_) => (self.available(pop, from, good), None),
+                    Holding::PopAccount { building, .. } => {
+                        (self.available(pop, from, good), Some(building))
+                    }
+                    Holding::Building(building) => (right(building), Some(building)),
+                    Holding::Communal(building) => {
+                        let most = self.allowances[pop][good];
+                        (right(building).min(most), Some(building))
+                    }
+                };
+                if units == 0 {
+                    continue;
+                }
+                let rate = building.map_or(Ok(goods[good].spoil_ppm), |building| {
+                    let building = &self.place.buildings[building];
+                    crate::food_plan::rate_in(self.rules, building, good)
+                })?;
+                found.push(Bushels {
+                    from,
+                    good,
+                    units,
+                    rate,
+                    claimed: false,
+                });
+            }
+        }
+        Ok(found)
+    }
+
+    /// Opens units of that grain for the home alone. Returns their age.
+    pub(in crate::opening_replay) fn consume_grain(
+        &mut self,
+        pop: usize,
+        from: Holding,
+        g: usize,
+        units: u64,
+    ) -> Result<u128, DataError> {
+        if let Holding::Building(building) | Holding::Communal(building) = from
+            && let Some(rights) = &mut self.grain
+        {
+            rights.took(pop, building, g, units);
+        }
+        if let Holding::Communal(_) = from {
+            self.allowances[pop][g] -= units;
+        }
+        let age = self.withdraw(from, g, units)?;
+        add(&mut self.ledger.household_opened[g], units)?;
+        add(&mut self.consumed[pop][g], units)?;
+        Ok(age)
     }
 
     /// The units of each food that keeps which the home may still take of what its buildings have set aside for their recipes, by building in

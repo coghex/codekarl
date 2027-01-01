@@ -132,8 +132,8 @@ impl Households {
     }
 
     /// The day's meal, over the households in the place's order (CK-793): each fills its plate, and salts it; then the keeper works on what
-    /// they left; then come the second helpings of what will not keep, and each eats its plate; and last the hungry eat what would spoil in
-    /// the buildings (CK-832). Returns the calories that each household ate.
+    /// they left; then come the second helpings of what will not keep, and each eats its plate; then the hungry eat what would spoil in
+    /// the buildings (CK-832), and last those with the least eat unmilled grain (CK-895). Returns the calories that each household ate.
     pub(super) fn meal(
         &mut self,
         draw: &mut DayDraw<'_>,
@@ -161,7 +161,8 @@ impl Households {
                 food::finish(draw, &self.kitchen, index, history, meal)?;
             }
         }
-        let eaten = food::last_helping(draw, &self.kitchen, &meals)?;
+        let mut eaten = food::last_helping(draw, &self.kitchen, &meals)?;
+        food::last_resort(draw, &mut self.pops, &meals, &mut eaten)?;
         draw.end_meal();
         Ok(eaten)
     }

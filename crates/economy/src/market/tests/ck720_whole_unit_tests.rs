@@ -17,7 +17,12 @@ fn find(
     let goods = goods
         .iter()
         .enumerate()
-        .map(|(good, &(worth, most))| PayGood { good, worth, most })
+        .map(|(good, &(worth, most))| PayGood {
+            good,
+            worth,
+            most,
+            held: false,
+        })
         .collect::<Vec<_>>();
     let mut checked = Vec::new();
     let found = search(
@@ -173,7 +178,11 @@ impl Fair {
     }
 }
 
-fn noon<'a>(rules: &'a Rules, place: &PlaceState, visits: Vec<Visit>) -> GroupMarket<'a> {
+pub(super) fn noon<'a>(
+    rules: &'a Rules,
+    place: &PlaceState,
+    visits: Vec<Visit>,
+) -> GroupMarket<'a> {
     let day = PlaceDay::new_with(rules, place, &place.prices_milli, visits).unwrap();
     let places = vec![place.clone()];
     let mut group = GroupMarket::new(rules, 1, &[1], places, vec![day], vec![vec![false]]);
@@ -183,7 +192,13 @@ fn noon<'a>(rules: &'a Rules, place: &PlaceState, visits: Vec<Visit>) -> GroupMa
     group
 }
 
-fn wants(group: &mut GroupMarket<'_>, pop: usize, good: usize, units: u128, target: u128) {
+pub(super) fn wants(
+    group: &mut GroupMarket<'_>,
+    pop: usize,
+    good: usize,
+    units: u128,
+    target: u128,
+) {
     let book = &mut group.days[0].book;
     book.funded.as_mut().unwrap()[pop].push(Want {
         tier: 0,
@@ -208,7 +223,7 @@ fn offer(group: &mut GroupMarket<'_>, seller: usize, good: usize, bids: Vec<Bid>
     }];
 }
 
-fn resident(group: &GroupMarket<'_>, pop: usize) -> usize {
+pub(super) fn resident(group: &GroupMarket<'_>, pop: usize) -> usize {
     let kind = ParticipantKind::Pop(pop);
     let mut parts = group.participants.iter();
     parts.position(|part| part.kind == kind).unwrap()

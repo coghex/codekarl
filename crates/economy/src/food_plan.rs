@@ -11,6 +11,7 @@ mod alms;
 mod cover;
 mod hold;
 mod home;
+mod joint;
 #[cfg(test)]
 pub(crate) mod reader_tests;
 pub(crate) mod runs;
@@ -22,7 +23,7 @@ pub(crate) use alms::AlmsDay;
 #[cfg(test)]
 pub(crate) use hold::{Lot, Wear};
 pub use home::HomePlan;
-pub(crate) use home::{Kept, keep_grain, kept_after, kept_at, kept_with, line};
+pub(crate) use home::{Kept, keep_grain, kept_after, kept_at, kept_with, line, rate_in};
 #[cfg(test)]
 pub(crate) use work::accept;
 pub use work::{FoodDay, MilledBefore};
@@ -114,9 +115,22 @@ impl Good {
             self.kcal
         }
     }
+
+    /// The kcal that ordinary meals may count of what is opened of it: nothing of a grain that must be milled. What a last resort leaves of a
+    /// bushel lies in the same pantry, but only the next last resort may eat it (CK-895).
+    #[must_use]
+    pub const fn ready_part(&self, opened: u64) -> u64 {
+        if self.is_unmilled() { 0 } else { opened }
+    }
 }
 
 impl Rules {
+    /// What is opened in a pantry for ordinary meals, by good in kcal.
+    pub(crate) fn ready_pantry<'a>(&'a self, pantry: &'a [u64]) -> impl Iterator<Item = u64> + 'a {
+        let rows = self.goods.iter().zip(pantry);
+        rows.map(|(good, &opened)| good.ready_part(opened))
+    }
+
     /// Whether any grain must be milled before it is eaten, and so whether homes plan their flour and their last resort.
     #[must_use]
     pub fn milling_active(&self) -> bool {

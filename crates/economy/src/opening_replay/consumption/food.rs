@@ -9,6 +9,7 @@ use crate::{
     food_energy::{
         self,
         last_helping::if_hungry,
+        last_resort::{self, Serving},
         plate::{DietShare, Foods, HomePlate, Needs, usual_plate},
     },
     opening_replay::Holding,
@@ -220,6 +221,44 @@ pub(in crate::opening_replay) fn last_helping(
     Ok(eaten)
 }
 
+/// When nothing else is left, a home that has had less than half of its burn eats grain that should have been milled first, as in play
+/// (CK-895). Adds it to what each home ate that day, by pop.
+pub(in crate::opening_replay) fn last_resort(
+    draw: &mut DayDraw<'_>,
+    homes: &mut [PopHistory],
+    meals: &[Option<Meal>],
+    eaten: &mut [u64],
+) -> Result<(), DataError> {
+    if !draw.rules.milling_active() {
+        return Ok(());
+    }
+    for (pop, meal) in meals.iter().enumerate() {
+        let Some(Meal { burn, .. }) = meal else {
+            continue;
+        };
+        let allowance = last_resort::allowance(*burn, eaten[pop]);
+        if allowance == 0 {
+            continue;
+        }
+        let bushels = draw.grain(pop)?;
+        let history = &mut homes[pop];
+        let servings =
+            last_resort::servings(draw.rules, allowance, |g| history.food[g].kcal, bushels)
+                .ok_or_else(|| error("invalid historical last resort"))?;
+        for Serving { good, open, kcal } in servings {
+            let bucket = &mut history.food[good];
+            if let Some((from, units)) = open {
+                let age = draw.consume_grain(pop, from, good, units)?;
+                into_pantry(draw, bucket, good, units, age)?;
+            }
+            eat(bucket, kcal)?;
+            add_kcal(&mut draw.ledger.food_consumed_kcal[good], kcal.into())?;
+            eaten[pop] += kcal;
+        }
+    }
+    Ok(())
+}
+
 /// The calories of a home's day, and its need of each nutrient. A home without cohorts has the reference need for its calories.
 fn day_needs(
     rules: &Rules,
@@ -320,7 +359,7 @@ fn into_pantry(
     units: u64,
     age: u128,
 ) -> Result<(), DataError> {
-    let of_unit = draw.rules.goods[g].kcal;
+    let of_unit = draw.rules.goods[g].food_value();
     let (_, after) =
         spoilage::transfer_remainders((units, age), (bucket.kcal, bucket.age), units, of_unit)
             .ok_or_else(|| error("invalid historical food pantry opening"))?;

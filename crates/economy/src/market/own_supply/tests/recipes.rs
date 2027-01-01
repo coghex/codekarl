@@ -241,8 +241,7 @@ fn a_home_gives_a_curer_no_salt_of_its_year() {
         }
         let offer = |place: &PlaceState| {
             let food = PlaceFood::now(&rules, place, &place.prices_milli, None).unwrap();
-            let home = food.home(PEASANT).unwrap();
-            crate::market_orders::household_offers(&rules, place, place, PEASANT, None, home)
+            crate::market_orders::household_offers(&rules, place, place, PEASANT, None, &food)
                 .unwrap()
                 .0[salt]
         };
@@ -513,7 +512,7 @@ fn ck894_a_home_tries_the_very_number_that_moves() {
     case.rules.goods[case.meal].spoil_ppm = 54_000;
     case.place.pops[0].stock[case.meal] = 5;
     case.place.pops[0].stock[case.oats] = 70;
-    let bags = case.bags(1, &[(crate::food_plan::GrainPlace::Store, 349)]);
+    let bags = case.bags(1, &[(GrainPlace::Store, 349)]);
     assert_eq!(case.accept(&[bags], &[]).unwrap()[0].bags, 349);
     let plan = crate::food_plan::HomePlan::of(&case.rules, &case.place, 0, None, None).unwrap();
     let may = |units| {

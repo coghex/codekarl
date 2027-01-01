@@ -10,7 +10,7 @@ use super::{
 };
 use super::{
     evening_meal::{self, FirstRows, Moves},
-    food_energy::{plate::Foods, supper::Table},
+    food_energy::{last_resort::GrainRights, plate::Foods, supper::Table},
 };
 use rayon::prelude::{IndexedParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
 
@@ -555,6 +555,7 @@ fn consume_in_transaction(
     let mut locks_by_place = Vec::with_capacity(place_count);
     let mut owners_by_place = Vec::with_capacity(place_count);
     let mut allowances_by_place = Vec::with_capacity(place_count);
+    let mut grain_by_place = Vec::with_capacity(place_count);
     let mut housing_by_place = Vec::with_capacity(place_count);
     let mut opened_by_place = Vec::with_capacity(place_count);
     let mut ticked_by_place = Vec::with_capacity(place_count);
@@ -596,6 +597,7 @@ fn consume_in_transaction(
         locks_by_place.push(result.locks);
         owners_by_place.push(result.owners);
         allowances_by_place.push(result.allowances);
+        grain_by_place.push(result.grain);
         housing_by_place.push(result.housing);
         opened_by_place.push(result.moved.opened);
         ticked_by_place.push(result.moved.ticked);
@@ -698,6 +700,7 @@ fn consume_in_transaction(
                 &clients,
                 &owners_by_place,
                 &mut allowances_by_place,
+                &mut grain_by_place,
                 &mut hospitality_stages,
                 &locks_by_place,
                 prices,
@@ -874,6 +877,10 @@ fn consume_in_transaction(
         );
         next.supper.pending = None;
         next.tell_supper();
+        // A last resort may have eaten grain that was promised to a mill. So the deliveries are accepted again with what is left.
+        for place in &mut next.places {
+            crate::food_plan::renew(rules, place, &next.contracts)?;
+        }
     }
     Ok((intake_by_place, ledger))
 }
@@ -901,6 +908,8 @@ struct PlaceConsumption {
     locks: contracts::PlaceEstateLocks,
     owners: Vec<Vec<u64>>,
     allowances: Vec<Vec<u64>>,
+    /// What the homes may still take of the unmilled grain in the buildings, for a last resort (CK-895).
+    grain: GrainRights,
     housing: HousingFill,
     moved: Moves,
     fuel: Vec<(u64, u64)>,
@@ -1096,7 +1105,7 @@ impl PlaceConsumptionInputs<'_> {
                 .pending
                 .and_then(|pending| pending.places.get(&place.id))
                 .ok_or_else(missing)?;
-            let served = evening_meal::serve(
+            let mut served = evening_meal::serve(
                 rules,
                 place,
                 self.contracts,
@@ -1109,12 +1118,14 @@ impl PlaceConsumptionInputs<'_> {
             )?;
             #[cfg(test)]
             record_last_meal_cache_builds(&served.evening.cache);
+            let grain = std::mem::take(&mut served.evening.cache.grain);
             let moved = Moves::so_far(ledger).since(&before);
             return Ok(PlaceConsumption {
                 stock_opening,
                 locks: served.evening.locks,
                 owners,
                 allowances: served.evening.allowances,
+                grain,
                 housing,
                 moved: moved.ok_or_else(missing)?,
                 fuel: vec![(0, 0); place.pops.len()],
@@ -1250,6 +1261,7 @@ impl PlaceConsumptionInputs<'_> {
             locks,
             owners,
             allowances,
+            grain: meal_cache.grain,
             housing,
             moved,
             fuel: place_fuel,

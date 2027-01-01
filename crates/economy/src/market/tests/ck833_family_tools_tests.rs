@@ -504,7 +504,7 @@ fn ck894_a_tool_is_not_paid_with_the_meal_of_the_last_day() {
             let floors = Floors::for_tool(&rules, &place, PEASANT, (good(&rules, TOOL), 183));
             let allow = |basket: &[(usize, u64)]| {
                 let floors = floors.as_ref().unwrap();
-                let allowed = floors.allow(&rules, &place, PEASANT, basket);
+                let allowed = floors.allow(&rules, &place, PEASANT, basket, None);
                 allowed.unwrap()
             };
             let units = |units: u128| u64::try_from(units).unwrap();
@@ -529,7 +529,7 @@ fn ck894_the_food_of_a_payment_is_looked_at_again_when_it_is_paid() {
         let allow = |place: &PlaceState, locks: &PlaceEstateLocks| {
             let mut place = place.clone();
             crate::food_plan::tell(&rules, &mut place, locks);
-            let allowed = floors.allow(&rules, &place, PEASANT, &[(barley, 1)]);
+            let allowed = floors.allow(&rules, &place, PEASANT, &[(barley, 1)], None);
             allowed.unwrap()
         };
         assert!(allow(&place, &none));
@@ -584,7 +584,10 @@ fn may_pay(
     let market = group(rules, &place);
     let list = Purse::new(rules, &place, locks, &market.days[0].parts, PEASANT, floors).unwrap();
     let list = list.unwrap().all[good.0] >= good.1.into();
-    [list, floors.allow(rules, &place, PEASANT, &[good]).unwrap()]
+    [
+        list,
+        floors.allow(rules, &place, PEASANT, &[good], None).unwrap(),
+    ]
 }
 
 #[test]

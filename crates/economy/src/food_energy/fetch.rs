@@ -37,12 +37,12 @@ type Open = Vec<(Store, Vec<u64>)>;
 
 /// A home on its way to its stores.
 #[derive(Clone, Copy)]
-pub(super) struct Errand<'a> {
-    pub(super) rules: &'a Rules,
-    pub(super) pop: usize,
-    pub(super) owners: &'a [Vec<u64>],
-    pub(super) prices: &'a [u64],
-    pub(super) locks: &'a PlaceEstateLocks,
+pub(crate) struct Errand<'a> {
+    pub(crate) rules: &'a Rules,
+    pub(crate) pop: usize,
+    pub(crate) owners: &'a [Vec<u64>],
+    pub(crate) prices: &'a [u64],
+    pub(crate) locks: &'a PlaceEstateLocks,
 }
 
 impl Errand<'_> {
@@ -59,6 +59,9 @@ impl Errand<'_> {
         let goods = &self.rules.goods;
         let home = next.pops.get(self.pop)?;
         let mut pantry = home.consumption.pantry_kcal.clone();
+        for (opened, good) in pantry.iter_mut().zip(goods) {
+            *opened = good.ready_part(*opened);
+        }
         if pantry.is_empty() {
             pantry.resize(goods.len(), 0);
         }

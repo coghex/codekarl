@@ -423,17 +423,21 @@ fn ck894_each_owner_of_a_farm_keeps_its_own_grain_there_and_no_bushel_counts_twi
         let food = read(&rules, &view);
         for (pop, share) in shares.into_iter().enumerate() {
             let grain = crate::food_plan::kept_at(&rules, &place, pop, &locks).unwrap();
-            let at_farm = grain.at(crate::food_plan::GrainPlace::Share(farm), oats);
+            let at_farm = grain.at(GrainPlace::Share(farm), oats);
             // What it offers in the farm is what its plan calls free, and what it keeps is enough for all its days.
             assert_eq!(food.spare(farm, pop, oats), share - at_farm);
             let kept = grain.of(oats, false);
             assert!(u128::from(kept) >= bushels);
-            // All that the barn loses by then may fall on it, and no more.
+            // All that the barn loses by then may fall on it, and no more. The home with the larger share leaves enough there for the other one
+            // to find its own at the next division (CK-895).
             let lost = 1_000 * u128::from(rules.goods[oats].spoil_ppm) * u128::from(days);
-            assert!(
-                u128::from(kept) <= bushels + lost.div_ceil(1_000_000) + 3,
-                "{kept}"
-            );
+            let most = bushels + lost.div_ceil(1_000_000) + 3;
+            let most = if pop == 0 {
+                (most * 6).div_ceil(4)
+            } else {
+                most
+            };
+            assert!(u128::from(kept) <= most, "{kept}");
             let own = grain.of(oats, true);
             assert_eq!(food.home(pop).unwrap().targets[oats], u128::from(own));
         }

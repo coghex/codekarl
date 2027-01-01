@@ -107,7 +107,7 @@ pub(super) fn credit_meal(
         if kcal == 0 {
             continue;
         }
-        let units = culture_goods::food_used_thousandths(kcal, good.kcal)
+        let units = culture_goods::food_used_thousandths(kcal, good.food_value())
             .ok_or_else(|| missing_data("culture_goods.used_year".into(), "invalid food use"))?;
         let total = ledger
             .culture_used

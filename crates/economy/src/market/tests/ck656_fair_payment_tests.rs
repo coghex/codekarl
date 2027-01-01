@@ -24,6 +24,15 @@ fn paid(basket: &Basket, good: usize) -> u64 {
         .map_or(0, |leg| leg.1)
 }
 
+const fn free(good: usize, worth: u128, most: u128) -> PayGood {
+    PayGood {
+        good,
+        worth,
+        most,
+        held: false,
+    }
+}
+
 #[test]
 fn search_finds_a_fair_payment_or_buys_nothing() {
     let any: Check = |_, _| true;
@@ -93,7 +102,7 @@ fn search_finds_a_fair_payment_or_buys_nothing() {
         let goods: Vec<PayGood> = goods
             .iter()
             .enumerate()
-            .map(|(good, &(worth, most))| PayGood { good, worth, most })
+            .map(|(good, &(worth, most))| free(good, worth, most))
             .collect();
         // A bid at the price leaves only the tenth.
         let terms = Terms {
@@ -107,11 +116,7 @@ fn search_finds_a_fair_payment_or_buys_nothing() {
     }
 
     let mut tested = 0;
-    let goods = [PayGood {
-        good: 0,
-        worth: 10,
-        most: u128::from(u64::MAX),
-    }];
+    let goods = [free(0, 10, u64::MAX.into())];
     let found = search(
         &goods,
         Terms { price: 10, bid: 10 },

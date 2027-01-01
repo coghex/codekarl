@@ -5,6 +5,7 @@ use crate::fixtures::{PEASANT, THIRD, good, settle_the_rest, world};
 use crate::swap_tests::add_building;
 
 mod barn;
+mod grain;
 mod kept;
 mod recipes;
 
