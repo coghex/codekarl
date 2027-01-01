@@ -255,7 +255,8 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
   standing asks and the herd normally keeps: its share of the unlocked heads and of those all the herd's owners have in harness, less
   what it has in harness itself. Trips, sales and the market keep to the standard level and the standing reserve. In harness are the
   heads its vehicles were built with and those its vehicle orders hold until they are given up. They count whole for its standing,
-  beside its share of the herds. Vehicles given at the start count none.
+  beside its share of the herds. The living teams of vehicles given at the start count
+  too (CK-882).
 - **Tallow (CK-724).** A butchered cow gives 12 pounds of tallow and a sheep 2, beside meat and hide,
   so that a butchered animal is worth more than a living one (owner, 2026-12-24). Clergy and
   nobles burn tallow or beeswax for light and keep a store of 240 days (CK-728, CK-729; economy design
@@ -695,7 +696,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
       day, after their wages and before the owners' share. What cannot be paid then lapses. No debt passes into the second
       replay of the year or into play.
     - **Clothing before extra fields (CK-816)** is in `economy-design.md`, section 3.4.
-    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792, 32 with CK-787, 33 with CK-802, 34 with CK-818, CK-821 and CK-823, 35 with CK-809, 36 with CK-820, 42 with batch 35, the hunger rules, 44 with batch 37: CK-812, CK-813, CK-816, CK-832, CK-835 and CK-836, 45 with batch 44: CK-872, CK-873 and CK-874, 46 with CK-875, 48 with CK-877, 50 with CK-886, CK-880 and CK-887).
+    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792, 32 with CK-787, 33 with CK-802, 34 with CK-818, CK-821 and CK-823, 35 with CK-809, 36 with CK-820, 42 with batch 35, the hunger rules, 44 with batch 37: CK-812, CK-813, CK-816, CK-832, CK-835 and CK-836, 45 with batch 44: CK-872, CK-873 and CK-874, 46 with CK-875, 48 with CK-877, 50 with CK-886, CK-880 and CK-887, 51 with CK-881 and CK-882).
     1. **Historical imports.** With looks on, the opening imports goods demanded by households and buildings from reachable places.
        The replay handoff records each place's gross production and unreserved export surplus, which bound the estimated imports.
        Import quantities also depend on distance, the seeded share, survival in transit and receipt room. Cold coverage and fuel
@@ -706,7 +707,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
        and a simple barge if its place has a landing a barge can use (a boat-only barge party reaches another place from it), else a
        currach if the place is an island (the scenario network gives it an `[[access]]` entry); each monastic pop an ox-cart, or a currach on
        an island. A kind the pop's culture may not build is not given (a monastic pop falls back to the cart). The vehicles are free, built
-       (no materials) and include their animals; no herd loses one.
+       (no materials) and include their animals, a living team in full condition (CK-882); no herd loses one.
     3. **The first looks (r135, r141; rule 19).** Every trader looks once, in an order drawn from the seed, by part D's chooser with each
        plan's vehicles either its own and free or new and free, no yearly test. A plan is ranked by the cost of a year of it (its running
        cost for each trip a year plus the price, once, of the vehicles it lacks: their inputs and animal at home prices, no wages), then a
