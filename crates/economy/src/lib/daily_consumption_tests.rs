@@ -1,6 +1,8 @@
 //! Ordered equivalence and error precedence for the independent household jobs.
 
+use super::noon_replay_probe::inputs;
 use super::*;
+use crate::fixtures::noon_places::{DATE, give_one_herb, prices, world};
 use crate::{fixtures, run_supper, swap_tests};
 use std::sync::Arc;
 
@@ -9,77 +11,6 @@ mod transaction_tests;
 
 #[path = "perf_wave1_batch19_tests.rs"]
 mod batch19_parity_tests;
-
-const DATE: Date = Date {
-    year: 768,
-    month: 10,
-    day: 2,
-    hour: 12,
-};
-
-fn world(rules: &Rules) -> EconomyState {
-    let oats = fixtures::good(rules, "oats");
-    let mut places = Vec::new();
-    for (index, id) in ["zeta", "alpha", "middle"].into_iter().enumerate() {
-        let mut place = fixtures::place(rules, if index == 0 { 2 } else { 1 });
-        place.id = id.into();
-        for (slot, pop) in place.pops.iter_mut().enumerate() {
-            pop.id = ck_sim::pop_id((index * 2 + slot + 1) as u64);
-            pop.kind = "peasant".into();
-            if index > 0 {
-                pop.stock[oats] = 5 + index as u64;
-            }
-        }
-        if index == 0 {
-            let house = swap_tests::storehouse(rules, &mut place);
-            let building = &mut place.buildings[house];
-            building.paused_owners = BTreeMap::from([(0, 500), (1, 500)]);
-            building.stock[oats] = 12;
-            building.storehouse_accounts.as_mut().unwrap().communal[oats] = 12;
-        }
-        places.push(place);
-    }
-    EconomyState {
-        places,
-        next_pop_serial: 7,
-        ..EconomyState::default()
-    }
-}
-
-fn prices(state: &EconomyState) -> Vec<Vec<u64>> {
-    state
-        .places
-        .iter()
-        .map(|place| place.prices_milli.clone())
-        .collect()
-}
-
-fn inputs<'a>(
-    rules: &'a Rules,
-    state: &'a EconomyState,
-    prices: &'a [Vec<u64>],
-) -> PlaceConsumptionInputs<'a> {
-    // All maps are intentionally empty in these fixtures; the usual missing-place defaults apply.
-    static EMPTY_HOURS: BTreeMap<String, u64> = BTreeMap::new();
-    static EMPTY_LATITUDES: BTreeMap<String, i32> = BTreeMap::new();
-    static EMPTY_HOSPITALITY: BTreeMap<(usize, usize), Vec<u64>> = BTreeMap::new();
-    PlaceConsumptionInputs {
-        phase: ConsumptionPhase::ExplicitMeal,
-        pending: None,
-        first_noon: false,
-        rules,
-        date: DATE,
-        prices,
-        degree_hours: &EMPTY_HOURS,
-        latitudes: &EMPTY_LATITUDES,
-        shelter: &EMPTY_HOURS,
-        contracts: &state.contracts,
-        culture_goods: &state.culture_goods,
-        hospitality_lords: &EMPTY_HOSPITALITY,
-        segments: true,
-        foods: None,
-    }
-}
 
 fn prefix(rules: &Rules) -> Vec<daily_ledger::Segment> {
     let zero = vec![0; rules.goods.len()];
@@ -206,12 +137,6 @@ fn ck616_local_errors_replay_in_scenario_order_and_roll_back() {
             assert_eq!(segments, prefix(&rules));
         }
     }
-}
-
-fn give_one_herb(rules: &Rules, place: &mut PlaceState) {
-    let herb = fixtures::good(rules, "herbs");
-    place.pops[0].stock[herb] = 1;
-    place.pops[0].consumption.ticking_carries[herb] = 999_999;
 }
 
 #[test]

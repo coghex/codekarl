@@ -22,13 +22,21 @@ use super::{
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod expeditions;
 #[cfg(any(test, feature = "test-fixtures"))]
+pub mod fee_state;
+#[cfg(any(test, feature = "test-fixtures"))]
 mod ground;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use ground::{oats_only, pasture_and_bog, rules_without_farm_upkeep, two_fields};
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod islands;
 #[cfg(any(test, feature = "test-fixtures"))]
+pub mod last_hand;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod live_day;
+#[cfg(any(test, feature = "test-fixtures"))]
 pub mod nobles;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod noon_places;
 #[cfg(any(test, feature = "test-fixtures"))]
 mod placement;
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -53,6 +61,8 @@ pub mod security_world;
 pub mod swaps;
 #[cfg(any(test, feature = "test-fixtures"))]
 mod synthetic;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use crate::daily_consumption::noon_replay_probe::NoonReplayProbe;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use crate::supper_state::{
     clear_pending_supper, has_pending_supper, seed_supper_state, set_supper_last_completed,

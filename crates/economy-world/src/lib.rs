@@ -27,3 +27,14 @@ pub use step::{
     run_daily_economy_with_floors, run_daily_economy_with_land, run_daily_economy_with_quality,
     run_daily_economy_with_trade_neighbours, run_joint_daily_economy, run_noon_economy,
 };
+
+// The tests of the step's private parts. They are attached here and not in the files of the step, which `ck-economy` still takes by path
+// for its own tests: there they would run a second time.
+#[cfg(test)]
+mod daily_requests_step_error_tests;
+#[cfg(test)]
+mod daily_sequence_transaction_tests;
+#[cfg(test)]
+mod noon_retry_tests;
+#[cfg(test)]
+mod production_payday_tests;

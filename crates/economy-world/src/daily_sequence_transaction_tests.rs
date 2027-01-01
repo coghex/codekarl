@@ -18,7 +18,7 @@ fn two_places(rules: &Rules) -> EconomyState {
             place.id = id.into();
             place.pops[0].id = ck_sim::pop_id(index as u64 + 1);
             place.pops[0].stock[fixtures::good(rules, "oats")] = 40;
-            crate::tests::prepare_test_people(&mut place);
+            fixtures::prepare_test_people(&mut place);
             let cells = place
                 .pops
                 .iter()
@@ -204,7 +204,7 @@ fn ck630_joint_and_non_joint_payday_and_following_noon() {
             assert_eq!(actual8, expected);
             assert_eq!(one, control);
             assert_eq!(eight, control);
-            assert!(one.supper.pending.is_some());
+            assert!(fixtures::has_pending_supper(&one));
             assert_eq!(actual1.daily_consumption.as_ref().unwrap().kcal_eaten, 0);
             let expected = pool1.install(|| complete_day(&rules, &mut control, date, joint));
             assert_eq!(
@@ -223,12 +223,7 @@ fn ck630_joint_and_non_joint_payday_and_following_noon() {
 
 fn populated_staging_world(rules: &Rules) -> EconomyState {
     let mut state = two_places(rules);
-    state.supper.opened_at = Some(12);
-    state.supper.last_completed = Some(18);
-    state.supper.pending = Some(crate::supper_state::PendingSupper {
-        noon: 36,
-        places: BTreeMap::new(),
-    });
+    fixtures::seed_supper_state(&mut state, Some(12), Some(18), Some(36));
     state.contracts.estates.insert(
         99,
         contracts::EstateHold {
@@ -302,7 +297,7 @@ fn ck633_staging_matches_derived_clone_and_is_independent() {
                     .collect::<Vec<_>>(),
                 ["zeta", "alpha"][..count]
             );
-            staged.supper.pending = None;
+            fixtures::clear_pending_supper(&mut staged);
             staged.contracts.estates.clear();
             staged.culture_goods.clear();
             staged.culture_samples.clear();
@@ -337,7 +332,7 @@ fn ck633_commit_matches_ordinary_replacement_across_place_counts() {
                 replacement.places.truncate(new_count);
                 replacement.next_pop_serial += 1;
                 replacement.provisional_opening = false;
-                replacement.supper.pending = None;
+                fixtures::clear_pending_supper(&mut replacement);
                 replacement.trade.jobs += 1;
                 replacement.places.reverse();
                 let mut control = original.clone();
@@ -403,15 +398,18 @@ fn ck633_after_staging_error_keeps_caller_and_replay_starts_fresh() {
                 assert_eq!(source, before);
 
                 let mut source = two_places(&rules);
-                source.supper.last_completed = Some(
-                    ck_sim::GameTime::from_date(Date {
-                        year: 768,
-                        month: 11,
-                        day: 1,
-                        hour: 18,
-                    })
-                    .unwrap()
-                    .hours(),
+                fixtures::set_supper_last_completed(
+                    &mut source,
+                    Some(
+                        ck_sim::GameTime::from_date(Date {
+                            year: 768,
+                            month: 11,
+                            day: 1,
+                            hour: 18,
+                        })
+                        .unwrap()
+                        .hours(),
+                    ),
                 );
                 source.places[1].pops[0].consumption.food_part_pm = 1001;
                 let before = source.clone();

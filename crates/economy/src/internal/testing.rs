@@ -143,7 +143,7 @@ pub fn herd_wants_with_status(
     crate::herd_capacity::herd_wants_with_status(rules, place, locks)
 }
 
-/// The units of a good that the noon market's orders fund for the work of one building, where no culture is known.
+/// The units of a good that the noon market's orders fund for one pop, for the work of one building, where no culture is known.
 ///
 /// # Errors
 /// Returns an error for a place that does not fit the rules.
@@ -151,15 +151,14 @@ pub fn funded_building_input(
     rules: &Rules,
     place: &PlaceState,
     locks: &PlaceEstateLocks,
+    pop: usize,
     building: usize,
     good: usize,
 ) -> Result<u128, DataError> {
     let wanted = crate::budget::Destination::BuildingInput { building, good };
     let snapshot = crate::swap::PlaceMarketSnapshot::new(rules, place, None, locks)?;
-    Ok(snapshot
-        .funded_orders()
+    Ok(snapshot.funded_orders()[pop]
         .iter()
-        .flatten()
         .filter(|row| row.destination == wanted)
         .map(|row| row.funded)
         .sum())
@@ -256,6 +255,95 @@ pub fn supply_own_buildings(
 ) -> Result<(), DataError> {
     let locks = PlaceEstateLocks::default();
     crate::market::supply_own_buildings(rules, place, prices, &locks, None, None).map(|_| ())
+}
+
+/// The ordinary jobs, or else the managers' ones, that so many of a pop's hands are counted in, by building.
+#[must_use]
+pub fn hand_buildings(
+    rules: &Rules,
+    place: &PlaceState,
+    pop: usize,
+    count: u64,
+) -> Vec<(u32, u64)> {
+    crate::trade_data::hand_buildings(rules, place, pop, count)
+}
+
+/// What a building keeps of each good for its next month when its owners are paid.
+///
+/// # Errors
+/// Returns an error for invalid rules, records, prices or dimensions.
+pub fn month_at_payday(
+    rules: &Rules,
+    building: &BuildingState,
+    year: u16,
+    prices: &[u64],
+    stock: &[u64],
+) -> Result<Vec<u64>, DataError> {
+    crate::supply::reserve::month_at_payday(rules, building, year, prices, stock)
+}
+
+/// Whether people who are away are still set apart for a step that did not end.
+#[must_use]
+pub fn has_staged_away(place: &PlaceState) -> bool {
+    !place.trade.staged_away.is_empty()
+}
+
+/// Sets the condition of a building's herd.
+pub fn set_herd_condition(
+    building: &mut BuildingState,
+    species: usize,
+    condition: crate::herd_condition::Condition,
+) {
+    building.recipe_state.conditions.set(species, condition);
+}
+
+/// The part of a unit of a good that has spoiled of the fees in a building's store.
+#[must_use]
+pub fn fee_spoilage(building: &BuildingState, good: u32) -> u128 {
+    building.recipe_state.fee_spoilage.get(good)
+}
+
+/// Sets the part of a unit of a good that has spoiled of the fees in a building's store.
+pub fn set_fee_spoilage(building: &mut BuildingState, good: u32, part: u128) {
+    building.recipe_state.fee_spoilage.set(good, part);
+}
+
+/// Puts animals that arrive into a building's herd.
+///
+/// # Errors
+/// Returns an error when a count overflows.
+pub fn put_heads(
+    rules: &Rules,
+    building: &mut BuildingState,
+    species: usize,
+    arriving: crate::herd_condition::HerdTransfer,
+) -> Result<(), DataError> {
+    building.put_heads(rules, species, arriving).map(|_| ())
+}
+
+/// The animals of each species that a building's morning plan slaughters.
+#[must_use]
+pub fn slaughtered(plan: &crate::daily_stage::morning_planning::BuildingMorning) -> &[u64] {
+    &plan.slaughtered
+}
+
+/// The output that a building's morning plan expects from its stock, by method and good.
+pub fn stock_nominal(
+    plan: &mut crate::daily_stage::morning_planning::BuildingMorning,
+) -> &mut BTreeMap<u32, BTreeMap<String, crate::fractions::Fraction>> {
+    &mut plan.stock_nominal
+}
+
+/// The places that a job may still fill this month.
+#[must_use]
+pub fn places_left(budget: &crate::local_employment::JobBudget) -> u64 {
+    budget.remaining
+}
+
+/// The goods that were paid in a deal of the noon market, with their units.
+#[must_use]
+pub fn fill_payment(fill: &crate::market::MarketFill) -> &[(usize, u64)] {
+    &fill.payment
 }
 
 /// The staffed days since a level's boat was last paid for.

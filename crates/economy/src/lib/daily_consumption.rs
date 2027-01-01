@@ -14,6 +14,10 @@ use super::{
 };
 use rayon::prelude::{IndexedParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
 
+#[cfg(any(test, feature = "test-fixtures"))]
+#[path = "noon_replay_probe.rs"]
+pub(crate) mod noon_replay_probe;
+
 #[cfg(test)]
 #[path = "daily_consumption_tests.rs"]
 mod tests;

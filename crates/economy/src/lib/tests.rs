@@ -136,7 +136,7 @@ mod wages_tests;
 mod water_and_extraction;
 #[path = "tests/worker_moves.rs"]
 mod worker_moves;
-use crate::fixtures::{FLAT, SEPTEMBER_DAY, accounting_rules, without_horses};
+use crate::fixtures::{FLAT, accounting_rules, without_horses};
 use crate::fixtures::{
     accounting_state, daily_accounting_fixture, direct_diet_fixture, employed_place, inland_pop,
     install_fixture_herds, jobs, provisional_accounting_state, reserve_test_building,
