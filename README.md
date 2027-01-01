@@ -453,6 +453,8 @@ reject changed content.
 | `crates/map` | `ck-map`: map coordinates, camera math, loading and validating the map and scenario files, the reference colours, and the `map-preview` tool |
 | `crates/sim` | `ck-sim`: the calendar, the clock, the tick scheduler, commands, random streams and saves |
 | `crates/economy` | `ck-economy`: the economy's data, starting state and rules, independent of maps, windows, Lua and renderers |
+| `crates/economy-opening` | `ck-economy-opening`: how a new game's economy is set up before its first day |
+| `crates/economy-trade` | `ck-economy-trade`: orders for trade and for vehicles, the choice of a trip, and expeditions from departure to return |
 | `crates/economy-world` | `ck-economy-world`: the economy's daily and monthly step, and the one crate through which the application uses the economy |
 | `crates/economy-test-support` | `ck-economy-test-support`: the fixture places and rules that the economy's crates share in tests |
 | `config`, `scripts` | The shipped configurations, and the Lua scripts: the `ui` VM's game UI and widget library (`scripts/ui/lib`), the demos and the `gameplay` skeleton |
