@@ -148,6 +148,30 @@ fn shearing<'a>(rules: &'a Rules, animal: &str) -> Option<&'a BTreeMap<String, u
     Some(&recipe.outputs_milli)
 }
 
+/// What animals in this condition fetch, in thousandths of the price of healthy ones: half at nothing, and all at full condition.
+#[must_use]
+pub fn price_pm(points: u32) -> u16 {
+    let points = points.min(FULL);
+    u16::try_from(500 + points / 2000).unwrap_or(1000)
+}
+
+/// The price of one animal that fetches `pm` thousandths of `healthy`, the price of a healthy one. Where that has a price, so has this.
+#[must_use]
+pub fn worth_at(healthy: u128, pm: u16) -> u128 {
+    if pm >= 1000 || healthy == 0 {
+        return healthy;
+    }
+    let pm = u128::from(pm);
+    // The whole thousands and the rest apart, since the product may be too large.
+    (healthy / 1000 * pm + healthy % 1000 * pm / 1000).max(1)
+}
+
+/// The price of one animal in this condition, from the price of a healthy one.
+#[must_use]
+pub fn worth(healthy: u64, points: u32) -> u64 {
+    u64::try_from(worth_at(healthy.into(), price_pm(points))).unwrap_or(healthy)
+}
+
 /// The yearly births less the deaths of animals in this condition, in millionths of a head.
 pub(crate) fn net_births(species: &crate::HerdSpecies, points: u32) -> i128 {
     i128::from(species.births_pm_year) * i128::from(share_pm(points, Give::Births))
@@ -411,11 +435,11 @@ impl Conditions {
         self.set(species, kept);
     }
 
-    /// A new month counts its own dead. Who has fed `today` already has begun it.
+    /// A new month counts its own dead. A group that last fed in the month of `today` has begun it already.
     pub(crate) fn begin_month(&mut self, heads: &[u64], today: u32) {
         for species in 0..self.0.len() {
             let mut condition = self.of(species);
-            if condition.fed_on == today {
+            if condition.is_untouched() || condition.fed_on / 100 >= today / 100 {
                 continue;
             }
             condition.starved = 0;
@@ -517,6 +541,12 @@ pub(crate) fn validate(
         for job in &place.trade.jobs {
             if !job.conditions.valid(&job.animals, home) {
                 return refuse(&place.id, "trade.jobs", STAND);
+            }
+        }
+        for (vehicle, at_home) in place.trade.vehicles.iter().zip(place.trade.at_home()) {
+            let fed = if at_home { home } else { away };
+            if !vehicle.conditions.valid(&vehicle.animals, fed) {
+                return refuse(&place.id, "trade.vehicles", STAND);
             }
         }
         for trip in &place.trade.expeditions {
@@ -652,7 +682,12 @@ impl HerdTransfer {
         if heads == 0 {
             return Ok(Self::default());
         }
-        let points = self.points * u128::from(heads) / u128::from(self.heads);
+        // Whole points a head first, so that no count of heads overflows.
+        let (each, rest) = (
+            self.points / u128::from(self.heads),
+            self.points % u128::from(self.heads),
+        );
+        let points = each * u128::from(heads) + rest * u128::from(heads) / u128::from(self.heads);
         let part = Self {
             heads,
             fleece,

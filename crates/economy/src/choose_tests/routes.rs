@@ -37,13 +37,9 @@ fn of_two_free_carts_of_one_kind_the_lower_numbered_is_used() {
         let mut home = home_place(&rules, "home", 40, 40);
         home.trade.vehicles.clear();
         for number in numbers {
-            home.trade.vehicles.push(Vehicle {
-                number,
-                kind: 0,
-                pop: peasant(),
-                free: true,
-                materials: None,
-            });
+            home.trade
+                .vehicles
+                .push(Vehicle::given(&rules, (number, 0, peasant() as usize), |_| true).unwrap());
         }
         let mut state = world(vec![home, dest_place(&rules, "dest", 100, 100)]);
         state.trade.vehicles = 2;
@@ -152,13 +148,9 @@ fn a_party_on_land_and_water_is_given_the_usual_route_and_not_the_one_that_is_qu
         }
     }
     let mut home = home_place(&rules, "home", 40, 40);
-    home.trade.vehicles.push(Vehicle {
-        number: 2,
-        kind: 1,
-        pop: peasant(),
-        free: true,
-        materials: None,
-    });
+    home.trade
+        .vehicles
+        .push(Vehicle::given(&rules, (2, 1, peasant() as usize), |_| true).unwrap());
     let mostly_land = vec![land_work(40), water_work(1)];
     let mostly_water = vec![land_work(1), water_work(48)];
     let mut state = world(vec![home, dest_place(&rules, "dest", 100, 100)]);
@@ -211,13 +203,9 @@ fn wagon_and_currach(fills: bool) -> Rules {
 /// A trader holding the wagon (number 1) and the currach (number 2), with a destination.
 fn wagon_and_currach_world(rules: &Rules) -> EconomyState {
     let mut home = home_place(rules, "home", 40, 40);
-    home.trade.vehicles.push(Vehicle {
-        number: 2,
-        kind: 1,
-        pop: peasant(),
-        free: true,
-        materials: None,
-    });
+    home.trade
+        .vehicles
+        .push(Vehicle::given(rules, (2, 1, peasant() as usize), |_| true).unwrap());
     world(vec![home, dest_place(rules, "dest", 100, 100)])
 }
 
@@ -372,13 +360,9 @@ fn a_wagon_carrying_a_currach_is_tried_on_a_way_wholly_on_land_with_its_load_fit
         }
     }
     let mut home = home_place(&rules, "home", 40, 40);
-    home.trade.vehicles.push(Vehicle {
-        number: 2,
-        kind: 1,
-        pop: peasant(),
-        free: true,
-        materials: None,
-    });
+    home.trade
+        .vehicles
+        .push(Vehicle::given(&rules, (2, 1, peasant() as usize), |_| true).unwrap());
     let mut state = world(vec![home, dest_place(&rules, "dest", 100, 100)]);
     let mut ways = Table::default().both("home", "dest", vec![fixed(6)], vec![fixed(6)]);
     look(&rules, &mut state, &mut ways, at(10, 2));

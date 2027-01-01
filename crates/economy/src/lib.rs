@@ -20,6 +20,7 @@ use serde::Deserialize;
 
 use start_levels::{Candidate, LevelOutput, StartDemand};
 
+pub mod animal_lots;
 pub mod away;
 pub mod bigint;
 pub mod births;
@@ -135,8 +136,8 @@ pub use opening::{OpeningReport, run_opening};
 pub use peoples::Peoples;
 pub use personality::Personality;
 pub use trade::{
-    Hands, Job, JobKind, Look, PlaceTrade, TradeCounters, Trip, Vehicle, VehicleAnimal,
-    VehicleInput, VehicleKind, VehicleMaterials, VehicleWear, run_trade_hour,
+    BuildParts, Hands, Job, JobKind, Look, PlaceTrade, TakenApart, TradeCounters, Trip, Vehicle,
+    VehicleAnimal, VehicleInput, VehicleKind, VehicleWear, run_trade_hour,
     run_trade_hour_with_looks, run_trade_hour_with_looks_and_quality, run_trade_hour_with_quality,
     validate_trade_state, validate_trade_state_at,
 };

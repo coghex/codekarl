@@ -1,8 +1,8 @@
 //! Debt valuation, successor loans, and settlement with named or substitute assets.
 
 use super::{
-    BundleItem, Contract, Date, Direction, FoodReference, GameTime, OrderedBundle, Period,
-    PrincipalPart, Resource, Schedule, SettlementHost, TermCarry, TermItem,
+    AnimalLot, BundleItem, Contract, Date, Direction, FoodReference, GameTime, OrderedBundle,
+    Period, PrincipalPart, Resource, Schedule, SettlementHost, TermCarry, TermItem,
 };
 
 /// Asset queries needed by close-out after the due-payment pass.
@@ -14,6 +14,26 @@ pub trait CloseoutHost: SettlementHost {
     /// # Errors
     /// Refuses malformed assets, ownership or locks.
     fn available(&self, payer: u64, resource: Resource) -> Result<u64, &'static str>;
+    /// The same as the payer would give them: animals from each herd apart, in the order of the draw (CK-881). A good has one lot.
+    ///
+    /// # Errors
+    /// Refuses malformed assets, ownership or locks.
+    fn lots(&self, payer: u64, resource: Resource) -> Result<Vec<AnimalLot>, &'static str> {
+        Ok(vec![AnimalLot::counted(self.available(payer, resource)?)])
+    }
+    /// Move exactly these units out of the `lots` in one payment.
+    ///
+    /// # Errors
+    /// As [`SettlementHost::transfer`], and if the lots are no longer there as they were.
+    fn transfer_lots(
+        &mut self,
+        payer: u64,
+        receiver: u64,
+        resource: Resource,
+        lots: &[AnimalLot],
+    ) -> Result<(), &'static str> {
+        transfer_counted(self, payer, receiver, resource, lots)
+    }
     /// Population and saved month food reference used for completion credit.
     ///
     /// # Errors
@@ -24,6 +44,44 @@ pub trait CloseoutHost: SettlementHost {
     ) -> Result<Option<(u64, FoodReference)>, &'static str> {
         Ok(None)
     }
+}
+
+/// Move the units of some lots by their number alone.
+pub(super) fn transfer_counted<H: SettlementHost>(
+    host: &mut H,
+    payer: u64,
+    receiver: u64,
+    resource: Resource,
+    lots: &[AnimalLot],
+) -> Result<(), &'static str> {
+    let units = lots
+        .iter()
+        .try_fold(0_u64, |sum, lot| sum.checked_add(lot.heads))
+        .ok_or("contract payment overflow")?;
+    if host.transfer(payer, receiver, resource, units)? != units {
+        return Err("contract substitute availability changed");
+    }
+    Ok(())
+}
+
+/// Pay one debt with what was taken for it. What there is of one resource goes at once, so that animals join each herd once.
+pub(super) fn pay_taken<H: CloseoutHost>(
+    host: &mut H,
+    payer: u64,
+    receiver: u64,
+    taken: Vec<(Resource, AnimalLot)>,
+) -> Result<(), &'static str> {
+    let mut payments = Vec::<(Resource, Vec<AnimalLot>)>::new();
+    for (resource, lot) in taken {
+        match payments.iter_mut().find(|other| other.0 == resource) {
+            Some((_, lots)) => lots.push(lot),
+            None => payments.push((resource, vec![lot])),
+        }
+    }
+    for (resource, lots) in payments {
+        host.transfer_lots(payer, receiver, resource, &lots)?;
+    }
+    Ok(())
 }
 
 /// Unpaid named quantities after the in-kind pass of a close-out.
@@ -325,7 +383,7 @@ pub fn whole_share(stock: u64, weight: u64, total_weight: u64) -> Option<u64> {
 /// One available substitute good and its value in billionths of a price unit per whole unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Substitute {
-    /// Index in the rules' good order, used to break equal-price ties.
+    /// Index in the order of the payer's goods, and of the lots of each, used to break equal-price ties.
     pub good: usize,
     /// Available whole units.
     pub units: u64,
@@ -396,6 +454,15 @@ pub fn allocate_substitutes(
     Some(result)
 }
 
+/// The value of one unit that fetches `pm` thousandths of a resource whose unit is worth `value`, both in billionths of a price unit.
+pub(super) fn lot_value(value: u128, pm: u16) -> Option<u128> {
+    const PRICE: u128 = 1_000_000;
+    if pm == 1000 {
+        return Some(value);
+    }
+    crate::herd_condition::worth_at(value / PRICE, pm).checked_mul(PRICE)
+}
+
 /// Pay available substitutes against the result of the in-kind pass.
 /// Values and the tolerance are computed at the payer's current prices. The host is unchanged on error.
 ///
@@ -443,24 +510,28 @@ pub fn pay_substitutes<H: CloseoutHost>(
     }
     let resources = next.substitutable();
     let mut candidates = Vec::new();
-    for (index, &resource) in resources.iter().enumerate() {
-        let units = next.available(payer, resource)?;
-        if units > 0 {
-            candidates.push(Substitute {
-                good: index,
-                units,
-                unit_value: next.unit_value(payer, resource)?,
-            });
+    let mut wares = Vec::new();
+    for &resource in &resources {
+        for lot in next.lots(payer, resource)? {
+            if lot.heads > 0 {
+                let value = next.unit_value(payer, resource)?;
+                candidates.push(Substitute {
+                    good: wares.len(),
+                    units: lot.heads,
+                    unit_value: lot_value(value, lot.pm()).ok_or("contract value overflow")?,
+                });
+            }
+            wares.push((resource, lot));
         }
     }
     let payment = allocate_substitutes(arrears_value, principal_value, tolerance, &candidates)
         .ok_or("invalid substitute allocation")?;
-    for &(index, units) in &payment.taken {
-        let resource = *resources.get(index).ok_or("contract substitute missing")?;
-        if next.transfer(payer, receiver, resource, units)? != units {
-            return Err("contract substitute availability changed");
-        }
+    let mut taken = Vec::new();
+    for &(index, heads) in &payment.taken {
+        let (resource, lot) = *wares.get(index).ok_or("contract substitute missing")?;
+        taken.push((resource, AnimalLot { heads, ..lot }));
     }
+    pay_taken(&mut next, payer, receiver, taken)?;
     *host = next;
     Ok(payment)
 }

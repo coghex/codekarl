@@ -76,6 +76,7 @@ pub(crate) use look_search::look_taste;
 use look_search::price;
 #[cfg(test)]
 pub(crate) use look_search::trips_in_a_year;
+pub(crate) use look_search::vehicle_price;
 use look_search::worth;
 
 use makeable::Makeable;

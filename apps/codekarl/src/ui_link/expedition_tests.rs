@@ -243,7 +243,8 @@ panel = Panel.new{view={width=800,height=600},top=function() return 0 end,on_clo
   on_go=function() end,on_follow=function() end}
 data = {home='home', destination='away', trader='peasant', phase='outbound', pace_pm=800, limiter='ox_cart', water=false,
  people={{pop=0,kind='peasant',count=2,own=true,roles={{role='crew of ox_cart',amount=2}},paid={}}},
- drovers=0,walkers=0,vehicles={{number='7',kind='ox_cart',owner='peasant',materials={{id='hardwood',amount=4}},
+ drovers=0,walkers=0,vehicles={{number='7',kind='ox_cart',owner='peasant',given=false,materials={{id='hardwood',amount=4}},gives_back={{id='hardwood',amount=3}},
+  team={{species='cattle',heads=1,full=1,condition_pm=846,fed_pm=917}},
  crew=2,full_crew=4,crew_fewest=2,build_hours=8,build_hands=2,land_pace_pm=800,water_profile=false,wear='1 hardwood per 30 days',load_g=0,load_ml=0,
  capacity_g=500000,capacity_ml=1500000,carrier=false}},cargo={},supplies={},wanted={},load_g=0,load_ml=0,
  capacity_g=500000,capacity_ml=1500000,travelled=1,total=5,arrives_text='date',trades_text='date',food_kcal=2,now=1,left=0}
@@ -259,12 +260,31 @@ end
 expect(shows('2 to 4'), 'the crew line gives the fewest and the full crew')
 data.vehicles[1].full_crew = 2; panel:refresh(data)
 expect(shows('2'), 'a crew of one size is one number')
+expect(shows('1 of 1') and shows('condition 84%') and shows('fed 91%'), 'the team, how it stands and how it fed')
+expect(shows('built from') and shows('gives when taken apart') and shows('3'), 'what it is made of, and what of that comes back')
+data.vehicles[1].team[1].heads = 0; data.vehicles[1].given = true; panel:refresh(data)
+expect(shows('0 of 1') and shows('cannot leave without') and shows('given, made of'), 'the ox is missing')
 panel:close(); expect(panel:is_open()); eq(panel.mode, 'expedition'); eq(panel.tab, 'vehicles'); eq(closed, 0)
 panel:open_vehicle('7'); panel:trip_ended(); expect(panel:is_vehicle()); expect(panel.ended)
 panel:close(); expect(not panel:is_open()); eq(closed, 1)
 local returned = 0
 panel:open_from_pop(data.vehicles[1], 'home', '1', function() returned = returned + 1 end)
 expect(panel:is_vehicle()); panel:close(); eq(returned, 1); expect(not panel:is_open())
+-- It leaves its owner's list while its window is open: the window says what became of it and no more how it stood.
+panel:open_from_pop(data.vehicles[1], 'home', '1', function() end)
+panel:follow_vehicle({vehicles={data.vehicles[1]}, taken={}}, {home='home'})
+expect(shows('team'))
+panel:follow_vehicle({vehicles={}, taken={{number='8',kind='hand_cart',when='one',why='fuel',parts={}},
+  {number='7',kind='ox_cart',when='768-01-02 18:00',why='food',parts={{id='hardwood',amount=3}}}}}, {home='home'})
+expect(shows('taken apart') and shows('food') and shows('768-01-02 18:00') and shows('came back') and shows('3'), 'why, when and what')
+expect(not shows('team') and not shows('gives when taken apart') and not shows('reserved'), 'nothing of yesterday')
+panel:relayout(); expect(shows('taken apart'), 'also after a new layout')
+panel:follow_vehicle({vehicles={}}, {home='home'})
+expect(shows('no longer theirs') and shows('once of') and not shows('came back'), 'it is somebody else\'s')
+panel:close()
+panel:open_from_pop(data.vehicles[1], 'home', '1', function() end)
+expect(shows('team') and not shows('no longer theirs'), 'the next vehicle is shown as it is')
+panel:close()
 "],
     );
     rig.opened();
@@ -303,7 +323,7 @@ game={on_time=function() end,on_select=function() end,on_hover=function() end,co
  pop_trade=function() calls=calls+1; return {vehicles={free_vehicle}} end}
 ";
     let suffix = r"
-local vehicle={number='7',kind='hand_cart',owner='peasant',materials=false,free=false,expedition='1',carrier=false,
+local vehicle={number='7',kind='hand_cart',owner='peasant',given=true,materials={{id='hardwood',amount=2}},gives_back={{id='hardwood',amount=1}},team={},free=false,expedition='1',carrier=false,
  crew=1,full_crew=1,crew_fewest=1,build_hours=4,build_hands=1,land_pace_pm=1000,water_profile=false,wear='1 hardwood',
  load_g=0,load_ml=0,capacity_g=150000,capacity_ml=500000}
 free_vehicle={}
@@ -322,6 +342,9 @@ data.trips={}; expedition_layer:clear(); expedition_update(data); expedition_upd
 assert(expedition_panel.ended and calls==1 and refreshes==1, 'ending in the same hour refreshes once')
 data.tick=2; expedition_update(data); expedition_update(data)
 assert(calls==2 and refreshes==2, 'the next hour refreshes once')
+game.pop_trade=function() return {vehicles={},taken={{number='7',kind='hand_cart',when='later',why='fuel',parts={}}}} end
+data.tick=3; expedition_update(data)
+assert(expedition_panel.gone.taken.why=='fuel' and refreshes==3, 'a vehicle that was burned is not shown as it was')
 ";
     let mut rig = Rig::new(&format!("{prefix}\n{main}\n{suffix}"));
     rig.opened();
@@ -389,7 +412,7 @@ window.on_opened(function()
   if stage == 1 then
     local trip={id='1',icon='on_foot',position={100,100},past={},ahead={},panel={home='home',destination='away',trader='peasant',
       phase='outbound',pace_pm=1000,limiter='walkers',water=false,people={},drovers=0,walkers=0,
-      vehicles={{number='7',kind='hand_cart',owner='peasant',materials=false,free=false,expedition='1',carrier=false,
+      vehicles={{number='7',kind='hand_cart',owner='peasant',given=true,materials={{id='hardwood',amount=2}},gives_back={{id='hardwood',amount=1}},team={},free=false,expedition='1',carrier=false,
         crew=1,full_crew=1,crew_fewest=1,build_hours=4,build_hands=1,land_pace_pm=1000,water_profile=false,wear='1 hardwood',
         load_g=0,load_ml=0,capacity_g=150000,capacity_ml=500000}},cargo={},supplies={},wanted={},
       load_g=0,load_ml=0,capacity_g=0,capacity_ml=0,travelled=0,total=1,arrives_text='date',trades_text='date',food_kcal=0,now=0,left=0}}

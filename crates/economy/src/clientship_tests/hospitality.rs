@@ -614,7 +614,8 @@ fn ck612_hospitality_without_personal_ticking_goods_matches_accepted_state() {
     // CK-877 saves for each building what it has begun to order, here nothing, and adds three goods, oatmeal, barley flour and husks.
     // CK-886 and CK-880 raise the mark of the saved economy. No building, job or trip stands here whose animals it would save.
     // CK-887 adds a good, hay, and the feed that lies open in each home and building, here none.
-    assert_eq!(digest, 0xa707_747b_1be7_447f);
+    // CK-882 raises the mark of the saved economy, and saves for each place what was taken apart. No vehicle stands here.
+    assert_eq!(digest, 0x8a56_9934_4385_50fc);
 }
 
 #[test]

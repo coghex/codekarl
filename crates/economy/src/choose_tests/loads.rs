@@ -113,13 +113,9 @@ fn two_successive_looks_at_a_destination_that_offers_account_backed_stock_both_s
     let mut home = home_place(&rules, "home", 40, 40);
     want(&rules, &mut home, THIRD, "white_fish", 40);
     spare(&rules, &mut home, THIRD, "barley", 40);
-    home.trade.vehicles.push(Vehicle {
-        number: 2,
-        kind: 0,
-        pop: u32::try_from(THIRD).unwrap(),
-        free: true,
-        materials: None,
-    });
+    home.trade
+        .vehicles
+        .push(Vehicle::given(&rules, (2, 0, THIRD), |_| true).unwrap());
     let mut state = world(vec![home, storehouse_dest(&rules, "rich", 50, 100)]);
     let mut ways = Table::default().both("home", "rich", vec![fixed(6)], vec![fixed(6)]);
     // The second look used to fail with "storehouse physical stock differs from its accounts" on the first trip's staged copy.
@@ -189,6 +185,7 @@ fn live_animals_spoken_for_leave_the_herd_offer_and_the_given_up_jobs_offer() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: vec![0; rules.goods.len()],
@@ -407,13 +404,9 @@ fn the_payment_out_is_fitted_to_the_modes_of_the_way_out_and_the_return_to_those
     // The supplies are oats, which are light, not the heavy barley, and a fish is worth the trip.
     set_price(&rules, &mut home, "barley", 5);
     set_price(&rules, &mut home, "white_fish", 400);
-    home.trade.vehicles.push(Vehicle {
-        number: 2,
-        kind: 1,
-        pop: peasant(),
-        free: true,
-        materials: None,
-    });
+    home.trade
+        .vehicles
+        .push(Vehicle::given(&rules, (2, 1, peasant() as usize), |_| true).unwrap());
     let mut state = world(vec![home, dest_place(&rules, "dest", 100, 100)]);
     state.trade.vehicles = 2;
     let mut ways = Table::default().both("home", "dest", vec![fixed(6)], vec![water(6)]);
@@ -540,6 +533,7 @@ fn a_look_plans_from_the_traders_own_shortfall_not_from_what_its_market_budget_f
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: need,
@@ -580,6 +574,7 @@ fn a_waiting_ox_carts_draught_cattle_are_the_jobs_want_not_the_traders_deficit_o
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: vec![0; rules.goods.len()],

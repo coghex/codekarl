@@ -795,9 +795,9 @@ pub(super) fn look_capacity(
                         .iter()
                         .position(|good| good.id == rules.herd_species[index].animal)
                         .ok_or_else(|| missing_data("look.herds".into(), "animal price missing"))?;
-                    cost = cost.add(&Fraction::integer(
-                        u128::from(*count) * u128::from(prices[good]),
-                    ));
+                    let points = building.recipe_state.conditions.points(index);
+                    let price = crate::herd_condition::worth(prices[good], points);
+                    cost = cost.add(&Fraction::integer(u128::from(*count) * u128::from(price)));
                 }
                 cost
             } else {

@@ -1,61 +1,27 @@
-//! Saved trade state and vehicle materials validation.
+//! Saved trade state and vehicle validation.
 
-use super::{JobKind, VehicleKind, VehicleMaterials};
+use super::{JobKind, Vehicle};
 use crate::{DataError, EconomyState, Rules, missing_data};
 use ck_sim::{Date, GameTime};
 
-fn valid_materials(rules: &Rules, kind: &VehicleKind, materials: &VehicleMaterials) -> bool {
-    if materials.goods.len() != rules.goods.len()
-        || materials.animals.len() != rules.herd_species.len()
-    {
-        return false;
-    }
-    let animals_match =
-        rules
-            .herd_species
+/// Whether a vehicle is made of what its kind asks for, and has no more animals and fleece than its team can have.
+fn valid_make(rules: &Rules, vehicle: &Vehicle) -> bool {
+    let kind = &rules.vehicles[vehicle.kind as usize];
+    let team = kind.team(rules);
+    let wool = |(name, units): (&String, &u64)| {
+        let mut species = rules.herd_species.iter().zip(&vehicle.animals);
+        species.any(|(species, heads)| {
+            species.animal == *name && u128::from(*units) <= u128::from(*heads) * 12_000
+        })
+    };
+    kind.can_be_made_of(rules, &vehicle.parts)
+        && vehicle.animals.len() == team.len()
+        && vehicle
+            .animals
             .iter()
-            .zip(&materials.animals)
-            .all(|(species, count)| {
-                kind.animals
-                    .iter()
-                    .filter(|a| a.species == species.animal)
-                    .fold(0_u64, |sum, a| sum.saturating_add(a.count))
-                    == *count
-            });
-    let bounded = materials.goods.iter().enumerate().all(|(index, amount)| {
-        let ceiling = kind.inputs.iter().fold(0_u128, |sum, input| {
-            sum.saturating_add(match (&input.category, &input.good) {
-                (Some(category), _) => rules.goods[index]
-                    .units_for_category(category, input.amount)
-                    .unwrap_or(0),
-                (None, Some(good)) if rules.goods[index].id == *good => u128::from(input.amount),
-                _ => 0,
-            })
-        });
-        u128::from(*amount) <= ceiling
-    });
-    let met = kind
-        .inputs
-        .iter()
-        .all(|input| match (&input.category, &input.good) {
-            (Some(category), _) => {
-                rules
-                    .goods
-                    .iter()
-                    .zip(&materials.goods)
-                    .fold(0_u128, |sum, (good, amount)| {
-                        sum.saturating_add(good.category_supplied(category, u128::from(*amount)))
-                    })
-                    >= u128::from(input.amount) * 1000
-            }
-            (None, Some(id)) => rules
-                .goods
-                .iter()
-                .position(|good| good.id == *id)
-                .is_some_and(|i| materials.goods[i] >= input.amount),
-            _ => false,
-        });
-    animals_match && bounded && met
+            .zip(&team)
+            .all(|(have, most)| have <= most)
+        && vehicle.fleece.iter().all(wool)
 }
 
 /// The most person-days a building's pop can have been away between two paydays: 31 days of 2^32 people.
@@ -134,18 +100,24 @@ fn validate_trade(
                 || vehicle.number == 0
                 || vehicle.number > state.trade.vehicles
                 || !vehicle_numbers.insert(vehicle.number)
-                || vehicle.materials.as_ref().is_some_and(|m| {
-                    rules
-                        .vehicles
-                        .get(vehicle.kind as usize)
-                        .is_none_or(|kind| !valid_materials(rules, kind, m))
-                })
             {
                 return Err(refuse(
                     format!("vehicles.{}", vehicle.number),
                     "names a kind or pop that does not exist, or a number out of range or used twice",
                 ));
             }
+            if !valid_make(rules, vehicle) {
+                return Err(refuse(
+                    format!("vehicles.{}", vehicle.number),
+                    "is made of what its kind is not, or has animals or fleece that its team cannot have",
+                ));
+            }
+        }
+        if !super::apart::valid_taken_apart(rules, place, state.trade.vehicles, now) {
+            return Err(refuse(
+                "taken_apart".to_owned(),
+                "names vehicles that cannot have been taken apart",
+            ));
         }
         let mut last_job = 0;
         for job in &place.trade.jobs {
@@ -175,7 +147,11 @@ fn validate_trade(
             }
             last_job = job.number;
             let vehicle = match &job.kind {
-                JobKind::Build { vehicle, trip } => {
+                JobKind::Build {
+                    vehicle,
+                    trip,
+                    parts,
+                } => {
                     if let Some(trip) = trip
                         && (trip.destination as usize >= state.places.len()
                             || trip.destination as usize == place_index
@@ -193,9 +169,19 @@ fn validate_trade(
                             "is built for a trip whose destination or amounts are not those of a plan",
                         ));
                     }
+                    let whole = rules.vehicles.get(*vehicle as usize).is_none_or(|kind| {
+                        kind.can_be_made_of(rules, parts)
+                            && super::units_of(rules, parts).as_ref() == Some(&job.need_goods)
+                    });
+                    if !whole {
+                        return Err(refuse(
+                            entry(),
+                            "needs other goods than its vehicle is to be made of",
+                        ));
+                    }
                     *vehicle
                 }
-                JobKind::Trade { .. } | JobKind::Held { .. } => {
+                JobKind::Trade { .. } | JobKind::Held { .. } | JobKind::Replace { .. } => {
                     crate::expedition::validate_other_job(rules, state, place_index, job, now)?;
                     continue;
                 }
@@ -219,16 +205,7 @@ fn validate_trade(
             }
             // What a build needs of animals is what its kind is built with; what a job that is not given up has gathered is at most
             // what it needs (a started one has all of it).
-            let wanted_animals = rules.herd_species.iter().map(|rules_species| {
-                kind.animals
-                    .iter()
-                    .filter(|animal| animal.species == rules_species.animal)
-                    .fold(0_u64, |sum, animal| sum.saturating_add(animal.count))
-            });
-            if wanted_animals
-                .zip(&job.need_animals)
-                .any(|(wanted, need)| wanted != *need)
-            {
+            if kind.team(rules) != job.need_animals {
                 return Err(refuse(
                     entry(),
                     "needs animals its vehicle is not built with",
@@ -248,62 +225,16 @@ fn validate_trade(
             {
                 return Err(refuse(entry(), "holds more than it needs"));
             }
+            if job.given_up.is_some() && !crate::expedition::can_be_left(rules, job, now) {
+                return Err(refuse(
+                    entry(),
+                    "holds more than it could have gathered and slaughtered",
+                ));
+            }
             if job.hands.is_some() && job.given_up.is_some() {
                 return Err(refuse(entry(), "is both started and given up"));
             }
             if job.given_up.is_none() {
-                // What was recorded at the order still meets the vehicle's inputs, whatever good a category was filled from.
-                // Each good's recorded need is bounded by what the recipe could ask of that good, so the sums below cannot overflow.
-                let ceiling = |index: usize| {
-                    kind.inputs.iter().fold(0_u128, |sum, input| {
-                        let units = match (&input.category, &input.good) {
-                            (Some(category), _) => rules.goods[index]
-                                .units_for_category(category, input.amount)
-                                .unwrap_or(0),
-                            (None, Some(good)) if rules.goods[index].id == *good => {
-                                u128::from(input.amount)
-                            }
-                            _ => 0,
-                        };
-                        sum.saturating_add(units)
-                    })
-                };
-                if job
-                    .need_goods
-                    .iter()
-                    .enumerate()
-                    .any(|(index, need)| u128::from(*need) > ceiling(index))
-                {
-                    return Err(refuse(
-                        entry(),
-                        "needs more of a good than its vehicle could ask",
-                    ));
-                }
-                let met = kind
-                    .inputs
-                    .iter()
-                    .all(|input| match (&input.category, &input.good) {
-                        (Some(category), _) => {
-                            let supplied = rules.goods.iter().zip(&job.need_goods).fold(
-                                0_u128,
-                                |sum, (good, need)| {
-                                    sum.saturating_add(
-                                        good.category_supplied(category, u128::from(*need)),
-                                    )
-                                },
-                            );
-                            supplied >= u128::from(input.amount) * 1000
-                        }
-                        (None, Some(good)) => rules
-                            .goods
-                            .iter()
-                            .position(|item| item.id == *good)
-                            .is_some_and(|index| job.need_goods[index] >= input.amount),
-                        (None, None) => false,
-                    });
-                if !met {
-                    return Err(refuse(entry(), "needs less than its vehicle is built from"));
-                }
                 // A job that has started has gathered every input.
                 if job.hands.is_some()
                     && (job.stock != job.need_goods || job.animals != job.need_animals)

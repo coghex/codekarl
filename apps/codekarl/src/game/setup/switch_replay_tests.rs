@@ -643,20 +643,11 @@ fn an_expedition_under_way_saved_and_loaded_follows_the_unbroken_game_through_no
     }
     economy.places.push(destination);
     economy.trade.vehicles = 1;
-    economy.places[0].trade.vehicles.push(ck_economy::Vehicle {
-        number: 1,
-        kind: u32::try_from(
-            rules
-                .vehicles
-                .iter()
-                .position(|v| v.id == "ox_cart")
-                .unwrap(),
-        )
-        .unwrap(),
-        pop: 0,
-        free: true,
-        materials: None,
-    });
+    let ox_cart = rules.vehicles.iter().position(|v| v.id == "ox_cart");
+    economy.places[0]
+        .trade
+        .vehicles
+        .push(ck_economy::Vehicle::given(&rules, (1, ox_cart.unwrap(), 0), |_| true).unwrap());
     economy.places[0].pops[0].stock[good("oats")] += 20;
     economy.places[0].pops[0].stock[good("barley")] += 10;
     let leg = |hours: u128| ck_economy::Leg {

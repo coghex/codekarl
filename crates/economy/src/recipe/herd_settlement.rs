@@ -255,8 +255,10 @@ pub(crate) fn settle_butchering_exact(
                 .iter()
                 .position(|good| good.id == *species)
                 .ok_or_else(|| missing_data("recipe.butcher".into(), "missing animal good"))?;
+            let points = building.recipe_state.conditions.points(species_index);
+            let gives = crate::herd_condition::carcass_milli(rules, &recipe.outputs_milli, points);
             let mut value = BigInt::from(0);
-            for (good, amount) in &recipe.outputs_milli {
+            for (good, amount) in &gives {
                 let index = rules
                     .goods
                     .iter()
@@ -264,7 +266,9 @@ pub(crate) fn settle_butchering_exact(
                     .ok_or_else(|| missing_data("recipe.butcher".into(), "unknown output"))?;
                 value += BigInt::from(*amount) * BigInt::from(prices[index]);
             }
-            if value <= BigInt::from(prices[animal_good]) * 1000 {
+            if value
+                <= BigInt::from(crate::herd_condition::worth(prices[animal_good], points)) * 1000
+            {
                 continue;
             }
             eligible.push((species_index, recipe, value));

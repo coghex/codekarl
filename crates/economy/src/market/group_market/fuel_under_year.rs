@@ -2,7 +2,7 @@
 
 use super::{
     Basket, Bid, BuyerReceiptPlan, DataError, Destination, GroupMarket, ParticipantKind, PlaceDay,
-    SourceDebit, Want, willing_price,
+    Sale, SourceDebit, Want, Ware, willing_price,
 };
 use crate::{FarmlandQuality, fuel::floor::floors, market::NoonDay};
 
@@ -71,10 +71,9 @@ impl GroupMarket<'_> {
     }
 
     /// All that a seller's sale of a good can still give: its surplus and its units under the year.
-    pub(super) fn sale_limit(&self, seller: usize, good: usize) -> Result<u128, DataError> {
-        Ok(self
-            .participant_surplus(seller, good)?
-            .saturating_add(self.under_year(seller, good)))
+    pub(super) fn sale_limit(&self, sale: &Sale) -> Result<u128, DataError> {
+        let under = self.under_year(sale.seller, sale.good);
+        Ok(self.sale_surplus(sale)?.saturating_add(under))
     }
 
     /// Whether a seller has nothing left of a good that any buyer could take, only units under its year.
@@ -120,11 +119,12 @@ impl GroupMarket<'_> {
     }
 
     /// What a seller counts one unit of a good as worth by its whole wishes.
-    pub(super) fn whole_wish_price(&self, seller: usize, wishes: &[Want], good: usize) -> u128 {
+    pub(super) fn whole_wish_price(&self, seller: usize, wishes: &[Want], ware: Ware) -> u128 {
+        let good = ware.good;
         let place = self.participants[seller].local_place;
         let want = self.days[place].book.whole_want(wishes, good);
         willing_price(
-            self.day_price(seller, good),
+            ware.worth(self.day_price(seller, good)),
             self.participant_target(seller, good),
             want,
         )
@@ -167,15 +167,18 @@ impl GroupMarket<'_> {
     /// Plans how a seller gives `units` of the good on sale: its surplus as for a payment, the rest from its own store.
     pub(super) fn plan_sale_debit(
         &self,
-        seller: usize,
-        good: usize,
+        sale: &Sale,
         units: u64,
     ) -> Result<Option<SourceDebit>, DataError> {
+        let (seller, good) = (sale.seller, sale.good);
+        if let Some(species) = self.live[good] {
+            return self.plan_animal_sale(sale, species, units);
+        }
         let under = self.units_under_year(seller, good, units)?;
         if u128::from(under) > self.under_year(seller, good) {
             return Ok(None);
         }
-        let mut debit = self.plan_source_debit(seller, good, units - under)?;
+        let mut debit = self.plan_source_debit(seller, good.into(), units - under)?;
         if under > 0
             && let Some(debit) = &mut debit
         {

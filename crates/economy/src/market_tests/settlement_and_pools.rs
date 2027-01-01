@@ -121,6 +121,7 @@ fn caravan_as_seller_full_paid_in_two_goods_cut_to_assigns_home() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: need,
@@ -284,6 +285,7 @@ fn payment_of_two_goods_into_sellers_funded_routes_and_ck445_receipt_order() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: need,

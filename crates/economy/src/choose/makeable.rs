@@ -4,6 +4,7 @@ use super::{
     BTreeMap, CachedPlace, DataError, EconomyState, LookTaste, Looker, PlaceState, Rules,
     look_taste, missing_data, price, swap, trade,
 };
+use crate::animal_lots::{AnimalLot, Stand, heads, remove, take_first, worth};
 
 /// One good or kind of animal in a vehicle: how much of it, and how much of that is the trader's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,8 +18,24 @@ pub(crate) struct Part {
 /// What one vehicle is to be made of. Its order asks for exactly this.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct VehicleParts {
-    pub(crate) goods: Vec<Part>,
-    pub(crate) animals: Vec<Part>,
+    /// Each with the line of the kind's inputs that it fills.
+    pub(crate) goods: Vec<(usize, Part)>,
+    pub(crate) animals: Vec<AnimalPart>,
+}
+
+/// The animals of one species for a vehicle, as they stand, in the order in which it takes them (CK-881).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AnimalPart {
+    pub(crate) species: usize,
+    own: Vec<AnimalLot>,
+    bought: Vec<AnimalLot>,
+}
+
+impl AnimalPart {
+    /// What they are worth, from the price of a healthy one.
+    pub(super) fn worth(&self, price: u128) -> u128 {
+        worth(&self.own, price).saturating_add(worth(&self.bought, price))
+    }
 }
 
 /// Read-only building sells, contract ownership shares, and herd checks shared by outbound spoilage previews and vehicle makeability.
@@ -182,12 +199,37 @@ impl Supply {
     }
 }
 
+/// The animals of a species that a trader can have in this hour, in the order in which it takes them: its own, and the others' with the
+/// cheapest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Herds {
+    pub(super) own: Vec<AnimalLot>,
+    pub(super) others: Vec<AnimalLot>,
+}
+
+impl Herds {
+    /// Takes the animals for a part, the trader's own first; nothing if there are too few.
+    pub(super) fn draw(&mut self, species: usize, count: u64) -> Option<AnimalPart> {
+        let count = u128::from(count);
+        let own = take_first(&mut self.own, count);
+        let lack = count - heads(&own);
+        let bought = take_first(&mut self.others, lack);
+        (heads(&bought) == lack).then_some(AnimalPart {
+            species,
+            own,
+            bought,
+        })
+    }
+}
+
 /// What a trader can make a vehicle of in this hour, and what it has to pay with.
 pub(super) struct Makeable {
     pub(super) goods: Vec<Supply>,
-    pub(super) animals: Vec<Supply>,
+    pub(super) animals: Vec<Herds>,
     /// What the trader could offer, by good.
     pub(super) spare: Vec<u128>,
+    /// The animals among that as they stand, by species.
+    pub(super) spare_animals: Vec<Vec<AnimalLot>>,
 }
 
 impl Makeable {
@@ -204,7 +246,8 @@ impl Makeable {
         let mut vehicles = vec![VehicleParts::default(); kinds.len()];
         for (vehicle, kind) in vehicles.iter_mut().zip(kinds) {
             let kind = &rules.vehicles[*kind];
-            for input in kind.inputs.iter().filter(|input| input.category.is_none()) {
+            let lines = kind.inputs.iter().enumerate();
+            for (line, input) in lines.filter(|(_, input)| input.category.is_none()) {
                 let id = input.good.as_deref().ok_or_else(|| {
                     missing_data(format!("vehicles.{}", kind.id), "an input names nothing")
                 })?;
@@ -212,7 +255,7 @@ impl Makeable {
                 let Some(part) = goods[good].draw(good, input.amount) else {
                     return Ok(None);
                 };
-                vehicle.goods.push(part);
+                vehicle.goods.push((line, part));
             }
             for animal in &kind.animals {
                 let species = species_index(rules, &animal.species)?;
@@ -223,7 +266,7 @@ impl Makeable {
             }
         }
         for (vehicle, kind) in vehicles.iter_mut().zip(kinds) {
-            for input in &rules.vehicles[*kind].inputs {
+            for (line, input) in rules.vehicles[*kind].inputs.iter().enumerate() {
                 let Some(category) = &input.category else {
                     continue;
                 };
@@ -244,7 +287,7 @@ impl Makeable {
                 let Some(part) = part else {
                     return Ok(None);
                 };
-                vehicle.goods.push(part);
+                vehicle.goods.push((line, part));
             }
         }
         Ok(self.pays(rules, place, &vehicles)?.then_some(vehicles))
@@ -258,23 +301,29 @@ impl Makeable {
         vehicles: &[VehicleParts],
     ) -> Result<bool, DataError> {
         let mut left = self.spare.clone();
+        let mut animals = self.spare_animals.clone();
         let mut bought = 0_u128;
-        let mut set_aside = |good: usize, part: &Part| {
-            left[good] = left[good].saturating_sub(u128::from(part.own));
-            let units = u128::from(part.units - part.own);
-            bought = bought.saturating_add(units.saturating_mul(price(place, good)));
-        };
         for vehicle in vehicles {
-            for part in &vehicle.goods {
-                set_aside(part.index, part);
+            for (_, part) in &vehicle.goods {
+                let good = part.index;
+                left[good] = left[good].saturating_sub(u128::from(part.own));
+                let units = u128::from(part.units - part.own);
+                bought = bought.saturating_add(units.saturating_mul(price(place, good)));
             }
             for part in &vehicle.animals {
-                let id = &rules.herd_species[part.index].animal;
-                set_aside(trade::good_index(rules, id)?, part);
+                let good = trade::good_index(rules, &rules.herd_species[part.species].animal)?;
+                // Its own leave the herd where they stand, and no other.
+                remove(&mut animals[part.species], &part.own);
+                bought = bought.saturating_add(worth(&part.bought, price(place, good)));
             }
         }
+        let live = crate::live_species(rules);
         let offered = left.iter().enumerate().fold(0_u128, |sum, (good, units)| {
-            sum.saturating_add(units.saturating_mul(price(place, good)))
+            let price = price(place, good);
+            sum.saturating_add(match live[good] {
+                Some(species) => worth(&animals[species], price),
+                None => units.saturating_mul(price),
+            })
         });
         Ok(offered >= bought)
     }
@@ -326,15 +375,35 @@ impl Looker<'_> {
             entry.snapshot.food(),
             taste.as_ref(),
         )?;
-        let mut heads = vec![0_u128; rules.herd_species.len()];
+        let mut herds = vec![Herds::default(); rules.herd_species.len()];
         for (building, row) in supply.heads.iter().enumerate() {
             let shares = &supply.existing_ownership[building];
             if shares.get(pop).is_some_and(|share| *share > 0) {
                 continue;
             }
-            for (sum, heads) in heads.iter_mut().zip(row) {
-                *sum = sum.saturating_add(u128::from(*heads));
+            let conditions = &place.buildings[building].recipe_state.conditions;
+            for (species, (herds, heads)) in herds.iter_mut().zip(row).enumerate() {
+                if *heads > 0 {
+                    herds.others.push(AnimalLot {
+                        from: Stand::Building(building),
+                        points: conditions.points(species),
+                        heads: *heads,
+                    });
+                }
             }
+        }
+        for (species, herds) in herds.iter_mut().enumerate() {
+            herds.own = trade::own_lots(
+                place,
+                &preview.resolved_ownership,
+                &supply.unlocked_herds,
+                &supply.harnessed[species],
+                (pop, species),
+                own_animals[species],
+            )?;
+            // The orders that wait already will have had the cheapest.
+            herds.others.sort_by_key(AnimalLot::pm);
+            take_first(&mut herds.others, supply.lacked.1[species].into());
         }
         let without = |offered: u128, lacked: &u64| offered.saturating_sub(u128::from(*lacked));
         Ok(Makeable {
@@ -350,15 +419,9 @@ impl Looker<'_> {
                     others: without(offered.saturating_sub(*spare), lacked),
                 })
                 .collect(),
-            animals: heads
-                .into_iter()
-                .zip(own_animals.iter().zip(&supply.lacked.1))
-                .map(|(heads, (own, lacked))| Supply {
-                    own: u128::from(*own),
-                    others: without(heads, lacked),
-                })
-                .collect(),
+            animals: herds,
             spare: view.spare.clone(),
+            spare_animals: view.spare_animals.clone(),
         })
     }
 }
@@ -438,14 +501,8 @@ mod tests {
         let mut harness_animals = vec![0_u64; rules.herd_species.len()];
         harness_animals[needed_species] = 1;
         place.trade.vehicles.push(crate::Vehicle {
-            number: 1,
-            kind: 0,
-            pop: 0,
-            free: true,
-            materials: Some(crate::VehicleMaterials {
-                goods: vec![0; rules.goods.len()],
-                animals: harness_animals,
-            }),
+            animals: harness_animals,
+            ..crate::Vehicle::given(&rules, (1, 0, 0), |_| true).unwrap()
         });
 
         // Add estate locks on pop 0's personal stock AND on the farm's herd so locked_view is exercised.

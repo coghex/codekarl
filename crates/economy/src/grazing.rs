@@ -3,6 +3,8 @@
 //! Ground is measured as the land claims measure it, in fertility equivalents. A full level of ground feeds the head that its
 //! species may keep on it. The season and what lies open today scale the ground, once each. Claims, rooms and levels stay as
 //! they are.
+//!
+//! The teams of vehicles at home, and the animals held to pull one, graze first. Then come the herds, and last all others (CK-882).
 
 use std::collections::BTreeMap;
 
@@ -90,6 +92,8 @@ struct Ground {
     /// All that lies open today.
     open: ExactRatio,
     left: ExactRatio,
+    /// What the animals of a pop that stand in no herd have eaten of it, by pop.
+    taken: BTreeMap<u32, ExactRatio>,
 }
 
 /// Some animals that still want grass.
@@ -101,19 +105,20 @@ struct Unfed {
 /// A group that its own ground does not feed, and what it finds elsewhere, in days of one head.
 #[derive(Clone)]
 pub(crate) struct Hungry<'a> {
-    /// The building whose herd it is, or nothing for animals held for a job.
+    /// The kind of the building whose herd it is, or nothing for other animals.
     pub(crate) kind: Option<&'a BuildingType>,
-    /// The order of its building, or of its job.
-    pub(crate) at: usize,
+    pub(crate) home: Home,
+    /// Whether it is fed before the others.
+    pub(crate) first: bool,
     pub(crate) species: usize,
     pub(crate) unfed: ExactRatio,
     pub(crate) found: ExactRatio,
 }
 
-// A group is the same when it stands and eats the same. What its building is follows from where it stands.
+// A group is the same when it stands and eats the same. What its building is, and its turn, follow from where it stands.
 impl PartialEq for Hungry<'_> {
     fn eq(&self, other: &Self) -> bool {
-        let group = |item: &Self| (item.kind.is_some(), item.at, item.species);
+        let group = |item: &Self| (item.home, item.species);
         group(self) == group(other) && self.unfed == other.unfed && self.found == other.found
     }
 }
@@ -218,6 +223,7 @@ impl<'a> Pasture<'a> {
                     suits: suits(self.rules, terrain),
                     left: open.clone(),
                     open,
+                    taken: BTreeMap::new(),
                 })
             })
             .collect::<Result<Vec<_>, DataError>>()?;
@@ -226,14 +232,14 @@ impl<'a> Pasture<'a> {
         Ok(ground)
     }
 
-    /// Share a building's ground among the animals that live there. Returns what each species finds, in days of one head, and the
-    /// ground that nobody needed.
+    /// Share what is left of a building's ground among the animals that live there. Returns what each species finds, in days of one
+    /// head.
     fn share(
         &self,
         definition: &BuildingType,
-        building: &BuildingState,
+        ground: &mut [Ground],
         heads: &[u64],
-    ) -> Result<(Vec<ExactRatio>, Vec<Ground>), DataError> {
+    ) -> Vec<ExactRatio> {
         let mut hungry = heads
             .iter()
             .enumerate()
@@ -244,8 +250,7 @@ impl<'a> Pasture<'a> {
             })
             .collect::<Vec<_>>();
         let mut found = vec![ExactRatio::ZERO; heads.len()];
-        let mut ground = self.ground(definition, building)?;
-        for ground in &mut ground {
+        for ground in ground {
             let mut asked = Vec::with_capacity(hungry.len());
             let mut total = ExactRatio::ZERO;
             for (index, animals) in hungry.iter().enumerate() {
@@ -278,7 +283,7 @@ impl<'a> Pasture<'a> {
                 found[animals.species] += fed;
             }
         }
-        Ok((found, ground))
+        found
     }
 
     /// What each species of `heads` animals at a building finds on the building's own ground, in days of one head.
@@ -288,7 +293,8 @@ impl<'a> Pasture<'a> {
         heads: &[u64],
     ) -> Result<Vec<ExactRatio>, DataError> {
         let definition = definition(self.rules, building)?;
-        Ok(self.share(definition, building, heads)?.0)
+        let mut ground = self.ground(definition, building)?;
+        Ok(self.share(definition, &mut ground, heads))
     }
 }
 
@@ -312,11 +318,14 @@ pub(crate) struct Grass {
     day: u32,
     herds: Vec<Vec<ExactRatio>>,
     lots: Vec<Vec<ExactRatio>>,
+    /// The same of the vehicles' teams, and nothing for those that are away (CK-882).
+    teams: Vec<Vec<ExactRatio>>,
     /// The same of common ground, or nothing where no group has any.
     common_herds: Vec<Vec<ExactRatio>>,
-    common_lots: Vec<Vec<ExactRatio>>,
-    /// The same out of the stores, by building or job and species, of the groups that have any (CK-887).
-    stored: BTreeMap<(bool, usize, usize), ExactRatio>,
+    /// Common ground of the groups in no herd that have any, by where they stand and species.
+    common: BTreeMap<(Home, usize), ExactRatio>,
+    /// The same out of the stores, of the groups that have any (CK-887).
+    stored: BTreeMap<(Home, usize), ExactRatio>,
 }
 
 /// The first `count` jobs of a place in the order of their owners, and then of the jobs.
@@ -342,6 +351,46 @@ fn row(table: &[Vec<ExactRatio>], index: usize) -> &[ExactRatio] {
 }
 
 impl Grass {
+    /// The groups at the place that have not fed on the day, with what their own ground feeds them, in one order: the herds, the animals
+    /// held for jobs by owner, and the teams.
+    fn groups<'g>(
+        &'g self,
+        place: &PlaceState,
+    ) -> impl Iterator<Item = (Home, usize, u64, &'g ExactRatio)> + use<'g> {
+        let mut groups = Vec::new();
+        let mut add = |home, heads: Vec<u64>, fed: &'g [ExactRatio]| {
+            let heads = heads.into_iter().zip(fed).enumerate();
+            groups.extend(heads.map(|(species, (heads, fed))| (home, species, heads, fed)));
+        };
+        for (at, (building, fed)) in place.buildings.iter().zip(&self.herds).enumerate() {
+            let conditions = &building.recipe_state.conditions;
+            let heads = waiting(&building.herds, conditions, self.day);
+            add(Home::Building(at), heads, fed);
+        }
+        for job in by_owner(place, self.lots.len()) {
+            let lot = &place.trade.jobs[job];
+            let heads = waiting(&lot.animals, &lot.conditions, self.day);
+            let pop = lot.pop as usize;
+            add(Home::Lot { job, pop }, heads, &self.lots[job]);
+        }
+        for (vehicle, (team, fed)) in place.trade.vehicles.iter().zip(&self.teams).enumerate() {
+            if !fed.is_empty() {
+                let heads = waiting(&team.animals, &team.conditions, self.day);
+                let pop = team.pop as usize;
+                add(Home::Team { vehicle, pop }, heads, fed);
+            }
+        }
+        groups.into_iter()
+    }
+
+    /// What a group finds on common ground, or nothing.
+    fn common(&self, home: Home, species: usize) -> Option<&ExactRatio> {
+        match home {
+            Home::Building(at) => row(&self.common_herds, at).get(species),
+            _ => self.common.get(&(home, species)),
+        }
+    }
+
     /// The groups at the place that their own ground does not feed.
     pub(crate) fn hungry<'a>(
         &self,
@@ -349,99 +398,69 @@ impl Grass {
         place: &PlaceState,
     ) -> Result<Vec<Hungry<'a>>, DataError> {
         let mut groups = Vec::new();
-        let mut add = |kind, at, heads: Vec<u64>, fed: &[ExactRatio]| {
-            for (species, (heads, fed)) in heads.into_iter().zip(fed).enumerate() {
-                let heads = ExactRatio::from(heads);
-                if heads > *fed {
-                    groups.push(Hungry {
-                        kind,
-                        at,
-                        species,
-                        unfed: heads - fed,
-                        found: ExactRatio::ZERO,
-                    });
-                }
+        for (home, species, heads, fed) in self.groups(place) {
+            let heads = ExactRatio::from(heads);
+            if heads > *fed {
+                let kind = match home {
+                    Home::Building(at) => Some(definition(rules, &place.buildings[at])?),
+                    _ => None,
+                };
+                groups.push(Hungry {
+                    kind,
+                    home,
+                    first: home.in_harness(place),
+                    species,
+                    unfed: heads - fed,
+                    found: ExactRatio::ZERO,
+                });
             }
-        };
-        for (at, (building, fed)) in place.buildings.iter().zip(&self.herds).enumerate() {
-            let conditions = &building.recipe_state.conditions;
-            let heads = waiting(&building.herds, conditions, self.day);
-            add(Some(definition(rules, building)?), at, heads, fed);
-        }
-        for at in by_owner(place, self.lots.len()) {
-            let job = &place.trade.jobs[at];
-            let heads = waiting(&job.animals, &job.conditions, self.day);
-            add(None, at, heads, &self.lots[at]);
         }
         Ok(groups)
     }
 
     /// Add what these groups have found on common ground.
     pub(crate) fn add_common(&mut self, groups: &[Hungry<'_>]) {
-        let found = || groups.iter().filter(|group| !group.found.is_zero());
-        if found().next().is_none() {
-            return;
-        }
-        let none = |table: &[Vec<ExactRatio>]| {
-            let rows = table.iter();
-            rows.map(|row| vec![ExactRatio::ZERO; row.len()])
-                .collect::<Vec<_>>()
-        };
-        (self.common_herds, self.common_lots) = (none(&self.herds), none(&self.lots));
-        for group in found() {
-            let table = match group.kind {
-                Some(_) => &mut self.common_herds,
-                None => &mut self.common_lots,
-            };
-            table[group.at][group.species] += &group.found;
+        for group in groups.iter().filter(|group| !group.found.is_zero()) {
+            if let Home::Building(at) = group.home {
+                if self.common_herds.is_empty() {
+                    let rows = self.herds.iter();
+                    let none = rows.map(|row| vec![ExactRatio::ZERO; row.len()]);
+                    self.common_herds = none.collect();
+                }
+                self.common_herds[at][group.species] += &group.found;
+            } else {
+                let found = self.common.entry((group.home, group.species));
+                *found.or_insert(ExactRatio::ZERO) += &group.found;
+            }
         }
     }
 
     /// The groups at the place that all the grass does not feed, with what they graze.
     pub(crate) fn eaters(&self, place: &PlaceState) -> Vec<Eater> {
-        let mut eaters = Vec::new();
-        let mut add = |home, heads: Vec<u64>, own: &[ExactRatio], common: &[ExactRatio]| {
-            for (species, (heads, own)) in heads.into_iter().zip(own).enumerate() {
-                let common = common.get(species);
-                let grazed = common.map_or_else(|| own.clone(), |common| own + common);
-                if ExactRatio::from(heads) > grazed {
-                    eaters.push(Eater {
-                        home,
-                        species,
-                        heads,
-                        grazed,
-                    });
-                }
-            }
-        };
-        for (at, (building, own)) in place.buildings.iter().zip(&self.herds).enumerate() {
-            let conditions = &building.recipe_state.conditions;
-            let heads = waiting(&building.herds, conditions, self.day);
-            add(Home::Building(at), heads, own, row(&self.common_herds, at));
-        }
-        for job in by_owner(place, self.lots.len()) {
-            let lot = &place.trade.jobs[job];
-            let heads = waiting(&lot.animals, &lot.conditions, self.day);
-            let pop = lot.pop as usize;
-            add(
-                Home::Lot { job, pop },
+        let eater = |(home, species, heads, own): (Home, usize, u64, &ExactRatio)| {
+            let common = self.common(home, species);
+            let grazed = common.map_or_else(|| own.clone(), |common| own + common);
+            (ExactRatio::from(heads) > grazed).then_some(Eater {
+                home,
+                species,
                 heads,
-                &self.lots[job],
-                row(&self.common_lots, job),
-            );
-        }
-        eaters
+                grazed,
+            })
+        };
+        self.groups(place).filter_map(eater).collect()
     }
 
     /// Add what these groups have eaten out of the stores.
     pub(crate) fn add_stored(&mut self, meals: Vec<(Home, usize, ExactRatio)>) {
-        for (home, species, days) in meals {
-            let (herd, at) = match home {
-                Home::Building(at) => (true, at),
-                Home::Lot { job, .. } => (false, job),
-            };
-            self.stored.insert((herd, at, species), days);
-        }
+        let meals = meals.into_iter();
+        self.stored
+            .extend(meals.map(|(home, species, days)| ((home, species), days)));
+    }
+
+    /// All that a group of so many heads has on the day.
+    fn meal(&self, home: Home, species: usize, heads: u64, own: &ExactRatio) -> Meal {
+        let common = self.common(home, species);
+        Meal::of(heads, own, common, self.stored.get(&(home, species)))
     }
 
     /// What the herds find on common ground, by building and species, or nothing where none finds any.
@@ -454,14 +473,15 @@ impl Grass {
 pub(crate) struct Hunger {
     /// By species, of the herds.
     pub(crate) starved: Vec<u64>,
-    /// By species, of the animals held for jobs.
+    /// By species, of the animals held for jobs and of the vehicles' teams.
     pub(crate) held: Vec<u64>,
     /// The herds that lost heads, as building and species.
     pub(crate) herds: Vec<(usize, usize)>,
 }
 
-/// Give out the day's grass at a place, from the animals as the morning finds them. A herd grazes the ground that its building
-/// claims. Animals held for a job graze what is left of the ground of their owner's buildings, up to the owner's part of it.
+/// Give out the day's grass at a place, from the animals as the morning finds them. The teams of vehicles at home and the animals held to
+/// pull one graze the ground of their owner's buildings first, up to the owner's part of it. Then a herd grazes what is left of the
+/// ground that its building claims, and other animals held for a job graze what the herds leave, again up to the owner's part.
 ///
 /// # Errors
 /// Returns an error for levels, species or owners that do not fit the rules.
@@ -473,61 +493,124 @@ pub(crate) fn allot(
 ) -> Result<Grass, DataError> {
     let pasture = Pasture::new(rules, date.month, access, &place.id)?;
     let today = day_number(date);
-    let lots = place
-        .trade
-        .jobs
+    let held = held_animals(place, today);
+    let (first, last): (Vec<&Held>, Vec<&Held>) = held
         .iter()
-        .map(|job| waiting(&job.animals, &job.conditions, today))
-        .collect::<Vec<_>>();
-    let any_lot = lots.iter().flatten().any(|heads| *heads > 0);
+        .filter(|held| held.heads.iter().any(|heads| *heads > 0))
+        .partition(|held| held.home.in_harness(place));
     let mut grass = Grass {
         day: today,
         herds: Vec::with_capacity(place.buildings.len()),
         ..Grass::default()
     };
-    let mut spare = Vec::new();
+    let mut fields = Vec::with_capacity(place.buildings.len());
     for (index, building) in place.buildings.iter().enumerate() {
         let heads = waiting(&building.herds, &building.recipe_state.conditions, today);
-        if !any_lot && heads.iter().all(|heads| *heads == 0) {
-            grass.herds.push(Vec::new());
+        if first.is_empty() && last.is_empty() && heads.iter().all(|heads| *heads == 0) {
             continue;
         }
         let definition = definition(rules, building)?;
-        let (found, ground) = pasture.share(definition, building, &heads)?;
+        fields.push(Field {
+            index,
+            definition,
+            ground: pasture.ground(definition, building)?,
+            heads,
+        });
+    }
+    let before = on_fields(place, &pasture, &mut fields, &first)?;
+    for field in &mut fields {
+        grass.herds.resize(field.index, Vec::new());
+        let found = pasture.share(field.definition, &mut field.ground, &field.heads);
         grass.herds.push(found);
-        if any_lot {
-            spare.extend(
-                ground
-                    .into_iter()
-                    .filter(|ground| !ground.left.is_zero())
-                    .map(|ground| (index, definition, ground)),
-            );
+    }
+    grass.herds.resize(place.buildings.len(), Vec::new());
+    let after = on_fields(place, &pasture, &mut fields, &last)?;
+    grass.teams = vec![Vec::new(); place.trade.vehicles.len()];
+    for held in &held {
+        let none = vec![ExactRatio::ZERO; held.heads.len()];
+        match held.home {
+            Home::Lot { .. } => grass.lots.push(none),
+            Home::Team { vehicle, .. } => grass.teams[vehicle] = none,
+            Home::Building(_) => {}
         }
     }
-    grass.lots = lots_on_spare(place, &pasture, spare, &lots)?;
+    for (held, found) in first.iter().zip(before).chain(last.iter().zip(after)) {
+        match held.home {
+            Home::Lot { job, .. } => grass.lots[job] = found,
+            Home::Team { vehicle, .. } => grass.teams[vehicle] = found,
+            Home::Building(_) => {}
+        }
+    }
     Ok(grass)
 }
 
-/// Ground that a building's own herds leave, with the building and its definition.
-type Spare<'a> = (usize, &'a BuildingType, Ground);
+/// Animals of one pop that stand in no herd, with the heads that have not fed on the day.
+struct Held {
+    home: Home,
+    heads: Vec<u64>,
+}
 
-/// What the animals held for jobs find on the ground that the herds leave, by job and species in days of one head.
-fn lots_on_spare(
+/// The animals held for jobs, in the order of the jobs, and the teams of the vehicles that are at home.
+fn held_animals(place: &PlaceState, today: u32) -> Vec<Held> {
+    let jobs = place.trade.jobs.iter().enumerate().map(|(job, lot)| Held {
+        home: Home::Lot {
+            job,
+            pop: lot.pop as usize,
+        },
+        heads: waiting(&lot.animals, &lot.conditions, today),
+    });
+    let vehicles = place.trade.vehicles.iter().zip(place.trade.at_home());
+    let teams = vehicles.enumerate().filter(|(_, (_, at_home))| *at_home);
+    let teams = teams.map(|(vehicle, (team, _))| Held {
+        home: Home::Team {
+            vehicle,
+            pop: team.pop as usize,
+        },
+        heads: waiting(&team.animals, &team.conditions, today),
+    });
+    jobs.chain(teams).collect()
+}
+
+/// The ground of a building on a day, and its herds.
+struct Field<'a> {
+    index: usize,
+    definition: &'a BuildingType,
+    ground: Vec<Ground>,
+    heads: Vec<u64>,
+}
+
+/// What animals that stand in no herd find on what is left of the ground of their owners' buildings, each species in days of one head.
+fn on_fields(
     place: &PlaceState,
     pasture: &Pasture<'_>,
-    mut spare: Vec<Spare<'_>>,
-    lots: &[Vec<u64>],
+    fields: &mut [Field<'_>],
+    held: &[&Held],
 ) -> Result<Vec<Vec<ExactRatio>>, DataError> {
-    let mut grass = lots
+    let mut grass = held
         .iter()
-        .map(|heads| vec![ExactRatio::ZERO; heads.len()])
+        .map(|held| vec![ExactRatio::ZERO; held.heads.len()])
         .collect::<Vec<_>>();
+    if held.is_empty() {
+        return Ok(grass);
+    }
+    let mut spare = Vec::new();
+    for field in fields {
+        let (index, definition) = (field.index, field.definition);
+        let left = field
+            .ground
+            .iter_mut()
+            .filter(|ground| !ground.left.is_zero());
+        spare.extend(left.map(|ground| (index, definition, ground)));
+    }
     spare.sort_by(|(a, _, left), (b, _, right)| {
         (left.suits, &left.terrain, a).cmp(&(right.suits, &right.terrain, b))
     });
-    let mut unfed = lots
+    let mut unfed = held
         .iter()
-        .map(|heads| heads.iter().map(|&heads| ExactRatio::from(heads)).collect())
+        .map(|held| {
+            let heads = held.heads.iter();
+            heads.map(|&heads| ExactRatio::from(heads)).collect()
+        })
         .collect::<Vec<Vec<_>>>();
     let mut owners = BTreeMap::new();
     for (index, definition, ground) in spare {
@@ -536,11 +619,13 @@ fn lots_on_spare(
         }
         let shares = &owners[&index];
         let whole = shares.iter().map(|share| u128::from(*share)).sum::<u128>();
-        // What each owner's lots ask of this ground, within the owner's part of it.
+        // What each owner's animals ask of this ground, within the owner's part of it.
         let mut asked = BTreeMap::<u32, (ExactRatio, Vec<(usize, usize)>)>::new();
-        for (job, rows) in unfed.iter().enumerate() {
-            let owner = place.trade.jobs[job].pop;
-            if shares.get(owner as usize).copied().unwrap_or(0) == 0 {
+        for (number, rows) in unfed.iter().enumerate() {
+            let Some(owner) = held[number].home.pop() else {
+                continue;
+            };
+            if shares.get(owner).copied().unwrap_or(0) == 0 {
                 continue;
             }
             for (species, unfed) in rows.iter().enumerate() {
@@ -550,18 +635,21 @@ fn lots_on_spare(
                 if let Some(need) = need(pasture.rules, Some(definition), species, &ground.terrain)
                 {
                     let row = asked
-                        .entry(owner)
+                        .entry(crate::trade::convert(owner))
                         .or_insert_with(|| (ExactRatio::ZERO, Vec::new()));
                     row.0 += unfed * need;
-                    row.1.push((job, species));
+                    row.1.push((number, species));
                 }
             }
         }
         let parts = asked
             .iter()
             .map(|(&owner, (wanted, _))| {
-                let part =
+                let mut part =
                     ExactRatio::from_unsigned(shares[owner as usize].into(), whole) * &ground.open;
+                if let Some(taken) = ground.taken.get(&owner) {
+                    part -= taken;
+                }
                 part.min(wanted.clone())
             })
             .collect::<Vec<_>>();
@@ -574,14 +662,17 @@ fn lots_on_spare(
         let enough = if total <= ground.left {
             ExactRatio::ONE
         } else {
-            &ground.left / total
+            &ground.left / &total
         };
-        for ((_, (wanted, lots)), part) in asked.into_iter().zip(parts) {
-            let part = part * &enough / wanted;
-            for (job, species) in lots {
-                let fed = &unfed[job][species] * &part;
-                unfed[job][species] -= &fed;
-                grass[job][species] += fed;
+        for ((owner, (wanted, groups)), part) in asked.into_iter().zip(parts) {
+            let part = part * &enough;
+            ground.left -= &part;
+            *ground.taken.entry(owner).or_insert(ExactRatio::ZERO) += &part;
+            let part = part / wanted;
+            for (number, species) in groups {
+                let fed = &unfed[number][species] * &part;
+                unfed[number][species] -= &fed;
+                grass[number][species] += fed;
             }
         }
     }
@@ -610,7 +701,10 @@ pub(crate) fn feed(
     grass: &Grass,
     date: ck_sim::Date,
 ) -> Result<Hunger, DataError> {
-    if grass.herds.len() != place.buildings.len() || grass.lots.len() != place.trade.jobs.len() {
+    if grass.herds.len() != place.buildings.len()
+        || grass.lots.len() != place.trade.jobs.len()
+        || grass.teams.len() != place.trade.vehicles.len()
+    {
         return Err(missing_data(
             "grazing.feed".into(),
             "the grass was given out at another place",
@@ -628,9 +722,7 @@ pub(crate) fn feed(
             conditions.begin_month(&building.herds, today);
         }
         for (species, own) in own.iter().enumerate() {
-            let common = row(&grass.common_herds, index).get(species);
-            let stored = grass.stored.get(&(true, index, species));
-            let meal = Meal::of(building.herds[species], own, common, stored);
+            let meal = grass.meal(Home::Building(index), species, building.herds[species], own);
             let dead = eat(building.herd(rules, species)?, meal, today)?;
             if dead > 0 {
                 building.clear_empty_herd(species);
@@ -644,10 +736,32 @@ pub(crate) fn feed(
             job.conditions.begin_month(&job.animals, today);
         }
         for (species, own) in own.iter().enumerate() {
-            let common = row(&grass.common_lots, index).get(species);
-            let stored = grass.stored.get(&(false, index, species));
-            let meal = Meal::of(job.animals[species], own, common, stored);
+            let home = Home::Lot {
+                job: index,
+                pop: job.pop as usize,
+            };
+            let meal = grass.meal(home, species, job.animals[species], own);
             hunger.held[species] += eat(job.herd(rules, species), meal, today)?;
+        }
+    }
+    for (index, (team, own)) in place
+        .trade
+        .vehicles
+        .iter_mut()
+        .zip(&grass.teams)
+        .enumerate()
+    {
+        // The teams that are away have no row. One that was away on the first begins the month when it is back.
+        if !own.is_empty() {
+            team.conditions.begin_month(&team.animals, today);
+        }
+        for (species, own) in own.iter().enumerate() {
+            let home = Home::Team {
+                vehicle: index,
+                pop: team.pop as usize,
+            };
+            let meal = grass.meal(home, species, team.animals[species], own);
+            hunger.held[species] += eat(team.herd(rules, species), meal, today)?;
         }
     }
     Ok(hunger)

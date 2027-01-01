@@ -451,7 +451,19 @@ fn settle_all_exact_combined_inner(
             }
             let mut value = ExactRatio::ZERO;
             let denom_u128 = 1_000_000_u128.checked_mul(u128::from(recipe.input_units));
-            for (id, amount) in &recipe.outputs_milli {
+            let points = species_index.map_or(crate::herd_condition::FULL, |species| {
+                building.recipe_state.conditions.points(species)
+            });
+            let gives = if matches!(recipe.input, RecipeInput::Butcher(_)) {
+                std::borrow::Cow::Owned(crate::herd_condition::carcass_milli(
+                    rules,
+                    &recipe.outputs_milli,
+                    points,
+                ))
+            } else {
+                std::borrow::Cow::Borrowed(&recipe.outputs_milli)
+            };
+            for (id, amount) in gives.iter() {
                 let good = rules
                     .good_index_by_id(id)
                     .ok_or_else(|| missing_data("recipe.mixed".into(), "unknown output"))?;
@@ -473,7 +485,7 @@ fn settle_all_exact_combined_inner(
                 let animal = rules
                     .good_index_by_id(species)
                     .ok_or_else(|| missing_data("recipe.mixed".into(), "unknown animal"))?;
-                if value <= ExactRatio::from(prices[animal]) {
+                if value <= ExactRatio::from(crate::herd_condition::worth(prices[animal], points)) {
                     continue;
                 }
             }
@@ -638,7 +650,6 @@ fn settle_all_exact_combined_inner(
                         let index = species.expect("butcher species was resolved");
                         let line = herd_standard_level(rules, soft_limits[index].unwrap_or(0));
                         let condition = building.recipe_state.conditions.points(index);
-                        let healthy = condition == crate::herd_condition::FULL;
                         let gives = crate::herd_condition::carcass_milli(
                             rules,
                             &recipe.outputs_milli,
@@ -706,7 +717,7 @@ fn settle_all_exact_combined_inner(
                                 ..WorkInHand::default()
                             };
                             crate::daily_recipe::add_fleece(definition, &mut in_hand, taken)?;
-                            let value = if taken == 0 && healthy {
+                            let value = if taken == 0 {
                                 value.clone()
                             } else {
                                 carcass_value(rules, prices, &in_hand)?
@@ -727,7 +738,10 @@ fn settle_all_exact_combined_inner(
                                     missing_data("recipe.forecast".into(), "unknown animal")
                                 })?;
                                 let fraction = &spent / work;
-                                let price = ExactRatio::from(prices[animal]);
+                                let price = ExactRatio::from(crate::herd_condition::worth(
+                                    prices[animal],
+                                    condition,
+                                ));
                                 let last = trace.consume_cut(
                                     method_index,
                                     &spent,

@@ -87,6 +87,8 @@ pub(crate) struct MarketFill {
     pub(crate) buyer_place: usize,
     pub(crate) buyer: ParticipantKind,
     pub(crate) good: usize,
+    /// What one unit fetched, in thousandths of the good's price at full condition (CK-881).
+    pub(crate) pm: u16,
     pub(crate) quantity: u64,
     pub(crate) price_milli: u128,
     /// What the whole deal is worth: the price of its units, or what was paid where only the bid makes the payment fair (CK-720).
@@ -148,9 +150,22 @@ pub(super) struct Sale {
     pub(super) seller: usize,
     pub(super) local_place: usize,
     pub(super) good: usize,
+    /// What one unit fetches, in thousandths of the good's price (CK-881).
+    pub(super) pm: u16,
+    /// The animals on offer that are not sold yet, in the order in which they leave. Empty for another good.
+    pub(super) animals: Vec<crate::animal_lots::AnimalLot>,
     pub(super) ask: u128,
     pub(super) amount: u128,
     pub(super) bids: Vec<Bid>,
+}
+
+impl Sale {
+    pub(super) const fn ware(&self) -> super::fair_payment::Ware {
+        super::fair_payment::Ware {
+            good: self.good,
+            pm: self.pm,
+        }
+    }
 }
 
 /// Per-place live state inside one market group.

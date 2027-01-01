@@ -15,6 +15,8 @@ pub(super) struct Moves {
     pub(super) butchered: Vec<u64>,
     /// What the homes made from the day's meals.
     pub(super) made: Vec<u64>,
+    /// What came out of vehicles that the homes took apart.
+    pub(super) taken_apart: Vec<u64>,
     pub(super) lost: Vec<u64>,
 }
 
@@ -25,6 +27,7 @@ impl Moves {
             ticked: ledger.ticked.clone(),
             butchered: ledger.butchered.clone(),
             made: ledger.made.clone(),
+            taken_apart: ledger.taken_apart.clone(),
             lost: ledger.lost.clone(),
         }
     }
@@ -42,6 +45,7 @@ impl Moves {
             ticked: less(&self.ticked, &before.ticked)?,
             butchered: less(&self.butchered, &before.butchered)?,
             made: less(&self.made, &before.made)?,
+            taken_apart: less(&self.taken_apart, &before.taken_apart)?,
             lost: less(&self.lost, &before.lost)?,
         })
     }
@@ -55,6 +59,9 @@ impl Moves {
         let mut entered = BTreeMap::from([("emergency butchering".into(), self.butchered)]);
         if self.made.iter().any(|&units| units > 0) {
             entered.insert("made from meals".into(), self.made);
+        }
+        if self.taken_apart.iter().any(|&units| units > 0) {
+            entered.insert("vehicles taken apart".into(), self.taken_apart);
         }
         let segment = daily_ledger::Segment {
             phase,

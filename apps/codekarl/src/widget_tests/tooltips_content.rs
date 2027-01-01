@@ -103,7 +103,7 @@ local breakdown = {
         {month = 7, year = 768, wage_milli = 2900, paid = 10}, {month = 6, year = 768, wage_milli = 2900, paid = 10}},
       herds = {{species = "cattle", head = 70, maximum = 96, condition = 900, fed_pm = 800, common_pm = 100, stored_pm = 300}, {species = "pigs", head = 51, maximum = 64},
         {species = "sheep", head = 40, maximum = 56, condition = 500, fed_pm = 650, common_pm = 150, milk_pm = 500,
-          births_pm = 250, meat_pm = 750, tallow_pm = 500, starved = 2},
+          births_pm = 250, meat_pm = 750, tallow_pm = 500, starved = 2, healthy_price_milli = 2400000, price_milli = 1800000},
         {species = "horses", head = 0, maximum = 4, condition = 1000, fed_pm = 1000, milk_pm = 1000,
           births_pm = 1000, meat_pm = 1000, tallow_pm = 1000, starved = 3}}},
     {kind = "brewery", store_used_l = 10, store_capacity_l = 50, open_feed = {{good = "straw", grams = 12540}}},
@@ -240,7 +240,7 @@ expect("fed herd", joined("herd", {place = "breakdown", building = 1, species = 
 expect("open feed", joined("store", {place = "breakdown", building = 2}), "used 10 L of 50 L\nopen animal feed: straw 12.5 kg")
 expect("weak herd", joined("herd", {place = "breakdown", building = 1, species = "sheep"}),
   "sheep 40 of 56\ncondition 500 of 1000\ngrazing found 65% of its need\nown ground 50%, common ground 15%, uncovered 35%\n"
-  .. "gives only milk 50%, births 25%, meat 75%, tallow 50%\n2 starved this month")
+  .. "gives only milk 50%, births 25%, meat 75%, tallow 50%\neach worth 1800, a healthy one 2400\n2 starved this month")
 -- What its own ground alone does not cover is told too.
 local sheep = breakdown.buildings[1].herds[3]
 sheep.common_pm = nil

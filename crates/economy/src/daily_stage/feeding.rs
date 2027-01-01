@@ -54,6 +54,9 @@ pub(crate) fn feed_place(
         let heads = |place: &crate::PlaceState, eater: &stored_feed::Eater| match eater.home {
             stored_feed::Home::Building(at) => place.buildings[at].herds[eater.species],
             stored_feed::Home::Lot { job, .. } => place.trade.jobs[job].animals[eater.species],
+            stored_feed::Home::Team { vehicle, .. } => {
+                place.trade.vehicles[vehicle].animals[eater.species]
+            }
         };
         let take = |place: &mut crate::PlaceState, building, good, units| {
             stored_feed::take_free(place, &locks, building, good, units)

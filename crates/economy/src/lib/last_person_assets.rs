@@ -132,6 +132,7 @@ impl EconomyState {
         if let Some(index) = vehicle {
             let mut vehicle = self.places[source].trade.vehicles.remove(index);
             vehicle.pop = u32::try_from(to.1).map_err(|_| fail())?;
+            vehicle.back_home();
             // Vehicle numbers are the whole economy's, so it keeps its own; within a place it keeps its row too.
             let vehicles = &mut self.places[destination].trade.vehicles;
             let row = if source == destination {
@@ -225,7 +226,7 @@ fn check_lengths(rules: &Rules, place: &PlaceState, slot: usize) -> Result<(), D
     }
 }
 
-/// The row of the free vehicle of a pop that one person can crew and that carries the most.
+/// The row of the free vehicle of a pop, with its whole team, that one person can crew and that carries the most.
 fn best_vehicle(
     rules: &Rules,
     place: &PlaceState,
@@ -234,7 +235,8 @@ fn best_vehicle(
     let mut best = None;
     for (index, vehicle) in place.trade.vehicles.iter().enumerate() {
         let kind = rules.vehicles.get(vehicle.kind as usize).ok_or_else(fail)?;
-        if vehicle.pop as usize == slot && vehicle.free && kind.crew_fewest <= 1 {
+        let ready = vehicle.free && vehicle.complete(rules);
+        if vehicle.pop as usize == slot && ready && kind.crew_fewest <= 1 {
             let lower_number = std::cmp::Reverse(vehicle.number);
             best = best.max(Some((kind.carries_g, kind.carries_ml, lower_number, index)));
         }

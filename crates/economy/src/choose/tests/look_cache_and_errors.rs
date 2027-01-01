@@ -393,8 +393,8 @@ fn three_place_cache_fixture(rules: &Rules) -> (EconomyState, FixedWays) {
         vehicles: home.trade.vehicles.len() as u64,
         ..crate::TradeCounters::default()
     };
-    trade::give_vehicle(&mut home, &mut counters, THIRD, cart).unwrap();
-    trade::give_vehicle(&mut home, &mut counters, 3, cart).unwrap();
+    trade::give_vehicle(rules, &mut home, &mut counters, THIRD, cart).unwrap();
+    trade::give_vehicle(rules, &mut home, &mut counters, 3, cart).unwrap();
 
     let near = funded_dest(rules, "near", 25, 100);
     let rich = funded_dest(rules, "rich", 50, 100);

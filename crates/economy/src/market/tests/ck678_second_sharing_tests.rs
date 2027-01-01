@@ -240,6 +240,7 @@ fn three_tools(rules: &mut Rules, tools: u64) -> Vec<PlaceState> {
         kind: crate::JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: needs,

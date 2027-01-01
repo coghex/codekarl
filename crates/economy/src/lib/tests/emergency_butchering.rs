@@ -370,7 +370,8 @@ fn emergency_butchering_uses_pig_then_sheep_order_and_stops_at_threshold() {
     };
     butcher_emergency(&rules, place, 1, 7000, &mut ledger).unwrap();
     assert_eq!(place.buildings[1].herds, [0, 0, 1]);
-    assert_eq!(place.pops[1].stock[pork], 100);
+    // The store has room for 100, but the meal that the pigs are for takes 140 (CK-882).
+    assert_eq!(place.pops[1].stock[pork], 140);
     let mutton = rules
         .goods
         .iter()

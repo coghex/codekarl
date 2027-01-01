@@ -476,7 +476,7 @@ fn reports_and_rotation_survive_supper_and_a_save_until_the_next_noon() {
     assert_eq!((seen[0].len(), &seen[0]), (8, &seen[1]));
     assert_eq!(loaded.to_bytes().unwrap(), state.to_bytes().unwrap());
 
-    let now = hours(at(11, 12));
+    let now = hours(at(11, 13));
     let refused = |change: &dyn Fn(&mut EconomyState)| {
         let mut bad = state.clone();
         change(&mut bad);

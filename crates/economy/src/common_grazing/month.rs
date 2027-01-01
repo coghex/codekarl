@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ck_sim::exact_ratio::ExactRatio;
 
-use super::{Award, Pool, hungry, pools, share_out};
+use super::{Award, Pool, TURNS, hungry, pools, share_out};
 use crate::{
     DataError, Date, LandCounts, PlaceState, Rules,
     grazing::{self, GrazingAccess, Hungry},
@@ -17,7 +17,8 @@ pub(crate) struct Month<'a> {
     rules: &'a Rules,
     pools: Vec<Pool>,
     pub(super) asked: Vec<Vec<Hungry<'a>>>,
-    awards: Vec<Vec<Award>>,
+    /// What each pool gave in each turn.
+    awards: [Vec<Vec<Award>>; 2],
 }
 
 impl<'a> Month<'a> {
@@ -39,10 +40,13 @@ impl<'a> Month<'a> {
         let asked = hungry(rules, places, &grass)?;
         let pools = pools(rules, places, lands, date.month, open, |_| true)?;
         let mut groups = asked.clone();
-        let awards = pools
-            .iter()
-            .map(|pool| share_out(rules, pool, &mut groups))
-            .collect::<Result<_, _>>()?;
+        let mut left = pools.iter().map(|pool| pool.area).collect::<Vec<_>>();
+        let mut awards = [Vec::new(), Vec::new()];
+        for (awards, first) in awards.iter_mut().zip(TURNS) {
+            for (pool, left) in pools.iter().zip(&mut left) {
+                awards.push(share_out(rules, pool, left, first, &mut groups)?);
+            }
+        }
         Ok(Self {
             rules,
             pools,
@@ -68,18 +72,23 @@ impl<'a> Month<'a> {
         now[place] = groups;
         let mut before = self.asked.clone();
         let mut changed = BTreeSet::from([place]);
-        for (pool, awards) in self.pools.iter().zip(&self.awards) {
-            give(self.rules, pool, awards, &mut before);
-            if !pool.places.iter().any(|place| changed.contains(place)) {
-                give(self.rules, pool, awards, &mut now);
-                continue;
+        let mut left = self.pools.iter().map(|pool| pool.area).collect::<Vec<_>>();
+        for (awards, first) in self.awards.iter().zip(TURNS) {
+            for ((pool, left), awards) in self.pools.iter().zip(&mut left).zip(awards) {
+                give(self.rules, pool, awards, &mut before);
+                // A pool that the first turn shared anew is shared anew in the second too, since its places have changed by then.
+                if !pool.places.iter().any(|place| changed.contains(place)) {
+                    give(self.rules, pool, awards, &mut now);
+                    *left -= awards.iter().map(|(_, area)| area).sum::<u128>();
+                    continue;
+                }
+                share_out(self.rules, pool, left, first, &mut now)?;
+                changed.extend(
+                    pool.places
+                        .iter()
+                        .filter(|&&place| now[place] != before[place]),
+                );
             }
-            share_out(self.rules, pool, &mut now)?;
-            changed.extend(
-                pool.places
-                    .iter()
-                    .filter(|&&place| now[place] != before[place]),
-            );
         }
         Ok(now)
     }

@@ -14,6 +14,7 @@ use super::swap::{Position, pop_position};
 use super::*;
 
 mod allowance;
+mod condition_prices;
 mod daily_timing;
 pub(crate) mod grain_for_food;
 mod herds;

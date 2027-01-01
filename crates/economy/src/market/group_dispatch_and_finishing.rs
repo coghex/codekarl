@@ -177,8 +177,15 @@ fn pack_visitor(
     let mut worth: Vec<usize> = (0..goods).filter(|&g| visit.cargo[g] > 0).collect();
     worth.sort_by(|a, b| {
         let bulk = |good: usize| u128::from(rules.goods[good].volume_ml.max(1));
-        (u128::from(prices[*b]) * bulk(*a))
-            .cmp(&(u128::from(prices[*a]) * bulk(*b)))
+        // Animals by what they fetch as they are (CK-881).
+        let price = |good: usize| {
+            let pm = crate::expedition::species_of(rules, good).map_or(1000, |species| {
+                crate::herd_condition::price_pm(visit.cargo_conditions.points(species))
+            });
+            crate::herd_condition::worth_at(prices[good].into(), pm)
+        };
+        (price(*b) * bulk(*a))
+            .cmp(&(price(*a) * bulk(*b)))
             .then(a.cmp(b))
     });
     for good in worth {

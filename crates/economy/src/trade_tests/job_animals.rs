@@ -62,6 +62,7 @@ fn job_combines_fleece_from_distinct_arrivals_through_save() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: vec![0; rules.goods.len()],

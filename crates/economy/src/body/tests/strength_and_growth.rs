@@ -308,6 +308,7 @@ fn a_hand_away_is_not_in_the_crew_the_factor_reads_and_the_days_stay_nominal() {
         kind: crate::trade::JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: vec![],

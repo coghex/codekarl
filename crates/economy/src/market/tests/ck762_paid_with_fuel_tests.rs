@@ -75,6 +75,8 @@ fn settle(group: &mut GroupMarket<'_>, wood: usize, bids: &[(usize, u128)]) {
         seller: part(group, 0),
         local_place: 0,
         good: wood,
+        pm: 1000,
+        animals: Vec::new(),
         ask: 50,
         amount: 1000,
         bids,

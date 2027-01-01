@@ -227,11 +227,17 @@ fn pools(
 /// Part of a pool given to one group: the group's order among its place's, and the area.
 type Award = ((usize, usize), u128);
 
-/// Share one pool among the groups of its places by the area that each still lacks, and take it off what they lack. What is left
-/// over in the sharing goes by the largest remainder, then in the order of place, building, owner, lot and species.
+/// The two turns in which all pools are shared out: first among the animals in harness, and then among the others (CK-882).
+const TURNS: [bool; 2] = [true, false];
+
+/// Share what is `left` of a pool among the groups of its places that have this turn, by the area that each still lacks, and take it
+/// off what they lack. What is left over in the sharing goes by the largest remainder, then in the order of place, building, owner, lot,
+/// vehicle and species.
 fn share_out(
     rules: &Rules,
     pool: &Pool,
+    left: &mut u128,
+    first: bool,
     groups: &mut [Vec<Hungry<'_>>],
 ) -> Result<Vec<Award>, DataError> {
     let overflow = || missing_data("common_grazing.share".into(), "shared ground overflow");
@@ -239,7 +245,7 @@ fn share_out(
     let mut total = 0_u128;
     for &place in &pool.places {
         for (number, group) in groups[place].iter().enumerate() {
-            if group.unfed.is_zero() {
+            if group.first != first || group.unfed.is_zero() {
                 continue;
             }
             let Some(need) = group.need(rules, &pool.terrain) else {
@@ -251,7 +257,9 @@ fn share_out(
             asked.push(((place, number), area, need));
         }
     }
-    if total <= pool.area {
+    let area = *left;
+    if total <= area {
+        *left -= total;
         for &((place, number), ..) in &asked {
             let group = &mut groups[place][number];
             group.found += std::mem::take(&mut group.unfed);
@@ -261,21 +269,20 @@ fn share_out(
             .map(|(group, area, _)| (group, area))
             .collect());
     }
-    let mut left = pool.area;
     let mut awards = Vec::with_capacity(asked.len());
-    for (group, area, need) in asked {
-        let scaled = pool.area.checked_mul(area).ok_or_else(overflow)?;
-        left -= scaled / total;
+    for (group, wanted, need) in asked {
+        let scaled = area.checked_mul(wanted).ok_or_else(overflow)?;
+        *left -= scaled / total;
         awards.push((group, scaled / total, need, scaled % total));
     }
     let mut order = (0..awards.len()).collect::<Vec<_>>();
     order.sort_by_key(|&index| std::cmp::Reverse(awards[index].3));
     for index in order {
-        if left == 0 {
+        if *left == 0 {
             break;
         }
         awards[index].1 += 1;
-        left -= 1;
+        *left -= 1;
     }
     Ok(awards
         .into_iter()
@@ -314,10 +321,15 @@ pub(crate) fn allot(
         .iter()
         .map(|groups| !groups.is_empty())
         .collect::<Vec<_>>();
-    for pool in pools(rules, places, lands, date.month, access, |place| {
-        lacks[place]
-    })? {
-        share_out(rules, &pool, &mut groups)?;
+    let wanted = |place: usize| lacks[place];
+    let pools = pools(rules, places, lands, date.month, access, wanted)?;
+    let mut left = pools.iter().map(|pool| pool.area).collect::<Vec<_>>();
+    for first in TURNS {
+        if groups.iter().flatten().any(|group| group.first == first) {
+            for (pool, left) in pools.iter().zip(&mut left) {
+                share_out(rules, pool, left, first, &mut groups)?;
+            }
+        }
     }
     for (grass, groups) in grass.iter_mut().zip(&groups) {
         grass.add_common(groups);

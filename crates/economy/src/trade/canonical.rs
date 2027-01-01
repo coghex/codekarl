@@ -1,11 +1,34 @@
 //! Canonical encoding and decoding of trade state.
 
-use super::{
-    Hands, Job, JobKind, Look, PlaceTrade, TradeCounters, Trip, Vehicle, VehicleMaterials,
-};
+use super::{Hands, Job, JobKind, Look, PlaceTrade, TradeCounters, Trip, Vehicle};
 use crate::expedition::{Expedition, Plan};
 use ck_sim::{Canonical, CanonicalError, Reader, encode_length};
 use std::collections::BTreeMap;
+
+/// The goods of each build line, with how many there are.
+fn encode_parts(parts: &super::BuildParts, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+    encode_length(parts.len(), out)?;
+    for line in parts {
+        encode_length(line.len(), out)?;
+        for (good, units) in line {
+            good.encode(out)?;
+            units.encode(out)?;
+        }
+    }
+    Ok(())
+}
+
+fn decode_parts(input: &mut Reader<'_>) -> Result<super::BuildParts, CanonicalError> {
+    let mut parts = Vec::new();
+    for _ in 0..input.length()? {
+        let mut line = Vec::new();
+        for _ in 0..input.length()? {
+            line.push((u32::decode(input)?, u64::decode(input)?));
+        }
+        parts.push(line);
+    }
+    Ok(parts)
+}
 
 impl Canonical for PlaceTrade {
     #[expect(
@@ -19,21 +42,22 @@ impl Canonical for PlaceTrade {
             vehicle.kind.encode(out)?;
             vehicle.pop.encode(out)?;
             vehicle.free.encode(out)?;
-            match &vehicle.materials {
-                Some(materials) => {
-                    true.encode(out)?;
-                    materials.goods.encode(out)?;
-                    materials.animals.encode(out)?;
-                }
-                None => false.encode(out)?,
-            }
+            encode_parts(&vehicle.parts, out)?;
+            vehicle.gift.encode(out)?;
+            vehicle.animals.encode(out)?;
+            vehicle.fleece.encode(out)?;
+            vehicle.conditions.encode(out)?;
         }
         encode_length(self.jobs.len(), out)?;
         for job in &self.jobs {
             job.number.encode(out)?;
             job.pop.encode(out)?;
             match &job.kind {
-                JobKind::Build { vehicle, trip } => {
+                JobKind::Build {
+                    vehicle,
+                    trip,
+                    parts,
+                } => {
                     0_u8.encode(out)?;
                     vehicle.encode(out)?;
                     match trip {
@@ -45,6 +69,7 @@ impl Canonical for PlaceTrade {
                         }
                         None => false.encode(out)?,
                     }
+                    encode_parts(parts, out)?;
                 }
                 JobKind::Trade { plan } => {
                     1_u8.encode(out)?;
@@ -53,6 +78,11 @@ impl Canonical for PlaceTrade {
                 JobKind::Held { origin } => {
                     2_u8.encode(out)?;
                     origin.encode(out)?;
+                }
+                JobKind::Replace { vehicle, of } => {
+                    3_u8.encode(out)?;
+                    vehicle.encode(out)?;
+                    of.encode(out)?;
                 }
             }
             job.made.encode(out)?;
@@ -125,6 +155,7 @@ impl Canonical for PlaceTrade {
             look.rotation.encode(out)?;
         }
         self.job_spoilage.encode(out)?;
+        self.taken_apart.encode(out)?;
         self.market_report.encode(out)
     }
 
@@ -141,14 +172,11 @@ impl Canonical for PlaceTrade {
                 kind: u32::decode(input)?,
                 pop: u32::decode(input)?,
                 free: bool::decode(input)?,
-                materials: if bool::decode(input)? {
-                    Some(VehicleMaterials {
-                        goods: Vec::<u64>::decode(input)?,
-                        animals: Vec::<u64>::decode(input)?,
-                    })
-                } else {
-                    None
-                },
+                parts: decode_parts(input)?,
+                gift: bool::decode(input)?,
+                animals: Vec::<u64>::decode(input)?,
+                fleece: BTreeMap::<String, u64>::decode(input)?,
+                conditions: crate::herd_condition::Conditions::decode(input)?,
             });
         }
         let count = input.length()?;
@@ -168,12 +196,17 @@ impl Canonical for PlaceTrade {
                     } else {
                         None
                     },
+                    parts: decode_parts(input)?,
                 },
                 1 => JobKind::Trade {
                     plan: Box::new(Plan::decode(input)?),
                 },
                 2 => JobKind::Held {
                     origin: Vec::<u64>::decode(input)?,
+                },
+                3 => JobKind::Replace {
+                    vehicle: u64::decode(input)?,
+                    of: u32::decode(input)?,
                 },
                 tag => return Err(CanonicalError::BadTag { ty: "JobKind", tag }),
             };
@@ -306,6 +339,7 @@ impl Canonical for PlaceTrade {
                 tag: 0,
             });
         }
+        let taken_apart = Vec::decode(input)?;
         Ok(Self {
             vehicles,
             jobs,
@@ -316,7 +350,9 @@ impl Canonical for PlaceTrade {
             looks,
             job_spoilage,
             market_report: Option::decode(input)?,
+            taken_apart,
             freed_boats: Vec::new(),
+            unnumbered: Vec::new(),
             staged_away: Vec::new(),
         })
     }

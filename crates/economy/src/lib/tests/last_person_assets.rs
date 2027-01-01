@@ -76,13 +76,9 @@ fn one_man_household() -> (Rules, EconomyState) {
         .set(key(wine), 5_000_000);
     for (number, id) in [(1, "hand_cart"), (2, "ox_cart")] {
         let kind = rules.vehicles.iter().position(|kind| kind.id == id);
-        old.trade.vehicles.push(Vehicle {
-            number,
-            kind: u32::try_from(kind.unwrap()).unwrap(),
-            pop: 0,
-            free: true,
-            materials: None,
-        });
+        old.trade
+            .vehicles
+            .push(Vehicle::given(&rules, (number, kind.unwrap(), 0), |_| true).unwrap());
     }
     let mut state = fixtures::world(vec![old, new]);
     state.next_pop_serial = 5;

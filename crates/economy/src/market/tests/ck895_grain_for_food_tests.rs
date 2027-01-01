@@ -155,6 +155,8 @@ fn settle(
             seller,
             local_place: 0,
             good,
+            pm: 1000,
+            animals: Vec::new(),
             ask: group.participant_asking_price(seller, good, amount),
             amount,
             bids: Vec::new(),

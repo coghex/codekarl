@@ -192,6 +192,9 @@ pub(crate) fn start_trade(
             .iter()
             .find(|vehicle| vehicle.number == *wanted && vehicle.pop as usize == trader)
             .ok_or_else(|| missing_data(entry(), "the plan names a vehicle the trader has not"))?;
+        if !found.complete(rules) {
+            return Ok(false);
+        }
         vehicles.push(ExpeditionVehicle {
             number: found.number,
             kind: found.kind,

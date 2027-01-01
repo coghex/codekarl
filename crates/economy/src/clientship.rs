@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ck_sim::{Canonical, CanonicalError, Date, GameTime, Reader};
 use num_bigint::BigUint;
 
+use crate::animal_lots::AnimalLot;
 use crate::{
     BuildingState, DataError, EconomyState, Employment, NearbyPlace, PlaceState, PopState, Rules,
     ScenarioEconomy, SexCounts,
@@ -179,12 +180,32 @@ pub fn build_render_bundle(
     heads: u64,
     require_market: bool,
 ) -> Option<OrderedBundle<TermItem>> {
-    if heads == 0 || kind.render_shares.is_empty() {
+    render_bundle_for(
+        rules,
+        place,
+        kind,
+        &[AnimalLot::counted(heads)],
+        require_market,
+    )
+}
+
+/// The same for animals by what they fetch: the renders are a share of what the fief is worth when it is given (CK-881).
+fn render_bundle_for(
+    rules: &Rules,
+    place: &PlaceState,
+    kind: &ContractKind,
+    fief: &[AnimalLot],
+    require_market: bool,
+) -> Option<OrderedBundle<TermItem>> {
+    if fief.iter().all(|lot| lot.heads == 0) || kind.render_shares.is_empty() {
         return None;
     }
     let (_, fief_good) = species_index_and_good(rules, kind.fief_species.as_deref()?)?;
     let fief_price = moved_price_milli(place, fief_good, false)?;
-    let fief_value_milli = BigUint::from(heads) * BigUint::from(fief_price);
+    let value = |lot: &AnimalLot| {
+        BigUint::from(lot.heads) * crate::herd_condition::worth_at(fief_price.into(), lot.pm())
+    };
+    let fief_value_milli = fief.iter().map(value).sum::<BigUint>();
 
     let mut priced = Vec::with_capacity(kind.render_shares.len());
     let mut total_share = 0_u64;
@@ -222,13 +243,13 @@ pub(crate) fn build_clientship_contract(
     client_place: &PlaceState,
     kind: &ContractKind,
     parties: [u64; 2],
-    heads: u64,
+    fief: &[AnimalLot],
     made: Date,
     require_market: bool,
 ) -> Option<Contract> {
     let (species, _) = species_index_and_good(rules, kind.fief_species.as_deref()?)?;
     let species_id = u32::try_from(species).ok()?;
-    let term = build_render_bundle(rules, client_place, kind, heads, require_market)?;
+    let term = render_bundle_for(rules, client_place, kind, fief, require_market)?;
     let duration = match kind.duration_periods {
         Some(periods) => Some(u32::try_from(periods).ok()?),
         None => None,
@@ -242,7 +263,7 @@ pub(crate) fn build_clientship_contract(
     let rate_pm = u16::try_from(kind.rate_pm).ok()?;
     let fief_bundle = OrderedBundle::new(vec![BundleItem {
         resource: Resource::Herd(species_id),
-        value: heads,
+        value: fief.iter().map(|lot| lot.heads).sum(),
     }])?;
     Some(Contract {
         kind: kind.id.clone(),
@@ -481,30 +502,30 @@ pub(crate) fn match_in_world(
                 }
                 let mut parties = [seeker_id; 2];
                 parties[offering] = lord_id;
-                let Some(mut contract) = build_clientship_contract(
-                    rules,
-                    &staged.state.places[seeker_place_index],
-                    kind,
-                    parties,
-                    heads,
-                    today,
-                    true,
-                ) else {
-                    continue;
-                };
-                contract.start = staged.now();
                 let mut trial_world = staged.clone();
                 let mut trial_book = next.clone();
-                let paid = trial_world.transfer_fief_herd(
+                let fief = trial_world.transfer_fief_herd(
                     &trial_book,
                     lord_id,
                     seeker_id,
                     species,
                     heads,
                 )?;
-                if paid != heads {
+                if crate::animal_lots::heads(&fief) != u128::from(heads) {
                     continue;
                 }
+                let Some(mut contract) = build_clientship_contract(
+                    rules,
+                    &staged.state.places[seeker_place_index],
+                    kind,
+                    parties,
+                    &fief,
+                    today,
+                    true,
+                ) else {
+                    continue;
+                };
+                contract.start = staged.now();
                 trial_book
                     .insert(contract)
                     .ok_or("clientship insertion failed")?;
@@ -710,8 +731,16 @@ pub(crate) fn record_opening_contracts(
                     entry.place
                 )));
             }
-            build_clientship_contract(rules, place, kind, [lord.id, client.id], heads, made, false)
-                .ok_or_else(|| fail("cannot price clientship render bundle at opening".into()))?
+            build_clientship_contract(
+                rules,
+                place,
+                kind,
+                [lord.id, client.id],
+                &[AnimalLot::counted(heads)],
+                made,
+                false,
+            )
+            .ok_or_else(|| fail("cannot price clientship render bundle at opening".into()))?
         } else if kind.id == "loan" {
             let good_name = entry
                 .good

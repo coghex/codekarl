@@ -47,6 +47,7 @@ fn monks_build_with(rules: &Rules, place: &mut PlaceState, id: &str, units: u64)
         kind: crate::JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: needs,

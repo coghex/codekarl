@@ -2,7 +2,7 @@
 
 use super::attendance::count_job;
 use super::{
-    Hands, Job, JobKind, NOON, TradeCounters, Vehicle, VehicleMaterials, convert, free_hand_count,
+    Hands, Job, JobKind, NOON, TradeCounters, Vehicle, convert, free_hand_count,
     pay_from_with_locks, place_head, pop_wage, record_hired_wage, reserve_hands,
     wage_goods_with_locks,
 };
@@ -34,6 +34,10 @@ fn try_start(
             return crate::expedition::start_trade(
                 rules, place, counters, index, now, moves_now, locks,
             );
+        }
+        JobKind::Replace { vehicle, .. } => {
+            let vehicle = *vehicle;
+            return super::replacement::put_to(rules, place, index, vehicle);
         }
         JobKind::Held { .. } => return Ok(false),
     };
@@ -179,8 +183,8 @@ pub(crate) fn start_new_job(
 /// The hands a completed build releases, by `(building, pop)`, and the pops whose builds are done.
 type Completed = (BTreeMap<(u32, u32), u64>, Vec<u32>);
 
-/// Completes the builds whose time is up: the inputs are gone, the vehicle belongs to the trader pop, free, its animal part of it from
-/// then on, and the job ends (r5 3.4, 11b.2 rule 4). A vehicle for a pop with nobody left passes on at once, as an estate's does.
+/// Completes the builds whose time is up: the inputs and the animals are in the vehicle, which belongs to the trader pop, free, and the
+/// job ends (r5 3.4, 11b.2 rule 4). A vehicle for a pop with nobody left passes on at once, as an estate's does.
 /// Returns the hands released, by pop, and the pops whose builds are done, which look again at once (11b.4 rule 14).
 fn complete_builds(
     rules: &Rules,
@@ -219,7 +223,7 @@ fn complete_builds(
         if let Some(hands) = &job.hands {
             free_hands(rules, month, quality, place, hands, now, &mut released)?;
         }
-        let JobKind::Build { vehicle, .. } = job.kind else {
+        let JobKind::Build { vehicle, parts, .. } = job.kind else {
             return Err(missing_data(
                 "trade.builds".to_owned(),
                 "a job that is not a build holds hands",
@@ -230,10 +234,11 @@ fn complete_builds(
             kind: vehicle,
             pop: job.pop,
             free: true,
-            materials: Some(VehicleMaterials {
-                goods: job.stock,
-                animals: job.animals,
-            }),
+            parts,
+            gift: false,
+            animals: job.animals,
+            fleece: job.fleece,
+            conditions: job.conditions,
         });
         let slot = job.pop as usize;
         let trader = place
@@ -288,12 +293,13 @@ fn free_hands(
     Ok(())
 }
 
-/// Gives the pop `pop` of `place` a vehicle of the rules' `kind`, free and already built with its animal, as the opening does (r141: no
-/// inputs, no hands, no herd loses an animal). Returns its number, the next of the economy's.
+/// Gives the pop `pop` of `place` a vehicle of the rules' `kind`, free and already built, with a team of its own, as the opening does
+/// (r141: no inputs, no hands, no herd loses an animal). Returns its number, the next of the economy's.
 ///
 /// # Errors
-/// Vehicle numbers used up.
+/// Vehicle numbers used up, or a kind that cannot be made of anything.
 pub(crate) fn give_vehicle(
+    rules: &Rules,
     place: &mut PlaceState,
     counters: &mut TradeCounters,
     pop: usize,
@@ -303,14 +309,10 @@ pub(crate) fn give_vehicle(
         .vehicles
         .checked_add(1)
         .ok_or_else(|| missing_data("trade.vehicles".to_owned(), "vehicle numbers are used up"))?;
+    let here = |good| super::is_here(place, good);
+    let vehicle = Vehicle::given(rules, (number, kind, pop), here)?;
     counters.vehicles = number;
-    place.trade.vehicles.push(Vehicle {
-        number,
-        kind: convert(kind),
-        pop: convert(pop),
-        free: true,
-        materials: None,
-    });
+    place.trade.vehicles.push(vehicle);
     Ok(number)
 }
 
@@ -320,6 +322,7 @@ pub(crate) fn give_vehicle(
 /// # Errors
 /// Vehicle numbers used up.
 pub(crate) fn give_freed_boats(
+    rules: &Rules,
     places: &mut [PlaceState],
     counters: &mut TradeCounters,
 ) -> Result<(), DataError> {
@@ -331,7 +334,7 @@ pub(crate) fn give_freed_boats(
                 })
             };
             if let Some(pop) = first(Some(owner)).or_else(|| first(None)) {
-                give_vehicle(place, counters, pop, kind as usize)?;
+                give_vehicle(rules, place, counters, pop, kind as usize)?;
             }
         }
     }
@@ -340,7 +343,12 @@ pub(crate) fn give_freed_boats(
 
 /// Gives up a job that was not started in time: it holds no people, a live animal goes back as 11b.1 says and the rest stays with it
 /// and is on offer, and its goods go back to the trader as room allows (r5 3.4).
-fn give_up(rules: &Rules, place: &mut PlaceState, index: usize, now: u64) -> Result<(), DataError> {
+pub(super) fn give_up(
+    rules: &Rules,
+    place: &mut PlaceState,
+    index: usize,
+    now: u64,
+) -> Result<(), DataError> {
     place.trade.jobs[index].given_up = Some(now);
     // A trade job that is given up lets go of the vehicles it reserved (11b.2 rule 5).
     if let JobKind::Trade { plan } = &place.trade.jobs[index].kind {
@@ -778,7 +786,10 @@ fn classify_quiet_place(
                             staffed.hands.is_some() && staffed.number == waiting.number
                         })
                 })));
-    if !jobs_quiet || crate::contracts::PlaceEstateLocks::snapshot(place, contracts).is_none() {
+    if !jobs_quiet
+        || super::replacement::any_stale(rules, place)
+        || crate::contracts::PlaceEstateLocks::snapshot(place, contracts).is_none()
+    {
         return PlacePlan::Full;
     }
     if place.trade.expeditions.is_empty() {
@@ -839,6 +850,7 @@ fn hour_of_place(
         .map(|job| job.number)
         .collect();
     let first_new = counters.expeditions;
+    super::replacement::give_up_stale(rules, place, now)?;
     start_ready_with_locks(rules, place, counters, now, false, locks)?;
     if date.hour == NOON {
         // The noon's count has run in the daily step; a job that starts now has spent this noon too (11c.1 rule 1), but a hand a build

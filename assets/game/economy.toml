@@ -2936,7 +2936,7 @@ feeds = { straw={units_per_kg=0,most_pct=0}, husks={units_per_kg=0,most_pct=0}, 
 id = "hand_cart"
 build_hours = 4
 hands = 1
-inputs = [{ category = "wood", amount = 2 }]
+inputs = [{ category = "wood", amount = 2, default = "hardwood" }]
 carries_g = 150000
 carries_ml = 500000
 carried_g = 50000
@@ -2950,7 +2950,7 @@ wear = { good = "hardwood", units = 1 }
 id = "ox_cart"
 build_hours = 8
 hands = 2
-inputs = [{ category = "wood", amount = 4 }]
+inputs = [{ category = "wood", amount = 4, default = "hardwood" }]
 animals = [{ species = "cattle", count = 1 }]
 carries_g = 500000
 carries_ml = 1500000
@@ -2965,7 +2965,7 @@ wear = { good = "hardwood", units = 1 }
 id = "covered_wagon"
 build_hours = 8
 hands = 2
-inputs = [{ category = "wood", amount = 6 }, { category = "fabric", amount = 8 }]
+inputs = [{ category = "wood", amount = 6, default = "hardwood" }, { category = "fabric", amount = 8, default = "hides" }]
 animals = [{ species = "horses", count = 1 }]
 carries_g = 700000
 carries_ml = 2500000
@@ -2980,7 +2980,7 @@ wear = { good = "hardwood", units = 1 }
 id = "simple_barge"
 build_hours = 12
 hands = 3
-inputs = [{ category = "wood", amount = 8 }, { category = "fabric", amount = 8 }]
+inputs = [{ category = "wood", amount = 8, default = "hardwood" }, { category = "fabric", amount = 8, default = "hides" }]
 carries_g = 2000000
 carries_ml = 6000000
 crew_full = 3
@@ -2993,7 +2993,7 @@ id = "currach"
 build_hours = 48
 hands = 3
 cultures = ["ulaid", "cruthin", "northern_ui_neill", "airgialla", "mide_brega", "laigin", "mumu", "connachta"]
-inputs = [{ category = "wood", amount = 4 }, { good = "hides", amount = 4 }]
+inputs = [{ category = "wood", amount = 4, default = "hardwood" }, { good = "hides", amount = 4 }]
 carries_g = 800000
 carries_ml = 3000000
 carried_g = 150000

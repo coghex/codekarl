@@ -101,6 +101,8 @@ pub(super) fn natural_herd_value(
             let price = *prices
                 .get(good)
                 .ok_or_else(|| missing_data("look.herds".into(), "animal price missing"))?;
+            let points = building.recipe_state.conditions.points(index);
+            let price = crate::herd_condition::worth(price, points);
             gain = gain.add(&Fraction::integer(
                 u128::from(result.births) * u128::from(price),
             ));
@@ -253,7 +255,8 @@ pub(super) fn herd_loss(
             .iter()
             .position(|g| g.id == species.animal)
             .ok_or_else(|| missing_data(format!("goods.{}", species.animal), "missing"))?;
-        let live = Fraction::integer(u128::from(prices[animal]));
+        let live = crate::herd_condition::worth(prices[animal], conditions.points(i));
+        let live = Fraction::integer(u128::from(live));
         let mut yield_value = Fraction::integer(0);
         for item in &species.yields {
             let good = rules

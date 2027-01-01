@@ -444,8 +444,8 @@ fn a_larger_fuel_shortfall_is_spent_by_heat_across_both_fuels_and_no_further() {
     assert_eq!(heat_paid(&rules, &place, third), 0);
 }
 
-#[test]
-fn funded_herds_barter_live_animals_for_live_animals() {
+/// Two homes with a farm each that keeps cattle and sheep, one with a cow past its standard and the other with a sheep.
+fn barter() -> (Rules, PlaceState, [usize; 2], usize) {
     let mut rules = herd_rules();
     let sheep_method = shipped()
         .buildings
@@ -506,6 +506,64 @@ fn funded_herds_barter_live_animals_for_live_animals() {
     }
     place.buildings[a].herds[sheep_index] = 6;
     place.buildings[b].herds[sheep_index] = 8;
+    (rules, place, [a, b], sheep_index)
+}
+
+#[test]
+fn ck881_sheep_in_poor_condition_pay_only_for_a_cow_that_is_worth_as_little() {
+    let traded = |cow: u32, sheep: u32| {
+        let (rules, mut place, [a, b], index) = barter();
+        for (farm, species, points) in [(a, 0, cow), (b, index, sheep)] {
+            let condition = herd_condition::Condition {
+                points,
+                ..Default::default()
+            };
+            let conditions = &mut place.buildings[farm].recipe_state.conditions;
+            conditions.set(species, condition);
+        }
+        exchange(&rules, &mut place);
+        place.buildings[a].herds[index] - 6
+    };
+    assert_eq!(traded(1_000_000, 1_000_000), 1);
+    // A sheep at half is worth 956,250 to the seller, and the healthy cow asks 1,200,000.
+    assert_eq!(traded(1_000_000, 500_000), 0);
+    assert_eq!(traded(500_000, 500_000), 1);
+}
+
+#[test]
+fn ck881_two_sheep_of_one_payment_join_the_herd_at_once() {
+    let (rules, mut place, [a, b], index) = barter();
+    // The buyer of the cow has a second farm with sheep past the standard, and the seller lacks two.
+    let mut second = place.buildings[b].clone();
+    second.herds[0] = 7;
+    let c = place.buildings.len();
+    place.buildings.push(second);
+    for pop in &mut place.pops {
+        let employment = pop.employment[b].clone();
+        pop.employment.push(employment);
+    }
+    place.buildings[a].herds[index] = 5;
+    for (farm, points) in [(b, 750_001), (c, 500_005)] {
+        let condition = herd_condition::Condition {
+            points,
+            ..Default::default()
+        };
+        let conditions = &mut place.buildings[farm].recipe_state.conditions;
+        conditions.set(index, condition);
+    }
+    let cattle = good(&rules, "cattle");
+    place.prices_milli[cattle] = place.prices_milli[cattle] * 33 / 20;
+    exchange(&rules, &mut place);
+    let farms = [a, b, c].map(|farm| place.buildings[farm].herds[index]);
+    assert_eq!((head(&place, a), farms), (7, [7, 7, 7]));
+    // Five healthy ones and both. Brought one after the other, either way round, they would come to 892,857.
+    let conditions = &place.buildings[a].recipe_state.conditions;
+    assert_eq!(conditions.points(index), 892_858);
+}
+
+#[test]
+fn funded_herds_barter_live_animals_for_live_animals() {
+    let (rules, mut place, [a, b], sheep_index) = barter();
     let building_stocks = (
         place.buildings[a].stock.clone(),
         place.buildings[b].stock.clone(),

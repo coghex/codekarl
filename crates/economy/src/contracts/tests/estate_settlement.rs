@@ -780,13 +780,10 @@ fn a_released_estate_passes_its_free_vehicles_to_one_living_pop() {
         place.pops[2].workers = labourers;
         place.pops[2].dependents = 0;
         for number in [1, 2] {
-            place.trade.vehicles.push(crate::trade::Vehicle {
-                number,
-                kind: 0,
-                pop: 0,
-                free: true,
-                materials: None,
-            });
+            place
+                .trade
+                .vehicles
+                .push(crate::trade::Vehicle::given(&rules, (number, 0, 0), |_| true).unwrap());
         }
         let mut book = ContractBook::default();
         book.capture_estate(&place, 0).unwrap();

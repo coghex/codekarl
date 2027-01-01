@@ -707,6 +707,7 @@ fn a_same_build_save_with_malformed_trade_state_is_refused_at_start() {
             kind: ck_economy::JobKind::Build {
                 vehicle: 99,
                 trip: None,
+                parts: Vec::new(),
             },
             made: 0,
             need_goods: vec![0; goods],

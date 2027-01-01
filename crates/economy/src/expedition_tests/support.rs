@@ -125,13 +125,12 @@ pub(crate) fn two_places(rules: &mut Rules) -> EconomyState {
     farm.market_capacity_g_per_unit = 10_000_000;
     let pool_building = add_building(rules, &mut dest, "farm", 1);
     dest.buildings[pool_building].levels = 0;
-    home.trade.vehicles.push(Vehicle {
-        number: 1,
-        kind: kind(rules, "ox_cart"),
-        pop: u32::try_from(PEASANT).unwrap(),
-        free: true,
-        materials: None,
-    });
+    home.trade.vehicles.push(
+        Vehicle::given(rules, (1, kind(rules, "ox_cart") as usize, PEASANT), |_| {
+            true
+        })
+        .unwrap(),
+    );
     let mut state = EconomyState {
         supper: SupperState::default(),
         contracts: contracts::ContractBook::default(),
@@ -211,13 +210,9 @@ pub(super) fn road(work: u128, fixed: (u128, u128)) -> Leg {
 pub(crate) fn add_vehicle(state: &mut EconomyState, rules: &Rules, id: &str) -> u64 {
     state.trade.vehicles += 1;
     let number = state.trade.vehicles;
-    state.places[0].trade.vehicles.push(Vehicle {
-        number,
-        kind: kind(rules, id),
-        pop: u32::try_from(PEASANT).unwrap(),
-        free: true,
-        materials: None,
-    });
+    state.places[0].trade.vehicles.push(
+        Vehicle::given(rules, (number, kind(rules, id) as usize, PEASANT), |_| true).unwrap(),
+    );
     number
 }
 

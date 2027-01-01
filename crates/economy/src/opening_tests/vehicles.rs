@@ -118,7 +118,7 @@ fn fleets_follow_the_nobles_horses_the_landing_and_the_island_and_include_their_
             .places
             .iter()
             .flat_map(|p| &p.trade.vehicles)
-            .all(|v| v.materials.is_none())
+            .all(|v| v.gift)
     );
     let herds_after: Vec<Vec<u64>> = state
         .places
@@ -201,14 +201,9 @@ fn a_cart_the_trader_owns_is_used_before_a_cheaper_one_that_would_be_given() {
     let rules = needing_a_vehicle(&["hand_cart", "ox_cart"]);
     let mut state = trade_world(&rules, true);
     let handoff = fixtures::no_imports(&rules, &mut state);
-    state.places[0].trade.vehicles[0].kind = u32::try_from(
-        rules
-            .vehicles
-            .iter()
-            .position(|v| v.id == "ox_cart")
-            .unwrap(),
-    )
-    .unwrap();
+    let ox_cart = rules.vehicles.iter().position(|v| v.id == "ox_cart");
+    state.places[0].trade.vehicles[0] =
+        Vehicle::given(&rules, (1, ox_cart.unwrap(), PEASANT), |_| true).unwrap();
     state.places[0].pops[PEASANT].stock[good(&rules, "hardwood")] += 20;
     let mut net = Net::default().both("home", "dest", 6);
     let report = run_opening(
@@ -285,7 +280,7 @@ fn a_vehicle_a_chosen_plan_lacks_is_given_already_built_and_no_input_or_animal_i
     assert!(report.looks.given >= 1, "{report:?}");
     let vehicles = peasants_vehicles(&state);
     assert_eq!(vehicles.len() as u64, report.looks.given);
-    assert!(vehicles.iter().all(|v| v.materials.is_none()));
+    assert!(vehicles.iter().all(|v| v.gift));
     // The hardwood is where it was (the trip's own cargo and supplies aside, which are not hardwood).
     assert!(
         state.places[0].pops[PEASANT].stock[hardwood]

@@ -211,6 +211,7 @@ fn trading_place(
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods,

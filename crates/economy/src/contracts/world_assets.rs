@@ -1,6 +1,10 @@
 //! The world asset adapter used during contract payments.
 
-use super::{ContractBook, HerdTransfer, PlaceAssetStage, PlaceEstateLocks, Resource, whole_share};
+use super::closeout::CloseoutHost as _;
+use super::{
+    AnimalLot, Arrivals, ContractBook, HerdTransfer, PlaceAssetStage, PlaceEstateLocks, Resource,
+    Stand, whole_share,
+};
 use std::borrow::Cow;
 
 #[derive(Clone)]
@@ -208,7 +212,7 @@ impl<'a> WorldAssets<'a> {
         client: u64,
         species: usize,
         heads: u64,
-    ) -> Result<u64, &'static str> {
+    ) -> Result<Vec<AnimalLot>, &'static str> {
         if self.estates.contains(&lord) || self.estates.contains(&client) {
             return Err("estate requires estate settlement");
         }
@@ -224,13 +228,74 @@ impl<'a> WorldAssets<'a> {
                 species,
                 heads,
                 &self.locks[source],
-                &caps,
+                Some(&caps),
             )
             .ok_or("contract fief draw failed")?;
-        if taken.heads == heads {
+        let lots = taken.lots();
+        if crate::animal_lots::heads(&lots) == u128::from(heads) {
             self.receive_herd_payment(client, species, taken)?;
         }
-        Ok(taken.heads)
+        Ok(lots)
+    }
+
+    /// Up to `requested` animals of a pop to another.
+    pub(super) fn transfer_herd(
+        &mut self,
+        payer: u64,
+        receiver: u64,
+        index: u32,
+        requested: u64,
+    ) -> Result<u64, &'static str> {
+        if self.estates.contains(&payer) || self.estates.contains(&receiver) {
+            return Err("estate requires estate settlement");
+        }
+        let (source, pop) = self.location(payer).ok_or("contract payer missing")?;
+        let species = usize::try_from(index).map_err(|_| "invalid contract herd")?;
+        let resource = Resource::Herd(index);
+        let requested = if self.heads_aside(payer, resource) > 0 {
+            requested.min(self.available(payer, resource)?)
+        } else {
+            requested
+        };
+        let taken = self.stages[source]
+            .draw_herd(
+                self.rules,
+                &mut self.state.places[source],
+                pop,
+                species,
+                requested,
+                &self.locks[source],
+            )
+            .ok_or("contract herd draw failed")?;
+        let heads = taken.heads().map_err(|_| "contract herd overflow")?;
+        self.receive_herd_payment(receiver, species, taken)?;
+        Ok(heads)
+    }
+
+    /// These animals of a pop to another, which gets them all at once.
+    pub(super) fn transfer_herd_lots(
+        &mut self,
+        payer: u64,
+        receiver: u64,
+        index: u32,
+        lots: &[AnimalLot],
+    ) -> Result<(), &'static str> {
+        if self.estates.contains(&payer) || self.estates.contains(&receiver) {
+            return Err("estate requires estate settlement");
+        }
+        let (source, pop) = self.location(payer).ok_or("contract payer missing")?;
+        let species = usize::try_from(index).map_err(|_| "invalid contract herd")?;
+        let taken = self.stages[source]
+            .draw_herd_lots(
+                self.rules,
+                &mut self.state.places[source],
+                pop,
+                species,
+                lots,
+                &self.locks[source],
+            )
+            .ok_or("contract herds have changed")?;
+        self.receive_herd_payment(receiver, species, taken)
     }
 
     /// Check the receiving side's own storage without mutating the world or using overflow.
@@ -265,7 +330,7 @@ impl<'a> WorldAssets<'a> {
             &mut copy,
             slot,
             species,
-            HerdTransfer::healthy(heads, 0),
+            Arrivals::of(Stand::Apart, HerdTransfer::healthy(heads, 0)),
         )?;
         heads.checked_sub(receipt.unplaced.heads)
     }
@@ -376,8 +441,9 @@ impl<'a> WorldAssets<'a> {
         &mut self,
         receiver: u64,
         species: usize,
-        taken: HerdTransfer,
+        taken: Arrivals,
     ) -> Result<(), &'static str> {
+        let arrived = !taken.is_empty();
         if self.estates.contains(&receiver) {
             return Err("estate requires estate settlement");
         }
@@ -407,7 +473,7 @@ impl<'a> WorldAssets<'a> {
             .ok_or("contract held-herd overflow")?;
         self.record_loss(place, pop, good, receipt.starved + held_starved)
             .ok_or("contract herd loss overflow")?;
-        if taken.heads > 0 {
+        if arrived {
             self.admit_good(place, good)?;
         }
         Ok(())

@@ -148,7 +148,7 @@ impl World {
             place,
             self.kind(case.kind),
             [place.pops[LORD].id, place.pops[client].id],
-            18,
+            &[crate::animal_lots::AnimalLot::counted(18)],
             made,
             true,
         )

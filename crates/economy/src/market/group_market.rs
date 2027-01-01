@@ -1,6 +1,6 @@
 //! Independent `GroupMarket` clearing engine (one intact `impl`) and pop fuel heat targets.
 
-use super::fair_payment::{Basket, PayGood, Terms, search_above};
+use super::fair_payment::{Basket, PayGood, Terms, Ware, search_above};
 use super::repair_orders::Purse;
 use super::{
     BTreeMap, Bid, DataError, Destination, Exchange, MarketFill, Participant, ParticipantKind,
@@ -8,8 +8,10 @@ use super::{
     building_good_cap, capacity_bound, fuel, largest_remainder, live_species, missing_data,
     pop_store_limits, receipt_capacity_ml, volume_used, willing_price,
 };
-use crate::herd_condition::HerdTransfer;
+use crate::animal_lots::{AnimalLot, Arrivals, Stand, heads};
+use crate::swap::Coming;
 
+mod animal_lots;
 mod closing_lots;
 mod fuel_under_year;
 mod grain_for_food;
@@ -37,9 +39,12 @@ pub(super) struct SellerValuation {
 }
 
 /// Planned source debits for one side giving `units` of `good`.
+#[derive(Default)]
 struct SourceDebit {
     /// `(source, units)`: `source == 0` is personal store/account (or given-up job); `source > 0` is `building = source - 1`.
     sources: Vec<(usize, u64)>,
+    /// The animals themselves, in the same order (CK-881).
+    animals: Vec<AnimalLot>,
     /// Units leaving the pop's own store (freeing personal store volume).
     from_own_store: u64,
     /// Those of all the units that are let go from its last resort, by where they lie (CK-895).
@@ -48,7 +53,7 @@ struct SourceDebit {
 
 /// Planned payment leg into a seller.
 struct PaymentLeg {
-    good: usize,
+    ware: Ware,
     units: u64,
     buyer_debit: SourceDebit,
     /// For resident sellers: one or more `(to_building, units, route)` deliveries.
@@ -62,6 +67,17 @@ type BuyerReceiptPlan = (Vec<Want>, Vec<(Option<usize>, u64, Route)>);
 type AnyReceiptPlan = (Option<Vec<Want>>, Vec<(Option<usize>, u64, Route)>);
 
 type SellerReceiptPlan = (Vec<Want>, Vec<Vec<(Option<usize>, u64, Route)>>);
+
+/// What a participant can put up for sale.
+#[derive(Clone)]
+struct Offer {
+    lp: usize,
+    ware: Ware,
+    /// What the seller has past its own wants, of all the good's wares together.
+    surplus: u128,
+    amount: u128,
+    animals: Vec<AnimalLot>,
+}
 
 /// What a deal settles at: the price of a unit, and what the whole deal is worth (CK-720).
 #[derive(Clone, Copy)]
@@ -115,6 +131,8 @@ pub(super) struct GroupMarket<'a> {
     /// Per `[lp][pop]` list of building indices with nonzero initial `day.parts.spare[b][pop]`.
     pop_buildings: Vec<Vec<Vec<usize>>>,
     posted_goods: Vec<Vec<bool>>,
+    /// The animals that each participant has offered of a good, as they were then.
+    posted_animals: BTreeMap<(usize, usize), Vec<AnimalLot>>,
     /// The buildings' orders in the repair step. Empty during the ordinary market.
     repairs: Vec<StepOrder>,
     /// Local places whose buildings gained stock during `dig_for_paying_orders`.
@@ -165,12 +183,13 @@ impl<'a> GroupMarket<'a> {
     pub(super) fn record_barred_closure(&mut self, sale_idx: usize) -> Result<(), DataError> {
         let sale = &self.sales[sale_idx];
         let (seller, good, ask, bids) = (sale.seller, sale.good, sale.ask, sale.bids.clone());
+        let ware = sale.ware();
         for bid in bids {
             if !self.participants[seller].is_caravan() && !self.participants[bid.buyer].is_caravan()
             {
                 continue;
             }
-            let willing = self.bid_willing_price(&bid, good);
+            let willing = self.bid_willing_price(&bid, ware);
             if willing < ask {
                 continue;
             }
@@ -274,6 +293,7 @@ impl<'a> GroupMarket<'a> {
             sales_indexed_len: 0,
             pop_buildings,
             posted_goods,
+            posted_animals: BTreeMap::new(),
             repairs: Vec::new(),
             dug_places,
             trace: Vec::new(),
@@ -469,22 +489,36 @@ impl<'a> GroupMarket<'a> {
         }
     }
 
-    fn participant_willing_price(&self, part: usize, good: usize) -> u128 {
-        self.turn_willing_price(part, good, None)
+    fn participant_willing_price(&self, part: usize, ware: impl Into<Ware>) -> u128 {
+        self.turn_willing_price(part, ware, None)
     }
 
-    fn turn_willing_price(&self, part: usize, good: usize, wants: Option<&[u128]>) -> u128 {
+    fn turn_willing_price(
+        &self,
+        part: usize,
+        ware: impl Into<Ware>,
+        wants: Option<&[u128]>,
+    ) -> u128 {
+        let ware = ware.into();
+        let good = ware.good;
         let want = self.turn_want(part, good, wants);
         if want == 0 {
             return 0;
         }
         let target = self.participant_target(part, good);
-        let d = self.day_price(part, good);
+        let d = ware.worth(self.day_price(part, good));
         willing_price(d, target, want)
     }
 
-    pub(super) fn participant_asking_price(&self, part: usize, good: usize, surplus: u128) -> u128 {
-        let d = self.day_price(part, good);
+    pub(super) fn participant_asking_price(
+        &self,
+        part: usize,
+        ware: impl Into<Ware>,
+        surplus: u128,
+    ) -> u128 {
+        let ware = ware.into();
+        let good = ware.good;
+        let d = ware.worth(self.day_price(part, good));
         if self.participants[part].is_caravan() {
             // Rule 8: a caravan's cargo asks D * 500 / 1000.
             asking_price(d, 0, surplus)
@@ -578,7 +612,7 @@ impl<'a> GroupMarket<'a> {
         &self,
         part: usize,
         wants: Option<&[u128]>,
-    ) -> Result<Vec<(usize, usize, u128, u128)>, DataError> {
+    ) -> Result<Vec<Offer>, DataError> {
         let lp = self.participants[part].local_place;
         let goods_count = self.rules.goods.len();
         let pool = self.days[lp].pool;
@@ -589,7 +623,7 @@ impl<'a> GroupMarket<'a> {
                 wanted_sizes.push((g, u128::from(item.volume_ml), u128::from(item.weight_g)));
             }
         }
-        let mut candidates: Vec<(u128, usize, u128, u128)> = Vec::new();
+        let mut candidates: Vec<(u128, Offer)> = Vec::new();
         for good in 0..goods_count {
             if self.posted_goods[part][good] {
                 continue;
@@ -616,38 +650,63 @@ impl<'a> GroupMarket<'a> {
             if has_other_want && !fits_pair && !self.whole_wish_fits_pool(lp, part, good) {
                 continue;
             }
-            let surplus = self.turn_surplus(part, good, wants)?;
-            let amount = surplus.saturating_add(self.under_year_offer(part, good));
-            if amount == 0 {
+            let price = self.day_price(part, good);
+            let mut offer = |ware: Ware, surplus, amount: u128, animals| {
+                let value = amount.saturating_mul(ware.worth(price));
+                let offer = Offer {
+                    lp,
+                    ware,
+                    surplus,
+                    amount,
+                    animals,
+                };
+                candidates.push((value, offer));
+            };
+            if let Some(species) = self.live[good] {
+                let (wares, surplus) = self.new_animals(part, good, species, wants)?;
+                for (ware, animals) in wares {
+                    offer(ware, surplus, heads(&animals), animals);
+                }
                 continue;
             }
-            let value = amount.saturating_mul(self.day_price(part, good));
-            candidates.push((value, good, surplus, amount));
+            let surplus = self.turn_surplus(part, good, wants)?;
+            let amount = surplus.saturating_add(self.under_year_offer(part, good));
+            if amount > 0 {
+                offer(good.into(), surplus, amount, Vec::new());
+            }
         }
-        candidates.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        Ok(candidates
-            .into_iter()
-            .map(|(_, g, s, a)| (lp, g, s, a))
-            .collect())
+        candidates.sort_by(|(a, x), (b, y)| b.cmp(a).then(x.ware.good.cmp(&y.ware.good)));
+        Ok(candidates.into_iter().map(|(_, offer)| offer).collect())
+    }
+
+    /// Opens the sale of an offer. Each ware of a seller is posted once.
+    fn post(&mut self, seller: usize, offer: Offer) {
+        let Ware { good, pm } = offer.ware;
+        if self.live[good].is_some() {
+            let posted = self.posted_animals.entry((seller, good)).or_default();
+            posted.extend(&offer.animals);
+        } else {
+            self.posted_goods[seller][good] = true;
+        }
+        self.sales.push(Sale {
+            id: self.sales.len(),
+            seller,
+            local_place: offer.lp,
+            good,
+            pm,
+            ask: self.participant_asking_price(seller, offer.ware, offer.surplus),
+            amount: offer.amount,
+            animals: offer.animals,
+            bids: Vec::new(),
+        });
     }
 
     #[cfg(test)]
     fn post_sale_turn(&mut self, part: usize, wants: Option<&[u128]>) -> Result<bool, DataError> {
         let candidates = self.collect_part_sales(part, wants)?;
-        if let Some(&(lp, good, surplus, amount)) = candidates.first() {
-            let ask = self.participant_asking_price(part, good, surplus);
-            let id = self.sales.len();
-            self.sales.push(Sale {
-                id,
-                seller: part,
-                local_place: lp,
-                good,
-                ask,
-                amount,
-                bids: Vec::new(),
-            });
+        if let Some(offer) = candidates.first() {
+            self.post(part, offer.clone());
             self.sync_sales_index();
-            self.posted_goods[part][good] = true;
             return Ok(true);
         }
         Ok(false)
@@ -660,8 +719,7 @@ impl<'a> GroupMarket<'a> {
         wants: &mut [u128],
         tiers: &mut [Option<usize>],
     ) -> Result<usize, DataError> {
-        let mut per_part: Vec<Vec<(usize, usize, u128, u128)>> =
-            Vec::with_capacity(self.participants.len());
+        let mut per_part: Vec<Vec<Offer>> = Vec::with_capacity(self.participants.len());
         let mut max_rank = 0_usize;
         for part in 0..self.participants.len() {
             let participant = self.participants[part];
@@ -681,19 +739,8 @@ impl<'a> GroupMarket<'a> {
         let mut posted = 0_usize;
         for rank in 0..max_rank {
             for (part, list) in per_part.iter().enumerate() {
-                if let Some(&(lp, good, surplus, amount)) = list.get(rank) {
-                    let ask = self.participant_asking_price(part, good, surplus);
-                    let id = self.sales.len();
-                    self.sales.push(Sale {
-                        id,
-                        seller: part,
-                        local_place: lp,
-                        good,
-                        ask,
-                        amount,
-                        bids: Vec::new(),
-                    });
-                    self.posted_goods[part][good] = true;
+                if let Some(offer) = list.get(rank) {
+                    self.post(part, offer.clone());
                     posted += 1;
                 }
             }
@@ -807,7 +854,7 @@ impl<'a> GroupMarket<'a> {
                 .then(a.3.cmp(&b.3))
         });
 
-        let mut buyer_surpluses: Option<Vec<(u128, usize, u128)>> = None;
+        let mut buyer_surpluses: Option<Vec<(u128, Ware, u128)>> = None;
         let mut has_zero_ask: Option<bool> = None;
         for (_, _, _, good, want) in candidates {
             if buyer_surpluses.as_ref().is_some_and(Vec::is_empty)
@@ -868,13 +915,14 @@ impl<'a> GroupMarket<'a> {
         good: usize,
         willing: u128,
         buyer_wants: Option<&[u128]>,
-        buyer_surpluses: &mut Option<Vec<(u128, usize, u128)>>,
+        buyer_surpluses: &mut Option<Vec<(u128, Ware, u128)>>,
     ) -> Result<Option<(usize, u128)>, DataError> {
         let mut best: Option<(u128, usize, u128)> = None;
         if self.sales_indexed_len == self.sales.len() {
             for &sale_idx in &self.sales_by_good[good] {
                 let sale = &self.sales[sale_idx];
                 let ask = sale.ask;
+                let willing = self.willing_for(bid, sale, willing, buyer_wants);
                 if !self.may_bid(bid.buyer, sale)
                     || willing < ask
                     || best.is_some_and(|(least, _, _)| ask >= least)
@@ -894,6 +942,7 @@ impl<'a> GroupMarket<'a> {
         } else {
             for (sale_idx, sale) in self.sales.iter().enumerate() {
                 let ask = sale.ask;
+                let willing = self.willing_for(bid, sale, willing, buyer_wants);
                 if sale.good != good
                     || !self.may_bid(bid.buyer, sale)
                     || willing < ask
@@ -915,9 +964,17 @@ impl<'a> GroupMarket<'a> {
         Ok(best.map(|(_, sale_idx, quote)| (sale_idx, quote)))
     }
 
-    fn bid_willing_price(&self, bid: &Bid, good: usize) -> u128 {
+    /// What a buyer pays at most for a unit of a sale, if it pays `healthy` for one in full condition.
+    fn willing_for(&self, bid: &Bid, sale: &Sale, healthy: u128, wants: Option<&[u128]>) -> u128 {
+        if sale.pm == 1000 || bid.repair.is_some() {
+            return healthy;
+        }
+        self.turn_willing_price(bid.buyer, sale.ware(), wants)
+    }
+
+    fn bid_willing_price(&self, bid: &Bid, ware: impl Into<Ware>) -> u128 {
         bid.repair.map_or_else(
-            || self.participant_willing_price(bid.buyer, good),
+            || self.participant_willing_price(bid.buyer, ware),
             |order| self.repair_willing_price(order),
         )
     }
@@ -930,7 +987,7 @@ impl<'a> GroupMarket<'a> {
         sale_idx: usize,
         bid: &Bid,
         most: u128,
-        buyer_surpluses: &mut Option<Vec<(u128, usize, u128)>>,
+        buyer_surpluses: &mut Option<Vec<(u128, Ware, u128)>>,
     ) -> Result<Option<(u128, SellerValuation)>, DataError> {
         self.quote_at_ask_with_wants(sale_idx, bid, most, None, buyer_surpluses)
     }
@@ -941,7 +998,7 @@ impl<'a> GroupMarket<'a> {
         bid: &Bid,
         most: u128,
         buyer_wants: Option<&[u128]>,
-        buyer_surpluses: &mut Option<Vec<(u128, usize, u128)>>,
+        buyer_surpluses: &mut Option<Vec<(u128, Ware, u128)>>,
     ) -> Result<Option<(u128, SellerValuation)>, DataError> {
         let sale = &self.sales[sale_idx];
         for (for_need, with_held) in [(true, false), (false, false), (false, true)] {
@@ -1026,7 +1083,8 @@ impl<'a> GroupMarket<'a> {
                 let seller = self.sales[sale_idx].seller;
                 let ask = self.sales[sale_idx].ask;
                 // Keep sale amount synced with what the seller still offers.
-                let limit = self.sale_limit(seller, good)?;
+                let ware = self.sales[sale_idx].ware();
+                let limit = self.sale_limit(&self.sales[sale_idx])?;
                 if limit < self.sales[sale_idx].amount {
                     self.sales[sale_idx].amount = limit;
                 }
@@ -1039,7 +1097,7 @@ impl<'a> GroupMarket<'a> {
                 let mut live_bids: Vec<(Bid, u128, SellerValuation)> =
                     Vec::with_capacity(pending.len());
                 for bid in pending {
-                    let w = self.bid_willing_price(&bid, good);
+                    let w = self.bid_willing_price(&bid, ware);
                     if w < ask {
                         continue;
                     }
@@ -1114,15 +1172,15 @@ impl<'a> GroupMarket<'a> {
         &self,
         buyer: usize,
         wants: Option<&[u128]>,
-    ) -> Result<Vec<(u128, usize, u128)>, DataError> {
+    ) -> Result<Vec<(u128, Ware, u128)>, DataError> {
         let mut buyer_surpluses = Vec::new();
         for g in 0..self.rules.goods.len() {
-            let s = self.turn_surplus(buyer, g, wants)?;
-            if s > 0 {
-                buyer_surpluses.push((s.saturating_mul(self.day_price(buyer, g)), g, s));
+            for (ware, s) in self.ware_surpluses(buyer, g, wants)? {
+                let price = ware.worth(self.day_price(buyer, g));
+                buyer_surpluses.push((s.saturating_mul(price), ware, s));
             }
         }
-        buyer_surpluses.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        buyer_surpluses.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.good.cmp(&b.1.good)));
         Ok(buyer_surpluses)
     }
 
@@ -1137,36 +1195,36 @@ impl<'a> GroupMarket<'a> {
         self.value_surpluses(buyer, seller, sale_good, surpluses)
     }
 
-    /// The `(good, units)` a buyer can give for the good on sale.
-    fn means(&self, buyer: usize, sale_good: usize) -> Result<Vec<(usize, u128)>, DataError> {
+    /// The `(ware, units)` a buyer can give for the good on sale.
+    fn means(&self, buyer: usize, sale_good: usize) -> Result<Vec<(Ware, u128)>, DataError> {
         let mut surpluses = Vec::new();
         for g in (0..self.rules.goods.len()).filter(|&g| g != sale_good) {
-            let s = self.participant_surplus(buyer, g)?;
-            if s > 0 {
-                surpluses.push((g, s));
-            }
+            surpluses.extend(self.ware_surpluses(buyer, g, None)?);
         }
         Ok(surpluses)
     }
 
-    /// The seller's valuation of the `(good, units)` a buyer can give, none of them the good on sale.
+    /// The seller's valuation of the `(ware, units)` a buyer can give, none of them the good on sale.
     fn value_surpluses(
         &self,
         buyer: usize,
         seller: usize,
         sale_good: usize,
-        surpluses: Vec<(usize, u128)>,
+        surpluses: Vec<(Ware, u128)>,
     ) -> Result<SellerValuation, DataError> {
-        let mut buyer_surpluses: Vec<(u128, usize, u128)> = surpluses
+        let mut buyer_surpluses: Vec<(u128, Ware, u128)> = surpluses
             .into_iter()
-            .map(|(g, s)| (s.saturating_mul(self.day_price(buyer, g)), g, s))
+            .map(|(ware, s)| {
+                let price = ware.worth(self.day_price(buyer, ware.good));
+                (s.saturating_mul(price), ware, s)
+            })
             .collect();
         // Buyer's surplus goods ordered biggest surplus by buyer's D first, then good index.
-        buyer_surpluses.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        buyer_surpluses.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.good.cmp(&b.1.good)));
         self.value_sorted_surpluses(seller, sale_good, &buyer_surpluses, false)
     }
 
-    /// The seller's valuation of pre-sorted `(value, good, units)` buyer surpluses, skipping `sale_good`. With `for_need` it
+    /// The seller's valuation of pre-sorted `(value, ware, units)` buyer surpluses, skipping `sale_good`. With `for_need` it
     /// reads all that the seller wishes for its own home, since the fuel from under its year is its means.
     #[expect(
         clippy::too_many_lines,
@@ -1176,7 +1234,7 @@ impl<'a> GroupMarket<'a> {
         &self,
         seller: usize,
         sale_good: usize,
-        buyer_surpluses: &[(u128, usize, u128)],
+        buyer_surpluses: &[(u128, Ware, u128)],
         for_need: bool,
     ) -> Result<SellerValuation, DataError> {
         let goods_count = self.rules.goods.len();
@@ -1203,17 +1261,17 @@ impl<'a> GroupMarket<'a> {
                 };
                 // Filter to goods the seller actually values before cloning funded rows or job lacks.
                 let mut candidates = Vec::new();
-                for &(_, g, buyer_surplus) in buyer_surpluses {
-                    if g == sale_good {
+                for &(_, ware, buyer_surplus) in buyer_surpluses {
+                    if ware.good == sale_good {
                         continue;
                     }
                     let w_seller = if for_need {
-                        self.whole_wish_price(seller, base_rows, g)
+                        self.whole_wish_price(seller, base_rows, ware)
                     } else {
-                        self.participant_willing_price(seller, g)
+                        self.participant_willing_price(seller, ware)
                     };
                     if w_seller > 0 {
-                        candidates.push((g, buyer_surplus, w_seller));
+                        candidates.push((ware, buyer_surplus, w_seller));
                     }
                 }
                 if candidates.is_empty() {
@@ -1251,7 +1309,8 @@ impl<'a> GroupMarket<'a> {
                     Vec::new()
                 };
 
-                for (g, buyer_surplus, w_seller) in candidates {
+                for (ware, buyer_surplus, w_seller) in candidates {
+                    let g = ware.good;
                     let building_payment = building_only_live_sale && self.live[g].is_none();
                     let data = &self.rules.goods[g];
                     let route = crate::budget::route(
@@ -1283,7 +1342,7 @@ impl<'a> GroupMarket<'a> {
                     sim_rows = route.rows;
                     total_worth = total_worth.saturating_add(route.units.saturating_mul(w_seller));
                     goods.push(PayGood {
-                        good: g,
+                        ware,
                         worth: w_seller,
                         most: route.units,
                         held: false,
@@ -1293,13 +1352,15 @@ impl<'a> GroupMarket<'a> {
             ParticipantKind::Caravan { visit_index, .. } => {
                 let slp = self.participants[seller].local_place;
                 let visit = &self.days[slp].visitors[visit_index];
-                // A good may come twice, what is free of it and what is kept of it. Both are for the same demand.
+                // A good may come more than once: animals by what they fetch, and grain by what is free of it and what is kept. The plan counts
+                // units, in whatever condition they are, so all of them are for the same demand.
                 let mut taken = BTreeMap::<usize, u128>::new();
-                for &(_, g, buyer_surplus) in buyer_surpluses {
+                for &(_, ware, buyer_surplus) in buyer_surpluses {
+                    let g = ware.good;
                     if g == sale_good {
                         continue;
                     }
-                    let w_seller = self.participant_willing_price(seller, g);
+                    let w_seller = self.participant_willing_price(seller, ware);
                     if w_seller == 0 {
                         continue;
                     }
@@ -1315,7 +1376,7 @@ impl<'a> GroupMarket<'a> {
                     *taken += take;
                     total_worth = total_worth.saturating_add(take.saturating_mul(w_seller));
                     goods.push(PayGood {
-                        good: g,
+                        ware,
                         worth: w_seller,
                         most: take,
                         held: false,
@@ -1347,7 +1408,6 @@ impl<'a> GroupMarket<'a> {
     ) -> Result<Option<TradePlan>, DataError> {
         let sale = &self.sales[sale_idx];
         let good = sale.good;
-        let seller = sale.seller;
 
         let mut buyer_want = self.participant_want(buyer, good);
         if let Some(limit) = bid_want_cap {
@@ -1356,7 +1416,7 @@ impl<'a> GroupMarket<'a> {
         if valuation.held {
             buyer_want = buyer_want.min(self.food_wanted(buyer, good));
         }
-        let surplus = self.participant_surplus(seller, good)?;
+        let surplus = self.sale_surplus(sale)?;
         // A home short of fuel may take more than the surplus, for its own fire alone (CK-762).
         let (above, limit) = if valuation.for_need {
             (surplus, self.most_for_need(sale_idx, buyer, surplus))
@@ -1428,8 +1488,8 @@ impl<'a> GroupMarket<'a> {
             if price > 0 {
                 let mut max_pool_pay_val = 0_u128;
                 for item in &valuation.goods {
-                    let pv = u128::from(self.rules.goods[item.good].volume_ml);
-                    let pw = u128::from(self.rules.goods[item.good].weight_g);
+                    let pv = u128::from(self.rules.goods[item.ware.good].volume_ml);
+                    let pw = u128::from(self.rules.goods[item.ware.good].weight_g);
                     let mut u_bound = item.most;
                     if pv > 0 {
                         u_bound = u_bound.min(pool.volume_ml / pv);
@@ -1477,7 +1537,7 @@ impl<'a> GroupMarket<'a> {
         let (_, capacity) = pop_store_limits(self.rules, people, good)?;
         let mut used_ml = self.home_volume(place, pop)?;
         for item in &valuation.goods {
-            let pg = item.good;
+            let pg = item.ware.good;
             if self.live[pg].is_none() && !self.rules.goods[pg].stacked_outside {
                 let avail = day
                     .estate_locks
@@ -1519,11 +1579,12 @@ impl<'a> GroupMarket<'a> {
             && valuation
                 .goods
                 .iter()
-                .any(|item| self.live[item.good].is_some())
+                .any(|item| self.live[item.ware.good].is_some())
         {
             for (b, building) in place.buildings.iter().enumerate() {
                 let owns_herd = valuation.goods.iter().any(|item| {
-                    self.live[item.good].is_some() && day.parts.spare[b][pop][item.good] > 0
+                    self.live[item.ware.good].is_some()
+                        && day.parts.spare[b][pop][item.ware.good] > 0
                 });
                 if !owns_herd {
                     continue;
@@ -1613,7 +1674,7 @@ impl<'a> GroupMarket<'a> {
     ) -> Result<Option<TradePlan>, DataError> {
         let good = self.sales[sale_idx].good;
         let seller = self.sales[sale_idx].seller;
-        let Some(seller_debit) = self.plan_sale_debit(seller, good, q)? else {
+        let Some(seller_debit) = self.plan_sale_debit(&self.sales[sale_idx], q)? else {
             return Ok(None);
         };
 
@@ -1666,15 +1727,17 @@ impl<'a> GroupMarket<'a> {
         if let ParticipantKind::Caravan { visit_index, .. } = self.participants[seller].kind {
             let visit = &self.days[self.participants[seller].local_place].visitors[visit_index];
             let mut load = visit.received.clone();
-            for &(pg, pu) in basket {
-                let Some(total) = load[pg].checked_add(pu) else {
+            for &(ware, pu) in basket {
+                let load = &mut load[ware.good];
+                let Some(total) = load.checked_add(pu) else {
                     return Ok(None);
                 };
-                load[pg] = total;
-                let paid = basket.iter().filter(|row| row.0 == pg);
+                *load = total;
+                let paid = basket.iter().filter(|row| row.0.good == ware.good);
                 let paid: u128 = paid.map(|row| u128::from(row.1)).sum();
                 let trip = &visit.expedition;
-                if paid > u128::from(trip.plan.wanted[pg].saturating_sub(trip.received[pg])) {
+                let lacks = trip.plan.wanted[ware.good].saturating_sub(trip.received[ware.good]);
+                if paid > u128::from(lacks) {
                     return Ok(None);
                 }
             }
@@ -1688,12 +1751,14 @@ impl<'a> GroupMarket<'a> {
             .copied()
             .zip(buyer_debits)
             .zip(seller_leg_deliveries)
-            .map(|(((pg, pu), buyer_debit), seller_deliveries)| PaymentLeg {
-                good: pg,
-                units: pu,
-                buyer_debit,
-                seller_deliveries,
-            })
+            .map(
+                |(((ware, pu), buyer_debit), seller_deliveries)| PaymentLeg {
+                    ware,
+                    units: pu,
+                    buyer_debit,
+                    seller_deliveries,
+                },
+            )
             .collect();
 
         Ok(Some(TradePlan {
@@ -1731,8 +1796,8 @@ impl<'a> GroupMarket<'a> {
     fn trade_size(&self, good: usize, q: u64, basket: &Basket) -> Option<(u128, u128)> {
         let mut volume_ml = 0_u128;
         let mut weight_g = 0_u128;
-        for &(g, units) in std::iter::once(&(good, q)).chain(basket) {
-            let data = &self.rules.goods[g];
+        for &(ware, units) in std::iter::once(&(good.into(), q)).chain(basket) {
+            let data = &self.rules.goods[ware.good];
             let units = u128::from(units);
             volume_ml = volume_ml.checked_add(units.checked_mul(u128::from(data.volume_ml))?)?;
             weight_g = weight_g.checked_add(units.checked_mul(u128::from(data.weight_g))?)?;
@@ -1745,32 +1810,28 @@ impl<'a> GroupMarket<'a> {
     fn plan_source_debit(
         &self,
         part: usize,
-        good: usize,
+        ware: Ware,
         units: u64,
     ) -> Result<Option<SourceDebit>, DataError> {
+        let good = ware.good;
         if units == 0 {
-            return Ok(Some(SourceDebit {
-                sources: Vec::new(),
-                from_own_store: 0,
-                held: Vec::new(),
-            }));
+            return Ok(Some(SourceDebit::default()));
         }
         let p = self.participants[part];
         match p.kind {
             ParticipantKind::Caravan { visit_index, .. } => {
-                let have = self.days[p.local_place].visitors[visit_index].cargo[good];
-                if have < units {
-                    return Ok(None);
+                if let Some(species) = self.live[good] {
+                    return self.plan_hold_debit(part, ware, species, units);
                 }
-                Ok(Some(SourceDebit {
+                let visit = &self.days[p.local_place].visitors[visit_index];
+                Ok((visit.cargo[good] >= units).then(|| SourceDebit {
                     sources: vec![(0, units)],
-                    from_own_store: 0,
-                    held: Vec::new(),
+                    ..SourceDebit::default()
                 }))
             }
             ParticipantKind::Pop(pop) => {
                 let spare = self.days[p.local_place].book.raw_position(pop, good).spare;
-                self.plan_household_debit(p.local_place, pop, good, units, spare)
+                self.plan_household_debit(p.local_place, pop, ware, units, spare)
             }
         }
     }
@@ -1780,10 +1841,14 @@ impl<'a> GroupMarket<'a> {
         &self,
         lp: usize,
         pop: usize,
-        good: usize,
+        ware: Ware,
         units: u64,
         personal_spare: u128,
     ) -> Result<Option<SourceDebit>, DataError> {
+        let good = ware.good;
+        if let Some(species) = self.live[good] {
+            return self.plan_animal_debit((lp, pop), ware, species, units, personal_spare);
+        }
         let day = &self.days[lp];
         let place = &self.places[lp];
         let exchange = self.exchange_for(lp);
@@ -1796,15 +1861,13 @@ impl<'a> GroupMarket<'a> {
             let fp = u64::try_from(from_personal).unwrap_or(u64::MAX);
             sources.push((0, fp));
             left -= from_personal;
-            if self.live[good].is_none() {
-                let avail = day
-                    .estate_locks
-                    .personal_available(pop, good, place.pops[pop].stock[good])
-                    .ok_or_else(|| missing_data("swap.estate".into(), "invalid personal lock"))?;
-                // The grain that it keeps there stays, and what is free may lie in an account.
-                let kept = day.parts.food.home(pop)?.grain.at(GrainPlace::Store, good);
-                from_own_store = avail.saturating_sub(kept).min(fp);
-            }
+            let avail = day
+                .estate_locks
+                .personal_available(pop, good, place.pops[pop].stock[good])
+                .ok_or_else(|| missing_data("swap.estate".into(), "invalid personal lock"))?;
+            // The grain that it keeps there stays, and what is free may lie in an account.
+            let kept = day.parts.food.home(pop)?.grain.at(GrainPlace::Store, good);
+            from_own_store = avail.saturating_sub(kept).min(fp);
         }
         for &b in &self.pop_buildings[lp][pop] {
             if left == 0 {
@@ -1827,6 +1890,7 @@ impl<'a> GroupMarket<'a> {
         }
         Ok(Some(SourceDebit {
             sources,
+            animals: Vec::new(),
             from_own_store,
             held: Vec::new(),
         }))
@@ -1838,12 +1902,13 @@ impl<'a> GroupMarket<'a> {
         lp: usize,
         building_index: usize,
         good: usize,
-        basket: &[(usize, u64)],
+        basket: &[(Ware, u64)],
         buyer_debits: &[SourceDebit],
     ) -> Result<u128, DataError> {
         let building = &self.places[lp].buildings[building_index];
         let mut used = volume_used(self.rules, &building.stock, None)?;
-        for (&(pg, _), debit) in basket.iter().zip(buyer_debits) {
+        for (&(ware, _), debit) in basket.iter().zip(buyer_debits) {
+            let pg = ware.good;
             if self.rules.goods[pg].stacked_outside {
                 continue;
             }
@@ -1937,7 +2002,7 @@ impl<'a> GroupMarket<'a> {
         pop: usize,
         good: usize,
         q: u64,
-        basket_items: &[(usize, u64)],
+        basket_items: &[(Ware, u64)],
         buyer_debits: &[SourceDebit],
     ) -> Result<Option<BuyerReceiptPlan>, DataError> {
         let place = &self.places[lp];
@@ -2061,12 +2126,14 @@ impl<'a> GroupMarket<'a> {
     fn paid_from_herds(
         &self,
         good: usize,
-        basket: &[(usize, u64)],
+        basket: &[(Ware, u64)],
         buyer_debits: &[SourceDebit],
     ) -> bool {
         self.live[good].is_none()
             && !basket.is_empty()
-            && basket.iter().all(|&(pg, _)| self.live[pg].is_some())
+            && basket
+                .iter()
+                .all(|&(ware, _)| self.live[ware.good].is_some())
             && buyer_debits
                 .iter()
                 .all(|d| !d.sources.is_empty() && d.sources.iter().all(|&(src, _)| src > 0))
@@ -2078,14 +2145,15 @@ impl<'a> GroupMarket<'a> {
         lp: usize,
         pop: usize,
         good: usize,
-        basket: &[(usize, u64)],
+        basket: &[(Ware, u64)],
         buyer_debits: &[SourceDebit],
     ) -> Result<u128, DataError> {
         let place = &self.places[lp];
         let people = Exchange::people(place, pop)?;
         let (_, capacity) = pop_store_limits(self.rules, people, good)?;
         let mut used_ml = self.home_volume(place, pop)?;
-        for (&(pg, _), debit) in basket.iter().zip(buyer_debits) {
+        for (&(ware, _), debit) in basket.iter().zip(buyer_debits) {
+            let pg = ware.good;
             if debit.from_own_store > 0 && !self.rules.goods[pg].stacked_outside {
                 let freed = u128::from(debit.from_own_store)
                     .saturating_mul(u128::from(self.rules.goods[pg].volume_ml));
@@ -2109,7 +2177,7 @@ impl<'a> GroupMarket<'a> {
         pop: usize,
         mut sim_rows: Vec<Want>,
         (sale_good, seller_debit): (usize, &SourceDebit),
-        basket_items: &[(usize, u64)],
+        basket_items: &[(Ware, u64)],
         repair: Option<(usize, u64, &[SourceDebit])>,
     ) -> Result<Option<SellerReceiptPlan>, DataError> {
         let place = &self.places[lp];
@@ -2208,7 +2276,8 @@ impl<'a> GroupMarket<'a> {
         };
 
         let mut all_legs = Vec::with_capacity(basket_items.len());
-        for &(pg, pu) in basket_items {
+        for &(ware, pu) in basket_items {
+            let pg = ware.good;
             let splits: Vec<(Option<usize>, u64)> = if self.live[pg].is_some() {
                 vec![(None, pu)]
             } else if let Some((targets, weights)) = &live_targets {
@@ -2347,7 +2416,8 @@ impl<'a> GroupMarket<'a> {
         let sale_id = self.sales[sale_idx].id;
         let seller = self.sales[sale_idx].seller;
         let seller_lp = self.sales[sale_idx].local_place;
-        let good = self.sales[sale_idx].good;
+        let ware = self.sales[sale_idx].ware();
+        let good = ware.good;
         let buyer = plan.buyer;
         let buyer_lp = self.participants[buyer].local_place;
         let q = plan.quantity;
@@ -2360,7 +2430,7 @@ impl<'a> GroupMarket<'a> {
         let mut buyer_touched_fuel_or_cloth = seller_touched_fuel_or_cloth;
 
         self.credit_workshops(&plan)?;
-        let mut goods = plan.payments.iter().map(|leg| leg.good).chain([good]);
+        let mut goods = plan.payments.iter().map(|leg| leg.ware.good).chain([good]);
         let food = goods.any(|good| self.rules.goods[good].food_value() > 0);
         let food_out = (food && self.rules.milling_active()).then(|| self.food_out(&plan));
 
@@ -2372,13 +2442,13 @@ impl<'a> GroupMarket<'a> {
         let mut payment_animals = Vec::with_capacity(plan.payments.len());
         let mut payment_trace = Vec::with_capacity(plan.payments.len());
         for leg in &plan.payments {
-            if self.is_fuel_or_clothing(leg.good) {
+            if self.is_fuel_or_clothing(leg.ware.good) {
                 seller_touched_fuel_or_cloth = true;
                 buyer_touched_fuel_or_cloth = true;
             }
-            let payment = self.debit_participant(buyer, leg.good, &leg.buyer_debit)?;
+            let payment = self.debit_participant(buyer, leg.ware.good, &leg.buyer_debit)?;
             payment_animals.push(payment);
-            payment_trace.push((leg.good, leg.units));
+            payment_trace.push((leg.ware, leg.units, leg.buyer_debit.animals.clone()));
         }
 
         // 3. Credit buyer with `q` units of `good`.
@@ -2402,17 +2472,13 @@ impl<'a> GroupMarket<'a> {
                     accounts: true,
                     kept: crate::food_plan::Kept::default(),
                 };
+                let mut coming = Coming::new();
                 for (leg, (mut animals, mut age)) in plan.payments.into_iter().zip(payment_animals)
                 {
                     let mut age_units = leg.units;
                     for (to_building, part_units, route) in leg.seller_deliveries {
-                        let carried = if self.live[leg.good].is_some() {
-                            animals.split(part_units)?
-                        } else {
-                            HerdTransfer::default()
-                        };
                         let mut part_age = crate::spoilage::Ages::default();
-                        let key = u32::try_from(leg.good).map_err(|_| {
+                        let key = u32::try_from(leg.ware.good).map_err(|_| {
                             missing_data("swap.spoilage".into(), "good index overflow")
                         })?;
                         age.transfer(&mut part_age, key, age_units, part_units, 0, 1)
@@ -2426,9 +2492,10 @@ impl<'a> GroupMarket<'a> {
                             &mut day.book,
                             &mut day.herds,
                             sp,
-                            leg.good,
+                            leg.ware.good,
                             part_units,
-                            carried,
+                            &mut animals,
+                            &mut coming,
                             part_age,
                             to_building,
                             Some(route),
@@ -2436,13 +2503,21 @@ impl<'a> GroupMarket<'a> {
                         self.record_resident_receipt(
                             seller_lp,
                             sp,
-                            leg.good,
+                            leg.ware.good,
                             part_units,
                             to_building.is_some(),
                             delivered,
                         )?;
                     }
+                    if !animals.is_empty() {
+                        return Err(missing_data(
+                            "swap.fleece".into(),
+                            "animals of a payment were not delivered",
+                        ));
+                    }
                 }
+                let place = &mut self.places[seller_lp];
+                exchange.join_herds(place, sp, coming)?;
                 if let Some(unpaid) = plan.seller_unpaid {
                     self.days[seller_lp].book.set_unpaid(sp, unpaid);
                 }
@@ -2455,38 +2530,39 @@ impl<'a> GroupMarket<'a> {
                 }
             }
             ParticipantKind::Caravan { visit_index, .. } => {
-                let visit = &mut self.days[seller_lp].visitors[visit_index];
+                let mut coming = BTreeMap::<(usize, usize), Arrivals>::new();
                 for (leg, (animals, mut age)) in plan.payments.into_iter().zip(payment_animals) {
-                    let key = u32::try_from(leg.good)
+                    let visit = &mut self.days[seller_lp].visitors[visit_index];
+                    let key = u32::try_from(leg.ware.good)
                         .map_err(|_| missing_data("swap.spoilage".into(), "good index overflow"))?;
                     age.transfer(
                         &mut visit.expedition.received_spoilage,
                         key,
                         leg.units,
                         leg.units,
-                        visit.received[leg.good],
+                        visit.received[leg.ware.good],
                         1,
                     )
                     .ok_or_else(|| {
                         missing_data("swap.spoilage".into(), "invalid caravan receipt age")
                     })?;
-                    if let Some(species) = self.live[leg.good] {
-                        let starved = visit
-                            .received_herd(self.rules, species, leg.good)
-                            .put(animals)?;
-                        let place = &mut self.places[seller_lp];
-                        crate::herd_condition::record_starved(
-                            self.rules, place, None, species, starved,
-                        )?;
+                    if let Some(species) = self.live[leg.ware.good] {
+                        let coming = coming.entry((leg.ware.good, species)).or_default();
+                        coming.extend(animals);
                     } else {
-                        visit.received[leg.good] += leg.units;
+                        visit.received[leg.ware.good] += leg.units;
                     }
-                    visit.expedition.received[leg.good] = visit.expedition.received[leg.good]
+                    visit.expedition.received[leg.ware.good] = visit.expedition.received
+                        [leg.ware.good]
                         .checked_add(leg.units)
                         .ok_or_else(|| {
                             missing_data("swap.received".into(), "receipt total overflow")
                         })?;
                 }
+                for ((good, species), mut animals) in coming {
+                    self.credit_hold((seller_lp, visit_index), good, species, animals.rest()?)?;
+                }
+                let visit = &mut self.days[seller_lp].visitors[visit_index];
                 visit.expedition.commit_market_packing(&visit.received);
             }
         }
@@ -2525,10 +2601,18 @@ impl<'a> GroupMarket<'a> {
 
         // 7. Shrink seller's sale and any open sale of buyer for goods paid (rules 13, 19). First what has left comes off.
         self.sales[sale_idx].amount = self.sales[sale_idx].amount.saturating_sub(u128::from(q));
-        for &(pg, pu) in &payment_trace {
+        if self.live[good].is_some() {
+            self.sales[sale_idx].withdraw(&plan.seller_debit.animals);
+        }
+        for (ware, pu, animals) in &payment_trace {
             for open in &mut self.sales {
-                if open.seller == buyer && open.good == pg {
-                    open.amount = open.amount.saturating_sub(u128::from(pu));
+                if open.seller != buyer || open.ware() != *ware {
+                    continue;
+                }
+                if self.live[ware.good].is_some() {
+                    open.withdraw(animals);
+                } else {
+                    open.amount = open.amount.saturating_sub(u128::from(*pu));
                 }
             }
         }
@@ -2536,14 +2620,15 @@ impl<'a> GroupMarket<'a> {
         if let Some(out) = food_out {
             self.food_moved([seller, buyer], out)?;
         }
-        let limit = self.sale_limit(seller, good)?;
+        let limit = self.sale_limit(&self.sales[sale_idx])?;
         self.sales[sale_idx].amount = self.sales[sale_idx].amount.min(limit);
-        for &(pg, _) in &payment_trace {
-            let limit = self.sale_limit(buyer, pg)?;
-            for open in &mut self.sales {
-                if open.seller == buyer && open.good == pg {
-                    open.amount = open.amount.min(limit);
+        for (ware, ..) in &payment_trace {
+            for index in 0..self.sales.len() {
+                if self.sales[index].seller != buyer || self.sales[index].ware() != *ware {
+                    continue;
                 }
+                let limit = self.sale_limit(&self.sales[index])?;
+                self.sales[index].amount = self.sales[index].amount.min(limit);
             }
         }
 
@@ -2571,10 +2656,14 @@ impl<'a> GroupMarket<'a> {
             buyer_place: self.global_places[buyer_lp],
             buyer: self.participants[buyer].kind,
             good,
+            pm: ware.pm,
             quantity: q,
             price_milli: plan.agreed.price,
             value_milli: plan.agreed.value,
-            payment: payment_trace,
+            payment: payment_trace
+                .into_iter()
+                .map(|(ware, units, _)| (ware.good, units))
+                .collect(),
         });
 
         Ok(())
@@ -2599,11 +2688,13 @@ impl<'a> GroupMarket<'a> {
         if matches!(payer.kind, ParticipantKind::Pop(_)) {
             let mut parts = Vec::new();
             for leg in &plan.payments {
-                let price_milli = self.places[seller_lp].prices_milli[leg.good];
+                let price_milli = self.places[seller_lp].prices_milli[leg.ware.good];
+                let price_milli = u64::try_from(leg.ware.worth(price_milli.into()))
+                    .map_err(|_| missing_data("market.cost".into(), "price overflow"))?;
                 for &(source, units) in &leg.buyer_debit.sources {
                     parts.push(crate::workshop_earnings::PaymentPart {
                         building: source.checked_sub(1),
-                        good: leg.good,
+                        good: leg.ware.good,
                         units,
                         price_milli,
                     });
@@ -2631,7 +2722,7 @@ impl<'a> GroupMarket<'a> {
         part: usize,
         good: usize,
         debit: &SourceDebit,
-    ) -> Result<(HerdTransfer, crate::spoilage::Ages), DataError> {
+    ) -> Result<(Arrivals, crate::spoilage::Ages), DataError> {
         let p = self.participants[part];
         let lp = p.local_place;
         match p.kind {
@@ -2649,12 +2740,13 @@ impl<'a> GroupMarket<'a> {
                         missing_data("swap.spoilage".into(), "invalid caravan cargo age")
                     })?;
                 let animals = if let Some(species) = self.live[good] {
-                    visit
+                    let taken = visit
                         .cargo_herd(self.rules, species, good)
-                        .take(total_units)?
+                        .take(total_units)?;
+                    Arrivals::of(Stand::Apart, taken)
                 } else {
                     visit.cargo[good] -= total_units;
-                    HerdTransfer::default()
+                    Arrivals::default()
                 };
                 visit.expedition.sold[good] = visit.expedition.sold[good]
                     .checked_add(total_units)
@@ -2662,6 +2754,10 @@ impl<'a> GroupMarket<'a> {
                 Ok((animals, age))
             }
             ParticipantKind::Pop(pop) => {
+                if let Some(species) = self.live[good] {
+                    let animals = self.debit_animals((lp, pop), good, species, &debit.animals)?;
+                    return Ok((animals, crate::spoilage::Ages::default()));
+                }
                 let locks = self.days[lp].estate_locks.clone();
                 let exchange = Exchange {
                     rules: self.rules,
@@ -2669,13 +2765,12 @@ impl<'a> GroupMarket<'a> {
                     accounts: true,
                     kept: self.kept_beside(lp, pop, good, &debit.held)?,
                 };
-                let mut animals = HerdTransfer::default();
                 let mut age = crate::spoilage::Ages::default();
                 let mut age_units = 0;
                 let key = u32::try_from(good)
                     .map_err(|_| missing_data("swap.spoilage".into(), "good index overflow"))?;
                 for &(src, amt) in &debit.sources {
-                    let (part, mut part_age) =
+                    let mut part_age =
                         exchange.pay_source(&mut self.places[lp], src, pop, good, amt)?;
                     part_age
                         .transfer(&mut age, key, amt, amt, age_units, 1)
@@ -2683,7 +2778,6 @@ impl<'a> GroupMarket<'a> {
                             missing_data("swap.spoilage".into(), "invalid combined sale age")
                         })?;
                     age_units += amt;
-                    animals.join(part)?;
                     if src == 0 {
                         self.days[lp].book.holding[pop][good] -= u128::from(amt);
                     } else {
@@ -2693,15 +2787,12 @@ impl<'a> GroupMarket<'a> {
                         let free = amt - held.map(|row| row.1).sum::<u64>();
                         self.days[lp].parts.spare[src - 1][pop][good] -= u128::from(free);
                     }
-                    if self.live[good].is_none() {
-                        self.days[lp].book.stock_left[good] = self.days[lp].book.stock_left[good]
-                            .checked_add(amt)
-                            .ok_or_else(|| {
-                                missing_data("ledger.market".into(), "market sales overflow")
-                            })?;
-                    }
+                    let left = &mut self.days[lp].book.stock_left[good];
+                    *left = left.checked_add(amt).ok_or_else(|| {
+                        missing_data("ledger.market".into(), "market sales overflow")
+                    })?;
                 }
-                Ok((animals, age))
+                Ok((Arrivals::default(), age))
             }
         }
     }
@@ -2715,7 +2806,7 @@ impl<'a> GroupMarket<'a> {
         buyer: usize,
         good: usize,
         q: u64,
-        mut animals: HerdTransfer,
+        mut animals: Arrivals,
         mut age: crate::spoilage::Ages,
         deliveries: Vec<(Option<usize>, u64, Route)>,
         final_rows: Option<Vec<Want>>,
@@ -2739,16 +2830,11 @@ impl<'a> GroupMarket<'a> {
                     missing_data("swap.spoilage".into(), "invalid caravan receipt age")
                 })?;
                 if let Some(species) = self.live[good] {
-                    let starved = visit
-                        .received_herd(self.rules, species, good)
-                        .put(animals)?;
-                    let place = &mut self.places[lp];
-                    crate::herd_condition::record_starved(
-                        self.rules, place, None, species, starved,
-                    )?;
+                    self.credit_hold((lp, visit_index), good, species, animals.rest()?)?;
                 } else {
                     visit.received[good] += q;
                 }
+                let visit = &mut self.days[lp].visitors[visit_index];
                 visit.expedition.received[good] = visit.expedition.received[good]
                     .checked_add(q)
                     .ok_or_else(|| {
@@ -2765,13 +2851,9 @@ impl<'a> GroupMarket<'a> {
                     accounts: true,
                     kept: crate::food_plan::Kept::default(),
                 };
+                let mut coming = Coming::new();
                 let mut age_units = q;
                 for (to_building, part_units, route) in deliveries {
-                    let carried = if self.live[good].is_some() {
-                        animals.split(part_units)?
-                    } else {
-                        HerdTransfer::default()
-                    };
                     let mut part_age = crate::spoilage::Ages::default();
                     let key = u32::try_from(good)
                         .map_err(|_| missing_data("swap.spoilage".into(), "good index overflow"))?;
@@ -2786,7 +2868,8 @@ impl<'a> GroupMarket<'a> {
                         bp,
                         good,
                         part_units,
-                        carried,
+                        &mut animals,
+                        &mut coming,
                         part_age,
                         to_building,
                         Some(route),
@@ -2800,6 +2883,7 @@ impl<'a> GroupMarket<'a> {
                         delivered,
                     )?;
                 }
+                exchange.join_herds(&mut self.places[lp], bp, coming)?;
                 if let Some(rows) = final_rows {
                     self.days[lp]
                         .book

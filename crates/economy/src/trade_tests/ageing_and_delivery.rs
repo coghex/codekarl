@@ -44,6 +44,7 @@ fn daily_ageing_uses_home_anonymous_cells_and_releases_its_selected_job() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: vec![],
@@ -80,13 +81,8 @@ fn daily_ageing_uses_home_anonymous_cells_and_releases_its_selected_job() {
     assert!(place_ageing::advance(&rules, &mut place, &[invalid]).is_err());
     assert_eq!(place, before);
     place_ageing::advance(&rules, &mut place, &[named]).unwrap();
-    assert_eq!(
-        (
-            place.pops[0].cells.men.adults,
-            place.pops[0].cells.men.elders
-        ),
-        (16_427, 1)
-    );
+    let men = &place.pops[0].cells.men;
+    assert_eq!((men.adults, men.elders), (16_427, 1));
     assert_eq!(
         (place.pops[0].workers, place.pops[0].dependents),
         (16_427, 1)

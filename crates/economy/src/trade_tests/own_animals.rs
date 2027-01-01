@@ -120,14 +120,9 @@ fn owners_of_one_herd_each_take_only_their_own_part_of_it() {
     let mut animals = vec![0; rules.herd_species.len()];
     animals[CATTLE] = 6;
     twelve.trade.vehicles.push(Vehicle {
-        number: 1,
-        kind: kind(&rules, "ox_cart"),
-        pop: 0,
         free: false,
-        materials: Some(VehicleMaterials {
-            goods: vec![0; rules.goods.len()],
-            animals,
-        }),
+        animals,
+        ..Vehicle::given(&rules, (1, kind(&rules, "ox_cart") as usize, 0), |_| true).unwrap()
     });
     assert_eq!(drawn(&rules, &mut twelve.clone(), 0, 9, &none, true), 0);
     assert_eq!(drawn(&rules, &mut twelve, 1, 9, &none, true), 6);
@@ -135,9 +130,22 @@ fn owners_of_one_herd_each_take_only_their_own_part_of_it() {
 
 #[test]
 fn an_ox_in_harness_counts_for_its_household_s_standing_as_it_did_in_the_herd() {
+    // Standing goes by heads, whatever they would fetch (CK-881).
+    for points in [herd_condition::FULL, 500_000] {
+        in_harness_it_counts(points);
+    }
+}
+
+fn in_harness_it_counts(points: u32) {
     let rules = herd_rules();
     let mut place = place(&rules, 3);
     let farm = cattle_farm(&rules, &mut place, 5, &[(THIRD, 1)]);
+    let condition = herd_condition::Condition {
+        points,
+        ..Default::default()
+    };
+    let conditions = &mut place.buildings[farm].recipe_state.conditions;
+    conditions.set(CATTLE, condition);
     place.pops[THIRD].kind = "noble".into();
     place.pops[THIRD].culture = "ulaid".into();
     place.pops[THIRD].stock[wood(&rules)] = 4;
@@ -166,6 +174,8 @@ fn an_ox_in_harness_counts_for_its_household_s_standing_as_it_did_in_the_herd() 
     assert!(given_up.places[0].trade.jobs.is_empty());
     assert_eq!(heads(&given_up.places[0], farm), 5);
     assert_eq!(held(&given_up), five, "back in the herd it counts once");
+    let conditions = &given_up.places[0].buildings[farm].recipe_state.conditions;
+    assert_eq!(conditions.points(CATTLE), points, "as it left");
     // Built, and away on a trip.
     for hour in made..=made + 72 {
         run_trade_hour(
@@ -179,4 +189,19 @@ fn an_ox_in_harness_counts_for_its_household_s_standing_as_it_did_in_the_herd() 
     assert_eq!(held(&state), five, "the cart was built with it");
     state.places[0].trade.vehicles[0].free = false;
     assert_eq!(held(&state), five, "the cart is away");
+    // A cart that was given counts as well (CK-882), a dead ox no more, and one on offer until somebody takes it.
+    let given = Vehicle::given(&rules, (2, kind(&rules, "ox_cart") as usize, THIRD), |_| {
+        true
+    });
+    state.places[0].trade.vehicles.push(given.unwrap());
+    let heads_held = switching::Fraction::integer;
+    assert_eq!(held(&state), heads_held(6));
+    state.places[0].trade.vehicles[1].animals[CATTLE] = 0;
+    assert_eq!(held(&state), five);
+    let mut offer = grazing::tests::job(&rules, 9, u32::try_from(THIRD).unwrap(), 2);
+    offer.given_up = Some(made);
+    state.places[0].trade.jobs.push(offer);
+    assert_eq!(held(&state), heads_held(7));
+    let in_harness = trade::in_harness(&state.places[0], CATTLE)[THIRD];
+    assert_eq!(in_harness, 1, "an offer gives no right to take more");
 }

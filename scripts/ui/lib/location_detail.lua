@@ -287,6 +287,10 @@ function detail:refresh(revision, events_revision, world)
           end)
           for _, card in ipairs(vehicle_items) do items[#items + 1] = card end
         end
+        if trade.taken and #trade.taken > 0 then
+          items[#items + 1] = section(11, function(result, group, y) heading(result, group, 0, y, width, 'taken apart') end)
+          for _, card in ipairs(require('lib.expedition_panel').taken_items(trade.taken, width)) do items[#items + 1] = card end
+        end
         if #trade.jobs > 0 then
           items[#items + 1] = section(11 + #trade.jobs * 22, function(result, group, y)
             heading(result, group, 0, y, width, 'jobs')

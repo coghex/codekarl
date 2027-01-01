@@ -552,6 +552,8 @@ pub(crate) struct HerdView {
     pub(crate) head: u64,
     pub(crate) maximum: u64,
     pub(crate) state: HerdStateView,
+    /// The price of a healthy animal at the place, and that of one of these, in thousandths (CK-881).
+    pub(crate) prices_milli: [u64; 2],
 }
 
 /// How a herd stands, and what that leaves of its products (CK-886).
@@ -2431,6 +2433,7 @@ fn building_view(
                 head: *head,
                 maximum,
                 state: HerdStateView::of(building.recipe_state.conditions.of(index)),
+                prices_milli: [0; 2],
             })
         })
         .collect();
@@ -2667,7 +2670,7 @@ fn place_view_with_paths(
         .iter()
         .enumerate()
         .map(|(index, building)| {
-            building_view(
+            let mut view = building_view(
                 rules,
                 building,
                 housing
@@ -2676,7 +2679,20 @@ fn place_view_with_paths(
                     .copied()
                     .unwrap_or_default(),
                 date,
-            )
+            );
+            for herd in &mut view.herds {
+                let species = |row: &ck_economy::HerdSpecies| row.animal == herd.species;
+                let good = rules.goods.iter().position(|good| good.id == herd.species);
+                let price = good.and_then(|good| place.prices_milli.get(good));
+                if let (Some(species), Some(&price)) =
+                    (rules.herd_species.iter().position(species), price)
+                {
+                    let points = building.recipe_state.conditions.of(species).points;
+                    let worth = ck_economy::herd_condition::worth(price, points);
+                    herd.prices_milli = [price, worth];
+                }
+            }
+            view
         })
         .collect();
     if place
@@ -4265,18 +4281,21 @@ pub(crate) mod tests {
                     head: 27,
                     maximum: 0,
                     state: HerdStateView::of(ck_economy::herd_condition::Condition::default()),
+                    prices_milli: [2_400_000; 2],
                 },
                 HerdView {
                     species: "pigs".to_owned(),
                     head: 18,
                     maximum: 0,
                     state: HerdStateView::of(ck_economy::herd_condition::Condition::default()),
+                    prices_milli: [600_000; 2],
                 },
                 HerdView {
                     species: "sheep".to_owned(),
                     head: 15,
                     maximum: 0,
                     state: HerdStateView::of(ck_economy::herd_condition::Condition::default()),
+                    prices_milli: [300_000; 2],
                 },
             ]
         );

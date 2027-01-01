@@ -384,6 +384,7 @@ fn waiting_job_changes_the_exchange_snapshot_after_taking_stock() {
         kind: crate::JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: needs,

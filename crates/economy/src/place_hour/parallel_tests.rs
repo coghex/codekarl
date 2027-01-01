@@ -206,6 +206,7 @@ fn accident_with_away_worker(rules: &Rules) -> PlaceState {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: vec![],
@@ -473,11 +474,8 @@ fn waiting_trader() -> (Rules, EconomyState) {
     place.buildings[farm].employment[1] = employment.clone();
     place.pops[1].employment[farm] = employment;
     place.trade.vehicles.push(crate::trade::Vehicle {
-        number: 1,
-        kind: 0,
-        pop: 0,
         free: false,
-        materials: None,
+        ..crate::trade::Vehicle::given(rules, (1, 0, 0), |_| true).unwrap()
     });
     let made = when(6).hours();
     let mut animals = vec![0; rules.herd_species.len()];

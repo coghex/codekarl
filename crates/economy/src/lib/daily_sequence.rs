@@ -508,7 +508,7 @@ fn run_daily_economy_attempt(
                 )
             })?);
         }
-        trade::give_freed_boats(&mut next.places, &mut next.trade)?;
+        trade::give_freed_boats(rules, &mut next.places, &mut next.trade)?;
     }
     ledger.stock_before.fill(0);
     for (index, entry) in ledger.places.iter_mut().enumerate() {

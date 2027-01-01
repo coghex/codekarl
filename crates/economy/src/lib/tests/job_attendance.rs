@@ -188,6 +188,7 @@ fn noons_charge_ordinary_jobs_and_the_payday_uses_those_days() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: vec![0; rules.goods.len()],

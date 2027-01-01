@@ -456,7 +456,7 @@ fn fiefs_live_spare_daily_allowance_after_due_payment_receipt_and_merge_limit() 
     let paid = world
         .transfer_fief_herd(&contracts, ck_sim::pop_id(1), ck_sim::pop_id(2), cattle, 10)
         .unwrap();
-    assert_eq!(paid, 10);
+    assert_eq!(crate::animal_lots::heads(&paid), 10);
     assert_eq!(world.state.places[0].buildings[0].herds[cattle], 10);
     assert_eq!(world.state.places[0].buildings[1].herds[cattle], 10);
 
@@ -488,7 +488,7 @@ fn fiefs_live_spare_daily_allowance_after_due_payment_receipt_and_merge_limit() 
     let fief_ok = world2
         .transfer_fief_herd(&contracts, ck_sim::pop_id(1), ck_sim::pop_id(3), cattle, 3)
         .unwrap();
-    assert_eq!(fief_ok, 3);
+    assert_eq!(crate::animal_lots::heads(&fief_ok), 3);
     assert_eq!(world2.state.places[0].buildings[0].herds[cattle], 5);
 
     // Herd receiving 6 heads after stage opened: live spare rises, but cap stays at remaining allowance!

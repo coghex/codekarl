@@ -12,21 +12,31 @@ type Case = (
     u128,
     u64,
     Check,
-    Option<(u64, Basket)>,
+    Option<(u64, Paid)>,
 );
+
+/// Units by good.
+pub(super) type Paid = Vec<(usize, u64)>;
+
+pub(super) fn plain(basket: &Basket) -> Paid {
+    basket
+        .iter()
+        .map(|&(ware, units)| (ware.good, units))
+        .collect()
+}
 
 const FARM: &[(u128, u128)] = &[(115_000, 10), (8_000, 40)];
 
 fn paid(basket: &Basket, good: usize) -> u64 {
     basket
         .iter()
-        .find(|leg| leg.0 == good)
+        .find(|leg| leg.0.good == good)
         .map_or(0, |leg| leg.1)
 }
 
-const fn free(good: usize, worth: u128, most: u128) -> PayGood {
+fn free(good: usize, worth: u128, most: u128) -> PayGood {
     PayGood {
-        good,
+        ware: good.into(),
         worth,
         most,
         held: false,
@@ -110,7 +120,7 @@ fn search_finds_a_fair_payment_or_buys_nothing() {
             bid: *price,
         };
         let found = search(&goods, terms, *start, false, |q, basket, _| {
-            Ok(check(q, basket).then(|| (q, basket.clone())))
+            Ok(check(q, basket).then(|| (q, plain(basket))))
         });
         assert_eq!(&found.unwrap(), expected, "{name}");
     }
@@ -203,6 +213,8 @@ fn a_noon_refuses_unfair_payments_and_goes_on() {
         seller: find(group, ParticipantKind::Pop(CLERGY)),
         local_place: 0,
         good,
+        pm: 1000,
+        animals: Vec::new(),
         ask,
         amount,
         bids: Vec::new(),

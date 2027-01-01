@@ -106,4 +106,4 @@ pub(crate) use rules_and_ratios::whole;
 
 use validation_and_opening::slaughter_yield;
 pub(crate) use validation_and_opening::validate_expeditions;
-pub(crate) use validation_and_opening::validate_other_job;
+pub(crate) use validation_and_opening::{can_be_left, validate_other_job};

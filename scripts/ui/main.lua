@@ -530,9 +530,7 @@ if game ~= nil then
           local ok, row = pcall(game.pop_trade, pop_vehicle.place, pop_vehicle.index - 1, data.world)
           if ok and row and row.tick ~= pop_vehicle.tick then
             pop_vehicle.tick = row.tick
-            for _, vehicle in ipairs(row.vehicles) do
-              if vehicle.number == pop_vehicle.number then expedition_panel:refresh({home = pop_vehicle.place, vehicles = {vehicle}}); break end
-            end
+            expedition_panel:follow_vehicle(row, {home = pop_vehicle.place})
           end
         end
         return
@@ -546,13 +544,7 @@ if game ~= nil then
             last_tick = data.tick
             local parent = expedition_panel.data
             local ok, row = pcall(game.pop_trade, parent.home, parent.trader_slot, data.world)
-            if ok and row then
-              for _, vehicle in ipairs(row.vehicles) do
-                if vehicle.number == expedition_panel.vehicle.number then
-                  parent.vehicles = {vehicle}; expedition_panel:refresh(parent); break
-                end
-              end
-            end
+            if ok and row then expedition_panel:follow_vehicle(row, parent) end
           end
           expedition_panel:trip_ended(); stop_follow(); return
         end

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use ck_sim::Canonical;
 
 use super::*;
+use crate::animal_lots::{self, AnimalLot, Stand};
 
 /// A group outside any building.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -273,4 +274,35 @@ fn ck886_residents_keep_their_own_feeding_when_others_join_them() {
         joined(Lot::default(), yesterday, 700),
         (yesterday, 700, true)
     );
+}
+
+#[test]
+fn ck881_an_animal_fetches_half_of_its_price_at_nothing_and_all_of_it_at_full_condition() {
+    let points = [1_000_000, 750_000, 500_000, 250_000, 0];
+    assert_eq!(points.map(price_pm), [1000, 875, 750, 625, 500]);
+    // Interpolated from every saved point, and only then rounded down.
+    assert_eq!([999_999, 833_333, 501_999].map(price_pm), [999, 916, 750]);
+    assert_eq!(
+        points.map(|points| worth(2400, points)),
+        [2400, 2100, 1800, 1500, 1200]
+    );
+    // Each head is rounded down for itself: four at 2.25 cost 8. None with a price is free.
+    assert_eq!(4 * worth(3, 500_000), 8);
+    assert_eq!((worth(1, 0), worth(0, 0)), (1, 0));
+    // Two at half and a healthy one cost 6,000. Averaged with three healthy ones they would cost more.
+    let of = |building, points, heads| AnimalLot {
+        from: Stand::Building(building),
+        points,
+        heads,
+    };
+    let lots = [of(0, 500_000, 2), of(1, FULL, 1)];
+    assert_eq!(animal_lots::worth(&lots, 2400), 6000);
+    let mut herd = Lot::new(4, FULL, 0);
+    herd.group()
+        .put(Lot::new(2, 500_000, 0).group().take(2).unwrap())
+        .unwrap();
+    assert_eq!(herd.condition().points, 833_333);
+    let mut left = lots.to_vec();
+    assert_eq!(animal_lots::take_first(&mut left, 1), [of(0, 500_000, 1)]);
+    assert_eq!(left, [of(0, 500_000, 1), of(1, FULL, 1)]);
 }

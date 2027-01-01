@@ -356,3 +356,138 @@ fn a_home_takes_its_lights_from_every_account_it_has() {
         assert_eq!(accounts.unwrap().pops[0][tallow], 0);
     }
 }
+
+/// A cold and hungry home at two places burns the wood of its ox cart at noon and eats the ox at supper, and keeps its other cart (CK-882).
+#[test]
+fn ck882_one_cart_warms_a_home_at_noon_and_feeds_it_at_supper_with_both_ledgers_right() {
+    let rules = roomy();
+    let ox_cart = rules.vehicles.iter().position(|kind| kind.id == "ox_cart");
+    let [wood, beef] = ["hardwood", "beef"].map(|id| fixtures::good(&rules, id));
+    let mut state = farm(&rules, "peasant", 1, &[0, 1]);
+    state.places.push(state.places[0].clone());
+    state.places[1].id = "other".into();
+    for (place, numbers) in state.places.iter_mut().zip([[1, 2], [3, 4]]) {
+        place.pops[0].consumption.hearth_milli = 0;
+        place.trade.vehicles = numbers
+            .map(|number| {
+                let of = (number, ox_cart.unwrap(), 0);
+                crate::Vehicle::given(&rules, of, |_| true).unwrap()
+            })
+            .into();
+        for pop in &mut place.pops {
+            pop.id += 10 * numbers[0];
+        }
+    }
+    state.trade.vehicles = 4;
+    let prices = state.places.iter().map(|place| place.prices_milli.clone());
+    let prices = prices.collect::<Vec<_>>();
+    let heat = BTreeMap::from(["fixture", "other"].map(|id| (id.to_owned(), 2400)));
+    let none = BTreeMap::new();
+    let mut rows = Vec::new();
+    let (_, ledger) = run_noon_consumption(
+        &rules,
+        &mut state,
+        at(9),
+        &prices,
+        &heat,
+        &none,
+        &BTreeMap::new(),
+        Some(&mut rows),
+        None,
+    )
+    .unwrap();
+    assert_eq!(ledger.taken_apart[wood], 6, "three of four at each place");
+    assert!(ledger.opened[wood] > 0);
+    for row in &rows {
+        assert!(row.reconciles());
+        assert_eq!(row.entered["vehicles taken apart"][wood], 3);
+    }
+    assert_eq!(rows.len(), 2);
+    for (place, (job, cart)) in state.places.iter().zip([(1, 2), (2, 4)]) {
+        let [held] = &place.trade.jobs[..] else {
+            panic!("one ox on offer");
+        };
+        assert_eq!((held.number, held.animals.iter().sum::<u64>()), (job, 1));
+        let left = place.trade.vehicles.iter().map(|left| left.number);
+        assert_eq!(left.collect::<Vec<_>>(), [cart]);
+    }
+    assert_eq!(state.trade.jobs, 2);
+    state.supper.finish_noon(&rules, &state.places).unwrap();
+    let evening = Date { hour: 18, ..at(9) };
+    let (ledger, rows) = run_supper(&rules, &mut state, evening, &BTreeMap::new()).unwrap();
+    assert!(ledger.butchered[beef] > 0);
+    assert_eq!(ledger.taken_apart.iter().sum::<u64>(), 0);
+    assert!(rows.iter().all(crate::daily_ledger::Segment::reconciles));
+    for place in &state.places {
+        assert!(place.trade.jobs.is_empty());
+        assert_eq!(place.trade.vehicles.len(), 1);
+        assert!(place.pops[0].consumption.last_food_eaten > 0);
+    }
+}
+
+/// An estate holds all the beef that a home has room for. It still eats of the ox that it slaughters, a loose one before a cart's (CK-882).
+#[test]
+fn ck882_a_home_whose_store_an_estate_fills_eats_of_one_ox() {
+    let rules = roomy();
+    let ox_cart = rules.vehicles.iter().position(|kind| kind.id == "ox_cart");
+    let beef = fixtures::good(&rules, "beef");
+    for loose in [true, false] {
+        let mut state = farm(&rules, "peasant", 1, &[0, 1]);
+        let place = &mut state.places[0];
+        let (room, _) = crate::pop_store_limits(&rules, 1, beef).unwrap();
+        for stock in &mut place.pops[0].stock {
+            *stock = 0;
+        }
+        place.pops[0].stock[beef] = room;
+        let mut book = ContractBook::default();
+        book.capture_estate(place, 0).unwrap();
+        state.contracts = book;
+        let place = &mut state.places[0];
+        let given = |number| {
+            let of = (number, ox_cart.unwrap(), 0);
+            crate::Vehicle::given(&rules, of, |_| true).unwrap()
+        };
+        place.trade.vehicles = [1, 2].map(given).into();
+        state.trade.vehicles = 2;
+        if loose {
+            let team = given(3).take_team(&rules).unwrap();
+            crate::trade::let_go(&rules, place, 0, team, 0).unwrap();
+            crate::trade::number_held(&mut state.places, &mut state.trade).unwrap();
+            assert_eq!(state.trade.jobs, 1);
+        }
+        noon(&rules, &mut state, 9);
+        assert_eq!(state.places[0].trade.vehicles.len(), 2);
+        let others = state.places[0].pops[1].stock[beef] + state.places[0].buildings[0].stock[beef];
+        let evening = Date { hour: 18, ..at(9) };
+        let (ledger, rows) = run_supper(&rules, &mut state, evening, &BTreeMap::new()).unwrap();
+        assert!(!rows.is_empty() && rows.iter().all(crate::daily_ledger::Segment::reconciles));
+        let place = &state.places[0];
+        assert!(place.trade.jobs.is_empty());
+        assert_eq!(place.trade.vehicles.len(), if loose { 2 } else { 1 });
+        let home = &place.pops[0];
+        assert!(home.consumption.last_food_eaten > 0, "it has a meal");
+        let locks = crate::contracts::PlaceEstateLocks::snapshot(place, &state.contracts).unwrap();
+        let free = locks.personal_available(0, beef, home.stock[beef]);
+        assert_eq!(
+            free,
+            Some(home.stock[beef] - room),
+            "the estate keeps its beef"
+        );
+        // One ox in all. What the meal did not need went on, or was lost.
+        let ox = crate::herd_condition::HerdTransfer::healthy(1, 0);
+        let cattle = rules
+            .herd_species
+            .iter()
+            .position(|item| item.animal == "cattle");
+        let goods = crate::herd_condition::carcasses(&rules, cattle.unwrap(), &ox).unwrap();
+        let yielded = goods.iter().find(|(good, _)| *good == beef).unwrap().1;
+        assert_eq!(ledger.butchered[beef], yielded);
+        let opened = ledger.opened[beef];
+        let elsewhere = place.pops[1].stock[beef] + place.buildings[0].stock[beef] - others;
+        assert!(opened > 0 && ledger.lost[beef] + elsewhere > yielded / 2);
+        assert_eq!(
+            opened + ledger.lost[beef] + elsewhere + free.unwrap(),
+            yielded
+        );
+    }
+}

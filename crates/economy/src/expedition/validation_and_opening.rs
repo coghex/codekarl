@@ -59,6 +59,25 @@ fn most_from_slaughter(rules: &Rules, animals: &[u64], good: usize) -> Option<u6
     )
 }
 
+/// Whether a job that was given up holds no more than a reachable game leaves in it: animals at most as many as it sought, and only
+/// until their time is over, and goods at most what it sought, with what those animals gave on top after that time. Counted without
+/// overflow. The clock of a saved state is the hour whose systems have not yet run.
+pub(crate) fn can_be_left(rules: &Rules, job: &Job, now: u64) -> bool {
+    let Some(since) = job.given_up else {
+        return false;
+    };
+    let slaughtered = now > since.saturating_add(rules.held_animal_hours);
+    let beyond = |have: &[u64], need: &[u64]| have.iter().zip(need).any(|(have, need)| have > need);
+    !beyond(&job.animals, &job.need_animals)
+        && (!slaughtered || job.animals.iter().all(|heads| *heads == 0))
+        && (slaughtered || !beyond(&job.stock, &job.need_goods))
+        && (0..rules.goods.len()).all(|good| {
+            most_from_slaughter(rules, &job.need_animals, good)
+                .and_then(|yielded| yielded.checked_add(job.need_goods[good]))
+                .is_some_and(|most| job.stock[good] <= most)
+        })
+}
+
 /// Checks the plan's market duration, goods vectors and their bounds.
 fn validate_plan_goods(rules: &Rules, plan: &Plan) -> Result<(), &'static str> {
     let goods = rules.goods.len();
@@ -293,8 +312,61 @@ pub(crate) fn validate_other_job(
             }
             Ok(())
         }
+        JobKind::Replace { vehicle, of } => {
+            let none = |units: &[u64]| units.iter().all(|units| *units == 0);
+            let sought = (1..=state.trade.vehicles).contains(vehicle)
+                && rules.vehicles.get(*of as usize).is_some_and(|kind| {
+                    let team = kind.team(rules);
+                    job.need_animals
+                        .iter()
+                        .zip(&team)
+                        .all(|(need, all)| need <= all)
+                });
+            let valid = sought
+                && none(&job.need_goods)
+                && if job.given_up.is_some() {
+                    // The vehicle may be gone by now, or be somebody else's.
+                    let mut vehicles = place.trade.vehicles.iter();
+                    let there = vehicles.find(|item| item.number == *vehicle);
+                    there.is_none_or(|item| item.kind == *of) && can_be_left(rules, job, now)
+                } else {
+                    let same = |other: &&Job| {
+                        other.given_up.is_none()
+                            && matches!(&other.kind, JobKind::Replace { vehicle: number, .. } if number == vehicle)
+                    };
+                    let chassis = place
+                        .trade
+                        .vehicles
+                        .iter()
+                        .find(|item| item.number == *vehicle);
+                    none(&job.stock)
+                        && place.trade.jobs.iter().filter(same).count() == 1
+                        && chassis.is_some_and(|item| {
+                            item.pop == job.pop
+                                && item.kind == *of
+                                && !item.complete(rules)
+                                && item
+                                    .missing(rules)
+                                    .iter()
+                                    .zip(&job.need_animals)
+                                    .zip(&job.animals)
+                                    .all(|((lack, need), have)| have <= need && need <= lack)
+                        })
+                };
+            if valid && !none(&job.need_animals) {
+                Ok(())
+            } else {
+                Err(refuse("seeks other animals than its vehicle lacks"))
+            }
+        }
         JobKind::Trade { plan } => {
-            validate_plan(rules, state, place_index, job.pop as usize, plan).map_err(&refuse)?;
+            // A plan that was given up goes nowhere. Its vehicles may belong to somebody else by now, or be taken apart.
+            if job.given_up.is_some() {
+                validate_plan_goods(rules, plan).map_err(&refuse)?;
+            } else {
+                validate_plan(rules, state, place_index, job.pop as usize, plan)
+                    .map_err(&refuse)?;
+            }
             let Some((need_goods, need_animals)) = job_needs(rules, plan) else {
                 return Err(refuse("its amounts overflow"));
             };
@@ -315,34 +387,10 @@ pub(crate) fn validate_other_job(
                 {
                     return Err(refuse("holds more than it needs"));
                 }
-            } else {
-                // A given-up job holds at most what it gathered, with the meat and hide of the animals it slaughtered after the set
-                // time on top: the most a reachable game leaves in it, counted without overflow.
-                let within = (0..goods).all(|good| {
-                    most_from_slaughter(rules, &job.need_animals, good)
-                        .and_then(|yielded| yielded.checked_add(job.need_goods[good]))
-                        .is_some_and(|most| job.stock[good] <= most)
-                });
-                let slaughtered = job
-                    .given_up
-                    .is_some_and(|since| now > since.saturating_add(rules.held_animal_hours));
-                let beyond_need = job
-                    .stock
-                    .iter()
-                    .zip(&job.need_goods)
-                    .any(|(have, need)| have > need);
-                if !within
-                    || (beyond_need && !slaughtered)
-                    || job
-                        .animals
-                        .iter()
-                        .zip(&job.need_animals)
-                        .any(|(have, need)| have > need)
-                {
-                    return Err(refuse(
-                        "holds more than it could have gathered and slaughtered",
-                    ));
-                }
+            } else if !can_be_left(rules, job, now) {
+                return Err(refuse(
+                    "holds more than it could have gathered and slaughtered",
+                ));
             }
             Ok(())
         }
@@ -809,6 +857,12 @@ pub(crate) fn validate_expeditions(
                 "is free while a job holds it, or held by no job",
             ));
         }
+        if !vehicle.free && !vehicle.complete(rules) {
+            return Err(missing_data(
+                format!("places.{}.trade.vehicles.{}", place.id, vehicle.number),
+                "waits for a trip or is on one without its whole team",
+            ));
+        }
     }
     Ok(())
 }
@@ -863,13 +917,14 @@ impl crate::EconomyState {
         let locks = crate::contracts::PlaceEstateLocks::snapshot(state, &self.contracts)
             .ok_or_else(|| missing_data(entry(), "invalid estate locks"))?;
         if plan.vehicles.iter().any(|number| {
-            state
-                .trade
-                .vehicles
-                .iter()
-                .any(|vehicle| vehicle.number == *number && !vehicle.free)
+            state.trade.vehicles.iter().any(|vehicle| {
+                vehicle.number == *number && !(vehicle.free && vehicle.complete(rules))
+            })
         }) {
-            return Err(missing_data(entry(), "a vehicle of the plan is not free"));
+            return Err(missing_data(
+                entry(),
+                "a vehicle of the plan is not free or lacks an animal",
+            ));
         }
         let (need_goods, need_animals) = job_needs(rules, &plan)
             .ok_or_else(|| missing_data(entry(), "the plan's amounts overflow"))?;

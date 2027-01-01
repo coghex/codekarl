@@ -5,7 +5,7 @@ use super::{
     expedition_map::{self, ExpeditionMap},
     expedition_panel::{self, PanelRulesCache, VehicleView},
 };
-use ck_economy::{EconomyState, Job, JobKind, PlaceState, Rules, Vehicle};
+use ck_economy::{EconomyState, Job, JobKind, PlaceState, Rules, TakenApart, Vehicle};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct JobView {
@@ -14,12 +14,22 @@ pub(crate) struct JobView {
     pub done: Option<u64>,
     pub lacks: Vec<(String, u64)>,
 }
+/// A vehicle that the pop took apart for its fire or for food.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TakenView {
+    pub number: u64,
+    pub kind: String,
+    pub hour: u64,
+    pub for_food: bool,
+    pub parts: Vec<(String, u64)>,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PopTrade {
     pub place: String,
     pub pop: u32,
     pub vehicles: Vec<VehicleView>,
     pub jobs: Vec<JobView>,
+    pub taken: Vec<TakenView>,
 }
 
 struct PlaceRange {
@@ -27,6 +37,7 @@ struct PlaceRange {
     pop_kinds: Vec<String>,
     prev_vehicles: Vec<Vehicle>,
     prev_jobs: Vec<Job>,
+    prev_taken: Vec<TakenApart>,
     had_expeditions: bool,
     start: usize,
     len: usize,
@@ -93,13 +104,11 @@ impl TradeSnapshotCache {
                     && pop_kinds_unchanged
                     && place.trade.vehicles == range.prev_vehicles
                     && place.trade.jobs == range.prev_jobs
+                    && place.trade.taken_apart == range.prev_taken
                 {
                     continue;
                 }
-                let rows = if place.trade.vehicles.is_empty()
-                    && place.trade.jobs.is_empty()
-                    && place.trade.expeditions.is_empty()
-                {
+                let rows = if nothing_to_show(place) {
                     build_empty_place_rows(place)
                 } else {
                     build_active_place_rows(
@@ -120,6 +129,9 @@ impl TradeSnapshotCache {
                 }
                 if place.trade.jobs != range.prev_jobs {
                     range.prev_jobs.clone_from(&place.trade.jobs);
+                }
+                if place.trade.taken_apart != range.prev_taken {
+                    range.prev_taken.clone_from(&place.trade.taken_apart);
                 }
                 range.had_expeditions = !place.trade.expeditions.is_empty();
                 if rows.as_slice() != &self.prev_pop_trade[range.start..range.start + range.len] {
@@ -147,10 +159,7 @@ impl TradeSnapshotCache {
             self.place_ranges.reserve(state.places.len());
             for (home, place) in state.places.iter().enumerate() {
                 let start = views.len();
-                let empty_trade = place.trade.vehicles.is_empty()
-                    && place.trade.jobs.is_empty()
-                    && place.trade.expeditions.is_empty();
-                let rows = if empty_trade {
+                let rows = if nothing_to_show(place) {
                     build_empty_place_rows(place)
                 } else {
                     build_active_place_rows(
@@ -170,6 +179,7 @@ impl TradeSnapshotCache {
                     pop_kinds: place.pops.iter().map(|pop| pop.kind.clone()).collect(),
                     prev_vehicles: place.trade.vehicles.clone(),
                     prev_jobs: place.trade.jobs.clone(),
+                    prev_taken: place.trade.taken_apart.clone(),
                     had_expeditions: !place.trade.expeditions.is_empty(),
                     start,
                     len,
@@ -189,6 +199,36 @@ impl TradeSnapshotCache {
     }
 }
 
+fn nothing_to_show(place: &PlaceState) -> bool {
+    let trade = &place.trade;
+    trade.vehicles.is_empty()
+        && trade.jobs.is_empty()
+        && trade.expeditions.is_empty()
+        && trade.taken_apart.is_empty()
+}
+
+/// The vehicles that a pop took apart in the last month, the last one first.
+fn taken_by(place: &PlaceState, rules: &Rules, pop: u32) -> Vec<TakenView> {
+    let taken = place.trade.taken_apart.iter().rev();
+    let view = |item: &TakenApart| {
+        let good = |&(good, units): &(u32, u64)| {
+            let good = rules.goods.get(good as usize)?;
+            Some((good.id.clone(), units))
+        };
+        Some(TakenView {
+            number: item.number,
+            kind: rules.vehicles.get(item.kind as usize)?.id.clone(),
+            hour: item.hour,
+            for_food: item.for_food,
+            parts: item.parts.iter().filter_map(good).collect(),
+        })
+    };
+    taken
+        .filter(|item| item.pop == pop)
+        .filter_map(view)
+        .collect()
+}
+
 fn build_empty_place_rows(place: &PlaceState) -> Vec<PopTrade> {
     let pop_count = place.pops.len();
     let mut rows = Vec::with_capacity(pop_count);
@@ -201,6 +241,7 @@ fn build_empty_place_rows(place: &PlaceState) -> Vec<PopTrade> {
             pop,
             vehicles: Vec::new(),
             jobs: Vec::new(),
+            taken: Vec::new(),
         });
     }
     rows
@@ -244,6 +285,13 @@ fn build_active_place_rows(
                 .vehicles
                 .get(*vehicle as usize)
                 .map(|v| format!("building {}", v.id)),
+            JobKind::Replace { vehicle, .. } => place
+                .trade
+                .vehicles
+                .iter()
+                .find(|item| item.number == *vehicle)
+                .and_then(|item| rules.vehicles.get(item.kind as usize))
+                .map(|kind| format!("team for {}", kind.id)),
             JobKind::Trade { plan } => state
                 .places
                 .get(plan.destination as usize)
@@ -339,6 +387,7 @@ fn build_active_place_rows(
             pop,
             vehicles,
             jobs,
+            taken: taken_by(place, rules, pop),
         });
     }
     rows
@@ -503,6 +552,7 @@ mod tests {
             kind: JobKind::Build {
                 vehicle,
                 trip: None,
+                parts: Vec::new(),
             },
             made: 103,
             need_goods,
@@ -571,13 +621,10 @@ mod tests {
         };
         economy.places[0].id = "alpha".into();
         economy.places[1].id = "beta".into();
-        economy.places[0].trade.vehicles.push(Vehicle {
-            number: 1,
-            kind: land_kind,
-            pop: 0,
-            free: true,
-            materials: None,
-        });
+        economy.places[0]
+            .trade
+            .vehicles
+            .push(Vehicle::given(&rules, (1, land_kind as usize, 0), |_| true).unwrap());
         let mut cache = TradeSnapshotCache::new(&rules);
 
         let (e1, t1) = assert_matches_fresh(&mut cache, &economy, &rules, 100, true);
@@ -652,6 +699,19 @@ mod tests {
         economy.places[0].trade.vehicles.clear();
         let (_, t5) = assert_matches_fresh(&mut cache, &economy, &rules, 114, true);
         assert!(t5[0].vehicles.is_empty());
+        // What its home took apart is the only thing left to show.
+        economy.places[0].trade.taken_apart = vec![TakenApart {
+            number: 1,
+            kind: land_kind,
+            pop: 0,
+            hour: 113,
+            for_food: true,
+            parts: vec![(0, 2)],
+        }];
+        let (_, taken) = assert_matches_fresh(&mut cache, &economy, &rules, 114, true);
+        let parts = vec![(rules.goods[0].id.clone(), 2)];
+        assert_eq!(taken[0].taken[0].parts, parts);
+        assert!(taken[0].taken[0].for_food && taken[1].taken.is_empty());
         let extra_pop = economy.places[1].pops[0].clone();
         economy.places[1].pops.push(extra_pop);
         let (_, t6) = assert_matches_fresh(&mut cache, &economy, &rules, 115, true);

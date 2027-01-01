@@ -799,7 +799,7 @@ pub(super) fn monthly_production(
     ledger
         .production_stock_after
         .clone_from(&ledger.stock_after);
-    trade::give_freed_boats(&mut next.places, &mut next.trade)?;
+    trade::give_freed_boats(rules, &mut next.places, &mut next.trade)?;
     *state = next;
     Ok(ledger)
 }

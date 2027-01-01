@@ -334,3 +334,48 @@ fn ck887_open_feed_goes_along_with_the_people_who_move() {
     assert!(here(&world.places[0], 0).is_empty() && account_of(&world.places[0]).is_empty());
     assert_eq!(here(&world.places[0], 1), feed(2 * (unit - 1) + 100, 550));
 }
+
+#[test]
+fn ck882_a_team_and_a_job_of_one_owner_share_one_ration_before_the_herd() {
+    let (rules, mut place) = place_with(&[], &[("cattle", 10)]);
+    let straw = good(&rules, "straw");
+    let cattle = species(&rules, "cattle");
+    place.trade.jobs = vec![crate::grazing::tests::job(&rules, 1, 0, 3)];
+    place.trade.vehicles = vec![crate::Vehicle::given(&rules, (1, 0, 0), |_| true).unwrap()];
+    let held = |home, heads| Eater {
+        home,
+        species: cattle,
+        heads,
+        grazed: ExactRatio::ZERO,
+    };
+    let (lot, team) = (
+        Home::Lot { job: 0, pop: 0 },
+        Home::Team { vehicle: 0, pop: 0 },
+    );
+    let eaters = || {
+        vec![
+            herd(&rules, 0, "cattle", 10, 0),
+            held(lot, 3),
+            held(team, 1),
+        ]
+    };
+    // Half the need of four is 25 kg of straw: the whole truss, although it lies in the herd's own farm.
+    place.buildings[0].stock[straw] = 1;
+    let start = place.clone();
+    let used = serve(&rules, &mut place, eaters(), all);
+    assert_eq!(
+        used.meals,
+        [
+            (lot, cattle, ExactRatio::from_unsigned(3, 2)),
+            (team, cattle, ExactRatio::from_unsigned(1, 2)),
+        ]
+    );
+    assert_eq!(used.opened[straw], 1);
+    // The herd has all the second truss.
+    let mut two = start;
+    two.buildings[0].stock[straw] = 2;
+    let used = serve(&rules, &mut two, eaters(), all);
+    assert_eq!(used.meals.len(), 3);
+    assert_eq!(used.meals[0], (Home::Building(0), cattle, days(2)));
+    assert_eq!(used.opened[straw], 2);
+}

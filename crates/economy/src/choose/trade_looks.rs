@@ -309,6 +309,11 @@ pub(super) fn run_looks_with_cache(
                     rotation,
                 },
             );
+            // A team that has lost an animal seeks another one first (CK-882).
+            let latitude = cache.latitudes[place];
+            if state.order_replacements(rules, place, pop, now, latitude)? {
+                cache.invalidate_place(place);
+            }
             let mut looker = Looker {
                 rules,
                 state,
@@ -467,12 +472,13 @@ pub(super) fn run_first_looks_with_cache(
                 let mut plan = *plan;
                 let mut counters = state.trade.clone();
                 let mut numbers = Vec::with_capacity(held.len());
+                let home = &mut state.places[place];
                 for (kind, number) in held {
                     numbers.push(if let Some(number) = number {
                         number
                     } else {
                         report.given += 1;
-                        trade::give_vehicle(&mut state.places[place], &mut counters, pop, kind)?
+                        trade::give_vehicle(rules, home, &mut counters, pop, kind)?
                     });
                 }
                 state.trade = counters;

@@ -4,7 +4,7 @@ use super::*;
 use crate::contracts::PlaceEstateLocks;
 
 /// The mark of the saved state with the orders in it, as it lies in the bytes.
-const MARK: [u8; 4] = 0x434b_3837_u32.to_le_bytes();
+const MARK: [u8; 4] = 0x434b_3832_u32.to_le_bytes();
 
 /// Two farms with a salter and pork, in a place that wants `orders` pounds and has nine.
 fn place(rules: &Rules, orders: u128) -> PlaceState {

@@ -221,6 +221,8 @@ fn sales_index_synchronizes_direct_pushes_normal_posts_and_prunes_closed() {
         seller,
         local_place: 0,
         good: oats,
+        pm: 1000,
+        animals: Vec::new(),
         ask: 101,
         amount: 5,
         bids: Vec::new(),
@@ -236,6 +238,8 @@ fn sales_index_synchronizes_direct_pushes_normal_posts_and_prunes_closed() {
         seller,
         local_place: 0,
         good: oats,
+        pm: 1000,
+        animals: Vec::new(),
         ask: 100,
         amount: 3,
         bids: Vec::new(),
@@ -277,6 +281,8 @@ fn the_food_that_mends_is_bid_for_first_until_it_is_bought() {
                 seller,
                 local_place: 0,
                 good,
+                pm: 1000,
+                animals: Vec::new(),
                 ask: 30,
                 amount: 25,
                 bids: Vec::new(),
@@ -429,6 +435,7 @@ fn repair_step_invalidates_cached_plans_on_global_fill_price_change_and_digging(
                 buyer_place: gp,
                 buyer: ParticipantKind::Pop(PEASANT),
                 good: straw,
+                pm: 1000,
                 quantity: 1,
                 price_milli: 1_000,
                 value_milli: 1_000,
@@ -477,6 +484,8 @@ fn repair_step_invalidates_cached_plans_on_global_fill_price_change_and_digging(
         seller: 1,
         local_place: 0,
         good: clay,
+        pm: 1000,
+        animals: Vec::new(),
         ask: 25_000,
         amount: 50,
         bids: Vec::new(),
@@ -505,6 +514,8 @@ fn repair_step_invalidates_cached_plans_on_global_fill_price_change_and_digging(
         seller: 1,
         local_place: 0,
         good: straw,
+        pm: 1000,
+        animals: Vec::new(),
         ask: 500,
         amount: 50,
         bids: Vec::new(),
@@ -527,6 +538,8 @@ fn repair_step_invalidates_cached_plans_on_global_fill_price_change_and_digging(
         seller: 1,
         local_place: 0,
         good: straw,
+        pm: 1000,
+        animals: Vec::new(),
         ask: 500,
         amount: 50,
         bids: Vec::new(),
@@ -818,6 +831,8 @@ fn empty_surplus_buyer_still_bids_on_zero_ask_sale_after_positive_ask_candidate(
         seller: CLERGY,
         local_place: 0,
         good: oats,
+        pm: 1000,
+        animals: Vec::new(),
         ask: 10_000,
         amount: 50,
         bids: Vec::new(),
@@ -827,6 +842,8 @@ fn empty_surplus_buyer_still_bids_on_zero_ask_sale_after_positive_ask_candidate(
         seller: CLERGY,
         local_place: 0,
         good: barley,
+        pm: 1000,
+        animals: Vec::new(),
         ask: zero_ask,
         amount: 50,
         bids: Vec::new(),
@@ -978,4 +995,47 @@ fn cached_and_uncached_repair_orders_match_on_invalid_locks_when_no_good_wanted(
     .unwrap_err();
     assert_eq!(uncached, expected);
     assert_eq!(cached, expected);
+}
+
+#[test]
+fn ck881_a_cow_whose_condition_changed_after_the_offer_is_offered_anew() {
+    let mut rules = crate::swap_tests::herd_rules();
+    let mut place = place(&rules, 2);
+    settle_the_rest(&rules, &mut place, &[]);
+    capacity(&mut rules, &mut place, PEASANT, 1_000_000);
+    let farm = crate::swap_tests::cattle_farm(&rules, &mut place, 9, &[(PEASANT, 1)]);
+    let stands = |place: &mut PlaceState, points| {
+        let condition = crate::herd_condition::Condition {
+            points,
+            ..Default::default()
+        };
+        let conditions = &mut place.buildings[farm].recipe_state.conditions;
+        conditions.set(0, condition);
+    };
+    stands(&mut place, 500_000);
+    let mut group = group(&rules, &place);
+    let cattle = good(&rules, "cattle");
+    let part = group
+        .participants
+        .iter()
+        .position(|part| matches!(part.kind, ParticipantKind::Pop(pop) if pop == PEASANT));
+    let part = part.unwrap();
+    while group.post_sale_turn(part, None).unwrap() {}
+    let offered = |group: &GroupMarket<'_>| {
+        let sales = group.sales.iter().filter(|sale| sale.good == cattle);
+        sales
+            .map(|sale| {
+                let limit = group.sale_limit(sale).unwrap();
+                let animals = group.plan_sale_debit(sale, 1).unwrap();
+                let points = animals.map(|debit| debit.animals[0].points);
+                (sale.pm, limit, points)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(offered(&group), [(750, 2, Some(500_000))]);
+    // It fetches as much as before, but it is not the cow that was offered.
+    stands(&mut group.places[0], 501_000);
+    assert_eq!(offered(&group), [(750, 0, None)]);
+    while group.post_sale_turn(part, None).unwrap() {}
+    assert_eq!(offered(&group), [(750, 0, None), (750, 2, Some(501_000))]);
 }

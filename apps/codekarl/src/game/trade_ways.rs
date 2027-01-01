@@ -2421,13 +2421,10 @@ mod tests {
         }
         let mut home =
             ck_economy::fixtures::home_place_for_good(&economy, "cork", "cured_fish", 40, 40);
-        home.trade.vehicles.push(ck_economy::Vehicle {
-            number: 2,
-            kind: 1,
-            pop: u32::try_from(ck_economy::fixtures::PEASANT).unwrap(),
-            free: true,
-            materials: None,
-        });
+        home.trade.vehicles.push(
+            ck_economy::Vehicle::given(&economy, (2, 1, ck_economy::fixtures::PEASANT), |_| true)
+                .unwrap(),
+        );
         let mut state = ck_economy::fixtures::world(vec![
             home,
             ck_economy::fixtures::dest_place_for_good(&economy, "naas", "cured_fish", 100, 100),
@@ -2619,13 +2616,10 @@ mod tests {
             }
         }
         let mut home = ck_economy::fixtures::home_place(&economy, "isle", 40, 40);
-        home.trade.vehicles.push(ck_economy::Vehicle {
-            number: 2,
-            kind: 1,
-            pop: u32::try_from(ck_economy::fixtures::PEASANT).unwrap(),
-            free: true,
-            materials: None,
-        });
+        home.trade.vehicles.push(
+            ck_economy::Vehicle::given(&economy, (2, 1, ck_economy::fixtures::PEASANT), |_| true)
+                .unwrap(),
+        );
         let mut state = ck_economy::fixtures::world(vec![
             home,
             ck_economy::fixtures::dest_place(&economy, "shore", 100, 100),
@@ -2704,13 +2698,12 @@ mod tests {
         }
         let mut home = ck_economy::fixtures::home_place(&economy, from, 40, 40);
         if modes.len() > 1 {
-            home.trade.vehicles.push(ck_economy::Vehicle {
-                number: 2,
-                kind: 1,
-                pop: u32::try_from(ck_economy::fixtures::PEASANT).unwrap(),
-                free: true,
-                materials: None,
-            });
+            home.trade.vehicles.push(
+                ck_economy::Vehicle::given(&economy, (2, 1, ck_economy::fixtures::PEASANT), |_| {
+                    true
+                })
+                .unwrap(),
+            );
         }
         let mut state = ck_economy::fixtures::world(vec![
             home,

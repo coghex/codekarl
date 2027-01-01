@@ -76,6 +76,31 @@ fn table(entries: impl IntoIterator<Item = (&'static str, ConfigValue)>) -> Conf
             .collect(),
     )
 }
+fn date_text(hour: u64) -> String {
+    ck_sim::GameTime::from_hours(hour).date().ok().map_or_else(
+        || "—".to_owned(),
+        |d| format!("{:04}-{:02}-{:02} {:02}:00", d.year, d.month, d.day, d.hour),
+    )
+}
+fn goods_value(goods: &[(String, u64)]) -> ConfigValue {
+    let row = |(id, units): &(String, u64)| {
+        table([("id", string(id)), ("amount", integer(u128::from(*units)))])
+    };
+    ConfigValue::Array(goods.iter().map(row).collect())
+}
+fn team_value(team: &crate::game::expedition_panel::TeamView) -> ConfigValue {
+    table([
+        ("species", string(&team.species)),
+        ("heads", integer(team.heads.into())),
+        ("full", integer(team.full.into())),
+        ("condition_pm", integer(team.condition.into())),
+        (
+            "fed_pm",
+            team.fed_pm
+                .map_or(ConfigValue::Bool(false), |fed| integer(fed.into())),
+        ),
+    ])
+}
 fn vehicle_value(vehicle: &crate::game::expedition_panel::VehicleView) -> ConfigValue {
     table([
         ("number", string(&vehicle.number.to_string())),
@@ -88,21 +113,12 @@ fn vehicle_value(vehicle: &crate::game::expedition_panel::VehicleView) -> Config
                 .map_or(ConfigValue::Bool(false), |n| string(&n.to_string())),
         ),
         ("owner", string(&vehicle.owner)),
+        ("given", ConfigValue::Bool(vehicle.given)),
+        ("materials", goods_value(&vehicle.materials)),
+        ("gives_back", goods_value(&vehicle.gives_back)),
         (
-            "materials",
-            vehicle
-                .materials
-                .as_ref()
-                .map_or(ConfigValue::Bool(false), |items| {
-                    ConfigValue::Array(
-                        items
-                            .iter()
-                            .map(|(id, n)| {
-                                table([("id", string(id)), ("amount", integer(u128::from(*n)))])
-                            })
-                            .collect(),
-                    )
-                }),
+            "team",
+            ConfigValue::Array(vehicle.team.iter().map(team_value).collect()),
         ),
         (
             "carried_g",
@@ -200,13 +216,28 @@ pub(crate) fn pop_trade_function(slot: Arc<SimSlot>) -> HostFunction {
                 ])
             })
             .collect();
+        let now = snapshot.tick.hours();
+        let recent = row
+            .taken
+            .iter()
+            .filter(|item| now.saturating_sub(item.hour) <= 30 * 24);
+        let taken = recent.map(|item| {
+            table([
+                ("number", string(&item.number.to_string())),
+                ("kind", string(&item.kind)),
+                ("when", string(&date_text(item.hour))),
+                ("why", string(if item.for_food { "food" } else { "fuel" })),
+                ("parts", goods_value(&item.parts)),
+            ])
+        });
         Ok(vec![table([
-            ("tick", integer(u128::from(snapshot.tick.hours()))),
+            ("tick", integer(u128::from(now))),
             (
                 "vehicles",
                 ConfigValue::Array(row.vehicles.iter().map(vehicle_value).collect()),
             ),
             ("jobs", ConfigValue::Array(jobs)),
+            ("taken", ConfigValue::Array(taken.collect())),
         ])])
     })
 }
@@ -233,12 +264,7 @@ fn panel(view: &crate::game::expedition_panel::PanelView, now: u64) -> ConfigVal
         "waiting" => arrival.saturating_add(1).saturating_sub(first),
         _ => now.saturating_sub(first),
     };
-    let date = |hour: u64| {
-        ck_sim::GameTime::from_hours(hour).date().ok().map_or_else(
-            || "—".to_owned(),
-            |d| format!("{:04}-{:02}-{:02} {:02}:00", d.year, d.month, d.day, d.hour),
-        )
-    };
+    let date = date_text;
     let goods = |items: &[crate::game::expedition_panel::GoodView]| {
         ConfigValue::Array(
             items

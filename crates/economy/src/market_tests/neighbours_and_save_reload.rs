@@ -105,6 +105,7 @@ fn hungry_pop_bids_only_for_food_and_tiers_precede_gaps() {
             kind: JobKind::Build {
                 vehicle: 0,
                 trip: None,
+                parts: Vec::new(),
             },
             made: 0,
             need_goods: need,
@@ -704,6 +705,7 @@ fn rollback_through_public_daily_step_and_error_order() {
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
+            parts: Vec::new(),
         },
         made: 0,
         need_goods: vec![0; r.goods.len()],

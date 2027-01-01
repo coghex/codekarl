@@ -249,16 +249,16 @@ pub(crate) fn monthly_butcher_values(
                 .iter()
                 .position(|good| good.id == *species)
                 .ok_or_else(|| missing_data("recipe.forecast".into(), "unknown animal"))?;
-            let output = price_outputs(&recipe.outputs_milli)?;
-            let input = ExactRatio::from(prices[animal]);
-            if output <= input {
-                continue;
-            }
+            let points = building.recipe_state.conditions.points(species_index);
             let output = price_outputs(&crate::herd_condition::carcass_milli(
                 rules,
                 &recipe.outputs_milli,
-                building.recipe_state.conditions.points(species_index),
+                points,
             ))?;
+            let input = ExactRatio::from(crate::herd_condition::worth(prices[animal], points));
+            if output <= input {
+                continue;
+            }
             candidates.push((
                 species_index,
                 ExactRatio::from_signed(i128::from(recipe.work_milli), 1000),

@@ -92,3 +92,30 @@ fn a_category_is_filled_with_a_good_that_is_there_and_the_order_asks_for_that_on
     assert_eq!(outcome(1), Some([1, 0, 0]));
     assert_eq!(outcome(0), None, "no fabric at all: no barge");
 }
+
+#[test]
+fn ck882_a_look_seeks_an_ox_for_the_cart_that_lacks_one_and_sends_nothing_with_it() {
+    for (cattle, ox) in [(8, true), (7, false)] {
+        let (rules, mut state) = wants_an_ox(cattle, 5);
+        let wood = state.places[0].pops[PEASANT].stock[good(&rules, "hardwood")];
+        let kind = rules.vehicles.iter().position(|kind| kind.id == "ox_cart");
+        let mut cart = Vehicle::given(&rules, (1, kind.unwrap(), PEASANT), |_| true).unwrap();
+        cart.animals.fill(0);
+        cart.conditions = herd_condition::Conditions::default();
+        state.places[0].trade.vehicles.push(cart);
+        state.trade.vehicles = 1;
+        let (build, _) = after_look(&rules, &mut state, fixed(6));
+        assert!(build.is_none(), "it has a cart");
+        let trade = &state.places[0].trade;
+        let orders = trade.jobs.iter().filter(|job| job.pop == peasant());
+        let orders = orders.filter(|job| matches!(job.kind, JobKind::Replace { vehicle: 1, .. }));
+        let orders = orders.collect::<Vec<_>>();
+        assert_eq!(orders.len(), 1, "with {cattle} cattle about, an ox: {ox}");
+        assert_eq!(orders[0].need_animals.iter().sum::<u64>(), 1);
+        assert_eq!(orders[0].need_goods.iter().sum::<u64>(), 0);
+        let stock = state.places[0].pops[PEASANT].stock[good(&rules, "hardwood")];
+        assert_eq!(stock, wood, "its wood stays");
+        assert!(trade.vehicles[0].free);
+        validate_trade_state(&rules, &state).unwrap();
+    }
+}

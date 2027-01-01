@@ -401,6 +401,15 @@ tooltip.define("herd", function(args)
       if #less > 0 then
         lines[#lines + 1] = {"gives only ", table.concat(less, ", ")}
       end
+      local price, healthy = herd.price_milli or 0, herd.healthy_price_milli or 0
+      if price > 0 then
+        local line = {"each worth ", number(rounded_value(price))}
+        if price < healthy then
+          line[#line + 1] = ", a healthy one "
+          line[#line + 1] = number(rounded_value(healthy))
+        end
+        lines[#lines + 1] = line
+      end
       if (herd.starved or 0) > 0 then
         lines[#lines + 1] = starved
       end

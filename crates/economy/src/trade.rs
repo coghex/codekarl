@@ -29,6 +29,9 @@ pub struct VehicleInput {
     pub good: Option<String>,
     /// Category units (as the goods' `supplies` count them) or whole units of the good.
     pub amount: u64,
+    /// The good that a given vehicle counts as made of where its place has none of the category (CK-882).
+    #[serde(default)]
+    pub default: Option<String>,
 }
 
 /// A live animal a vehicle is built with and keeps (r139).
@@ -138,18 +141,17 @@ impl VehicleKind {
             return Err(refuse("inputs", "a vehicle is built from something"));
         }
         for input in &self.inputs {
-            let ok = match (&input.category, &input.good) {
-                (Some(category), None) => rules
-                    .goods
-                    .iter()
-                    .any(|good| good.units_for_category(category, 1).is_some()),
-                (None, Some(good)) => rules.goods.iter().any(|item| item.id == *good),
+            let ok = match (&input.category, &input.good, &input.default) {
+                (Some(category), None, Some(default)) => rules.goods.iter().any(|good| {
+                    good.id == *default && good.units_for_category(category, 1).is_some()
+                }),
+                (None, Some(good), None) => rules.goods.iter().any(|item| item.id == *good),
                 _ => false,
             };
             if !ok || input.amount == 0 {
                 return Err(refuse(
                     "inputs",
-                    "an input names one category or one good that exist, and an amount",
+                    "an input names one category with a good of it as its default, or one good, and an amount",
                 ));
             }
         }
@@ -185,30 +187,6 @@ pub struct TradeCounters {
     pub expeditions: u64,
 }
 
-/// A vehicle in the game (T7, T14): a kind, the pop that owns it and whether it is free. It lasts and is never bought or sold.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Vehicle {
-    /// The vehicle's number.
-    pub number: u64,
-    /// Its kind, an index into the rules' vehicles.
-    pub kind: u32,
-    /// The owning pop's slot in the place.
-    pub pop: u32,
-    /// Whether it is free for a job; one reserved by a trade job or away on a trip is not (part C).
-    pub free: bool,
-    /// The actual goods and animals used by the build; `None` for a vehicle given at the start.
-    pub materials: Option<VehicleMaterials>,
-}
-
-/// What a build consumed, indexed by the rules' goods and herd species.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VehicleMaterials {
-    /// Goods, in rules order.
-    pub goods: Vec<u64>,
-    /// Animals, in herd species order.
-    pub animals: Vec<u64>,
-}
-
 /// What a job is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JobKind {
@@ -220,6 +198,15 @@ pub enum JobKind {
         /// and amounts, which count as a forecast from the hour the job is made (r5 3.5 item 9) and which the trader decides afresh
         /// when the vehicle is built.
         trip: Option<Box<Trip>>,
+        /// What it is to be made of. The job's need of goods is their sum.
+        parts: BuildParts,
+    },
+    /// Find the animals that the team of a vehicle lacks, and put them to it (CK-882). It needs no goods and no hands.
+    Replace {
+        /// The vehicle's number.
+        vehicle: u64,
+        /// Its kind, an index into the rules' vehicles. It bounds what the order can have held when the vehicle is gone.
+        of: u32,
     },
     /// Carry out a plan: gather the cargo, the animals and the supplies, and when its people can be had and its legs assign, send
     /// the expedition (CK-432; its stockpile becomes the expedition's).
@@ -372,9 +359,14 @@ pub struct PlaceTrade {
     /// What the place held when the last noon closed, or at the start: units of each good in rules order, with the heads in its building
     /// herds for a live animal good. Every place has one or none has. Saved, and never compared with what is held now (CK-653).
     pub(crate) market_report: Option<Vec<u64>>,
+    /// The vehicles that homes took apart in the last 30 days, in that order, for their panels. Saved.
+    pub taken_apart: Vec<TakenApart>,
     /// Boats of levels that are gone, by the kind of pop they fall to and the kind of vehicle, until the step that took the levels
     /// stands and they are numbered (CK-740). Always empty between steps, and not saved.
     freed_boats: Vec<(&'static str, u32)>,
+    /// Animals of vehicles that the meals took apart which found no room, held on offer, until the meals stand and [`apart::number_held`]
+    /// numbers them. Always empty between steps, and not saved.
+    unnumbered: Vec<Job>,
     /// Away cohorts of expeditions temporarily staged out of `expeditions` for a noon market's
     /// parallel group phase, so the home place still subtracts their crew from household staffing
     /// and daily orders while they trade. Always empty between steps, and not saved.
@@ -383,11 +375,12 @@ pub struct PlaceTrade {
 
 #[expect(
     clippy::missing_fields_in_debug,
-    reason = "Transient staged_away is excluded from Debug to preserve the state trace digest."
+    reason = "Transient staged_away and unnumbered are excluded from Debug to preserve the state trace digest."
 )]
 impl std::fmt::Debug for PlaceTrade {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PlaceTrade")
+        let mut shown = f.debug_struct("PlaceTrade");
+        shown
             .field("vehicles", &self.vehicles)
             .field("jobs", &self.jobs)
             .field("days_away", &self.days_away)
@@ -397,8 +390,11 @@ impl std::fmt::Debug for PlaceTrade {
             .field("looks", &self.looks)
             .field("job_spoilage", &self.job_spoilage)
             .field("market_report", &self.market_report)
-            .field("freed_boats", &self.freed_boats)
-            .finish()
+            .field("freed_boats", &self.freed_boats);
+        if !self.taken_apart.is_empty() {
+            shown.field("taken_apart", &self.taken_apart);
+        }
+        shown.finish()
     }
 }
 
@@ -513,14 +509,20 @@ pub(crate) fn convert(value: usize) -> u32 {
     u32::try_from(value).expect("a pop, building or kind index fits 32 bits")
 }
 
+mod apart;
 mod attendance;
 mod canonical;
 mod hands;
 mod lifecycle;
 mod market_report;
+mod replacement;
 mod stock;
 mod validation;
+mod vehicle;
 mod wages;
+
+pub use apart::TakenApart;
+pub(crate) use apart::{Need, let_go, number_held, take_apart, to_take_apart};
 
 pub(crate) use stock::deliver_good;
 pub(crate) use stock::fill_job_with_locks;
@@ -528,6 +530,7 @@ pub(crate) use stock::good_index;
 pub(crate) use stock::in_harness;
 pub(crate) use stock::lack_of;
 pub(crate) use stock::lacks;
+pub(crate) use stock::own_lots;
 pub(crate) use stock::place_head;
 #[cfg(test)]
 pub(crate) use stock::take;
@@ -537,6 +540,9 @@ pub(crate) use stock::take_waiting_with_locks;
 #[cfg(test)]
 pub(crate) use stock::try_take;
 pub(crate) use stock::{preview_take_ages, preview_take_for_vehicle, wants_food};
+
+pub use vehicle::{BuildParts, Vehicle};
+pub(crate) use vehicle::{is_here, recovered, units_of};
 
 pub(crate) use wages::hand_buildings;
 #[cfg(test)]

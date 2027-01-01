@@ -134,7 +134,8 @@ pub(super) fn record_kept_fiefs(
                 place,
                 kind,
                 [lord.id, pop.id],
-                heads,
+                // What they were like when they were given is not known.
+                &[crate::animal_lots::AnimalLot::counted(heads)],
                 made,
                 false,
             )

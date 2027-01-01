@@ -1,6 +1,8 @@
 //! Assets held in estates and reconciliation of estate locks.
 
-use super::{Canonical, CanonicalError, ContractBook, HerdTransfer, Reader, Resource};
+use super::{
+    AnimalLot, Arrivals, Canonical, CanonicalError, ContractBook, Reader, Resource, Stand,
+};
 
 /// A dead pop's locked assets, kept at their original locations until settlement.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -839,7 +841,7 @@ impl EstateHold {
         Some((requested - remaining, age))
     }
 
-    /// Draw locked live heads directly, carrying their proportional fleece with them.
+    /// Draw locked live heads directly, carrying their proportional fleece with them, those of each herd apart.
     /// The hold and place are unchanged on missing assets or arithmetic failure.
     pub fn draw_herd(
         &mut self,
@@ -847,7 +849,36 @@ impl EstateHold {
         place: &mut crate::PlaceState,
         species: u32,
         requested: u64,
-    ) -> Option<HerdTransfer> {
+    ) -> Option<Arrivals> {
+        let index = usize::try_from(species).ok()?;
+        let mut remaining = requested;
+        let mut lots = Vec::new();
+        for (&slot, resources) in &self.buildings {
+            let locked = resources.get(&Resource::Herd(species)).copied();
+            let heads = remaining.min(locked.unwrap_or(0));
+            if heads == 0 {
+                continue;
+            }
+            let slot = usize::try_from(slot).ok()?;
+            let building = place.buildings.get(slot)?;
+            lots.push(AnimalLot {
+                from: Stand::Building(slot),
+                points: building.recipe_state.conditions.points(index),
+                heads,
+            });
+            remaining -= heads;
+        }
+        self.draw_herd_lots(rules, place, species, &lots)
+    }
+
+    /// Draw these heads of an earlier draw, each from where it stood. Nothing is drawn if a herd has come into another condition (CK-881).
+    pub(super) fn draw_herd_lots(
+        &mut self,
+        rules: &crate::Rules,
+        place: &mut crate::PlaceState,
+        species: u32,
+        lots: &[AnimalLot],
+    ) -> Option<Arrivals> {
         if place.id != self.place {
             return None;
         }
@@ -855,25 +886,21 @@ impl EstateHold {
         let mut next = place.clone();
         let index = usize::try_from(species).ok()?;
         rules.herd_species.get(index)?;
-        let mut remaining = requested;
-        let mut leaving = HerdTransfer::default();
-        for (&slot, resources) in &mut hold.buildings {
-            if remaining == 0 {
-                break;
-            }
-            let Some(locked) = resources.get_mut(&Resource::Herd(species)) else {
-                continue;
+        let mut leaving = Arrivals::default();
+        for lot in lots {
+            let Stand::Building(slot) = lot.from else {
+                return None;
             };
-            let amount = remaining.min(*locked);
-            let building = next.buildings.get_mut(usize::try_from(slot).ok()?)?;
-            if amount > *building.herds.get(index)? {
+            let building = next.buildings.get_mut(slot)?;
+            if building.recipe_state.conditions.points(index) != lot.points {
                 return None;
             }
-            leaving
-                .join(building.take_heads(rules, index, amount).ok()?)
-                .ok()?;
-            *locked -= amount;
-            remaining -= amount;
+            let locked = hold
+                .buildings
+                .get_mut(&u32::try_from(slot).ok()?)?
+                .get_mut(&Resource::Herd(species))?;
+            *locked = locked.checked_sub(lot.heads)?;
+            leaving.push(lot.from, building.take_heads(rules, index, lot.heads).ok()?);
         }
         *self = hold;
         *place = next;

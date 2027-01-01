@@ -764,6 +764,8 @@ pub(super) fn joint_projection_with_upkeep(
             let price = *prices
                 .get(animal)
                 .ok_or_else(|| missing_data("look.herds".into(), "animal price missing"))?;
+            let points = projected.recipe_state.conditions.points(index);
+            let price = crate::herd_condition::worth(price, points);
             if result.births > 0 {
                 births_value = births_value.add(&Fraction::integer(
                     u128::from(result.births) * u128::from(price),
@@ -1006,9 +1008,9 @@ pub(super) fn joint_projection_with_upkeep(
             let animal = species_goods[index]
                 .ok_or_else(|| missing_data("look.herds".into(), "animal price missing"))?;
             if count > 0 {
-                debit = debit.add(&Fraction::integer(
-                    u128::from(count) * u128::from(prices[animal]),
-                ));
+                let points = projected.recipe_state.conditions.points(index);
+                let live = crate::herd_condition::worth(prices[animal], points);
+                debit = debit.add(&Fraction::integer(u128::from(count) * u128::from(live)));
             }
         }
         if month == 12 {

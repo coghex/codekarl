@@ -171,12 +171,13 @@ impl ContractBook {
         if heads == 0 {
             return Ok(None);
         }
+        let fief = crate::animal_lots::first(world.lots(client, resource)?, heads.into());
         let contract = clientship::build_clientship_contract(
             world.rules(),
             place,
             kind,
             record.parties,
-            heads,
+            &fief,
             today,
             true,
         );
