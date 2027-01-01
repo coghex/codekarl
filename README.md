@@ -452,7 +452,9 @@ reject changed content.
 | `crates/gpu-vulkan` | `ck-gpu-vulkan`: the Vulkan presenter, texture store and scene drawing (compile-only since CK-238) |
 | `crates/map` | `ck-map`: map coordinates, camera math, loading and validating the map and scenario files, the reference colours, and the `map-preview` tool |
 | `crates/sim` | `ck-sim`: the calendar, the clock, the tick scheduler, commands, random streams and saves |
-| `crates/economy` | `ck-economy`: the economy's data, starting state and daily and monthly rules, independent of maps, windows, Lua and renderers |
+| `crates/economy` | `ck-economy`: the economy's data, starting state and rules, independent of maps, windows, Lua and renderers |
+| `crates/economy-world` | `ck-economy-world`: the economy's daily and monthly step, and the one crate through which the application uses the economy |
+| `crates/economy-test-support` | `ck-economy-test-support`: the fixture places and rules that the economy's crates share in tests |
 | `config`, `scripts` | The shipped configurations, and the Lua scripts: the `ui` VM's game UI and widget library (`scripts/ui/lib`), the demos and the `gameplay` skeleton |
 | `assets` | The map of Ireland, the 768 scenario (places and economy), the economy rules, the UI font and theme, and the demo images |
 | `specs/bootstrap.json` | Executable CLI acceptance contract |
