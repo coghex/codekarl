@@ -148,7 +148,7 @@ pub(crate) fn settle(
                 continue;
             };
             let wear = &rules.vehicles[kind as usize].wear;
-            let good = crate::trade::good_index(rules, &wear.good)?;
+            let good = crate::trade_data::good_index(rules, &wear.good)?;
             let locked = u32::try_from(good)
                 .ok()
                 .and_then(|good| locks.building_good_split(index, good))

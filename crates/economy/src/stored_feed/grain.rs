@@ -8,7 +8,7 @@ use crate::{
     food_lots::FoodLots,
     food_plan::{GrainPlace, GrainSource, HomePlan},
     largest_remainder,
-    swap::{may_leave, single_owner_index},
+    ownership_shares::{may_leave, single_owner_index},
 };
 
 /// What a home's plan leaves free of its grain, by where it lies.

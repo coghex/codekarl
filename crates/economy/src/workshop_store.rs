@@ -8,8 +8,8 @@ use num_bigint::BigInt;
 use crate::{
     BuildingState, BuildingType, DataError, Recipe, Rules,
     daily_rounding::Direction,
+    fractions::{Fraction, as_rational},
     is_craft_workshop, missing_data,
-    switching::{Fraction, as_rational},
 };
 
 /// A workshop has room for this many days of full work by all its standing levels.

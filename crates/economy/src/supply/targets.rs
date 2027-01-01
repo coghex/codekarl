@@ -418,7 +418,7 @@ fn validate_boat_purposes(rules: &Rules, building: &crate::BuildingState) -> Res
             .vehicles
             .get(kind as usize)
             .ok_or_else(|| missing_data("supply.boats".into(), "unknown vehicle"))?;
-        let _ = crate::trade::good_index(rules, &kind.wear.good)?;
+        let _ = crate::trade_data::good_index(rules, &kind.wear.good)?;
     }
     Ok(())
 }
@@ -542,7 +542,7 @@ pub(super) fn boat_purposes(
             BigInt::from(way.cycle) * BigInt::from(kind.wear_hours(rules)),
         );
         *wear
-            .entry(crate::trade::good_index(rules, &kind.wear.good)?)
+            .entry(crate::trade_data::good_index(rules, &kind.wear.good)?)
             .or_default() += year;
     }
     Ok(wear

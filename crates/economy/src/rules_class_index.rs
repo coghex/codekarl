@@ -3,10 +3,10 @@
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
-use crate::expedition::Mode;
+use crate::trade_data::expedition::Mode;
 use crate::{BuildingType, Rules};
 
-/// Pre-sorted cargo dimensions for one packable good in [`crate::expedition::LegFit`].
+/// Pre-sorted cargo dimensions for one packable good in [`crate::trade_data::expedition::LegFit`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PackedGoodTemplate {
     /// Index in `rules.goods`.
@@ -17,7 +17,7 @@ pub(crate) struct PackedGoodTemplate {
     pub(crate) space_ml: u64,
 }
 
-/// Precomputed per-[`Mode`] packer order and animal classification for [`crate::expedition::LegFit`].
+/// Precomputed per-[`Mode`] packer order and animal classification for [`crate::trade_data::expedition::LegFit`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LegFitModeTemplate {
     /// Packable goods sorted in exact `Item::placed_before` order.
@@ -1022,8 +1022,8 @@ mod tests {
         assert_eq!(rules.market_foods().as_ref(), expected_foods.as_slice());
 
         for mode in [
-            crate::expedition::Mode::Land,
-            crate::expedition::Mode::Water,
+            crate::trade_data::expedition::Mode::Land,
+            crate::trade_data::expedition::Mode::Water,
         ] {
             let cached = rules.leg_fit_template(mode);
             let direct = super::LegFitModeTemplate::build(&rules, mode);
@@ -1042,7 +1042,7 @@ mod tests {
         assert!(rules.market_foods().contains(&extra_idx));
         assert!(
             rules
-                .leg_fit_template(crate::expedition::Mode::Land)
+                .leg_fit_template(crate::trade_data::expedition::Mode::Land)
                 .packed
                 .iter()
                 .any(|item| item.good == extra_idx)
@@ -1052,7 +1052,7 @@ mod tests {
         assert!(rules.market_foods().contains(&extra_idx));
         assert!(
             rules
-                .leg_fit_template(crate::expedition::Mode::Water)
+                .leg_fit_template(crate::trade_data::expedition::Mode::Water)
                 .packed
                 .iter()
                 .any(|item| item.good == extra_idx)
@@ -1084,25 +1084,35 @@ mod tests {
         let empty = vec![0_u64; rules.goods.len()];
         let mut cargo = vec![0_u64; rules.goods.len()];
         cargo[first] = 1;
-        let fit_before =
-            crate::expedition::LegFit::new(&rules, &[], 1, &empty, crate::expedition::Mode::Land);
+        let fit_before = crate::trade_data::expedition::LegFit::new(
+            &rules,
+            &[],
+            1,
+            &empty,
+            crate::trade_data::expedition::Mode::Land,
+        );
         assert!(fit_before.fits(&cargo));
 
         // Mutate adjacent weights to [1001, 872] (which would collide under a 7-bit rotate-XOR
         // fingerprint) without calling invalidate_derived_caches().
         rules.goods[first].weight_g = 1001;
         rules.goods[second].weight_g = 872;
-        let fit_after =
-            crate::expedition::LegFit::new(&rules, &[], 1, &empty, crate::expedition::Mode::Land);
+        let fit_after = crate::trade_data::expedition::LegFit::new(
+            &rules,
+            &[],
+            1,
+            &empty,
+            crate::trade_data::expedition::Mode::Land,
+        );
         assert!(!fit_after.fits(&cargo));
         assert!(
-            crate::expedition::assign_leg(
+            crate::trade_data::expedition::assign_leg(
                 &rules,
                 &[],
                 1,
                 &cargo,
                 &empty,
-                crate::expedition::Mode::Land
+                crate::trade_data::expedition::Mode::Land
             )
             .is_none()
         );

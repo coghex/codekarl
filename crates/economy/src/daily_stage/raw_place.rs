@@ -44,7 +44,7 @@ pub struct RawBuildingResult {
     /// The daily factor for each level, fixed before raw output.
     pub level_factors_pm: Vec<u16>,
     /// Exact combined tool and other-shortage factors when supplied by CK-499.
-    pub exact_level_factors: Option<Vec<crate::switching::Fraction>>,
+    pub exact_level_factors: Option<Vec<crate::fractions::Fraction>>,
 }
 
 /// Morning non-tool upkeep and the tool schedule, fixed before choosing tools.
@@ -92,7 +92,7 @@ pub struct RawPlaceResult {
     /// Fixed level factors, one vector per building.
     pub level_factors_pm: Vec<Vec<u16>>,
     /// Exact combined level factors where the caller allocated production tools.
-    pub exact_level_factors: Option<Vec<Vec<crate::switching::Fraction>>>,
+    pub exact_level_factors: Option<Vec<Vec<crate::fractions::Fraction>>>,
 }
 
 pub(super) fn valid_production_tools(tools: &[crate::building_condition::ProductionTools]) -> bool {
@@ -445,7 +445,7 @@ impl RawPlaceDay<'_> {
                 factors.push(vec![1000; place.buildings[index].level_records.len()]);
                 if let Some(exact) = &mut exact_factors {
                     exact.push(vec![
-                        crate::switching::Fraction::integer(1);
+                        crate::fractions::Fraction::integer(1);
                         place.buildings[index].level_records.len()
                     ]);
                 }
@@ -463,7 +463,7 @@ impl RawPlaceDay<'_> {
                 factors.push(vec![1000; place.buildings[index].level_records.len()]);
                 if let Some(exact) = &mut exact_factors {
                     exact.push(vec![
-                        crate::switching::Fraction::integer(1);
+                        crate::fractions::Fraction::integer(1);
                         place.buildings[index].level_records.len()
                     ]);
                 }

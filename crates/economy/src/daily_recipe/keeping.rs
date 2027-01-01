@@ -2,11 +2,11 @@
 
 use super::{Plan, Requirement, Rules};
 use crate::{
-    DataError, Good, Method, PlaceState, Recipe, RecipeInput, missing_data, room_past_store,
-    salting, spoilage,
+    DataError, Good, Method, PlaceState, Recipe, RecipeInput,
+    fractions::Fraction,
+    missing_data, room_past_store, salting, spoilage,
     start_formulas::KEEPS_DAYS,
     stock_receipts::{own_store_room, own_store_room_without},
-    switching::Fraction,
     workshop_store,
 };
 use ck_sim::exact_ratio::ExactRatio;

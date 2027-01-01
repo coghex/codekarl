@@ -778,11 +778,11 @@ mod tests {
         }
     }
 
-    fn make_away_job(pop: u32, row: crate::away::AwayRow) -> crate::trade::Job {
-        crate::trade::Job {
+    fn make_away_job(pop: u32, row: crate::away::AwayRow) -> crate::trade_data::Job {
+        crate::trade_data::Job {
             number: 1,
             pop,
-            kind: crate::trade::JobKind::Build {
+            kind: crate::trade_data::JobKind::Build {
                 vehicle: 0,
                 trip: None,
                 parts: Vec::new(),
@@ -794,7 +794,7 @@ mod tests {
             animals: Vec::new(),
             fleece: std::collections::BTreeMap::new(),
             conditions: crate::herd_condition::Conditions::default(),
-            hands: Some(crate::trade::Hands {
+            hands: Some(crate::trade_data::Hands {
                 pop,
                 count: row.count,
                 by_building: Vec::new(),
@@ -862,7 +862,7 @@ mod tests {
             received_conditions: crate::herd_condition::Conditions::default(),
             cargo_spoilage: crate::spoilage::Ages::default(),
             leg: 0,
-            done: crate::expedition::ratio(0, 1),
+            done: crate::trade_data::expedition::ratio(0, 1),
             pace_pm: 1000,
             limiter: crate::Limiter::Walkers,
             reckoned: vec![0; goods],

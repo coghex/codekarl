@@ -4,15 +4,15 @@
 
 use crate::animal_lots::{AnimalLot, Stand};
 use crate::food_lots::{KeptAgain, PlaceFood};
+#[cfg(test)]
+use crate::food_plan::short_of_food;
 use crate::{
     DataError, EconomyState, PlaceState, Rules, comfort_groups, fuel, live_species, missing_data,
-    pop_market_holding, pop_target_from_food, trade,
+    ownership_shares::single_owner_index, pop_market_holding, pop_target_from_food, trade_data,
 };
 use std::collections::BTreeMap;
 
 mod exchange;
-mod may_leave;
-pub(crate) use may_leave::may_leave;
 mod under_year;
 pub(crate) use under_year::Unpaid;
 mod visit;
@@ -24,9 +24,6 @@ pub(crate) use visit::{stage_departure, take_spoken};
 mod tests;
 #[cfg(test)]
 mod turn_demand_tests;
-
-/// With fewer days of food than this, a household bids for food only, plans trips for food only and pays for no repairs.
-pub(crate) const FOOD_DAYS_KEPT: u64 = 20;
 
 /// Every owner pop's remaining want of each building's herds below standard, `[building][pop][species]` (CK-430): fixed when the
 /// exchange begins, and spent by the animals the pops receive, in the buildings' order.
@@ -144,147 +141,6 @@ pub(crate) fn pop_position(
     })
 }
 
-/// Return `Some(index)` when `weights` has exactly one positive entry, allowing zero-allocation
-/// single-owner share assignment without sorting remainders.
-#[inline]
-pub(crate) fn single_owner_index(weights: &[u64]) -> Option<usize> {
-    let mut sole = None;
-    for (index, &weight) in weights.iter().enumerate() {
-        if weight > 0 {
-            if sole.is_some() {
-                return None;
-            }
-            sole = Some(index);
-        }
-    }
-    sole
-}
-
-/// `largest_remainder` for a total as wide as u128: each share is the total times its weight over the weights' sum, rounded down, and
-/// the units left over go one each to the largest remainders, the earlier pop on a tie. The product is never formed whole: the total
-/// is divided by the sum first, so any total and any weights that fit are shared exactly.
-pub(crate) fn wide_shares(total: u128, weights: &[u64]) -> Result<Vec<u128>, &'static str> {
-    if let Some(sole) = single_owner_index(weights) {
-        let mut shares = vec![0; weights.len()];
-        shares[sole] = total;
-        return Ok(shares);
-    }
-    let sum = weights.iter().try_fold(0_u128, |sum, weight| {
-        sum.checked_add(u128::from(*weight))
-            .ok_or("weight sum overflow")
-    })?;
-    if sum == 0 {
-        return Ok(vec![0; weights.len()]);
-    }
-    let (whole, rest) = (total / sum, total % sum);
-    let mut shares = Vec::with_capacity(weights.len());
-    let mut remainders = Vec::with_capacity(weights.len());
-    let mut assigned = 0_u128;
-    for (index, weight) in weights.iter().enumerate() {
-        let weight = u128::from(*weight);
-        let part = rest.checked_mul(weight).ok_or("share product overflow")?;
-        let share = whole * weight + part / sum;
-        assigned += share;
-        shares.push(share);
-        remainders.push((part % sum, index));
-    }
-    remainders.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    let left = usize::try_from(total - assigned).map_err(|_| "remainder too large")?;
-    for (_, index) in remainders.into_iter().take(left) {
-        shares[index] += 1;
-    }
-    Ok(shares)
-}
-
-/// Whether a pop of `place` has less than [`FOOD_DAYS_KEPT`] days of food: what its store and its account hold in the market's
-/// `supply` view, and its opened food.
-pub(crate) fn short_of_food(
-    rules: &Rules,
-    place: &PlaceState,
-    supply: &PlaceState,
-    pop: usize,
-) -> Result<bool, DataError> {
-    short_of_food_with(rules, place, supply, pop, None)
-}
-
-/// The same with what a stage has left of the home's `lots` in the buildings.
-pub(crate) fn short_of_food_with(
-    rules: &Rules,
-    place: &PlaceState,
-    supply: &PlaceState,
-    pop: usize,
-    lots: Option<&crate::food_lots::FoodLots>,
-) -> Result<bool, DataError> {
-    let (food, line) = food_and_line(rules, place, supply, pop, lots)?;
-    Ok(food < line)
-}
-
-/// The same for a pop whose day's burn is known, after subtracting already-drawn whole units (`deductions`) from the pop's food holdings.
-pub(crate) fn short_of_food_at_with_deductions(
-    rules: &Rules,
-    place: &PlaceState,
-    pop: usize,
-    burn: u64,
-    deductions: Option<&[crate::home_goods::HomeParts]>,
-) -> Result<bool, DataError> {
-    Ok(
-        food_held_with_deductions(rules, place, place, pop, deductions)?
-            < crate::food_plan::line(rules, place, pop, (burn, FOOD_DAYS_KEPT), None, deductions)?,
-    )
-}
-
-/// The kcal a pop holds, opened food included, and the [`FOOD_DAYS_KEPT`] days it has to hold.
-pub(crate) fn food_and_line(
-    rules: &Rules,
-    place: &PlaceState,
-    supply: &PlaceState,
-    pop: usize,
-    lots: Option<&crate::food_lots::FoodLots>,
-) -> Result<(u128, u128), DataError> {
-    let food = food_held(rules, place, supply, pop)?;
-    let burn = crate::food_energy::household_burn(rules, place, pop)
-        .ok_or_else(|| missing_data("swap.food".into(), "invalid cohort"))?
-        .total;
-    let line = crate::food_plan::line(rules, supply, pop, (burn, FOOD_DAYS_KEPT), lots, None)?;
-    Ok((food, line))
-}
-
-/// The kcal a pop holds, opened food included.
-fn food_held(
-    rules: &Rules,
-    place: &PlaceState,
-    supply: &PlaceState,
-    pop: usize,
-) -> Result<u128, DataError> {
-    food_held_with_deductions(rules, place, supply, pop, None)
-}
-
-fn food_held_with_deductions(
-    rules: &Rules,
-    place: &PlaceState,
-    supply: &PlaceState,
-    pop: usize,
-    deductions: Option<&[crate::home_goods::HomeParts]>,
-) -> Result<u128, DataError> {
-    let overflow = || missing_data("swap.food".into(), "food total overflow");
-    let opened = &place.pops[pop].consumption.pantry_kcal;
-    let mut food = rules.ready_pantry(opened).map(u128::from).sum::<u128>();
-    for (index, good) in rules.goods.iter().enumerate() {
-        if good.kcal > 0 {
-            let mut held = pop_market_holding(supply, pop, index)?;
-            if let Some(drawn) = deductions.and_then(|rows| rows.get(index)) {
-                let drawn = u128::from(drawn.units());
-                held = held.checked_sub(drawn).ok_or_else(overflow)?;
-            }
-            food = held
-                .checked_mul(u128::from(good.kcal))
-                .and_then(|value| food.checked_add(value))
-                .ok_or_else(overflow)?;
-        }
-    }
-    Ok(food)
-}
-
 /// What every pop of the place holds and aims at for the day's exchange. Targets do not change in it; monastery follow the swaps, a
 /// pop's holding being its store and its account together, which a swap moves goods into and out of but never between.
 /// A built noon `Book`, its `BuildingParts`, and optional collected daily market orders.
@@ -304,7 +160,7 @@ pub(crate) struct Book {
     /// Per-pop comfort/group data kept only when the noon may order other food for the pop (CK-834, CK-874).
     pub(crate) food_contexts: Vec<Option<crate::budget::FoodPopContext>>,
     pub(crate) holding: Vec<Vec<u128>>,
-    /// Whether each pop holds less than [`FOOD_DAYS_KEPT`] days of food, counted once when the exchange begins (rule 18).
+    /// Whether each pop holds less than [`crate::food_plan::FOOD_DAYS_KEPT`] days of food, counted once when the exchange begins (rule 18).
     pub(crate) hungry: Vec<bool>,
     fuel: Vec<Vec<Option<Position>>>,
     /// The day's opening prices.
@@ -592,7 +448,7 @@ impl Book {
             stock_left: vec![0; rules.goods.len()],
         };
         let live = live_species(rules);
-        let (job_goods, job_animals) = trade::lacks(rules, place);
+        let (job_goods, job_animals) = trade_data::lacks(rules, place);
         for (pop_index, (pop, prep)) in place.pops.iter().zip(pop_preps).enumerate() {
             let hungry = prep.short_of_food;
             let groups = prep.groups;
@@ -1064,7 +920,7 @@ impl FundedClasses {
 pub(crate) struct BuildingParts {
     pub(crate) spare: Vec<Vec<Vec<u128>>>,
     /// What the owners' workshops keep for one another. It is out of `spare` and comes off the receiving workshop's order.
-    pub(crate) cover: crate::own_workshops::Cover,
+    pub(crate) cover: crate::market::own_workshops::Cover,
     /// The units of grain that must be milled which they keep so, by building, household and good. They stay when the homes keep more or less.
     claimed: BTreeMap<(usize, usize, usize), u128>,
     /// The homes' food that the parts of food above are the rest of. Their orders and their own offers go by it too (CK-810).
@@ -1131,7 +987,7 @@ impl BuildingParts {
         food: PlaceFood,
     ) -> Result<Self, DataError> {
         let mut parts = Self::whole(rules, physical, place, opening, visitors, locks, food)?;
-        let claims = crate::own_workshops::Claims::standing(
+        let claims = crate::market::own_workshops::Claims::standing(
             rules,
             physical,
             place,
@@ -1143,7 +999,11 @@ impl BuildingParts {
     }
 
     /// Takes what the workshops keep for one another out of the parts.
-    pub(crate) fn keep_for(&mut self, rules: &Rules, claims: &crate::own_workshops::Claims) {
+    pub(crate) fn keep_for(
+        &mut self,
+        rules: &Rules,
+        claims: &crate::market::own_workshops::Claims,
+    ) {
         let goods = 0..rules.goods.len();
         let grains: Vec<_> = goods
             .filter(|&good| rules.goods[good].is_unmilled())
@@ -1242,7 +1102,7 @@ impl BuildingParts {
         }
         let mut parts = Self {
             spare,
-            cover: crate::own_workshops::Cover::new(),
+            cover: crate::market::own_workshops::Cover::new(),
             claimed: BTreeMap::new(),
             food,
             revised_mends: vec![Vec::new(); place.pops.len()],
@@ -1455,7 +1315,7 @@ impl PlaceMarketSnapshot {
             vec![0_u128; goods],
         );
         let live = live_species(rules);
-        let (_, job_animals) = trade::lacks(rules, place);
+        let (_, job_animals) = trade_data::lacks(rules, place);
         let heat_lacking = self.book.heat_lack[pop].0 > 0;
         for good in 0..goods {
             let waiting_draught =
@@ -1531,7 +1391,7 @@ pub(crate) fn place_totals_with_locks(
 
 /// One pop's position for every good as the exchange counts it, without what its jobs lack (which is not a want of its own): what it
 /// wants (a deficit against its target) and what it can offer (its spare and its shares of the buildings'), and whether it is hungry
-/// (under [`FOOD_DAYS_KEPT`] days of food, rule 18).
+/// (under [`crate::food_plan::FOOD_DAYS_KEPT`] days of food, rule 18).
 pub(crate) struct TraderView {
     /// The deficit against its target, by good.
     pub(crate) deficit: Vec<u128>,
@@ -1545,7 +1405,7 @@ pub(crate) struct TraderView {
     pub(crate) spare_animals: Vec<Vec<AnimalLot>>,
     /// Whether it lacks heat: a fuel is then a necessity, and otherwise wanted only as a comfort (CK-729).
     pub(crate) heat_lacking: bool,
-    /// Whether it holds less than [`FOOD_DAYS_KEPT`] days of food.
+    /// Whether it holds less than [`crate::food_plan::FOOD_DAYS_KEPT`] days of food.
     pub(crate) hungry: bool,
 }
 

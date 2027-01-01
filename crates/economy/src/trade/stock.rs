@@ -1,119 +1,20 @@
 //! Waiting-job demand, goods and animals, and build orders.
 
-use super::{Job, JobKind, convert, last_hour};
+use super::{Job, JobKind, convert, good_index, in_harness, last_hour};
 use crate::animal_lots::{AnimalLot, Stand};
 use crate::herd_condition::HerdTransfer;
 use crate::{
     DataError, EconomyState, PlaceState, Rules, building_market_sells,
     choose::VehicleParts,
     food_lots::{FoodStore, PlaceFood},
-    herd_levels, herd_maximums, herd_standard_level,
+    herd_levels,
     home_goods::HomeParts,
-    missing_data, resolve_owner_shares,
+    missing_data,
+    ownership_shares::wide_shares,
+    resolve_owner_shares,
     stored_feed::parts_of,
-    swap::wide_shares,
 };
 use std::collections::BTreeMap;
-
-/// The place's whole lacks, as `(goods by pop, animals by pop)`: what the pops' waiting jobs want and have not got, which is added to
-/// their buy orders (r5 3.4) and to what they seek in the exchange.
-pub(crate) fn lacks(rules: &Rules, place: &PlaceState) -> (Vec<Vec<u64>>, Vec<Vec<u64>>) {
-    let mut goods = vec![vec![0_u64; rules.goods.len()]; place.pops.len()];
-    let mut animals = vec![vec![0_u64; rules.herd_species.len()]; place.pops.len()];
-    for job in &place.trade.jobs {
-        let pop = job.pop as usize;
-        for (good, total) in goods[pop].iter_mut().enumerate() {
-            *total = total.saturating_add(job.lack(good));
-        }
-        for (species, total) in animals[pop].iter_mut().enumerate() {
-            *total = total.saturating_add(job.animal_lack(species));
-        }
-    }
-    (goods, animals)
-}
-
-/// The units of a good a pop's waiting jobs still lack in all: what a swap may deliver straight into their stockpiles, beyond what the
-/// pop's own store has room for (r5 3.4: the job's stockpile is its own receiving account).
-pub(crate) fn lack_of(place: &PlaceState, pop: usize, good: usize) -> u64 {
-    place
-        .trade
-        .jobs
-        .iter()
-        .filter(|job| job.pop as usize == pop)
-        .fold(0, |sum, job| sum.saturating_add(job.lack(good)))
-}
-
-/// Delivers goods a pop received for its jobs straight into the oldest of its jobs that lack them, never through its store, and
-/// returns how many units went in (r5 3.4: goods got for a job go to the job).
-pub(crate) fn deliver_good(place: &mut PlaceState, pop: usize, good: usize, units: u64) -> u64 {
-    let mut left = units;
-    let mut moved = 0;
-    for job in &mut place.trade.jobs {
-        if left == 0 {
-            break;
-        }
-        if job.pop as usize != pop {
-            continue;
-        }
-        let take = job.lack(good).min(left);
-        job.stock[good] += take;
-        left -= take;
-        moved += take;
-    }
-    moved
-}
-
-/// Where an arriving head goes (11b.1 rule 1): to the trader's oldest job that still lacks that species, else to the first herd of
-/// that species, by building order, that the trader owns and that is below its standard level, else to the first such herd below its
-/// maximum. Returns the heads that found no place.
-pub(crate) fn place_head(
-    rules: &Rules,
-    place: &mut PlaceState,
-    pop: usize,
-    species: usize,
-    mut arriving: HerdTransfer,
-) -> Result<HerdTransfer, DataError> {
-    let mut starved = 0;
-    for job in &mut place.trade.jobs {
-        let take = job.animal_lack(species).min(arriving.heads);
-        if job.pop as usize == pop && take > 0 {
-            starved += job.herd(rules, species).put(arriving.split(take)?)?;
-        }
-    }
-    let ownership = (0..place.buildings.len())
-        .map(|index| resolve_owner_shares(place, index))
-        .collect::<Result<Vec<_>, _>>()?;
-    // What goes to one herd goes there at once, whether below its standard level or above it.
-    let mut coming = vec![HerdTransfer::default(); place.buildings.len()];
-    for to_standard in [true, false] {
-        for (index, building) in place.buildings.iter().enumerate() {
-            if arriving.heads == 0 {
-                break;
-            }
-            if ownership[index].get(pop).copied().unwrap_or(0) == 0 {
-                continue;
-            }
-            let Some(maximum) = herd_maximums(rules, building)?[species] else {
-                continue;
-            };
-            let limit = if to_standard {
-                herd_standard_level(rules, maximum)
-            } else {
-                maximum
-            };
-            let room = limit.saturating_sub(building.herds[species] + coming[index].heads);
-            let taken = room.min(arriving.heads);
-            coming[index].join(arriving.split(taken)?)?;
-        }
-    }
-    for (building, coming) in place.buildings.iter_mut().zip(coming) {
-        if coming.heads > 0 {
-            starved += building.put_heads(rules, species, coming)?;
-        }
-    }
-    crate::herd_condition::record_starved(rules, place, Some(pop), species, starved)?;
-    Ok(arriving)
-}
 
 /// What `take` got for a job.
 pub(crate) struct Taken {
@@ -403,22 +304,6 @@ fn take_part(
     })
 }
 
-/// The heads of a species each household has in harness: the living teams of its vehicles, at home or away, and the animals that its
-/// standing orders hold for a vehicle (CK-731, CK-882).
-pub(crate) fn in_harness(place: &PlaceState, species: usize) -> Vec<u64> {
-    let mut heads = vec![0_u64; place.pops.len()];
-    let vehicles = place.trade.vehicles.iter();
-    let built = vehicles.map(|vehicle| (vehicle.pop, &vehicle.animals));
-    let orders = place.trade.jobs.iter().filter(|job| job.for_harness());
-    let ordered = orders.map(|job| (job.pop, &job.animals));
-    for (pop, animals) in built.chain(ordered) {
-        if let Some(sum) = heads.get_mut(pop as usize) {
-            *sum = sum.saturating_add(animals.get(species).copied().unwrap_or(0));
-        }
-    }
-    heads
-}
-
 /// A household's own heads of a herd, which it may put to a vehicle of its own (CK-731): its share of the unlocked heads and of those
 /// the herd's owners have in harness, less those it has in harness itself, and never more than the unlocked heads.
 fn own_heads(
@@ -521,10 +406,13 @@ fn kept_from_job(
         }
     }
     let part = |building, good| parts.get(&(building, good)).copied().unwrap_or(0);
-    let claims =
-        crate::own_workshops::Claims::standing(rules, place, view, prices, |building, good| {
-            part(building, good) > 0
-        })?;
+    let claims = crate::market::own_workshops::Claims::standing(
+        rules,
+        place,
+        view,
+        prices,
+        |building, good| part(building, good) > 0,
+    )?;
     Ok(claims.kept_by(pop, part))
 }
 
@@ -1214,14 +1102,6 @@ pub(crate) fn take_waiting_with_locks(
         }
     }
     Ok(())
-}
-
-pub(crate) fn good_index(rules: &Rules, id: &str) -> Result<usize, DataError> {
-    rules
-        .goods
-        .iter()
-        .position(|good| good.id == id)
-        .ok_or_else(|| missing_data(format!("goods.{id}"), "good is missing"))
 }
 
 /// The good a category need is filled from: the qualifying good that costs least at the place's prices for the amount needed, equal

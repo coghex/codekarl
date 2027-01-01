@@ -14,7 +14,8 @@ use crate::{
     food_energy::{FoodHistory, YearFood},
     food_lots::{FoodStore, PlaceFood},
     swap_tests::{account, storehouse},
-    trade::{self, Job, JobKind},
+    trade,
+    trade_data::{Job, JobKind},
 };
 use ck_sim::{Canonical, Reader, exact_ratio::ExactRatio};
 use std::collections::BTreeMap;
@@ -614,7 +615,7 @@ fn ck894_after_supper_only_the_rest_of_today_is_lacking() {
 /// Whether the hungry line finds the home short, and whether any meal of its twenty days is missing.
 fn short(case: &Case) -> [bool; 2] {
     let Case { rules, place, .. } = case;
-    let hungry = crate::swap::short_of_food(rules, place, place, 0).unwrap();
+    let hungry = crate::food_plan::short_of_food(rules, place, place, 0).unwrap();
     let plan = HomePlan::of(rules, place, 0, None, None).unwrap().unwrap();
     [hungry, !plan.gaps(20).unwrap().is_empty()]
 }

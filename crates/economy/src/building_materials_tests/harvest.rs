@@ -239,7 +239,8 @@ fn set_paused(rules: &Rules, state: &mut EconomyState, paused: &[bool]) {
         record.paused = *paused;
     }
     let new = working_method_levels(building).unwrap();
-    switching::validate_carries_across_levels(rules, building, definition, &old, &new).unwrap();
+    structural_losses::validate_carries_across_levels(rules, building, definition, &old, &new)
+        .unwrap();
 }
 
 /// Pausing either level preserves its straw carry through an out-of-season daily step and reload; resuming keeps the two carries separate.

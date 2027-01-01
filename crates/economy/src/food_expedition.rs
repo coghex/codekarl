@@ -6,6 +6,9 @@ use crate::{
     population::{Sex, Stage},
 };
 
+mod meals;
+pub(crate) use meals::{SUPPER, feed, feed_one, last_supper_before, supper_count};
+
 /// The people one contributing pop sent: its men and women, and what the party's body is (CK-538 rule 21). A party
 /// holds the man's weight in grams, the men's and the women's normal weights and the floor as they were at leaving,
 /// and its own kcal carried, nothing at leaving. It has no stores, record or strength of its own.
@@ -171,7 +174,8 @@ pub fn planning_roster(
             return None;
         }
         let pop_index = usize::try_from(pop_id).ok()?;
-        let (_, rows) = crate::trade::plan_reserve_hands(rules, place, pop_index, count).ok()?;
+        let (_, rows) =
+            crate::trade_data::plan_reserve_hands(rules, place, pop_index, count).ok()?;
         let mut sexes = [0_u64; 2];
         for row in rows {
             let sex = usize::from(row.sex == Sex::Woman);
@@ -354,7 +358,7 @@ pub(crate) fn fresh_supplies_feed(
             stock.opened_age = age;
         }
         if start
-            .checked_add(crate::expedition::SUPPER)
+            .checked_add(SUPPER)
             .is_some_and(|meal| meal > left && meal <= home)
         {
             let kcal = u128::from(stock.units) * u128::from(good.kcal) + u128::from(stock.opened);

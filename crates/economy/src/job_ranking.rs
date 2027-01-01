@@ -1,12 +1,17 @@
 //! Job forecasts, trimming and ranking before worker settlement.
 
-use super::{
-    BuildingState, BuildingType, DataError, ExactRatio, Fraction, Ordering, PlaceState, PopState,
-    Rules, SignedFraction, building_job_pools, give, missing_data, monthly_level_profit,
+use ck_sim::exact_ratio::ExactRatio;
+use std::cmp::Ordering;
+
+use crate::{
+    BuildingState, BuildingType, DataError, PlaceState, PopState, Rules, building_job_pools,
+    forecast::monthly_forecasts::monthly_level_profit,
+    fractions::{Fraction, SignedFraction},
+    give, missing_data,
 };
 
 #[cfg(test)]
-pub(super) fn trim_jobs(
+pub(crate) fn trim_jobs(
     rules: &Rules,
     prices: &[u64],
     pops: &mut [PopState],
@@ -39,12 +44,12 @@ pub(super) fn trim_jobs(
 }
 
 /// A job of a building and what a place in it makes in a month, none where that cannot be told.
-pub(super) struct RankedJob {
-    pub(super) id: String,
+pub(crate) struct RankedJob {
+    pub(crate) id: String,
     manager: bool,
     /// Its position among the building's jobs as authored.
     order: usize,
-    pub(super) value: Option<SignedFraction>,
+    pub(crate) value: Option<SignedFraction>,
 }
 
 impl RankedJob {
@@ -59,12 +64,12 @@ impl RankedJob {
     }
 
     /// Whether it is worth less than another job. Of two equal ones neither is.
-    pub(super) fn is_below(&self, other: &Self) -> bool {
+    pub(crate) fn is_below(&self, other: &Self) -> bool {
         self.worth(other) == Ordering::Less
     }
 
     /// The order in which jobs give a worker up: the least worth first, equal ones as authored.
-    pub(super) fn lowest_first(&self, other: &Self) -> Ordering {
+    pub(crate) fn lowest_first(&self, other: &Self) -> Ordering {
         self.worth(other).then_with(|| self.order.cmp(&other.order))
     }
 }
@@ -74,7 +79,7 @@ impl RankedJob {
     clippy::too_many_arguments,
     reason = "The rank pass uses the same frozen decision inputs for every job."
 )]
-pub(super) fn ranked_jobs(
+pub(crate) fn ranked_jobs(
     rules: &Rules,
     pops: &[PopState],
     prices: &[u64],
@@ -98,7 +103,7 @@ pub(super) fn ranked_jobs(
     clippy::too_many_arguments,
     reason = "The rank pass uses the same frozen decision inputs for every job."
 )]
-pub(super) fn job_values(
+pub(crate) fn job_values(
     rules: &Rules,
     pops: &[PopState],
     prices: &[u64],
@@ -182,7 +187,7 @@ pub(super) fn job_values(
     clippy::too_many_arguments,
     reason = "Tests supply the same frozen transfer inputs as production."
 )]
-pub(super) fn trim_and_rank_jobs(
+pub(crate) fn trim_and_rank_jobs(
     rules: &Rules,
     prices: &[u64],
     pops: &mut [PopState],
@@ -225,7 +230,7 @@ fn put_back(buildings: &mut [BuildingState], earlier: Vec<BuildingState>) {
 }
 
 /// `resolve_owner_shares_for` in the building's place, changing no other building.
-pub(super) fn resolve_alone(
+pub(crate) fn resolve_alone(
     pops: &[PopState],
     buildings: &mut [BuildingState],
     building_index: usize,
@@ -237,7 +242,7 @@ pub(super) fn resolve_alone(
 }
 
 /// `resolve_owner_shares`, by which the owners' own wage claims in the building lapse, changing no other building.
-pub(super) fn resolve_alone_in_place(
+pub(crate) fn resolve_alone_in_place(
     place: &mut PlaceState,
     building_index: usize,
 ) -> Result<Vec<u64>, DataError> {
@@ -249,7 +254,7 @@ pub(super) fn resolve_alone_in_place(
 
 /// The owners by whom a building's jobs are ranked while its workers are between jobs. Nothing is changed: a farm must not be
 /// abandoned before its released workers have had a chance to take the new jobs.
-pub(super) fn ranking_owners(
+pub(crate) fn ranking_owners(
     pops: &[PopState],
     buildings: &mut [BuildingState],
     building_index: usize,
@@ -288,7 +293,7 @@ fn drop_labour_for_job(entry: &mut crate::Employment, job: &str, max_drop: u64) 
 
 /// Whether a worker of `kind` freed from `job` had it as one of its later kinds. The job is sought in all that the building's
 /// definition has, for its last level may just have closed (CK-818).
-pub(super) fn had_as_later_kind(definition: &BuildingType, job: &str, kind: &str) -> bool {
+pub(crate) fn had_as_later_kind(definition: &BuildingType, job: &str, kind: &str) -> bool {
     let of_methods = definition.methods.iter().flat_map(|method| &method.jobs);
     let mut jobs = definition.jobs.iter().chain(of_methods);
     jobs.any(|item| item.id == job && item.later_kinds().iter().any(|later| later == kind))
@@ -431,7 +436,7 @@ impl Released {
     clippy::too_many_arguments,
     reason = "One transfer releases excess, freezes ranks and places the released workers."
 )]
-pub(super) fn trim_and_rank_jobs_for_days(
+pub(crate) fn trim_and_rank_jobs_for_days(
     rules: &Rules,
     prices: &[u64],
     pops: &mut [PopState],

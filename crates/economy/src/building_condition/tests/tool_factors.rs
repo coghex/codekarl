@@ -156,7 +156,7 @@ fn ck499_tool_shortage_multiplies_the_other_shortage_factor() {
     );
     assert!(combine_production_factors(1001, &tools).is_err());
     let factor = production_level_factor(800, &R::ONE, &R::ZERO, &R::ONE).unwrap();
-    assert_eq!(factor, crate::switching::Fraction::ratio(3, 5));
+    assert_eq!(factor, crate::fractions::Fraction::ratio(3, 5));
 }
 
 #[test]

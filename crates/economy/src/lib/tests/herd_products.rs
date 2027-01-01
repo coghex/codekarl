@@ -728,7 +728,7 @@ fn milk_and_shearing_keep_separate_output_carries_across_years() {
     let seed_shearing = |state: &mut EconomyState| {
         let month = &mut state.places[0].buildings[0].level_records[3].shear_month;
         month.add_day(1, 1000).unwrap();
-        month.add_work(&switching::Fraction::integer(1)).unwrap();
+        month.add_work(&fractions::Fraction::integer(1)).unwrap();
     };
     seed_shearing(&mut state);
     let date = Date {

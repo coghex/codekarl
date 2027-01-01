@@ -1,6 +1,9 @@
 //! Counter records.
 
-use super::{BTreeMap, Canonical, CanonicalError, DataError, Reader, encode_length, missing_data};
+use super::{
+    BTreeMap, Canonical, CanonicalError, DataError, PlaceState, Reader, Rules, encode_length,
+    missing_data,
+};
 
 /// Monthly births, deaths and per-good production, use and overflow losses.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -261,4 +264,46 @@ pub(super) fn decode_place_counters(
         bucket.used_by_pops_value_milli = decode_u128_values(input)?;
     }
     Ok(counters)
+}
+
+/// Records units lost at a place on its counters.
+pub(crate) fn record_place_loss(
+    rules: &Rules,
+    place: &mut PlaceState,
+    good: usize,
+    units: u64,
+) -> Result<(), DataError> {
+    place.counters.current.losses = place
+        .counters
+        .current
+        .losses
+        .checked_add(units)
+        .ok_or_else(|| missing_data("counters.losses".to_owned(), "place loss counter overflow"))?;
+    add_counter_units(
+        &mut place.counters.current.lost,
+        rules.goods.len(),
+        good,
+        units,
+        "counters.lost",
+    )
+}
+
+/// Records units lost because nothing at the place could take them, on the place's and the pop's counters.
+pub(crate) fn record_loss(
+    rules: &Rules,
+    place: &mut PlaceState,
+    pop: usize,
+    good: usize,
+    units: u64,
+) -> Result<(), DataError> {
+    if units == 0 {
+        return Ok(());
+    }
+    record_place_loss(rules, place, good, units)?;
+    let counters = &mut place.pops[pop].counters.current;
+    counters.losses = counters
+        .losses
+        .checked_add(units)
+        .ok_or_else(|| missing_data("counters.losses".to_owned(), "pop loss counter overflow"))?;
+    Ok(())
 }

@@ -13,7 +13,7 @@ use super::{
     largest_remainder, missing_data, owner_shares_readonly, receive_pop, record_food_receipt,
     record_shared_food_payment, spoilage, stock_receipts,
 };
-use crate::{bigint::Big, switching::Fraction};
+use crate::{bigint::Big, fractions::Fraction};
 
 #[cfg(test)]
 #[path = "workers_part_tests.rs"]

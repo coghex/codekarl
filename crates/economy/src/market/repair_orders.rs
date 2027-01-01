@@ -2,7 +2,7 @@
 
 use super::{BuildingParts, DataError, PlaceEstateLocks, PlaceState, Rules, missing_data};
 use super::{mul_div_floor, own_supply::Limits};
-use crate::{food_lots::FoodLots, food_plan::HomePlan, swap::FOOD_DAYS_KEPT};
+use crate::{food_lots::FoodLots, food_plan::FOOD_DAYS_KEPT, food_plan::HomePlan};
 
 fn overflow() -> DataError {
     missing_data("market.repairs".into(), "repair order overflow")

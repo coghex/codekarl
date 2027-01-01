@@ -179,7 +179,7 @@ fn ck895_a_repair_is_paid_from_what_the_payer_has_left_of_its_share() {
         .food_moved(rules, place, &locks, &[PEASANT], &out)
         .unwrap();
     let short = |lots: Option<&FoodLots>| {
-        crate::swap::short_of_food_with(rules, place, place, PEASANT, lots).unwrap()
+        crate::food_plan::short_of_food_with(rules, place, place, PEASANT, lots).unwrap()
     };
     assert_eq!([short(Some(parts.food.left())), short(None)], [true, false]);
     // A home that is short of food keeps no year of table salt.

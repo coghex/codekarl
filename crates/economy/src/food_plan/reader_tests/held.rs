@@ -153,7 +153,7 @@ fn ck894_held_food_feeds_nobody_and_every_reader_finds_the_same_with_or_without_
             let more = u128::from(here) * u128::from(case.burn);
             let lines = [&with, &without].map(|plan| plan.line(20).unwrap());
             assert_eq!(lines[0], if lines[1] == 0 { 0 } else { lines[1] + more });
-            let short = crate::swap::short_of_food(&case.rules, &told, &view, 0).unwrap();
+            let short = crate::food_plan::short_of_food(&case.rules, &told, &view, 0).unwrap();
             assert_eq!(short, !with.gaps(20).unwrap().is_empty());
             assert_eq!(short, lines[1] > 0);
         }

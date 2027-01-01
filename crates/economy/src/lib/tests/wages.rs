@@ -433,11 +433,11 @@ fn trade_hand_prices_the_most_held_ordinary_job_and_breaks_ties_by_pool_order() 
     building.wage_offers.insert("second_job".into(), 25);
     building.employment[0].jobs =
         BTreeMap::from([("peasant_labour".into(), 1), ("second_job".into(), 2)]);
-    assert_eq!(trade::pop_wage(&rules, &state.places[0], 0), 25);
+    assert_eq!(trade_data::pop_wage(&rules, &state.places[0], 0), 25);
     state.places[0].buildings[1].employment[0]
         .jobs
         .insert("peasant_labour".into(), 2);
-    assert_eq!(trade::pop_wage(&rules, &state.places[0], 0), 10);
+    assert_eq!(trade_data::pop_wage(&rules, &state.places[0], 0), 10);
 }
 
 #[test]
@@ -464,7 +464,7 @@ fn wage_offers_share_one_building_profit_across_levels() {
     record.method = 1;
     building.level_records.push(record);
     let quality = rules.fertility_reference_pm;
-    switching::commit_wage_offers(
+    wage_offers::commit_wage_offers(
         &rules,
         &mut state.places[0],
         None,
@@ -477,7 +477,7 @@ fn wage_offers_share_one_building_profit_across_levels() {
         13_333
     );
     state.places[0].buildings[1].level_records[1].paused = true;
-    switching::commit_wage_offers(
+    wage_offers::commit_wage_offers(
         &rules,
         &mut state.places[0],
         None,
@@ -506,7 +506,7 @@ fn committed_offers_use_last_rival_and_cap_at_profit() {
     for pop in &mut place.pops {
         pop.employment.push(Employment::default());
     }
-    switching::commit_wage_offers(
+    wage_offers::commit_wage_offers(
         &rules,
         place,
         None,
@@ -518,7 +518,7 @@ fn committed_offers_use_last_rival_and_cap_at_profit() {
     place.buildings[2]
         .wage_offers
         .insert("peasant_labour".into(), 12_000);
-    switching::commit_wage_offers(
+    wage_offers::commit_wage_offers(
         &rules,
         place,
         None,
@@ -542,7 +542,7 @@ fn committed_offer_uses_household_minimum_as_a_floor() {
     place.pops[0].consumption.food_part_pm = 1000;
     place.pops[1].consumption.necessities_pm = 1000;
     place.pops[1].consumption.food_part_pm = 1000;
-    switching::commit_wage_offers(
+    wage_offers::commit_wage_offers(
         &rules,
         place,
         None,
@@ -552,7 +552,7 @@ fn committed_offer_uses_household_minimum_as_a_floor() {
     .unwrap();
     assert_eq!(place.buildings[1].wage_offers["peasant_labour"], 4_000);
     rules.pop_types[0].min_wage_pm = 250;
-    switching::commit_wage_offers(
+    wage_offers::commit_wage_offers(
         &rules,
         place,
         None,
@@ -597,7 +597,7 @@ fn ck818_a_job_shared_with_monks_offers_what_its_paid_kinds_need() {
         let quality = FarmlandQuality::uniform(rules.fertility_reference_pm);
         // The other building's offer stays as it is.
         let house = place.buildings[2].clone();
-        switching::commit_wage_offers(&rules, place, None, 1, &quality).unwrap();
+        wage_offers::commit_wage_offers(&rules, place, None, 1, &quality).unwrap();
         place.buildings[2] = house;
         place.buildings[1].wage_offers["peasant_labour"]
     };
@@ -630,7 +630,7 @@ fn no_working_level_prices_the_best_available_method() {
     farm.method_levels = vec![0, 0];
     farm.level_records.clear();
     farm.herds.fill(0);
-    switching::commit_wage_offers(
+    wage_offers::commit_wage_offers(
         &rules,
         &mut state.places[0],
         Some(&LandCounts::default()),
@@ -654,7 +654,7 @@ fn zero_ground_building_commits_zero_for_every_job() {
     farm.method_levels.fill(0);
     farm.level_records.clear();
     farm.herds.fill(0);
-    switching::commit_wage_offers(
+    wage_offers::commit_wage_offers(
         &rules,
         place,
         Some(&LandCounts::default()),

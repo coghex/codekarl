@@ -389,9 +389,9 @@ pub fn initialize_supper(
             .map(|place| Some(pending.places.get(&place.id)?.noon_close.as_slice()))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(fail)?;
-        super::trade::refresh_market_reports(rules, &mut state.places, &closing)?;
+        super::trade_data::refresh_market_reports(rules, &mut state.places, &closing)?;
     } else {
-        super::trade::open_market_reports(rules, &mut state.places)?;
+        super::trade_data::open_market_reports(rules, &mut state.places)?;
     }
     state.supper = SupperState {
         opened_at: Some(now),
@@ -415,7 +415,7 @@ pub fn validate_supper_state_at(
     };
     if opened > now
         || supper.last_completed
-            != crate::expedition::last_supper_before(now).filter(|hour| *hour >= opened)
+            != crate::food_expedition::last_supper_before(now).filter(|hour| *hour >= opened)
     {
         return Err(fail());
     }

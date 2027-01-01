@@ -25,7 +25,7 @@ fn ck519_processing_skip_reads_saved_stock_and_pantry() {
     place.buildings[farm].method_levels[method] = 1;
     crate::tests::sync_levels(&rules, &mut place.buildings[farm]);
     let mut work = vec![Vec::new(); definition.methods.len()];
-    work[method].push((0, crate::switching::Fraction::integer(1)));
+    work[method].push((0, crate::fractions::Fraction::integer(1)));
     assert!(!has_process_input(
         &rules,
         definition,
@@ -254,7 +254,7 @@ fn ck519_recipe_reservation_uses_pantry_then_unlocked_whole_stock() {
 
 #[test]
 fn ck499_processing_rejects_invalid_exact_tools_before_consuming() {
-    use crate::switching::Fraction;
+    use crate::fractions::Fraction;
     let rules = crate::fixtures::shipped();
     let mut place = crate::fixtures::place(&rules, 1);
     let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
@@ -306,7 +306,7 @@ fn ck499_processing_rejects_invalid_exact_tools_before_consuming() {
 
 #[test]
 fn ck499_processing_multiplies_exact_tools_with_other_shortages() {
-    use crate::switching::Fraction;
+    use crate::fractions::Fraction;
     let rules = crate::fixtures::shipped();
     let mut place = crate::fixtures::place(&rules, 1);
     let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);

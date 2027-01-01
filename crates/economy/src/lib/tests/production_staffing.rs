@@ -239,7 +239,7 @@ fn payday_combines_daily_current_made_with_july_shearing_and_rolls_abandoned_bui
         .unwrap();
     shear_record
         .shear_month
-        .add_work(&switching::Fraction::ratio(1, 4))
+        .add_work(&fractions::Fraction::ratio(1, 4))
         .unwrap();
     farm.current_made = vec![0; rules.goods.len()];
     farm.current_made[oats] = 42;

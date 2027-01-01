@@ -3,7 +3,7 @@
 use super::{
     DataError, Date, Employment, PlaceProductionLedger, PlaceState, Rules, add_counter_units,
     building_condition, contracts, herd_condition, herd_maximums, largest_remainder, missing_data,
-    receive_pop, resolve_owner_shares, route_pop_surplus_excluding, spoilage, switching, trade,
+    receive_pop, resolve_owner_shares, route_pop_surplus_excluding, spoilage,
     workshop_earnings::WorkshopEarnings,
 };
 
@@ -76,7 +76,7 @@ fn liquidated_goods(
 
 /// Take from everyone away the place they hold in a building that has lost all its jobs, leaving the rows of people who
 /// left unemployed. A flagged row would not do: its people are offered the building's jobs again when they return.
-fn release_held_places(trade: &mut trade::PlaceTrade, building: usize) {
+fn release_held_places(trade: &mut crate::trade_data::PlaceTrade, building: usize) {
     let hands = trade
         .jobs
         .iter_mut()
@@ -154,7 +154,7 @@ pub(super) fn liquidate_insolvent_with_locks(
         .ok_or_else(|| missing_data("wages.arrears".into(), "debt overflow"))?;
     if debt == 0
         || debt
-            <= u128::from(switching::business_value_at(
+            <= u128::from(crate::wage_offers::business_value_at(
                 rules, place, building, debtor, quality, date,
             )?)
     {

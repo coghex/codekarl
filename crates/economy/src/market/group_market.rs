@@ -1433,7 +1433,7 @@ impl<'a> GroupMarket<'a> {
             ParticipantKind::Caravan { visit_index, .. } => {
                 let visit = &self.days[self.participants[buyer].local_place].visitors[visit_index];
                 let bound = capacity_bound(self.rules, &visit.expedition, good)
-                    .min(u128::from(crate::expedition::MOST_UNITS));
+                    .min(u128::from(crate::trade_data::expedition::MOST_UNITS));
                 cap = cap.min(bound);
             }
             ParticipantKind::Pop(bp) => {

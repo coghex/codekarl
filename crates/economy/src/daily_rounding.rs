@@ -86,34 +86,34 @@ impl MonthlyRound {
 
     /// Read the exact cumulative amount without applying its posting direction.
     #[must_use]
-    pub(crate) fn as_fraction(&self) -> Option<crate::switching::Fraction> {
+    pub(crate) fn as_fraction(&self) -> Option<crate::fractions::Fraction> {
         if !self.is_valid() {
             return None;
         }
-        let whole = crate::switching::Fraction::integer(u128::from(self.whole));
+        let whole = crate::fractions::Fraction::integer(u128::from(self.whole));
         if self.numerator.is_empty() {
             return Some(whole);
         }
-        Some(whole.add(&crate::switching::Fraction::new(
+        Some(whole.add(&crate::fractions::Fraction::new(
             crate::bigint::Big::from_le_bytes(&self.numerator),
             crate::bigint::Big::from_le_bytes(&self.denominator),
         )))
     }
 
     /// The part of a milliunit left over, which an amount rounded down has not posted yet.
-    pub(crate) fn unposted(&self) -> Option<crate::switching::Fraction> {
+    pub(crate) fn unposted(&self) -> Option<crate::fractions::Fraction> {
         self.as_fraction()?
-            .sub(&crate::switching::Fraction::integer(u128::from(self.whole)))
+            .sub(&crate::fractions::Fraction::integer(u128::from(self.whole)))
     }
 
     /// The exact milliunits already debited beyond this month's exact use.
-    pub(crate) fn prepaid(&self) -> Option<crate::switching::Fraction> {
+    pub(crate) fn prepaid(&self) -> Option<crate::fractions::Fraction> {
         let exact = self.as_fraction()?;
         if self.numerator.is_empty() {
-            return Some(crate::switching::Fraction::integer(0));
+            return Some(crate::fractions::Fraction::integer(0));
         }
-        let fractional = exact.sub(&crate::switching::Fraction::integer(u128::from(self.whole)))?;
-        crate::switching::Fraction::integer(1).sub(&fractional)
+        let fractional = exact.sub(&crate::fractions::Fraction::integer(u128::from(self.whole)))?;
+        crate::fractions::Fraction::integer(1).sub(&fractional)
     }
 
     /// The amount with nothing left of it but what is debited beyond its use, or none where nothing is. The next uses take that first.
@@ -189,7 +189,7 @@ impl MonthlyRound {
     #[must_use]
     pub(crate) fn add_fraction(
         &mut self,
-        amount: &crate::switching::Fraction,
+        amount: &crate::fractions::Fraction,
         direction: Direction,
     ) -> Option<u64> {
         if let (Some(numerator), Some(denominator)) =
@@ -345,7 +345,7 @@ impl crate::RecipeState {
         &self,
         method: u32,
         good: u32,
-        amount: &crate::switching::Fraction,
+        amount: &crate::fractions::Fraction,
     ) -> Option<u64> {
         self.monthly_inputs
             .get(&method)
@@ -361,7 +361,7 @@ impl crate::RecipeState {
         &mut self,
         method: u32,
         good: u32,
-        amount: &crate::switching::Fraction,
+        amount: &crate::fractions::Fraction,
     ) -> Option<u64> {
         let mut next = self
             .monthly_inputs
@@ -385,7 +385,7 @@ impl crate::RecipeState {
         &mut self,
         level: u32,
         good: u32,
-        amount: &crate::switching::Fraction,
+        amount: &crate::fractions::Fraction,
     ) -> Option<u64> {
         let mut next = self
             .monthly_outputs
@@ -409,7 +409,7 @@ impl crate::RecipeState {
         &mut self,
         level: u32,
         good: u32,
-        amount: &crate::switching::Fraction,
+        amount: &crate::fractions::Fraction,
     ) -> Option<u64> {
         let mut next = self
             .monthly_containers
@@ -531,7 +531,7 @@ mod tests {
 
     #[test]
     fn ck519_recipe_rounding_accepts_wide_integer_fractions() {
-        let a = crate::switching::Fraction::ratio(u128::MAX - 1, u128::MAX);
+        let a = crate::fractions::Fraction::ratio(u128::MAX - 1, u128::MAX);
         let value = a.mul(&a);
         assert!(value.denominator.to_u128().is_none());
         let mut carry = MonthlyRound::default();

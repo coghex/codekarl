@@ -2,6 +2,10 @@
 
 use super::{BTreeMap, Hours, Leg, Mode, Rules, whole};
 
+/// The most units of one good a plan may take, bring back or carry as supplies: with a good's smallest weight a cart's load is far
+/// below it, and it bounds the search for what fits (11c.2 rule 5) to a few million amounts at the most.
+pub(crate) const MOST_UNITS: u64 = 1 << 22;
+
 /// What a vehicle in an expedition is: its number, its kind and the hours of travel it has worn since its last unit of wear.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExpeditionVehicle {
@@ -76,7 +80,7 @@ pub struct Group {
     pub pop: u32,
     /// How many.
     pub count: u64,
-    /// The building each is taken from, as in [`crate::trade::Hands`]: their absence is counted against it.
+    /// The building each is taken from, as in [`crate::trade_data::Hands`]: their absence is counted against it.
     pub by_building: Vec<(u32, u64)>,
     /// Sex, held job and condition memberships of these people.
     pub rows: Vec<crate::away::AwayRow>,
@@ -187,19 +191,19 @@ pub struct Assigned {
 }
 
 /// A carrier with what it has room for.
-pub(super) struct Room {
-    pub(super) weight_g: u128,
-    pub(super) space_ml: u128,
+pub(crate) struct Room {
+    pub(crate) weight_g: u128,
+    pub(crate) space_ml: u128,
 }
 
 /// A kind of thing to place: so many identical units that each weigh and take up so much. Vehicles come first, then animals, then
 /// goods (`rank`), each by decreasing space, then decreasing weight, then `key` (kind order and number, or the good's order).
-pub(super) struct Item {
-    pub(super) rank: u8,
-    pub(super) space_ml: u128,
-    pub(super) weight_g: u128,
-    pub(super) key: usize,
-    pub(super) units: u64,
+pub(crate) struct Item {
+    pub(crate) rank: u8,
+    pub(crate) space_ml: u128,
+    pub(crate) weight_g: u128,
+    pub(crate) key: usize,
+    pub(crate) units: u64,
 }
 
 impl Item {
@@ -215,7 +219,7 @@ impl Item {
 
 /// Puts `units` of an item into the first carrier of `rooms` that has room for each, as many as fit before the next, in whole units.
 /// Returns the carrier each batch went to as `(carrier, units)`, or `None` if some unit has no carrier.
-pub(super) fn first_fit(rooms: &mut [Room], item: &Item) -> Option<Vec<(usize, u64)>> {
+pub(crate) fn first_fit(rooms: &mut [Room], item: &Item) -> Option<Vec<(usize, u64)>> {
     let mut left = u128::from(item.units);
     let mut batches = Vec::new();
     for (index, room) in rooms.iter_mut().enumerate() {
@@ -784,7 +788,7 @@ pub(crate) fn assign_market_load(
 }
 
 /// A moving vehicle's pace: its base pace times its load factor, rounded down, times its crew factor, rounded down (11c.2 rule 4).
-pub(super) fn vehicle_pace(
+pub(crate) fn vehicle_pace(
     rules: &Rules,
     kind: &crate::VehicleKind,
     mode: Mode,

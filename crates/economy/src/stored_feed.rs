@@ -159,7 +159,7 @@ fn unit_ticks(rules: &Rules, good: usize) -> Result<u64, DataError> {
 }
 
 /// The most whole units of a good that a home may have open. No load is larger, and what people bring to a new home comes nowhere near it.
-const MOST_UNITS: u64 = crate::expedition::MOST_UNITS;
+const MOST_UNITS: u64 = crate::trade_data::expedition::MOST_UNITS;
 
 /// Whose feed lies open in a building.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -458,10 +458,10 @@ pub(crate) fn left_of(
     shares: &[u64],
 ) -> Result<Vec<u128>, &'static str> {
     let Some(fed) = fed else {
-        return crate::swap::wide_shares(free, shares);
+        return crate::ownership_shares::wide_shares(free, shares);
     };
     let all = fed.values().map(|&units| u128::from(units)).sum::<u128>() + free;
-    let mut parts = crate::swap::wide_shares(all, shares)?;
+    let mut parts = crate::ownership_shares::wide_shares(all, shares)?;
     let mut lack = 0;
     for (&pop, &units) in fed {
         let part = parts.get_mut(pop as usize).ok_or("unknown owner")?;

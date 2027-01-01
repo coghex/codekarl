@@ -125,12 +125,12 @@ pub(crate) fn encode_signed(value: &ExactRatio, out: &mut Vec<u8>) -> Result<(),
     } else {
         value.clone()
     };
-    crate::expedition::encode_ratio(&magnitude, out)
+    crate::trade_data::expedition::encode_ratio(&magnitude, out)
 }
 
 pub(crate) fn decode_signed(input: &mut Reader<'_>) -> Result<ExactRatio, CanonicalError> {
     let negative = bool::decode(input)?;
-    let magnitude = crate::expedition::decode_ratio(input)?;
+    let magnitude = crate::trade_data::expedition::decode_ratio(input)?;
     if negative && magnitude == ExactRatio::ZERO {
         return Err(CanonicalError::BadTag {
             ty: "negative zero",

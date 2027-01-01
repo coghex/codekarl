@@ -4,7 +4,7 @@ use super::{
     BTreeMap, BuildingState, BuildingType, DataError, ExactRatio, Fraction, JointProjection,
     LandCounts, LevelRecord, Method, PlaceState, RecipeYield, Rules, SignedFraction, Usage,
     capacity_grounds, claims_after, goods_made, has_some, held_free, level_job_pools,
-    look_month_output, missing_data, new_level, takes,
+    look_month_output, missing_data, new_level, supplied,
 };
 use crate::ore_claims::{OreClaim, OreHolder};
 use crate::supply::Input;
@@ -238,19 +238,6 @@ fn recipe_year(
         ));
     }
     Ok(RecipeYear { herd, inputs, made })
-}
-
-/// How much a unit of `good` gives of an input of `method`, in the input's own units.
-pub(super) fn supplied(rules: &Rules, method: &Method, input: &Input, good: usize) -> Fraction {
-    if !takes(rules, method, input, good) {
-        return Fraction::default();
-    }
-    match input {
-        Input::Good(_) => Fraction::integer(1),
-        Input::Class { id, .. } | Input::BuildingClass(id) => {
-            Fraction::ratio(rules.goods[good].category_supplied(id, 1), 1000)
-        }
-    }
 }
 
 fn input_id(rules: &Rules, input: &Input) -> String {

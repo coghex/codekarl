@@ -574,7 +574,7 @@ pub fn validate_saved_claims(
         if let Some(land) = land
             && cuts
             && let Some((terrain, buildings)) =
-                crate::switching::overdrawn_ground(rules, place, land)
+                crate::free_ground::overdrawn_ground(rules, place, land)
                     .map_err(|error| format!("place {}: {error}", place.id))?
         {
             return Err(format!(

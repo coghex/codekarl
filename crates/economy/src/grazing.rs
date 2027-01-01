@@ -635,7 +635,7 @@ fn on_fields(
                 if let Some(need) = need(pasture.rules, Some(definition), species, &ground.terrain)
                 {
                     let row = asked
-                        .entry(crate::trade::convert(owner))
+                        .entry(crate::trade_data::convert(owner))
                         .or_insert_with(|| (ExactRatio::ZERO, Vec::new()));
                     row.0 += unfed * need;
                     row.1.push((number, species));

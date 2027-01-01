@@ -589,14 +589,14 @@ fn eat_other_animals(
             }
         }
         end_empty_jobs(place, pop);
-        let food = crate::trade::Need::Food;
-        let found = crate::trade::to_take_apart(rules, place, pop, food, missing)?;
+        let food = crate::trade_data::Need::Food;
+        let found = crate::trade_data::to_take_apart(rules, place, pop, food, missing)?;
         let Some(vehicle) = found.filter(|_| missing > 0) else {
             break;
         };
         let before = missing;
         let now = place.now.hours();
-        let (parts, mut team) = crate::trade::take_apart(rules, place, vehicle, food, now)?;
+        let (parts, mut team) = crate::trade_data::take_apart(rules, place, vehicle, food, now)?;
         ledger.count_taken_apart(&parts)?;
         for &species in &species_order {
             while missing > 0 && team[species].heads > 0 {
@@ -607,7 +607,7 @@ fn eat_other_animals(
                 missing = short(place)?;
             }
         }
-        crate::trade::let_go(rules, place, pop, team, now)?;
+        crate::trade_data::let_go(rules, place, pop, team, now)?;
         if missing == before {
             break;
         }

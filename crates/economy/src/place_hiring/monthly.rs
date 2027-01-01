@@ -169,7 +169,7 @@ fn fill_places_traced(
                         for id in place.buildings[building_index].employment[pop].jobs.keys() {
                             jobs.insert(
                                 id.clone(),
-                                crate::trade::held_job_counts(place, building_index, pop, id)?,
+                                crate::trade_data::held_job_counts(place, building_index, pop, id)?,
                             );
                         }
                     }
@@ -186,7 +186,7 @@ fn fill_places_traced(
                         &mut place.buildings[building_index],
                         spare,
                     );
-                    let moves = crate::switching::place_internal_for_days(
+                    let moves = crate::worker_settlement::place_internal_for_days(
                         rules,
                         prices,
                         &mut place.pops,
@@ -385,13 +385,13 @@ fn settle_vacated(
         .zip(before.places.par_iter())
         .enumerate()
         .map(|(index, (place, before))| {
-            let lost = crate::switching::LostJobs::between(before, place);
-            let day = crate::switching::Day {
+            let lost = crate::lost_jobs::LostJobs::between(before, place);
+            let day = crate::vacated_jobs::Day {
                 year: placement.year,
                 month: placement.month,
                 quality: placement.quality.get(&place.id),
             };
-            crate::switching::fill_vacated_jobs(
+            crate::vacated_jobs::fill_vacated_jobs(
                 rules,
                 place,
                 &lost,

@@ -330,7 +330,7 @@ fn small_expected_deaths(
 impl Canonical for ColdState {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
         self.cover_pm.encode(out)?;
-        crate::expedition::encode_ratio(&self.cold_day, out)?;
+        crate::trade_data::expedition::encode_ratio(&self.cold_day, out)?;
         for value in &self.icon_running {
             crate::food_energy::encode_saved_millionths(value, out)?;
         }
@@ -344,7 +344,7 @@ impl Canonical for ColdState {
     }
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
         let cover_pm = u16::decode(input)?;
-        let cold_day = crate::expedition::decode_ratio(input)?;
+        let cold_day = crate::trade_data::expedition::decode_ratio(input)?;
         let icon_running = [
             crate::food_energy::decode_saved_millionths(input)?,
             crate::food_energy::decode_saved_millionths(input)?,

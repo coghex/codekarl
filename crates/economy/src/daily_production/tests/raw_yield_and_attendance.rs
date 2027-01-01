@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn ck499_unpaid_work_keeps_exact_tools_across_reload() {
     use ck_sim::{Canonical, Reader};
-    let factor = crate::switching::Fraction::ratio(2, 3);
+    let factor = crate::fractions::Fraction::ratio(2, 3);
     for negative in [false, true] {
         let mut account = crate::bigint::Big::new(if negative { 10 } else { 0 });
         let mut basis = crate::daily_rounding::MonthlyRound::default();

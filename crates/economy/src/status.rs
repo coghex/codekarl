@@ -1,6 +1,6 @@
 //! Exact status components and deterministic placement of herd targets.
 
-use crate::switching::Fraction;
+use crate::fractions::Fraction;
 use ck_sim::{Canonical, CanonicalError, Reader};
 use serde::Deserialize;
 use std::cmp::{Ordering, Reverse};
@@ -464,7 +464,7 @@ pub(crate) fn sample_place(
         if id == "cattle" || id == "horses" {
             for (holding, heads) in holdings
                 .iter_mut()
-                .zip(crate::trade::in_harness(place, species))
+                .zip(crate::trade_data::in_harness(place, species))
                 .enumerate()
                 .map(|(pop, (holding, heads))| {
                     let loose = place.trade.offered(pop, species);

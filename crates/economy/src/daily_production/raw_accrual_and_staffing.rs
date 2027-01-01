@@ -141,7 +141,7 @@ pub fn weighted_suitability_exact(
     good: &str,
     fixed: bool,
     quality: Option<&crate::FarmlandQuality>,
-    factors: &[crate::switching::Fraction],
+    factors: &[crate::fractions::Fraction],
 ) -> Option<ck_sim::exact_ratio::ExactRatio> {
     weighted_exact_over(
         rules,
@@ -168,7 +168,7 @@ fn weighted_exact_over(
     good: &str,
     fixed: bool,
     quality: Option<&crate::FarmlandQuality>,
-    factors: &[crate::switching::Fraction],
+    factors: &[crate::fractions::Fraction],
     counts: impl Fn(&crate::LevelRecord) -> bool,
 ) -> Option<ck_sim::exact_ratio::ExactRatio> {
     use ck_sim::exact_ratio::ExactRatio as R;
@@ -179,7 +179,7 @@ fn weighted_exact_over(
     let method = definition.methods.get(method_index)?;
     let mut sum = R::ZERO;
     for (record, factor) in building.level_records.iter().zip(factors) {
-        if factor.cmp(&crate::switching::Fraction::integer(1)) == std::cmp::Ordering::Greater {
+        if factor.cmp(&crate::fractions::Fraction::integer(1)) == std::cmp::Ordering::Greater {
             return None;
         }
         if record.paused
@@ -434,7 +434,7 @@ pub fn accrue_raw_pooled_exact(
     quality_pm: &crate::FarmlandQuality,
     date: ck_sim::Date,
     crew: (&[crate::JobPool], &[u64], u64),
-    upkeep_factors: &[crate::switching::Fraction],
+    upkeep_factors: &[crate::fractions::Fraction],
     withheld: &ck_sim::exact_ratio::ExactRatio,
     opening_price: u64,
     work_share: Option<&ck_sim::exact_ratio::ExactRatio>,
@@ -901,7 +901,7 @@ pub fn herd_soft_limits(
             result.push(None);
             continue;
         };
-        let mut supported = crate::switching::Fraction::integer(0);
+        let mut supported = crate::fractions::Fraction::integer(0);
         for (pool, &filled) in pools.iter().zip(staffed_micro) {
             if pool.places == 0 {
                 if filled != 0 {
@@ -938,13 +938,13 @@ pub fn herd_soft_limits(
                     places = places.checked_add(count).ok_or_else(fail)?;
                 }
             }
-            let workers = crate::switching::Fraction::ratio(
+            let workers = crate::fractions::Fraction::ratio(
                 u128::from(filled),
                 u128::from(pool.places) * 1_000_000,
             );
             let contribution = workers
-                .mul(&crate::switching::Fraction::integer(u128::from(places)))
-                .mul(&crate::switching::Fraction::integer(u128::from(
+                .mul(&crate::fractions::Fraction::integer(u128::from(places)))
+                .mul(&crate::fractions::Fraction::integer(u128::from(
                     species.head_per_herder,
                 )));
             supported = supported.add(&contribution);
@@ -968,7 +968,7 @@ pub fn herd_soft_limits(
 pub fn save_shearing_work(
     definition: &crate::BuildingType,
     building: &mut crate::BuildingState,
-    work: &[Vec<(u32, crate::switching::Fraction)>],
+    work: &[Vec<(u32, crate::fractions::Fraction)>],
 ) -> Result<(), crate::DataError> {
     let fail = || crate::missing_data("production.shearing".into(), "invalid daily shear work");
     if work.len() != definition.methods.len() {
@@ -989,7 +989,7 @@ pub fn save_shearing_work(
         }
         if work[index]
             .iter()
-            .any(|(_, days)| *days != crate::switching::Fraction::integer(0))
+            .any(|(_, days)| *days != crate::fractions::Fraction::integer(0))
             && method
                 .recipes
                 .iter()

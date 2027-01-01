@@ -308,7 +308,7 @@ impl ck_sim::Canonical for ProductionValueRing {
             year.encode(out)?;
             month.encode(out)?;
         }
-        crate::expedition::encode_ratio(&self.current_milli, out)
+        crate::trade_data::expedition::encode_ratio(&self.current_milli, out)
     }
     fn decode(input: &mut ck_sim::Reader<'_>) -> Result<Self, ck_sim::CanonicalError> {
         let ring = Self {
@@ -318,7 +318,7 @@ impl ck_sim::Canonical for ProductionValueRing {
             } else {
                 None
             },
-            current_milli: crate::expedition::decode_ratio(input)?,
+            current_milli: crate::trade_data::expedition::decode_ratio(input)?,
         };
         if ring.months.len() > 12
             || ring

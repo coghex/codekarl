@@ -199,7 +199,7 @@ pub(crate) fn earnings(
 ) -> Result<Earnings, DataError> {
     let rules = frame.rules;
     let prices = frame.prices;
-    let def = crate::switching::definition(rules, building)?;
+    let def = crate::staffed_production::definition(rules, building)?;
     crate::to_order::refuse_real(def, &building.level_records);
     let working = building
         .level_records
@@ -257,7 +257,7 @@ pub(crate) fn earnings(
             scaled[good] = Fraction::from_nonnegative_rational(&amount)
                 .unwrap_or_else(|| Fraction::integer(0));
         }
-        crate::switching::add_weight_byproducts(rules, method, &mut scaled)?;
+        crate::forecast::monthly_forecasts::add_weight_byproducts(rules, method, &mut scaled)?;
         for (good, amount) in scaled.iter().enumerate() {
             if amount.numerator != crate::switching::Big::default() {
                 *made[at].entry(good).or_insert_with(zero) += as_rational(amount);

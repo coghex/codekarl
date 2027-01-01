@@ -1,7 +1,7 @@
 //! Canonical encoding and decoding of trade state.
 
+use super::expedition::{Expedition, Plan};
 use super::{Hands, Job, JobKind, Look, PlaceTrade, TradeCounters, Trip, Vehicle};
-use crate::expedition::{Expedition, Plan};
 use ck_sim::{Canonical, CanonicalError, Reader, encode_length};
 use std::collections::BTreeMap;
 

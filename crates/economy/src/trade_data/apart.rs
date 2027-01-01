@@ -3,7 +3,7 @@
 use ck_sim::{Canonical, CanonicalError, Reader, encode_length};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Job, JobKind, TradeCounters, Vehicle, lifecycle::give_up, recovered};
+use super::{Job, JobKind, TradeCounters, Vehicle, give_up, recovered, vehicle_price};
 use crate::{
     DataError, PlaceState, Rules,
     herd_condition::{self, Conditions, HerdTransfer},
@@ -62,7 +62,7 @@ impl Canonical for TakenApart {
 }
 
 /// Whether these can be the vehicles that were taken apart at a place by the hour `now`, of `issued` numbers.
-pub(super) fn valid_taken_apart(rules: &Rules, place: &PlaceState, issued: u64, now: u64) -> bool {
+pub(crate) fn valid_taken_apart(rules: &Rules, place: &PlaceState, issued: u64, now: u64) -> bool {
     let taken = &place.trade.taken_apart;
     let there = |number| {
         let mut vehicles = place.trade.vehicles.iter();
@@ -143,7 +143,7 @@ pub(crate) fn to_take_apart(
         if lacks == gap {
             continue;
         }
-        let cost = crate::choose::vehicle_price(rules, place, vehicle.kind as usize)?;
+        let cost = vehicle_price(rules, place, vehicle.kind as usize)?;
         let rank = (lacks, cost, vehicle.number);
         if best.is_none_or(|(least, _)| rank < least) {
             best = Some((rank, index));

@@ -168,7 +168,7 @@ fn pools(
         if !wanted(index) {
             continue;
         }
-        let used = crate::switching::ground_use(rules, place)?;
+        let used = crate::ground_capacity::ground_use(rules, place)?;
         for (terrain, &cells) in &land.land_cells {
             let fertility = land.fertility_pm.get(terrain).copied().unwrap_or(0);
             if cells == 0 || fertility == 0 || grazing::suits(rules, terrain) == 0 {

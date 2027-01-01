@@ -328,7 +328,7 @@ pub(crate) fn spoil_place(
 /// Advance the isolated expedition holdings by one daily spoilage step.
 pub(crate) fn spoil_expedition(
     rules: &crate::Rules,
-    trip: &mut crate::expedition::Expedition,
+    trip: &mut crate::trade_data::expedition::Expedition,
 ) -> Result<Vec<crate::daily_ledger::SpoilageEntry>, crate::DataError> {
     use crate::daily_ledger::{SpoilageEntry, SpoilageHolding};
     let fail = || {

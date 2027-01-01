@@ -1,24 +1,30 @@
 //! Occupied ground, capacity and placement of candidate levels.
 
-use super::{
-    BTreeMap, BuildingState, BuildingType, DataError, LandCounts, LevelRecord, Method, PlaceState,
-    Rules, WantedBase, choose_terrain, cutting_reach, definition, joint_budget, missing_data,
-    own_cells, own_ground_across, own_ground_fits, planned_cuts, planned_ore_claims,
-    release_saved_sources, wanted_base_under,
-};
+use std::collections::BTreeMap;
+
 use crate::ore_claims::free_ground::{CutGround, OutsideReach};
 use crate::ore_claims::{OreReach, OutsideCell};
+use crate::{
+    BuildingState, BuildingType, DataError, LandCounts, LevelRecord, Method, PlaceState, Rules,
+    choose_terrain,
+    free_ground::{
+        cutting_reach, joint_budget, own_cells, own_ground_across, own_ground_fits, planned_cuts,
+        planned_ore_claims, release_saved_sources,
+    },
+    missing_data,
+    staffed_production::definition,
+};
 
 /// What the place's levels use, counted once for a look: the field room each ground gives up to usable-land levels (in
 /// thousandths) and the cells each terrain gives up to forest and bog levels, whatever their methods are called. A level that is
 /// tried leaves out its own.
 #[derive(Clone)]
-pub(super) struct Usage {
-    pub(super) by_ground: BTreeMap<String, u64>,
-    pub(super) cells: BTreeMap<String, u64>,
-    pub(super) materials: BTreeMap<String, u64>,
+pub(crate) struct Usage {
+    pub(crate) by_ground: BTreeMap<String, u64>,
+    pub(crate) cells: BTreeMap<String, u64>,
+    pub(crate) materials: BTreeMap<String, u64>,
     /// The free forest and bog in the place's reach, found at most once for a look.
-    pub(super) free: std::sync::Arc<[std::sync::OnceLock<Vec<OutsideCell>>; 2]>,
+    pub(crate) free: std::sync::Arc<[std::sync::OnceLock<Vec<OutsideCell>>; 2]>,
 }
 
 /// What a place's levels claim of its own land: fertility in thousandths and cells cut, by terrain.
@@ -37,17 +43,17 @@ pub(crate) fn ground_use(rules: &Rules, place: &PlaceState) -> Result<GroundUse,
 }
 
 /// The cells a forest or bog level takes.
-pub(super) fn cells_of(method: &Method) -> u64 {
+pub(crate) fn cells_of(method: &Method) -> u64 {
     u64::from(method.cells_per_level.unwrap_or(1))
 }
 
 impl Usage {
-    pub(super) fn new(rules: &Rules, place: &PlaceState) -> Result<Self, DataError> {
+    pub(crate) fn new(rules: &Rules, place: &PlaceState) -> Result<Self, DataError> {
         Self::of(rules, &place.buildings)
     }
 
     /// What the levels of these buildings use.
-    pub(super) fn of(rules: &Rules, buildings: &[BuildingState]) -> Result<Self, DataError> {
+    pub(crate) fn of(rules: &Rules, buildings: &[BuildingState]) -> Result<Self, DataError> {
         let mut usage = Self {
             by_ground: BTreeMap::new(),
             cells: BTreeMap::new(),
@@ -64,7 +70,7 @@ impl Usage {
     }
 
     /// Count what one more level uses.
-    pub(super) fn add(&mut self, def: &BuildingType, method: &Method, record: &LevelRecord) {
+    pub(crate) fn add(&mut self, def: &BuildingType, method: &Method, record: &LevelRecord) {
         if method.herding.is_some() {
             if let Some(ground) = &record.ground {
                 *self.by_ground.entry(ground.clone()).or_default() +=
@@ -93,7 +99,7 @@ impl Usage {
     }
 
     /// The free cells of a kind in the place's reach, nearest first, whoever holds them.
-    pub(super) fn free_cells(
+    pub(crate) fn free_cells(
         &self,
         place: &OreReach,
         ground: CutGround,
@@ -107,85 +113,6 @@ impl Usage {
     }
 }
 
-/// A read-only place snapshot shared only until a switch changes that place.
-pub(super) struct PlaceLookContext {
-    pub(super) quality: crate::FarmlandQuality,
-    pub(super) base: WantedBase,
-    pub(super) usage: Usage,
-    pub(super) eligibility: Option<(u16, u8)>,
-    /// Keep the state each candidate would leave in the look (CK-541 §3.3).
-    pub(super) collect_after: bool,
-}
-
-impl PlaceLookContext {
-    /// In play, with the place's latitude, the households' wants begin with what their bodies are short of.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "The wants rest on the place, its ground, its day and its sky."
-    )]
-    pub(super) fn new(
-        rules: &Rules,
-        place: &PlaceState,
-        land: &LandCounts,
-        jobs: &BTreeMap<String, u64>,
-        month: u8,
-        year: Option<u16>,
-        prices: &[u64],
-        latitude_e4: Option<i32>,
-    ) -> Result<Self, DataError> {
-        let book = crate::contracts::ContractBook::default();
-        Self::under(
-            rules,
-            place,
-            land,
-            jobs,
-            month,
-            year,
-            prices,
-            latitude_e4,
-            &book,
-        )
-    }
-
-    /// The same for a place whose estates hold what `book` says.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "The wants rest on the place, its ground, its day and its sky."
-    )]
-    pub(super) fn under(
-        rules: &Rules,
-        place: &PlaceState,
-        land: &LandCounts,
-        jobs: &BTreeMap<String, u64>,
-        month: u8,
-        year: Option<u16>,
-        prices: &[u64],
-        latitude_e4: Option<i32>,
-        book: &crate::contracts::ContractBook,
-    ) -> Result<Self, DataError> {
-        let quality = crate::FarmlandQuality::of(land)?;
-        let base = wanted_base_under(
-            rules,
-            place,
-            jobs,
-            month,
-            &quality,
-            year.unwrap_or(1).max(1),
-            prices,
-            latitude_e4,
-            book,
-        )?;
-        let usage = Usage::new(rules, place)?;
-        Ok(Self {
-            quality,
-            base,
-            usage,
-            eligibility: year.map(|year| (year, month)),
-            collect_after: false,
-        })
-    }
-}
-
 /// Choose each destination after releasing all sources and reserving each earlier destination.
 #[expect(
     clippy::too_many_lines,
@@ -195,7 +122,7 @@ impl PlaceLookContext {
     clippy::too_many_arguments,
     reason = "The room left and the quality of the whole ground are separate figures."
 )]
-pub(super) fn capacity_grounds(
+pub(crate) fn capacity_grounds(
     rules: &Rules,
     def: &BuildingType,
     land: &LandCounts,
@@ -350,7 +277,7 @@ pub(super) fn capacity_grounds(
     grounds
 }
 
-pub(super) fn free_capacity(
+pub(crate) fn free_capacity(
     def: &BuildingType,
     building: &BuildingState,
 ) -> Result<u64, DataError> {
@@ -378,7 +305,7 @@ pub(super) fn free_capacity(
     clippy::too_many_arguments,
     reason = "Outer none means no room, inner none a valid sea method; room and quality are separate figures."
 )]
-pub(super) fn target_ground(
+pub(crate) fn target_ground(
     rules: &Rules,
     place: &PlaceState,
     land: &LandCounts,

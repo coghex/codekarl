@@ -1,8 +1,7 @@
 //! Saved trade state and vehicle validation.
 
-use super::{JobKind, Vehicle};
+use super::{JobKind, MOST_DAYS_AWAY, Vehicle, last_hour};
 use crate::{DataError, EconomyState, Rules, missing_data};
-use ck_sim::{Date, GameTime};
 
 /// Whether a vehicle is made of what its kind asks for, and has no more animals and fleece than its team can have.
 fn valid_make(rules: &Rules, vehicle: &Vehicle) -> bool {
@@ -22,21 +21,6 @@ fn valid_make(rules: &Rules, vehicle: &Vehicle) -> bool {
             .zip(&team)
             .all(|(have, most)| have <= most)
         && vehicle.fleece.iter().all(wool)
-}
-
-/// The most person-days a building's pop can have been away between two paydays: 31 days of 2^32 people.
-pub(crate) const MOST_DAYS_AWAY: u64 = 31 << 32;
-
-/// The last hour the game calendar reaches: 23:00 on 31 December 9999.
-pub(crate) fn last_hour() -> u64 {
-    GameTime::from_date(Date {
-        year: 9999,
-        month: 12,
-        day: 31,
-        hour: 23,
-    })
-    .expect("the last hour of the calendar is a date")
-    .hours()
 }
 
 /// Refuses a saved economy whose vehicles, jobs, hands and days away are outside their domains (CK-431): a same-build save is read by
@@ -84,7 +68,7 @@ fn validate_trade(
             "the next vehicle or job number cannot be issued",
         ));
     }
-    super::market_report::validate_market_reports(rules, state)?;
+    crate::trade_data::validate_market_reports(rules, state)?;
     crate::herd_condition::validate(rules, state, saved)?;
     let mut vehicle_numbers = std::collections::BTreeSet::new();
     let mut job_numbers = std::collections::BTreeSet::new();
@@ -113,7 +97,7 @@ fn validate_trade(
                 ));
             }
         }
-        if !super::apart::valid_taken_apart(rules, place, state.trade.vehicles, now) {
+        if !crate::trade_data::valid_taken_apart(rules, place, state.trade.vehicles, now) {
             return Err(refuse(
                 "taken_apart".to_owned(),
                 "names vehicles that cannot have been taken apart",

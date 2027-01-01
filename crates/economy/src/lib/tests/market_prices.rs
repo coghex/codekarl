@@ -657,7 +657,7 @@ fn day_one_price_movement_keeps_payday_settlement_offers_and_hiring_consistent()
     // if offers used opening prices while afternoon monthly hiring checked moved prices).
     let mut opening_check = place.clone();
     let quality = FarmlandQuality::uniform(rules.fertility_reference_pm);
-    switching::commit_wage_offers_for_days(
+    wage_offers::commit_wage_offers_for_days(
         &rules,
         &mut opening_check,
         None,

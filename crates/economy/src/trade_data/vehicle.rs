@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{Job, JobKind, PlaceTrade, VehicleKind};
+use super::{Job, JobKind, PlaceTrade, VehicleKind, good_index};
 use crate::{
     DataError, PlaceState, Rules,
     herd_condition::{Conditions, Group, HerdTransfer},
@@ -114,7 +114,7 @@ impl VehicleKind {
                     let least = priced.min().map(|(_, good, units)| (good, units));
                     least.or_else(named).ok_or_else(none)?
                 }
-                (None, Some(good)) => (super::good_index(rules, good)?, input.amount.into()),
+                (None, Some(good)) => (good_index(rules, good)?, input.amount.into()),
                 (None, None) => return Err(none()),
             };
             let units = u64::try_from(units).map_err(|_| none())?;
@@ -287,6 +287,50 @@ pub(crate) fn is_here(place: &PlaceState, good: usize) -> bool {
     let some = |stock: &[u64]| stock.get(good).is_some_and(|units| *units > 0);
     place.buildings.iter().any(|building| some(&building.stock))
         || place.pops.iter().any(|pop| some(&pop.stock))
+}
+
+/// A vehicle's price once: its inputs and its animal at home prices, with no wages (the opening's ranking, r141). No animal is chosen
+/// for it yet, so it counts as a healthy one.
+pub(crate) fn vehicle_price(
+    rules: &Rules,
+    place: &PlaceState,
+    kind: usize,
+) -> Result<i128, DataError> {
+    let price = |good: usize| u128::from(place.prices_milli[good]);
+    let definition = &rules.vehicles[kind];
+    let mut cost = 0_i128;
+    for input in &definition.inputs {
+        let (good, units) = match (&input.category, &input.good) {
+            (Some(category), _) => {
+                let mut best: Option<(u128, usize, u128)> = None;
+                for (index, item) in rules.goods.iter().enumerate() {
+                    let Some(units) = item.units_for_category(category, input.amount) else {
+                        continue;
+                    };
+                    let value = units.saturating_mul(price(index));
+                    if best.is_none_or(|(least, _, _)| value < least) {
+                        best = Some((value, index, units));
+                    }
+                }
+                let Some((_, index, units)) = best else {
+                    return Ok(i128::MAX);
+                };
+                (index, units)
+            }
+            (None, Some(good)) => (good_index(rules, good)?, u128::from(input.amount)),
+            (None, None) => return Ok(i128::MAX),
+        };
+        cost = cost
+            .saturating_add(i128::try_from(units.saturating_mul(price(good))).unwrap_or(i128::MAX));
+    }
+    for animal in &definition.animals {
+        let good = good_index(rules, &animal.species)?;
+        cost = cost.saturating_add(
+            i128::try_from(u128::from(animal.count).saturating_mul(price(good)))
+                .unwrap_or(i128::MAX),
+        );
+    }
+    Ok(cost)
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! Structural transitions, repair work, and reconciliation at payday.
 
 use super::*;
+use crate::structural_month::structural_month;
 
 #[test]
 fn ck499_structural_month_applies_unmet_upkeep_and_reconciles() {
@@ -267,7 +268,7 @@ fn ck499_repair_quota_sizes_dairy_reservation_and_carcass() {
         .number;
     assert_eq!(
         morning[farm].herd_nominal[&butcher_level]["beef"],
-        crate::switching::Fraction::integer(118_800)
+        crate::fractions::Fraction::integer(118_800)
     );
     let preview = morning[farm].herd_preview.as_ref().unwrap();
     assert_eq!(preview.herds[cattle], 14);
@@ -609,7 +610,7 @@ fn ck459_a_strong_crew_on_a_repair_day_keeps_raw_and_recipe_on_one_pool() {
         Some(&[Some(exact_days.clone())]),
     )
     .expect("a strong crew's scaled post-repair days above the nominal places are valid");
-    let share = crate::switching::Fraction::ratio(19, 20);
+    let share = crate::fractions::Fraction::ratio(19, 20);
     assert_eq!(
         repaired[farm].level_work[butter][0].1,
         strong[farm].level_work[butter][0].1.mul(&share),

@@ -216,7 +216,7 @@ pub fn run_daily_economy_with_degree_hours(
         let time = noon
             .checked_add(offset)
             .ok_or_else(|| missing_data("supper.clock".into(), "day exceeds clock"))?;
-        if time > crate::trade::last_hour() {
+        if time > crate::trade_data::last_hour() {
             break;
         }
         let hour = ck_sim::GameTime::from_hours(time)

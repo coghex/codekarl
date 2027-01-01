@@ -309,7 +309,7 @@ fn labour_attendance_output_zero_wages_save_reload_death_switch_and_exclusions()
     let place_id_snap = switch_state.places[0].id.clone();
     let when_day7 = GameTime::from_date(date(768, 9, 7)).unwrap();
     let place = &mut switch_state.places[0];
-    crate::switching::settle_sex_jobs(
+    crate::worker_settlement::settle_sex_jobs(
         &rules,
         &prices,
         &mut place.pops,
@@ -378,12 +378,12 @@ fn labour_attendance_output_zero_wages_save_reload_death_switch_and_exclusions()
         1
     );
     assert_eq!(
-        crate::trade::free_hand_count(&only_one.places[0], 1).unwrap(),
+        crate::trade_data::free_hand_count(&only_one.places[0], 1).unwrap(),
         0,
         "trade jobs and expedition dispatch see 0 available hands when only adult is a labour worker"
     );
     assert!(
-        crate::trade::plan_reserve_hands(&rules, &only_one.places[0], 1, 1).is_err(),
+        crate::trade_data::plan_reserve_hands(&rules, &only_one.places[0], 1, 1).is_err(),
         "select_hands refuses to draft a labour worker when no non-labour adult is available"
     );
     // With 1 labour worker + 1 free adult, only the 1 free adult can be reserved (never the labour worker).
@@ -394,17 +394,17 @@ fn labour_attendance_output_zero_wages_save_reload_death_switch_and_exclusions()
         1
     );
     assert_eq!(
-        crate::trade::free_hand_count(&one_plus_one.places[0], 1).unwrap(),
+        crate::trade_data::free_hand_count(&one_plus_one.places[0], 1).unwrap(),
         1
     );
     let (by_building, rows) =
-        crate::trade::plan_reserve_hands(&rules, &one_plus_one.places[0], 1, 1).unwrap();
+        crate::trade_data::plan_reserve_hands(&rules, &one_plus_one.places[0], 1, 1).unwrap();
     assert!(
         by_building.is_empty(),
         "only the free adult is taken, not the labour worker"
     );
     assert_eq!(rows.iter().map(|r| r.count).sum::<u64>(), 1);
-    assert!(crate::trade::plan_reserve_hands(&rules, &one_plus_one.places[0], 1, 2).is_err());
+    assert!(crate::trade_data::plan_reserve_hands(&rules, &one_plus_one.places[0], 1, 2).is_err());
 }
 
 #[test]

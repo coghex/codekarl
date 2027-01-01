@@ -9,8 +9,8 @@ use super::{DataError, Order, Task, ToOrder, fail};
 use crate::{
     BTreeMap, BuildingState, BuildingType, LiveCaps, PlaceState, PopState, RecipeState, Rules,
     daily_recipe::{MorningPlan, Plan},
+    fractions::Fraction,
     stock_receipts::{HomeSize, ProjectedStock, pop_store_accepts},
-    switching::Fraction,
 };
 
 /// The store of a home as it will be once what is on its way has come.

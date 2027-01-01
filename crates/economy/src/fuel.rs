@@ -940,15 +940,16 @@ pub(super) fn draw_and_burn_with_locks(
     )?;
     // With nothing else left to burn today, a home burns the wood of its vehicles, one after the other (CK-882).
     while balance < need {
-        let fire = crate::trade::Need::Fire;
-        let found = crate::trade::to_take_apart(rules, place, pop_index, fire, need - balance)?;
+        let fire = crate::trade_data::Need::Fire;
+        let found =
+            crate::trade_data::to_take_apart(rules, place, pop_index, fire, need - balance)?;
         let Some(vehicle) = found else {
             break;
         };
         let now = place.now.hours();
-        let (parts, team) = crate::trade::take_apart(rules, place, vehicle, fire, now)?;
+        let (parts, team) = crate::trade_data::take_apart(rules, place, vehicle, fire, now)?;
         ledger.count_taken_apart(&parts)?;
-        crate::trade::let_go(rules, place, pop_index, team, now)?;
+        crate::trade_data::let_go(rules, place, pop_index, team, now)?;
         open_for_fire(
             rules,
             place,

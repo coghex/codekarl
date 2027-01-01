@@ -667,7 +667,7 @@ fn the_boats_of_lost_levels_go_to_the_owners_kind_of_pop() {
         // Each owes a wear many times over (CK-741).
         record.boat_wear.days = crate::boat_wear::tests::part(9_000 + u128::from(cell), 1);
     }
-    let mut counters = crate::trade::TradeCounters {
+    let mut counters = crate::trade_data::TradeCounters {
         vehicles: 7,
         ..Default::default()
     };
@@ -744,7 +744,7 @@ fn a_level_that_becomes_a_field_gives_its_boat_up() {
     let level = &place.buildings[0].level_records[0];
     assert_eq!((level.method, level.boat), (0, None));
     let before = place.trade.vehicles.len();
-    let mut counters = crate::trade::TradeCounters::default();
+    let mut counters = crate::trade_data::TradeCounters::default();
     crate::trade::give_freed_boats(&rules, std::slice::from_mut(&mut place), &mut counters)
         .unwrap();
     assert_eq!(place.trade.vehicles.len(), before + 1);

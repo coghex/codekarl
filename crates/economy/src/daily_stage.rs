@@ -30,10 +30,8 @@ pub(crate) use morning_planning::plan_place_morning_with_exact;
 pub(crate) use morning_planning::work_evening;
 pub(crate) use work_to_order::work_orders;
 
-pub use production_ledger::StructuralMonth;
 pub(crate) use production_ledger::add_production;
 pub(crate) use production_ledger::production_snapshots;
-pub use production_ledger::structural_month;
 
 pub use raw_place::PreparedDailyInputs;
 pub use raw_place::RawBuildingDay;

@@ -396,10 +396,21 @@ pub fn draw_place_structural_materials(
     Ok(PlaceStructuralMaterials { values, opened })
 }
 
+/// Exact, already-valued upkeep outcome for one standing building.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StructuralUpkeepOutcome {
+    /// Fraction of upkeep value that was not supplied.
+    pub unmet: ck_sim::exact_ratio::ExactRatio,
+    /// Fraction of the tools requirement supplied with iron tools.
+    pub iron: ck_sim::exact_ratio::ExactRatio,
+    /// Fraction of the tools requirement that a stone and a stick from the ground stood in for.
+    pub makeshift: ck_sim::exact_ratio::ExactRatio,
+}
+
 /// Fully valued monthly upkeep and its whole-unit openings for one place.
 pub struct PreparedStructuralUpkeep {
     /// Outcomes in building order; ruins with no capacity have no outcome.
-    pub outcomes: Vec<Option<crate::switching::StructuralUpkeepOutcome>>,
+    pub outcomes: Vec<Option<StructuralUpkeepOutcome>>,
     /// Whole goods opened for materials and tools in rules order.
     pub opened: Vec<u64>,
 }
@@ -472,7 +483,7 @@ pub fn prepare_place_structural_upkeep(
             .map_err(|_| fail())?
             .ok_or_else(fail)?;
         crate::workshop_earnings::upkeep(&mut staged.buildings[index], &value.bought())?;
-        outcomes.push(Some(crate::switching::StructuralUpkeepOutcome {
+        outcomes.push(Some(StructuralUpkeepOutcome {
             unmet: value.unmet(),
             iron,
             makeshift,
@@ -548,10 +559,10 @@ impl ck_sim::Canonical for UpkeepPrepaid {
                 tag: 0,
             });
         }
-        crate::expedition::encode_ratio(&self.0, out)
+        crate::trade_data::expedition::encode_ratio(&self.0, out)
     }
     fn decode(input: &mut ck_sim::Reader<'_>) -> Result<Self, ck_sim::CanonicalError> {
-        let value = crate::expedition::decode_ratio(input)?;
+        let value = crate::trade_data::expedition::decode_ratio(input)?;
         if value >= ck_sim::exact_ratio::ExactRatio::ONE {
             return Err(ck_sim::CanonicalError::BadTag {
                 ty: "upkeep prepaid",

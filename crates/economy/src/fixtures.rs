@@ -101,12 +101,12 @@ pub struct ClippedWay {
     /// The nodes it runs between.
     pub nodes: (u64, u64),
     /// Its legs, with their keys and tide gates.
-    pub legs: Vec<super::expedition::Leg>,
+    pub legs: Vec<super::trade_data::expedition::Leg>,
 }
 
 /// The way `name` as the `clipper` ("exact" or "whole") makes it, from the record.
 pub fn clipped_way(name: &str, clipper: &str) -> ClippedWay {
-    use super::expedition::{Delays, Hours, Leg, Mode, Speed, Term};
+    use super::trade_data::expedition::{Delays, Hours, Leg, Mode, Speed, Term};
     use num_bigint::BigInt;
     use std::str::FromStr;
     let recorded = include_str!("clipped_boundary_ways.txt");
@@ -865,7 +865,7 @@ pub fn opening_forestry_estimate_milli(
                     .ok_or_else(|| {
                         crate::missing_data("fixture.forestry".into(), "unknown method")
                     })?;
-                let output = crate::switching::look_month_output(
+                let output = crate::forecast::joint_projection::look_month_output(
                     rules,
                     place,
                     &annual_only,
@@ -878,7 +878,7 @@ pub fn opening_forestry_estimate_milli(
                     13,
                 )?;
                 for good in crate::tools_goods(rules, method) {
-                    total += crate::switching::as_rational(&output[good]);
+                    total += crate::fractions::as_rational(&output[good]);
                 }
             }
         }

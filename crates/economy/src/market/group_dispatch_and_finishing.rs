@@ -179,9 +179,10 @@ fn pack_visitor(
         let bulk = |good: usize| u128::from(rules.goods[good].volume_ml.max(1));
         // Animals by what they fetch as they are (CK-881).
         let price = |good: usize| {
-            let pm = crate::expedition::species_of(rules, good).map_or(1000, |species| {
-                crate::herd_condition::price_pm(visit.cargo_conditions.points(species))
-            });
+            let pm = crate::trade_data::expedition::species_of(rules, good)
+                .map_or(1000, |species| {
+                    crate::herd_condition::price_pm(visit.cargo_conditions.points(species))
+                });
             crate::herd_condition::worth_at(prices[good].into(), pm)
         };
         (price(*b) * bulk(*a))
@@ -219,7 +220,7 @@ fn pack_visitor(
                 1,
             )
             .ok_or_else(|| missing_data("swap.spoilage".into(), "invalid cargo packing age"))?;
-        if let Some(species) = crate::expedition::species_of(rules, good) {
+        if let Some(species) = crate::trade_data::expedition::species_of(rules, good) {
             let animals = visit.cargo_herd(rules, species, good).take(take)?;
             let starved = Group {
                 species,
@@ -261,7 +262,7 @@ pub(crate) fn can_stay(
     if projected.expedition.gone {
         return Ok(false);
     }
-    if departure > crate::trade::last_hour() {
+    if departure > crate::trade_data::last_hour() {
         return Ok(true);
     }
     // The live visit has not yet committed today's market cargo into the trip.
@@ -279,8 +280,8 @@ pub(crate) fn can_stay(
         if hour % 24 == 12 {
             crate::spoilage::spoil_expedition(rules, &mut projected.expedition)?;
         }
-        if hour % 24 == crate::expedition::SUPPER {
-            crate::expedition::feed_one(rules, &mut projected.expedition, hour)?;
+        if hour % 24 == crate::food_expedition::SUPPER {
+            crate::food_expedition::feed_one(rules, &mut projected.expedition, hour)?;
         }
         if projected.expedition.gone {
             return Ok(false);
@@ -295,17 +296,17 @@ pub(crate) fn can_stay(
         std::mem::take(&mut projected.expedition.received_spoilage);
     projected.expedition.received_live.fill(0);
     projected.expedition.start_back(rules)?;
-    for hour in departure..=crate::trade::last_hour() {
+    for hour in departure..=crate::trade_data::last_hour() {
         if hour > departure && hour % 24 == 12 {
             crate::spoilage::spoil_expedition(rules, &mut projected.expedition)?;
         }
-        if hour % 24 == crate::expedition::SUPPER {
-            crate::expedition::feed_one(rules, &mut projected.expedition, hour)?;
+        if hour % 24 == crate::food_expedition::SUPPER {
+            crate::food_expedition::feed_one(rules, &mut projected.expedition, hour)?;
         }
         if projected.expedition.gone {
             return Ok(false);
         }
-        if crate::expedition::step(rules, &mut projected.expedition, hour)? {
+        if crate::trade_data::expedition::step(rules, &mut projected.expedition, hour)? {
             return Ok(true);
         }
     }

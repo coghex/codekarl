@@ -30,6 +30,7 @@ mod group_dispatch_and_finishing;
 mod group_market;
 mod opening_and_dispatch;
 mod own_supply;
+pub(crate) mod own_workshops;
 mod prices_and_days;
 mod repair_orders;
 

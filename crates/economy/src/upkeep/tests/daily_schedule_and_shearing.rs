@@ -401,14 +401,14 @@ fn ck519_shearing_month_uses_all_supplied_days_and_survives_reload() {
     month.add_day(6, 4000).unwrap();
     month.add_day(0, 0).unwrap();
     month
-        .add_work(&crate::switching::Fraction::ratio(1, 3))
+        .add_work(&crate::fractions::Fraction::ratio(1, 3))
         .unwrap();
     let mut bytes = Vec::new();
     month.encode(&mut bytes).unwrap();
     let loaded = ShearMonth::decode(&mut Reader::new(&bytes)).unwrap();
     assert_eq!(loaded, month);
     assert_eq!(loaded.factor_pm(), Some(800));
-    assert_eq!(loaded.work(), Some(crate::switching::Fraction::ratio(1, 3)));
+    assert_eq!(loaded.work(), Some(crate::fractions::Fraction::ratio(1, 3)));
     assert!(month.add_day(1, 2000).is_err());
     assert_eq!(month, loaded);
     assert_eq!(

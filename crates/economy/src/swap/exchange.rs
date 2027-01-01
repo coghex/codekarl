@@ -6,7 +6,6 @@ use crate::herd_condition::HerdTransfer;
 use crate::home_goods::HomeParts;
 use crate::{
     DataError, PlaceState, Rules, missing_data, pop_store_limits, receive_building, receive_pop,
-    trade,
 };
 
 /// What one side of a trade brings to the herds, where the first part of a key is set, and to the jobs, by index and species.
@@ -40,7 +39,9 @@ impl Exchange<'_> {
         // What the pop's jobs lack goes straight into their stockpiles, past the store, so it is room beyond the store's own (r5 3.4).
         Ok(self
             .store_room(place, pop, good_index)?
-            .saturating_add(u128::from(trade::lack_of(place, pop, good_index))))
+            .saturating_add(u128::from(crate::trade_data::lack_of(
+                place, pop, good_index,
+            ))))
     }
 
     /// The units of a good a pop's own store can take as it stands.
@@ -612,7 +613,7 @@ impl Exchange<'_> {
         let unaccepted = if let Some(building) = to_building {
             receive_building(self.rules, &mut place.buildings[building], good, units)?
         } else {
-            delivered = trade::deliver_good(place, pop, good, units);
+            delivered = crate::trade_data::deliver_good(place, pop, good, units);
             receive_pop(self.rules, &mut place.pops[pop], good, units - delivered)?
         };
         if unaccepted != 0 {

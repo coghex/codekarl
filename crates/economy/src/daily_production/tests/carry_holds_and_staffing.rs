@@ -130,7 +130,7 @@ fn ck499_raw_yield_uses_exact_level_factors_before_tick_floor() {
         &crate::FarmlandQuality::uniform(1000),
         date,
         (&pools, &staffed, 1000),
-        &[crate::switching::Fraction::ratio(4, 5)],
+        &[crate::fractions::Fraction::ratio(4, 5)],
         &R::ZERO,
         1000,
         None,
@@ -153,7 +153,7 @@ fn ck499_raw_yield_uses_exact_level_factors_before_tick_floor() {
         &crate::FarmlandQuality::uniform(1000),
         date,
         (&pools, &staffed, 1000),
-        &[crate::switching::Fraction::ratio(1, 1)],
+        &[crate::fractions::Fraction::ratio(1, 1)],
         &R::ZERO,
         1000,
         None,
@@ -204,7 +204,7 @@ fn ck499_weighted_raw_suitability_keeps_exact_tool_factors() {
         "oats",
         false,
         None,
-        &[crate::switching::Fraction::ratio(2, 3)],
+        &[crate::fractions::Fraction::ratio(2, 3)],
     )
     .unwrap();
     assert_eq!(exact, R::new(num_bigint::BigInt::from(full) * 2, 3.into()));
@@ -300,13 +300,13 @@ fn ck519_shearing_work_keeps_daily_fraction_until_payday() {
     let mut work = vec![Vec::new(); definition.methods.len()];
     work[method].push((
         building.level_records[0].number,
-        crate::switching::Fraction::ratio(2, 3),
+        crate::fractions::Fraction::ratio(2, 3),
     ));
     crate::daily_production::save_shearing_work(definition, building, &work).unwrap();
     crate::daily_production::save_shearing_work(definition, building, &work).unwrap();
     assert_eq!(
         building.level_records[0].shear_month.work(),
-        Some(crate::switching::Fraction::ratio(4, 3))
+        Some(crate::fractions::Fraction::ratio(4, 3))
     );
 }
 

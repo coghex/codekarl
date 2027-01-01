@@ -1,6 +1,6 @@
 //! Local employment.
 
-use super::{DataError, PlaceState, Rules, building_job_pools, missing_data, trade, wages};
+use super::{DataError, PlaceState, Rules, building_job_pools, missing_data, wages};
 
 #[cfg(test)]
 use super::{
@@ -121,7 +121,12 @@ pub(super) fn fill_monthly_hiring(
                     missing_data("wages.minimum".into(), "minimum wage cannot be computed")
                 })?;
                 if offer < minimum {
-                    let held = trade::held_job_counts(place, building_index, pop, &pool.job.id)?;
+                    let held = crate::trade_data::held_job_counts(
+                        place,
+                        building_index,
+                        pop,
+                        &pool.job.id,
+                    )?;
                     let held_total = held.men.checked_add(held.women).ok_or_else(|| {
                         missing_data("employment.jobs".into(), "held people overflow")
                     })?;

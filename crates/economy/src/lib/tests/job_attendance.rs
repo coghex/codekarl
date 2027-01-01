@@ -119,11 +119,11 @@ fn trade_hands_leave_ordinary_jobs_before_management() {
     let employment = &mut place.buildings[0].employment[0];
     employment.jobs = BTreeMap::from([("steward".into(), 1), ("field_hands".into(), 2)]);
     employment.workers = 3;
-    assert_eq!(trade::hand_buildings(&rules, place, 0, 2), [(0, 2)]);
+    assert_eq!(trade_data::hand_buildings(&rules, place, 0, 2), [(0, 2)]);
     let employment = &mut place.buildings[0].employment[0];
     employment.jobs.remove("field_hands");
     employment.workers = 1;
-    assert_eq!(trade::hand_buildings(&rules, place, 0, 1), [(0, 1)]);
+    assert_eq!(trade_data::hand_buildings(&rules, place, 0, 1), [(0, 1)]);
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn noons_charge_ordinary_jobs_and_the_payday_uses_those_days() {
     ];
     place.pops[0].employment[1] = farm.employment[0].clone();
     place.pops[1].employment[1] = Employment::default();
-    let buildings = trade::hand_buildings(&rules, place, 0, 1);
+    let buildings = trade_data::hand_buildings(&rules, place, 0, 1);
     assert_eq!(buildings, [(1, 1)]);
     place.trade.jobs.push(Job {
         number: 1,

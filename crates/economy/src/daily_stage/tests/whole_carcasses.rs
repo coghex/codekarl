@@ -1,7 +1,7 @@
 //! Butchers short of tools cut more slowly and take fewer animals, and every animal gives all its meat (CK-783).
 
 use super::*;
-use crate::switching::Fraction;
+use crate::fractions::Fraction;
 use ck_sim::{Canonical, Date};
 
 /// The work of a whole pig in the data, and here with a level's ten days of work in place of four pigs' work.

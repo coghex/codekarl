@@ -1,8 +1,8 @@
 //! Fresh food that levels give by the year, counted in the month it comes (CK-776 slice 4).
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
-use super::{BTreeMap, DataError, Fraction, PlaceState, Rules, missing_data};
+use crate::{DataError, PlaceState, Rules, fractions::Fraction, missing_data};
 use crate::{
     pop_diets::{PopDiet, YearNeeds},
     start_formulas::{KEEPS_DAYS, MONTH_DAYS, YEAR_DAYS, fresh_goods, from_herds, month_part},
@@ -19,7 +19,7 @@ struct FreshGood {
 
 /// What the households can eat of fresh food in each month, in kcal.
 #[derive(Clone, Default)]
-pub(super) struct FreshWants {
+pub(crate) struct FreshWants {
     /// The fresh goods, by good index. They have no yearly food order.
     goods: Arc<Vec<Option<FreshGood>>>,
     /// What is left of each diet entry's months.
@@ -39,7 +39,7 @@ fn take(from: &mut Fraction, amount: &Fraction) -> Fraction {
 impl FreshWants {
     /// Take what is eaten of a year's `quantity` of `good` in the months it comes, and return those units and their kcal by the
     /// month.
-    pub(super) fn eat(&mut self, good: usize, quantity: &Fraction) -> (Fraction, [Fraction; 12]) {
+    pub(crate) fn eat(&mut self, good: usize, quantity: &Fraction) -> (Fraction, [Fraction; 12]) {
         let mut months = <[Fraction; 12]>::default();
         let goods = Arc::clone(&self.goods);
         let Some(Some(fresh)) = goods.get(good) else {
@@ -96,28 +96,13 @@ fn fresh_by_good(rules: &Rules) -> Result<(Vec<Option<FreshGood>>, Vec<String>),
     Ok((goods, entries))
 }
 
-/// The pounds of salted meat that the homes order for a year beside what the builder expects the buildings to make of fresh food (CK-835).
-/// None are ordered where nobody lives.
-pub(crate) fn opening_salted_orders(rules: &Rules, place: &PlaceState) -> Result<u128, DataError> {
-    let Some(salted) = crate::salting::good(rules).filter(|_| !place.pops.is_empty()) else {
-        return Ok(0);
-    };
-    let made = |good: &crate::Good| {
-        let of_buildings = place.opening_food.iter();
-        let units = of_buildings.filter_map(|(_, foods)| foods.get(&good.id));
-        Fraction::integer(units.map(|&units| u128::from(units)).sum())
-    };
-    let produced = rules.goods.iter().map(made).collect::<Vec<_>>();
-    Ok(household_wants(rules, place, &produced, None)?.0[salted])
-}
-
 /// What the households order for a year of each good, and what they can eat of fresh food by the month, in a place whose levels
 /// and herds make `produced` a year as it stands.
 ///
 /// With a latitude, a pop whose body is short of a nutrient first buys what mends it (CK-799). Without one it orders by its diet alone.
 ///
 /// The fresh food of a diet entry is eaten first, in its months. The goods of the entry that keep are ordered for the rest.
-pub(super) fn household_wants(
+pub(crate) fn household_wants(
     rules: &Rules,
     place: &PlaceState,
     produced: &[Fraction],

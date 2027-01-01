@@ -60,25 +60,33 @@ pub mod food_energy;
 pub mod food_expedition;
 mod food_lots;
 pub mod food_plan;
+mod forecast;
+pub mod fractions;
+mod free_ground;
+mod fresh_food;
 pub mod fuel;
 pub mod genetics;
 pub mod good_categories;
 pub mod good_market;
 pub mod grazing;
+mod ground_capacity;
 mod herd;
 pub mod herd_condition;
+mod job_ranking;
 pub mod keeper_debt;
 mod land_claims;
 pub mod lifecycle;
 pub mod local_tools;
+mod look_days;
+mod lost_jobs;
 mod manure;
 pub(crate) mod market;
 mod night_soil;
 mod opening;
+mod opening_fresh_food;
 mod opening_recipes;
 pub mod opening_replay;
 pub mod ore_claims;
-mod own_workshops;
 pub mod peoples;
 pub mod personality;
 pub mod place_accidents;
@@ -108,16 +116,22 @@ pub mod staged_assets;
 mod start_levels;
 pub mod status;
 pub mod stored_feed;
+pub mod structural_losses;
+pub mod structural_month;
 pub mod supply;
 mod swap;
 /// Read-only comparisons of production methods.
 pub mod switching;
 mod to_order;
 mod trade;
+mod trade_data;
 pub mod upkeep;
+mod vacated_jobs;
+mod wage_offers;
 pub mod wages;
 mod water;
 pub mod weight;
+mod worker_settlement;
 pub mod workshop_earnings;
 mod workshop_store;
 pub use choose::{
@@ -125,10 +139,6 @@ pub use choose::{
     Paces, Party, Way, Ways, fastest_paces,
 };
 pub use events::{Epithet, EpithetScope, EpithetTrigger, EventRules};
-pub use expedition::{
-    Assigned, Delays, DrivenAnimal, Expedition, ExpeditionRules, ExpeditionVehicle, Group, Hours,
-    Leg, Limiter, MOST_LEG_PATH, Mode, PanelMetrics, Phase, Plan, Speed, Term,
-};
 pub use genetics::{Genetics, PopGenetics};
 pub use lifecycle::LifeCycle;
 pub use opening::imports::{ImportReport, import_goods};
@@ -136,10 +146,16 @@ pub use opening::{OpeningReport, run_opening};
 pub use peoples::Peoples;
 pub use personality::Personality;
 pub use trade::{
+    run_trade_hour, run_trade_hour_with_looks, run_trade_hour_with_looks_and_quality,
+    run_trade_hour_with_quality, validate_trade_state, validate_trade_state_at,
+};
+pub use trade_data::expedition::{
+    Assigned, Delays, DrivenAnimal, Expedition, ExpeditionRules, ExpeditionVehicle, Group, Hours,
+    Leg, Limiter, MOST_LEG_PATH, Mode, PanelMetrics, Phase, Plan, Speed, Term,
+};
+pub use trade_data::{
     BuildParts, Hands, Job, JobKind, Look, PlaceTrade, TakenApart, TradeCounters, Trip, Vehicle,
-    VehicleAnimal, VehicleInput, VehicleKind, VehicleWear, run_trade_hour,
-    run_trade_hour_with_looks, run_trade_hour_with_looks_and_quality, run_trade_hour_with_quality,
-    validate_trade_state, validate_trade_state_at,
+    VehicleAnimal, VehicleInput, VehicleKind, VehicleWear,
 };
 
 #[cfg(test)]
@@ -265,6 +281,8 @@ mod local_employment;
 mod market_orders;
 #[path = "lib/market_prices.rs"]
 mod market_prices;
+#[path = "lib/math.rs"]
+mod math;
 #[path = "lib/meal_energy.rs"]
 mod meal_energy;
 #[path = "lib/method_rules.rs"]
@@ -386,6 +404,7 @@ use counter_records::encode_place_counters;
 use counter_records::prepare_place_counters;
 use counter_records::roll_counter_month;
 use counter_records::roll_counter_month_preserving_demography;
+use counter_records::{record_loss, record_place_loss};
 
 use culture_targets::credit_culture_use;
 pub use culture_targets::culture_trial_places;
@@ -587,7 +606,6 @@ use market_orders::pop_market_holding;
 use market_orders::pop_target_from_food;
 
 use market_prices::daily_price_target;
-pub use market_prices::largest_remainder;
 pub use market_prices::rehydrate_market_prices;
 pub use market_prices::target_price;
 #[cfg(test)]
@@ -596,6 +614,7 @@ use market_prices::update_daily_prices_at;
 use market_prices::update_daily_prices_selected;
 pub use market_prices::value_at_price;
 use market_prices::{apply_daily_price_step, validate_saved_prices_for_step};
+pub use math::largest_remainder;
 
 use meal_energy::consume_pop_energy;
 use meal_energy::finish_pop_energy_meal;
@@ -679,6 +698,7 @@ use overflow_routes::storehouse_accounts;
 use overflow_routes::{Landing, LiveSurplus, Reach, Reckoned, Rooms, Route, Surplus, give_away};
 use overflow_routes::{needs_draw_order, storehouses};
 
+use overflow_settlement::receive_goods;
 use overflow_settlement::settle_overflow;
 use overflow_settlement::settle_overflow_credited;
 #[cfg(test)]

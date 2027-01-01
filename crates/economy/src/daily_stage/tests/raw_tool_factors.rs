@@ -305,7 +305,7 @@ fn ck499_raw_stage_applies_exact_tools_and_preserves_full_condition_value() {
     assert!(full_result.output[oats].abs_diff(2 * missing_result.output[oats]) <= 1);
     assert_eq!(
         missing_result.exact_level_factors.unwrap()[0],
-        crate::switching::Fraction::ratio(1, 2)
+        crate::fractions::Fraction::ratio(1, 2)
     );
     assert_eq!(
         missing.condition.production_value.current_milli * num_bigint::BigInt::from(2),
@@ -375,7 +375,7 @@ fn ck499_raw_stage_applies_exact_tools_and_preserves_full_condition_value() {
     );
     assert_eq!(
         place_result.exact_level_factors.unwrap()[index][0],
-        crate::switching::Fraction::ratio(1, 2)
+        crate::fractions::Fraction::ratio(1, 2)
     );
     let mut invalid = place.buildings[index].clone();
     let original = invalid.clone();
@@ -529,7 +529,7 @@ fn ck519_raw_stage_fixes_short_tools_before_making_output() {
     let mut recipe_output = vec![0; rules.goods.len()];
     recipe_output[oats] = 2;
     let mut rates = vec![None; rules.goods.len()];
-    rates[oats] = Some(crate::switching::Fraction::ratio(3, 2));
+    rates[oats] = Some(crate::fractions::Fraction::ratio(3, 2));
     let before_recipe = place.pops[0].consumption.food_history.expected_kcal();
     let mut ledger =
         crate::PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
@@ -642,8 +642,8 @@ fn ck519_half_sickness_halves_daily_work_raw_and_tools() {
     };
     let full = run(0);
     let half = run(500_000);
-    assert_eq!(full.0, crate::switching::Fraction::integer(1));
-    assert_eq!(half.0, crate::switching::Fraction::ratio(1, 2));
+    assert_eq!(full.0, crate::fractions::Fraction::integer(1));
+    assert_eq!(half.0, crate::fractions::Fraction::ratio(1, 2));
     assert_eq!((full.1, half.1), (10, 5));
     assert!(half.2 > 0);
     // The yearly schedule rounds each posted debit to a whole milliunit.

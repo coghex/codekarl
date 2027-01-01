@@ -89,7 +89,7 @@ fn day(rules: &Rules, building: &mut BuildingState, quality: &FarmlandQuality) -
         quality,
         date,
         (&pools, &staffed, 1000),
-        &vec![switching::Fraction::integer(1); factors.len()],
+        &vec![fractions::Fraction::integer(1); factors.len()],
         &ck_sim::exact_ratio::ExactRatio::ZERO,
         1000,
         None,

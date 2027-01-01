@@ -277,7 +277,7 @@ impl RawBuildingDay<'_> {
                             &tool.factor,
                         )
                         .map_err(|_| fail())?;
-                        crate::switching::Fraction::from_nonnegative_rational(&combined)
+                        crate::fractions::Fraction::from_nonnegative_rational(&combined)
                             .ok_or_else(fail)
                     })
                     .collect::<Result<Vec<_>, _>>()
@@ -526,7 +526,7 @@ impl RawBuildingDay<'_> {
         exact_staffed: Option<&[ck_sim::exact_ratio::ExactRatio]>,
         tools: Option<&[ck_sim::exact_ratio::ExactRatio]>,
     ) -> Result<(), DataError> {
-        use crate::{bigint::Big, switching::Fraction};
+        use crate::{bigint::Big, fractions::Fraction};
         let fail = || {
             crate::missing_data(
                 "production.byproduct".into(),
@@ -741,7 +741,7 @@ impl RawBuildingDay<'_> {
         staffed: &[u64],
         manager: u64,
         factors: &[u16],
-        exact_factors: Option<&[crate::switching::Fraction]>,
+        exact_factors: Option<&[crate::fractions::Fraction]>,
         exact_staffed: Option<&[ck_sim::exact_ratio::ExactRatio]>,
     ) -> Result<(), DataError> {
         let fail = || crate::missing_data("production.unpaid".into(), "invalid daily unpaid work");
@@ -840,7 +840,7 @@ impl RawBuildingDay<'_> {
                         let mut factor = factor.clone();
                         if let Some(share) = share {
                             factor = factor.mul(
-                                &crate::switching::Fraction::from_nonnegative_rational(&share)
+                                &crate::fractions::Fraction::from_nonnegative_rational(&share)
                                     .ok_or_else(fail)?,
                             );
                         }

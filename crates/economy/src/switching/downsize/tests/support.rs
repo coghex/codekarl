@@ -57,7 +57,7 @@ pub(super) fn ample(rules: &Rules) -> Wanted {
         heat: Fraction::integer(0),
         heat_over: Fraction::integer(0),
         classes: BTreeMap::new(),
-        fresh: crate::switching::FreshWants::default(),
+        fresh: crate::fresh_food::FreshWants::default(),
     }
 }
 

@@ -115,12 +115,12 @@ pub(crate) fn apply_in_transaction(
             )?);
             let (disease, disabled) = plans.get(&place.id).ok_or_else(fail)?;
             lost.join(disabled.clone());
-            let day = crate::switching::Day {
+            let day = crate::vacated_jobs::Day {
                 year,
                 month: inputs.month,
                 quality: inputs.quality.get(&place.id),
             };
-            crate::switching::fill_vacated_jobs(rules, place, &lost, &day, |_, _, _, _| 0)?;
+            crate::vacated_jobs::fill_vacated_jobs(rules, place, &lost, &day, |_, _, _, _| 0)?;
             crate::place_death_plan::plan(rules, place, named, disease)?;
             let shelter = *inputs.shelter.get(&place.id).ok_or_else(fail)?;
             crate::place_births::plan(rules, place, named, shelter, inputs.marriage_law)

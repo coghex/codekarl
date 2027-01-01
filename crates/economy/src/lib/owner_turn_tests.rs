@@ -451,8 +451,8 @@ fn ck882_a_home_whose_store_an_estate_fills_eats_of_one_ox() {
         state.trade.vehicles = 2;
         if loose {
             let team = given(3).take_team(&rules).unwrap();
-            crate::trade::let_go(&rules, place, 0, team, 0).unwrap();
-            crate::trade::number_held(&mut state.places, &mut state.trade).unwrap();
+            crate::trade_data::let_go(&rules, place, 0, team, 0).unwrap();
+            crate::trade_data::number_held(&mut state.places, &mut state.trade).unwrap();
             assert_eq!(state.trade.jobs, 1);
         }
         noon(&rules, &mut state, 9);

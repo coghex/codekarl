@@ -224,7 +224,7 @@ fn remove_inner(
         None
     };
     if let Some(book) = &mut staged_book {
-        crate::trade::end_unstarted_jobs(rules, &mut next, pop_index)?;
+        crate::trade_data::end_unstarted_jobs(rules, &mut next, pop_index)?;
         book.capture_estate(&next, pop_index).map_err(|_| fail())?;
     }
     let home = next

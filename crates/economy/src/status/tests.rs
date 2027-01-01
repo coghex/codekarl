@@ -4,7 +4,7 @@ use super::{Component, Profile, ProfileComponent, Snapshot, place_targets, sampl
 use super::{
     funded_status_rows, herd_plan, herd_plan_with_locks, owner_shares, resolve, sample_place,
 };
-use crate::switching::Fraction as F;
+use crate::fractions::Fraction as F;
 use ck_sim::{Canonical, Reader};
 use std::collections::BTreeMap;
 

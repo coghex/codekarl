@@ -14,7 +14,7 @@ impl GroupMarket<'_> {
         let Some(date) = date else { return Ok(()) };
         for place in 0..self.places.len() {
             for building in 0..self.places[place].buildings.len() {
-                if crate::switching::looks_today(self.rules, &self.places[place], building, date)? {
+                if crate::look_days::looks_today(self.rules, &self.places[place], building, date)? {
                     let lots = self.lots_for(place, building)?;
                     self.places[place].buildings[building]
                         .recipe_state

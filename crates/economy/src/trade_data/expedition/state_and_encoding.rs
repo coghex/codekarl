@@ -631,7 +631,7 @@ impl Expedition {
         })
     }
 
-    pub(super) fn packed_cargo(&self) -> &[u64] {
+    pub(crate) fn packed_cargo(&self) -> &[u64] {
         if self.phase == Phase::Homeward {
             &self.homeward_load
         } else {
@@ -639,7 +639,7 @@ impl Expedition {
         }
     }
 
-    pub(super) fn assignment_for(
+    pub(crate) fn assignment_for(
         &self,
         rules: &Rules,
         cargo: &[u64],
@@ -775,7 +775,7 @@ impl Expedition {
     }
 
     /// The legs of the way it is on.
-    pub(super) fn way(&self) -> &[Leg] {
+    pub(crate) fn way(&self) -> &[Leg] {
         match self.phase {
             Phase::Homeward => &self.plan.back,
             Phase::Outbound | Phase::Waiting => &self.plan.out,
@@ -826,7 +826,7 @@ impl Expedition {
 
     /// Its pace on a leg of the given kind were `left` the supplies aboard: the one reckoning the simulation makes when it fixes a pace
     /// and the saved-state check makes to see that the pace held is one the simulation gave.
-    pub(super) fn reckon_with(
+    pub(crate) fn reckon_with(
         &self,
         rules: &Rules,
         mode: Mode,
@@ -854,7 +854,7 @@ impl Expedition {
                 .any(|(good, units)| good.kcal > 0 && *units > 0)
     }
 
-    pub(super) fn gone_by_feeding(&self, rules: &Rules) -> bool {
+    pub(crate) fn gone_by_feeding(&self, rules: &Rules) -> bool {
         self.fed.is_some() && !self.food.cells.is_empty() && self.out_of_food(rules)
     }
 
@@ -913,8 +913,8 @@ impl Expedition {
 
 #[cfg(test)]
 mod panel_metrics_tests {
+    use super::super::{Delays, Speed, Term, ratio};
     use super::*;
-    use crate::expedition::{Delays, Speed, Term, ratio};
 
     fn make_leg(mode: Mode, tide: Option<[i32; 2]>, distance: u64) -> Leg {
         Leg {

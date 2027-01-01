@@ -972,50 +972,6 @@ impl LookInputs<'_> {
 
     /// As [`vehicle_price`], at home.
     pub(super) fn vehicle_price(&self, kind: usize) -> Result<i128, DataError> {
-        vehicle_price(self.rules, &self.state.places[self.home], kind)
+        crate::trade_data::vehicle_price(self.rules, &self.state.places[self.home], kind)
     }
-}
-
-/// A vehicle's price once: its inputs and its animal at home prices, with no wages (the opening's ranking, r141). No animal is chosen
-/// for it yet, so it counts as a healthy one.
-pub(crate) fn vehicle_price(
-    rules: &Rules,
-    place: &PlaceState,
-    kind: usize,
-) -> Result<i128, DataError> {
-    let definition = &rules.vehicles[kind];
-    let mut cost = 0_i128;
-    for input in &definition.inputs {
-        let (good, units) = match (&input.category, &input.good) {
-            (Some(category), _) => {
-                let mut best: Option<(u128, usize, u128)> = None;
-                for (index, item) in rules.goods.iter().enumerate() {
-                    let Some(units) = item.units_for_category(category, input.amount) else {
-                        continue;
-                    };
-                    let value = units.saturating_mul(price(place, index));
-                    if best.is_none_or(|(least, _, _)| value < least) {
-                        best = Some((value, index, units));
-                    }
-                }
-                let Some((_, index, units)) = best else {
-                    return Ok(i128::MAX);
-                };
-                (index, units)
-            }
-            (None, Some(good)) => (trade::good_index(rules, good)?, u128::from(input.amount)),
-            (None, None) => return Ok(i128::MAX),
-        };
-        cost = cost.saturating_add(
-            i128::try_from(units.saturating_mul(price(place, good))).unwrap_or(i128::MAX),
-        );
-    }
-    for animal in &definition.animals {
-        let good = trade::good_index(rules, &animal.species)?;
-        cost = cost.saturating_add(
-            i128::try_from(u128::from(animal.count).saturating_mul(price(place, good)))
-                .unwrap_or(i128::MAX),
-        );
-    }
-    Ok(cost)
 }

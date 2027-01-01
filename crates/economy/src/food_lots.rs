@@ -10,7 +10,8 @@ use std::{
 
 use crate::{
     BuildingState, DataError, PlaceState, Rules, TasteSnapshot, contracts::PlaceEstateLocks,
-    diet_classes, food_plan::GrainPlace, food_targets, missing_data, swap::single_owner_index,
+    diet_classes, food_plan::GrainPlace, food_targets, missing_data,
+    ownership_shares::single_owner_index,
 };
 
 /// Units by building, household and good.

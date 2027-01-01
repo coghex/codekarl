@@ -1,7 +1,7 @@
 //! Animals for a team that has lost some, and what ends when a vehicle can no longer go (CK-882).
 
-use super::{Job, JobKind, lifecycle::give_up, vehicle::Vehicle};
-use crate::{DataError, EconomyState, PlaceState, Rules, missing_data};
+use super::{Job, JobKind, Vehicle};
+use crate::{DataError, EconomyState, PlaceState, Rules, missing_data, trade_data::give_up};
 
 /// Whether a job waits for a vehicle that cannot go: a trip with a team that is not complete, or animals for a team that needs none or
 /// that is its trader's no more.

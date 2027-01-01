@@ -1,22 +1,23 @@
 //! Moves into wood and turf cutting on free ground beyond the place's land (CK-734).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::{
-    BTreeMap, LandCounts, LevelRecord, Method, Rules, Usage, cells_of, planned_ore_claims,
-};
 use crate::ore_claims::free_ground::{self, CutGround, OutsideReach, WHOLE_CELL_PM};
 use crate::ore_claims::{OreClaim, OreReach, SavedOreClaim};
+use crate::{
+    BuildingType, LandCounts, LevelRecord, Method, Rules,
+    ground_capacity::{Usage, cells_of},
+};
 
 /// The cells of the place's own ground a forest or bog level uses: all of its cells, or a claim's own part.
-pub(super) fn own_cells(method: &Method, record: &LevelRecord) -> u64 {
+pub(crate) fn own_cells(method: &Method, record: &LevelRecord) -> u64 {
     record.ore_claim.as_ref().map_or(cells_of(method), |claim| {
         claim.local_pm / u64::from(WHOLE_CELL_PM)
     })
 }
 
 /// Whether crops and herds share one budget with wood and turf, as they do wherever the rules keep herds.
-pub(super) fn joint_budget(rules: &Rules) -> bool {
+pub(crate) fn joint_budget(rules: &Rules) -> bool {
     rules
         .buildings
         .iter()
@@ -25,7 +26,7 @@ pub(super) fn joint_budget(rules: &Rules) -> bool {
 }
 
 /// Whether the place's own ground of a kind has room for `cells` more beside what its levels use.
-pub(super) fn own_ground_fits(
+pub(crate) fn own_ground_fits(
     joint: bool,
     land: &LandCounts,
     usage: &Usage,
@@ -46,7 +47,7 @@ pub(super) fn own_ground_fits(
 }
 
 /// How levels of this method reach beyond this place's land, when they do.
-pub(super) fn cutting_reach<'a>(
+pub(crate) fn cutting_reach<'a>(
     rules: &Rules,
     land: &'a LandCounts,
     method: &Method,
@@ -61,7 +62,7 @@ pub(super) fn cutting_reach<'a>(
 
 /// Whether a move into this method would stand on the place's own ground across the water. No move does until one can
 /// take a boat (CK-740).
-pub(super) fn own_ground_across(rules: &Rules, land: &LandCounts, method: &Method) -> bool {
+pub(crate) fn own_ground_across(rules: &Rules, land: &LandCounts, method: &Method) -> bool {
     rules
         .outside_ground
         .reach_of(method)
@@ -80,7 +81,7 @@ fn released_cells(sources: &[&LevelRecord]) -> BTreeSet<u32> {
 
 /// Fill as many of `count` levels as the place's own ground and the free ground in its reach allow, each after the
 /// ones before it. `usage` is what the place uses once the sources have given their ground back.
-pub(super) fn planned_cuts(
+pub(crate) fn planned_cuts(
     rules: &Rules,
     land: &LandCounts,
     usage: &Usage,
@@ -110,7 +111,7 @@ pub(super) fn planned_cuts(
 
 /// The claims a look writes for a move into `count` levels: none for a move that takes no ground beyond the place's
 /// land, or `None` when the levels cannot all be filled.
-pub(super) fn planned_claims(
+pub(crate) fn planned_claims(
     rules: &Rules,
     land: &LandCounts,
     usage: &Usage,
@@ -140,7 +141,7 @@ pub(super) fn planned_claims(
 
 /// Rebuild the entries of a saved move when all of them can still be taken: every free cell is free ground for the
 /// place and held by nobody but the move's own sources, and the own cells together fit the place's budget.
-pub(super) fn saved_cuts(
+pub(crate) fn saved_cuts(
     rules: &Rules,
     land: &LandCounts,
     usage: &Usage,
@@ -203,9 +204,9 @@ pub(crate) fn overdrawn_ground(
 }
 
 /// The claims of a move into `count` levels once its sources have given their ground back, as [`planned_claims`].
-pub(super) fn claims_after(
+pub(crate) fn claims_after(
     rules: &Rules,
-    def: &super::BuildingType,
+    def: &BuildingType,
     land: &LandCounts,
     usage: &Usage,
     sources: &[&LevelRecord],
@@ -217,13 +218,13 @@ pub(super) fn claims_after(
         return Some(Vec::new());
     }
     let mut released = usage.clone();
-    super::release_saved_sources(def, sources, &mut released);
+    release_saved_sources(def, sources, &mut released);
     planned_claims(rules, land, &released, sources, target, count)
 }
 
 /// What a new level keeps of the claim planned for it, and its factor. A wood or turf level wholly on own ground keeps
 /// no claim and makes the whole.
-pub(super) fn level_claim(
+pub(crate) fn level_claim(
     rules: &Rules,
     method: &Method,
     planned: Option<&OreClaim>,
@@ -235,5 +236,75 @@ pub(super) fn level_claim(
         Some(_) if claim.cells.is_empty() => (None, 1000),
         Some((_, reach)) => (claim.saved(), claim.factor_pm(reach.half_m)),
         None => (claim.saved(), claim.carry_factor_pm()),
+    }
+}
+
+pub(crate) fn planned_ore_claims(
+    land: &LandCounts,
+    released_usage: &Usage,
+    sources: &[&LevelRecord],
+    count: usize,
+) -> Option<Vec<OreClaim>> {
+    let reach = land.ore_reach.as_ref()?;
+    let candidates = reach.grid.nearby(reach.site)?;
+    let total = land.material_pm.get("iron_ore").copied().unwrap_or(0);
+    let used = released_usage
+        .materials
+        .get("iron_ore")
+        .copied()
+        .unwrap_or(0);
+    let mut held: BTreeSet<usize> = reach
+        .holders
+        .cells
+        .keys()
+        .filter_map(|cell| usize::try_from(*cell).ok())
+        .collect();
+    for source in sources {
+        if let Some(claim) = &source.ore_claim {
+            for &cell in &claim.cells {
+                held.remove(&usize::try_from(cell).ok()?);
+            }
+        }
+    }
+    crate::ore_claims::plan_claims(total.saturating_sub(used), &candidates, &held, count)
+}
+
+pub(crate) fn release_saved_sources(
+    def: &BuildingType,
+    sources: &[&LevelRecord],
+    usage: &mut Usage,
+) {
+    for source in sources {
+        let method = &def.methods[source.method as usize];
+        if method.herding.is_some() || method.resource == "usable_land" {
+            if let Some(ground) = &source.ground {
+                let cost = if method.herding.is_some() {
+                    u64::from(method.herding_land_size.unwrap_or(0))
+                } else {
+                    u64::from(def.land_per_level)
+                } * 1000;
+                let used = usage.by_ground.entry(ground.clone()).or_default();
+                *used = used.saturating_sub(cost);
+            }
+        } else if ["forest", "bog"].contains(&method.resource.as_str()) {
+            let used = usage.cells.entry(method.resource.clone()).or_default();
+            *used = used.saturating_sub(own_cells(method, source));
+        } else if crate::land_claims::MATERIALS.contains(&method.resource.as_str()) {
+            let used = usage.materials.entry(method.resource.clone()).or_default();
+            if method.id == "bog_ore_digging" {
+                let local = source
+                    .ore_claim
+                    .as_ref()
+                    .map_or(cells_of(method) * 1000, |claim| claim.local_pm);
+                *used = used.saturating_sub(local);
+            } else {
+                let mut claim = crate::land_claims::MaterialClaims {
+                    total: 0,
+                    used: *used,
+                };
+                claim.release(cells_of(method));
+                *used = claim.used;
+            }
+        }
     }
 }

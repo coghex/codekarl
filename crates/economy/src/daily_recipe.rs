@@ -1,6 +1,6 @@
 //! Whole-integer pooled planning for one day's stock-backed recipe.
 
-use crate::{DataError, Rules, missing_data, supply::Input, switching::Fraction};
+use crate::{DataError, Rules, fractions::Fraction, missing_data, supply::Input};
 use std::cmp::Ordering;
 
 #[cfg(test)]

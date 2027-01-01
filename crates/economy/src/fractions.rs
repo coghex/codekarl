@@ -1,6 +1,10 @@
 //! Exact arithmetic for forecast quantities and signed values.
 
-use super::{Big, BigInt, ExactRatio, Ordering};
+use ck_sim::exact_ratio::ExactRatio;
+use num_bigint::BigInt;
+use std::cmp::Ordering;
+
+use crate::bigint::Big;
 
 #[inline]
 fn gcd_u64(mut u: u64, mut v: u64) -> u64 {
@@ -442,7 +446,7 @@ impl Fraction {
             self.clone()
         }
     }
-    pub(super) fn saturating_sub(&self, other: &Self) -> Self {
+    pub(crate) fn saturating_sub(&self, other: &Self) -> Self {
         self.sub(other).unwrap_or_else(|| Self::integer(0))
     }
 }
@@ -457,13 +461,13 @@ pub struct SignedFraction {
 }
 
 impl SignedFraction {
-    pub(super) fn from_rational(value: &ExactRatio) -> Self {
+    pub(crate) fn from_rational(value: &ExactRatio) -> Self {
         Self {
             negative: value.is_negative(),
             magnitude: Fraction::from_magnitude(value),
         }
     }
-    pub(super) fn add(&self, other: &Self) -> Self {
+    pub(crate) fn add(&self, other: &Self) -> Self {
         match (self.negative, other.negative) {
             (false, false) => {
                 Self::difference(&self.magnitude.add(&other.magnitude), &Fraction::integer(0))
@@ -475,7 +479,7 @@ impl SignedFraction {
             (true, false) => Self::difference(&other.magnitude, &self.magnitude),
         }
     }
-    pub(super) fn difference(a: &Fraction, b: &Fraction) -> Self {
+    pub(crate) fn difference(a: &Fraction, b: &Fraction) -> Self {
         if let Some(magnitude) = a.sub(b) {
             Self {
                 negative: false,
@@ -488,10 +492,10 @@ impl SignedFraction {
             }
         }
     }
-    pub(super) fn positive(&self) -> bool {
+    pub(crate) fn positive(&self) -> bool {
         !self.negative && self.magnitude.numerator != Big::default()
     }
-    pub(super) fn cmp(&self, other: &Self) -> Ordering {
+    pub(crate) fn cmp(&self, other: &Self) -> Ordering {
         match (self.negative, other.negative) {
             (true, false) => Ordering::Less,
             (false, true) => Ordering::Greater,
@@ -503,6 +507,40 @@ impl SignedFraction {
 
 pub(crate) fn as_rational(value: &Fraction) -> ExactRatio {
     value.to_exact_ratio()
+}
+
+pub(crate) fn amount(n: &[u128], d: &[u128]) -> Fraction {
+    // Guard zero denominator factors before any zero-numerator shortcut.
+    assert!(!d.contains(&0), "zero denominator");
+    if n.contains(&0) {
+        return Fraction::integer(0);
+    }
+    let mut num = 1_u128;
+    let mut den = 1_u128;
+    let mut fits = true;
+    for &factor in n {
+        if let Some(next) = num.checked_mul(factor) {
+            num = next;
+        } else {
+            fits = false;
+            break;
+        }
+    }
+    if fits {
+        for &factor in d {
+            if let Some(next) = den.checked_mul(factor) {
+                den = next;
+            } else {
+                fits = false;
+                break;
+            }
+        }
+    }
+    if fits {
+        Fraction::ratio(num, den)
+    } else {
+        Fraction::new(crate::bigint::product(n), crate::bigint::product(d))
+    }
 }
 
 #[cfg(test)]

@@ -302,10 +302,10 @@ fn a_hand_away_is_not_in_the_crew_the_factor_reads_and_the_days_stay_nominal() {
         "held, the +2 and -2 average to nothing"
     );
     // Pop 1's hand is on a trip, still holding its place.
-    place.trade.jobs.push(crate::trade::Job {
+    place.trade.jobs.push(crate::trade_data::Job {
         number: 1,
         pop: 1,
-        kind: crate::trade::JobKind::Build {
+        kind: crate::trade_data::JobKind::Build {
             vehicle: 0,
             trip: None,
             parts: Vec::new(),
@@ -317,7 +317,7 @@ fn a_hand_away_is_not_in_the_crew_the_factor_reads_and_the_days_stay_nominal() {
         animals: vec![],
         fleece: std::collections::BTreeMap::new(),
         conditions: crate::herd_condition::Conditions::default(),
-        hands: Some(crate::trade::Hands {
+        hands: Some(crate::trade_data::Hands {
             pop: 1,
             count: 1,
             by_building: vec![(id, 1)],

@@ -54,12 +54,12 @@ pub fn accrue_unpaid_daily_exact(
     basis: &mut crate::daily_rounding::MonthlyRound,
     factors: &[u128],
     denominator: u128,
-    factor: &crate::switching::Fraction,
+    factor: &crate::fractions::Fraction,
     negative: bool,
 ) -> Option<()> {
     use crate::bigint::Big;
     use crate::daily_rounding::Direction;
-    use crate::switching::Fraction;
+    use crate::fractions::Fraction;
     if denominator == 0 || factor.cmp(&Fraction::integer(1)).is_gt() {
         return None;
     }
@@ -203,7 +203,7 @@ impl MilkDay {
 /// Add an exact whole-integer fraction of a physical unit to a fixed-tick
 /// production carry, flooring the day's tick gain once.
 #[must_use]
-pub fn accrue_fraction(carry: u128, amount: &crate::switching::Fraction) -> Option<(u64, u128)> {
+pub fn accrue_fraction(carry: u128, amount: &crate::fractions::Fraction) -> Option<(u64, u128)> {
     if carry >= TICKS_PER_UNIT || amount.denominator == crate::bigint::Big::default() {
         return None;
     }
@@ -305,7 +305,7 @@ impl CatchDay<'_> {
         &self,
         building: &mut crate::BuildingState,
         work_share: Option<&ck_sim::exact_ratio::ExactRatio>,
-        factors: &[crate::switching::Fraction],
+        factors: &[crate::fractions::Fraction],
     ) -> Result<u64, crate::DataError> {
         self.accrue_inner(building, work_share, Some(factors))
     }
@@ -318,7 +318,7 @@ impl CatchDay<'_> {
         &self,
         building: &mut crate::BuildingState,
         work_share: Option<&ck_sim::exact_ratio::ExactRatio>,
-        exact_factors: Option<&[crate::switching::Fraction]>,
+        exact_factors: Option<&[crate::fractions::Fraction]>,
     ) -> Result<u64, crate::DataError> {
         let fail = || crate::missing_data("production.catch".into(), "invalid daily catch");
         let zero = ck_sim::exact_ratio::ExactRatio::ZERO;
@@ -339,7 +339,7 @@ impl CatchDay<'_> {
             || exact_factors.is_some_and(|factors| {
                 factors.len() != building.level_records.len()
                     || factors.iter().any(|factor| {
-                        factor.cmp(&crate::switching::Fraction::integer(1))
+                        factor.cmp(&crate::fractions::Fraction::integer(1))
                             == std::cmp::Ordering::Greater
                     })
             })

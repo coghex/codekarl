@@ -1,23 +1,12 @@
 //! Projected employment, crew strength and staffing factors.
 
 use super::{
-    Big, BuildingState, BuildingType, DataError, ExactRatio, Fraction, Method, PlaceState,
-    PopState, Rules, building_job_pools, manager_factor, missing_data, pool_staffing,
+    Big, BuildingState, BuildingType, DataError, ExactRatio, Fraction, Method, PlaceState, Rules,
+    building_job_pools, manager_factor, missing_data, pool_staffing, scale_fraction,
 };
 
 #[cfg(test)]
 use super::{level_job_pools, trim_jobs};
-
-pub(super) fn definition<'a>(
-    rules: &'a Rules,
-    building: &BuildingState,
-) -> Result<&'a BuildingType, DataError> {
-    rules
-        .buildings
-        .iter()
-        .find(|item| item.id == building.kind)
-        .ok_or_else(|| missing_data(format!("buildings.{}", building.kind), "definition missing"))
-}
 
 pub(super) fn staffing(
     place: &PlaceState,
@@ -35,40 +24,6 @@ pub(super) fn staffing(
         .ok_or_else(|| missing_data("employment".into(), "worker count overflow"))?;
     let efficiency = manager_factor(def, building, &vec![0; place.pops.len()], 1)?;
     Ok((workers, positions, efficiency))
-}
-
-pub(super) fn amount(n: &[u128], d: &[u128]) -> Fraction {
-    // Guard zero denominator factors before any zero-numerator shortcut.
-    assert!(!d.contains(&0), "zero denominator");
-    if n.contains(&0) {
-        return Fraction::integer(0);
-    }
-    let mut num = 1_u128;
-    let mut den = 1_u128;
-    let mut fits = true;
-    for &factor in n {
-        if let Some(next) = num.checked_mul(factor) {
-            num = next;
-        } else {
-            fits = false;
-            break;
-        }
-    }
-    if fits {
-        for &factor in d {
-            if let Some(next) = den.checked_mul(factor) {
-                den = next;
-            } else {
-                fits = false;
-                break;
-            }
-        }
-    }
-    if fits {
-        Fraction::ratio(num, den)
-    } else {
-        Fraction::new(crate::bigint::product(n), crate::bigint::product(d))
-    }
 }
 
 #[cfg(test)]
@@ -119,14 +74,6 @@ pub(super) fn forecast_staffing(
         })
         .ok_or_else(|| missing_data("look.jobs".into(), "staffing overflow"))?;
     Ok(ordinary)
-}
-
-/// A pool's output factor as an exact fraction; one for a factor that does not fit.
-pub(super) fn scale_fraction(scale: &ExactRatio) -> Fraction {
-    match scale.unsigned_parts() {
-        Some((numerator, denominator)) => Fraction::ratio(numerator, denominator),
-        _ => Fraction::integer(1),
-    }
 }
 
 /// The standing crew of `good`'s job on `method`, each counted at its own cells' output factor (CK-459 §2.4), and its places:
@@ -340,37 +287,4 @@ fn projected_staffing_with(
         Fraction::integer(1000)
     };
     Ok((pools, forecast, factor))
-}
-
-/// The staffing of each pool of `building` that its production reads (CK-459 §2.4): the held crew at its own cells' output
-/// factor, and with `fill` every open place at one (an estimated hire), as an offer values a full pool.
-pub(super) fn crew_production_staffing(
-    rules: &Rules,
-    pops: &[PopState],
-    building: &BuildingState,
-    pools: &[crate::JobPool],
-    fill: bool,
-) -> Result<Vec<ExactRatio>, DataError> {
-    use ExactRatio;
-    let scales = crate::body::production_factors_for(rules, pops, building, pools, None)
-        .ok_or_else(|| missing_data("look.jobs".into(), "strength factor overflow"))?;
-    let counts = pool_staffing(
-        pools,
-        &building.employment,
-        &vec![0; building.employment.len()],
-        1,
-    )?;
-    Ok(pools
-        .iter()
-        .zip(&counts)
-        .zip(&scales)
-        .map(|((pool, &count), scale)| {
-            let held = ExactRatio::from(count) * scale;
-            if fill {
-                held + ExactRatio::from_integer(pool.places.saturating_sub(count).into())
-            } else {
-                held
-            }
-        })
-        .collect())
 }

@@ -292,7 +292,7 @@ fn a_mill_primes_no_grain_for_itself() {
     assert_eq!(mill.building().stock, bare.building().stock);
     let needed = |farm: &Farm| {
         let def = crate::to_order::judging_type(&farm.rules, farm.def());
-        monthly_forecasts::needed_raw_goods(&farm.rules, def, farm.building())
+        crate::forecast::monthly_forecasts::needed_raw_goods(&farm.rules, def, farm.building())
     };
     assert_eq!(needed(&mill), needed(&bare));
     assert!(!needed(&mill)[good(&mill.rules, "oats")]);

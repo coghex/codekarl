@@ -1,12 +1,18 @@
 //! Settlement of structural collapse, upkeep and ruin.
 
-use super::{
-    DataError, Date, Day, ExactRatio, PlaceState, Rules, add_counter_units, definition,
-    fill_emptied, missing_data, settle_overflow, settle_sex_jobs, switching_heads_for,
-    trim_and_rank_jobs_for_days, validate_carries_across_levels,
+use ck_sim::exact_ratio::ExactRatio;
+
+use crate::{
+    BuildingState, BuildingType, DataError, Date, Method, PlaceState, Rules, add_counter_units,
+    building_condition::StructuralUpkeepOutcome,
+    job_ranking::trim_and_rank_jobs_for_days,
+    level_job_pools, missing_data, settle_overflow,
+    staffed_production::definition,
+    vacated_jobs::{Day, fill_emptied},
+    worker_settlement::settle_sex_jobs,
 };
 
-pub(super) type HerdSwitch = (Vec<u64>, Vec<u64>, Vec<u64>, Vec<u64>);
+pub(crate) type HerdSwitch = (Vec<u64>, Vec<u64>, Vec<u64>, Vec<u64>);
 
 /// Complete a staged structural collapse with the normal job and herd transitions.
 /// The caller installs the place and its estate book together after all place
@@ -50,7 +56,7 @@ pub fn settle_collapse(
     clippy::too_many_lines,
     reason = "A collapse settles geometry, workers, herd and estate holds together."
 )]
-pub(super) fn settle_lost_units(
+pub(crate) fn settle_lost_units(
     rules: &Rules,
     place: &mut PlaceState,
     building_index: usize,
@@ -385,17 +391,6 @@ pub fn settle_structural_upkeep(
     Ok(true)
 }
 
-/// Exact, already-valued upkeep outcome for one standing building.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StructuralUpkeepOutcome {
-    /// Fraction of upkeep value that was not supplied.
-    pub unmet: ExactRatio,
-    /// Fraction of the tools requirement supplied with iron tools.
-    pub iron: ExactRatio,
-    /// Fraction of the tools requirement that a stone and a stick from the ground stood in for.
-    pub makeshift: ExactRatio,
-}
-
 /// Settle a place's already-computed upkeep outcomes in building order.
 /// A `None` entry denotes a row without standing capacity. The place, ledger
 /// and estate book are committed together only after every outcome succeeds.
@@ -462,4 +457,130 @@ pub fn settle_place_structural_upkeep(
     *ledger = staged_ledger;
     *book = staged_book;
     Ok(collapsed)
+}
+
+pub(crate) fn is_land(method: &Method) -> bool {
+    ["usable_land", "forest", "bog"].contains(&method.resource.as_str())
+}
+
+pub(crate) fn switching_heads_for(
+    rules: &Rules,
+    building: &BuildingState,
+    def: &BuildingType,
+    levels: &[u32],
+    creates_land: bool,
+    created_herding: Option<(&str, u64)>,
+) -> Result<HerdSwitch, DataError> {
+    if !building.herds.is_empty()
+        || def
+            .methods
+            .iter()
+            .any(|method| method.herding.is_some() || !method.recipes.is_empty())
+    {
+        let rooms = crate::herd_rooms(rules, building)?;
+        let mut next = Vec::new();
+        let mut gone = Vec::new();
+        let mut founders = Vec::new();
+        let mut dead = Vec::new();
+        for (index, species) in rules.herd_species.iter().enumerate() {
+            let current = building.herds.get(index).copied().unwrap_or(0);
+            let room = rooms[index].unwrap_or(0);
+            let lost = if room == 0 {
+                0
+            } else {
+                current.saturating_sub(room.saturating_mul(2))
+            };
+            let created = if current == 0 {
+                created_herding
+                    .filter(|(name, _)| *name == species.animal)
+                    .map_or(0, |(_, count)| count.saturating_mul(2))
+            } else {
+                0
+            };
+            let created = if room == 0 {
+                created
+            } else {
+                created.min(room.saturating_mul(2))
+            };
+            next.push(current - lost + created);
+            gone.push(0);
+            founders.push(created);
+            dead.push(lost);
+        }
+        return Ok((next, gone, founders, dead));
+    }
+    let keeping = def
+        .methods
+        .iter()
+        .zip(levels)
+        .filter(|(method, _)| is_land(method))
+        .fold(0_u64, |sum, (_, levels)| {
+            sum.saturating_add(u64::from(*levels))
+        });
+    let pools = level_job_pools(def, levels)?;
+    let herder = pools.iter().find(|pool| pool.job.id == "herder");
+    let has_butcher = pools.iter().any(|pool| pool.job.id == "butcher");
+    let herders = herder.map_or(0, |pool| {
+        building
+            .employment
+            .iter()
+            .fold(0_u64, |sum, entry| {
+                sum.saturating_add(entry.jobs.get("herder").copied().unwrap_or(0))
+            })
+            .min(pool.places)
+    });
+    let mut next = Vec::new();
+    let mut gone = Vec::new();
+    let mut founders = Vec::new();
+    let mut dead = Vec::new();
+    for (i, species) in rules.herd_species.iter().enumerate() {
+        let current = building.herds.get(i).copied().unwrap_or(0);
+        let land = keeping.saturating_mul(def.herds.get(&species.animal).map_or(0, |c| c.maximum));
+        let soft = if herder.is_some() {
+            land.min(herders.saturating_mul(species.head_per_herder))
+        } else {
+            land
+        };
+        let deaths = current.saturating_sub(land.saturating_mul(2));
+        let survivors = current - deaths;
+        let slaughter = if has_butcher {
+            0
+        } else {
+            survivors.saturating_sub(soft)
+        };
+        let founder = if current == 0 && creates_land {
+            keeping.saturating_mul(2).min(soft)
+        } else {
+            0
+        };
+        next.push(survivors - slaughter + founder);
+        gone.push(slaughter);
+        founders.push(founder);
+        dead.push(deaths);
+    }
+    Ok((next, gone, founders, dead))
+}
+
+pub(crate) fn validate_carries_across_levels(
+    rules: &Rules,
+    building: &mut BuildingState,
+    definition: &BuildingType,
+    old_levels: &[u32],
+    levels: &[u32],
+) -> Result<(), DataError> {
+    // Fixed ticks do not depend on the number of active places (CK-519 §5.1).
+    level_job_pools(definition, old_levels)?;
+    level_job_pools(definition, levels)?;
+    if building.production_carries.len() > definition.methods.len()
+        || building
+            .production_carries
+            .iter()
+            .any(|row| row.len() > rules.goods.len())
+    {
+        return Err(missing_data(
+            "production.carries".into(),
+            "dimensions do not match",
+        ));
+    }
+    Ok(())
 }

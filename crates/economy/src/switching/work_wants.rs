@@ -2,7 +2,7 @@
 
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, Fraction, JointProjection, Method, Rules,
-    SignedFraction,
+    SignedFraction, takes,
 };
 use crate::supply::Input;
 
@@ -70,19 +70,6 @@ pub(super) fn goods_at_hand(
                 })
         })
         .collect())
-}
-
-/// Whether `good` can go into an input of `method`. A fire that burns only what the homes can spare burns what homes burn, so
-/// tallow is nothing to it (CK-809). Soap takes tallow by its name.
-pub(super) fn takes(rules: &Rules, method: &Method, input: &Input, good: usize) -> bool {
-    match input {
-        Input::Good(wanted) => *wanted == good,
-        Input::Class { id, .. } | Input::BuildingClass(id) => {
-            rules.goods[good].category_supplied(id, 1) > 0
-                && (crate::fuel::is_home_fuel(&rules.goods[good])
-                    || !crate::fuel::is_zero_procurement_input(rules, method, input))
-        }
-    }
 }
 
 /// Whether something of an input of `method` is among the goods marked in `at_hand`.

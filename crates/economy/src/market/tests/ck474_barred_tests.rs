@@ -46,7 +46,7 @@ fn ck474_unsold_food_stays_aboard_until_departure() {
     assert_eq!(dest.pops[CLERGY].stock[barley], before);
     assert_eq!(flow.entered[barley], 0);
     let mut trip = stayed.remove(0).expedition;
-    crate::expedition::feed_one(&rules, &mut trip, hours(at(10, 18))).unwrap();
+    crate::food_expedition::feed_one(&rules, &mut trip, hours(at(10, 18))).unwrap();
     let visit = Visit::new(&rules, &state.places[0], 0, trip).unwrap();
     let mut next = PlaceDay::new_with(&rules, &dest, &dest.prices_milli, vec![visit]).unwrap();
     let finished =

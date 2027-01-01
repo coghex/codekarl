@@ -14,8 +14,8 @@ use crate::{
     DataError, PlaceState, Rules,
     contracts::PlaceEstateLocks,
     food_plan::{GrainPlace, GrainSource},
+    ownership_shares::wide_shares,
     spoilage,
-    swap::wide_shares,
 };
 
 /// The units of a good that are free for any use: of all the owners together in a building, or of one pop in its account or its own store.

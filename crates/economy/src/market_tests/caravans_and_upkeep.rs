@@ -71,13 +71,13 @@ fn ck477_a_traded_caravan_short_of_food_continues_home_at_half_pace() {
     assert!(trip.traded && trip.cargo[fish] > 0);
     let bought = trip.cargo[fish];
     let full_pace = trip.pace_pm;
-    expedition::feed_one(&rules, trip, hours(at(10, 18))).unwrap();
+    food_expedition::feed_one(&rules, trip, hours(at(10, 18))).unwrap();
     assert!(trip.gone);
     assert_eq!(
         trip.pace_pm,
         full_pace * rules.expedition.no_supplies_pace_pm / 1000
     );
-    expedition::step(&rules, trip, hours(at(10, 12))).unwrap();
+    trade_data::expedition::step(&rules, trip, hours(at(10, 12))).unwrap();
     assert!(trip.traded);
     assert_eq!(
         trip.cargo[fish], bought,
@@ -621,10 +621,10 @@ fn ck474_return_projection_uses_a_copy_and_refuses_exhausted_supplies() {
         .market_departure_supplies
         .clone_from(&leaving.expedition.supplies);
     leaving.expedition.start_back(&rules).unwrap();
-    expedition::feed_one(&rules, &mut leaving.expedition, hours(at(10, 18))).unwrap();
+    food_expedition::feed_one(&rules, &mut leaving.expedition, hours(at(10, 18))).unwrap();
     let mut home_at = None;
     for hour in hours(at(10, 12))..hours(at(11, 12)) {
-        if expedition::step(&rules, &mut leaving.expedition, hour).unwrap() {
+        if trade_data::expedition::step(&rules, &mut leaving.expedition, hour).unwrap() {
             home_at = Some(hour);
             break;
         }
@@ -670,10 +670,10 @@ fn ck474_packed_weight_can_move_the_return_across_an_extra_meal() {
         let leg = Leg {
             mode: Mode::Land,
             terms: vec![Term {
-                work: expedition::ratio(work, 1),
+                work: trade_data::expedition::ratio(work, 1),
                 speed: Speed::Plain(1_500),
             }],
-            fixed: expedition::ratio(0, 1),
+            fixed: trade_data::expedition::ratio(0, 1),
             delays: Delays::Along,
             key: [0; 4],
             path: Vec::new(),

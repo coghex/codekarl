@@ -1,27 +1,12 @@
 //! Herd output, survivors and room changes when a method switches.
 
 use super::{
-    BuildingState, BuildingType, DataError, Fraction, HerdSwitch, LevelRecord, Method, PlaceState,
-    Rules, amount, level_job_pools, missing_data,
+    BuildingState, BuildingType, DataError, Fraction, HerdSwitch, LevelRecord, Method, Rules,
+    amount, is_land, missing_data, switching_heads_for,
 };
 
 #[cfg(test)]
-use super::{SignedFraction, building_job_pools, manager_factor, pool_staffing};
-
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "Forecast callers share a fallible interface"
-)]
-pub(super) fn herd_output(
-    rules: &Rules,
-    _place: &PlaceState,
-    _building: &BuildingState,
-    _def: &BuildingType,
-    _heads: &[u64],
-    _candidate_factor: Option<&Fraction>,
-) -> Result<Vec<Fraction>, DataError> {
-    Ok(vec![Fraction::integer(0); rules.goods.len()])
-}
+use super::{PlaceState, SignedFraction, building_job_pools, manager_factor, pool_staffing};
 
 /// Project whole-head natural change over the next twelve paydays.
 #[cfg(test)]
@@ -137,108 +122,6 @@ pub(super) fn switching_heads(
         is_land(target),
         target.herding.as_deref().map(|species| (species, 1)),
     )
-}
-
-pub(super) fn is_land(method: &Method) -> bool {
-    ["usable_land", "forest", "bog"].contains(&method.resource.as_str())
-}
-
-pub(super) fn switching_heads_for(
-    rules: &Rules,
-    building: &BuildingState,
-    def: &BuildingType,
-    levels: &[u32],
-    creates_land: bool,
-    created_herding: Option<(&str, u64)>,
-) -> Result<HerdSwitch, DataError> {
-    if !building.herds.is_empty()
-        || def
-            .methods
-            .iter()
-            .any(|method| method.herding.is_some() || !method.recipes.is_empty())
-    {
-        let rooms = crate::herd_rooms(rules, building)?;
-        let mut next = Vec::new();
-        let mut gone = Vec::new();
-        let mut founders = Vec::new();
-        let mut dead = Vec::new();
-        for (index, species) in rules.herd_species.iter().enumerate() {
-            let current = building.herds.get(index).copied().unwrap_or(0);
-            let room = rooms[index].unwrap_or(0);
-            let lost = if room == 0 {
-                0
-            } else {
-                current.saturating_sub(room.saturating_mul(2))
-            };
-            let created = if current == 0 {
-                created_herding
-                    .filter(|(name, _)| *name == species.animal)
-                    .map_or(0, |(_, count)| count.saturating_mul(2))
-            } else {
-                0
-            };
-            let created = if room == 0 {
-                created
-            } else {
-                created.min(room.saturating_mul(2))
-            };
-            next.push(current - lost + created);
-            gone.push(0);
-            founders.push(created);
-            dead.push(lost);
-        }
-        return Ok((next, gone, founders, dead));
-    }
-    let keeping = def
-        .methods
-        .iter()
-        .zip(levels)
-        .filter(|(method, _)| is_land(method))
-        .fold(0_u64, |sum, (_, levels)| {
-            sum.saturating_add(u64::from(*levels))
-        });
-    let pools = level_job_pools(def, levels)?;
-    let herder = pools.iter().find(|pool| pool.job.id == "herder");
-    let has_butcher = pools.iter().any(|pool| pool.job.id == "butcher");
-    let herders = herder.map_or(0, |pool| {
-        building
-            .employment
-            .iter()
-            .fold(0_u64, |sum, entry| {
-                sum.saturating_add(entry.jobs.get("herder").copied().unwrap_or(0))
-            })
-            .min(pool.places)
-    });
-    let mut next = Vec::new();
-    let mut gone = Vec::new();
-    let mut founders = Vec::new();
-    let mut dead = Vec::new();
-    for (i, species) in rules.herd_species.iter().enumerate() {
-        let current = building.herds.get(i).copied().unwrap_or(0);
-        let land = keeping.saturating_mul(def.herds.get(&species.animal).map_or(0, |c| c.maximum));
-        let soft = if herder.is_some() {
-            land.min(herders.saturating_mul(species.head_per_herder))
-        } else {
-            land
-        };
-        let deaths = current.saturating_sub(land.saturating_mul(2));
-        let survivors = current - deaths;
-        let slaughter = if has_butcher {
-            0
-        } else {
-            survivors.saturating_sub(soft)
-        };
-        let founder = if current == 0 && creates_land {
-            keeping.saturating_mul(2).min(soft)
-        } else {
-            0
-        };
-        next.push(survivors - slaughter + founder);
-        gone.push(slaughter);
-        founders.push(founder);
-        dead.push(deaths);
-    }
-    Ok((next, gone, founders, dead))
 }
 
 pub(super) fn herd_loss(

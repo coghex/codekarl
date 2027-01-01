@@ -1,7 +1,7 @@
 //! CK-620: exact monthly rows and mixed-maturity look references.
 
 use super::*;
-use crate::switching::joint_projection::{raw_gross, sparse_output};
+use crate::forecast::joint_projection::{raw_gross, sparse_output};
 
 fn dense_gross(row: &[Fraction], prices: &[u64]) -> ExactRatio {
     row.iter()
