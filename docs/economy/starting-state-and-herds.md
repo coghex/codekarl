@@ -307,8 +307,20 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
 - **Manure (CK-739).** Herders gather manure from the animals they tend. At full care a horse gives thirteen bundles in a year,
   cattle nine a head, pigs two and sheep one. It dries for fourteen days at the building. A ten-kilogram bundle gives the warmth of
   five kilograms of hardwood. People burn it after wood and turf and before tallow. It keeps out cold but gives no extra comfort. The
-  choice of levels at the start does not count it. For now burning it has no effect on crops. Farming will account for what could
-  have gone to the fields.
+  choice of levels at the start does not count it. It is also a fertilizer, but for now nothing takes it to the fields, and
+  burning it has no effect on crops.
+- **Night soil (CK-875).** Every home makes night soil from what its people eat: one load of 20 kg for each 1,000,000 kcal, about
+  50 grams a head and day. It costs no work and needs no building.
+  - **When.** Once a day, after the supper and the last helping, from all that the home ate that day. A lord's meals at his clients'
+    count for the lord's home, because his people ate them. Meals on a journey make none. What is left under a whole load is saved
+    with the home and counts the next day.
+  - **Where it goes.** Into the home's own store, which keeps four loads a head. Only the loads that do not fit go on along the
+    owner's order of surplus goods, and what finds no place is lost and counted as lost. New loads begin to age the next day, and
+    lose 0.19 % a day.
+  - **People who move** take their share of the unfinished load by heads. The odd calories go by the largest remainder, then by place
+    and pop. In the new home it joins what is there, and may fill a load. When a pop dies out its unfinished load is gone.
+  - **What it is for.** It is a fertilizer and nothing else: it does not burn, and no home wants it. For now nothing takes it to the
+    fields.
 - **Cattle at the start, up to the dairy share (CK-715).** Each cattle herd a building keeps at the start gets
   its milkers, where the place's food allows. Then the place takes more herds, each with its milkers, one at a time,
   while its milk is under the dairy its people's diets ask for. Each building first takes its part by its free
@@ -564,6 +576,8 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
       opened units, what a hearth or the clothing still gives, manure still drying, the ground dug, and every record. The herds are as the
       opening placed them, both times. The game takes over the second time alone: its make, its spare goods, its records of food eaten and
       paid. The two years have the same people, levels, land and weather. Two is where it stops; a third would differ a little again.
+    - **Night soil (CK-875).** The homes make it every evening of both years from what they ate. Each year starts without an unfinished
+      load. The loads of the first year pass to the second like all goods, and the second hands its unfinished loads to play.
     - **Last summer's digging (CK-681).** Farms, demesnes, monasteries and nunneries dig clay, stone and ore in the replayed year by the limits of play (§3.16),
       so a bloomery can start with ore although a game starts in October. There is no money in that year: a building's order is its room up to a
       year's target. The days dug come off the digging building's work the same day. What is left of the allowance, and what was dug from each
@@ -660,7 +674,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
       day, after their wages and before the owners' share. What cannot be paid then lapses. No debt passes into the second
       replay of the year or into play.
     - **Clothing before extra fields (CK-816)** is in `economy-design.md`, section 3.4.
-    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792, 32 with CK-787, 33 with CK-802, 34 with CK-818, CK-821 and CK-823, 35 with CK-809, 36 with CK-820, 42 with batch 35, the hunger rules, 44 with batch 37: CK-812, CK-813, CK-816, CK-832, CK-835 and CK-836).
+    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792, 32 with CK-787, 33 with CK-802, 34 with CK-818, CK-821 and CK-823, 35 with CK-809, 36 with CK-820, 42 with batch 35, the hunger rules, 44 with batch 37: CK-812, CK-813, CK-816, CK-832, CK-835 and CK-836, 45 with batch 44: CK-872, CK-873 and CK-874, 46 with CK-875).
     1. **Historical imports.** With looks on, the opening imports goods demanded by households and buildings from reachable places.
        The replay handoff records each place's gross production and unreserved export surplus, which bound the estimated imports.
        Import quantities also depend on distance, the seeded share, survival in transit and receipt room. Cold coverage and fuel
