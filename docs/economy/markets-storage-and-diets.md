@@ -101,7 +101,7 @@ for sale in its place and the places joined to it.
 **One need that several goods serve (CK-802):** a smithy's handles may be of hardwood or bone (the class `handle`, marked `alternatives` in the rules).
 The first list asks for the whole need in the cheaper good. Before the noon market that order is set against what others in reach offer: the cheaper good as far
 as it is on offer, the rest of the need in the next. The last unit is rounded up. The household's money is then shared once more.
-No other class of goods is ordered in this way.
+The foods of a class are bought in a similar way (CK-874, section 3.17).
 Before this, the household's other wishes for the same goods are counted off what is on offer: its funded food, clothing and heat, then the direct orders of its
 buildings (CK-872). So no unit on offer is counted for two uses, and a use that finds nothing left does not keep money from the others.
 
@@ -298,6 +298,21 @@ still lacks after that is bought by price per calorie alone among the foods of t
 each class and of each food named by itself is as before. This holds for the noon market and for the yearly and the opening forecast.
 - At noon a class that is left short, because others bought the food or too little is on offer, is ordered once more from what is left, in the same order.
 - Its money is then shared out once more. A food that is nowhere on offer keeps its wish, so the money for it may pay a building that makes it.
+
+**Grain that must be milled first (CK-894).** Nothing in the game uses this yet. No grain is marked, so homes eat, buy and sell as before.
+
+- **The mark.** The data can give a grain `unmilled_kcal` in place of `kcal`. Nobody eats such a grain at an ordinary meal. It does not count as food in
+  wages, alms, the cost of living or the supplies of a journey. It can still be traded. The data are refused if no recipe makes flour of it, if no diet asks for that
+  flour, or if a diet asks for the grain itself.
+- **One plan for each home.** It sets the food that is ready and the food that will come against what the home burns, day by day. Flour counts only from the day when it is there.
+  All that a home has of one food counts as one amount, and the plan takes off the most of it that can spoil by each day. The size of the food order, the line of 20 days, alms and the food that may pay for tools all use this plan.
+- **What a home keeps.** On a day when its ordinary food covers less than half of what it burns, grain is kept for the rest of that half. This goes on to
+  the end of the month of the next grain harvest. Example: a home burns 81,200 kcal a day, and a bushel of oats holds 40,600. With no other food and 30 days to go it keeps 30 bushels of 100.
+- **What is free.** The rest may be sold, paid out or loaded for a journey. What is kept is known by where it lies: at home, in a storehouse account or in a building's
+  share. Sales, wages, rents, contracts and loads all stop at the free part of each place.
+- **Flour on order.** A mill can promise a home whole bags by a day. The promise claims its grain, so that nobody else can use it. Earlier days come first. If an earlier
+  meal needs the same grain, the later promise is cut. Nothing makes such promises yet.
+- **Not saved.** Plan and promises are reckoned anew. Whoever plans the milling must save its own work and hand in the promises again after loading.
 
 **Normalisation (R14-F3):**
 - **Meat:** the profile's meat share is split equally between beef, pork and mutton, `⌊share / 3⌋` each, with the remainder to beef.
