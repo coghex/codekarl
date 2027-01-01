@@ -695,7 +695,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
       day, after their wages and before the owners' share. What cannot be paid then lapses. No debt passes into the second
       replay of the year or into play.
     - **Clothing before extra fields (CK-816)** is in `economy-design.md`, section 3.4.
-    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792, 32 with CK-787, 33 with CK-802, 34 with CK-818, CK-821 and CK-823, 35 with CK-809, 36 with CK-820, 42 with batch 35, the hunger rules, 44 with batch 37: CK-812, CK-813, CK-816, CK-832, CK-835 and CK-836, 45 with batch 44: CK-872, CK-873 and CK-874, 46 with CK-875, 48 with CK-877).
+    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (28 with CK-779, 29 with CK-777, 30 with CK-794, 31 with CK-792, 32 with CK-787, 33 with CK-802, 34 with CK-818, CK-821 and CK-823, 35 with CK-809, 36 with CK-820, 42 with batch 35, the hunger rules, 44 with batch 37: CK-812, CK-813, CK-816, CK-832, CK-835 and CK-836, 45 with batch 44: CK-872, CK-873 and CK-874, 46 with CK-875, 48 with CK-877, 50 with CK-886, CK-880 and CK-887).
     1. **Historical imports.** With looks on, the opening imports goods demanded by households and buildings from reachable places.
        The replay handoff records each place's gross production and unreserved export surplus, which bound the estimated imports.
        Import quantities also depend on distance, the seeded share, survival in transit and receipt room. Cold coverage and fuel
