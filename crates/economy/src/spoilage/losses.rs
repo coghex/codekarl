@@ -178,9 +178,14 @@ pub fn spoil_place(
                 let made = building.monthly_make.get(&key).copied().unwrap_or(0);
                 let after =
                     stock_loss_order(physical, made, locked, earmarked, loss).ok_or_else(fail)?;
-                let lost_locked_make = contracts
-                    .reconcile_good_locks(&place.id, building_key, key, after.locked_survivors)
-                    .map_err(|_| fail())?;
+                let lost_locked_make = crate::contracts::reconcile_good_locks(
+                    contracts,
+                    &place.id,
+                    building_key,
+                    key,
+                    after.locked_survivors,
+                )
+                .map_err(|_| fail())?;
                 let remaining_make = after
                     .remaining_make
                     .checked_sub(lost_locked_make)

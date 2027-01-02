@@ -1,12 +1,9 @@
 //! Physical inputs, work allocation, and level value attribution.
 
-use super::{
-    BTreeMap, BigInt, DataError, ExactRatio, RecipeFraction, RecipeInput, Rules, Sign, missing_data,
-};
-
-pub(super) fn zero() -> ExactRatio {
-    ExactRatio::ZERO
-}
+use super::{BTreeMap, BigInt, DataError, ExactRatio, RecipeInput, Rules, missing_data};
+pub(crate) use crate::ledger_ops::fraction_value;
+pub(crate) use crate::ledger_ops::split_fraction;
+pub(super) use crate::ledger_ops::zero;
 
 pub(crate) fn method_uses_input(method: &crate::Method, good: &crate::Good) -> bool {
     let uses = |input: &RecipeInput| match input {
@@ -64,56 +61,6 @@ pub fn draw_class(
         drawn[index] = amount;
     }
     Ok(drawn)
-}
-
-pub(crate) fn fraction_value(value: Option<&RecipeFraction>) -> Result<ExactRatio, DataError> {
-    let Some(value) = value else {
-        return Ok(zero());
-    };
-    let numerator = BigInt::from_bytes_le(Sign::Plus, &value.numerator);
-    let denominator = BigInt::from_bytes_le(Sign::Plus, &value.denominator);
-    if numerator <= BigInt::from(0)
-        || denominator <= numerator
-        || value.numerator.last() == Some(&0)
-        || value.denominator.last() == Some(&0)
-    {
-        return Err(missing_data(
-            "recipe.fraction".into(),
-            "invalid fractional remainder",
-        ));
-    }
-    let fraction = ExactRatio::new(numerator.clone(), denominator.clone());
-    if fraction.numer() != numerator || fraction.denom() != denominator {
-        return Err(missing_data(
-            "recipe.fraction".into(),
-            "fraction is not reduced",
-        ));
-    }
-    Ok(fraction)
-}
-
-pub(crate) fn split_fraction(
-    value: &ExactRatio,
-) -> Result<(u64, Option<RecipeFraction>), DataError> {
-    if value < &zero() {
-        return Err(missing_data("recipe.fraction".into(), "negative quantity"));
-    }
-    let whole = value.to_integer();
-    let fraction = value - ExactRatio::from_integer(whole.clone());
-    let integer = u64::try_from(whole)
-        .map_err(|_| missing_data("recipe.fraction".into(), "quantity overflow"))?;
-    if fraction == zero() {
-        return Ok((integer, None));
-    }
-    let (_, numerator) = fraction.numer().to_bytes_le();
-    let (_, denominator) = fraction.denom().to_bytes_le();
-    Ok((
-        integer,
-        Some(RecipeFraction {
-            numerator,
-            denominator,
-        }),
-    ))
 }
 
 #[cfg(test)]

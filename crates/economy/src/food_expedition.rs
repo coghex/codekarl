@@ -7,6 +7,7 @@ use crate::{
 };
 
 pub(crate) mod meals;
+pub use crate::state_records::ledgers::PackMeal;
 pub use meals::SUPPER;
 pub(crate) use meals::feed;
 pub use meals::feed_one;
@@ -71,25 +72,6 @@ impl Canonical for RosterCell {
         }
         Ok(result)
     }
-}
-
-/// The separate physical supply and opened-kcal accounts for one actual supper.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PackMeal {
-    /// Whole food units held by the party before eating.
-    pub supply_opening: Vec<u64>,
-    /// Whole food units opened at this meal.
-    pub supply_opened: Vec<u64>,
-    /// Whole food units remaining after eating.
-    pub supply_closing: Vec<u64>,
-    /// Opened kcal held before eating.
-    pub pantry_opening: Vec<u64>,
-    /// Actual kcal consumed by good.
-    pub eaten_kcal: Vec<u128>,
-    /// Opened kcal remaining after eating.
-    pub pantry_closing: Vec<u64>,
-    /// Actual meal energy across all goods.
-    pub total_kcal: u128,
 }
 
 /// A trip's saved roster and per-good opened food, independent of trade cargo.

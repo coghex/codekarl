@@ -5,7 +5,7 @@
 
 #![deny(unsafe_code)]
 
-use std::{collections::BTreeMap, error::Error, fmt, fs, path::Path};
+use std::{collections::BTreeMap, fmt, fs, path::Path};
 
 use ck_sim::{Canonical, CanonicalError, Date, Reader, days_in_month, encode_length};
 use rayon::prelude::*;
@@ -61,6 +61,7 @@ pub mod good_market {
 }
 pub mod grazing;
 mod ground_capacity;
+mod harvest_labour;
 mod herd;
 pub mod herd_condition;
 pub mod internal;
@@ -182,6 +183,8 @@ mod building_orders;
 mod building_records;
 #[path = "lib/construction_rules.rs"]
 mod construction_rules;
+#[path = "lib/core_errors.rs"]
+mod core_errors;
 #[path = "lib/counter_records.rs"]
 mod counter_records;
 #[path = "lib/culture_targets.rs"]
@@ -200,6 +203,10 @@ pub use workers_part::{FoodPart, WorkersPart};
 #[path = "lib/supper_state.rs"]
 mod supper_state;
 pub use supper_state::{MealRecord, SupperState, initialize_supper, validate_supper_state_at};
+#[path = "lib/contract_data.rs"]
+mod contract_data;
+#[path = "lib/death_risks.rs"]
+mod death_risks;
 #[path = "lib/economy_codec.rs"]
 mod economy_codec;
 #[path = "lib/economy_state.rs"]
@@ -226,6 +233,8 @@ mod housing_fill;
 mod land_limits;
 #[path = "lib/last_person_assets.rs"]
 mod last_person_assets;
+#[path = "lib/ledger_ops.rs"]
+mod ledger_ops;
 #[path = "lib/level_validation.rs"]
 mod level_validation;
 #[path = "lib/liquidation_payday.rs"]
@@ -284,6 +293,8 @@ mod seasonal_accounts;
 mod staffed_production;
 #[path = "lib/start_formulas.rs"]
 mod start_formulas;
+#[path = "lib/state_records.rs"]
+mod state_records;
 #[path = "lib/stock_ledger.rs"]
 mod stock_ledger;
 #[path = "lib/stock_receipts.rs"]
@@ -317,6 +328,9 @@ use building_records::decode_level_records;
 use building_records::encode_level_records;
 pub use building_records::{craft_workshop, wright_workshop};
 pub use level_records::LevelRecords;
+
+pub use core_errors::DataError;
+use core_errors::unique_ids;
 
 pub use construction_rules::BuildMethod;
 pub use construction_rules::BuildingCost;
@@ -529,6 +543,7 @@ pub use named_population::MoveUndo;
 
 #[cfg(any(test, feature = "test-fixtures"))]
 use overflow_routes::Rooms;
+#[cfg(test)]
 use overflow_routes::alms_order;
 use overflow_routes::place_surplus;
 use overflow_routes::resolve_all_shares;
@@ -539,6 +554,7 @@ use overflow_routes::route_past_account;
 use overflow_routes::route_pop_surplus;
 use overflow_routes::route_pop_surplus_aged;
 use overflow_routes::route_pop_surplus_excluding;
+#[cfg(test)]
 use overflow_routes::storehouse_accounts;
 use overflow_routes::{Landing, LiveSurplus, Reach, Route, Surplus, give_away};
 use overflow_routes::{needs_draw_order, storehouses};
@@ -632,7 +648,6 @@ use rent_collection::rent_basket_milli;
 #[cfg(test)]
 use rent_collection::rent_payment_units;
 
-pub use rules_data::DataError;
 pub use rules_data::HerdOpening;
 pub use rules_data::Rules;
 use rules_data::load_demographic_rules;
@@ -657,7 +672,6 @@ pub use scenario_rules::StartDefaults;
 pub use scenario_rules::StartOverride;
 pub use scenario_rules::StartingBuildingForms;
 pub use scenario_rules::StorageStart;
-use scenario_rules::unique_ids;
 
 #[cfg(test)]
 use seasonal_accounts::accrue_unpaid_work;
@@ -715,6 +729,7 @@ use storage_capacity::building_good_cap_with_caps;
 use storage_capacity::building_target_cap;
 #[cfg(test)]
 use storage_capacity::empty_storehouse_accounts;
+pub use storage_capacity::open_feed_ml;
 use storage_capacity::open_stack;
 pub use storage_capacity::receipt_capacity_ml;
 use storage_capacity::room_by_cap_and_volume;

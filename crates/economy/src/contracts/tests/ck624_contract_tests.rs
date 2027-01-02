@@ -171,7 +171,7 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     let mut stages = stages.unwrap();
     let mut payer = f.state.places[0].clone();
     assert_eq!(
-        stages[0].draw_good(&mut payer, 0, f.oats, 1, &BTreeMap::new()),
+        asset_stage::draw_good(&mut stages[0], &mut payer, 0, f.oats, 1, &BTreeMap::new()),
         Some(0)
     );
 

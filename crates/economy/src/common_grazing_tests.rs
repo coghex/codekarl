@@ -28,7 +28,7 @@ fn commons(rules: &Rules, row: &str, fertility: &[(usize, u16)], east: u32) -> C
     for &(cell, pm) in fertility {
         forage[cell] = Some((pasture, pm));
     }
-    Commons::new(rules, &forage, &[(WEST, &west), (EAST, &east)]).unwrap()
+    commons_around(rules, &forage, &[(WEST, &west), (EAST, &east)]).unwrap()
 }
 
 fn named(id: &str, heads: &[(&str, u64)]) -> PlaceState {
@@ -124,7 +124,7 @@ fn ck880_a_cell_counts_once_within_a_thousand_metres_and_never_across_water() {
     assert_eq!(found.cells.keys().copied().collect::<Vec<_>>(), [1]);
     let west = strip("P.F");
     assert_eq!(free_land_at(&west, 1000), [(1, 100)]);
-    assert!(Commons::new(&rules, &[], &[(WEST, &west), (WEST, &west)]).is_err());
+    assert!(commons_around(&rules, &[], &[(WEST, &west), (WEST, &west)]).is_err());
 }
 
 #[test]

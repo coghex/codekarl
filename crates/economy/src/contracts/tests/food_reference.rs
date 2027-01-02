@@ -109,10 +109,10 @@ fn due_payment_value_survives_reload_and_uses_month_reference_at_completion() {
     })
     .unwrap();
     let mut wallet = Wallet(9);
-    let closing = book.pay_due(&mut wallet, date(768, 11, 1)).unwrap();
+    let closing = settlement_book::pay_due(&mut book, &mut wallet, date(768, 11, 1)).unwrap();
     assert_eq!(book.records[&1].directions[0].given_value, 90_000_000_000);
     let mut book = ContractBook::from_bytes(&book.to_bytes().unwrap()).unwrap();
-    book.close_records(&mut wallet, date(768, 11, 1), &closing, 10, 12)
+    settlement_book::close_records(&mut book, &mut wallet, date(768, 11, 1), &closing, 10, 12)
         .unwrap();
     assert_eq!(book.credit[&1].value(), 510);
 }
@@ -184,9 +184,9 @@ fn saved_month_food_reference_survives_market_exit_reload_and_reentry() {
     let mut book = state.contracts.clone();
     let now = GameTime::from_date(date(768, 11, 20)).unwrap().hours();
     let mut assets = WorldAssets::new(&rules, &state, &book, now).unwrap();
-    let closing = book.pay_due(&mut assets, date(768, 11, 20)).unwrap();
+    let closing = settlement_book::pay_due(&mut book, &mut assets, date(768, 11, 20)).unwrap();
     assert_eq!(book.records[&1].directions[0].given_value, 90_000_000_000);
-    book.close_records(&mut assets, date(768, 11, 20), &closing, 10, 12)
+    settlement_book::close_records(&mut book, &mut assets, date(768, 11, 20), &closing, 10, 12)
         .unwrap();
     assert_eq!(book.credit[&11].value(), 510);
     let mut opening = vec![u64::MAX; rules.goods.len()];

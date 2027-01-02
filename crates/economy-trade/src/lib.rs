@@ -117,7 +117,7 @@ mod herd_condition {
     pub(crate) use ck_economy::herd_condition::*;
     pub(crate) use ck_economy::herd_condition::{Conditions, HerdTransfer};
     pub(crate) use ck_economy::internal::trade::herd_condition::{
-        Group, carcasses, record_starved, validate,
+        Group, carcasses, herd_of_job, record_starved, take_heads, validate,
     };
 }
 /// What this crate takes of `market`: what it shows to everyone and its internal parts.

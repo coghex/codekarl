@@ -177,12 +177,14 @@ pub fn settle_lost_units(
             let leaving = gone[species_index]
                 .checked_add(dead[species_index])
                 .ok_or_else(fail)?;
-            let mut animals = building.take_heads(rules, species_index, leaving)?;
+            let mut animals =
+                crate::herd_condition::take_heads(building, rules, species_index, leaving)?;
             let cut = animals.split(gone[species_index])?;
             for (good, units) in crate::herd_condition::carcasses(rules, species_index, &cut)? {
                 output[good] = output[good].checked_add(units).ok_or_else(fail)?;
             }
-            building.put_heads(
+            crate::herd_condition::put_heads(
+                building,
                 rules,
                 species_index,
                 crate::herd_condition::HerdTransfer::healthy(founders[species_index], 0),
@@ -207,7 +209,7 @@ pub fn settle_lost_units(
                 .map_err(|_| fail())?;
         }
     }
-    let alms = crate::food_plan::AlmsDay::of(rules, &staged)?;
+    let alms = crate::food_plan::alms::alms_day_of(rules, &staged)?;
     for (good, &units) in output.iter().enumerate() {
         if units == 0 {
             continue;
@@ -354,8 +356,7 @@ pub fn settle_structural_upkeep(
         .ok_or_else(fail)?
         .condition
         .clone();
-    let due = next_condition
-        .apply_month(unmet, iron, makeshift)
+    let due = crate::building_condition::apply_month(&mut next_condition, unmet, iron, makeshift)
         .map_err(|_| fail())?;
     if !due {
         if let Some(target) = next_condition

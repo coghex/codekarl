@@ -1,13 +1,9 @@
 //! Body-weight energy burn, cohort staffing, and household burn.
 
 use super::{FoodEnergyRules, Sex, Stage};
-
-/// `numerator / denominator` to the nearest whole number, halves away from zero, or none for a denominator that is not
-/// positive (CK-538 rule 2: one rounding, never wrapped).
-#[must_use]
-pub fn nearest(numerator: i128, denominator: i128) -> Option<i128> {
-    (denominator > 0).then(|| crate::genetics::round_div(numerator, denominator))
-}
+pub use crate::state_records::body::StaffedActivity;
+pub use crate::state_records::body::nearest;
+pub use crate::state_records::body::pooled_activity;
 
 /// `numerator / denominator` rounded down.
 pub(crate) fn floor_div(numerator: i128, denominator: i128) -> Option<i128> {
@@ -92,15 +88,6 @@ pub fn sustainability(food: u128, need: u128) -> Option<u128> {
         i128::try_from(need).ok()?,
     )?)
     .ok()
-}
-
-/// Staffed adults at one activity level, in men/women order.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StaffedActivity {
-    /// The job's places-weighted MET, as a whole sum over a whole count of places.
-    pub activity: crate::body::Activity,
-    /// People in each adult cell who worked this job.
-    pub people: [u64; 2],
 }
 
 /// One feeding cohort group's people and the whole kcal they burn together.
@@ -220,47 +207,6 @@ pub fn cohort_burn(
         }
     }
     Some(HouseholdBurn { cells, total })
-}
-
-/// Average an employment pool's MET across active method places, kept as a whole sum over a whole count (CK-538
-/// rule 12).
-#[must_use]
-pub fn pooled_activity(
-    building: &crate::BuildingType,
-    state: &crate::BuildingState,
-    job: &str,
-) -> Option<crate::body::Activity> {
-    let levels = crate::working_method_levels(state).ok()?;
-    if !building.methods.is_empty() && levels.len() != building.methods.len() {
-        return None;
-    }
-    let entries: Vec<(&[crate::ProductionJob], u64)> = if building.methods.is_empty() {
-        vec![(
-            &building.jobs,
-            levels
-                .iter()
-                .try_fold(0_u64, |sum, &n| sum.checked_add(u64::from(n)))?,
-        )]
-    } else {
-        building
-            .methods
-            .iter()
-            .zip(&levels)
-            .map(|(method, &n)| (method.jobs.as_slice(), u64::from(n)))
-            .collect()
-    };
-    let mut places = 0_u64;
-    let mut sum = 0_u64;
-    for (method, (jobs, levels)) in entries.into_iter().enumerate() {
-        for row in jobs.iter().filter(|row| row.id == job) {
-            let count = u64::from(row.places)
-                .checked_mul(levels)?
-                .checked_sub(crate::idle_places(state, method, row.places))?;
-            places = places.checked_add(count)?;
-            sum = sum.checked_add(count.checked_mul(u64::from(row.activity))?)?;
-        }
-    }
-    (places > 0).then_some(crate::body::Activity { sum, places })
 }
 
 /// Derive the household feeding cohort from the saved pop and away records.

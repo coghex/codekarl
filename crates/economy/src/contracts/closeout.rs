@@ -4,6 +4,7 @@ use super::{
     AnimalLot, BundleItem, Contract, Date, Direction, FoodReference, GameTime, OrderedBundle,
     Period, PrincipalPart, Resource, Schedule, SettlementHost, TermCarry, TermItem,
 };
+pub use crate::contract_data::whole_share;
 
 /// Asset queries needed by close-out after the due-payment pass.
 pub trait CloseoutHost: SettlementHost {
@@ -369,15 +370,6 @@ pub fn rounding_tolerance(principal: &[PrincipalPart], prices_milli: &[u64]) -> 
         .try_fold(0_u128, |sum, (part, price)| {
             sum.checked_add(if part.rounded { u128::from(*price) } else { 0 })
         })
-}
-
-/// Compute a whole-unit share of opening stock, flooring once.
-#[must_use]
-pub fn whole_share(stock: u64, weight: u64, total_weight: u64) -> Option<u64> {
-    if total_weight == 0 || weight > total_weight {
-        return None;
-    }
-    u64::try_from(u128::from(stock) * u128::from(weight) / u128::from(total_weight)).ok()
 }
 
 /// One available substitute good and its value in billionths of a price unit per whole unit.

@@ -154,11 +154,11 @@ fn a_saved_count_is_of_fresh_food_with_units_and_a_possible_age() {
         early.add(u32::try_from(good).unwrap(), units, age).unwrap();
         early
     };
-    assert!(count(fish, 2, 0).valid(&rules.goods));
-    assert!(count(fish, 2, 3_000_000).valid(&rules.goods));
-    assert!(!count(fish, 2, 3_000_001).valid(&rules.goods));
+    assert!(valid(&count(fish, 2, 0), &rules.goods));
+    assert!(valid(&count(fish, 2, 3_000_000), &rules.goods));
+    assert!(!valid(&count(fish, 2, 3_000_001), &rules.goods));
     for good in [fixtures::good(&rules, "oats"), rules.goods.len()] {
-        assert!(!count(good, 2, 0).valid(&rules.goods));
+        assert!(!valid(&count(good, 2, 0), &rules.goods));
     }
     // A row twice, and a row without units.
     for rows in [vec![(key, 1_u64), (key, 1)], vec![(key, 0)]] {

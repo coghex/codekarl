@@ -61,9 +61,7 @@ fn ck517_shared_barn_deposit_and_contract_receipt_follow_held_shares() {
     place.pops[0].stock[oats] =
         pop_store_accepts(&rules, 75, &place.pops[0].stock, oats, u64::MAX).unwrap();
     let stage = PlaceAssetStage::snapshot(&place).unwrap();
-    let receipt = stage
-        .receive_good(&rules, &mut place, 0, oats, 2, false)
-        .unwrap();
+    let receipt = contracts::receive_good(&stage, &rules, &mut place, 0, oats, 2, false).unwrap();
     assert_eq!((receipt.held, receipt.unplaced), (2, 0));
     assert_eq!(place.buildings[0].stock[oats], 10);
     assert_eq!(

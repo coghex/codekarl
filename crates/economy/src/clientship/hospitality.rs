@@ -91,7 +91,13 @@ fn draw_and_eat_client_share(
     }
     let mut available_units = Vec::with_capacity(rules.goods.len());
     for good in 0..rules.goods.len() {
-        available_units.push(asset_stage.available_good_assets(place, client_pop, good, locks)?);
+        available_units.push(crate::contracts::asset_stage::available_good_assets(
+            asset_stage,
+            place,
+            client_pop,
+            good,
+            locks,
+        )?);
     }
     let supply = if locks.is_empty() {
         None
@@ -121,8 +127,14 @@ fn draw_and_eat_client_share(
             .unwrap_or(0);
         let opened = available_units[good].checked_sub(virtual_client.stock[good])?;
         if opened > 0 {
-            let (taken, mut age) =
-                asset_stage.debit_good_assets(place, client_pop, good, opened, locks)?;
+            let (taken, mut age) = crate::contracts::asset_stage::debit_good_assets(
+                asset_stage,
+                place,
+                client_pop,
+                good,
+                opened,
+                locks,
+            )?;
             if taken != opened {
                 return None;
             }
@@ -430,7 +442,7 @@ pub(crate) fn feed_hospitality_lord(
         total_supplied = total_supplied.checked_add(lord_supplied)?;
     }
 
-    if rules.milling_active() {
+    if crate::food_plan::milling_active(rules) {
         // What the clients and his own stores lack of half a day, his own grain may give (CK-895).
         let place = &mut state.places[lord_place_index];
         let pantry_before = place.pops[lord_pop_index].consumption.pantry_kcal.clone();

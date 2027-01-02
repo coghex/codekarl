@@ -4,6 +4,8 @@ use super::{
     UpkeepValue, building_class_ranking, building_class_supply, draw_structural_tools,
     reserved_building_pantry, standing_units, structural_tool_reference_price,
 };
+pub use crate::state_records::condition::StructuralUpkeepOutcome;
+pub use crate::state_records::condition::UpkeepPrepaid;
 
 /// The milli-units paid and whole units opened by one maintenance draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -396,17 +398,6 @@ pub fn draw_place_structural_materials(
     Ok(PlaceStructuralMaterials { values, opened })
 }
 
-/// Exact, already-valued upkeep outcome for one standing building.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StructuralUpkeepOutcome {
-    /// Fraction of upkeep value that was not supplied.
-    pub unmet: ck_sim::exact_ratio::ExactRatio,
-    /// Fraction of the tools requirement supplied with iron tools.
-    pub iron: ck_sim::exact_ratio::ExactRatio,
-    /// Fraction of the tools requirement that a stone and a stick from the ground stood in for.
-    pub makeshift: ck_sim::exact_ratio::ExactRatio,
-}
-
 /// Fully valued monthly upkeep and its whole-unit openings for one place.
 pub struct PreparedStructuralUpkeep {
     /// Outcomes in building order; ruins with no capacity have no outcome.
@@ -494,81 +485,4 @@ pub fn prepare_place_structural_upkeep(
         outcomes,
         opened: materials.opened,
     })
-}
-
-/// Fractional milli-unit already covered by rounding up prior structural upkeep.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct UpkeepPrepaid(pub ck_sim::exact_ratio::ExactRatio);
-
-impl UpkeepPrepaid {
-    /// Post the next exact requirement, rounding the cumulative need up once.
-    ///
-    /// # Errors
-    /// Rejects a negative requirement, an invalid carry, or a posted amount that exceeds u64.
-    pub fn post(
-        &mut self,
-        need_milli: &ck_sim::exact_ratio::ExactRatio,
-    ) -> Result<u64, &'static str> {
-        use ck_sim::exact_ratio::ExactRatio as R;
-        let zero = R::ZERO;
-        let one = R::ONE;
-        if need_milli < &zero || self.0 < zero || self.0 >= one {
-            return Err("invalid structural upkeep carry");
-        }
-        let due = need_milli - &self.0;
-        if due <= zero {
-            self.0 = -due;
-            return Ok(0);
-        }
-        let posted =
-            u64::try_from(due.ceil().to_integer()).map_err(|_| "structural upkeep overflow")?;
-        self.0 = R::from(posted) - due;
-        Ok(posted)
-    }
-
-    /// Settle what was actually paid against an exact need. An unmet amount
-    /// never creates prepaid credit or carries forward as a debt.
-    ///
-    /// # Errors
-    /// Rejects invalid need or a payment greater than the posted requirement.
-    pub fn settle(
-        &mut self,
-        need_milli: &ck_sim::exact_ratio::ExactRatio,
-        paid: u64,
-    ) -> Result<(), &'static str> {
-        let mut staged = self.clone();
-        let due = staged.post(need_milli)?;
-        if paid > due {
-            return Err("upkeep payment exceeds requirement");
-        }
-        if paid < due {
-            staged.0 = ck_sim::exact_ratio::ExactRatio::ZERO;
-        }
-        *self = staged;
-        Ok(())
-    }
-}
-
-impl ck_sim::Canonical for UpkeepPrepaid {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), ck_sim::CanonicalError> {
-        let zero = ck_sim::exact_ratio::ExactRatio::ZERO;
-        let one = ck_sim::exact_ratio::ExactRatio::ONE;
-        if self.0 < zero || self.0 >= one {
-            return Err(ck_sim::CanonicalError::BadTag {
-                ty: "upkeep prepaid",
-                tag: 0,
-            });
-        }
-        crate::trade_data::expedition::encode_ratio(&self.0, out)
-    }
-    fn decode(input: &mut ck_sim::Reader<'_>) -> Result<Self, ck_sim::CanonicalError> {
-        let value = crate::trade_data::expedition::decode_ratio(input)?;
-        if value >= ck_sim::exact_ratio::ExactRatio::ONE {
-            return Err(ck_sim::CanonicalError::BadTag {
-                ty: "upkeep prepaid",
-                tag: 0,
-            });
-        }
-        Ok(Self(value))
-    }
 }

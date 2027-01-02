@@ -5,19 +5,15 @@
 
 use std::collections::BTreeMap;
 
-use ck_sim::{Canonical, CanonicalError, Reader, exact_ratio::ExactRatio};
+use ck_sim::exact_ratio::ExactRatio;
 
+pub use crate::state_records::herds::Condition;
+pub use crate::state_records::herds::Conditions;
+pub use crate::state_records::herds::FULL;
+pub use crate::state_records::herds::Fed;
+pub use crate::state_records::herds::Meal;
+use crate::state_records::herds::whole_heads;
 use crate::{DataError, Rules, missing_data};
-
-/// Full condition: a thousand points.
-pub const FULL: u32 = 1_000_000;
-/// Animals below this condition starve.
-const STARVES_BELOW: u32 = 250_000;
-/// The parts of one head in which deaths by starvation are owed.
-const HEAD: u64 = 2_500_000;
-/// What a day costs, and what a fully fed day gives for each thousandth of its feed.
-const DAY_COST: i64 = 25_000;
-const DAY_GAIN: i64 = 30;
 /// The fat that the table counts apart from meat.
 const TALLOW: &str = "tallow";
 
@@ -191,294 +187,25 @@ fn share_of(amount: u64, pm: u64) -> u64 {
     u64::try_from(u128::from(amount) * u128::from(pm) / 1000).expect("a share fits")
 }
 
-/// How a group of animals stands. A group that has no record is healthy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Condition {
-    /// Thousandths of a point, up to [`FULL`].
-    pub points: u32,
-    /// Deaths by starvation owed but not yet a whole head, in 1/2,500,000 of a head.
-    pub starving: u32,
-    /// The day on which the group last fed, as year, month and day in one number. Nothing before its first day.
-    pub fed_on: u32,
-    /// The share of its need that it ate on that day, in thousandths.
-    pub fed_pm: u16,
-    /// The part of that share which it found on common ground (CK-880).
-    pub common_pm: u16,
-    /// The part of it which came out of the stores (CK-887).
-    pub stored_pm: u16,
-    /// Heads that starved since the month began.
-    pub starved: u32,
-    /// Whether the group has formed since the last feeding at home, so that its day of feeding may be an older one or none.
-    pub new_here: bool,
-}
-
-impl Default for Condition {
-    fn default() -> Self {
-        Self {
-            points: FULL,
-            starving: 0,
-            fed_on: 0,
-            fed_pm: 1000,
-            common_pm: 0,
-            stored_pm: 0,
-            starved: 0,
-            new_here: false,
-        }
-    }
-}
-
-/// What a group eats on a day, as shares of its need in thousandths.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Meal {
-    /// All that it eats.
-    pub fed_pm: u16,
-    /// What of it comes from common ground.
-    pub(crate) common_pm: u16,
-    /// What of it comes out of the stores.
-    pub(crate) stored_pm: u16,
-}
-
-impl Meal {
-    /// The meal of so many heads on grass of their own, on common ground and out of the stores, all in days of one head. They eat their
-    /// own grass first, and what is stored last.
-    #[must_use]
-    pub fn of(
-        heads: u64,
-        own: &ExactRatio,
-        common: Option<&ExactRatio>,
-        stored: Option<&ExactRatio>,
-    ) -> Self {
-        let share = crate::grazing::fed_pm;
-        let own_pm = share(heads, own);
-        let grazed = common.map(|common| own + common);
-        let grazed = grazed.as_ref().unwrap_or(own);
-        let grazed_pm = common.map_or(own_pm, |_| share(heads, grazed));
-        let fed_pm = stored.map_or(grazed_pm, |stored| share(heads, &(grazed + stored)));
-        Self {
-            fed_pm,
-            common_pm: grazed_pm - own_pm,
-            stored_pm: fed_pm - grazed_pm,
-        }
-    }
-}
-
-impl From<u16> for Meal {
-    fn from(fed_pm: u16) -> Self {
-        Self {
-            fed_pm,
-            common_pm: 0,
-            stored_pm: 0,
-        }
-    }
-}
-
-impl Condition {
-    /// A group's day: its feed as a share of its need moves its condition, and the weak owe deaths. Returns the heads that die.
-    ///
-    /// # Errors
-    /// Returns an error for a share above the whole or an overflowing count.
-    ///
-    /// # Panics
-    /// Panics if points held between nothing and full do not fit, which they always do.
-    pub fn feed(&mut self, heads: u64, meal: impl Into<Meal>, on: u32) -> Result<u64, DataError> {
-        let Meal {
-            fed_pm,
-            common_pm,
-            stored_pm,
-        } = meal.into();
-        if fed_pm > 1000 || u32::from(common_pm) + u32::from(stored_pm) > fed_pm.into() {
-            return Err(missing_data(
-                "herds.feed".into(),
-                "a group ate more than its need",
-            ));
-        }
-        self.fed_on = on;
-        (self.fed_pm, self.common_pm, self.stored_pm) = (fed_pm, common_pm, stored_pm);
-        self.new_here = false;
-        let points = i64::from(self.points) - DAY_COST + DAY_GAIN * i64::from(fed_pm);
-        self.points = u32::try_from(points.clamp(0, i64::from(FULL))).expect("clamped");
-        if self.points == 0 {
-            return Ok(heads);
-        }
-        let owed = u128::from(self.starving)
-            + u128::from(heads) * u128::from(STARVES_BELOW.saturating_sub(self.points));
-        let (dead, left) = whole_heads(owed)?;
-        self.starving = left;
-        Ok(dead)
-    }
-
-    /// Whether `heads` animals can stand so anywhere when `last` was the last day with a feeding. Who is away keeps an older day.
-    #[must_use]
-    pub fn valid(&self, heads: u64, last: u32) -> bool {
-        let fed = self.fed_on > 0;
-        let elsewhere = u32::from(self.common_pm) + u32::from(self.stored_pm);
-        let healthy =
-            (self.points, self.starving, self.fed_pm) == (FULL, 0, 1000) && elsewhere == 0;
-        self.points <= FULL
-            && u64::from(self.starving) < HEAD
-            && self.fed_pm <= 1000
-            && elsewhere <= self.fed_pm.into()
-            && (!fed || (self.fed_on <= last && is_day(self.fed_on)))
-            && if heads == 0 {
-                // All that an empty group keeps is the count of its dead, and the day that counted them.
-                healthy && !self.new_here && fed == (self.starved > 0)
-            } else {
-                self.points > 0 && (fed || healthy)
-            }
-    }
-
-    /// The same for animals at home, which have all been fed on that day unless their group is newer.
-    #[must_use]
-    pub fn valid_at_home(&self, heads: u64, last: u32) -> bool {
-        self.valid(heads, last) && (heads == 0 || self.new_here || self.fed_on == last)
-    }
-
-    fn is_untouched(&self) -> bool {
-        *self == Self::default()
-    }
-}
-
-fn whole_heads(owed: u128) -> Result<(u64, u32), DataError> {
-    let heads = u64::try_from(owed / u128::from(HEAD))
-        .map_err(|_| missing_data("herds.starving".into(), "starved heads overflow"))?;
-    let left = u32::try_from(owed % u128::from(HEAD)).expect("less than one head");
-    Ok((heads, left))
-}
-
-impl Canonical for Condition {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        self.points.encode(out)?;
-        self.starving.encode(out)?;
-        self.fed_on.encode(out)?;
-        self.fed_pm.encode(out)?;
-        self.common_pm.encode(out)?;
-        self.stored_pm.encode(out)?;
-        self.starved.encode(out)?;
-        self.new_here.encode(out)
-    }
-
-    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        Ok(Self {
-            points: u32::decode(input)?,
-            starving: u32::decode(input)?,
-            fed_on: u32::decode(input)?,
-            fed_pm: u16::decode(input)?,
-            common_pm: u16::decode(input)?,
-            stored_pm: u16::decode(input)?,
-            starved: u32::decode(input)?,
-            new_here: bool::decode(input)?,
-        })
-    }
-}
-
-/// What is known of the last day on which a group of animals can have fed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Fed {
-    /// Nothing: the game hour is not given.
-    AnyDay,
-    /// It is at home, where all were fed on this day.
-    Home(u32),
-    /// It is on the road, and fed at home on some day up to this one.
-    Away(u32),
-}
-
-/// The condition of the groups at one building or in one lot, by species. It is empty while nothing about them needs saying.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct Conditions(Vec<Condition>);
-
-impl std::fmt::Debug for Conditions {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_list().entries(&self.0).finish()
-    }
-}
-
-impl Conditions {
-    /// How the group of a species stands.
-    #[must_use]
-    #[inline]
-    pub fn of(&self, species: usize) -> Condition {
-        self.0.get(species).copied().unwrap_or_default()
-    }
-
-    /// The condition of a species in thousandths of a point.
-    #[must_use]
-    pub fn points(&self, species: usize) -> u32 {
-        self.of(species).points
-    }
-
-    /// Sets how the animals of a species stand.
-    pub fn set(&mut self, species: usize, condition: Condition) {
-        if species >= self.0.len() {
-            if condition.is_untouched() {
-                return;
-            }
-            self.0.resize(species + 1, Condition::default());
-        }
-        self.0[species] = condition;
-        while self.0.last().is_some_and(Condition::is_untouched) {
-            self.0.pop();
-        }
-    }
-
-    /// Forget all but the heads that the group has lost to hunger this month, and the day on which it last fed if there are any.
-    pub fn emptied(&mut self, species: usize) {
-        let Condition {
-            starved, fed_on, ..
-        } = self.of(species);
-        let kept = Condition {
-            starved,
-            fed_on: if starved > 0 { fed_on } else { 0 },
-            ..Condition::default()
-        };
-        self.set(species, kept);
-    }
-
-    /// A new month counts its own dead. A group that last fed in the month of `today` has begun it already.
-    pub(crate) fn begin_month(&mut self, heads: &[u64], today: u32) {
-        for species in 0..self.0.len() {
-            let mut condition = self.of(species);
-            if condition.is_untouched() || condition.fed_on / 100 >= today / 100 {
-                continue;
-            }
-            condition.starved = 0;
-            if heads.get(species).is_none_or(|&heads| heads == 0) {
-                condition = Condition::default();
-            }
-            self.set(species, condition);
-        }
-    }
-
-    /// Whether no group has a record.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// Whether these can be the groups with so many `heads` that fed as `fed` says. Where the day is known, every group that has
-    /// animals has a record.
-    #[must_use]
-    pub fn valid(&self, heads: &[u64], fed: Fed) -> bool {
-        self.0.len() <= heads.len()
-            && self.0.last().is_none_or(|last| !last.is_untouched())
-            && heads.iter().enumerate().all(|(species, &heads)| {
-                let condition = self.of(species);
-                match fed {
-                    Fed::AnyDay => condition.valid(heads, u32::MAX),
-                    Fed::Home(last) => condition.valid_at_home(heads, last),
-                    Fed::Away(last) => {
-                        condition.valid(heads, last) && (heads == 0 || !condition.is_untouched())
-                    }
-                }
-            })
-    }
-
-    /// The animals of a species begin healthy at a new start, before they have fed.
-    pub fn begin(&mut self, species: usize) {
-        let condition = Condition {
-            new_here: true,
-            ..Condition::default()
-        };
-        self.set(species, condition);
+/// The meal of so many heads on grass of their own, on common ground and out of the stores, all in days of one head. They eat their
+/// own grass first, and what is stored last.
+#[must_use]
+pub fn meal_of(
+    heads: u64,
+    own: &ExactRatio,
+    common: Option<&ExactRatio>,
+    stored: Option<&ExactRatio>,
+) -> Meal {
+    let share = crate::grazing::fed_pm;
+    let own_pm = share(heads, own);
+    let grazed = common.map(|common| own + common);
+    let grazed = grazed.as_ref().unwrap_or(own);
+    let grazed_pm = common.map_or(own_pm, |_| share(heads, grazed));
+    let fed_pm = stored.map_or(grazed_pm, |stored| share(heads, &(grazed + stored)));
+    Meal {
+        fed_pm,
+        common_pm: grazed_pm - own_pm,
+        stored_pm: fed_pm - grazed_pm,
     }
 }
 
@@ -581,16 +308,6 @@ fn carries_fit(rules: &Rules, building: &crate::BuildingState) -> bool {
         && fits(births, crate::herd::BIRTH)
         && fits(deaths, crate::herd::DEATH)
         && (!building.herds.is_empty() || building.recipe_state.conditions.is_empty())
-}
-
-impl Canonical for Conditions {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        self.0.encode(out)
-    }
-
-    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        Ok(Self(Vec::decode(input)?))
-    }
 }
 
 /// Heads on their way from one group to another, with their fleece and how they stand.
@@ -885,93 +602,88 @@ pub(crate) fn retire(
     conditions.set(species, condition);
 }
 
-/// Whether a number is one that [`day_number`] gives.
-fn is_day(number: u32) -> bool {
-    let (year, month, day) = (number / 10_000, number / 100 % 100, number % 100);
-    let year = u16::try_from(year).unwrap_or(0);
-    let month = u8::try_from(month).unwrap_or(0);
-    day > 0 && ck_sim::days_in_month(year, month).is_ok_and(|days| day <= u32::from(days))
-}
-
 /// A day as one number that grows with time.
 #[must_use]
 pub fn day_number(date: ck_sim::Date) -> u32 {
     (u32::from(date.year) * 100 + u32::from(date.month)) * 100 + u32::from(date.day)
 }
 
-impl crate::BuildingState {
-    /// The animals of a species at the building.
-    ///
-    /// # Errors
-    /// Returns an error when the building keeps no count of the species.
-    pub(crate) fn herd<'a>(
-        &'a mut self,
-        rules: &'a Rules,
-        species: usize,
-    ) -> Result<Group<'a>, DataError> {
-        let heads = self
-            .herds
-            .get_mut(species)
-            .ok_or_else(|| missing_data("herds".into(), "saved herd dimensions are missing"))?;
-        Ok(Group {
-            species,
-            name: &rules.herd_species[species].animal,
-            heads,
-            fleece: &mut self.recipe_state.fleece,
-            conditions: &mut self.recipe_state.conditions,
-        })
-    }
+/// The animals of a species at the building.
+///
+/// # Errors
+/// Returns an error when the building keeps no count of the species.
+pub(crate) fn herd_of<'a>(
+    building: &'a mut crate::BuildingState,
+    rules: &'a Rules,
+    species: usize,
+) -> Result<Group<'a>, DataError> {
+    let heads = building
+        .herds
+        .get_mut(species)
+        .ok_or_else(|| missing_data("herds".into(), "saved herd dimensions are missing"))?;
+    Ok(Group {
+        species,
+        name: &rules.herd_species[species].animal,
+        heads,
+        fleece: &mut building.recipe_state.fleece,
+        conditions: &mut building.recipe_state.conditions,
+    })
+}
 
-    /// Take animals away from the building. An emptied herd starts its births and deaths anew.
-    ///
-    /// # Errors
-    /// Returns an error when there are not so many.
-    pub fn take_heads(
-        &mut self,
-        rules: &Rules,
-        species: usize,
-        heads: u64,
-    ) -> Result<HerdTransfer, DataError> {
-        let taken = self.herd(rules, species)?.take(heads)?;
-        self.clear_empty_herd(species);
-        Ok(taken)
-    }
+/// Take animals away from the building. An emptied herd starts its births and deaths anew.
+///
+/// # Errors
+/// Returns an error when there are not so many.
+pub fn take_heads(
+    building: &mut crate::BuildingState,
+    rules: &Rules,
+    species: usize,
+    heads: u64,
+) -> Result<HerdTransfer, DataError> {
+    let taken = herd_of(building, rules, species)?.take(heads)?;
+    clear_empty_herd(building, species);
+    Ok(taken)
+}
 
-    /// Bring animals to the building.
-    ///
-    /// # Errors
-    /// Returns an error when a count overflows.
-    pub fn put_heads(
-        &mut self,
-        rules: &Rules,
-        species: usize,
-        arriving: HerdTransfer,
-    ) -> Result<u64, DataError> {
-        self.herd(rules, species)?.put(arriving)
-    }
+/// Bring animals to the building.
+///
+/// # Errors
+/// Returns an error when a count overflows.
+pub fn put_heads(
+    building: &mut crate::BuildingState,
+    rules: &Rules,
+    species: usize,
+    arriving: HerdTransfer,
+) -> Result<u64, DataError> {
+    herd_of(building, rules, species)?.put(arriving)
+}
 
-    pub(crate) fn clear_empty_herd(&mut self, species: usize) {
-        if self.herds.get(species) != Some(&0) {
-            return;
-        }
-        for carries in [&mut self.herd_birth_carries, &mut self.herd_death_carries] {
-            if let Some(carry) = carries.get_mut(species) {
-                *carry = 0;
-            }
+pub(crate) fn clear_empty_herd(building: &mut crate::BuildingState, species: usize) {
+    if building.herds.get(species) != Some(&0) {
+        return;
+    }
+    for carries in [
+        &mut building.herd_birth_carries,
+        &mut building.herd_death_carries,
+    ] {
+        if let Some(carry) = carries.get_mut(species) {
+            *carry = 0;
         }
     }
 }
 
-impl crate::trade_data::Job {
-    /// The animals of a species that the job holds.
-    pub fn herd<'a>(&'a mut self, rules: &'a Rules, species: usize) -> Group<'a> {
-        Group {
-            species,
-            name: &rules.herd_species[species].animal,
-            heads: &mut self.animals[species],
-            fleece: &mut self.fleece,
-            conditions: &mut self.conditions,
-        }
+/// The animals of a species that the job holds.
+pub fn herd_of_job<'a>(
+    job: &'a mut crate::trade_data::Job,
+    rules: &'a Rules,
+    species: usize,
+) -> Group<'a> {
+    Group {
+        species,
+        name: &rules.herd_species[species].animal,
+        heads: &mut job.animals[species],
+        fleece: &mut job.fleece,
+        conditions: &mut job.conditions,
     }
 }
 

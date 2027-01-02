@@ -1,42 +1,9 @@
 //! Food energy rules, nutrient stores, and serialized history ledgers.
 
-use super::{BTreeMap, BigInt, Canonical, Deserialize, ExactRatio};
-
-/// Bound a nonnegative saved food quantity to millionths of its unit.
-pub(crate) fn saved_millionths(value: &ExactRatio) -> Option<ExactRatio> {
-    let (units, _) = (value * ExactRatio::from(1_000_000))
-        .round()
-        .unsigned_parts()?;
-    Some(ExactRatio::from_unsigned(units, 1_000_000))
-}
-
-pub(crate) fn encode_saved_millionths(
-    value: &ExactRatio,
-    out: &mut Vec<u8>,
-) -> Result<(), ck_sim::CanonicalError> {
-    let scaled = value * BigInt::from(1_000_000);
-    let units =
-        u128::try_from(scaled.to_integer()).map_err(|_| ck_sim::CanonicalError::BadTag {
-            ty: "saved food quantity",
-            tag: 0,
-        })?;
-    if !scaled.is_integer() {
-        return Err(ck_sim::CanonicalError::BadTag {
-            ty: "saved food quantity",
-            tag: 0,
-        });
-    }
-    units.encode(out)
-}
-
-pub(crate) fn decode_saved_millionths(
-    input: &mut ck_sim::Reader<'_>,
-) -> Result<ExactRatio, ck_sim::CanonicalError> {
-    Ok(ExactRatio::new(
-        u128::decode(input)?.into(),
-        1_000_000.into(),
-    ))
-}
+use super::{BTreeMap, Canonical, Deserialize};
+pub use crate::state_records::body::FULL_STORE;
+pub use crate::state_records::body::NutrientStatus;
+pub(crate) use crate::state_records::body::saved_millionths;
 
 /// Authored coefficients for food energy calculations.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -457,106 +424,5 @@ impl Canonical for FoodHistory {
             prior_other: u64::decode(input)?,
             on_first_day: bool::decode(input)?,
         })
-    }
-}
-
-/// Six nutrient stores of a pop, each saved as a whole millionth of full status (CK-538 rule 16).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NutrientStatus {
-    /// Vitamin C, vitamin A, iron, iodine, vitamin D/calcium combined, and calcium alone (CK-459
-    /// section 1.7, read only by bladder stones), in millionths of full.
-    pub units: [u32; 6],
-}
-
-impl Default for NutrientStatus {
-    fn default() -> Self {
-        Self {
-            units: [FULL_STORE; 6],
-        }
-    }
-}
-
-/// A full store, in millionths.
-pub const FULL_STORE: u32 = 1_000_000;
-
-impl NutrientStatus {
-    /// A store in whole millionths of full.
-    #[must_use]
-    pub fn millionths(&self, index: usize) -> i64 {
-        i64::from(self.units[index])
-    }
-
-    /// Move each store toward its rounded target, without crossing it. `ratios` is how well each need was met, in
-    /// whole millionths (more than full is held at full).
-    pub fn day(&mut self, ratios: &[i64; 6], store_days: [u32; 6]) -> bool {
-        let mut next = *self;
-        for index in 0..6 {
-            if ratios[index] < 0 || store_days[index] == 0 {
-                return false;
-            }
-            let current = i64::from(self.units[index]);
-            let target = ratios[index].min(i64::from(FULL_STORE));
-            let gap = target - current;
-            let days = i64::from(store_days[index]);
-            let movement = match gap.cmp(&0) {
-                std::cmp::Ordering::Greater => (gap + days - 1) / days,
-                std::cmp::Ordering::Less => -((-gap + days - 1) / days),
-                std::cmp::Ordering::Equal => 0,
-            };
-            let Ok(value) = u32::try_from(current + movement) else {
-                return false;
-            };
-            next.units[index] = value;
-        }
-        *self = next;
-        true
-    }
-
-    /// Average a joining group into this pop's people at home by head count, each store rounded to the nearest
-    /// millionth, halves away from zero (CK-538 rule 11).
-    pub fn mix(&mut self, existing: u64, incoming: &Self, count: u64) -> bool {
-        let Some(total) = existing.checked_add(count).filter(|&n| n > 0) else {
-            return false;
-        };
-        let mut next = *self;
-        for index in 0..6 {
-            let numerator = i128::from(self.units[index]) * i128::from(existing)
-                + i128::from(incoming.units[index]) * i128::from(count);
-            let Ok(value) = u32::try_from(crate::genetics::round_div(numerator, i128::from(total)))
-            else {
-                return false;
-            };
-            next.units[index] = value;
-        }
-        *self = next;
-        true
-    }
-}
-
-impl Canonical for NutrientStatus {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), ck_sim::CanonicalError> {
-        for units in self.units {
-            if units > FULL_STORE {
-                return Err(ck_sim::CanonicalError::BadTag {
-                    ty: "nutrient status",
-                    tag: 0,
-                });
-            }
-            units.encode(out)?;
-        }
-        Ok(())
-    }
-    fn decode(input: &mut ck_sim::Reader<'_>) -> Result<Self, ck_sim::CanonicalError> {
-        let mut result = Self::default();
-        for units in &mut result.units {
-            *units = u32::decode(input)?;
-            if *units > FULL_STORE {
-                return Err(ck_sim::CanonicalError::BadTag {
-                    ty: "nutrient status",
-                    tag: 0,
-                });
-            }
-        }
-        Ok(result)
     }
 }

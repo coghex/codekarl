@@ -3,140 +3,17 @@
 //! The map adapter hands each island place one immutable table: which cells each class of boat reaches, and whether the
 //! place's own ground lies across the water. A crossing counts as carrying, in the measure by which distance slows a level.
 
-use std::collections::BTreeMap;
-
 use super::free_ground::{CutGround, OutsideReach, WHOLE_CELL_PM};
 use super::{OreReach, OutsideCell, SavedOreClaim, mean_factor_pm};
 use crate::boat_wear::BoatWay;
+pub use crate::state_records::land::AcrossWater;
+pub use crate::state_records::land::BoatPace;
+pub use crate::state_records::land::ByGround;
+pub use crate::state_records::land::CellAcross;
+pub use crate::state_records::land::ClassAcross;
+pub use crate::state_records::land::Crossing;
+pub use crate::state_records::land::CrossingRules;
 use crate::{Method, Rules};
-
-/// One value for each kind of ground that is cut.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ByGround<T> {
-    /// Forest.
-    pub forest: T,
-    /// Bog.
-    pub bog: T,
-}
-
-impl<T> ByGround<T> {
-    /// The value of a kind of ground.
-    #[must_use]
-    pub fn of(&self, ground: CutGround) -> &T {
-        match ground {
-            CutGround::Forest => &self.forest,
-            CutGround::Bog => &self.bog,
-        }
-    }
-
-    /// The value of a kind of ground, to change.
-    pub fn of_mut(&mut self, ground: CutGround) -> &mut T {
-        match ground {
-            CutGround::Forest => &mut self.forest,
-            CutGround::Bog => &mut self.bog,
-        }
-    }
-}
-
-/// What the travel rules say of a crossing: the paces of each class of boat, and the time to load or land.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CrossingRules {
-    /// Boarding or landing, in thousandths of an hour.
-    pub transfer_thousandths: u64,
-    /// The paces of each class of water, by its name.
-    pub paces: BTreeMap<String, BoatPace>,
-}
-
-/// The paces of a class of boat, in metres an hour.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BoatPace {
-    /// At sea.
-    pub sea: u64,
-    /// On a lake.
-    pub lough: u64,
-}
-
-impl CrossingRules {
-    /// The crossings the travel rules allow: a class without a pace for both waters makes none.
-    pub(crate) fn of(travel: &ck_sim::travel::TravelRules) -> Self {
-        Self {
-            transfer_thousandths: travel.transfer_thousandths,
-            paces: travel
-                .profiles
-                .values()
-                .filter_map(|profile| {
-                    let (sea, lough) = (profile.sea?, profile.lough?);
-                    (sea > 0 && lough > 0)
-                        .then_some((profile.water_class.clone()?, BoatPace { sea, lough }))
-                })
-                .collect(),
-        }
-    }
-}
-
-/// A boat's trip from an island place to where its people cut, and back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Crossing {
-    /// Thousandths of an hour under way, out empty and back full.
-    pub under_way: u64,
-    /// Thousandths of an hour for the whole trip, with boarding and landing at both ends.
-    pub trip: u64,
-}
-
-impl Crossing {
-    /// The trip over so many metres of sea and of lake by a class of boat; none for a class without its paces.
-    #[must_use]
-    pub fn over(rules: &Rules, class: &str, sea_m: u64, lake_m: u64) -> Option<Self> {
-        let crossings = rules.crossings.as_ref()?;
-        let pace = crossings.paces.get(class)?;
-        let out = sea_m
-            .checked_mul(1000)?
-            .div_ceil(pace.sea)
-            .checked_add(lake_m.checked_mul(1000)?.div_ceil(pace.lough))?;
-        let kept = 1000_u64
-            .checked_sub(u64::from(rules.expedition.full_load_slowing_pm))
-            .filter(|kept| *kept > 0)?;
-        let under_way = out.checked_add(out.checked_mul(1000)?.div_ceil(kept))?;
-        Some(Self {
-            under_way,
-            trip: crossings
-                .transfer_thousandths
-                .checked_mul(4)?
-                .checked_add(under_way)?,
-        })
-    }
-}
-
-/// A free cell across the water, for one class of boat.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CellAcross {
-    /// Row-major index in the map.
-    pub index: usize,
-    /// Whole metres over land.
-    pub land_metres: u32,
-    /// The way over the water.
-    pub crossing: Crossing,
-}
-
-/// What one class of boat reaches from an island place.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ClassAcross {
-    /// The class of water.
-    pub class: String,
-    /// The crossing to the place's own ground of each kind, where this class has one.
-    pub own: ByGround<Option<Crossing>>,
-    /// The free cells of each kind across the water, by their index.
-    pub cells: ByGround<Vec<CellAcross>>,
-}
-
-/// What an island place cuts across the water.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AcrossWater {
-    /// Whether the place's own ground of each kind lies across the water.
-    pub own: ByGround<bool>,
-    /// What each class of boat reaches, in the network's order of classes.
-    pub classes: Vec<ClassAcross>,
-}
 
 /// How far a level's ground is, reckoned as carrying, and how much of a level's yield can be brought.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,7 +188,7 @@ impl CutReach {
         let (ground, reach) = rules.outside_ground.reach_of(method)?;
         let on_foot = CutWay {
             boat: None,
-            own: (!place.own_across(ground)).then_some(AT_HOME),
+            own: (!own_across(place, ground)).then_some(AT_HOME),
             cells: if free {
                 place
                     .free_cells(ground, reach)
@@ -333,7 +210,7 @@ impl CutReach {
                     boat: Some(u32::try_from(boat).ok()?),
                     ..on_foot.clone()
                 };
-                if place.own_across(ground) {
+                if own_across(place, ground) {
                     way.own = class
                         .own
                         .of(ground)
@@ -436,90 +313,89 @@ fn on_foot(cell: &OutsideCell) -> Haul {
     }
 }
 
-impl OreReach {
-    /// Whether the place's own ground of a kind lies across the water, so that nobody cuts it without a boat.
-    #[must_use]
-    pub fn own_across(&self, ground: CutGround) -> bool {
-        self.across
-            .as_ref()
-            .is_some_and(|across| *across.own.of(ground))
-    }
+/// Whether the place's own ground of a kind lies across the water, so that nobody cuts it without a boat.
+#[must_use]
+pub fn own_across(place: &OreReach, ground: CutGround) -> bool {
+    place
+        .across
+        .as_ref()
+        .is_some_and(|across| *across.own.of(ground))
+}
 
-    /// The weight and factor of a standing level by its own cells, its free cells and its boat, with the longest way of that
-    /// boat, or the rule the level breaks.
-    ///
-    /// # Errors
-    /// Returns the failed rule.
-    pub(super) fn standing_carriage(
-        &self,
-        rules: &Rules,
-        method: &Method,
-        (ground, reach): (CutGround, OutsideReach),
-        own_cells: u64,
-        cells: &[u32],
-        boat: Option<u32>,
-    ) -> Result<(Carriage, Option<BoatWay>), &'static str> {
-        const NOT_FREE: &str = "outside cell is not free ground for the place";
-        let year = LevelYear::of(rules, method, reach.half_m);
-        let classes = self
-            .across
-            .as_ref()
-            .map_or(&[][..], |across| &across.classes);
-        let class = boat
-            .map(|kind| {
-                let kind = usize::try_from(kind).ok();
-                classes
-                    .iter()
-                    .find(|class| kind.is_some() && boat_of(rules, &class.class) == kind)
-                    .zip(kind)
-                    .ok_or("its boat is of no class that comes to the place")
-            })
-            .transpose()?;
-        let across = |class: &ClassAcross, index: usize| {
-            let cells = class.cells.of(ground);
-            cells
-                .binary_search_by_key(&index, |cell| cell.index)
-                .ok()
-                .map(|at| cells[at])
-        };
-        let mut hauls = Vec::with_capacity(cells.len());
-        for &cell in cells {
-            let index = usize::try_from(cell).map_err(|_| NOT_FREE)?;
-            hauls.push(if let Some(cell) = self.free_cell(index, ground, reach) {
-                on_foot(&cell)
-            } else if let Some((class, boat)) = class {
-                across(class, index)
-                    .and_then(|cell| year.haul(boat, cell.land_metres, cell.crossing))
-                    .ok_or(NOT_FREE)?
-            } else if classes.iter().any(|class| across(class, index).is_some()) {
-                return Err("a cell across the water and no boat");
-            } else {
-                return Err(NOT_FREE);
-            });
-        }
-        let own = if own_cells == 0 || !self.own_across(ground) {
-            AT_HOME
+/// The weight and factor of a standing level by its own cells, its free cells and its boat, with the longest way of that
+/// boat, or the rule the level breaks.
+///
+/// # Errors
+/// Returns the failed rule.
+pub(super) fn standing_carriage(
+    place: &OreReach,
+    rules: &Rules,
+    method: &Method,
+    (ground, reach): (CutGround, OutsideReach),
+    own_cells: u64,
+    cells: &[u32],
+    boat: Option<u32>,
+) -> Result<(Carriage, Option<BoatWay>), &'static str> {
+    const NOT_FREE: &str = "outside cell is not free ground for the place";
+    let year = LevelYear::of(rules, method, reach.half_m);
+    let classes = place
+        .across
+        .as_ref()
+        .map_or(&[][..], |across| &across.classes);
+    let class = boat
+        .map(|kind| {
+            let kind = usize::try_from(kind).ok();
+            classes
+                .iter()
+                .find(|class| kind.is_some() && boat_of(rules, &class.class) == kind)
+                .zip(kind)
+                .ok_or("its boat is of no class that comes to the place")
+        })
+        .transpose()?;
+    let across = |class: &ClassAcross, index: usize| {
+        let cells = class.cells.of(ground);
+        cells
+            .binary_search_by_key(&index, |cell| cell.index)
+            .ok()
+            .map(|at| cells[at])
+    };
+    let mut hauls = Vec::with_capacity(cells.len());
+    for &cell in cells {
+        let index = usize::try_from(cell).map_err(|_| NOT_FREE)?;
+        hauls.push(if let Some(cell) = place.free_cell(index, ground, reach) {
+            on_foot(&cell)
+        } else if let Some((class, boat)) = class {
+            across(class, index)
+                .and_then(|cell| year.haul(boat, cell.land_metres, cell.crossing))
+                .ok_or(NOT_FREE)?
+        } else if classes.iter().any(|class| across(class, index).is_some()) {
+            return Err("a cell across the water and no boat");
         } else {
-            let (class, boat) = class.ok_or("own ground across the water and no boat")?;
-            class
-                .own
-                .of(ground)
-                .and_then(|crossing| year.haul(boat, 0, crossing))
-                .ok_or("own cells that its boat does not reach")?
-        };
-        let way = hauls
-            .iter()
-            .chain([&own])
-            .filter_map(|haul| haul.way)
-            .max_by_key(|way| way.cycle);
-        if boat.is_some() && way.is_none() {
-            return Err("a boat and nothing across the water");
-        }
-        Ok((
-            carriage(reach.half_m, own_cells, own, hauls.into_iter()),
-            way,
-        ))
+            return Err(NOT_FREE);
+        });
     }
+    let own = if own_cells == 0 || !own_across(place, ground) {
+        AT_HOME
+    } else {
+        let (class, boat) = class.ok_or("own ground across the water and no boat")?;
+        class
+            .own
+            .of(ground)
+            .and_then(|crossing| year.haul(boat, 0, crossing))
+            .ok_or("own cells that its boat does not reach")?
+    };
+    let way = hauls
+        .iter()
+        .chain([&own])
+        .filter_map(|haul| haul.way)
+        .max_by_key(|way| way.cycle);
+    if boat.is_some() && way.is_none() {
+        return Err("a boat and nothing across the water");
+    }
+    Ok((
+        carriage(reach.half_m, own_cells, own, hauls.into_iter()),
+        way,
+    ))
 }
 
 #[cfg(test)]

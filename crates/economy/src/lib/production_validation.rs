@@ -36,7 +36,7 @@ pub fn check_recipe_state(
     if !crate::church_light::valid(rules, building) {
         return Err(format!("{name}: invalid opened light"));
     }
-    if !building.recipe_state.eaten_early.valid(&rules.goods) {
+    if !crate::spoilage::eaten_early::valid(&building.recipe_state.eaten_early, &rules.goods) {
         return Err(format!("{name}: invalid food eaten before it spoiled"));
     }
     if !crate::to_order::valid(rules, definition, building) {

@@ -123,7 +123,7 @@ impl Records<'_> {
         let year = u16::try_from(months / 12).map_or(u16::MAX, |more| at.year.saturating_add(more));
         let month = u8::try_from(months % 12 + 1).unwrap_or(0);
         // What the deliveries bring was checked when the plan was made of them.
-        work.milled(rules, now, (year, month)).unwrap_or([0; 3])
+        crate::food_plan::work::milled_in(work, rules, now, (year, month)).unwrap_or([0; 3])
     }
 
     /// What this month's other days still bring. All of the first day's food is in: payday runs before the first meal.
@@ -296,7 +296,7 @@ impl FoodAhead {
         drawn: Option<&[crate::home_goods::HomeParts]>,
     ) -> Option<Self> {
         let today = place.now.date().ok()?;
-        let plan = HomePlan::of_all(rules, place, pop, lots, drawn).ok()?;
+        let plan = crate::food_plan::home::plan_of_all(rules, place, pop, lots, drawn).ok()?;
         let work = plan.as_ref().map(|plan| plan.work());
         let records = records(rules, place, pop, today, work)?;
         Self::build(
@@ -519,7 +519,7 @@ fn cargoes(
             .and_then(|hours| ck_sim::GameTime::from_hours(hours).date().ok())
             .map(CalendarDay::of);
         // Where homes plan their flour and their grain, nobody counts on a cargo that may come at any time (CK-894).
-        if arrives.is_some() || !rules.milling_active() {
+        if arrives.is_some() || !crate::food_plan::milling_active(rules) {
             out.push(Cargo { kcal, arrives });
         }
     }
@@ -579,7 +579,10 @@ fn all_cargoes(
     ends.dedup();
     let days: Vec<u64> = ends.iter().map(|end| end.0).collect();
     let mut known = 0_i128;
-    for ((_, day, month), lost) in ends.into_iter().zip(plan.lost(&days).ok()?) {
+    for ((_, day, month), lost) in ends
+        .into_iter()
+        .zip(crate::food_plan::home::lost_by(plan, &days).ok()?)
+    {
         let lost = i128::try_from(lost).ok()?;
         if lost != known {
             out.push(Cargo {
@@ -665,7 +668,7 @@ pub(super) fn year_ahead(
     daily_eaten: u64,
     held: u128,
 ) -> Option<Vec<(u16, u8, i64)>> {
-    let plan = HomePlan::of_all(rules, place, pop, None, None).ok()?;
+    let plan = crate::food_plan::home::plan_of_all(rules, place, pop, None, None).ok()?;
     let work = plan.as_ref().map(|plan| plan.work());
     let records = records(rules, place, pop, today, work)?;
     let cargoes = all_cargoes(rules, place, pop, today, plan.as_deref())?;

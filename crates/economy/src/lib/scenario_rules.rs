@@ -1,9 +1,7 @@
 //! Scenario rules.
 
-use super::{
-    BTreeMap, BuildingForm, DataError, Deserialize, Path, Peoples, clientship, fs,
-    is_craft_workshop,
-};
+use super::{BTreeMap, BuildingForm, DataError, Deserialize, Path, Peoples, fs, is_craft_workshop};
+use ck_sim::{Date, GameTime};
 
 /// Authored default population and buildings by location kind and size.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -292,7 +290,7 @@ impl ScenarioEconomy {
                 || entry.kind.is_empty()
                 || entry.lord.is_empty()
                 || entry.client.is_empty()
-                || clientship::parse_opening_date(&entry.made).is_none()
+                || parse_opening_date(&entry.made).is_none()
             {
                 return Err(DataError {
                     file: file.to_owned(),
@@ -392,20 +390,21 @@ impl ScenarioEconomy {
     }
 }
 
-pub(super) fn unique_ids<'a>(
-    file: &str,
-    entry: &str,
-    ids: impl Iterator<Item = &'a str>,
-) -> Result<(), DataError> {
-    let mut found = std::collections::BTreeSet::new();
-    for id in ids {
-        if id.is_empty() || !found.insert(id) {
-            return Err(DataError {
-                file: file.to_owned(),
-                entry: entry.to_owned(),
-                problem: format!("empty or duplicate id `{id}`"),
-            });
-        }
+/// Parse an ISO `YYYY-MM-DD` date at noon for opening contracts.
+pub(crate) fn parse_opening_date(text: &str) -> Option<Date> {
+    let mut parts = text.split('-');
+    let year: u16 = parts.next()?.parse().ok()?;
+    let month: u8 = parts.next()?.parse().ok()?;
+    let day: u8 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
     }
-    Ok(())
+    let date = Date {
+        year,
+        month,
+        day,
+        hour: 12,
+    };
+    GameTime::from_date(date).ok()?;
+    Some(date)
 }

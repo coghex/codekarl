@@ -157,7 +157,7 @@ impl Standing {
         quality: &crate::FarmlandQuality,
         prices: &[u64],
     ) -> Result<Self, DataError> {
-        let rules = rules.judging();
+        let rules = crate::to_order::judging(rules);
         // Ownership is resolved on a copy: planning changes no state.
         let mut scratch = place.clone();
         let owners = crate::resolve_owner_shares(&mut scratch, building_index)?;
@@ -214,7 +214,7 @@ impl Standing {
         afters: &[crate::switching::AfterState],
     ) -> Result<Option<BigInt>, DataError> {
         let frame = Frame {
-            rules: rules.judging(),
+            rules: crate::to_order::judging(rules),
             place,
             prices,
             want: &self.want,
@@ -247,7 +247,7 @@ impl Standing {
         afters: &[crate::switching::AfterState],
     ) -> Result<Vec<Earnings>, DataError> {
         let frame = Frame {
-            rules: rules.judging(),
+            rules: crate::to_order::judging(rules),
             place,
             prices,
             want: &self.want,

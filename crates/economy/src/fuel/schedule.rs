@@ -100,7 +100,7 @@ fn needs(
     days: u64,
 ) -> Result<Vec<u128>, DataError> {
     let mut needs = vec![0; pops.len()];
-    for run in from.runs(days)? {
+    for run in crate::fuel::surplus::runs_of(from, days)? {
         add_needs(rules, pops, run, &mut needs)?;
     }
     Ok(needs)
@@ -225,7 +225,14 @@ impl Schedule {
                 Ok(u64::try_from(above.div_ceil(supply)).unwrap_or(u64::MAX))
             })
             .collect::<Result<Vec<_>, DataError>>()?;
-        day.shares(rules, building, homes, (good, units), Some(&mut allowance))
+        crate::fuel::surplus::surplus_shares(
+            day,
+            rules,
+            building,
+            homes,
+            (good, units),
+            Some(&mut allowance),
+        )
     }
 
     /// The yearly heat of the place's levels whose season has no month in common with `season`.

@@ -3,43 +3,9 @@ use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::BigInt;
 
 use super::Input;
+pub use crate::state_records::supply_groups::Alternative;
+pub use crate::state_records::supply_groups::Group;
 use crate::{DataError, Rules, fuel, missing_data, recipe_batch};
-
-/// One recipe of a group that can take the place of the others.
-#[derive(Clone, Debug)]
-pub struct Alternative {
-    /// What a batch needs.
-    pub requirements: Vec<recipe_batch::Requirement>,
-    /// Whether each need is brought in.
-    pub procured: Vec<bool>,
-    /// The batches of the year.
-    pub batches: ExactRatio,
-    /// What a batch needs of a container.
-    pub container_per_batch: ExactRatio,
-    /// The work of a batch, in thousandths of a day.
-    pub work_milli: u64,
-    /// Whether the recipe runs on every day of the year.
-    pub all_year: bool,
-    /// Its place in the order in which the group's materials are bought (CK-813), from 0.
-    pub rank: usize,
-    /// The goods that the recipe makes, by-products too.
-    pub makes: Vec<usize>,
-}
-
-/// The recipes of a method that can take each other's place.
-#[derive(Clone, Debug)]
-pub struct Group {
-    /// The first of them among the method's recipes.
-    pub start: usize,
-    /// The one after the last.
-    pub end: usize,
-    /// The recipes.
-    pub recipes: Vec<Alternative>,
-    /// The one that the building prefers.
-    pub preferred: usize,
-    /// The containers that a full year needs.
-    pub full_containers: ExactRatio,
-}
 
 fn price(rules: &Rules, prices: &[u64], input: &Input) -> Result<ExactRatio, DataError> {
     let (index, contribution) = match input {
@@ -367,46 +333,44 @@ fn draw(
     Ok(left)
 }
 
-impl Group {
-    /// What the preferred recipe still lacks as an order that any of the group's materials may fill (CK-813): each alternative takes
-    /// one good of its own, no containers, and runs all year. Need and supplies are in days of work.
-    pub(super) fn choice(&self, plan: &GroupPlan) -> Option<super::Choice> {
-        let [(_, assignment)] = plan.purposes.as_slice() else {
+/// What the preferred recipe still lacks as an order that any of the group's materials may fill (CK-813): each alternative takes
+/// one good of its own, no containers, and runs all year. Need and supplies are in days of work.
+pub(super) fn choice_of(group: &Group, plan: &GroupPlan) -> Option<super::Choice> {
+    let [(_, assignment)] = plan.purposes.as_slice() else {
+        return None;
+    };
+    let mut ranked: Vec<&Alternative> = group.recipes.iter().collect();
+    ranked.sort_by_key(|recipe| recipe.rank);
+    let mut members: Vec<super::Alternative> = Vec::with_capacity(ranked.len());
+    for recipe in ranked {
+        let [requirement] = recipe.requirements.as_slice() else {
             return None;
         };
-        let mut ranked: Vec<&Alternative> = self.recipes.iter().collect();
-        ranked.sort_by_key(|recipe| recipe.rank);
-        let mut members: Vec<super::Alternative> = Vec::with_capacity(ranked.len());
-        for recipe in ranked {
-            let [requirement] = recipe.requirements.as_slice() else {
-                return None;
-            };
-            let Input::Good(good) = requirement.input else {
-                return None;
-            };
-            if !recipe.all_year
-                || recipe.container_per_batch != ExactRatio::ZERO
-                || members.iter().any(|member| member.good == good)
-            {
-                return None;
-            }
-            let day = ExactRatio::from_unsigned(u128::from(recipe.work_milli), 1000);
-            members.push(super::Alternative {
-                good,
-                supply: day / &requirement.per_batch,
-                wanted: 0,
-                makes: recipe.makes.clone(),
-            });
-        }
-        let first = members.first_mut()?;
-        let lots = plan.lots.iter().filter(|lot| lot.good == first.good);
-        first.wanted = lots.map(|lot| lot.units).sum();
-        if first.wanted == 0 {
+        let Input::Good(good) = requirement.input else {
+            return None;
+        };
+        if !recipe.all_year
+            || recipe.container_per_batch != ExactRatio::ZERO
+            || members.iter().any(|member| member.good == good)
+        {
             return None;
         }
-        let need = &assignment.shortfall * &first.supply;
-        Some(super::Choice { need, members })
+        let day = ExactRatio::from_unsigned(u128::from(recipe.work_milli), 1000);
+        members.push(super::Alternative {
+            good,
+            supply: day / &requirement.per_batch,
+            wanted: 0,
+            makes: recipe.makes.clone(),
+        });
     }
+    let first = members.first_mut()?;
+    let lots = plan.lots.iter().filter(|lot| lot.good == first.good);
+    first.wanted = lots.map(|lot| lot.units).sum();
+    if first.wanted == 0 {
+        return None;
+    }
+    let need = &assignment.shortfall * &first.supply;
+    Some(super::Choice { need, members })
 }
 
 pub(super) struct GroupPlan {

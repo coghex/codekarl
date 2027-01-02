@@ -4,102 +4,16 @@
 //! gone through one by one: a lot is followed from one opening or lost unit to the next.
 
 use crate::spoilage;
-
-/// Kcal that a home lacks on some days on end, evenly.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Lack {
-    /// The first of the days, counted from today as 0.
-    pub(crate) from: u64,
-    pub(crate) days: u64,
-    pub(crate) kcal: u128,
-    /// Whether it is food to pay out before the meals. Nobody goes hungry for what is not paid.
-    pub(crate) pays: bool,
-}
-
-impl Lack {
-    pub(super) fn by(&self, days: u64) -> Option<u128> {
-        Some(self.kcal.checked_mul(days.into())? / u128::from(self.days))
-    }
-
-    /// The first `days` days and the rest, each without one that lacks nothing.
-    pub(super) fn split(self, days: u64) -> Option<[Option<Self>; 2]> {
-        let days = days.min(self.days);
-        let before = self.by(days)?;
-        let part = |from, days, kcal| {
-            (kcal > 0).then_some(Self {
-                from,
-                days,
-                kcal,
-                ..self
-            })
-        };
-        Some([
-            part(self.from, days, before),
-            part(self.from + days, self.days - days, self.kcal - before),
-        ])
-    }
-}
+pub(crate) use crate::state_records::food::Hold;
+pub(crate) use crate::state_records::food::Lack;
+pub(crate) use crate::state_records::food::Lot;
+pub(crate) use crate::state_records::food::Wear;
 
 /// All the kcal of these lacks.
 pub(crate) fn sum(lacks: &[Lack]) -> Option<u128> {
     lacks
         .iter()
         .try_fold(0_u128, |sum, lack| sum.checked_add(lack.kcal))
-}
-
-/// Whole units of a food in one place.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Lot {
-    pub(crate) units: u64,
-    /// The kcal of a unit.
-    pub(crate) value: u64,
-    /// The losses that have not yet made a whole unit, in millionths of a unit, and what it loses a day, in millionths.
-    pub(crate) wear: Wear,
-    /// The same where less may be lost than is reckoned with: in a share of what lies together with other people's, nobody knows whose unit
-    /// goes first. It is the same as `wear` where there is nothing to doubt.
-    pub(crate) least: Wear,
-    /// Whether the first unit that is lost of what lies together may be one of these, however few of them stay.
-    pub(crate) first: bool,
-    /// What an opened unit loses a day at home, in millionths.
-    pub(crate) open_rate: u32,
-    /// The first day whose meals can use it, counted from today as 0.
-    pub(crate) from: u64,
-    /// Whether it still loses once before the meals of that day.
-    pub(crate) early: bool,
-}
-
-/// How a store loses food.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Wear {
-    pub(crate) lost: u128,
-    pub(crate) rate: u32,
-    /// Units that lie there too and are not the home's to eat. They lose with its own, and it is the home's that go.
-    pub(crate) beside: u64,
-}
-
-impl Wear {
-    /// The most that can be left of the losses begun when only so many of the units stay. What leaves takes its part along, rounded down each
-    /// time, so that each unit may leave a millionth too much behind.
-    pub(crate) fn left(self, units: u64, stay: u64) -> Option<Self> {
-        let leave = units.checked_sub(stay)?;
-        let lies = units.checked_add(self.beside)?;
-        let gone = spoilage::moved_remainder(lies, self.lost, leave)?;
-        let most = (self.lost - gone).checked_add(leave.saturating_sub(1).into())?;
-        let lost = if lies == leave {
-            0
-        } else {
-            most.min(self.lost)
-        };
-        Some(Self { lost, ..self })
-    }
-
-    /// The least that can be left of them.
-    pub(crate) fn least_left(self, units: u64, stay: u64) -> Option<Self> {
-        let leave = units.checked_sub(stay)?;
-        let lies = units.checked_add(self.beside)?;
-        let lost = spoilage::moved_remainder(lies, self.lost, lies - leave)?;
-        Some(Self { lost, ..self })
-    }
 }
 
 /// Food that lies and loses.
@@ -202,160 +116,104 @@ pub(crate) struct Fed {
     pub(crate) lacks: Vec<Lack>,
 }
 
-impl Lot {
-    /// A lot whose losses are known.
-    pub(crate) const fn sure(units: u64, value: u64, wear: Wear, open_rate: u32) -> Self {
-        Self {
-            units,
-            value,
-            wear,
-            least: wear,
-            first: false,
-            open_rate,
-            from: 0,
-            early: false,
-        }
+/// What it gives to the lacks, the earliest first, if it loses as much as it can. Each unit is opened on the day on which it is needed,
+/// and what is left of it goes to the next days.
+pub(crate) fn feed(lot: &Lot, lacks: &[Lack]) -> Option<Fed> {
+    let mut wear = lot.wear;
+    if lot.first {
+        let lies = u128::from(lot.units) + u128::from(wear.beside);
+        let most = (lies + 1).checked_mul(spoilage::SCALE)?;
+        wear.lost = wear.lost.checked_add(spoilage::SCALE - 1)?.min(most);
     }
-
-    /// The same lot when only so many of its units are there.
-    pub(crate) fn left(&self, units: u64) -> Option<Self> {
-        Some(Self {
-            units,
-            wear: self.wear.left(self.units, units)?,
-            least: self.least.least_left(self.units, units)?,
-            ..*self
-        })
-    }
-
-    /// The same lot when so many of its units are for something else and lie there until then.
-    pub(crate) fn without(&self, units: u64) -> Option<Self> {
-        let aside = |wear: Wear| {
-            Some(Wear {
-                beside: wear.beside.checked_add(units)?,
-                ..wear
-            })
-        };
-        Some(Self {
-            units: self.units.checked_sub(units)?,
-            wear: aside(self.wear)?,
-            // In a share nobody knows whose units go first, so at best the others bear their own losses.
-            least: if self.least == self.wear {
-                aside(self.least)?
-            } else {
-                self.least
-            },
-            ..*self
-        })
-    }
-
-    /// What it gives to the lacks, the earliest first, if it loses as much as it can. Each unit is opened on the day on which it is needed,
-    /// and what is left of it goes to the next days.
-    pub(crate) fn feed(&self, lacks: &[Lack]) -> Option<Fed> {
-        let mut wear = self.wear;
-        if self.first {
-            let lies = u128::from(self.units) + u128::from(wear.beside);
-            let most = (lies + 1).checked_mul(spoilage::SCALE)?;
-            wear.lost = wear.lost.checked_add(spoilage::SCALE - 1)?.min(most);
-        }
-        self.feed_with(wear, lacks)
-    }
-
-    /// The same if it loses as little as it can.
-    fn feed_at_best(&self, lacks: &[Lack]) -> Option<Fed> {
-        self.feed_with(self.least, lacks)
-    }
-
-    fn feed_with(&self, wear: Wear, lacks: &[Lack]) -> Option<Fed> {
-        let mut stand = Shelf {
-            value: self.value,
-            whole: Stock {
-                units: self.units,
-                wear,
-            },
-            open: Stock {
-                units: 0,
-                wear: Wear {
-                    rate: self.open_rate,
-                    ..Wear::default()
-                },
-            },
-            noons: self.from + u64::from(!self.early),
-        };
-        let mut left = Vec::new();
-        let mut rows = lacks.iter();
-        for lack in rows.by_ref() {
-            // The days before the lot is there.
-            let [before, lack] = lack.split(self.from.saturating_sub(lack.from))?;
-            left.extend(before);
-            let Some(lack) = lack else { continue };
-            let mut done = 0_u64;
-            while done < lack.days {
-                let mut had = lack.by(done)?;
-                stand.until(lack.from + done)?;
-                let next = if stand.open.is_still() {
-                    // The first day by which more is lacking than what is open gives.
-                    let more = had.checked_add(stand.open.units.into())?.checked_add(1)?;
-                    let next = more.checked_mul(lack.days.into())?.div_ceil(lack.kcal);
-                    let next = u64::try_from(next).unwrap_or(u64::MAX).min(lack.days);
-                    // The days before it are eaten before anything fresh is opened.
-                    had += stand.eat(lack.by(next - 1)? - had)?;
-                    next
-                } else {
-                    // What is open loses every noon.
-                    done + 1
-                };
-                stand.until(lack.from + next - 1)?;
-                let wanted = lack.by(next)? - had;
-                let given = stand.eat(wanted)?;
-                if given < wanted {
-                    left.push(Lack {
-                        from: lack.from + next - 1,
-                        days: 1,
-                        kcal: wanted - given,
-                        ..lack
-                    });
-                    left.extend(lack.split(next)?[1]);
-                    left.extend(rows);
-                    return Some(Fed { lacks: left });
-                }
-                done = next;
-            }
-        }
-        Some(Fed { lacks: left })
-    }
-
-    /// The fewest of its units that are sure to give the lacks as much as all of them may, and what is lacking then. Where no number of them
-    /// is sure to, it is all.
-    fn keep(&self, lacks: &[Lack]) -> Option<(u64, Fed)> {
-        let all = sum(lacks)?;
-        let least = sum(&self.feed_at_best(lacks)?.lacks)?;
-        let value = u128::from(self.value);
-        let mut short = all - least;
-        let mut kept = 0_u64;
-        // What is added for the losses loses a little itself. It is never too much, so the first number that is enough is the fewest.
-        while short > 0 {
-            let more = u64::try_from(short.div_ceil(value)).unwrap_or(u64::MAX);
-            kept = kept.saturating_add(more);
-            if kept >= self.units {
-                return Some((self.units, self.feed(lacks)?));
-            }
-            let fed = self.left(kept)?.feed(lacks)?;
-            short = sum(&fed.lacks)?.saturating_sub(least);
-            if short == 0 {
-                return Some((kept, fed));
-            }
-        }
-        Some((0, self.left(0)?.feed(lacks)?))
-    }
+    feed_with(lot, wear, lacks)
 }
 
-/// What a home keeps of its lots.
-#[derive(Clone, Debug)]
-pub(crate) struct Hold {
-    /// The whole units of each lot.
-    pub(crate) units: Vec<u64>,
-    /// What it lacks with all of them, the earliest first.
-    pub(crate) lacks: Vec<Lack>,
+/// The same if it loses as little as it can.
+fn feed_at_best(lot: &Lot, lacks: &[Lack]) -> Option<Fed> {
+    feed_with(lot, lot.least, lacks)
+}
+
+fn feed_with(lot: &Lot, wear: Wear, lacks: &[Lack]) -> Option<Fed> {
+    let mut stand = Shelf {
+        value: lot.value,
+        whole: Stock {
+            units: lot.units,
+            wear,
+        },
+        open: Stock {
+            units: 0,
+            wear: Wear {
+                rate: lot.open_rate,
+                ..Wear::default()
+            },
+        },
+        noons: lot.from + u64::from(!lot.early),
+    };
+    let mut left = Vec::new();
+    let mut rows = lacks.iter();
+    for lack in rows.by_ref() {
+        // The days before the lot is there.
+        let [before, lack] = lack.split(lot.from.saturating_sub(lack.from))?;
+        left.extend(before);
+        let Some(lack) = lack else { continue };
+        let mut done = 0_u64;
+        while done < lack.days {
+            let mut had = lack.by(done)?;
+            stand.until(lack.from + done)?;
+            let next = if stand.open.is_still() {
+                // The first day by which more is lacking than what is open gives.
+                let more = had.checked_add(stand.open.units.into())?.checked_add(1)?;
+                let next = more.checked_mul(lack.days.into())?.div_ceil(lack.kcal);
+                let next = u64::try_from(next).unwrap_or(u64::MAX).min(lack.days);
+                // The days before it are eaten before anything fresh is opened.
+                had += stand.eat(lack.by(next - 1)? - had)?;
+                next
+            } else {
+                // What is open loses every noon.
+                done + 1
+            };
+            stand.until(lack.from + next - 1)?;
+            let wanted = lack.by(next)? - had;
+            let given = stand.eat(wanted)?;
+            if given < wanted {
+                left.push(Lack {
+                    from: lack.from + next - 1,
+                    days: 1,
+                    kcal: wanted - given,
+                    ..lack
+                });
+                left.extend(lack.split(next)?[1]);
+                left.extend(rows);
+                return Some(Fed { lacks: left });
+            }
+            done = next;
+        }
+    }
+    Some(Fed { lacks: left })
+}
+
+/// The fewest of its units that are sure to give the lacks as much as all of them may, and what is lacking then. Where no number of them
+/// is sure to, it is all.
+fn keep(lot: &Lot, lacks: &[Lack]) -> Option<(u64, Fed)> {
+    let all = sum(lacks)?;
+    let least = sum(&feed_at_best(lot, lacks)?.lacks)?;
+    let value = u128::from(lot.value);
+    let mut short = all - least;
+    let mut kept = 0_u64;
+    // What is added for the losses loses a little itself. It is never too much, so the first number that is enough is the fewest.
+    while short > 0 {
+        let more = u64::try_from(short.div_ceil(value)).unwrap_or(u64::MAX);
+        kept = kept.saturating_add(more);
+        if kept >= lot.units {
+            return Some((lot.units, feed(lot, lacks)?));
+        }
+        let fed = feed(&lot.left(kept)?, lacks)?;
+        short = sum(&fed.lacks)?.saturating_sub(least);
+        if short == 0 {
+            return Some((kept, fed));
+        }
+    }
+    Some((0, feed(&lot.left(0)?, lacks)?))
 }
 
 /// The order in which lots are eaten: the one that loses fastest first, and of equal ones the first in the list.
@@ -380,7 +238,7 @@ pub(crate) fn hold(lots: &[Lot], mut lacks: Vec<Lack>) -> Option<Hold> {
         if lot.units == 0 || lot.value == 0 {
             continue;
         }
-        let (kept, fed) = lot.keep(&lacks)?;
+        let (kept, fed) = keep(lot, &lacks)?;
         units[at] = kept;
         lacks = fed.lacks;
     }
@@ -393,7 +251,7 @@ pub(crate) fn eat(lots: &[Lot], mut lacks: Vec<Lack>) -> Option<Vec<Lack>> {
         if lacks.is_empty() {
             break;
         }
-        lacks = lot.feed(&lacks)?.lacks;
+        lacks = feed(lot, &lacks)?.lacks;
     }
     Some(lacks)
 }
@@ -404,7 +262,7 @@ pub(crate) fn eat_at_best(lots: &[Lot], mut lacks: Vec<Lack>) -> Option<Vec<Lack
         if lacks.is_empty() {
             break;
         }
-        lacks = lot.feed_at_best(&lacks)?.lacks;
+        lacks = feed_at_best(lot, &lacks)?.lacks;
     }
     Some(lacks)
 }

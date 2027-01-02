@@ -2,75 +2,23 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ck_sim::{Canonical, CanonicalError, Date, GameTime, Reader};
+use ck_sim::{Date, GameTime};
 use num_bigint::BigUint;
 
 use crate::animal_lots::AnimalLot;
+pub use crate::contract_data::LabourShift;
+pub(crate) use crate::employment_records::pop_labour_counts;
+pub(crate) use crate::employment_records::pop_labour_total;
+pub(crate) use crate::scenario_rules::parse_opening_date;
 use crate::{
-    BuildingState, DataError, EconomyState, Employment, NearbyPlace, PlaceState, PopState, Rules,
-    ScenarioEconomy, SexCounts,
+    DataError, EconomyState, NearbyPlace, PlaceState, PopState, Rules, ScenarioEconomy,
     contracts::{
         BundleItem, Contract, ContractBook, ContractKind, Direction, MatchTiming, OrderedBundle,
         Period, PlaceAssetStage, PlaceEstateLocks, PrincipalPart, Resource, Schedule, TermCarry,
         TermItem, WorldAssets,
     },
     food_energy, missing_data,
-    population::{Population, Sex},
 };
-
-/// One saved harvest-labour shift held by a base client pop inside a lord's crop job (CK-475 §4.3).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LabourShift {
-    /// Contract creation number binding this labour shift.
-    pub contract: u64,
-    /// Sex of the labour workers in this shift.
-    pub sex: Sex,
-    /// Remaining daily production mornings to serve; released straight to free pool at zero.
-    pub remaining_days: u8,
-    /// Number of workers sharing `(contract, sex, remaining_days)`.
-    pub count: u64,
-}
-
-impl Canonical for LabourShift {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        self.contract.encode(out)?;
-        match self.sex {
-            Sex::Man => 0_u8,
-            Sex::Woman => 1_u8,
-        }
-        .encode(out)?;
-        self.remaining_days.encode(out)?;
-        self.count.encode(out)
-    }
-
-    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        let contract = u64::decode(input)?;
-        let sex = match u8::decode(input)? {
-            0 => Sex::Man,
-            1 => Sex::Woman,
-            tag => {
-                return Err(CanonicalError::BadTag {
-                    ty: "labour shift sex",
-                    tag,
-                });
-            }
-        };
-        let remaining_days = u8::decode(input)?;
-        let count = u64::decode(input)?;
-        if contract == 0 || count == 0 {
-            return Err(CanonicalError::BadTag {
-                ty: "labour shift",
-                tag: 0,
-            });
-        }
-        Ok(Self {
-            contract,
-            sex,
-            remaining_days,
-            count,
-        })
-    }
-}
 
 /// Whether `kind` is available to a seeker of `pop_culture` under CK-462's culture inheritance.
 #[must_use]
@@ -550,25 +498,6 @@ pub(crate) fn match_in_world(
     Ok(())
 }
 
-/// Parse an ISO `YYYY-MM-DD` date at noon for opening contracts.
-pub(crate) fn parse_opening_date(text: &str) -> Option<Date> {
-    let mut parts = text.split('-');
-    let year: u16 = parts.next()?.parse().ok()?;
-    let month: u8 = parts.next()?.parse().ok()?;
-    let day: u8 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    let date = Date {
-        year,
-        month,
-        day,
-        hour: 12,
-    };
-    GameTime::from_date(date).ok()?;
-    Some(date)
-}
-
 /// Replay a contract's elapsed due dates up to and including `start` without moving stock (CK-475 §5).
 ///
 /// Whole accrued units are deemed paid, fractional carries remain exact, arrears stay zero, and
@@ -819,61 +748,8 @@ pub fn record_opening_contracts(
     opening_fiefs::record_kept_fiefs(rules, state, start, &clients)
 }
 
-/// Sum labour workers of `pop` across every building and job at `place` (excluding away hands).
-#[must_use]
-pub(crate) fn pop_labour_counts(place: &PlaceState, pop: usize) -> SexCounts {
-    let mut total = SexCounts::default();
-    for building in &place.buildings {
-        if let Some(entry) = building.employment.get(pop) {
-            let counts = entry.total_labour_counts();
-            total.men = total.men.saturating_add(counts.men);
-            total.women = total.women.saturating_add(counts.women);
-        }
-    }
-    total
-}
-
-/// Total labour workers of `pop` across every building at `place`.
-#[must_use]
-pub(crate) fn pop_labour_total(place: &PlaceState, pop: usize) -> u64 {
-    let counts = pop_labour_counts(place, pop);
-    counts.men.saturating_add(counts.women)
-}
-
-/// Validate a single `Employment` record's labour invariants.
-#[must_use]
-pub(crate) fn employment_labour_valid(entry: &Employment) -> bool {
-    for (job, shifts) in &entry.labour {
-        if shifts.is_empty() {
-            return false;
-        }
-        let Some(split) = entry.sex_jobs.get(job) else {
-            return false;
-        };
-        let mut men = 0_u64;
-        let mut women = 0_u64;
-        for shift in shifts {
-            if shift.contract == 0 || shift.count == 0 {
-                return false;
-            }
-            let target = match shift.sex {
-                Sex::Man => &mut men,
-                Sex::Woman => &mut women,
-            };
-            let Some(next) = target.checked_add(shift.count) else {
-                return false;
-            };
-            *target = next;
-        }
-        if men > split.men || women > split.women {
-            return false;
-        }
-    }
-    true
-}
-
 mod hospitality;
-pub(crate) mod labour;
+pub(crate) use crate::harvest_labour as labour;
 mod opening_fiefs;
 pub(crate) use hospitality::feed_hospitality_lord;
 pub use hospitality::{hospitality_clients, hospitality_groups, is_hospitality_day};

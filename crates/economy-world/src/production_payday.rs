@@ -402,10 +402,15 @@ pub(crate) fn monthly_production(
                         let building_id = u32::try_from(building_index).map_err(|_| {
                             missing_data("production.estate".into(), "building index overflow")
                         })?;
-                        let reserved_heads = next
-                            .contracts
-                            .reconcile_herd_step(&place.id, building_id, species_id, herd, &settled)
-                            .map_err(|problem| missing_data("production.estate".into(), problem))?;
+                        let reserved_heads = contracts::reconcile_herd_step(
+                            &mut next.contracts,
+                            &place.id,
+                            building_id,
+                            species_id,
+                            herd,
+                            &settled,
+                        )
+                        .map_err(|problem| missing_data("production.estate".into(), problem))?;
                         locks.set_herd_total(building_index, species_id, reserved_heads);
                         building.herd_birth_carries[species] = settled.birth_carry;
                         building.herd_death_carries[species] = settled.death_carry;
@@ -489,7 +494,7 @@ pub(crate) fn monthly_production(
             )?;
             pending_overflow.extend(overflow);
         }
-        let alms = super::food_plan::AlmsDay::of(rules, place)?;
+        let alms = super::food_plan::alms_day_of(rules, place)?;
         for (building_index, good_index, contributions) in pending_overflow {
             settle_overflow_credited(
                 rules,

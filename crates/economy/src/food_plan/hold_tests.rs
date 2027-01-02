@@ -102,7 +102,7 @@ fn ck894_a_lot_feeds_as_its_stock_does_day_by_day() {
                             early,
                             ..lot(units, rate, if units == 0 { 0 } else { lost })
                         };
-                        let fed = lot.feed(lacks).unwrap();
+                        let fed = feed(&lot, lacks).unwrap();
                         let days = by_days(&lot, units, 1, lacks, 50);
                         let all: u128 = days.iter().sum();
                         assert_eq!(sum(&fed.lacks).unwrap(), all, "{lot:?} {lacks:?}");
@@ -131,7 +131,7 @@ fn ck894_what_a_lot_keeps_feeds_as_well_as_all_of_it_however_the_rest_leaves() {
             for lost in [0, 500_000, 799_999, 999_999] {
                 for units in [1, 2, 10, 35, 400] {
                     let lot = lot(units, rate, lost);
-                    let (kept, fed) = lot.keep(&lacks).unwrap();
+                    let (kept, fed) = keep(&lot, &lacks).unwrap();
                     let given = |stay, steps| {
                         let days = by_days(&lot, stay, steps, &lacks, 31);
                         days.iter().sum::<u128>()
@@ -158,21 +158,21 @@ fn ck894_what_a_lot_keeps_feeds_as_well_as_all_of_it_however_the_rest_leaves() {
 fn ck894_the_age_left_behind_and_the_last_unit_count() {
     let tomorrow = vec![lack(1, 1, BUSHEL.into())];
     // Two together lose one. If one leaves, the other is left with the odd millionth and is lost.
-    assert_eq!(lot(2, 600_000, 799_999).keep(&tomorrow).unwrap().0, 2);
+    assert_eq!(keep(&lot(2, 600_000, 799_999), &tomorrow).unwrap().0, 2);
     // A little loss does not take the only one.
-    assert_eq!(lot(1, 1, 0).keep(&tomorrow).unwrap().0, 1);
+    assert_eq!(keep(&lot(1, 1, 0), &tomorrow).unwrap().0, 1);
     // One alone outlives a noon that takes nine of ten.
-    assert_eq!(lot(10, 900_000, 0).keep(&tomorrow).unwrap().0, 1);
+    assert_eq!(keep(&lot(10, 900_000, 0), &tomorrow).unwrap().0, 1);
     // Old losses count without any new ones, and what is lost before its day is not kept.
-    assert_eq!(lot(2, 0, 1_500_000).keep(&tomorrow).unwrap().0, 1);
-    assert_eq!(lot(1, 0, 1_500_000).keep(&tomorrow).unwrap().0, 0);
+    assert_eq!(keep(&lot(2, 0, 1_500_000), &tomorrow).unwrap().0, 1);
+    assert_eq!(keep(&lot(1, 0, 1_500_000), &tomorrow).unwrap().0, 0);
     // Where nobody knows whose unit goes first, all are kept as long as they may do.
     let shared = Lot {
         first: true,
         ..lot(1, 1, 0)
     };
-    assert_eq!(shared.keep(&tomorrow).unwrap().0, 1);
-    assert_eq!(Lot { units: 5, ..shared }.keep(&tomorrow).unwrap().0, 2);
+    assert_eq!(keep(&shared, &tomorrow).unwrap().0, 1);
+    assert_eq!(keep(&Lot { units: 5, ..shared }, &tomorrow).unwrap().0, 2);
 }
 
 #[test]
@@ -204,9 +204,9 @@ fn ck894_grain_that_is_held_for_others_loses_with_the_rest() {
                             days.iter().sum::<u128>()
                         };
                         let all = given(units, 1);
-                        assert_eq!(sum(&lot.feed(&lacks).unwrap().lacks).unwrap(), all);
+                        assert_eq!(sum(&feed(&lot, &lacks).unwrap().lacks).unwrap(), all);
                         // What it keeps is sure to do as well as all of it.
-                        let (kept, fed) = lot.keep(&lacks).unwrap();
+                        let (kept, fed) = keep(&lot, &lacks).unwrap();
                         assert!(kept == units || sum(&fed.lacks).unwrap() <= all, "{lot:?}");
                         for steps in [1, 3] {
                             let real = given(kept, steps);
@@ -242,7 +242,7 @@ fn ck894_a_share_counts_on_no_more_than_any_division_leaves_it() {
                     let (gone, rest) = spoilage::daily_loss(left, age, rate).unwrap();
                     (left, age) = (left - gone, rest);
                     let wanted = u128::from(units * BUSHEL);
-                    let lacks = mine.feed(&[lack(day, 1, wanted)]).unwrap().lacks;
+                    let lacks = feed(&mine, &[lack(day, 1, wanted)]).unwrap().lacks;
                     let counted = wanted - sum(&lacks).unwrap();
                     let real = at_worst(left, weight) * BUSHEL;
                     assert!(counted <= u128::from(real), "{stock} {rate} {weight} {day}");

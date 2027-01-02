@@ -113,7 +113,7 @@ pub fn commit_wage_offers_for_days(
     }
     // What a place is worth is reckoned without work to order. Its own places are then offered the same, by their weight (CK-877).
     let real = rules;
-    let rules = real.judging();
+    let rules = crate::to_order::judging(real);
     let usage = land.map(|_| Usage::new(rules, place)).transpose()?;
     let reserves = crate::no_building_fuel_reserves(rules, place, &place.prices_milli);
     let mut committed = Vec::with_capacity(place.buildings.len());
@@ -461,7 +461,7 @@ pub fn business_value_at(
     quality: &crate::FarmlandQuality,
     date: Date,
 ) -> Result<u64, DataError> {
-    let rules = rules.judging();
+    let rules = crate::to_order::judging(rules);
     let def = definition(rules, building)?;
     let mut total = Fraction::integer(0);
     let mut herd_loss = Fraction::integer(0);

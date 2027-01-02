@@ -133,7 +133,8 @@ fn shared_limit_group_blocks_other_kind_until_next_calendar_window() {
     book.credit.insert(3, Credit::new(500).unwrap());
     let mut host = Empty;
     assert_eq!(
-        book.match_offers(
+        match_offers(
+            &mut book,
             &mut host,
             2,
             "free_clientship",
@@ -149,7 +150,8 @@ fn shared_limit_group_blocks_other_kind_until_next_calendar_window() {
         Ok(Some(1))
     );
     assert_eq!(
-        book.match_offers(
+        match_offers(
+            &mut book,
             &mut host,
             3,
             "base_clientship",
@@ -165,7 +167,8 @@ fn shared_limit_group_blocks_other_kind_until_next_calendar_window() {
         Ok(None)
     );
     assert_eq!(
-        book.match_offers(
+        match_offers(
+            &mut book,
             &mut host,
             3,
             "base_clientship",
@@ -524,21 +527,21 @@ fn offering_side_only_limit_applies_when_roles_reverse() {
         },
     };
     // 3 March: A=1 offers to S=2.
-    let n = book
-        .match_offers(
-            &mut world,
-            2,
-            "k",
-            u64::MAX,
-            None,
-            None,
-            0,
-            date(768, 3, 3),
-            None,
-            Some(&limit),
-            &[offer(1, 2, 0)],
-        )
-        .unwrap();
+    let n = match_offers(
+        &mut book,
+        &mut world,
+        2,
+        "k",
+        u64::MAX,
+        None,
+        None,
+        0,
+        date(768, 3, 3),
+        None,
+        Some(&limit),
+        &[offer(1, 2, 0)],
+    )
+    .unwrap();
     assert!(n.is_some());
     assert_eq!(
         book.matched_count(1, "g", LimitWindow::Month, date(768, 3, 3)),
@@ -549,21 +552,21 @@ fn offering_side_only_limit_applies_when_roles_reverse() {
         Some(0)
     );
     // 10 March: A seeks, B=3 offers.
-    let n = book
-        .match_offers(
-            &mut world,
-            1,
-            "k",
-            u64::MAX,
-            None,
-            None,
-            0,
-            date(768, 3, 10),
-            None,
-            Some(&limit),
-            &[offer(3, 1, 0)],
-        )
-        .unwrap();
+    let n = match_offers(
+        &mut book,
+        &mut world,
+        1,
+        "k",
+        u64::MAX,
+        None,
+        None,
+        0,
+        date(768, 3, 10),
+        None,
+        Some(&limit),
+        &[offer(3, 1, 0)],
+    )
+    .unwrap();
     assert!(n.is_some());
     assert_eq!(
         book.matched_count(1, "g", LimitWindow::Month, date(768, 3, 10)),
@@ -574,22 +577,22 @@ fn offering_side_only_limit_applies_when_roles_reverse() {
         Some(1)
     );
     // A later seeker (4) is refused A's offer and takes C (also at count? use 2 as offerer with count 0).
-    let n = book
-        .match_offers(
-            &mut world,
-            4,
-            "k",
-            u64::MAX,
-            None,
-            None,
-            0,
-            date(768, 3, 12),
-            None,
-            Some(&limit),
-            &[offer(1, 4, 0), offer(2, 4, 5)],
-        )
-        .unwrap()
-        .unwrap();
+    let n = match_offers(
+        &mut book,
+        &mut world,
+        4,
+        "k",
+        u64::MAX,
+        None,
+        None,
+        0,
+        date(768, 3, 12),
+        None,
+        Some(&limit),
+        &[offer(1, 4, 0), offer(2, 4, 5)],
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(book.records[&n].parties, [2, 4]);
 }
 

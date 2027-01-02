@@ -450,12 +450,12 @@ fn home(rules: &Rules, ready: u64, runs: Runs, oats: u64) -> HomePlan {
     let good = crate::fixtures::good(rules, "oats");
     let lot = Lot::sure(oats, rules.goods[good].food_value(), Wear::default(), 0);
     assert_eq!(u128::from(lot.value), BUSHEL);
-    HomePlan::for_test(BURN, ready, runs, good, lot)
+    crate::food_plan::home::plan_for_test(BURN, ready, runs, good, lot)
 }
 
 /// The bushels that it keeps for its last resort, and those that are free.
 fn kept(home: &HomePlan) -> (u64, u64) {
-    let rows = home.grain().unwrap();
+    let rows = crate::food_plan::home::grain_of(home).unwrap();
     assert_eq!(rows.len(), 1);
     (rows[0].own_food_only, rows[0].free)
 }
@@ -490,7 +490,10 @@ fn ck894_a_home_keeps_a_bushel_for_each_day_without_food() {
     // It has twelve only, and the other days stay without.
     let poor = home(&rules, 0, none(), 12);
     assert_eq!(kept(&poor), (12, 0));
-    assert_eq!(poor.uncovered().unwrap(), 18 * BUSHEL);
+    assert_eq!(
+        crate::food_plan::home::uncovered(&poor).unwrap(),
+        18 * BUSHEL
+    );
     // What comes in every day counts, but more than half on one day saves nothing for another.
     assert_eq!(kept(&home(&rules, 0, even(30, 50_000), 100)), (0, 100));
     assert_eq!(kept(&home(&rules, 0, even(30, 30_000), 100)), (8, 92));
@@ -504,15 +507,22 @@ fn ck894_the_grain_for_the_mill_is_not_free_and_feeds_nobody_twice() {
     let rules = marked();
     let mut plan = home(&rules, 0, even(30, 0), 100);
     let order = bags(&rules, 0, 80);
-    assert_eq!(plan.accept(&rules, &order).unwrap(), Some(order));
+    assert_eq!(
+        crate::food_plan::home::accept_delivery(&mut plan, &rules, &order).unwrap(),
+        Some(order)
+    );
     // Its four hundred bags are forty days of food. The eighty bushels are spoken for, and only the other twenty are free.
     assert_eq!(kept(&plan), (0, 20));
-    assert_eq!(plan.gaps(30).unwrap(), []);
+    assert_eq!(crate::food_plan::home::gaps_in(&plan, 30).unwrap(), []);
     // A second order finds the twenty and no more, and a third nothing.
-    let taken = plan.accept(&rules, &bags(&rules, 0, 50)).unwrap();
+    let taken =
+        crate::food_plan::home::accept_delivery(&mut plan, &rules, &bags(&rules, 0, 50)).unwrap();
     assert_eq!(taken, Some(bags(&rules, 0, 20)));
     assert_eq!(kept(&plan), (0, 0));
-    assert_eq!(plan.accept(&rules, &bags(&rules, 0, 1)).unwrap(), None);
+    assert_eq!(
+        crate::food_plan::home::accept_delivery(&mut plan, &rules, &bags(&rules, 0, 1)).unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -523,7 +533,10 @@ fn ck894_the_meals_before_the_first_bag_come_first() {
     let rules = rules.clone();
     let mut plan = home(&rules, 0, even(30, 0), 100);
     let order = bags(&rules, 5, 25);
-    assert_eq!(plan.accept(&rules, &order).unwrap(), Some(order));
+    assert_eq!(
+        crate::food_plan::home::accept_delivery(&mut plan, &rules, &order).unwrap(),
+        Some(order)
+    );
     // Five days before the bags, then twelve days and a half of them, and twelve days after.
     assert_eq!(kept(&plan), (17, 58));
     let gap = |from, days, kcal| Gap { from, days, kcal };
@@ -533,7 +546,7 @@ fn ck894_the_meals_before_the_first_bag_come_first() {
         gap(18, 12, BUSHEL * 24),
     ];
     let whole = |gaps: &[Gap]| gaps.iter().map(|gap| gap.kcal).sum::<u128>();
-    let gaps = plan.gaps(30).unwrap();
+    let gaps = crate::food_plan::home::gaps_in(&plan, 30).unwrap();
     assert_eq!(whole(&gaps), whole(&all));
     assert!(
         all.iter()
@@ -541,17 +554,22 @@ fn ck894_the_meals_before_the_first_bag_come_first() {
     );
     // Rows only where the days change, however long the plan is.
     let rows = [30, 365].map(|days| {
-        let gaps = home(&rules, 0, even(days, 0), 100).gaps(days).unwrap();
+        let gaps =
+            crate::food_plan::home::gaps_in(&home(&rules, 0, even(days, 0), 100), days).unwrap();
         assert_eq!(whole(&gaps), BUSHEL * 2 * u128::from(days));
         gaps.len()
     });
     assert!(rows[0] == rows[1] && rows[0] <= 3, "{rows:?}");
     // With twenty bushels the mill gets what the five days leave.
     let mut plan = home(&rules, 0, even(30, 0), 20);
-    let taken = plan.accept(&rules, &bags(&rules, 5, 25)).unwrap();
+    let taken =
+        crate::food_plan::home::accept_delivery(&mut plan, &rules, &bags(&rules, 5, 25)).unwrap();
     assert_eq!(taken, Some(bags(&rules, 5, 15)));
     assert_eq!(kept(&plan), (5, 0));
-    assert_eq!(plan.uncovered().unwrap(), 17 * BUSHEL);
+    assert_eq!(
+        crate::food_plan::home::uncovered(&plan).unwrap(),
+        17 * BUSHEL
+    );
 }
 
 #[test]
@@ -599,7 +617,7 @@ fn ck894_what_it_keeps_for_long_covers_its_losses_too() {
         },
         rate,
     );
-    let plan = HomePlan::for_test(BURN, 0, even(365, 0), oats, lot);
+    let plan = crate::food_plan::home::plan_for_test(BURN, 0, even(365, 0), oats, lot);
     // Half of 365 bushels lie for the year on average. Counted noon by noon, with what each bushel takes along, eight of them are lost.
     assert_eq!(kept(&plan), (373, 627));
 }

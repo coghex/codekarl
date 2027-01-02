@@ -5,7 +5,7 @@ use super::{
     attributed_job_days_exact, exact_micro_u128, floor_milli_u128, is_negative, is_zero,
     missing_data, rational_u128, zero_rational,
 };
-use crate::{Method, water};
+pub(crate) use crate::rules_data::tools_goods;
 
 /// The consumption and output factor for a single upkeep need.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,23 +50,6 @@ pub fn tools_for_days(staffed_days: &ExactRatio, year_days: u64) -> Result<Exact
         ));
     }
     Ok(staffed_days / (BigInt::from(year_days) * 10))
-}
-
-/// The goods a method's annual output makes that supply the `tools` class (CK-454, CK-498), in the rules' good order: its levels meet
-/// their tools need from that nominal output first, counted once in forecasts, drawing the goods one after another in this order.
-/// By-products do not count, and neither does a water method's catch, which is not debited from a nominal output.
-pub(crate) fn tools_goods(rules: &Rules, method: &Method) -> Vec<usize> {
-    rules
-        .goods
-        .iter()
-        .enumerate()
-        .filter(|(_, good)| {
-            method.annual_output.contains_key(&good.id)
-                && good.category_supplied("tools", 1) > 0
-                && water::spread(&method.id).is_none()
-        })
-        .map(|(index, _)| index)
-        .collect()
 }
 
 /// Round a level's exact nominal-output container need up to a milli-unit.

@@ -253,7 +253,7 @@ pub fn plan_place_switches(
 ) -> Result<(), DataError> {
     // The look tries its moves by the real rules and judges by those for forecasts (CK-877).
     let real = rules;
-    let rules = real.judging();
+    let rules = crate::to_order::judging(real);
     let (forecast_year, forecast_month) = forecast_start(date)?;
     let jobs = fixed_place_wants(&place.id);
     let prices = place.month_opening_prices_milli.clone();

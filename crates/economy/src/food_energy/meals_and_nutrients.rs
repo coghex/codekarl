@@ -9,16 +9,15 @@ use super::{
     kcal_at_home, meal_diet, nearest,
     recipe_food::RecipeFood,
 };
-
-/// A person's intake and burn at one noon for a fed group (CK-538 rule 14): the group's burn over its people, and that
-/// burn times the kcal eaten over the household's burn, each rounded.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CellEnergy {
-    /// Food eaten per person.
-    pub intake: i64,
-    /// Physiological burn per person.
-    pub burn: i64,
-}
+use crate::state_records::body::frac_millionths;
+use crate::state_records::body::frac_mul;
+pub use crate::state_records::body::scurvy_onset;
+use crate::state_records::body::shortage_factor;
+pub use crate::state_records::body::shortage_fraction;
+pub use crate::state_records::body::vulnerability;
+use crate::state_records::body::vulnerability_fraction;
+pub use crate::state_records::body::vulnerability_validated;
+pub use crate::state_records::ledgers::CellEnergy;
 
 /// What a person of each fed group burns and eats at one meal (CK-538 rule 14): the group's burn over its people, and
 /// that group's share of the kcal eaten over its people, each rounded once from its own exact value.
@@ -338,7 +337,7 @@ pub(super) fn feed_at_prices_in_place(
         opened_units.push(opened);
         count_opened(rules, &mut next.pops[pop], next_ledger, index, opened)?;
     }
-    if rules.milling_active() {
+    if crate::food_plan::milling_active(rules) {
         let errand = Errand {
             rules,
             pop,
@@ -641,7 +640,7 @@ pub(super) fn prepare_meal(
     }
     let mut butchered = false;
     // Where grain must be milled, the home eats its last resort before it kills an animal (CK-895).
-    if drawable < floor && !rules.milling_active() {
+    if drawable < floor && !crate::food_plan::milling_active(rules) {
         crate::butcher_emergency_with_locks(rules, next, pop, floor, next_ledger, locks, turn)
             .ok()?;
         butchered = true;
@@ -1118,32 +1117,6 @@ pub fn surplus_niceties_pm(eaten: u64, burn: u64) -> Option<u16> {
     u16::try_from(value).ok()
 }
 
-/// Monthly scurvy onset rate as a fraction, interpolated through the r6 points, from a store in whole millionths
-/// (CK-538 rule 25: the rate is worked as it is today, on the whole value).
-#[must_use]
-pub fn scurvy_onset(rules: &FoodEnergyRules, status_millionths: i64) -> Option<ExactRatio> {
-    if !rules.valid() || !(0..=1_000_000).contains(&status_millionths) {
-        return None;
-    }
-    let status_pm = ExactRatio::from_signed(i128::from(status_millionths), 1000);
-    let integer = |value: i64| ExactRatio::from(value);
-    for index in 0..2 {
-        let low = i64::from(rules.scurvy_status_pm[index]);
-        let high = i64::from(rules.scurvy_status_pm[index + 1]);
-        if status_pm <= integer(high) {
-            let a = i64::from(rules.scurvy_onset_pm_month[index]);
-            let b = i64::from(rules.scurvy_onset_pm_month[index + 1]);
-            return Some(
-                (integer(a)
-                    + (status_pm - integer(low))
-                        * ExactRatio::from_signed(i128::from(b - a), i128::from(high - low)))
-                    / integer(1000),
-            );
-        }
-    }
-    Some(integer(i64::from(rules.scurvy_onset_pm_month[2])) / integer(1000))
-}
-
 /// Linear shortage severity, zero at the threshold and one (1,000,000) at zero status, in whole millionths.
 #[must_use]
 pub fn shortage(status_millionths: i64, threshold_pm: u16) -> Option<i64> {
@@ -1156,98 +1129,6 @@ pub fn shortage(status_millionths: i64, threshold_pm: u16) -> Option<i64> {
         return Some(0);
     }
     i64::try_from(nearest((threshold - short) * 1_000_000, threshold)?).ok()
-}
-
-/// A non-negative exact fraction `numerator / denominator` of whole numbers, with a positive denominator.
-type Fraction = (i128, i128);
-
-fn gcd(mut a: i128, mut b: i128) -> i128 {
-    while b != 0 {
-        (a, b) = (b, a % b);
-    }
-    a.abs().max(1)
-}
-
-/// The product of two exact fractions, cancelled crosswise before the checked products.
-fn frac_mul(a: Fraction, b: Fraction) -> Option<Fraction> {
-    let (g1, g2) = (gcd(a.0, b.1), gcd(b.0, a.1));
-    Some((
-        (a.0 / g1).checked_mul(b.0 / g2)?,
-        (a.1 / g2).checked_mul(b.1 / g1)?,
-    ))
-}
-
-/// A fraction rounded once to whole millionths, halves away from zero.
-fn frac_millionths(value: Fraction) -> Option<i64> {
-    let scaled = frac_mul(value, (1_000_000, 1))?;
-    i64::try_from(nearest(scaled.0, scaled.1)?).ok()
-}
-
-/// How short a store is of its threshold, exactly: zero at or above it, one at nothing.
-#[must_use]
-pub fn shortage_fraction(status_millionths: i64, threshold_pm: u16) -> Option<Fraction> {
-    if threshold_pm == 0 || !(0..=1_000_000).contains(&status_millionths) {
-        return None;
-    }
-    let threshold = i128::from(threshold_pm) * 1000;
-    Some((
-        (threshold - i128::from(status_millionths)).max(0),
-        threshold,
-    ))
-}
-
-/// `1 + shortage x (maximum - 1000) / 1000` as an exact fraction.
-fn shortage_factor(short: Fraction, maximum_pm: u16) -> Option<Fraction> {
-    let extra = i128::from(maximum_pm) - 1000;
-    Some((
-        short
-            .1
-            .checked_mul(1000)?
-            .checked_add(short.0.checked_mul(extra)?)?,
-        short.1.checked_mul(1000)?,
-    ))
-}
-
-/// The exact multiplier of a death's chance from low A, C and D stores, or none for a cause with no authored
-/// multiplier (which is one).
-fn vulnerability_fraction(
-    rules: &FoodEnergyRules,
-    cause: &str,
-    status: &NutrientStatus,
-) -> Option<Fraction> {
-    let Some(maximum) = rules.vulnerabilities.get(cause) else {
-        return Some((1, 1));
-    };
-    let mut result = (1, 1);
-    for (position, index) in [1_usize, 0, 4].into_iter().enumerate() {
-        let short = shortage_fraction(
-            status.millionths(index),
-            rules.vulnerability_threshold_pm[position],
-        )?;
-        result = frac_mul(result, shortage_factor(short, maximum[position])?)?;
-    }
-    Some(result)
-}
-
-/// The multiplier of a death's chance from low A, C and D stores, in whole millionths, one million when the cause has
-/// no authored multiplier (CK-538 rule 17): the product of `1 + shortage x (maximum - 1)` for the three, kept exact
-/// and rounded once.
-#[must_use]
-pub fn vulnerability(rules: &FoodEnergyRules, cause: &str, status: &NutrientStatus) -> Option<i64> {
-    if !rules.valid() {
-        return None;
-    }
-    vulnerability_validated(rules, cause, status)
-}
-
-/// Same as [`vulnerability`], for callers that have already verified `rules.valid()`.
-#[must_use]
-pub fn vulnerability_validated(
-    rules: &FoodEnergyRules,
-    cause: &str,
-    status: &NutrientStatus,
-) -> Option<i64> {
-    frac_millionths(vulnerability_fraction(rules, cause, status)?)
 }
 
 /// Selected mother's mortality multiplier, stillbirth multiplier and independent iodine disability probability, each

@@ -369,7 +369,7 @@ pub(super) fn wanted_base_under(
     latitude_e4: Option<i32>,
     book: &crate::contracts::ContractBook,
 ) -> Result<WantedBase, DataError> {
-    let rules = rules.judging();
+    let rules = crate::to_order::judging(rules);
     let zero = Fraction::integer(0);
     let mut goods = vec![zero.clone(); rules.goods.len()];
     let mut shortages = vec![zero.clone(); rules.goods.len()];

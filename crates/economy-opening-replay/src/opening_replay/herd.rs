@@ -140,7 +140,8 @@ impl HerdState {
             let open = GrazingAccess::all_open();
             let own = Pasture::new(rules, month, open, "")?.at_home(building, &self.heads)?;
             let herds = self.heads.iter().zip(&own).enumerate();
-            let meals = herds.map(|(s, (&heads, own))| Meal::of(heads, own, common.get(s), None));
+            let meals = herds
+                .map(|(s, (&heads, own))| herd_condition::meal_of(heads, own, common.get(s), None));
             self.grass = Some(Grass {
                 month,
                 meals: meals.collect(),
@@ -190,7 +191,12 @@ impl HerdState {
         let grass = self.graze(rules, building, common, date.month)?;
         let mut meals = grass.meals.clone();
         for (s, days) in stored {
-            meals[*s] = Meal::of(heads[*s], &grass.own[*s], grass.common.get(*s), Some(days));
+            meals[*s] = herd_condition::meal_of(
+                heads[*s],
+                &grass.own[*s],
+                grass.common.get(*s),
+                Some(days),
+            );
         }
         let mut starved = false;
         for (s, meal) in meals.into_iter().enumerate() {

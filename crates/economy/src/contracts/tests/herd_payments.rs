@@ -73,8 +73,16 @@ fn forced_creditor_closeout_can_collect_heads_below_status_reserve() {
     })
     .unwrap();
     let mut world = WorldAssets::new(&rules, &state, &book, 0).unwrap();
-    book.end_forced(&mut world, date(768, 2, 1), &[(1, 1)], &[kind], 10, 12)
-        .unwrap();
+    settlement_book::end_forced(
+        &mut book,
+        &mut world,
+        date(768, 2, 1),
+        &[(1, 1)],
+        &[kind],
+        10,
+        12,
+    )
+    .unwrap();
     assert_eq!(world.state.places[0].buildings[farm].herds[0], 7);
     assert_eq!(world.state.places[1].buildings[creditor_farm].herds[0], 3);
 }
@@ -100,7 +108,13 @@ fn estate_herd_draw_uses_its_lock_and_preserves_proportional_fleece() {
     shares[farm] = 500;
     let mut hold = EstateHold::capture(&place, 0, &shares, &BTreeMap::new()).unwrap();
     assert_eq!(
-        hold.draw_herd(&rules, &mut place, u32::try_from(sheep).unwrap(), 8),
+        estate_locks::draw_held_herd(
+            &mut hold,
+            &rules,
+            &mut place,
+            u32::try_from(sheep).unwrap(),
+            8
+        ),
         Some(Arrivals::of(
             Stand::Building(farm),
             HerdTransfer::healthy(5, 50)
@@ -109,7 +123,13 @@ fn estate_herd_draw_uses_its_lock_and_preserves_proportional_fleece() {
     assert_eq!(place.buildings[farm].herds[sheep], 5);
     assert_eq!(place.buildings[farm].recipe_state.fleece["sheep"], 50);
     assert_eq!(
-        hold.draw_herd(&rules, &mut place, u32::try_from(sheep).unwrap(), 1),
+        estate_locks::draw_held_herd(
+            &mut hold,
+            &rules,
+            &mut place,
+            u32::try_from(sheep).unwrap(),
+            1
+        ),
         Some(Arrivals::default())
     );
 }
@@ -178,7 +198,7 @@ fn herd_step_charges_natural_deaths_before_unlocked_births_and_cap_losses() {
         death_carry: 0,
     };
     assert_eq!(
-        book.reconcile_herd_step(&place.id, farm, species, 10, &natural),
+        reconcile_herd_step(&mut book, &place.id, farm, species, 10, &natural),
         Ok(9)
     );
     assert_eq!(
@@ -195,7 +215,7 @@ fn herd_step_charges_natural_deaths_before_unlocked_births_and_cap_losses() {
         death_carry: 0,
     };
     assert_eq!(
-        capped.reconcile_herd_step(&place.id, farm, species, 10, &cap),
+        reconcile_herd_step(&mut capped, &place.id, farm, species, 10, &cap),
         Ok(10)
     );
     assert_eq!(
@@ -397,8 +417,15 @@ fn ck881_a_fief_that_is_kept_is_priced_in_the_order_of_the_draw() {
     let herd = Resource::Herd(0);
     assert_eq!(shown(&world.lots(11, herd)), [(750, 1), (1000, 1)]);
     let mut drawn = world.clone();
-    let taken = drawn.stages[0]
-        .draw_herd(&rules, &mut drawn.state.places[0], 0, 0, 1, &drawn.locks[0])
-        .unwrap();
+    let taken = asset_stage::draw_herd(
+        &mut drawn.stages[0],
+        &rules,
+        &mut drawn.state.places[0],
+        0,
+        0,
+        1,
+        &drawn.locks[0],
+    )
+    .unwrap();
     assert_eq!(taken.lots(), world.lots(11, herd).unwrap()[..1]);
 }

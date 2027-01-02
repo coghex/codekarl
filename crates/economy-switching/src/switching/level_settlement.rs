@@ -437,14 +437,16 @@ pub fn make_move(
             let leaving = slaughtered
                 .checked_add(dead[species_index])
                 .ok_or_else(|| missing_data("herds.fleece".into(), "head count overflow"))?;
-            let mut animals = building.take_heads(rules, species_index, leaving)?;
+            let mut animals =
+                crate::herd_condition::take_heads(building, rules, species_index, leaving)?;
             let cut = animals.split(slaughtered)?;
             for (good, units) in crate::herd_condition::carcasses(rules, species_index, &cut)? {
                 output[good] = output[good].checked_add(units).ok_or_else(|| {
                     missing_data("herds.slaughter".into(), "slaughter stock overflow")
                 })?;
             }
-            building.put_heads(
+            crate::herd_condition::put_heads(
+                building,
                 rules,
                 species_index,
                 crate::herd_condition::HerdTransfer::healthy(founders[species_index], 0),
@@ -475,7 +477,7 @@ pub fn make_move(
             .checked_add(units)
             .ok_or_else(|| missing_data("ledger.production".into(), "production total overflow"))?;
     }
-    let alms = crate::food_plan::AlmsDay::of(rules, place)?;
+    let alms = crate::food_plan::alms_day_of(rules, place)?;
     for (good_index, units) in output
         .into_iter()
         .enumerate()

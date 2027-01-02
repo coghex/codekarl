@@ -5,132 +5,23 @@ use super::{
 };
 use std::collections::BTreeMap;
 
-use num_bigint::BigUint;
-
 pub(crate) mod after_homes;
 pub(crate) mod floor;
 mod schedule;
 pub(crate) mod surplus;
 
+pub use crate::ledger_ops::fuel_holding;
+pub(crate) use crate::rules_data::cheapest_class_member;
+pub use crate::rules_data::class_ranking;
+pub(crate) use crate::rules_data::class_ranking_with_effective;
+pub use crate::rules_data::compare_effective_rate;
 pub(crate) use after_homes::{
     LookFuel, SpareFuel, SpareTallow, is_zero_procurement_input, is_zero_procurement_recipe_input,
 };
 pub use schedule::Schedule;
-pub use surplus::{Homes, Origin, Rounds, SurplusDay, is_home_fuel};
-
-/// Compares two goods by price for what each supplies, the cheaper first. Each is given by its index and its supply.
-#[inline]
-#[must_use]
-pub fn compare_effective_rate(
-    prices: &[u64],
-    a: (usize, u128),
-    b: (usize, u128),
-) -> std::cmp::Ordering {
-    let left = u128::from(prices[a.0]).checked_mul(b.1);
-    let right = u128::from(prices[b.0]).checked_mul(a.1);
-    match (left, right) {
-        (Some(left), Some(right)) => left.cmp(&right),
-        _ => (BigUint::from(prices[a.0]) * BigUint::from(b.1))
-            .cmp(&(BigUint::from(prices[b.0]) * BigUint::from(a.1))),
-    }
-}
-
-/// Rank class members with their effective `supply * quality_pm` by price per effective class unit,
-/// preserving good order on ties.
-pub(crate) fn class_ranking_with_effective(
-    rules: &Rules,
-    prices: &[u64],
-    class: &str,
-    quality: &BTreeMap<String, u64>,
-    dearest_first: bool,
-) -> Result<Vec<(usize, u128)>, DataError> {
-    if prices.len() != rules.goods.len() {
-        return Err(missing_data(
-            "class.prices".to_owned(),
-            "price dimensions do not match goods",
-        ));
-    }
-    let mut members = Vec::new();
-    rules.for_each_category_member(class, |index, supplied| {
-        let quality_pm = if quality.is_empty() {
-            1000
-        } else {
-            quality.get(&rules.goods[index].id).copied().unwrap_or(1000)
-        };
-        if quality_pm == 0 {
-            return Err(missing_data(
-                "class.quality".to_owned(),
-                "quality must be positive",
-            ));
-        }
-        members.push((index, supplied * u128::from(quality_pm)));
-        Ok(())
-    })?;
-    members.sort_by(|&a, &b| {
-        let order = compare_effective_rate(prices, a, b);
-        if dearest_first {
-            order.reverse()
-        } else {
-            order
-        }
-    });
-    Ok(members)
-}
-
-/// Cheapest class member `(good_index, supplied * quality_pm)`, matching
-/// `class_ranking(..., false).first()` without allocating or sorting.
-pub(crate) fn cheapest_class_member(
-    rules: &Rules,
-    prices: &[u64],
-    class: &str,
-    quality: &BTreeMap<String, u64>,
-) -> Result<Option<(usize, u128)>, DataError> {
-    if prices.len() != rules.goods.len() {
-        return Err(missing_data(
-            "class.prices".to_owned(),
-            "price dimensions do not match goods",
-        ));
-    }
-    let mut best: Option<(usize, u128)> = None;
-    rules.for_each_category_member(class, |index, supplied| {
-        let quality_pm = if quality.is_empty() {
-            1000
-        } else {
-            quality.get(&rules.goods[index].id).copied().unwrap_or(1000)
-        };
-        if quality_pm == 0 {
-            return Err(missing_data(
-                "class.quality".to_owned(),
-                "quality must be positive",
-            ));
-        }
-        let candidate = (index, supplied * u128::from(quality_pm));
-        if best.is_none_or(|cur| compare_effective_rate(prices, candidate, cur).is_lt()) {
-            best = Some(candidate);
-        }
-        Ok(())
-    })?;
-    Ok(best)
-}
-
-/// Rank class members by price per effective class unit, preserving good order on ties.
-///
-/// # Errors
-/// Returns an error if the class has no member with a price, or a total overflows.
-pub fn class_ranking(
-    rules: &Rules,
-    prices: &[u64],
-    class: &str,
-    quality: &BTreeMap<String, u64>,
-    dearest_first: bool,
-) -> Result<Vec<usize>, DataError> {
-    Ok(
-        class_ranking_with_effective(rules, prices, class, quality, dearest_first)?
-            .into_iter()
-            .map(|(index, _)| index)
-            .collect(),
-    )
-}
+pub use surplus::{
+    Homes, Origin, Rounds, SurplusDay, is_home_fuel, last_round_of, surplus_shares_in,
+};
 
 /// The fuels in the order of their price for heat, the cheapest first or, with `dearest_first`, the dearest.
 ///
@@ -213,30 +104,6 @@ pub fn comfort_holding(rules: &Rules, stock: &[u64], hearth: u64) -> Result<u128
         return Ok(0);
     }
     heat.checked_add(u128::from(hearth)).ok_or_else(overflow)
-}
-
-/// The heat of the fuel in `stock` and in the hearth, in thousandths of a fuel unit.
-///
-/// # Errors
-/// Returns an error when the stock does not fit the goods or the sum overflows.
-pub fn fuel_holding(rules: &Rules, stock: &[u64], hearth: u64) -> Result<u128, DataError> {
-    if stock.len() != rules.goods.len() {
-        return Err(missing_data(
-            "fuel.stock".to_owned(),
-            "stock dimensions do not match goods",
-        ));
-    }
-    let mut total = u128::from(hearth);
-    rules.for_each_fuel_member(|index, supply| {
-        let amount = stock[index];
-        if amount != 0 {
-            total = total
-                .checked_add(u128::from(amount).saturating_mul(supply))
-                .ok_or_else(|| missing_data("fuel.holding".to_owned(), "holding overflow"))?;
-        }
-        Ok(())
-    })?;
-    Ok(total)
 }
 
 /// A place's fuel capacity at full staffing, in thousandths of the fuel units of one year: for every standing level of every producing

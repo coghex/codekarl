@@ -3,7 +3,7 @@
 //! Each owner has its part of it only until the stock is divided again, and then what is left is divided anew by the shares. So a unit that
 //! one of them gives away takes something from the others too. It may go only if the next division still gives every owner what it needs there.
 
-use super::{GrainPlace, GrainSource, HomePlan, home::fail};
+use super::{GrainPlace, GrainSource, home::fail};
 use crate::{
     DataError, PlaceState, Rules,
     food_lots::FoodLots,
@@ -68,8 +68,12 @@ pub(super) fn kept_in(
             at: GrainPlace::Share(building),
             good,
         };
-        if let Some(plan) = HomePlan::that_keeps(rules, place, owner, lots, None)? {
-            let need = lot.checked_sub(plan.free_at(source)?).ok_or_else(fail)?;
+        if let Some(plan) =
+            crate::food_plan::home::plan_that_keeps(rules, place, owner, lots, None)?
+        {
+            let need = lot
+                .checked_sub(crate::food_plan::home::free_at(&plan, source)?)
+                .ok_or_else(fail)?;
             if need > 0 {
                 rows.push((owner, need));
             }

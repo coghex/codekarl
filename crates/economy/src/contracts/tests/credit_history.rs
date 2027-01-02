@@ -128,7 +128,7 @@ fn zero_per_mille_shortfall_still_prevents_clean_year_credit_after_arrears_clear
     };
     let id = book.insert(record).unwrap();
     let mut wallet = Wallet(99);
-    book.pay_due(&mut wallet, date(768, 11, 1)).unwrap();
+    settlement_book::pay_due(&mut book, &mut wallet, date(768, 11, 1)).unwrap();
     assert_eq!(book.credit[&1].value(), 500);
     assert_eq!(
         book.years[&1],
@@ -138,7 +138,7 @@ fn zero_per_mille_shortfall_still_prevents_clean_year_credit_after_arrears_clear
         }
     );
     wallet.0 = 101;
-    book.pay_due(&mut wallet, date(768, 12, 1)).unwrap();
+    settlement_book::pay_due(&mut book, &mut wallet, date(768, 12, 1)).unwrap();
     assert_eq!(book.records[&id].directions[0].term[&oats].arrears, 0);
     let mut book = ContractBook::from_bytes(&book.to_bytes().unwrap()).unwrap();
     book.begin_year(769).unwrap();
@@ -207,7 +207,7 @@ fn zero_per_mille_write_off_still_marks_the_year_short() {
     .unwrap();
     let id = book.insert(loan).unwrap();
     let mut wallet = Wallet(1);
-    book.close_records(&mut wallet, date(768, 12, 1), &[id], 10, 12)
+    settlement_book::close_records(&mut book, &mut wallet, date(768, 12, 1), &[id], 10, 12)
         .unwrap();
     assert_eq!(wallet.0, 0);
     assert_eq!(book.credit[&1].value(), 500);

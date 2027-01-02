@@ -5,7 +5,9 @@ use crate::food_plan::renew;
 use crate::spoilage::SCALE;
 
 fn plan(rules: &Rules, place: &PlaceState) -> std::sync::Arc<HomePlan> {
-    HomePlan::of(rules, place, 0, None, None).unwrap().unwrap()
+    crate::food_plan::home::plan_of(rules, place, 0, None, None)
+        .unwrap()
+        .unwrap()
 }
 
 #[test]
@@ -36,7 +38,11 @@ fn ck894_a_bushel_that_an_estate_holds_backs_no_bag() {
         let mut later = case.place.clone();
         let taken = accept(&case.rules, &mut later, &none, &new, &[]).unwrap();
         assert_eq!(taken[0].bags, 5);
-        assert!(plan(&case.rules, &later).gaps(5).unwrap().is_empty());
+        assert!(
+            crate::food_plan::home::gaps_in(&plan(&case.rules, &later), 5)
+                .unwrap()
+                .is_empty()
+        );
         renew(&case.rules, &mut later, &book).unwrap();
         // So it is when the game is loaded and the work is told again.
         let mut loaded = reload(&later);
@@ -46,9 +52,12 @@ fn ck894_a_bushel_that_an_estate_holds_backs_no_bag() {
             for place in [place, view] {
                 let plan = plan(&case.rules, &place);
                 assert!(plan.work().deliveries.is_empty(), "{at:?}");
-                assert_eq!(plan.gaps(5).unwrap()[0].from, 0);
+                assert_eq!(
+                    crate::food_plan::home::gaps_in(&plan, 5).unwrap()[0].from,
+                    0
+                );
                 assert!(
-                    plan.grain()
+                    crate::food_plan::home::grain_of(&plan)
                         .unwrap()
                         .iter()
                         .all(|row| row.free == 0 && row.own_food_only == 0)
@@ -87,11 +96,16 @@ fn ck894_held_food_feeds_nobody_and_every_reader_finds_the_same_with_or_without_
             let book = estate(&case, at, meal, held);
             let [told, view] = both(&case, &book);
             let [with, without] = [&told, &view].map(|place| plan(&case.rules, place));
-            assert_eq!(with.gaps(365).unwrap(), without.gaps(365).unwrap());
+            assert_eq!(
+                crate::food_plan::home::gaps_in(&with, 365).unwrap(),
+                crate::food_plan::home::gaps_in(&without, 365).unwrap()
+            );
             for days in [1, 5, 20, 60] {
                 for given in 0..=units.min(8) {
                     let given = [(meal, given)];
-                    let fed = [&with, &without].map(|plan| plan.feeds(days, &given).unwrap());
+                    let fed = [&with, &without].map(|plan| {
+                        crate::food_plan::home::feeds_home(plan, days, &given).unwrap()
+                    });
                     assert_eq!(fed[0], fed[1], "{held} of {units} in {at:?}");
                     // Nobody gives or eats what an estate holds.
                     assert!(!fed[0] || given[0].1 + days <= units - held + 1);
@@ -104,10 +118,16 @@ fn ck894_held_food_feeds_nobody_and_every_reader_finds_the_same_with_or_without_
                 held
             };
             let more = u128::from(here) * u128::from(case.burn);
-            let lines = [&with, &without].map(|plan| plan.line(20).unwrap());
+            let lines =
+                [&with, &without].map(|plan| crate::food_plan::home::line_of(plan, 20).unwrap());
             assert_eq!(lines[0], if lines[1] == 0 { 0 } else { lines[1] + more });
             let short = crate::food_plan::short_of_food(&case.rules, &told, &view, 0).unwrap();
-            assert_eq!(short, !with.gaps(20).unwrap().is_empty());
+            assert_eq!(
+                short,
+                !crate::food_plan::home::gaps_in(&with, 20)
+                    .unwrap()
+                    .is_empty()
+            );
             assert_eq!(short, lines[1] > 0);
         }
     }
@@ -123,8 +143,8 @@ fn ck894_held_food_keeps_no_alms_away_and_a_gift_counts_in_full() {
         let [told, view] = both(&case, &estate(&case, STORE, meal, held));
         let own = u128::from(50 - held);
         for (place, there) in [(&told, 50), (&view, own)] {
-            let alms = AlmsDay::of(&case.rules, place).unwrap();
-            let need = |food: u128| alms.in_need(0, food, burn).unwrap();
+            let alms = crate::food_plan::alms::alms_day_of(&case.rules, place).unwrap();
+            let need = |food: u128| crate::food_plan::alms::in_need(&alms, 0, food, burn).unwrap();
             // It lacks the days that its own food does not feed. A part of them leaves it short, and all of them do not.
             let lacks = (60 - own) * burn;
             assert!(need(there * burn) && need(there * burn + lacks - 1));
@@ -134,8 +154,8 @@ fn ck894_held_food_keeps_no_alms_away_and_a_gift_counts_in_full() {
     // Who lacks nothing needs none, whatever else is held.
     lay(&mut case, STORE, meal, 20, 0);
     let [told, _] = both(&case, &estate(&case, STORE, meal, 10));
-    let alms = AlmsDay::of(&case.rules, &told).unwrap();
-    assert!(!alms.in_need(0, 0, burn).unwrap());
+    let alms = crate::food_plan::alms::alms_day_of(&case.rules, &told).unwrap();
+    assert!(!crate::food_plan::alms::in_need(&alms, 0, 0, burn).unwrap());
 }
 
 #[test]
@@ -189,7 +209,9 @@ fn ck894_what_was_eaten_early_costs_only_what_its_loss_is_beyond_it() {
         let farm = crate::swap_tests::add_building(&case.rules, &mut case.place, "farm", 1);
         crate::swap_tests::own(&mut case.place, farm, 0, 1);
         case.place.buildings[farm].stock[meal] = 10;
-        let lost = |case: &Case| plan(&case.rules, &case.place).lost(&[1]).unwrap()[0];
+        let lost = |case: &Case| {
+            crate::food_plan::home::lost_by(&plan(&case.rules, &case.place), &[1]).unwrap()[0]
+        };
         let alone = lost(&case);
         let state = &mut case.place.buildings[farm].recipe_state;
         state.eaten_early.add(key(meal), 2, age).unwrap();
@@ -198,7 +220,9 @@ fn ck894_what_was_eaten_early_costs_only_what_its_loss_is_beyond_it() {
         let unit = u128::from(case.burn);
         let excess = more * unit;
         assert!((excess / SCALE..=excess.div_ceil(SCALE)).contains(&(with - alone)));
-        let days = |case: &Case, day| plan(&case.rules, &case.place).lost(&[day]).unwrap()[0];
+        let days = |case: &Case, day| {
+            crate::food_plan::home::lost_by(&plan(&case.rules, &case.place), &[day]).unwrap()[0]
+        };
         assert!(days(&case, 2) >= with);
         // One of the ten is today's food.
         case.place.buildings[farm].stock[meal] = 9;
@@ -223,7 +247,7 @@ fn ck894_a_share_keeps_enough_for_the_losses_of_the_whole_barn() {
     let [told, view] = both(&case, &hold);
     let mut found = Vec::new();
     for place in [&told, &view] {
-        let kept = plan(&case.rules, place).grain().unwrap();
+        let kept = crate::food_plan::home::grain_of(&plan(&case.rules, place)).unwrap();
         let kept = kept.iter().map(|row| row.own_food_only).sum::<u64>();
         // The rest of it leaves, and the noons go by.
         let (mut stock, mut age) = (90 + kept, 0);

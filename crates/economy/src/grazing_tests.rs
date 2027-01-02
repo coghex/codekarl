@@ -60,7 +60,7 @@ fn ck886_a_day_feeds_once_and_the_animals_cut_up_leave_their_grass() {
     let date = fixtures::noon(768, 7, 2);
     let grass = allot(&rules, &place, date, &access).unwrap();
     assert_eq!(grass.herds[0][cattle], heads(20));
-    place.buildings[0].take_heads(&rules, cattle, 5).unwrap();
+    crate::herd_condition::take_heads(&mut place.buildings[0], &rules, cattle, 5).unwrap();
     let hunger = feed(&rules, &mut place, &grass, date).unwrap();
     assert_eq!(hunger.starved[cattle], 0);
     let fed = place.buildings[0].recipe_state.conditions.of(cattle);

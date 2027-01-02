@@ -5,200 +5,28 @@
 //! Pay is by the wage, so the part counts for no more than the building owes its workers.
 
 use super::{
-    BTreeMap, BuildingState, Canonical, CanonicalError, DataError, Date, PlaceState, Reader, Rules,
+    BTreeMap, BuildingState, DataError, Date, PlaceState, Rules,
     contracts::PlaceEstateLocks,
     daily_production::{self, HoldSplit},
     days_in_month,
     evening_keeping::store,
-    largest_remainder, missing_data, owner_shares_readonly, receive_pop, record_food_receipt,
+    largest_remainder, owner_shares_readonly, receive_pop, record_food_receipt,
     record_shared_food_payment, spoilage, stock_receipts,
 };
-use crate::{bigint::Big, fractions::Fraction};
+#[cfg(test)]
+use super::{Canonical, Reader};
+use crate::fractions::Fraction;
+#[cfg(test)]
+use crate::state_records::work::UNIT;
 
 #[cfg(test)]
 #[path = "workers_part_tests.rs"]
 mod tests;
-
-/// What is under one unit is counted in billionths.
-const UNIT: u64 = 1_000_000_000;
-
-fn fail() -> DataError {
-    missing_data(
-        "building.workers_part".into(),
-        "invalid workers' part or arithmetic",
-    )
-}
-
-/// The workers' part of one food.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FoodPart {
-    /// Whole units in the building's store. Never more than it holds free of the estates.
-    pub units: u64,
-    /// The units that count today: all of them, or fewer where the workers are owed less than they are worth.
-    pub counts: u64,
-    /// The growth that is under one unit, in billionths.
-    pub carry: u64,
-}
-
-/// The workers' part of a building's foods, and what its workers' homes have drawn since the last payday.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct WorkersPart {
-    /// By good. A food that the building made while it had workers' homes keeps its row when nothing is left in it.
-    pub foods: BTreeMap<u32, FoodPart>,
-    /// The worth drawn by pop slot, in thousandths of value.
-    pub drawn: BTreeMap<u32, u64>,
-    /// The days of the month in which worth was last drawn, by which the homes' days of work earn. Nothing since the last payday is 0.
-    pub month_days: u8,
-}
-
-impl WorkersPart {
-    /// The units of a food that count today.
-    #[must_use]
-    pub fn counts(&self, good: u32) -> u64 {
-        self.foods.get(&good).map_or(0, |food| food.counts)
-    }
-
-    fn grow(&mut self, good: u32, billionths: u64) -> Option<()> {
-        let food = self.foods.entry(good).or_default();
-        let carry = food.carry.checked_add(billionths)?;
-        food.units = food.units.checked_add(carry / UNIT)?;
-        food.carry = carry % UNIT;
-        Some(())
-    }
-
-    /// The store holds `free` units past the estates now. The part is never more, and what is taken from under it is gone from it.
-    pub(crate) fn clip(&mut self, good: u32, free: u64) {
-        if let Some(food) = self.foods.get_mut(&good) {
-            food.units = food.units.min(free);
-            food.counts = food.counts.min(food.units);
-        }
-    }
-
-    fn take(&mut self, good: u32, units: u64) -> Option<()> {
-        let food = self.foods.get_mut(&good)?;
-        food.units = food.units.checked_sub(units)?;
-        food.counts = food.counts.checked_sub(units)?;
-        Some(())
-    }
-
-    /// What the building's own work takes from the part when it takes `units` of the `free` units it may take: the two sides give as they
-    /// stand to each other.
-    pub(crate) fn given(&self, good: u32, units: u64, free: u64) -> Option<u64> {
-        let part = self.counts(good).min(free);
-        if part == 0 || units == 0 {
-            return Some(0);
-        }
-        largest_remainder(units, &[part, free - part])
-            .ok()?
-            .first()
-            .copied()
-    }
-
-    /// The building's own work has taken `units` of the `free` units it might take.
-    pub(crate) fn worked(&mut self, good: u32, units: u64, free: u64) -> Option<()> {
-        let given = self.given(good, units, free)?;
-        if given > 0 {
-            self.take(good, given)?;
-        }
-        self.clip(good, free.checked_sub(units)?);
-        Some(())
-    }
-
-    /// Of `before` units in the store `lost` have spoiled, and `free` are left past the estates. The part loses the same proportion, rounded
-    /// down.
-    pub(crate) fn spoil(&mut self, good: u32, before: u64, lost: u64, free: u64) -> Option<()> {
-        if let Some(food) = self.foods.get_mut(&good) {
-            for units in [&mut food.units, &mut food.counts] {
-                let share = u128::from(*units) * u128::from(lost) / u128::from(before.max(1));
-                *units = units.checked_sub(u64::try_from(share).ok()?)?;
-            }
-        }
-        self.clip(good, free);
-        Some(())
-    }
-
-    /// Payday has settled the month: the part and the worth drawn begin again at nothing.
-    pub(crate) fn end_month(&mut self) {
-        for food in self.foods.values_mut() {
-            *food = FoodPart::default();
-        }
-        self.drawn.clear();
-        self.month_days = 0;
-    }
-
-    /// `claims` of a home's wage claim have left it, with this share of the worth it had drawn. The worth goes with them to the home that got
-    /// them, and ends where no home did. It is never more than the claims it goes with, so that the homes together can draw no more than the
-    /// one could.
-    fn move_worth(
-        &mut self,
-        source: u32,
-        destination: Option<u32>,
-        share: u64,
-        claims: u64,
-    ) -> Option<u64> {
-        let held = self.drawn.get(&source).copied().unwrap_or(0);
-        let moved = share.min(claims).min(held);
-        if moved == 0 {
-            return Some(0);
-        }
-        if moved == held {
-            self.drawn.remove(&source);
-        } else {
-            self.drawn.insert(source, held - moved);
-        }
-        if let Some(destination) = destination {
-            let target = self.drawn.entry(destination).or_default();
-            *target = target.checked_add(moved)?;
-        }
-        Some(moved)
-    }
-
-    /// Whether the counts fit a building with this store and these homes.
-    #[must_use]
-    pub fn valid_for(&self, store: &[u64], pops: usize) -> bool {
-        self.foods.iter().all(|(&good, food)| {
-            food.carry < UNIT
-                && food.counts <= food.units
-                && store
-                    .get(good as usize)
-                    .is_some_and(|&held| food.units <= held)
-        }) && self
-            .drawn
-            .iter()
-            .all(|(&pop, &worth)| worth > 0 && (pop as usize) < pops)
-            && ((28..=31).contains(&self.month_days)
-                || (self.drawn.is_empty() && self.month_days == 0))
-    }
-}
-
-/// `moved` of a home's saved claims at a building have left it. The worth it had drawn goes with them as they stand to its whole claim,
-/// what is saved and what its days have earned, rounded down: the home that stays keeps the odd worth.
-pub(crate) fn claims_moved(
-    building: &mut BuildingState,
-    worked: &daily_production::JobDays,
-    index: usize,
-    (source, destination): (u32, Option<u32>),
-    moved: u64,
-) -> Option<()> {
-    let part = &building.workers_part;
-    let Some(&drawn) = part.drawn.get(&source).filter(|_| moved > 0) else {
-        return Some(());
-    };
-    let pop = usize::try_from(source).ok()?;
-    let days = part.month_days.into();
-    let earned = daily_production::worked_pay(worked, &building.wage_offers, index, pop, days)?;
-    let whole = [&building.wage_arrears, &building.wage_current]
-        .iter()
-        .filter_map(|claims| claims.get(&source))
-        .try_fold(moved.checked_add(earned)?, |sum, &left| {
-            sum.checked_add(left)
-        })?;
-    let share = u128::from(drawn).checked_mul(moved.into())? / u128::from(whole);
-    let share = u64::try_from(share).ok()?;
-    let part = &mut building.workers_part;
-    part.move_worth(source, destination, share, moved)?;
-    Some(())
-}
+pub(crate) use crate::ledger_ops::claims_moved;
+pub use crate::state_records::work::FoodPart;
+pub use crate::state_records::work::WorkersPart;
+use crate::state_records::work::billionths;
+use crate::state_records::work::fail;
 
 /// Takes the worth a home drew off what it is owed: from earlier months first, then for this month.
 pub(crate) fn less_drawn(drawn: u64, arrears: &mut u64, current: &mut u64) {
@@ -624,20 +452,6 @@ pub(crate) fn growth(
     Ok(growth)
 }
 
-/// This share of `milli` thousandths of a unit, to the nearest billionth of one, so that days that add up to a unit give one.
-fn billionths(share: &Fraction, milli: &Fraction) -> Result<u64, DataError> {
-    let exact = share
-        .mul(milli)
-        .mul(&Fraction::integer((UNIT / 1000).into()));
-    let twice = exact.numerator.mul(&Big::new(2)).add(&exact.denominator);
-    twice
-        .divmod(&exact.denominator.mul(&Big::new(2)))
-        .0
-        .to_u128()
-        .and_then(|parts| u64::try_from(parts).ok())
-        .ok_or_else(fail)
-}
-
 /// The same for goods made to order, whose exact thousandths are known (CK-877), added to `growth`.
 pub(crate) fn grow_with(
     rules: &Rules,
@@ -688,34 +502,4 @@ pub(crate) fn raw_growth(
         &milli,
         &Theirs::default(),
     )
-}
-
-impl Canonical for FoodPart {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        self.units.encode(out)?;
-        self.counts.encode(out)?;
-        self.carry.encode(out)
-    }
-    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        Ok(Self {
-            units: u64::decode(input)?,
-            counts: u64::decode(input)?,
-            carry: u64::decode(input)?,
-        })
-    }
-}
-
-impl Canonical for WorkersPart {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        self.foods.encode(out)?;
-        self.drawn.encode(out)?;
-        self.month_days.encode(out)
-    }
-    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        Ok(Self {
-            foods: BTreeMap::decode(input)?,
-            drawn: BTreeMap::decode(input)?,
-            month_days: u8::decode(input)?,
-        })
-    }
 }

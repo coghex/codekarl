@@ -213,3 +213,28 @@ pub const FOOD_NEED: &str = "food";
 
 /// The opening need that fuel methods serve.
 pub const FUEL_NEED: &str = "fuel";
+
+impl Good {
+    /// Whether it is grain for people that must be milled before it is a meal.
+    #[must_use]
+    pub const fn is_unmilled(&self) -> bool {
+        self.unmilled_kcal > 0
+    }
+
+    /// The kcal that a unit holds, whether or not it can be eaten at an ordinary meal. One of the two is always nothing.
+    #[must_use]
+    pub const fn food_value(&self) -> u64 {
+        if self.is_unmilled() {
+            self.unmilled_kcal
+        } else {
+            self.kcal
+        }
+    }
+
+    /// The kcal that ordinary meals may count of what is opened of it: nothing of a grain that must be milled. What a last resort leaves of a
+    /// bushel lies in the same pantry, but only the next last resort may eat it (CK-895).
+    #[must_use]
+    pub const fn ready_part(&self, opened: u64) -> u64 {
+        if self.is_unmilled() { 0 } else { opened }
+    }
+}

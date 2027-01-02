@@ -41,7 +41,7 @@ pub(super) fn look_in_year_with_context(
         .get(building_index)
         .ok_or_else(|| missing_data("look.building".into(), "unknown index"))?;
     let real = (rules, definition(rules, building)?);
-    let rules = rules.judging();
+    let rules = crate::to_order::judging(rules);
     let def = definition(rules, building)?;
     let free = free_capacity(def, building)?;
     if free > 0

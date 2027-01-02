@@ -192,7 +192,10 @@ fn initial_transfer_uses_the_declared_bundle_order() {
     let record = Contract::from_bytes(&record.to_bytes().unwrap()).unwrap();
     let mut host = Trace(Vec::new());
     let mut book = ContractBook::default();
-    assert_eq!(book.commit_initial(&mut host, record, 2, None), Ok(Some(1)));
+    assert_eq!(
+        commit_initial(&mut book, &mut host, record, 2, None),
+        Ok(Some(1))
+    );
     assert_eq!(host.0, order);
 }
 
@@ -253,7 +256,10 @@ fn term_payments_follow_declared_order_after_reload() {
     book.insert(contract).unwrap();
     let mut book = ContractBook::from_bytes(&book.to_bytes().unwrap()).unwrap();
     let mut host = Trace(Vec::new());
-    assert_eq!(book.pay_due(&mut host, date(768, 4, 1)).unwrap(), vec![1]);
+    assert_eq!(
+        settlement_book::pay_due(&mut book, &mut host, date(768, 4, 1)).unwrap(),
+        vec![1]
+    );
     assert_eq!(host.0, order);
 }
 
@@ -441,13 +447,11 @@ fn saved_movement_checks_charge_the_moved_side_after_rebinding() {
         )])
     };
     assert_eq!(
-        loaded
-            .pending_forced_ends(&[kind.clone()], &nearby(100))
-            .unwrap(),
+        pending_forced_ends(&loaded, &[kind.clone()], &nearby(100)).unwrap(),
         Vec::new()
     );
     assert_eq!(
-        loaded.pending_forced_ends(&[kind], &nearby(101)).unwrap(),
+        pending_forced_ends(&loaded, &[kind], &nearby(101)).unwrap(),
         vec![(1, 1)]
     );
     let unlimited = rules
@@ -457,8 +461,7 @@ fn saved_movement_checks_charge_the_moved_side_after_rebinding() {
         .unwrap()
         .clone();
     assert!(
-        loaded
-            .pending_forced_ends(&[unlimited], &std::collections::BTreeMap::new())
+        pending_forced_ends(&loaded, &[unlimited], &std::collections::BTreeMap::new())
             .unwrap()
             .is_empty()
     );

@@ -4,6 +4,7 @@ use super::{
     BuildingState, BuildingType, DailyAllocation, DailyNeed, DataError, ExactRatio, JobPool, Rules,
     missing_data,
 };
+pub(crate) use crate::ledger_ops::wears_tools;
 
 pub(super) fn debit_daily_draws(
     rules: &Rules,
@@ -182,7 +183,7 @@ pub fn schedule_daily(
         if record.paused {
             continue;
         }
-        record.add_boat_day(&ExactRatio::from_unsigned(days.into(), 1_000_000));
+        crate::boat_wear::add_boat_day(record, &ExactRatio::from_unsigned(days.into(), 1_000_000));
         let method = definition
             .methods
             .get(record.method as usize)
@@ -252,7 +253,7 @@ pub fn schedule_daily_exact(
         if record.paused {
             continue;
         }
-        record.add_boat_day(&days);
+        crate::boat_wear::add_boat_day(record, &days);
         let method = definition
             .methods
             .get(record.method as usize)
@@ -293,13 +294,6 @@ pub fn schedule_daily_exact(
         }
     }
     Ok(needs)
-}
-
-/// Whether the work of a level wears tools at all. A day's or a month's wear can still round to nothing.
-pub(crate) fn wears_tools(method: &crate::Method, record: &crate::LevelRecord) -> bool {
-    let gear = method.gear_annual_milli.get("tools").copied().unwrap_or(0);
-    let workers = record.all_places(method).unwrap_or(0);
-    workers > 0 && (gear > 0 || (method.worker_tools_milli > 0 && record.ore_factor_pm > 0))
 }
 
 /// Preview today's scheduled tool milliunits per level without advancing the year.

@@ -117,7 +117,7 @@ pub fn monthly_pause_seeded(
                 }
             }
             let mut profit = monthly_level_profit(
-                rules.judging(),
+                crate::to_order::judging(rules),
                 &place.pops,
                 &place.prices_milli,
                 building,

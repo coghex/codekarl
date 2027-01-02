@@ -168,7 +168,12 @@ fn ck526_prepaid_good_is_shared_once_within_its_method_only() {
     let stock = vec![0; rules.goods.len()];
     let mut basis = crate::RecipeState::default();
     assert_eq!(
-        basis.post_daily_fraction(0, u32::try_from(wood).unwrap(), &Fraction::ratio(2, 5)),
+        crate::daily_rounding::post_daily_fraction(
+            &mut basis,
+            0,
+            u32::try_from(wood).unwrap(),
+            &Fraction::ratio(2, 5)
+        ),
         Some(1)
     );
     let (_, first) = plan_recipe_prepaid(
@@ -370,7 +375,8 @@ fn ck526_ranked_direct_and_class_recipes_share_one_prepaid_good() {
     let building = &mut place.buildings[index];
     building.stock[oats] = 1;
     assert_eq!(
-        building.recipe_state.post_daily_fraction(
+        crate::daily_rounding::post_daily_fraction(
+            &mut building.recipe_state,
             0,
             u32::try_from(wood).unwrap(),
             &Fraction::ratio(2, 5)

@@ -6,6 +6,8 @@
 use ck_sim::exact_ratio::ExactRatio;
 
 use super::{DataError, Order, Task, ToOrder, fail};
+pub(crate) use crate::state_records::work::HomeStore;
+pub(crate) use crate::state_records::work::Homes;
 use crate::{
     BTreeMap, BuildingState, BuildingType, LiveCaps, PlaceState, PopState, RecipeState, Rules,
     daily_recipe::{MorningPlan, Plan},
@@ -13,35 +15,26 @@ use crate::{
     stock_receipts::{HomeSize, ProjectedStock, pop_store_accepts},
 };
 
-/// The store of a home as it will be once what is on its way has come.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct HomeStore {
-    people: u64,
-    stock: Vec<u64>,
-    /// The feed that lies open in it (CK-887).
-    open_feed: crate::stored_feed::OpenFeed,
+fn store_of(pop: &PopState) -> Result<HomeStore, DataError> {
+    Ok(HomeStore {
+        people: pop.workers.checked_add(pop.dependents).ok_or_else(fail)?,
+        stock: pop.stock.clone(),
+        open_feed: pop.consumption.open_feed.clone(),
+    })
 }
 
-impl HomeStore {
-    fn of(pop: &PopState) -> Result<Self, DataError> {
-        Ok(Self {
-            people: pop.workers.checked_add(pop.dependents).ok_or_else(fail)?,
-            stock: pop.stock.clone(),
-            open_feed: pop.consumption.open_feed.clone(),
-        })
-    }
-
-    fn takes(&self, rules: &Rules, good: usize, units: u64) -> Result<u64, DataError> {
-        let home = HomeSize {
-            people: self.people,
-            open_ml: self.open_feed.volume_ml(rules)?,
-        };
-        pop_store_accepts(rules, home, &self.stock, good, units)
-    }
+fn store_takes(
+    store: &HomeStore,
+    rules: &Rules,
+    good: usize,
+    units: u64,
+) -> Result<u64, DataError> {
+    let home = HomeSize {
+        people: store.people,
+        open_ml: store.open_feed.volume_ml(rules)?,
+    };
+    pop_store_accepts(rules, home, &store.stock, good, units)
 }
-
-/// The stores of homes, by pop slot.
-pub(crate) type Homes = BTreeMap<u32, HomeStore>;
 
 /// The units that are on their way to homes, by pop slot and good.
 pub(crate) type Promised = BTreeMap<(u32, u32), u64>;
@@ -60,7 +53,7 @@ pub(crate) fn note_homes(
         if order.homes.contains_key(&slot) {
             continue;
         }
-        let mut home = HomeStore::of(pops.get(slot as usize).ok_or_else(fail)?)?;
+        let mut home = store_of(pops.get(slot as usize).ok_or_else(fail)?)?;
         for (&(_, good), units) in promised.range((slot, 0)..=(slot, u32::MAX)) {
             let held = home.stock.get_mut(good as usize).ok_or_else(fail)?;
             *held = held.checked_add(*units).ok_or_else(fail)?;
@@ -116,7 +109,7 @@ impl<'a> Room<'a> {
         let mut rest = units;
         for slot in slots {
             if let Some(home) = self.homes.get(slot) {
-                rest -= home.takes(self.rules, index, rest)?;
+                rest -= store_takes(home, self.rules, index, rest)?;
             }
         }
         let stock = left.iter().zip(&self.kept);
@@ -136,7 +129,7 @@ impl<'a> Room<'a> {
         let mut rest = units;
         for slot in slots {
             if let Some(home) = self.homes.get_mut(slot) {
-                let taken = home.takes(self.rules, index, rest)?;
+                let taken = store_takes(home, self.rules, index, rest)?;
                 home.stock[index] = home.stock[index].checked_add(taken).ok_or_else(fail)?;
                 rest -= taken;
             }
@@ -163,7 +156,7 @@ impl<'a> Room<'a> {
         let recipient = work.recipient;
         if let Some((slot, store)) = recipient.and_then(|slot| Some((slot, self.homes.get(&slot)?)))
         {
-            let units = store.takes(self.rules, work.good as usize, offered)?;
+            let units = store_takes(store, self.rules, work.good as usize, offered)?;
             if units > 0 {
                 let part = over.clone().min(ExactRatio::from(units) - &begun);
                 over -= &part;
@@ -313,7 +306,7 @@ fn look(
     for (at, item) in plan.recipes.iter().enumerate() {
         let Some(index) = item.order else { continue };
         let order: Order = state.to_order.orders.get(index).ok_or_else(fail)?.clone();
-        let begun = state.to_order.begun(order.good, order.recipient)?;
+        let begun = crate::to_order::begun(&state.to_order, order.good, order.recipient)?;
         let id = &rules.goods.get(order.good as usize).ok_or_else(fail)?.id;
         let recipe = &definition.methods[item.method].recipes[item.recipe];
         let made = recipe.outputs_milli.get(id).copied().ok_or_else(fail)?;

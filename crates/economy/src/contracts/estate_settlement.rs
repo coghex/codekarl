@@ -5,6 +5,9 @@ use super::{
     AnimalLot, CloseoutHost, ContractBook, EstateHold, Resource, SettlementHost, WorldAssets,
     settle_estate_direction,
 };
+use crate::overflow_routes::alms_receivers;
+use crate::overflow_routes::is_church;
+pub use crate::overflow_routes::release_vehicles;
 
 /// A settlement view which draws one deceased payer's saved locks without reapplying an ownership share.
 #[derive(Clone)]
@@ -88,10 +91,13 @@ impl SettlementHost for EstateAssets<'_> {
                     .ok_or("invalid contract good")?;
                 let held =
                     crate::workshop_earnings::holdings(&next.world.state.places[place], good);
-                let (units, mut age) = next
-                    .hold
-                    .draw_good_with_age(&mut next.world.state.places[place], index, requested)
-                    .ok_or("estate good draw failed")?;
+                let (units, mut age) = crate::contracts::estate_locks::draw_held_good_with_age(
+                    &mut next.hold,
+                    &mut next.world.state.places[place],
+                    index,
+                    requested,
+                )
+                .ok_or("estate good draw failed")?;
                 // Personal fuel alone backs the comfort set-aside, and the fall of the personal lock is what was drawn from it.
                 let locked = |hold: &EstateHold| hold.personal.get(&index).copied().unwrap_or(0);
                 let personal = locked(&before)
@@ -153,10 +159,17 @@ impl CloseoutHost for EstateAssets<'_> {
         let mut next = self.world.state.places[place].clone();
         let mut hold = self.hold.clone();
         match resource {
-            Resource::Good(good) => hold.draw_good(&mut next, good, u64::MAX),
-            Resource::Herd(species) => hold
-                .draw_herd(self.world.rules, &mut next, species, u64::MAX)
-                .and_then(|taken| taken.heads().ok()),
+            Resource::Good(good) => {
+                crate::contracts::estate_locks::draw_held_good(&mut hold, &mut next, good, u64::MAX)
+            }
+            Resource::Herd(species) => crate::contracts::estate_locks::draw_held_herd(
+                &mut hold,
+                self.world.rules,
+                &mut next,
+                species,
+                u64::MAX,
+            )
+            .and_then(|taken| taken.heads().ok()),
         }
         .ok_or("estate availability check failed")
     }
@@ -190,11 +203,14 @@ impl EstateAssets<'_> {
             .location(self.hold.pop)
             .ok_or("estate payer missing")?;
         let mut next = self.world.state.places[place].clone();
-        let taken = self
-            .hold
-            .clone()
-            .draw_herd(self.world.rules, &mut next, species, most)
-            .ok_or("estate availability check failed")?;
+        let taken = crate::contracts::estate_locks::draw_held_herd(
+            &mut self.hold.clone(),
+            self.world.rules,
+            &mut next,
+            species,
+            most,
+        )
+        .ok_or("estate availability check failed")?;
         Ok(taken.lots())
     }
 
@@ -209,15 +225,14 @@ impl EstateAssets<'_> {
         let payer = self.hold.pop;
         let (place, _) = self.world.location(payer).ok_or("estate payer missing")?;
         let before = self.hold.clone();
-        let taken = next
-            .hold
-            .draw_herd_lots(
-                next.world.rules,
-                &mut next.world.state.places[place],
-                index,
-                lots,
-            )
-            .ok_or("estate herd draw failed")?;
+        let taken = crate::contracts::estate_locks::draw_held_lots(
+            &mut next.hold,
+            next.world.rules,
+            &mut next.world.state.places[place],
+            index,
+            lots,
+        )
+        .ok_or("estate herd draw failed")?;
         next.reconcile_spent_locks(&before, place)
             .ok_or("estate locks inconsistent")?;
         let species = usize::try_from(index).map_err(|_| "invalid contract herd")?;
@@ -402,93 +417,6 @@ pub(super) fn settle_held_contracts_owned<'a>(
         }
     }
     Ok(staged)
-}
-
-/// The living peasant and labourer pops of a place, in alms order.
-fn alms_receivers(
-    rules: &crate::Rules,
-    place: &crate::PlaceState,
-) -> Result<Vec<usize>, &'static str> {
-    let mut order = crate::alms_order(
-        rules,
-        &crate::food_plan::AlmsDay::of(rules, place).map_err(|_| "estate alms day invalid")?,
-        &place.pops,
-        &crate::storehouse_accounts(&place.buildings),
-    )
-    .map_err(|_| "estate alms order invalid")?;
-    order.retain(|&index| {
-        let pop = &place.pops[index];
-        matches!(pop.kind.as_str(), "peasant" | "labourer")
-            && (pop.workers > 0 || pop.dependents > 0)
-    });
-    Ok(order)
-}
-
-/// Pass the free vehicles of a released estate, or of any pop with nobody left, to the largest living owner of the place's first
-/// owned church, else to the first pop that alms reach. With neither they stay with the dead pop's slot, as does a vehicle that the
-/// plan of a job it still holds names: a saved plan's vehicles are its trader's.
-///
-/// # Errors
-/// Returns an error for a state that does not fit the rules.
-pub fn release_vehicles(
-    rules: &crate::Rules,
-    place: &mut crate::PlaceState,
-    dead: usize,
-) -> Result<(), &'static str> {
-    let slot = u32::try_from(dead).map_err(|_| "estate pop invalid")?;
-    let mut passed: std::collections::BTreeSet<_> = place
-        .trade
-        .vehicles
-        .iter()
-        .filter(|vehicle| vehicle.pop == slot && vehicle.free)
-        .map(|vehicle| vehicle.number)
-        .collect();
-    for job in place.trade.jobs.iter().filter(|job| job.pop == slot) {
-        if let crate::trade_data::JobKind::Trade { plan } = &job.kind {
-            passed.retain(|number| !plan.vehicles.contains(number));
-        }
-    }
-    if passed.is_empty() {
-        return Ok(());
-    }
-    // Reading the owners settles the buildings' records, so it is done on a copy.
-    let mut buildings = place.buildings.clone();
-    let mut receiver = None;
-    for index in 0..buildings.len() {
-        if !is_church(rules, &buildings[index]) {
-            continue;
-        }
-        let shares = crate::resolve_owner_shares_for(&place.pops, &mut buildings, index)
-            .map_err(|_| "estate church owners invalid")?;
-        receiver = (0..shares.len())
-            .filter(|&pop| {
-                shares[pop] > 0 && (place.pops[pop].workers > 0 || place.pops[pop].dependents > 0)
-            })
-            .max_by_key(|&pop| (shares[pop], std::cmp::Reverse(pop)));
-        if receiver.is_some() {
-            break;
-        }
-    }
-    if receiver.is_none() {
-        receiver = alms_receivers(rules, place)?.first().copied();
-    }
-    let Some(receiver) = receiver else {
-        return Ok(());
-    };
-    let receiver = u32::try_from(receiver).map_err(|_| "estate pop invalid")?;
-    for vehicle in &mut place.trade.vehicles {
-        if passed.contains(&vehicle.number) {
-            vehicle.pop = receiver;
-        }
-    }
-    Ok(())
-}
-
-fn is_church(rules: &crate::Rules, building: &crate::BuildingState) -> bool {
-    rules
-        .buildings
-        .iter()
-        .any(|kind| kind.id == building.kind && kind.church)
 }
 
 fn estate_alms(

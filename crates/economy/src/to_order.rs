@@ -7,11 +7,13 @@
 //! The work divides its inputs as finely as it needs. A unit that is only partly made stays with whoever it is made for until it is
 //! whole, past paydays and pauses. The other goods of the work, such as husks, lie together in the building until they make a unit.
 
-use ck_sim::{Canonical, CanonicalError, Reader, exact_ratio::ExactRatio};
+#[cfg(test)]
+use ck_sim::Canonical;
+use ck_sim::exact_ratio::ExactRatio;
 
 use super::{
-    BTreeMap, BuildingState, BuildingType, DataError, LevelRecord, Method, Recipe, RecipeFraction,
-    RecipeInput, RecipeState, Rules,
+    BTreeMap, BuildingState, BuildingType, DataError, LevelRecord, Method, Recipe, RecipeInput,
+    RecipeState, Rules,
     fractions::Fraction,
     missing_data,
     recipe::{fraction_value, split_fraction},
@@ -28,46 +30,12 @@ pub(crate) use room::{
 #[cfg(test)]
 #[path = "to_order_tests.rs"]
 mod tests;
-
-/// Whole units of one good that somebody wants made in a building.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Order {
-    /// The good's index. It is of the class that the building's method makes to order.
-    pub good: u32,
-    /// The slot of the pop whose home it is for, or none when it is for sale.
-    pub recipient: Option<u32>,
-    /// The units wanted, the one that is already begun for this recipient included.
-    pub wanted: u64,
-    /// The units finished since the order was set.
-    pub made: u64,
-}
-
-/// What a building works on to order.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ToOrder {
-    /// What may be worked on, the first in the list first. The planner of the day sets it before the morning's inputs are reserved. It is not
-    /// saved, so that it has to be set anew each day.
-    pub orders: Vec<Order>,
-    /// The part of a unit begun, by good and by whom it is for.
-    pub(crate) unfinished: BTreeMap<u32, BTreeMap<Option<u32>, RecipeFraction>>,
-    /// The workers' share of each main input that lies opened in the building: the share they had in the units it comes from.
-    pub(crate) theirs: BTreeMap<u32, crate::daily_rounding::MonthlyRound>,
-    /// The stores of the homes that have ordered something, with what is on its way to them ([`note_homes`]). It is not saved.
-    pub(crate) homes: Homes,
-    /// Whole units by good made in the pass that is being settled, until they are put in the store. It is not saved.
-    pub(crate) finished: BTreeMap<u32, u64>,
-}
+pub use crate::ledger_ops::levels;
+pub(crate) use crate::ledger_ops::places_apart;
+pub use crate::state_records::work::Order;
+pub use crate::state_records::work::ToOrder;
 
 impl ToOrder {
-    /// The part of a unit of `good` begun for `recipient`.
-    ///
-    /// # Errors
-    /// Returns an error for an invalid saved fraction.
-    pub fn begun(&self, good: u32, recipient: Option<u32>) -> Result<ExactRatio, DataError> {
-        let begun = self.unfinished.get(&good);
-        fraction_value(begun.and_then(|parts| parts.get(&recipient)))
-    }
-
     /// Takes and clears `finished` outputs for tests.
     #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) fn test_take_finished(&mut self) -> BTreeMap<u32, u64> {
@@ -75,19 +43,17 @@ impl ToOrder {
     }
 }
 
-impl Canonical for ToOrder {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        self.unfinished.encode(out)?;
-        self.theirs.encode(out)
-    }
-
-    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        Ok(Self {
-            unfinished: BTreeMap::decode(input)?,
-            theirs: BTreeMap::decode(input)?,
-            ..Self::default()
-        })
-    }
+/// The part of a unit of `good` begun for `recipient`.
+///
+/// # Errors
+/// Returns an error for an invalid saved fraction.
+pub(crate) fn begun(
+    work: &ToOrder,
+    good: u32,
+    recipient: Option<u32>,
+) -> Result<ExactRatio, DataError> {
+    let begun = work.unfinished.get(&good);
+    fraction_value(begun.and_then(|parts| parts.get(&recipient)))
 }
 
 fn fail() -> DataError {
@@ -190,7 +156,7 @@ fn remaining(
         }
         // What is begun counts once, for the first order of the same recipient.
         let begun = if credited.insert((order.good, order.recipient)) {
-            state.begun(order.good, order.recipient)?
+            begun(state, order.good, order.recipient)?
         } else {
             ExactRatio::ZERO
         };
@@ -230,7 +196,7 @@ pub(crate) fn book(
         let row = next.orders.get_mut(order).ok_or_else(fail)?;
         let units = if row.good == good {
             let total =
-                amount / ExactRatio::from(1000_u64) + state.to_order.begun(good, row.recipient)?;
+                amount / ExactRatio::from(1000_u64) + begun(&state.to_order, good, row.recipient)?;
             let (units, begun) = split_fraction(&total)?;
             row.made = row.made.checked_add(units).ok_or_else(fail)?;
             let parts = next.unfinished.entry(good).or_default();
@@ -325,17 +291,15 @@ pub(crate) fn sources(
     Some(sources)
 }
 
-impl Rules {
-    /// The rules for everything that forecasts or judges (CK-877). No forecast knows yet who will order what. So a method that works to
-    /// order is an empty room there: it keeps its number, its id and its size, and nobody works in it, nothing goes in and nothing comes
-    /// out. Whoever moves people, pays them, buys or works does it by the real rules, and so does a look that tries a move on a copy of
-    /// the place.
-    ///
-    /// They are made once, and like the other derived tables they rest on rules that do not change any more.
-    #[must_use]
-    pub fn judging(&self) -> &Self {
-        self.supply_rules_identity.judging(self)
-    }
+/// The rules for everything that forecasts or judges (CK-877). No forecast knows yet who will order what. So a method that works to
+/// order is an empty room there: it keeps its number, its id and its size, and nobody works in it, nothing goes in and nothing comes
+/// out. Whoever moves people, pays them, buys or works does it by the real rules, and so does a look that tries a move on a copy of
+/// the place.
+///
+/// They are made once, and like the other derived tables they rest on rules that do not change any more.
+#[must_use]
+pub fn judging(rules: &Rules) -> &Rules {
+    crate::supply::judging_rules(&rules.supply_rules_identity, rules)
 }
 
 /// The rules with their work to order set apart, or none where they have no such work or have set it apart already.
@@ -388,16 +352,16 @@ fn set_apart(method: &Method) -> Method {
     }
 }
 
-/// The building type as [`Rules::judging`] has it, for whoever was given it beside the rules.
+/// The building type as [`judging`] has it, for whoever was given it beside the rules.
 pub fn judging_type<'a>(rules: &'a Rules, definition: &'a BuildingType) -> &'a BuildingType {
     if definition.methods.iter().all(judged) {
         return definition;
     }
-    let kind = rules.judging().building_def(&definition.id);
+    let kind = judging(rules).building_def(&definition.id);
     kind.unwrap_or(definition)
 }
 
-/// A forecast that is handed the real work to order has missed [`Rules::judging`]. A debug build refuses a building type that has any of it.
+/// A forecast that is handed the real work to order has missed [`judging`]. A debug build refuses a building type that has any of it.
 /// The unit tests of this crate and of the planner may call the parts of a forecast with the rules they have, so there a level of it must
 /// stand.
 #[inline]
@@ -412,17 +376,6 @@ pub fn refuse_real(definition: &BuildingType, levels: &[LevelRecord]) {
     );
 }
 
-/// The places that the building's levels have for work to order, where the rules for forecasts set them apart. Its store was built for
-/// them too.
-pub(crate) fn places_apart(definition: &BuildingType, building: &BuildingState) -> u128 {
-    let levels = definition.methods.iter().zip(&building.method_levels);
-    let places = levels.flat_map(|(method, levels)| {
-        let jobs = method.apart.iter().flat_map(|real| &real.jobs);
-        jobs.map(|job| u128::from(job.places) * u128::from(*levels))
-    });
-    places.sum()
-}
-
 /// Whether a method is none that works to order. What does is never founded, given up, paused or ranked by a judgement (CK-877).
 #[must_use]
 pub fn judged(method: &Method) -> bool {
@@ -433,22 +386,6 @@ pub fn judged(method: &Method) -> bool {
 pub fn judges(definition: &BuildingType, record: &LevelRecord) -> bool {
     let method = definition.methods.get(record.method as usize);
     method.is_none_or(judged)
-}
-
-/// The numbers of the levels that work to order.
-#[must_use]
-pub fn levels(
-    definition: &BuildingType,
-    building: &BuildingState,
-) -> std::collections::BTreeSet<u32> {
-    let records = building.level_records.iter();
-    records
-        .filter(|record| {
-            let method = definition.methods.get(record.method as usize);
-            method.is_some_and(|method| method.made_to_order.is_some())
-        })
-        .map(|record| record.number)
-        .collect()
 }
 
 /// Payday ends the month's account of the inputs. Work to order keeps what it has paid for and not yet used, and nothing else. Once the

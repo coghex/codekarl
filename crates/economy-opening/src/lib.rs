@@ -60,6 +60,8 @@ mod clientship {
 }
 mod contracts {
     pub(crate) use ck_economy::contracts::*;
+    #[cfg(test)]
+    pub(crate) use ck_economy::internal::opening::contracts::{draw_good, receive_good};
 }
 mod daily_recipe {
     pub(crate) use ck_economy::daily_recipe::*;

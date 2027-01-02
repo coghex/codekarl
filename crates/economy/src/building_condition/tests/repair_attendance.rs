@@ -113,13 +113,7 @@ fn ck499_mixed_repair_progress_and_debits_match_exact_attendance() {
     condition.encode(&mut bytes).unwrap();
     let loaded = StructuralCondition::decode(&mut Reader::new(&bytes)).unwrap();
     let held = std::collections::BTreeMap::from([(0, 115), (1, 23), (2, 23)]);
-    let result = loaded
-        .repair_intent
-        .unwrap()
-        .plan
-        .unwrap()
-        .commitment(&held)
-        .unwrap();
+    let result = commitment(&loaded.repair_intent.unwrap().plan.unwrap(), &held).unwrap();
     assert_eq!(result.progress, q(2700, 1));
     assert_eq!(
         result.debit_milli,
@@ -280,17 +274,17 @@ fn ck499_repair_takes_the_same_exact_share_from_each_pool() {
     };
     let pools = [q(2, 5), q(3, 5)];
     assert_eq!(
-        plan.take_day(30, &pools).unwrap(),
+        take_day(&mut plan, 30, &pools).unwrap(),
         vec![q(23, 125), q(69, 250)]
     );
     assert_eq!(plan.attended.0, q(23, 50));
     assert_eq!(
-        plan.take_day(30, &[q(0, 1), q(1, 10)]).unwrap(),
+        take_day(&mut plan, 30, &[q(0, 1), q(1, 10)]).unwrap(),
         vec![q(0, 1), q(1, 10)]
     );
     assert_eq!(plan.attended.0, q(14, 25));
     assert_eq!(
-        plan.take_day(30, &pools).unwrap(),
+        take_day(&mut plan, 30, &pools).unwrap(),
         vec![q(23, 125), q(69, 250)]
     );
 }
@@ -307,14 +301,14 @@ fn ck499_repair_commitment_caps_attended_work_by_remaining_backing() {
         source_order: vec![],
     };
     let held = std::collections::BTreeMap::from([(3, 400), (7, 50)]);
-    let committed = plan.commitment(&held).unwrap();
+    let committed = commitment(&plan, &held).unwrap();
     assert_eq!(committed.progress, R::from(960));
     assert_eq!(
         committed.debit_milli,
         std::collections::BTreeMap::from([(3, 400), (7, 39)])
     );
     assert!(
-        plan.commitment(&std::collections::BTreeMap::new())
+        commitment(&plan, &std::collections::BTreeMap::new())
             .unwrap()
             .debit_milli
             .is_empty()
@@ -328,17 +322,13 @@ fn ck499_repair_books_fraction_until_target_without_overspending() {
         value: 119_999,
         ..StructuralCondition::default()
     };
-    condition
-        .book_repair(120_000, &R::from_signed(1, 3))
-        .unwrap();
+    book_repair(&mut condition, 120_000, &R::from_signed(1, 3)).unwrap();
     assert_eq!(condition.value, 119_999);
     assert_eq!(condition.recovery_carry, R::from_signed(1, 3));
     let before = condition.clone();
-    assert!(condition.book_repair(120_000, &R::ONE).is_err());
+    assert!(book_repair(&mut condition, 120_000, &R::ONE).is_err());
     assert_eq!(condition, before);
-    condition
-        .book_repair(120_000, &R::from_signed(2, 3))
-        .unwrap();
+    book_repair(&mut condition, 120_000, &R::from_signed(2, 3)).unwrap();
     assert_eq!(condition.value, 120_000);
     assert_eq!(condition.recovery_carry, R::ZERO);
 }
@@ -374,7 +364,7 @@ fn ck499_away_day_loses_one_thirtieth_of_repair_attendance() {
     };
     for day in 1..=30 {
         let work = R::from_integer(i64::from(day != 11).into());
-        let taken = plan.take_day(30, &[work]).unwrap();
+        let taken = take_day(&mut plan, 30, &[work]).unwrap();
         assert_eq!(
             taken[0],
             if day == 11 {
@@ -385,7 +375,7 @@ fn ck499_away_day_loses_one_thirtieth_of_repair_attendance() {
         );
     }
     assert_eq!(
-        plan.commitment(&std::collections::BTreeMap::new())
+        commitment(&plan, &std::collections::BTreeMap::new())
             .unwrap()
             .progress,
         R::from(3480)

@@ -574,7 +574,7 @@ fn a_forecast_keeps_the_stone_that_a_mill_has_opened() {
         let month = (MONTH - 1 + offset) % 12 + 1;
         let prices = &farm.place.prices_milli;
         let projection = crate::recipe::monthly_recipe_projection(
-            farm.rules.judging(),
+            crate::to_order::judging(&farm.rules),
             crate::to_order::judging_type(&farm.rules, farm.def()),
             farm.building(),
             month,

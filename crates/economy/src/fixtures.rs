@@ -829,7 +829,7 @@ pub fn without_byproducts(rules: &mut Rules) {
 
 /// The rules as every forecast takes them, with the work to order set apart (CK-877), for a test that asks for a forecast itself.
 pub fn forecast_rules(rules: &Rules) -> &Rules {
-    rules.judging()
+    crate::to_order::judging(rules)
 }
 
 /// A place's annual estimate, in thousandths of a load, of the tools-class good its forestry levels make, at the staffing the place
@@ -846,7 +846,7 @@ pub fn opening_forestry_estimate_milli(
     use ck_sim::exact_ratio::ExactRatio;
     use num_bigint::BigInt;
     // An estimate takes the rules as forecasts do, with the work to order set apart.
-    let rules = rules.judging();
+    let rules = crate::to_order::judging(rules);
     let mut total = ExactRatio::ZERO;
     for building in &place.buildings {
         let Some(definition) = rules.buildings.iter().find(|item| item.id == building.kind) else {

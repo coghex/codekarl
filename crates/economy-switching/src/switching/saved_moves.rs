@@ -6,7 +6,6 @@ use super::{
     make_move, missing_data, new_level, own_ground_across, own_ground_fits, release_saved_sources,
     saved_cuts, settle_lost_units,
 };
-use crate::workshop_earnings::WorkshopEarnings;
 
 fn saved_ore_claims_fit(
     land: &LandCounts,
@@ -374,7 +373,7 @@ pub fn run_place_switches_with_estates(
             )?;
             if place.buildings[building_index].units < units {
                 let building = &mut place.buildings[building_index];
-                building.earnings = WorkshopEarnings::begin(rules, building)?;
+                building.earnings = crate::workshop_earnings::begin(rules, building)?;
             }
             if let (Some(reach), Some(holders)) = (&land.ore_reach, ore_holders.as_deref_mut())
                 && !holders.refresh_place(reach.place, place)

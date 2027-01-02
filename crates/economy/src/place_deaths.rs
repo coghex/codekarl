@@ -1,101 +1,12 @@
 //! Atomic removal of an anonymous person from a place.
 
+pub use crate::state_records::deaths::CausePool;
+pub(crate) use crate::state_records::deaths::LapsedWork;
+use crate::state_records::deaths::fail;
 use crate::{
-    DataError, PlaceState, Rules, missing_data,
+    DataError, PlaceState, Rules,
     population::{EmploymentChoice, PersonCell, Population, Sex, Stage},
 };
-
-fn fail() -> DataError {
-    missing_data(
-        "death.remove".into(),
-        "inconsistent home census or selected membership",
-    )
-}
-
-/// What a pop was owed for work when it died out, kept so that a staged death can put it back.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct LapsedWork {
-    /// Building index with the arrears, the current claim and the worth drawn that it held.
-    claims: Vec<(usize, [Option<u64>; 3])>,
-    /// Worked-day rows, by building, pop slot and job.
-    worked_days: Vec<((u32, u32, String), u64)>,
-    /// The part of a load of night soil that no one is left to finish (CK-875).
-    night_soil_kcal: u64,
-}
-
-/// What a building owes for work and what has been drawn of it (CK-796), by pop slot.
-fn claims_of(
-    building: &mut crate::BuildingState,
-) -> [&mut std::collections::BTreeMap<u32, u64>; 3] {
-    [
-        &mut building.wage_arrears,
-        &mut building.wage_current,
-        &mut building.workers_part.drawn,
-    ]
-}
-
-impl LapsedWork {
-    /// Remove everything a place owes for work to a pop that has died out. A claim or worked day left behind would make the next
-    /// payday pay a pop with no people; the employers keep the goods instead.
-    pub(crate) fn clear(place: &mut PlaceState, pop_index: usize) -> Self {
-        let mut lapsed = Self::default();
-        if let Some(pop) = place.pops.get_mut(pop_index) {
-            lapsed.night_soil_kcal = std::mem::take(&mut pop.consumption.night_soil_kcal);
-        }
-        // Claims and worked days are keyed by `u32`, so a slot past it has none.
-        let Ok(slot) = u32::try_from(pop_index) else {
-            return lapsed;
-        };
-        for (index, building) in place.buildings.iter_mut().enumerate() {
-            let claims = claims_of(building).map(|claims| claims.remove(&slot));
-            if claims.iter().any(Option::is_some) {
-                lapsed.claims.push((index, claims));
-            }
-        }
-        place.trade.worked_days_millionths.retain(|key, days| {
-            let kept = key.1 != slot;
-            if !kept {
-                lapsed.worked_days.push((key.clone(), *days));
-            }
-            kept
-        });
-        lapsed
-    }
-
-    /// Put back exactly what [`clear`](Self::clear) removed from the pop.
-    pub(crate) fn restore(&self, place: &mut PlaceState, pop_index: usize) {
-        if self.night_soil_kcal > 0
-            && let Some(pop) = place.pops.get_mut(pop_index)
-        {
-            pop.consumption.night_soil_kcal = self.night_soil_kcal;
-        }
-        let Ok(slot) = u32::try_from(pop_index) else {
-            return;
-        };
-        for (index, amounts) in &self.claims {
-            if let Some(building) = place.buildings.get_mut(*index) {
-                for (claims, amount) in claims_of(building).into_iter().zip(amounts) {
-                    if let Some(amount) = amount {
-                        claims.insert(slot, *amount);
-                    }
-                }
-            }
-        }
-        place
-            .trade
-            .worked_days_millionths
-            .extend(self.worked_days.iter().cloned());
-    }
-}
-
-/// A cause's eligible condition membership.
-#[derive(Clone, Copy, Debug)]
-pub enum CausePool<'a> {
-    /// An infectious condition and its exclusive state.
-    Disease(&'a str, usize),
-    /// A genetic or environmental condition and its exact affected state.
-    Condition(&'a str, usize),
-}
 
 /// Remove a person at home, optionally fixing the cause's condition membership.
 /// Employment and all condition memberships are settled with the person, and a pop's last

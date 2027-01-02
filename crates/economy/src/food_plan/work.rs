@@ -3,260 +3,86 @@
 //! Every reader of the food ahead takes it from here: the ordinary orders, the hungry line, the alms, the tools and the free grain.
 
 use super::{Delivery, FLOUR, GrainPlace, HomePlan, home::Facts};
+pub use crate::state_records::food::FoodDay;
+pub(crate) use crate::state_records::food::HomeWork;
+pub use crate::state_records::food::MilledBefore;
+use crate::state_records::food::SEEN;
+use crate::state_records::food::Work;
+use crate::state_records::food::day_of;
 use crate::{
     DataError, PlaceState, Rules,
-    contracts::{ContractBook, PlaceEstateLocks, Resource},
+    contracts::{ContractBook, PlaceEstateLocks},
     food_lots::FoodLots,
     missing_data,
 };
 use ck_sim::exact_ratio::ExactRatio;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 
-/// The part of a home's food history that was flour of the same work as its deliveries. The history names no goods, so whoever plans the work
-/// says how much it was. The deliveries of that month stand for it, and it is not counted again. As far as they bring less, the history
-/// still counts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MilledBefore {
-    /// The slot of the pop.
-    pub pop: usize,
-    /// The calendar month, 1 to 12.
-    pub month: u8,
-    /// Kcal received on the first day of the month.
-    pub first: u64,
-    /// Kcal received on its other days.
-    pub other: u64,
+/// The flour of the food history in a month for which the deliveries still to come in that month of that year stand: the kcal on its
+/// first day, on its other days, and how much the deliveries bring.
+pub(crate) fn milled_in(
+    work: &HomeWork,
+    rules: &Rules,
+    now: ck_sim::GameTime,
+    month: (u16, u8),
+) -> Option<[u64; 3]> {
+    let Some(row) = work.milled.iter().find(|row| row.month == month.1) else {
+        return Some([0; 3]);
+    };
+    let covers = covers(rules, day_of(now.hours()), &work.deliveries).ok()?;
+    let brings = covers
+        .iter()
+        .filter(|cover| month_of(cover.1) == Some(month))
+        .fold(0_u64, |sum, cover| sum.saturating_add(cover.2));
+    Some([row.first, row.other, brings])
 }
 
-/// Deliveries that were accepted on a day.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Work {
-    /// The day from which the deliveries count their days, as days of the calendar.
-    day: u64,
-    deliveries: Vec<Delivery>,
-    milled: Vec<MilledBefore>,
+/// The plan of a home with these facts: the one that is remembered, or else a new one.
+pub(super) fn remembered_plan(
+    day: &FoodDay,
+    pop: usize,
+    facts: Facts,
+    make: impl FnOnce(Facts) -> Result<HomePlan, DataError>,
+) -> Result<Arc<HomePlan>, DataError> {
+    let same = |plans: &Vec<Arc<HomePlan>>| {
+        let mut plans = plans.iter();
+        plans.find(|plan| *plan.facts() == facts).cloned()
+    };
+    if let Some(plan) = day.seen().homes.get(&pop).and_then(same) {
+        return Ok(plan);
+    }
+    let plan = Arc::new(make(facts)?);
+    let mut seen = day.seen();
+    let plans = seen.homes.entry(pop).or_default();
+    plans.truncate(SEEN - 1);
+    plans.insert(0, plan.clone());
+    Ok(plan)
 }
 
-/// The deliveries of one home, their days counted from today, and the flour of its food history for which they stand.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct HomeWork {
-    pub(crate) deliveries: Vec<Delivery>,
-    pub(crate) milled: Vec<MilledBefore>,
-}
-
-impl HomeWork {
-    /// The flour of the food history in a month for which the deliveries still to come in that month of that year stand: the kcal on its
-    /// first day, on its other days, and how much the deliveries bring.
-    pub(crate) fn milled(
-        &self,
-        rules: &Rules,
-        now: ck_sim::GameTime,
-        month: (u16, u8),
-    ) -> Option<[u64; 3]> {
-        let Some(row) = self.milled.iter().find(|row| row.month == month.1) else {
-            return Some([0; 3]);
-        };
-        let covers = covers(rules, day_of(now.hours()), &self.deliveries).ok()?;
-        let brings = covers
-            .iter()
-            .filter(|cover| month_of(cover.1) == Some(month))
-            .fold(0_u64, |sum, cover| sum.saturating_add(cover.2));
-        Some([row.first, row.other, brings])
+/// The homes' lots in the buildings of the place as it stands, less what estates and workers held when it was last told. If they no longer
+/// find what they held, nobody counts on the buildings until it is told again.
+pub(crate) fn lots_of(
+    day: &FoodDay,
+    rules: &Rules,
+    place: &PlaceState,
+) -> Result<Arc<FoodLots>, DataError> {
+    if let Some((then, locks, lots)) = &day.seen().lots
+        && Arc::ptr_eq(locks, &day.locks)
+        && **then == *place
+    {
+        return Ok(lots.clone());
     }
-}
-
-/// The plans and the lots of a place as they were last asked for. Each is used again only while all that it is made of is the same.
-#[derive(Debug, Default)]
-struct Seen {
-    homes: std::collections::BTreeMap<usize, Vec<Arc<HomePlan>>>,
-    lots: Option<(Box<PlaceState>, Arc<PlaceEstateLocks>, Arc<FoodLots>)>,
-}
-
-/// The plans of a home that are remembered: as it stands, with and without what lies in the buildings, and once goods have been drawn.
-const SEEN: usize = 4;
-
-/// What a place knows of its food today. It is a view of other records and is not saved: the supper is told again when a game is loaded, and
-/// whoever plans the work owns its records, saves them, and has them accepted again.
-#[derive(Debug, Default)]
-pub struct FoodDay {
-    /// The hour of the last supper.
-    pub(crate) supper: Option<u64>,
-    work: Option<Arc<Work>>,
-    /// What estates and the workers' parts held in the place when it was last told.
-    locks: Arc<PlaceEstateLocks>,
-    /// Whether this is a view of the place without all that.
-    apart: bool,
-    seen: Mutex<Seen>,
-}
-
-// A copy of a place will soon be another place, so it remembers nothing.
-impl Clone for FoodDay {
-    fn clone(&self) -> Self {
-        Self {
-            supper: self.supper,
-            work: self.work.clone(),
-            locks: self.locks.clone(),
-            apart: self.apart,
-            seen: Mutex::default(),
-        }
-    }
-}
-
-// It holds nothing of its own, so two places are not told apart by it.
-impl PartialEq for FoodDay {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for FoodDay {}
-
-const fn day_of(hours: u64) -> u64 {
-    hours / 24
-}
-
-impl FoodDay {
-    /// Whether any flour is on its way.
-    pub(crate) const fn has_work(&self) -> bool {
-        self.work.is_some()
-    }
-
-    /// Whether today's supper is over.
-    pub(crate) fn supper_is_over(&self, now: ck_sim::GameTime) -> bool {
-        self.supper
-            .is_some_and(|hour| day_of(hour) == day_of(now.hours()))
-    }
-
-    /// The deliveries that were accepted and are still to come, their days counted from today. Which of them find their grain as the place
-    /// stands now, the plans of the homes say.
-    pub(crate) fn deliveries(&self, now: ck_sim::GameTime) -> impl Iterator<Item = Delivery> + '_ {
-        let passed = self
-            .work
-            .as_ref()
-            .map(|work| day_of(now.hours()).saturating_sub(work.day));
-        let rows = self.work.iter().flat_map(|work| &work.deliveries);
-        rows.filter_map(move |row| {
-            let by = row.by.checked_sub(u32::try_from(passed?).ok()?)?;
-            Some(Delivery { by, ..row.clone() })
-        })
-    }
-
-    /// What was accepted for one home.
-    pub(super) fn work_for(&self, now: ck_sim::GameTime, pop: usize) -> HomeWork {
-        let Some(work) = &self.work else {
-            return HomeWork::default();
-        };
-        let deliveries = self.deliveries(now).filter(|row| row.pop == pop);
-        let milled = work.milled.iter().filter(|row| row.pop == pop);
-        HomeWork {
-            deliveries: deliveries.collect(),
-            milled: milled.copied().collect(),
-        }
-    }
-
-    fn seen(&self) -> MutexGuard<'_, Seen> {
-        // What is remembered is whole at every moment.
-        self.seen.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The plan of a home with these facts: the one that is remembered, or else a new one.
-    pub(super) fn plan(
-        &self,
-        pop: usize,
-        facts: Facts,
-        make: impl FnOnce(Facts) -> Result<HomePlan, DataError>,
-    ) -> Result<Arc<HomePlan>, DataError> {
-        let same = |plans: &Vec<Arc<HomePlan>>| {
-            let mut plans = plans.iter();
-            plans.find(|plan| *plan.facts() == facts).cloned()
-        };
-        if let Some(plan) = self.seen().homes.get(&pop).and_then(same) {
-            return Ok(plan);
-        }
-        let plan = Arc::new(make(facts)?);
-        let mut seen = self.seen();
-        let plans = seen.homes.entry(pop).or_default();
-        plans.truncate(SEEN - 1);
-        plans.insert(0, plan.clone());
-        Ok(plan)
-    }
-
-    /// The homes' lots in the buildings of the place as it stands, less what estates and workers held when it was last told. If they no longer
-    /// find what they held, nobody counts on the buildings until it is told again.
-    pub(crate) fn lots(
-        &self,
-        rules: &Rules,
-        place: &PlaceState,
-    ) -> Result<Arc<FoodLots>, DataError> {
-        if let Some((then, locks, lots)) = &self.seen().lots
-            && Arc::ptr_eq(locks, &self.locks)
-            && **then == *place
-        {
-            return Ok(lots.clone());
-        }
-        let whole = self.apart || self.locks.is_empty();
-        let view = (!whole).then(|| self.locks.supply_view(place, rules));
-        let lots = match &view {
-            None => FoodLots::divide(rules, place, &place.prices_milli)?,
-            Some(Some(view)) => FoodLots::divide(rules, view, &view.prices_milli)?,
-            Some(None) => FoodLots::empty(place, rules.goods.len()),
-        };
-        let lots = Arc::new(lots);
-        let then = Box::new(place.clone());
-        self.seen().lots = Some((then, self.locks.clone(), lots.clone()));
-        Ok(lots)
-    }
-
-    /// What estates and workers held in the place when it was last told. None in a view that lacks it already.
-    pub(crate) fn holds(&self) -> Option<&PlaceEstateLocks> {
-        (!self.apart).then_some(&*self.locks)
-    }
-
-    /// Whether this is the day of a view that lacks what estates hold.
-    pub(super) const fn is_apart(&self) -> bool {
-        self.apart
-    }
-
-    /// The units of a good that a view of the place leaves out of a building though they lie there.
-    pub(super) fn apart(&self, building: usize, good: usize) -> u64 {
-        let good = u32::try_from(good).ok().filter(|_| self.apart);
-        good.map_or(0, |good| {
-            taken_by(|all| {
-                self.locks
-                    .building_available(building, Resource::Good(good), all)
-            })
-        })
-    }
-
-    /// Of `stock` units in a home's own store or account those that are free, and those that lie there for an estate.
-    pub(super) fn free(&self, pop: usize, at: GrainPlace, good: usize, stock: u64) -> (u64, u64) {
-        let held = taken_by(|all| match at {
-            GrainPlace::Store => self.locks.personal_available(pop, good, all),
-            GrainPlace::Account(house) => self.locks.account_available(house, pop, good, all),
-            GrainPlace::Share(_) => Some(all),
-        });
-        if self.apart {
-            return (stock, held);
-        }
-        // If a hold no longer finds all that it had, nothing of it is the home's.
-        let held = held.min(stock);
-        (stock - held, held)
-    }
-
-    /// Tells it what estates and workers hold in its place.
-    pub(crate) fn tell_locks(&mut self, locks: PlaceEstateLocks) {
-        self.locks = Arc::new(locks);
-    }
-
-    /// For a view of the place without what these hold: it is not to be taken off once more, though it lies there.
-    pub(crate) fn set_apart(&mut self, locks: PlaceEstateLocks) {
-        self.tell_locks(locks);
-        self.apart = true;
-    }
-}
-
-/// What holds take of as much as there may be.
-fn taken_by(free: impl Fn(u64) -> Option<u64>) -> u64 {
-    free(u64::MAX).map_or(0, |free| u64::MAX - free)
+    let whole = day.apart || day.locks.is_empty();
+    let view = (!whole).then(|| day.locks.supply_view(place, rules));
+    let lots = match &view {
+        None => crate::food_lots::divide_lots(rules, place, &place.prices_milli)?,
+        Some(Some(view)) => crate::food_lots::divide_lots(rules, view, &view.prices_milli)?,
+        Some(None) => FoodLots::empty(place, rules.goods.len()),
+    };
+    let lots = Arc::new(lots);
+    let then = Box::new(place.clone());
+    day.seen().lots = Some((then, day.locks.clone(), lots.clone()));
+    Ok(lots)
 }
 
 /// The year and the month of a day of the calendar.
@@ -416,7 +242,7 @@ pub(crate) fn accept(
     homes.dedup();
     let mut taken = Vec::with_capacity(work.deliveries.len());
     for pop in homes {
-        if let Some(plan) = HomePlan::of_all(rules, &view, pop, None, None)? {
+        if let Some(plan) = crate::food_plan::home::plan_of_all(rules, &view, pop, None, None)? {
             taken.extend_from_slice(&plan.work().deliveries);
         }
     }
@@ -446,7 +272,7 @@ fn most_in(covers: &[(usize, u64, u64)], row: &MilledBefore) -> u64 {
 
 /// Tells a place what a step of the day finds held in it, before the step asks for its homes' food. Nothing where no grain must be milled.
 pub fn tell(rules: &Rules, place: &mut PlaceState, locks: &PlaceEstateLocks) {
-    if rules.milling_active() {
+    if crate::food_plan::milling_active(rules) {
         place.food_day.tell_locks(locks.clone());
     }
 }
@@ -456,7 +282,7 @@ pub fn tell(rules: &Rules, place: &mut PlaceState, locks: &PlaceEstateLocks) {
 /// # Errors
 /// Returns an error if the deliveries cannot be reckoned.
 pub fn renew(rules: &Rules, place: &mut PlaceState, book: &ContractBook) -> Result<(), DataError> {
-    if !rules.milling_active() {
+    if !crate::food_plan::milling_active(rules) {
         return Ok(());
     }
     let locks = PlaceEstateLocks::snapshot(place, book);

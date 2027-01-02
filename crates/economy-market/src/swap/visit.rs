@@ -176,7 +176,7 @@ pub fn take_spoken(rules: &Rules, place: &mut PlaceState, spoken: &[u64]) -> Res
                     continue;
                 };
                 let taken = left.min(offer).min(herd);
-                building.take_heads(rules, species, taken)?;
+                crate::herd_condition::take_heads(building, rules, species, taken)?;
                 left -= taken;
             }
             for job in place
@@ -186,7 +186,7 @@ pub fn take_spoken(rules: &Rules, place: &mut PlaceState, spoken: &[u64]) -> Res
                 .filter(|job| job.given_up.is_some())
             {
                 let taken = left.min(job.animals[species]);
-                job.herd(rules, species).take(taken)?;
+                crate::herd_condition::herd_of_job(job, rules, species).take(taken)?;
                 left -= taken;
             }
             continue;

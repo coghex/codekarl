@@ -1,11 +1,12 @@
 //! Staffed production.
 
-use std::borrow::Cow;
-
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, Employment, Method, ProductionJob, Rules,
     largest_remainder, missing_data,
 };
+pub(super) use crate::state_records::work::idle_places;
+pub use crate::state_records::work::working_method_levels;
+pub(crate) use crate::state_records::work::working_method_levels_cow;
 
 /// A building-wide pool of positions with a shared job id.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,17 +148,6 @@ pub(super) fn standing_job_pools(
     building: &BuildingState,
 ) -> Result<Vec<JobPool>, DataError> {
     recorded_job_pools(definition, building, &building.method_levels, true)
-}
-
-/// How many of a job's `places` on a method's working levels their boats leave without use (CK-740).
-pub(super) fn idle_places(building: &BuildingState, method: usize, places: u16) -> u64 {
-    building
-        .level_records
-        .iter()
-        .filter(|record| !record.paused && record.held_by_boat())
-        .filter(|record| usize::try_from(record.method).ok() == Some(method))
-        .map(|record| u64::from(places) - record.places_of(places))
-        .sum()
 }
 
 fn recorded_job_pools(
@@ -471,40 +461,6 @@ pub fn good_staffing(
     let filled = u64::try_from(u128::from(filled).min(ceiling))
         .map_err(|_| missing_data("employment.days".to_owned(), "staffed days overflow"))?;
     Ok((filled, capacity))
-}
-
-/// Counts production levels that are currently working, in method order, borrowing
-/// `building.method_levels` directly when no level record is paused.
-///
-/// # Errors
-/// Returns an error if paused records do not fit the standing counts.
-pub(crate) fn working_method_levels_cow(
-    building: &BuildingState,
-) -> Result<Cow<'_, [u32]>, DataError> {
-    if !building.level_records.iter().any(|record| record.paused) {
-        return Ok(Cow::Borrowed(&building.method_levels));
-    }
-    let mut counts = building.method_levels.clone();
-    for record in building.level_records.iter().filter(|record| record.paused) {
-        let count = counts.get_mut(record.method as usize).ok_or_else(|| {
-            missing_data("employment.levels".into(), "paused level names no method")
-        })?;
-        *count = count.checked_sub(1).ok_or_else(|| {
-            missing_data(
-                "employment.levels".into(),
-                "paused levels exceed standing levels",
-            )
-        })?;
-    }
-    Ok(Cow::Owned(counts))
-}
-
-/// Counts production levels that are currently working, in method order.
-///
-/// # Errors
-/// Returns an error if paused records do not fit the standing counts.
-pub fn working_method_levels(building: &BuildingState) -> Result<Vec<u32>, DataError> {
-    Ok(working_method_levels_cow(building)?.into_owned())
 }
 
 /// The output that the managers present leave a building, in thousandths: 1000 with every manager place filled for the whole month.

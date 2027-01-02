@@ -203,12 +203,12 @@ fn ck618_noon_claims_share_one_opening_allowance() {
     // Six units still physically exist and a fresh snapshot would grant more.
     // The returned opening snapshot has no remaining allowance for this payer.
     assert_eq!(
-        stages[0].draw_good(&mut payer, 0, f.oats, 1, &BTreeMap::new()),
+        asset_stage::draw_good(&mut stages[0], &mut payer, 0, f.oats, 1, &BTreeMap::new()),
         Some(0)
     );
     let mut rebuilt = PlaceAssetStage::snapshot(&payer).unwrap();
     assert_eq!(
-        rebuilt.draw_good(&mut payer, 0, f.oats, 1, &BTreeMap::new()),
+        asset_stage::draw_good(&mut rebuilt, &mut payer, 0, f.oats, 1, &BTreeMap::new()),
         Some(1)
     );
 }
@@ -310,10 +310,7 @@ fn ck618_forced_close_after_saved_rebinding_precedes_due_payment() {
         }],
     )]);
     assert_eq!(
-        f.state
-            .contracts
-            .pending_forced_ends(&f.rules.contract_kinds, &nearby)
-            .unwrap(),
+        pending_forced_ends(&f.state.contracts, &f.rules.contract_kinds, &nearby).unwrap(),
         vec![(number, 0)]
     );
     let (segments, stages) =

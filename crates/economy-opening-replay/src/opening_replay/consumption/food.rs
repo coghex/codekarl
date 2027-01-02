@@ -229,7 +229,7 @@ pub(in crate::opening_replay) fn last_resort(
     meals: &[Option<Meal>],
     eaten: &mut [u64],
 ) -> Result<(), DataError> {
-    if !draw.rules.milling_active() {
+    if !crate::food_plan::milling_active(draw.rules) {
         return Ok(());
     }
     for (pop, meal) in meals.iter().enumerate() {

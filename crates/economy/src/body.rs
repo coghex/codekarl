@@ -4,6 +4,7 @@
 //! only on days the pop feeds children, sets the height offset people carry into adulthood (§1). Everything is whole
 //! numbers; the record is kept in millionths of a per-mille.
 
+pub use crate::state_records::body::Activity;
 use ck_sim::{Canonical, CanonicalError, Reader};
 use serde::Deserialize;
 
@@ -458,16 +459,6 @@ pub fn strength_gap_units(
 #[must_use]
 pub fn is_obese(rules: &BodyRules, share_millionths: i64) -> bool {
     share_millionths >= rules.obese_pm * 1000
-}
-
-/// A job's activity: the whole sum of its methods' METs over its whole count of places (CK-538 rule 12). The
-/// places-weighted mean MET is `sum / places`; nothing is divided until the burn formula uses it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Activity {
-    /// The sum over the places of their methods' METs.
-    pub sum: u64,
-    /// The places, at least one.
-    pub places: u64,
 }
 
 /// How heavy a job's pooled activity is: true at or above the heavy level.

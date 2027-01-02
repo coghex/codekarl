@@ -3,108 +3,13 @@
 use std::collections::BTreeSet;
 
 use super::{
-    Canonical, CanonicalError, DataError, PlaceState, PopState, Reader, Rules,
+    DataError, PlaceState, PopState, Rules,
     daily_production::{self, JobDays},
-    fuel, missing_data, ore_claims, receive_pop, resolve_owner_shares_for, scaled_share,
+    fuel, missing_data, receive_pop, resolve_owner_shares_for, scaled_share,
 };
-
-/// A source record as identified when the building decided to move.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PlannedSource {
-    /// Stable record number at the decision.
-    pub number: u32,
-    /// Source method index at the decision.
-    pub method: u32,
-    /// Source ground at the decision.
-    pub ground: Option<String>,
-}
-
-/// The new levels of one method in a move, beside those of its target (CK-776).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PlannedLevels {
-    /// The method index.
-    pub method: u32,
-    /// Ground for each new level.
-    pub grounds: Vec<Option<String>>,
-    /// Ore claims planned for each new level, empty for other methods.
-    pub ore_claims: Vec<ore_claims::SavedOreClaim>,
-}
-
-/// A move saved between its decision day and the next first of the month.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PlannedMove {
-    /// Ore claims planned for each destination, empty for other methods.
-    pub ore_claims: Vec<ore_claims::SavedOreClaim>,
-    /// The building's record version at the decision.
-    pub records_version: u64,
-    /// The source records selected for replacement.
-    pub sources: Vec<PlannedSource>,
-    /// The destination method index.
-    pub target: u32,
-    /// Destination ground for each new level.
-    pub grounds: Vec<Option<String>>,
-    /// The new levels of other work that feed the destination's, placed with them or not at all (CK-776).
-    pub feeders: Vec<PlannedLevels>,
-    /// A downsize instead of a move (CK-541 §3.5): the record numbers it removes, in the order the look saved. The unused
-    /// units go first and are not listed. A downsize has no sources, target or grounds.
-    pub downsize: Option<Vec<u32>>,
-}
-
-impl Canonical for PlannedSource {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        self.number.encode(out)?;
-        self.method.encode(out)?;
-        self.ground.encode(out)
-    }
-
-    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        Ok(Self {
-            number: u32::decode(input)?,
-            method: u32::decode(input)?,
-            ground: Option::<String>::decode(input)?,
-        })
-    }
-}
-
-impl Canonical for PlannedLevels {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        self.method.encode(out)?;
-        self.grounds.encode(out)?;
-        self.ore_claims.encode(out)
-    }
-
-    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        Ok(Self {
-            method: u32::decode(input)?,
-            grounds: Vec::<Option<String>>::decode(input)?,
-            ore_claims: Vec::decode(input)?,
-        })
-    }
-}
-
-impl Canonical for PlannedMove {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        self.records_version.encode(out)?;
-        self.sources.encode(out)?;
-        self.target.encode(out)?;
-        self.grounds.encode(out)?;
-        self.ore_claims.encode(out)?;
-        self.feeders.encode(out)?;
-        self.downsize.encode(out)
-    }
-
-    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        Ok(Self {
-            records_version: u64::decode(input)?,
-            sources: Vec::<PlannedSource>::decode(input)?,
-            target: u32::decode(input)?,
-            grounds: Vec::<Option<String>>::decode(input)?,
-            ore_claims: Vec::decode(input)?,
-            feeders: Vec::<PlannedLevels>::decode(input)?,
-            downsize: Option::<Vec<u32>>::decode(input)?,
-        })
-    }
-}
+pub use crate::state_records::moves::PlannedLevels;
+pub use crate::state_records::moves::PlannedMove;
+pub use crate::state_records::moves::PlannedSource;
 
 /// Move the goods, balances and claims associated with a selected moving group.
 #[expect(

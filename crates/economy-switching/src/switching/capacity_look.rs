@@ -225,7 +225,7 @@ pub(super) fn look_capacity(
     let building = asked.as_ref().unwrap_or(&place.buildings[building_index]);
     // A move is tried by the real rules, for its workers are real, and judged by those for forecasts (CK-877).
     let real = (rules, definition(rules, building)?);
-    let rules = rules.judging();
+    let rules = crate::to_order::judging(rules);
     let def = definition(rules, building)?;
     let owned;
     let context = if let Some(shared) = shared {

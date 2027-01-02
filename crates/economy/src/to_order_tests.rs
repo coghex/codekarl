@@ -261,7 +261,10 @@ fn a_day_goes_from_one_grain_to_the_next_and_no_bag_is_finished_with_the_other()
     let husks = mill.key("husks");
     assert_eq!(made, BTreeMap::from([(oats, 5), (barley, 1), (husks, 1)]));
     let begun = ExactRatio::from_unsigned(275 * 5, 1090) - ExactRatio::ONE;
-    assert_eq!(mill.state().to_order.begun(barley, None).unwrap(), begun);
+    assert_eq!(
+        crate::to_order::begun(&mill.state().to_order, barley, None).unwrap(),
+        begun
+    );
     assert_eq!(mill.stone_open(), ExactRatio::from(999_u64));
 
     // Payday and a night on disk leave the bag as it is. The next day's oats do not fill it.
@@ -269,14 +272,20 @@ fn a_day_goes_from_one_grain_to_the_next_and_no_bag_is_finished_with_the_other()
     mill.reload();
     mill.wants(&[(OAT_BAGS, None, 5)]);
     assert_eq!(mill.grinds(Fraction::integer(1))[&oats], 5);
-    assert_eq!(mill.state().to_order.begun(barley, None).unwrap(), begun);
+    assert_eq!(
+        crate::to_order::begun(&mill.state().to_order, barley, None).unwrap(),
+        begun
+    );
     // A home's bag of barley is not finished with what is begun for sale either.
     mill.wants(&[(BARLEY_BAGS, Some(0), 1)]);
     mill.grinds(days(1090, 5000 * 2));
     let state = &mill.state().to_order;
-    assert_eq!(state.begun(barley, None).unwrap(), begun);
+    assert_eq!(crate::to_order::begun(state, barley, None).unwrap(), begun);
     let half = ExactRatio::from_unsigned(1, 2);
-    assert_eq!(state.begun(barley, Some(0)).unwrap(), half);
+    assert_eq!(
+        crate::to_order::begun(state, barley, Some(0)).unwrap(),
+        half
+    );
 
     // The rest of the bag for sale takes only the rest of its work.
     mill.wants(&[(BARLEY_BAGS, None, 1)]);
@@ -309,7 +318,7 @@ fn half_a_thousandth_of_a_load_grinds_ten_kilograms() {
     mill.payday();
     let bags = |mill: &mut Mill| {
         let oats = mill.key(OAT_BAGS);
-        mill.state().to_order.begun(oats, None).unwrap()
+        begun(&mill.state().to_order, oats, None).unwrap()
     };
     let begun = bags(&mut mill);
     let made = mill.grinds(Fraction::integer(1));
@@ -332,7 +341,7 @@ fn a_mill_that_rests_keeps_what_it_has_begun_and_one_that_is_gone_loses_it() {
     let finished = mill.grinds(days(1, 4));
     // The bags that are finished have their husks too.
     let sack = ExactRatio::from(finished.values().sum::<u64>() * 140);
-    let begun = mill.state().to_order.begun(barley, None).unwrap();
+    let begun = begun(&mill.state().to_order, barley, None).unwrap();
     let open = mill.stone_open();
     assert!(begun > ExactRatio::ZERO);
     mill.place.buildings[0].level_records[0].paused = true;
@@ -340,7 +349,10 @@ fn a_mill_that_rests_keeps_what_it_has_begun_and_one_that_is_gone_loses_it() {
         mill.payday();
         mill.reload();
     }
-    assert_eq!(mill.state().to_order.begun(barley, None).unwrap(), begun);
+    assert_eq!(
+        crate::to_order::begun(&mill.state().to_order, barley, None).unwrap(),
+        begun
+    );
     assert_eq!(mill.stone_open(), open);
 
     let building = &mut mill.place.buildings[0];
@@ -722,7 +734,10 @@ fn a_home_that_has_room_for_less_at_noon_gets_so_many_whole_bags() {
     assert_eq!(made(&ledgers, barley), 1);
     assert_eq!(mill.state().pantry_milli["barley"], 900);
     let order = &mill.place.buildings[0].recipe_state.to_order;
-    assert_eq!(order.begun(key, Some(0)).unwrap(), ExactRatio::ZERO);
+    assert_eq!(
+        crate::to_order::begun(order, key, Some(0)).unwrap(),
+        ExactRatio::ZERO
+    );
 }
 
 #[test]
@@ -1008,7 +1023,7 @@ fn a_mill_gives_nothing_in_a_forecast_and_asks_for_no_stone() {
     let stone = good(&mill.rules, "stone");
     assert_eq!(mill.orders_stone(), 0);
     mill.place.buildings[0].stock[stone] = 1;
-    let (rules, building) = (mill.rules.judging(), &mill.place.buildings[0]);
+    let (rules, building) = (judging(&mill.rules), &mill.place.buildings[0]);
     let definition = rules.building_def("farm").unwrap();
     let prices = &mill.place.prices_milli;
     let month =

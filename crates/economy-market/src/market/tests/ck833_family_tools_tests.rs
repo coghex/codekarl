@@ -598,12 +598,19 @@ fn ck894_a_payment_out_of_two_stores_is_never_forgotten() {
     for home in [0, 1, 2, 100, 184] {
         place.pops[PEASANT].stock[barley] = home;
         place.buildings[0].stock[barley] = 184 - home;
-        let plan = crate::food_plan::HomePlan::of(&rules, &place, PEASANT, None, None).unwrap();
+        let plan = crate::food_plan::home::plan_of(&rules, &place, PEASANT, None, None).unwrap();
         let plan = plan.unwrap();
-        let fed = [1, 2].map(|units| plan.feeds(183, &[(barley, units)]).unwrap());
+        let fed = [1, 2].map(|units| {
+            crate::food_plan::home::feeds_home(&plan, 183, &[(barley, units)]).unwrap()
+        });
         assert_eq!(fed, [true, false], "{home} at home");
-        assert_eq!(plan.most(183, &[], barley, 2).unwrap(), 1);
-        assert!(!plan.feeds(183, &[(barley, 1), (barley, 1)]).unwrap());
+        assert_eq!(
+            crate::food_plan::home::most_to_give(&plan, 183, &[], barley, 2).unwrap(),
+            1
+        );
+        assert!(
+            !crate::food_plan::home::feeds_home(&plan, 183, &[(barley, 1), (barley, 1)]).unwrap()
+        );
         assert!(!may_pay(&rules, &place, &none, (barley, 2))[1]);
         assert!(!may_pay(&rules, &place, &none, (barley, 2))[0]);
         assert!(may_pay(&rules, &place, &none, (barley, 1))[1]);

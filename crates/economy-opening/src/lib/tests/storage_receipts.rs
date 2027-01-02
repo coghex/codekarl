@@ -120,7 +120,7 @@ fn contract_payments_draw_ordinary_buildings_then_barns_then_granaries() {
     place.buildings = vec![granary, barn, farm];
     let mut assets = PlaceAssetStage::snapshot(place).unwrap();
     assert_eq!(
-        assets.draw_good(place, 0, oats, 10, &BTreeMap::new()),
+        contracts::draw_good(&mut assets, place, 0, oats, 10, &BTreeMap::new()),
         Some(10)
     );
     assert_eq!(place.buildings[2].stock[oats], 0);
@@ -163,9 +163,7 @@ fn contract_receipts_fill_ordinary_buildings_then_granaries_then_barns() {
     let granary = make_storage("granary", "raised_timber");
     place.buildings = vec![farm, barn, granary];
     let assets = PlaceAssetStage::snapshot(place).unwrap();
-    let receipt = assets
-        .receive_good(&rules, place, 0, oats, 2_000, false)
-        .unwrap();
+    let receipt = contracts::receive_good(&assets, &rules, place, 0, oats, 2_000, false).unwrap();
     assert_eq!((receipt.held, receipt.unplaced), (2_000, 0));
     assert_eq!(place.buildings[0].stock[oats], initial_farm + 10);
     assert_eq!(place.buildings[2].stock[oats], 1_428);

@@ -146,7 +146,7 @@ pub fn repair_economics_for_building(
         return Ok(None);
     }
     // What is made to order counts among the recorded value, but the hour of its worker is not priced (CK-877).
-    let rules = rules.judging();
+    let rules = crate::to_order::judging(rules);
     let definition = rules
         .buildings
         .iter()

@@ -62,7 +62,7 @@ fn ck499_saved_condition_keeps_exact_recovery_through_reload() {
         value: 0,
         ..Default::default()
     };
-    state.apply_month(&z, &third, &two_thirds).unwrap();
+    apply_month(&mut state, &z, &third, &two_thirds).unwrap();
     state
         .production_value
         .accrue(&R::from_signed(2001, 2))
@@ -84,7 +84,7 @@ fn ck499_saved_condition_keeps_exact_recovery_through_reload() {
         3400
     );
     for _ in 0..2 {
-        loaded.apply_month(&z, &third, &two_thirds).unwrap();
+        apply_month(&mut loaded, &z, &third, &two_thirds).unwrap();
     }
     assert_eq!(loaded.value, 1_400);
     assert_eq!(loaded.recovery_carry, z);
@@ -107,13 +107,13 @@ fn ck499_twelve_months_of_makeshift_recovery_survive_reload() {
         ..Default::default()
     };
     for _ in 0..5 {
-        assert!(!state.apply_month(&zero, &zero, &one).unwrap());
+        assert!(!apply_month(&mut state, &zero, &zero, &one).unwrap());
     }
     let mut bytes = Vec::new();
     state.encode(&mut bytes).unwrap();
     let mut loaded = StructuralCondition::decode(&mut Reader::new(&bytes)).unwrap();
     for _ in 0..7 {
-        assert!(!loaded.apply_month(&zero, &zero, &one).unwrap());
+        assert!(!apply_month(&mut loaded, &zero, &zero, &one).unwrap());
     }
     assert_eq!(loaded.value, 1_200);
     assert_eq!(loaded.recovery_carry, zero);

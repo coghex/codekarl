@@ -124,7 +124,7 @@ pub(crate) fn job_values(
     waters: &crate::PlaceWaters,
 ) -> Result<Vec<RankedJob>, DataError> {
     let def = crate::to_order::judging_type(rules, def);
-    let rules = rules.judging();
+    let rules = crate::to_order::judging(rules);
     let pools = building_job_pools(def, building)?;
     let recipe_values = if let Some(forecast) = forecast {
         forecast.to_vec()

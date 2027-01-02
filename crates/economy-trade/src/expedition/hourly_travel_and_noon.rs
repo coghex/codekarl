@@ -176,7 +176,7 @@ pub(super) fn unload(
             given_up: Some(now),
         };
         for (species, held) in held.into_iter().enumerate() {
-            let starved = job.herd(rules, species).put(held)?;
+            let starved = crate::herd_condition::herd_of_job(&mut job, rules, species).put(held)?;
             crate::herd_condition::record_starved(rules, place, None, species, starved)?;
         }
         held_on_offer.clone_from(&job.animals);

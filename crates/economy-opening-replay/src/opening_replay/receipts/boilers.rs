@@ -119,7 +119,8 @@ impl Receipts {
         let all = shares.iter().copied().map(u128::from).sum::<u128>();
         let heat = rules.goods[good].category_supplied("fuel", 1);
         let day = homes.of_lot(place, Origin::Raw);
-        let needs = day.last_round(rules, &place.buildings[source], good, &place.pops)?;
+        let needs =
+            crate::fuel::last_round_of(&day, rules, &place.buildings[source], good, &place.pops)?;
         let mut most = 0;
         for (index, (&share, need)) in shares.iter().zip(needs).enumerate() {
             if share == 0 {

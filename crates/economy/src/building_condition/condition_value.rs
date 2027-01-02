@@ -3,20 +3,8 @@
 use num_bigint::BigInt;
 
 use super::standing_units;
-
-/// Effective class supply for building maintenance, in per-mille per good.
-/// Other economy consumers continue to use the good's ordinary supply.
-#[must_use]
-pub fn building_class_supply(rules: &crate::Rules, good: &crate::Good, class: &str) -> u128 {
-    rules
-        .building_class_values
-        .get(class)
-        .and_then(|values| values.get(&good.id))
-        .map_or_else(
-            || good.category_supplied(class, 1),
-            |&value| u128::from(value),
-        )
-}
+pub use crate::rules_data::building_class_supply;
+pub use crate::state_records::condition::ProductionValueRing;
 
 /// Compare two `(good_index, supply)` candidates by `price / supply` without heap allocation
 /// unless the 128-bit cross-product overflows.
@@ -206,132 +194,6 @@ pub fn forecast_annual_maintenance_cost(
         }
     }
     Ok(total)
-}
-
-/// The twelve most recently closed calendar months and the exact running
-/// production value of the current month, in milli-value.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ProductionValueRing {
-    /// Closed months, oldest first; fewer than twelve for a young building.
-    pub months: Vec<u64>,
-    /// Calendar month being accumulated, absent before the first economy day.
-    pub current_month: Option<(u16, u8)>,
-    /// Exact full-condition output value accrued this month, in milli-value.
-    pub current_milli: ck_sim::exact_ratio::ExactRatio,
-}
-
-impl ProductionValueRing {
-    /// Add one day's full-condition output value in milli-value.
-    ///
-    /// # Errors
-    /// Rejects a negative contribution.
-    pub fn accrue(&mut self, value: &ck_sim::exact_ratio::ExactRatio) -> Result<(), &'static str> {
-        if value < &ck_sim::exact_ratio::ExactRatio::ZERO {
-            return Err("negative production value");
-        }
-        self.current_milli += value;
-        Ok(())
-    }
-
-    /// Close one month, flooring its milli-value to whole value once.
-    ///
-    /// # Errors
-    /// Rejects a value that does not fit in a saved monthly entry.
-    pub fn close_month(&mut self) -> Result<(), &'static str> {
-        if self.current_milli < ck_sim::exact_ratio::ExactRatio::ZERO {
-            return Err("negative production value");
-        }
-        let whole = &self.current_milli / ck_sim::exact_ratio::ExactRatio::from(1000);
-        let entry = u64::try_from(whole.to_integer()).map_err(|_| "production value overflow")?;
-        if self.months.len() > 12 {
-            return Err("invalid production value ring");
-        }
-        if self.months.len() == 12 {
-            self.months.remove(0);
-        }
-        self.months.push(entry);
-        self.current_milli = ck_sim::exact_ratio::ExactRatio::ZERO;
-        Ok(())
-    }
-
-    /// Enter a calendar month after any closing-month payday clip has accrued.
-    /// The first day opens the ring without inventing a prior zero month; if a
-    /// closing clip already accrued, that actual output closes as its month.
-    ///
-    /// # Errors
-    /// Rejects an invalid date or a monthly value that cannot be saved.
-    pub fn begin_day(&mut self, date: ck_sim::Date) -> Result<(), &'static str> {
-        if !(1..=12).contains(&date.month) || date.day == 0 {
-            return Err("invalid production value date");
-        }
-        let month = (date.year, date.month);
-        let had_clip = self.current_milli > ck_sim::exact_ratio::ExactRatio::ZERO;
-        if self.current_month.is_some_and(|previous| previous != month)
-            || (self.current_month.is_none() && date.day == 1 && had_clip)
-        {
-            self.close_month()?;
-        }
-        self.current_month = Some(month);
-        Ok(())
-    }
-
-    /// The annual value used by the repair decision; no entry means no decision.
-    #[must_use]
-    pub fn annual_value(&self) -> Option<ck_sim::exact_ratio::ExactRatio> {
-        if self.months.is_empty() || self.months.len() > 12 {
-            return None;
-        }
-        let sum = self.months.iter().fold(BigInt::from(0), |s, &v| s + v);
-        Some(ck_sim::exact_ratio::ExactRatio::new(
-            sum * 12,
-            self.months.len().into(),
-        ))
-    }
-}
-
-impl ck_sim::Canonical for ProductionValueRing {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), ck_sim::CanonicalError> {
-        if self.months.len() > 12
-            || self
-                .current_month
-                .is_some_and(|(_, month)| !(1..=12).contains(&month))
-            || self.current_milli < ck_sim::exact_ratio::ExactRatio::ZERO
-        {
-            return Err(ck_sim::CanonicalError::BadTag {
-                ty: "production value ring",
-                tag: 0,
-            });
-        }
-        self.months.encode(out)?;
-        self.current_month.is_some().encode(out)?;
-        if let Some((year, month)) = self.current_month {
-            year.encode(out)?;
-            month.encode(out)?;
-        }
-        crate::trade_data::expedition::encode_ratio(&self.current_milli, out)
-    }
-    fn decode(input: &mut ck_sim::Reader<'_>) -> Result<Self, ck_sim::CanonicalError> {
-        let ring = Self {
-            months: Vec::<u64>::decode(input)?,
-            current_month: if bool::decode(input)? {
-                Some((u16::decode(input)?, u8::decode(input)?))
-            } else {
-                None
-            },
-            current_milli: crate::trade_data::expedition::decode_ratio(input)?,
-        };
-        if ring.months.len() > 12
-            || ring
-                .current_month
-                .is_some_and(|(_, month)| !(1..=12).contains(&month))
-        {
-            return Err(ck_sim::CanonicalError::BadTag {
-                ty: "production value ring",
-                tag: 0,
-            });
-        }
-        Ok(ring)
-    }
 }
 
 /// Accumulates a month's upkeep values without rounding the condition input.

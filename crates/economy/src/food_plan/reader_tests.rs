@@ -2,7 +2,7 @@
 //!
 //! In these homes a bushel of oats is half of what the home burns in a day, and a bag of meal all of it. Five bags are ground of a bushel.
 
-use super::{AlmsDay, Delivery, GrainPlace, HomePlan, MilledBefore, accept, kept_at, line};
+use super::{Delivery, GrainPlace, HomePlan, MilledBefore, accept, kept_at, line};
 use crate::{
     EconomyState, PlaceState, Rules,
     contracts::{ContractBook, PlaceEstateLocks},
@@ -149,8 +149,9 @@ fn ck894_flour_of_the_history_gives_way_to_the_bags_that_stand_for_it() {
     assert_eq!(taken[0].bags, 5);
     // Five bags came of ten, so they stand for the four days of the first and for one of the others.
     let whole = |case: &Case| {
-        let plan = HomePlan::of(&case.rules, &case.place, 0, None, None).unwrap();
-        let gaps = plan.unwrap().gaps(32).unwrap();
+        let plan =
+            crate::food_plan::home::plan_of(&case.rules, &case.place, 0, None, None).unwrap();
+        let gaps = crate::food_plan::home::gaps_in(&plan.unwrap(), 32).unwrap();
         gaps.iter().map(|gap| gap.kcal).sum::<u128>()
     };
     assert_eq!(whole(&case), u128::from(case.burn) * (32 - 5 - 1));
@@ -160,8 +161,8 @@ fn ck894_flour_of_the_history_gives_way_to_the_bags_that_stand_for_it() {
 fn history_days(case: &Case) -> Vec<u32> {
     let mut bare = case.place.clone();
     bare.food_day = super::FoodDay::default();
-    let plan = HomePlan::of(&case.rules, &bare, 0, None, None).unwrap();
-    let gaps = plan.unwrap().gaps(10).unwrap();
+    let plan = crate::food_plan::home::plan_of(&case.rules, &bare, 0, None, None).unwrap();
+    let gaps = crate::food_plan::home::gaps_in(&plan.unwrap(), 10).unwrap();
     gaps.iter()
         .flat_map(|gap| gap.from..gap.from + gap.days)
         .collect()
@@ -305,8 +306,15 @@ fn ck894_after_supper_only_the_rest_of_today_is_lacking() {
 fn short(case: &Case) -> [bool; 2] {
     let Case { rules, place, .. } = case;
     let hungry = crate::food_plan::short_of_food(rules, place, place, 0).unwrap();
-    let plan = HomePlan::of(rules, place, 0, None, None).unwrap().unwrap();
-    [hungry, !plan.gaps(20).unwrap().is_empty()]
+    let plan = crate::food_plan::home::plan_of(rules, place, 0, None, None)
+        .unwrap()
+        .unwrap();
+    [
+        hungry,
+        !crate::food_plan::home::gaps_in(&plan, 20)
+            .unwrap()
+            .is_empty(),
+    ]
 }
 
 #[test]
@@ -351,17 +359,32 @@ fn ck894_every_line_eats_in_the_same_order() {
         case.place.pops[0].stock[case.oats] = 100;
         let bags = case.bags(0, &[(STORE, days - 1)]);
         case.accept(&[bags], &[]).unwrap();
-        let plan = HomePlan::of(&case.rules, &case.place, 0, None, None).unwrap();
+        let plan =
+            crate::food_plan::home::plan_of(&case.rules, &case.place, 0, None, None).unwrap();
         let plan = plan.unwrap();
-        assert_eq!(plan.gaps(days).unwrap(), []);
-        assert!(plan.line(days).unwrap() <= case.burn.into(), "{days}");
+        assert_eq!(crate::food_plan::home::gaps_in(&plan, days).unwrap(), []);
+        assert!(
+            crate::food_plan::home::line_of(&plan, days).unwrap() <= case.burn.into(),
+            "{days}"
+        );
         // A day more, and every reader lacks it.
-        assert_eq!(plan.gaps(days + 1).unwrap().len(), 1);
-        assert_eq!(plan.line(days + 1).unwrap(), 2 * u128::from(case.burn));
+        assert_eq!(
+            crate::food_plan::home::gaps_in(&plan, days + 1)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            crate::food_plan::home::line_of(&plan, days + 1).unwrap(),
+            2 * u128::from(case.burn)
+        );
         assert_eq!(short(&case), [false; 2]);
-        let alms = AlmsDay::of(&case.rules, &case.place).unwrap();
+        let alms = crate::food_plan::alms::alms_day_of(&case.rules, &case.place).unwrap();
         let burn = u128::from(case.burn);
-        assert_eq!(alms.in_need(0, burn, burn).unwrap(), days == 20);
+        assert_eq!(
+            crate::food_plan::alms::in_need(&alms, 0, burn, burn).unwrap(),
+            days == 20
+        );
     }
 }
 
@@ -439,7 +462,8 @@ fn ck894_one_state_has_one_plan() {
     let bags = case.bags(0, &[(STORE, 5)]);
     case.accept(&[bags], &[]).unwrap();
     let plan = |case: &Case| {
-        let plan = HomePlan::of(&case.rules, &case.place, 0, None, None).unwrap();
+        let plan =
+            crate::food_plan::home::plan_of(&case.rules, &case.place, 0, None, None).unwrap();
         plan.unwrap()
     };
     let first = plan(&case);
@@ -515,8 +539,9 @@ fn ck894_what_an_estate_holds_in_the_barn_is_nobodys_flour() {
     assert_eq!(taken[0].bags, 20);
     // The readers that see no estates find the same four bushels.
     let plan = |case: &Case| {
-        let plan = HomePlan::of(&case.rules, &case.place, 0, None, None).unwrap();
-        plan.unwrap().gaps(30).unwrap()
+        let plan =
+            crate::food_plan::home::plan_of(&case.rules, &case.place, 0, None, None).unwrap();
+        crate::food_plan::home::gaps_in(&plan.unwrap(), 30).unwrap()
     };
     assert_eq!(plan(&case).first().unwrap().from, 20);
     let kept = kept_at(&case.rules, &case.place, 0, &locks).unwrap();
@@ -656,14 +681,27 @@ fn ck894_the_share_of_a_barn_counts_for_every_reader_alike() {
         assert_eq!(short(&case), [!fed; 2]);
         // Who brings the lots along finds the same plan as who does not.
         let free = locks.supply_view(&case.place, &case.rules).unwrap();
-        let lots = crate::food_lots::FoodLots::divide(&case.rules, &free, &free.prices_milli);
-        let plan = |lots| HomePlan::of(&case.rules, &case.place, 0, lots, None).unwrap();
+        let lots = crate::food_lots::divide_lots(&case.rules, &free, &free.prices_milli);
+        let plan = |lots| {
+            crate::food_plan::home::plan_of(&case.rules, &case.place, 0, lots, None).unwrap()
+        };
         let [with, without] = [plan(Some(&lots.unwrap())), plan(None)].map(Option::unwrap);
-        assert_eq!(with.gaps(60).unwrap(), without.gaps(60).unwrap());
-        assert_eq!(with.grain().unwrap(), without.grain().unwrap());
-        assert_eq!(with.gaps(20).unwrap().is_empty(), fed);
-        let alms = AlmsDay::of(&case.rules, &case.place).unwrap();
-        assert!(alms.in_need(0, 0, case.burn.into()).unwrap());
+        assert_eq!(
+            crate::food_plan::home::gaps_in(&with, 60).unwrap(),
+            crate::food_plan::home::gaps_in(&without, 60).unwrap()
+        );
+        assert_eq!(
+            crate::food_plan::home::grain_of(&with).unwrap(),
+            crate::food_plan::home::grain_of(&without).unwrap()
+        );
+        assert_eq!(
+            crate::food_plan::home::gaps_in(&with, 20)
+                .unwrap()
+                .is_empty(),
+            fed
+        );
+        let alms = crate::food_plan::alms::alms_day_of(&case.rules, &case.place).unwrap();
+        assert!(crate::food_plan::alms::in_need(&alms, 0, 0, case.burn.into()).unwrap());
         // The last resort keeps a bushel for today only where the meal is not the home's.
         assert_eq!(case.hungry(), if fed { vec![] } else { vec![0] });
     }

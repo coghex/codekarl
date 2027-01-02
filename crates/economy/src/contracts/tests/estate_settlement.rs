@@ -685,7 +685,10 @@ fn live_ownership_snapshot_preserves_unsettled_estate_share() {
         ),
         6,
     )]);
-    assert_eq!(stage.draw_good(&mut place, 1, oats, 12, &locks), Some(6));
+    assert_eq!(
+        asset_stage::draw_good(&mut stage, &mut place, 1, oats, 12, &locks),
+        Some(6)
+    );
     assert_eq!(place.buildings[farm].stock[oats], 6);
 }
 
@@ -744,7 +747,7 @@ fn ck519_estate_holds_fix_make_split_and_release_it_as_old() {
     assert_eq!(book.estates[&99].building_made[&building][&good], 6);
     let mut after_loss = book.clone();
     assert_eq!(
-        after_loss.reconcile_good_locks(&place.id, building, good, 9),
+        reconcile_good_locks(&mut after_loss, &place.id, building, good, 9),
         Ok(2)
     );
     assert_eq!(
@@ -755,7 +758,10 @@ fn ck519_estate_holds_fix_make_split_and_release_it_as_old() {
     assert_eq!(after_loss.estates[&99].building_made[&building][&good], 4);
     book = ContractBook::from_bytes(&book.to_bytes().unwrap()).unwrap();
     let hold = book.estates.get_mut(&42).unwrap();
-    assert_eq!(hold.draw_good(&mut place, good, 5), Some(5));
+    assert_eq!(
+        estate_locks::draw_held_good(hold, &mut place, good, 5),
+        Some(5)
+    );
     assert_eq!(hold.building_made[&building][&good], 1);
     assert_eq!(place.buildings[farm].monthly_make[&good], 7);
     let mut state = crate::fixtures::world(vec![place]);

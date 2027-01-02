@@ -246,7 +246,8 @@ fn forced_forfeit_and_close_out_are_atomic() {
     let before = book.clone();
     let mut host = Empty;
     assert!(
-        book.end_forced(
+        settlement_book::end_forced(
+            &mut book,
             &mut host,
             date(768, 2, 1),
             &[(1, 0), (2, 2)],
@@ -257,7 +258,8 @@ fn forced_forfeit_and_close_out_are_atomic() {
         .is_err()
     );
     assert_eq!(book, before);
-    book.end_forced(
+    settlement_book::end_forced(
+        &mut book,
         &mut host,
         date(768, 2, 1),
         &[(2, 1), (1, 0)],
@@ -333,20 +335,28 @@ fn forced_end_uses_the_charged_sides_consequence() {
     .unwrap();
     let mut forfeit_book = book.clone();
     let mut kept = Herds([0, 10]);
-    forfeit_book
-        .end_forced(
-            &mut kept,
-            date(768, 2, 1),
-            &[(1, 0)],
-            &[kind.clone()],
-            10,
-            12,
-        )
-        .unwrap();
+    settlement_book::end_forced(
+        &mut forfeit_book,
+        &mut kept,
+        date(768, 2, 1),
+        &[(1, 0)],
+        &[kind.clone()],
+        10,
+        12,
+    )
+    .unwrap();
     assert_eq!(kept.0, [0, 10]);
     let mut returned = Herds([0, 10]);
-    book.end_forced(&mut returned, date(768, 2, 1), &[(1, 1)], &[kind], 10, 12)
-        .unwrap();
+    settlement_book::end_forced(
+        &mut book,
+        &mut returned,
+        date(768, 2, 1),
+        &[(1, 1)],
+        &[kind],
+        10,
+        12,
+    )
+    .unwrap();
     assert_eq!(returned.0, [10, 0]);
 }
 
@@ -650,7 +660,7 @@ fn closing_credits_each_direction_and_excludes_initial_only_payment() {
         ],
     };
     let id = book.insert(record).unwrap();
-    book.close_records(&mut assets, date(768, 11, 1), &[id], 10, 12)
+    settlement_book::close_records(&mut book, &mut assets, date(768, 11, 1), &[id], 10, 12)
         .unwrap();
     assert_eq!(book.credit[&1].value(), 493);
     assert_eq!(book.credit[&2].value(), 520);
@@ -706,13 +716,13 @@ fn closing_credits_each_direction_and_excludes_initial_only_payment() {
             ],
         })
         .unwrap();
-    let closing = book.pay_due(&mut assets, date(768, 11, 1)).unwrap();
+    let closing = settlement_book::pay_due(&mut book, &mut assets, date(768, 11, 1)).unwrap();
     assert_eq!(closing, vec![id]);
     assert_eq!(
         book.records[&id].directions[0].term[&Resource::Good(1)].arrears,
         2
     );
-    book.close_records(&mut assets, date(768, 11, 1), &closing, 10, 12)
+    settlement_book::close_records(&mut book, &mut assets, date(768, 11, 1), &closing, 10, 12)
         .unwrap();
     assert_eq!(assets.0[&(1, Resource::Good(0))], 1);
     assert_eq!(assets.0[&(2, Resource::Good(2))], 1);

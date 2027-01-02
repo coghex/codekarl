@@ -37,7 +37,7 @@ fn liquidated_goods(
     .ok_or_else(|| missing_data("liquidation.spoilage".into(), "invalid recipient age"))?;
     let lost = route_pop_surplus_excluding(
         rules,
-        &crate::food_plan::AlmsDay::of(rules, place)?,
+        &crate::food_plan::alms::alms_day_of(rules, place)?,
         &mut place.pops,
         &mut place.buildings,
         pop,
@@ -251,7 +251,7 @@ pub fn liquidate_insolvent_with_locks(
         .map(|(species, &reserved)| {
             let building = &mut place.buildings[debtor];
             let free = building.herds[species] - reserved;
-            building.take_heads(rules, species, free)
+            herd_condition::take_heads(building, rules, species, free)
         })
         .collect::<Result<Vec<_>, DataError>>()?;
     place.buildings[debtor].stock = reserved_stock;
@@ -359,7 +359,7 @@ pub fn liquidate_insolvent_with_locks(
         }
         for (building, coming) in place.buildings.iter_mut().zip(coming) {
             if coming.heads > 0 {
-                let starved = building.put_heads(rules, species_index, coming)?;
+                let starved = herd_condition::put_heads(building, rules, species_index, coming)?;
                 ledger.herd_starved[species_index] = ledger.herd_starved[species_index]
                     .checked_add(starved)
                     .ok_or_else(|| missing_data("ledger.herds".into(), "starved overflow"))?;

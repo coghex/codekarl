@@ -78,7 +78,7 @@ fn initial_payment_is_all_or_nothing_and_obeys_minimum_credit() {
     };
     let original = wallet.clone();
     assert_eq!(
-        book.commit_initial(&mut wallet, offer.clone(), 2, Some(200)),
+        commit_initial(&mut book, &mut wallet, offer.clone(), 2, Some(200)),
         Ok(None)
     );
     assert_eq!(wallet, original);
@@ -87,17 +87,17 @@ fn initial_payment_is_all_or_nothing_and_obeys_minimum_credit() {
     wallet.capacity = 9;
     let original = wallet.clone();
     assert_eq!(
-        book.commit_initial(&mut wallet, offer.clone(), 2, Some(200)),
+        commit_initial(&mut book, &mut wallet, offer.clone(), 2, Some(200)),
         Ok(None)
     );
     assert_eq!(wallet, original);
     wallet.capacity = 10;
     assert_eq!(
-        book.commit_initial(&mut wallet, offer.clone(), 2, Some(300)),
+        commit_initial(&mut book, &mut wallet, offer.clone(), 2, Some(300)),
         Ok(None)
     );
     assert_eq!(
-        book.commit_initial(&mut wallet, offer, 2, Some(200)),
+        commit_initial(&mut book, &mut wallet, offer, 2, Some(200)),
         Ok(Some(1))
     );
     assert_eq!((wallet.goods[&1], wallet.goods[&2]), (0, 10));
@@ -154,7 +154,8 @@ fn initial_payment_is_all_or_nothing_and_obeys_minimum_credit() {
         window: LimitWindow::Month,
     };
     assert_eq!(
-        book.match_offers(
+        match_offers(
+            &mut book,
             &mut wallet,
             2,
             "loan",
@@ -213,7 +214,8 @@ fn initial_payment_is_all_or_nothing_and_obeys_minimum_credit() {
         },
     ];
     assert_eq!(
-        capacity_book.match_offers(
+        match_offers(
+            &mut capacity_book,
             &mut capacity_wallet,
             2,
             "loan",
@@ -250,7 +252,8 @@ fn initial_payment_is_all_or_nothing_and_obeys_minimum_credit() {
         contract: reverse,
     }];
     assert_eq!(
-        book.match_offers(
+        match_offers(
+            &mut book,
             &mut wallet,
             1,
             "loan",
@@ -311,7 +314,7 @@ fn ck517_initial_food_transfer_records_both_legs_and_refusal_records_neither() {
     let mut book = ContractBook::default();
     let mut assets = WorldAssets::new(&rules, &state, &book, 0).unwrap();
     assert_eq!(
-        book.commit_initial(&mut assets, offer.clone(), 2, None),
+        commit_initial(&mut book, &mut assets, offer.clone(), 2, None),
         Ok(Some(1))
     );
     assert_eq!(
@@ -336,7 +339,7 @@ fn ck517_initial_food_transfer_records_both_legs_and_refusal_records_neither() {
     let mut blocked_book = ContractBook::default();
     let mut blocked = WorldAssets::new(&rules, &blocked_state, &blocked_book, 0).unwrap();
     assert_eq!(
-        blocked_book.commit_initial(&mut blocked, offer, 2, None),
+        commit_initial(&mut blocked_book, &mut blocked, offer, 2, None),
         Ok(None)
     );
     assert_eq!(blocked.state, blocked_state);

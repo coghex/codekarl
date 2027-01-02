@@ -5,8 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{Table, fail};
 use crate::{
     DataError, PlaceState, Rules,
-    food_lots::FoodLots,
-    food_plan::{GrainPlace, GrainSource, HomePlan},
+    food_plan::{GrainPlace, GrainSource},
     largest_remainder,
     ownership_shares::{may_leave, single_owner_index},
 };
@@ -34,13 +33,14 @@ pub(super) fn free_grain(
     if grain.is_empty() || !stocks.any(|stock| some(stock)) {
         return Ok(free);
     }
-    let lots = FoodLots::divide(rules, place, prices)?;
+    let lots = crate::food_lots::divide_lots(rules, place, prices)?;
     let plan = |pop: usize| -> Result<Option<Plan>, DataError> {
         // Flour may have been promised to a home that nobody eats in today.
-        let Some(plan) = HomePlan::of_all(rules, place, pop, Some(&lots), None)? else {
+        let Some(plan) = crate::food_plan::home::plan_of_all(rules, place, pop, Some(&lots), None)?
+        else {
             return Ok(None);
         };
-        let rows = plan.grain()?.into_iter();
+        let rows = crate::food_plan::home::grain_of(&plan)?.into_iter();
         Ok(Some(rows.map(|row| (row.source, row.free)).collect()))
     };
     let mut plans = BTreeMap::<usize, Option<Plan>>::new();

@@ -69,18 +69,18 @@ impl SettlementHost for WorldAssets<'_> {
                 let good = usize::try_from(index).map_err(|_| "invalid contract good")?;
                 let kept = self.kept_grain(source, pop, good)?;
                 let held = crate::workshop_earnings::holdings(&self.state.places[source], good);
-                let (paid, mut age) = self.stages[source]
-                    .draw_good_with_make(
-                        &mut self.state.places[source],
-                        pop,
-                        good,
-                        requested,
-                        &self.locks[source],
-                        &self.made_locks[source],
-                        kept.as_ref(),
-                        self.lots[source].as_mut().map(std::sync::Arc::make_mut),
-                    )
-                    .ok_or("contract good draw failed")?;
+                let (paid, mut age) = crate::contracts::asset_stage::draw_good_with_make(
+                    &mut self.stages[source],
+                    &mut self.state.places[source],
+                    pop,
+                    good,
+                    requested,
+                    &self.locks[source],
+                    &self.made_locks[source],
+                    kept.as_ref(),
+                    self.lots[source].as_mut().map(std::sync::Arc::make_mut),
+                )
+                .ok_or("contract good draw failed")?;
                 crate::workshop_earnings::contract_payment(
                     self.rules,
                     &mut self.state.places[source],
@@ -139,16 +139,16 @@ impl SettlementHost for WorldAssets<'_> {
             if !rule.tags.iter().any(|tag| tag == "food") {
                 continue;
             }
-            let units = self.stages[place]
-                .drawable_good(
-                    &self.state.places[place],
-                    pop,
-                    good,
-                    &self.locks[place],
-                    self.kept_grain(place, pop, good)?.as_ref(),
-                    self.lots[place].as_deref(),
-                )
-                .ok_or("contract food check failed")?;
+            let units = crate::contracts::asset_stage::drawable_good(
+                &self.stages[place],
+                &self.state.places[place],
+                pop,
+                good,
+                &self.locks[place],
+                self.kept_grain(place, pop, good)?.as_ref(),
+                self.lots[place].as_deref(),
+            )
+            .ok_or("contract food check failed")?;
             if units > 0 {
                 let index = u32::try_from(good).map_err(|_| "invalid contract good")?;
                 foods.push((Resource::Good(index), units));
@@ -253,30 +253,30 @@ impl CloseoutHost for WorldAssets<'_> {
             Resource::Good(index) => {
                 let good = usize::try_from(index).map_err(|_| "invalid contract good")?;
                 let mut lots = self.lots[place].as_deref().cloned();
-                stage
-                    .draw_good_with_make(
-                        &mut assets,
-                        pop,
-                        good,
-                        u64::MAX,
-                        &self.locks[place],
-                        &self.made_locks[place],
-                        self.kept_grain(place, pop, good)?.as_ref(),
-                        lots.as_mut(),
-                    )
-                    .map(|(units, _)| units)
-            }
-            Resource::Herd(index) => stage
-                .draw_herd(
-                    self.rules,
+                crate::contracts::asset_stage::draw_good_with_make(
+                    &mut stage,
                     &mut assets,
                     pop,
-                    usize::try_from(index).map_err(|_| "invalid contract herd")?,
+                    good,
                     u64::MAX,
                     &self.locks[place],
+                    &self.made_locks[place],
+                    self.kept_grain(place, pop, good)?.as_ref(),
+                    lots.as_mut(),
                 )
-                .and_then(|taken| taken.heads().ok())
-                .map(|heads| heads.saturating_sub(self.heads_aside(payer, resource))),
+                .map(|(units, _)| units)
+            }
+            Resource::Herd(index) => crate::contracts::asset_stage::draw_herd(
+                &mut stage,
+                self.rules,
+                &mut assets,
+                pop,
+                usize::try_from(index).map_err(|_| "invalid contract herd")?,
+                u64::MAX,
+                &self.locks[place],
+            )
+            .and_then(|taken| taken.heads().ok())
+            .map(|heads| heads.saturating_sub(self.heads_aside(payer, resource))),
         }
         .ok_or("contract availability check failed")
     }
@@ -288,17 +288,16 @@ impl CloseoutHost for WorldAssets<'_> {
         };
         let species = usize::try_from(index).map_err(|_| "invalid contract herd")?;
         let (place, pop) = self.location(payer).ok_or("contract payer missing")?;
-        let taken = self.stages[place]
-            .clone()
-            .draw_herd(
-                self.rules,
-                &mut self.state.places[place].clone(),
-                pop,
-                species,
-                available,
-                &self.locks[place],
-            )
-            .ok_or("contract availability check failed")?;
+        let taken = crate::contracts::asset_stage::draw_herd(
+            &mut self.stages[place].clone(),
+            self.rules,
+            &mut self.state.places[place].clone(),
+            pop,
+            species,
+            available,
+            &self.locks[place],
+        )
+        .ok_or("contract availability check failed")?;
         Ok(taken.lots())
     }
 
@@ -370,7 +369,8 @@ fn settle_existing_owned<'a>(
         .copied()
         .filter(|(number, _)| next.records.contains_key(number))
         .collect();
-    next.end_forced_in_transaction(
+    crate::contracts::settlement_book::end_forced_in_transaction(
+        next,
         &mut staged,
         today,
         &remaining,
@@ -379,8 +379,15 @@ fn settle_existing_owned<'a>(
         rules.loan_duration,
     )?;
     release_settled_estates_in_transaction(&mut staged, next)?;
-    let closing = next.pay_due_in_transaction(&mut staged, today)?;
-    let ended = next.close_served_in_transaction(&mut staged, today, &closing, rules)?;
+    let closing =
+        crate::contracts::settlement_book::pay_due_in_transaction(next, &mut staged, today)?;
+    let ended = crate::contracts::term_end::close_served_in_transaction(
+        next,
+        &mut staged,
+        today,
+        &closing,
+        rules,
+    )?;
     Ok((staged, ended))
 }
 
@@ -425,7 +432,7 @@ pub(super) fn settle_pending_owned<'a>(
     loan_rate_pm: u16,
     loan_duration: u32,
 ) -> Result<(WorldAssets<'a>, BTreeSet<u64>), &'static str> {
-    let forced = book.pending_forced_ends(kinds, nearby)?;
+    let forced = crate::contracts::pending_forced_ends(book, kinds, nearby)?;
     let settled = settle_existing_owned(
         world,
         book,
@@ -461,7 +468,8 @@ pub fn run_due_stage(
     book.begin_year(today.year).map_err(fail)?;
     let mut assets = WorldAssets::new(rules, state, &book, now)
         .ok_or_else(|| fail("invalid ownership or estate snapshot"))?;
-    let closing = book.pay_due(&mut assets, today).map_err(fail)?;
+    let closing =
+        crate::contracts::settlement_book::pay_due(&mut book, &mut assets, today).map_err(fail)?;
     assets.state.contracts = book;
     *state = assets.state;
     Ok(closing)
@@ -500,10 +508,11 @@ pub fn run_due_and_close_stage(
     book.begin_year(today.year).map_err(fail)?;
     let mut assets = WorldAssets::new(rules, state, &book, now)
         .ok_or_else(|| fail("invalid ownership or estate snapshot"))?;
-    let closing = book
-        .pay_due_in_transaction(&mut assets, today)
-        .map_err(fail)?;
-    book.close_served_in_transaction(
+    let closing =
+        crate::contracts::settlement_book::pay_due_in_transaction(&mut book, &mut assets, today)
+            .map_err(fail)?;
+    crate::contracts::term_end::close_served_in_transaction(
+        &mut book,
         &mut assets,
         today,
         &closing,

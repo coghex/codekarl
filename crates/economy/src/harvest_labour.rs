@@ -1,9 +1,11 @@
 //! Harvest labour hiring and release.
 
-use super::{
-    BTreeMap, BTreeSet, BuildingState, ContractBook, DataError, EconomyState, LabourShift,
-    Population, Rules, Sex, SexCounts, missing_data,
-};
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::contract_data::LabourShift;
+use crate::contract_data::book::ContractBook;
+use crate::population::{Population, Sex};
+use crate::{BuildingState, DataError, EconomyState, Rules, SexCounts, missing_data};
 
 /// Whether `month` is a harvest labour month (August or September, CK-475 §4.3).
 #[must_use]

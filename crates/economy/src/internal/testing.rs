@@ -285,7 +285,7 @@ pub fn put_heads(
     species: usize,
     arriving: crate::herd_condition::HerdTransfer,
 ) -> Result<(), DataError> {
-    building.put_heads(rules, species, arriving).map(|_| ())
+    crate::herd_condition::put_heads(building, rules, species, arriving).map(|_| ())
 }
 
 /// The animals of each species that a building's morning plan slaughters.
@@ -444,6 +444,18 @@ pub fn fuel_floors(
     date: Date,
 ) -> Result<Vec<u128>, DataError> {
     crate::fuel::floor::floors(rules, place, quality, date)
+}
+
+/// The part of a good made to order that is begun and not whole yet.
+///
+/// # Errors
+/// Returns an error for an invalid saved fraction.
+pub fn begun(
+    work: &crate::to_order::ToOrder,
+    good: u32,
+    recipient: Option<u32>,
+) -> Result<ck_sim::exact_ratio::ExactRatio, DataError> {
+    crate::to_order::begun(work, good, recipient)
 }
 
 /// Decodes a saved `RecipeFraction` into an exact ratio.
@@ -741,7 +753,7 @@ pub fn add_boat_wear_day(
     record: &mut crate::LevelRecord,
     staffed: &ck_sim::exact_ratio::ExactRatio,
 ) {
-    record.add_boat_day(staffed);
+    crate::boat_wear::add_boat_day(record, staffed);
 }
 
 /// Returns total staffed places on a level record for `method`.
@@ -886,7 +898,7 @@ pub fn divide_lots(
     supply: &PlaceState,
     prices: &[u64],
 ) -> Result<crate::food_lots::FoodLots, DataError> {
-    crate::food_lots::FoodLots::divide(rules, supply, prices)
+    crate::food_lots::divide_lots(rules, supply, prices)
 }
 
 /// A household's units of a food in a building.

@@ -3,150 +3,51 @@
 //! Each movement calls one function here, on the path that commits it. The record is part of the building, so a noon that
 //! fails and is repeated rebuilds it with everything else.
 
+pub use crate::state_records::work::WorkshopEarnings;
 use crate::{
-    BuildingState, Canonical, CanonicalError, DataError, Date, PlaceState, Reader, Rules,
-    is_craft_workshop, missing_data, workshop_store::main_good_cost,
+    BuildingState, DataError, Date, PlaceState, Rules, is_craft_workshop, missing_data,
+    workshop_store::main_good_cost,
 };
 use ck_sim::exact_ratio::ExactRatio;
 
-/// Quarters a workshop is judged on.
-const YEAR_QUARTERS: usize = 4;
+fn add(earnings: &mut WorkshopEarnings, amount: i128) -> Result<(), DataError> {
+    earnings.running = i128::from(earnings.running)
+        .checked_add(amount)
+        .and_then(|total| i64::try_from(total).ok())
+        .ok_or_else(overflow)?;
+    Ok(())
+}
 
-/// A workshop's earnings by quarter, in milli-price units. Empty for every other building.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct WorkshopEarnings {
-    /// The running quarter so far.
-    running: i64,
-    /// The counted quarters, newest first; the ones not yet filled are zero.
-    quarters: [i64; YEAR_QUARTERS],
-    /// How many of `quarters` are filled.
-    filled: u8,
-    /// Whether the running quarter began on its first day. One that did not is thrown away at its end.
-    full: bool,
-    /// The units of the main good in the store when the running quarter began (CK-657).
+/// An empty record for a workshop that goes on with what is in its store.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn begin(rules: &Rules, building: &BuildingState) -> Result<WorkshopEarnings, DataError> {
+    Ok(WorkshopEarnings {
+        store: main_good_in_store(rules, building)?.0,
+        ..WorkshopEarnings::default()
+    })
+}
+
+/// Count the running quarter if it was full, with what its store of `store` units gained or lost at `cost_milli` each.
+fn close_quarter(
+    earnings: &mut WorkshopEarnings,
     store: u64,
-}
-
-impl WorkshopEarnings {
-    /// Whether four counted quarters sum to less than nothing.
-    pub fn loses(&self) -> bool {
-        usize::from(self.filled) == YEAR_QUARTERS
-            && self.quarters.iter().copied().map(i128::from).sum::<i128>() < 0
-    }
-
-    /// The running quarter, the counted quarters and how many of them are filled, and the store count.
-    #[cfg(any(test, feature = "test-fixtures"))]
-    pub(crate) fn figures(&self) -> (i64, [i64; YEAR_QUARTERS], u8, u64) {
-        (self.running, self.quarters, self.filled, self.store)
-    }
-
-    /// Constructs a `WorkshopEarnings` value for integration tests.
-    #[cfg(any(test, feature = "test-fixtures"))]
-    #[must_use]
-    pub fn test_new(quarters: [i64; 4], filled: u8, running: i64, full: bool, store: u64) -> Self {
-        Self {
-            running,
-            quarters,
-            filled,
-            full,
-            store,
-        }
-    }
-
-    /// Returns the running quarter figure for tests.
-    #[cfg(any(test, feature = "test-fixtures"))]
-    #[must_use]
-    pub fn test_running(&self) -> i64 {
-        self.running
-    }
-
-    /// Sets the running quarter figure for tests.
-    #[cfg(any(test, feature = "test-fixtures"))]
-    pub fn test_set_running(&mut self, value: i64) {
-        self.running = value;
-    }
-
-    /// Returns the counted quarters, filled count, and full-quarter flag for tests.
-    #[cfg(any(test, feature = "test-fixtures"))]
-    #[must_use]
-    pub fn test_quarters_state(&self) -> ([i64; 4], u8, bool) {
-        (self.quarters, self.filled, self.full)
-    }
-
-    fn add(&mut self, amount: i128) -> Result<(), DataError> {
-        self.running = i128::from(self.running)
-            .checked_add(amount)
-            .and_then(|total| i64::try_from(total).ok())
+    cost_milli: u64,
+) -> Result<(), DataError> {
+    if earnings.full {
+        let gained = (i128::from(store) - i128::from(earnings.store))
+            .checked_mul(i128::from(cost_milli))
             .ok_or_else(overflow)?;
-        Ok(())
+        add(earnings, gained)?;
+        earnings.quarters.rotate_right(1);
+        earnings.quarters[0] = earnings.running;
+        earnings.filled = (earnings.filled + 1).min(4);
     }
-
-    /// An empty record for a workshop that goes on with what is in its store.
-    ///
-    /// # Errors
-    /// Returns an error for a state that does not fit the rules.
-    pub fn begin(rules: &Rules, building: &BuildingState) -> Result<Self, DataError> {
-        Ok(Self {
-            store: main_good_in_store(rules, building)?.0,
-            ..Self::default()
-        })
-    }
-
-    /// Count the running quarter if it was full, with what its store of `store` units gained or lost at `cost_milli` each.
-    fn close_quarter(&mut self, store: u64, cost_milli: u64) -> Result<(), DataError> {
-        if self.full {
-            let gained = (i128::from(store) - i128::from(self.store))
-                .checked_mul(i128::from(cost_milli))
-                .ok_or_else(overflow)?;
-            self.add(gained)?;
-            self.quarters.rotate_right(1);
-            self.quarters[0] = self.running;
-            self.filled = (self.filled + 1).min(4);
-        }
-        self.running = 0;
-        self.full = true;
-        self.store = store;
-        Ok(())
-    }
-}
-
-impl Canonical for WorkshopEarnings {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        self.running.encode(out)?;
-        for quarter in &self.quarters {
-            quarter.encode(out)?;
-        }
-        self.filled.encode(out)?;
-        self.full.encode(out)?;
-        self.store.encode(out)
-    }
-
-    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        let running = i64::decode(input)?;
-        let mut quarters = [0; YEAR_QUARTERS];
-        for quarter in &mut quarters {
-            *quarter = i64::decode(input)?;
-        }
-        let filled = u8::decode(input)?;
-        if quarters
-            .iter()
-            .skip(usize::from(filled))
-            .any(|quarter| *quarter != 0)
-            || usize::from(filled) > YEAR_QUARTERS
-        {
-            return Err(CanonicalError::BadTag {
-                ty: "workshop earnings",
-                tag: filled,
-            });
-        }
-        Ok(Self {
-            running,
-            quarters,
-            filled,
-            full: bool::decode(input)?,
-            store: u64::decode(input)?,
-        })
-    }
+    earnings.running = 0;
+    earnings.full = true;
+    earnings.store = store;
+    Ok(())
 }
 
 fn overflow() -> DataError {
@@ -243,9 +144,10 @@ pub fn sold(
     if worth_milli == 0 || !keeps_record(building) || !is_product(rules, &building.kind, good) {
         return Ok(());
     }
-    building
-        .earnings
-        .add(i128::try_from(worth_milli).map_err(|_| overflow())?)
+    add(
+        &mut building.earnings,
+        i128::try_from(worth_milli).map_err(|_| overflow())?,
+    )
 }
 
 /// Units of a product an owner's household took home. Goods no household uses are not income.
@@ -311,9 +213,10 @@ pub fn payment(
             .map(worth)
             .sum::<u128>();
         let share = agreed_milli.checked_mul(own).ok_or_else(overflow)? / total;
-        building
-            .earnings
-            .add(i128::try_from(share).map_err(|_| overflow())?)?;
+        add(
+            &mut building.earnings,
+            i128::try_from(share).map_err(|_| overflow())?,
+        )?;
     }
     Ok(())
 }
@@ -370,7 +273,7 @@ pub(crate) fn materials(
     }
     for (good, (&units, &price)) in opened.iter().zip(prices_milli).enumerate() {
         if units > 0 && !is_product(rules, &building.kind, good) {
-            building.earnings.add(-value(units, price)?)?;
+            add(&mut building.earnings, -value(units, price)?)?;
         }
     }
     Ok(())
@@ -379,7 +282,7 @@ pub(crate) fn materials(
 /// Charge what hired workers earned in the month, whether it was paid or is still owed.
 pub(crate) fn wages(building: &mut BuildingState, earned_milli: u64) -> Result<(), DataError> {
     if keeps_record(building) {
-        building.earnings.add(-i128::from(earned_milli))?;
+        add(&mut building.earnings, -i128::from(earned_milli))?;
     }
     Ok(())
 }
@@ -388,7 +291,7 @@ pub(crate) fn wages(building: &mut BuildingState, earned_milli: u64) -> Result<(
 pub(crate) fn upkeep(building: &mut BuildingState, cost: &ExactRatio) -> Result<(), DataError> {
     if keeps_record(building) {
         let cost = i128::try_from(cost.round().to_integer()).map_err(|_| overflow())?;
-        building.earnings.add(-cost)?;
+        add(&mut building.earnings, -cost)?;
     }
     Ok(())
 }
@@ -406,7 +309,7 @@ pub(crate) fn close_quarters(
     for building in &mut place.buildings {
         if keeps_record(building) {
             let (store, cost) = main_good_in_store(rules, building)?;
-            building.earnings.close_quarter(store, cost)?;
+            close_quarter(&mut building.earnings, store, cost)?;
         }
     }
     Ok(())

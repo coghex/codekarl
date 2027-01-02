@@ -208,13 +208,13 @@ fn reserve_with(
     upkeep.extend(after);
     let mut groups = group::groups(rules, definition, building, year, prices)?;
     for purpose in &mut recipes {
-        if purpose.input.is_fresh_food(rules) {
+        if crate::supply::is_fresh_food(&purpose.input, rules) {
             purpose.target = ExactRatio::ZERO;
         }
     }
     for alternative in groups.iter_mut().flat_map(|group| &mut group.recipes) {
         let requirements = &mut alternative.requirements;
-        requirements.retain(|requirement| !requirement.input.is_fresh_food(rules));
+        requirements.retain(|requirement| !crate::supply::is_fresh_food(&requirement.input, rules));
     }
     let mut free = stock.to_vec();
     let mut pantry = vec![ExactRatio::ZERO; stock.len()];
@@ -496,7 +496,7 @@ pub fn craft_lacks(
     }
     let mut whole = vec![0; usable.len()];
     let plan = group::plan(rules, building, prices, &mut whole, usable, &group)?;
-    Ok(group.choice(&plan))
+    Ok(group::choice_of(&group, &plan))
 }
 
 /// The units of `goods` that the boats and the repairs of a building lack for thirty days, past what it holds itself and what its month

@@ -99,7 +99,10 @@ fn storehouse_estate_ownership_locks_only_the_communal_account() {
     let mut with_private = place.clone();
     crate::swap_tests::account(&mut with_private, house, 0, oats, 4);
     let mut both = EstateHold::capture(&with_private, 0, &shares, &BTreeMap::new()).unwrap();
-    assert_eq!(both.draw_good(&mut with_private, good, 6), Some(6));
+    assert_eq!(
+        estate_locks::draw_held_good(&mut both, &mut with_private, good, 6),
+        Some(6)
+    );
     let both_accounts = with_private.buildings[house]
         .storehouse_accounts
         .as_ref()
@@ -113,12 +116,18 @@ fn storehouse_estate_ownership_locks_only_the_communal_account() {
         (0, 3, 15)
     );
     assert_eq!(with_private.buildings[house].stock[oats], 18);
-    assert_eq!(hold.draw_good(&mut place, good, 10), Some(5));
+    assert_eq!(
+        estate_locks::draw_held_good(&mut hold, &mut place, good, 10),
+        Some(5)
+    );
     let accounts = place.buildings[house].storehouse_accounts.as_ref().unwrap();
     assert_eq!(accounts.communal[oats], 0);
     assert_eq!(accounts.pops[1][oats], 15);
     assert_eq!(place.buildings[house].stock[oats], 15);
-    assert_eq!(hold.draw_good(&mut place, good, 1), Some(0));
+    assert_eq!(
+        estate_locks::draw_held_good(&mut hold, &mut place, good, 1),
+        Some(0)
+    );
 }
 
 #[test]

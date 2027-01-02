@@ -467,7 +467,7 @@ impl Grass {
     /// All that a group of so many heads has on the day.
     fn meal(&self, home: Home, species: usize, heads: u64, own: &ExactRatio) -> Meal {
         let common = self.common(home, species);
-        Meal::of(heads, own, common, self.stored.get(&(home, species)))
+        crate::herd_condition::meal_of(heads, own, common, self.stored.get(&(home, species)))
     }
 
     /// What the herds find on common ground, by building and species, or nothing where none finds any.
@@ -730,9 +730,13 @@ pub(crate) fn feed(
         }
         for (species, own) in own.iter().enumerate() {
             let meal = grass.meal(Home::Building(index), species, building.herds[species], own);
-            let dead = eat(building.herd(rules, species)?, meal, today)?;
+            let dead = eat(
+                crate::herd_condition::herd_of(building, rules, species)?,
+                meal,
+                today,
+            )?;
             if dead > 0 {
-                building.clear_empty_herd(species);
+                crate::herd_condition::clear_empty_herd(building, species);
                 hunger.starved[species] += dead;
                 hunger.herds.push((index, species));
             }
@@ -748,7 +752,11 @@ pub(crate) fn feed(
                 pop: job.pop as usize,
             };
             let meal = grass.meal(home, species, job.animals[species], own);
-            hunger.held[species] += eat(job.herd(rules, species), meal, today)?;
+            hunger.held[species] += eat(
+                crate::herd_condition::herd_of_job(job, rules, species),
+                meal,
+                today,
+            )?;
         }
     }
     for (index, (team, own)) in place

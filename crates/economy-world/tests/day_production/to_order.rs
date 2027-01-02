@@ -223,7 +223,8 @@ fn a_whole_day_puts_the_bags_and_sacks_in_the_store_and_a_poor_mill_is_slower() 
             to_order_finished_is_empty(&recipes.to_order) && recipes.to_order.orders.is_empty()
         );
         let bags = ledger.produced[barley as usize];
-        let begun = recipes.to_order.begun(barley, Some(0)).unwrap();
+        let begun =
+            ck_economy::internal::testing::begun(&recipes.to_order, barley, Some(0)).unwrap();
         let bushels = (ExactRatio::from(bags) + begun) / ExactRatio::from(5_u64);
         // Each bushel leaves 700 thousandths of a sack.
         let part = recipes.output_milli.get("husks").copied().unwrap_or(0);

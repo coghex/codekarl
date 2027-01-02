@@ -67,7 +67,7 @@ fn ck895_the_owners_of_a_barn_are_reckoned_again_after_a_deal_of_one() {
             }
             // The mill still has its four bushels of the third home's share, when the barn is divided again.
             if flour > 0 {
-                let again = crate::food_lots::FoodLots::divide(
+                let again = crate::food_lots::divide_lots(
                     &case.rules,
                     &done.places[0],
                     &case.place.prices_milli,

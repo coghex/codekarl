@@ -5,27 +5,15 @@
 
 use ck_sim::exact_ratio::ExactRatio as Q;
 
+pub use crate::method_rules::salts;
+pub use crate::rules_data::GOOD;
+pub use crate::rules_data::good;
 use crate::{
-    BuildingState, BuildingType, DataError, JobPool, Method, PlaceState, Recipe, Rules,
+    BuildingState, BuildingType, DataError, JobPool, PlaceState, Recipe, Rules,
     contracts::{PlaceEstateLocks, Resource},
     fractions::Fraction,
     missing_data, workshop_store,
 };
-
-/// What the work makes.
-pub const GOOD: &str = "salted_meat";
-
-/// Whether the levels of a method salt meat.
-#[must_use]
-pub fn salts(method: &Method) -> bool {
-    method.id == "meat_salting"
-}
-
-/// The place of salted meat among the goods, if the rules have it.
-#[must_use]
-pub fn good(rules: &Rules) -> Option<usize> {
-    rules.goods.iter().position(|good| good.id == GOOD)
-}
 
 /// The pounds of salted meat that a batch makes.
 fn pounds_a_batch(recipe: &Recipe) -> Option<Q> {

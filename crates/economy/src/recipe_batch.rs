@@ -3,16 +3,8 @@
 use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::BigInt;
 
+pub use crate::state_records::supply::Requirement;
 use crate::{DataError, Rules, fuel, missing_data, recipe, supply};
-
-/// One direct or class input's exact normalized units per batch.
-#[derive(Clone, Debug)]
-pub struct Requirement {
-    /// Good or class and its method-specific qualities.
-    pub input: supply::Input,
-    /// Quantity of this input per batch.
-    pub per_batch: ExactRatio,
-}
 
 /// A pooled batch decision, before output attribution to level records.
 #[derive(Clone, Debug, PartialEq, Eq)]
