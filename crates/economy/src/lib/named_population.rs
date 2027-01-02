@@ -2,10 +2,9 @@
 
 use super::{
     BTreeMap, BuildingState, DataError, EconomyState, PlaceState, PopGenetics, PopState, Rules,
-    births, building_condition, building_job_pools, contracts, deaths, food_energy,
-    last_person_assets::AssetUndo, missing_data, place_deaths, population, population_transfer,
-    resolve_place_ownership, security, staged_assets, transfer_last_work, transfer_wage_claims,
-    weight,
+    births, building_job_pools, contracts, deaths, food_energy, last_person_assets::AssetUndo,
+    missing_data, place_deaths, population, population_transfer, resolve_place_ownership, security,
+    staged_assets, transfer_last_work, transfer_wage_claims, weight,
 };
 
 /// How the goods of a named person go along when they join another pop. The meals decide where goods that find no room go, so the crate of
@@ -547,7 +546,7 @@ impl EconomyState {
         };
         let staged_maintenance = if let Some((id, book)) = &estate {
             let mut staged = place_state.clone();
-            building_condition::apply_estate_capture(&mut staged, book, *id)
+            crate::contract_data::locks::apply_estate_capture(&mut staged, book, *id)
                 .map_err(|problem| missing_data("contracts.estate".into(), problem))?;
             Some(staged)
         } else {

@@ -9,9 +9,10 @@ use ck_economy::fixtures::{daily_accounting_fixture, tiny_rules};
 use ck_economy::internal::consumption::state_records::{body as clothing, work as boat_wear};
 use ck_economy::{
     BuildingForm, Digging, LevelRecords, LocalTools, MATURE_PAYDAYS, PlaceTrade, PopGenetics,
-    RecipeState, StorehouseAccounts, births, building_condition, cold, deaths, disease, food_plan,
-    good_market, population, security, upkeep, weight, workshop_earnings,
+    RecipeState, StorehouseAccounts, births, cold, deaths, disease, food_plan, good_market,
+    population, security, weight, workshop_earnings,
 };
+use ck_economy_herds_upkeep::{building_condition, upkeep};
 use ck_economy_production::supply;
 use std::collections::BTreeMap;
 

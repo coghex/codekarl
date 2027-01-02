@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use ck_economy::internal::trade_tests::{ensure_pop, leave_allowance};
-use ck_economy::{building_condition, deaths, place_disease};
+use ck_economy::{deaths, place_disease};
+use ck_economy_herds_upkeep::building_condition;
 use ck_sim::{Canonical, GameTime};
 
 use crate::fixtures::{

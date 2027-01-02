@@ -29,6 +29,8 @@ use crate::Rules;
 use crate::TradeCounters;
 use crate::WAGE_HISTORY_MONTHS;
 #[cfg(any(test, feature = "test-fixtures"))]
+pub mod animal_groups;
+#[cfg(any(test, feature = "test-fixtures"))]
 pub mod bone_boiling;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod building_materials;
@@ -742,7 +744,7 @@ pub fn shipped_scenario() -> crate::ScenarioEconomy {
 #[cfg(any(test, feature = "test-fixtures"))]
 /// So many grams of a good lying open, with the part of a tick that they have lost.
 pub fn lying(rules: &Rules, good: usize, grams: u64, age: u128) -> crate::stored_feed::OpenFeed {
-    let ticks = u128::from(grams) * crate::stored_feed::ration::TICKS_PER_G;
+    let ticks = u128::from(grams) * crate::state_records::herds::TICKS_PER_G;
     assert!(rules.goods[good].weight_g > 0);
     let mut feed = crate::stored_feed::OpenFeed::default();
     feed.set(u32::try_from(good).unwrap(), ticks.try_into().unwrap(), age);

@@ -2,21 +2,8 @@
 //!
 //! Each function here makes one call of the function that it is named after, with the same arguments, or reads or sets one field.
 
+use crate::PopType;
 use crate::contracts::{ContractBook, TermCarry};
-use crate::{DataError, PlaceState, PopType, Rules};
-
-/// Carries out the repair that a building has planned.
-///
-/// # Errors
-/// Returns an error for a plan that does not fit the building's stock.
-pub fn commit_repair_building(
-    rules: &Rules,
-    place: &mut PlaceState,
-    book: &ContractBook,
-    building_index: usize,
-) -> Result<Vec<u64>, DataError> {
-    crate::building_condition::commit_repair_building(rules, place, book, building_index)
-}
 
 /// The satisfaction that needs, status and security lead to.
 #[must_use]

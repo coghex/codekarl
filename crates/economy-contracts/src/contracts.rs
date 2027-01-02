@@ -25,12 +25,12 @@ mod world_assets;
 mod world_settlement;
 
 pub use crate::animal_lots::{AnimalLot, Arrivals, Stand};
-pub use crate::herd_condition::HerdTransfer;
 pub use asset_stage::HerdReceipt;
 pub use asset_stage::PlaceAssetStage;
 pub use asset_stage::Receipt;
 pub use asset_stage::StageAllowances;
 pub use asset_stage::estate_lock;
+pub use ck_economy::herd_condition::HerdTransfer;
 
 pub use closeout::ClosedDirection;
 pub use closeout::CloseoutHost;

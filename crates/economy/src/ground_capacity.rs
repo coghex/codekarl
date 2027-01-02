@@ -49,13 +49,17 @@ impl Usage {
 }
 
 /// What a place's levels claim of its own land: fertility in thousandths and cells cut, by terrain.
-pub(crate) struct GroundUse {
-    pub(crate) fertility: BTreeMap<String, u64>,
-    pub(crate) cells: BTreeMap<String, u64>,
+pub struct GroundUse {
+    /// Thousandths of fertility in use, by terrain.
+    pub fertility: BTreeMap<String, u64>,
+    pub cells: BTreeMap<String, u64>,
 }
 
 /// What the standing levels of a place claim of its own land.
-pub(crate) fn ground_use(rules: &Rules, place: &PlaceState) -> Result<GroundUse, DataError> {
+///
+/// # Errors
+/// Returns an error for levels that do not fit the rules.
+pub fn ground_use(rules: &Rules, place: &PlaceState) -> Result<GroundUse, DataError> {
     let usage = Usage::new(rules, place)?;
     Ok(GroundUse {
         fertility: usage.by_ground,

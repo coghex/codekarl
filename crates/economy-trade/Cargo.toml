@@ -7,11 +7,12 @@ publish.workspace = true
 
 [features]
 # What tests of the crates above take of this one. Only [dev-dependencies] may enable it.
-test-fixtures = ["ck-economy-consumption/test-fixtures", "ck-economy-hiring/test-fixtures", "ck-economy-market/test-fixtures", "ck-economy-production/test-fixtures", "ck-economy/test-fixtures"]
+test-fixtures = ["ck-economy-consumption/test-fixtures", "ck-economy-herds-upkeep/test-fixtures", "ck-economy-hiring/test-fixtures", "ck-economy-market/test-fixtures", "ck-economy-production/test-fixtures", "ck-economy/test-fixtures"]
 
 [dependencies]
 ck-economy = { path = "../economy" }
 ck-economy-consumption = { path = "../economy-consumption" }
+ck-economy-herds-upkeep = { path = "../economy-herds-upkeep" }
 ck-economy-hiring = { path = "../economy-hiring" }
 ck-economy-market = { path = "../economy-market" }
 ck-economy-production = { path = "../economy-production" }
@@ -23,6 +24,7 @@ rayon = "1"
 [dev-dependencies]
 ck-economy = { path = "../economy", features = ["legacy-hunger", "test-fixtures"] }
 ck-economy-consumption = { path = "../economy-consumption", features = ["test-fixtures"] }
+ck-economy-herds-upkeep = { path = "../economy-herds-upkeep", features = ["test-fixtures"] }
 ck-economy-hiring = { path = "../economy-hiring", features = ["test-fixtures"] }
 ck-economy-market = { path = "../economy-market", features = ["test-fixtures"] }
 ck-economy-production = { path = "../economy-production", features = ["test-fixtures"] }

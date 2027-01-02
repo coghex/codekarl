@@ -1,11 +1,11 @@
 //! Manure that dries through a save, and the records a load refuses.
 
-use ck_economy::internal::consumption_tests;
 use ck_economy::internal::consumption_tests::drying_parts;
 use ck_economy::internal::consumption_tests::herds::{BUNDLE, DRYING_DAYS};
 use ck_economy::internal::opening::Drying;
 use ck_economy::{EconomyState, Rules, rehydrate_market_prices};
 use ck_economy_consumption::fixtures::manure_days::{HERDERS, day, farm, from_october, rules};
+use ck_economy_herds_upkeep::internal::consumption_tests;
 use ck_economy_production::internal::opening_replay::check_recipe_state;
 use ck_economy_world::fixtures::flatten_pasture;
 use ck_economy_world::fixtures::manure_rates::without_manure;

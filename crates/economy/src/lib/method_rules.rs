@@ -263,7 +263,9 @@ impl Method {
 }
 
 /// A tenth of a tool a year for each worker, where the data say nothing else.
-pub(crate) const fn worker_tools_milli() -> u64 {
+#[inline]
+#[must_use]
+pub const fn worker_tools_milli() -> u64 {
     100
 }
 

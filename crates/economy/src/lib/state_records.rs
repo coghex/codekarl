@@ -6,6 +6,10 @@ pub(crate) mod culture;
 pub(crate) mod evening;
 #[path = "state_records/spoilage.rs"]
 pub(crate) mod spoilage;
+#[path = "state_records/status.rs"]
+pub(crate) mod status;
+#[path = "state_records/upkeep.rs"]
+pub(crate) mod upkeep;
 
 #[path = "state_records/births.rs"]
 pub(crate) mod births;

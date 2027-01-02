@@ -18,6 +18,9 @@ use ck_economy::*;
     )
 )]
 use ck_economy_consumption::internal::opening::*;
+use ck_economy_herds_upkeep::{building_footprint, max_buildable_m2};
+#[cfg(test)]
+use ck_economy_herds_upkeep::{herd_condition, stored_feed};
 #[cfg_attr(
     not(test),
     expect(
@@ -71,7 +74,7 @@ pub mod internal;
 pub mod fixtures;
 
 mod building_condition {
-    pub(crate) use ck_economy::building_condition::*;
+    pub(crate) use ck_economy_herds_upkeep::building_condition::*;
 }
 mod clientship {
     pub(crate) use ck_economy_contracts::clientship::*;
@@ -133,7 +136,7 @@ mod spoilage {
     pub(crate) use ck_economy::spoilage::*;
 }
 mod status {
-    pub(crate) use ck_economy::internal::opening::status::*;
+    pub(crate) use ck_economy_herds_upkeep::internal::opening::status::*;
 }
 mod supply {
     pub(crate) use ck_economy_production::internal::opening::supply::*;

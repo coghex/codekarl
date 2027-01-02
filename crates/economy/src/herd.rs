@@ -6,8 +6,9 @@ use num_bigint::BigInt;
 use crate::{DataError, missing_data};
 
 /// The parts of one birth and of one death that the monthly step carries on.
-pub(crate) const BIRTH: u64 = 1_000_000_000_000;
-pub(crate) const DEATH: u64 = 12_000;
+pub const BIRTH: u64 = 1_000_000_000_000;
+/// The parts of one death that the monthly step carries on.
+pub const DEATH: u64 = 12_000;
 
 /// A month of one herd: its animals, their room and rates, the care they get, and what last month's birth and death left over.
 pub struct Step<'a> {

@@ -5,8 +5,6 @@ pub(crate) mod surplus;
 pub use crate::ledger_ops::fuel_holding;
 pub use crate::ledger_ops::fuel_year_need;
 pub use crate::ledger_ops::fuel_year_target;
-#[cfg(test)]
-pub(crate) use crate::rules_data::cheapest_class_member;
 pub use crate::rules_data::class_ranking;
 pub use crate::rules_data::compare_effective_rate;
 #[cfg(any(test, feature = "test-fixtures"))]

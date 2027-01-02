@@ -7,6 +7,7 @@
 )]
 
 pub mod fuel_market;
+pub mod herd_swaps;
 pub mod own_shops;
 
 #[cfg(test)]

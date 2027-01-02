@@ -45,27 +45,3 @@ fn authored_empty_barn_starts_with_an_owner_keeper_and_granary_needs_owner() {
         "places.test.storage.3"
     );
 }
-
-#[test]
-fn storage_footprints_contribute_to_place_land_use() {
-    let rules = shipped_rules();
-    let mut pops = place(&rules, 1).pops;
-    pops[0].kind = "noble".into();
-    let barn = StorageStart {
-        kind: "barn".into(),
-        levels: 2,
-        owner_type: "noble".into(),
-        method: "drystone".into(),
-    };
-    let granary = StorageStart {
-        kind: "granary".into(),
-        levels: 5,
-        owner_type: "noble".into(),
-        method: "raised_timber".into(),
-    };
-    let buildings = [
-        opening_storage(&rules, &pops, &barn, "test", 0).unwrap(),
-        opening_storage(&rules, &pops, &granary, "test", 1).unwrap(),
-    ];
-    assert_eq!(building_footprint(&rules, &buildings).unwrap(), 300);
-}

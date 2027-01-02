@@ -148,7 +148,9 @@ impl TerrainClaims {
     }
 
     /// What the claims leave of the fertility, times the cells.
-    pub(crate) fn unclaimed(&self) -> u128 {
+    #[inline]
+    #[must_use]
+    pub fn unclaimed(&self) -> u128 {
         let cells = u128::from(self.cells);
         let uncut = cells.saturating_sub(self.extraction_cells.into());
         (u128::from(self.fertility) * uncut).saturating_sub(u128::from(self.used_fertility) * cells)

@@ -1,6 +1,6 @@
 //! What the moves of workers in `ck-economy-consumption` read of the private parts of this crate. Only tests make these moves, so it is in no production build.
 
-pub use ck_economy::internal::consumption_tests::*;
+pub use ck_economy_herds_upkeep::internal::consumption_tests::*;
 /// What tests call of the module of this name.
 pub mod church_light {
     /// The units of a good that fill what a church's month of light lacks.

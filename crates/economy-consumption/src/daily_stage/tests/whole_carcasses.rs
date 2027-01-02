@@ -163,7 +163,8 @@ fn ck886_the_animals_left_after_the_final_cut_are_fed_once_and_milked_in_their_c
     let book = ck_economy::contracts::ContractBook::default();
     let places = std::slice::from_ref(&grazed);
     let part = [(&*grazed.id, "pasture", 400)];
-    let access = ck_economy::grazing::GrazingAccess::new(&rules, places, part).unwrap();
+    let access =
+        ck_economy_herds_upkeep::grazing::GrazingAccess::new(&rules, places, part).unwrap();
     let milk = |plan: &BuildingMorning| {
         let made = plan.milk_nominal.iter().flat_map(|levels| levels.values());
         made.filter_map(|goods| goods.get("cow_milk"))
@@ -179,9 +180,10 @@ fn ck886_the_animals_left_after_the_final_cut_are_fed_once_and_milked_in_their_c
         let (mut morning, _) = slowed(&rules, &mut place, &[&speed]);
         let healthy = milk(&morning.plans[0]);
         let room = ck_economy::herd_rooms(&rules, &place.buildings[0]).unwrap();
-        let grass =
-            ck_economy::internal::trade_tests::grazing::allot(&rules, ground, date, &access)
-                .unwrap();
+        let grass = ck_economy_herds_upkeep::internal::trade_tests::grazing::allot(
+            &rules, ground, date, &access,
+        )
+        .unwrap();
         // Nothing that an animal could eat lies in any store.
         let none = vec![vec![0; rules.goods.len()]; place.buildings.len()];
         let prices = place.prices_milli.clone();
@@ -208,10 +210,14 @@ fn ck886_the_animals_left_after_the_final_cut_are_fed_once_and_milked_in_their_c
         saved.places[0] = place;
         let loaded = crate::EconomyState::from_bytes(&saved.to_bytes().unwrap()).unwrap();
         let mut place = loaded.places[0].clone();
-        let grass =
-            ck_economy::internal::trade_tests::grazing::allot(&rules, &place, date, &access)
-                .unwrap();
-        ck_economy::internal::consumption::grazing::feed(&rules, &mut place, &grass, date).unwrap();
+        let grass = ck_economy_herds_upkeep::internal::trade_tests::grazing::allot(
+            &rules, &place, date, &access,
+        )
+        .unwrap();
+        ck_economy_herds_upkeep::internal::consumption::grazing::feed(
+            &rules, &mut place, &grass, date,
+        )
+        .unwrap();
         assert_eq!(place, loaded.places[0]);
     }
 }

@@ -10,7 +10,7 @@ fn daily_path_samples_at_the_first_and_keeps_the_snapshot_mid_month() {
     place.pops[0].culture = "ulaid".into();
     prepare_test_people(&mut place);
     let mut expected = place.clone();
-    ck_economy::internal::status::sample_place(
+    ck_economy_herds_upkeep::internal::status::sample_place(
         &rules,
         &mut expected,
         &contracts::ContractBook::default(),

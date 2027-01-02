@@ -69,7 +69,9 @@ fn keeps_record(building: &BuildingState) -> bool {
 }
 
 /// Whether a craft workshop of this kind can make the good by any of its methods.
-pub(crate) fn is_product(rules: &Rules, kind: &str, good: usize) -> bool {
+#[inline]
+#[must_use]
+pub fn is_product(rules: &Rules, kind: &str, good: usize) -> bool {
     is_craft_workshop(kind) && makes(rules, kind, good)
 }
 
@@ -295,7 +297,10 @@ pub fn wages(building: &mut BuildingState, earned_milli: u64) -> Result<(), Data
 }
 
 /// Charge a month's structural upkeep, rounded once, half away from zero.
-pub(crate) fn upkeep(building: &mut BuildingState, cost: &ExactRatio) -> Result<(), DataError> {
+///
+/// # Errors
+/// Returns an error for a cost that is too large to count.
+pub fn upkeep(building: &mut BuildingState, cost: &ExactRatio) -> Result<(), DataError> {
     if keeps_record(building) {
         let cost = i128::try_from(cost.round().to_integer()).map_err(|_| overflow())?;
         add(&mut building.earnings, -cost)?;

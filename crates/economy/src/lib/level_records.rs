@@ -8,7 +8,7 @@ use std::{
 use crate::LevelRecord;
 use crate::construction_rules::BuildingType;
 use crate::core_errors::DataError;
-use crate::herd_capacity::herd_supplies;
+use crate::herd_rules::herd_supplies;
 use crate::method_rules::Method;
 use crate::rules_data::{Rules, missing_data};
 use crate::{bigint, land_claims};

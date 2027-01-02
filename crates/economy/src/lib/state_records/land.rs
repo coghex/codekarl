@@ -1,6 +1,7 @@
 //! The land of a place, and the ground beyond it that it may use.
 
 use crate::core_errors::DataError;
+use crate::method_rules::Method;
 use crate::rules_data::{Rules, missing_data};
 use crate::state_records::moves::SavedOreClaim;
 use serde::Deserialize;
@@ -465,7 +466,7 @@ impl OutsideGround {
     /// The ground a method takes whole cells of beyond the place's land, and how far it reaches.
     /// Pig keeping takes a forest's fertility and no cells, so it reaches none.
     #[must_use]
-    pub fn reach_of(&self, method: &crate::Method) -> Option<(CutGround, OutsideReach)> {
+    pub fn reach_of(&self, method: &Method) -> Option<(CutGround, OutsideReach)> {
         method.cells_per_level?;
         let ground = CutGround::named(&method.resource)?;
         let reach = match ground {
@@ -716,19 +717,22 @@ pub struct AcrossWater {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Commons {
     /// Cells alike in terrain, in the places that reach them and in whose weather they have, added up.
-    pub(crate) rows: Vec<Row>,
+    pub rows: Vec<Row>,
     /// The row and the fertility of each cell, by its index on the map.
-    pub(crate) cells: BTreeMap<u32, (u32, u16)>,
+    pub cells: BTreeMap<u32, (u32, u16)>,
 }
 
+/// Ground of one terrain that the same places reach.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Row {
-    pub(crate) terrain: String,
+pub struct Row {
+    /// The terrain of its cells.
+    pub terrain: String,
     /// The places that reach it, in the order of their ids.
-    pub(crate) places: Vec<String>,
+    pub places: Vec<String>,
     /// The place whose weather it has: the nearest, or the first by id among equals.
-    pub(crate) weather: String,
-    pub(crate) fertility_pm: u64,
+    pub weather: String,
+    /// The fertility of its cells in sum, in thousandths.
+    pub fertility_pm: u64,
 }
 
 /// Plain, derived cell counts supplied by the map adapter.
@@ -830,4 +834,78 @@ pub fn mean_fertility(land: &LandCounts) -> Result<u16, DataError> {
         .try_fold(0_u64, |sum, value| sum.checked_add(*value))
         .ok_or_else(|| missing_data("map fertility".to_owned(), "fertility sum overflow"))?;
     mean_pm(total, land.fertile_cells)
+}
+
+/// Whether a water method may exist at this place. Water is never allocated.
+#[must_use]
+pub fn water_access(land: &LandCounts, method: &str) -> bool {
+    match method {
+        "sea_fishing" | "salt_boiling" => land.sea > 0,
+        "river_fishing" => land.lake > 0 || land.river,
+        "shore_gathering" => land.shore > 0,
+        "seabird_fowling" => land.cliff > 0 || land.marine_island,
+        "pond_fishing" => false,
+        _ => true,
+    }
+}
+
+/// The kind of ground with room for a level where it yields most, or for a herd grazes best.
+///
+/// `land` holds the room that is left and `quality` the map's figures, which the room taken does not change.
+#[must_use]
+pub fn choose_terrain(
+    rules: &Rules,
+    method: &Method,
+    land: &LandCounts,
+    fertility_needed: u64,
+    quality: &FarmlandQuality,
+) -> Option<String> {
+    let mut best: Option<(u128, usize, String)> = None;
+    for (index, terrain) in rules.terrain_order.iter().enumerate() {
+        if method.herding.is_some() && !method.herding_terrain.contains(terrain) {
+            continue;
+        }
+        if land.fertility_pm.get(terrain).copied().unwrap_or(0) < fertility_needed {
+            continue;
+        }
+        let suitability = rules.suitability.get(terrain);
+        let score = if let Some(species) = &method.herding {
+            u128::from(
+                rules
+                    .grazing
+                    .get(terrain)
+                    .and_then(|values| values.get(species))
+                    .copied()
+                    .unwrap_or(0),
+            ) * 1000
+        } else {
+            method
+                .score_share_pm
+                .iter()
+                .fold(0_u128, |sum, (good, share)| {
+                    let good_suit = suitability
+                        .and_then(|values| values.get(good))
+                        .copied()
+                        .unwrap_or_else(|| {
+                            suitability
+                                .and_then(|values| values.get(&method.suitability))
+                                .copied()
+                                .unwrap_or(0)
+                        });
+                    sum + u128::from(*share) * u128::from(good_suit)
+                })
+                * if method.resource == "usable_land" {
+                    u128::from(quality.on(Some(terrain)))
+                } else {
+                    1
+                }
+        };
+        if best
+            .as_ref()
+            .is_none_or(|(old, old_index, _)| score > *old || (score == *old && index < *old_index))
+        {
+            best = Some((score, index, terrain.clone()));
+        }
+    }
+    best.map(|(_, _, terrain)| terrain)
 }

@@ -2,7 +2,7 @@
 
 pub use crate::live_caps::LiveCaps;
 pub use crate::start_formulas::{fuel_credit, opening_output_for_records};
-pub use ck_economy::internal::consumption::*;
+pub use ck_economy_herds_upkeep::internal::consumption::*;
 
 /// The lamps of churches.
 pub mod church_light {

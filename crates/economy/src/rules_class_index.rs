@@ -479,8 +479,10 @@ impl Rules {
                 .is_some_and(|good| good.category == "fuel")
     }
 
+    /// What one unit of a good gives to the class of tools.
     #[inline]
-    pub(crate) fn tools_supply(&self, good_index: usize) -> u128 {
+    #[must_use]
+    pub fn tools_supply(&self, good_index: usize) -> u128 {
         let index = self.class_index();
         if index.matches_goods(self) {
             return index.tools_supply.get(good_index).copied().unwrap_or(0);
@@ -563,9 +565,9 @@ impl Rules {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
 
-    use crate::{building_condition, fuel};
+    use crate::fuel;
 
     fn collect_category(rules: &crate::Rules, class: &str) -> Vec<(usize, u128)> {
         let mut out = Vec::new();
@@ -672,59 +674,6 @@ mod tests {
         assert_eq!(fuel::fuel_holding(&rules, &stock, 0).unwrap(), 0);
         assert!(rules.building_def(&last_building_id).is_none());
         assert!(rules.building_def("replacement_building").is_some());
-    }
-
-    #[test]
-    fn class_index_matches_direct_scan_for_all_categories_and_building_classes() {
-        let rules = crate::fixtures::rules();
-        let prices: Vec<u64> = rules.goods.iter().map(|g| g.base_price).collect();
-        let mut classes = BTreeSet::from([
-            "fuel".to_owned(),
-            "tools".to_owned(),
-            "wood".to_owned(),
-            "stone".to_owned(),
-            "cordage".to_owned(),
-            "container".to_owned(),
-            "nonexistent_class".to_owned(),
-        ]);
-        for class in rules.building_class_values.keys() {
-            classes.insert(class.clone());
-        }
-        for class in &classes {
-            let expected_cat: Vec<(usize, u128)> = rules
-                .goods
-                .iter()
-                .enumerate()
-                .filter_map(|(i, g)| {
-                    let s = g.category_supplied(class, 1);
-                    (s != 0).then_some((i, s))
-                })
-                .collect();
-            assert_eq!(collect_category(&rules, class), expected_cat);
-
-            let expected_bldg: Vec<(usize, u128)> = rules
-                .goods
-                .iter()
-                .enumerate()
-                .filter_map(|(i, g)| {
-                    let s = building_condition::building_class_supply(&rules, g, class);
-                    (s != 0).then_some((i, s))
-                })
-                .collect();
-            assert_eq!(collect_building_class(&rules, class), expected_bldg);
-
-            let ranked =
-                fuel::class_ranking(&rules, &prices, class, &BTreeMap::new(), false).unwrap();
-            let cheapest =
-                fuel::cheapest_class_member(&rules, &prices, class, &BTreeMap::new()).unwrap();
-            assert_eq!(cheapest.map(|(i, _)| i), ranked.first().copied());
-
-            let bldg_ranked =
-                building_condition::building_class_ranking(&rules, &prices, class).unwrap();
-            let bldg_cheapest =
-                building_condition::cheapest_building_class_member(&rules, &prices, class).unwrap();
-            assert_eq!(bldg_cheapest.map(|(i, _)| i), bldg_ranked.first().copied());
-        }
     }
 
     #[test]

@@ -8,7 +8,6 @@ use super::*;
 
 use crate::swap_tests::herd_rules;
 use ck_economy::fixtures::good;
-use ck_economy_consumption::fixtures::spare;
 
 // These tests isolate funding and ownership from structural-material rows.
 fn no_structural_materials(rules: &mut Rules) {
@@ -93,121 +92,6 @@ fn ck454_price_and_exchange_books_share_partly_funded_building_salt() {
         book.funded
     );
     assert_eq!(orders.buy_units[salt], 1);
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The witness follows funding, market routing, upkeep and reload."
-)]
-fn ck499_full_storehouse_buys_and_uses_communal_upkeep() {
-    let mut rules = crate::fixtures::rules();
-    let house_kind = rules
-        .buildings
-        .iter_mut()
-        .find(|kind| kind.id == "storehouse")
-        .unwrap();
-    house_kind.market_capacity_ml_per_unit = 1_000_000_000;
-    house_kind.market_capacity_g_per_unit = 1_000_000_000;
-    let oats = good(&rules, "oats");
-    let barley = good(&rules, "barley");
-    let straw = good(&rules, "straw");
-    let iron = good(&rules, "iron_tools");
-    let mut place = crate::fixtures::place(&rules, 2);
-    let house = crate::swap_tests::storehouse(&rules, &mut place);
-    place.buildings[house].method_levels = vec![1, 0, 0];
-    place.buildings[house].units = 1;
-    crate::swap_tests::own(&mut place, house, 0, 1);
-    for good in [barley, straw, iron] {
-        place.prices_milli[good] = 1000;
-    }
-    ck_economy_consumption::fixtures::settle_the_rest(
-        &rules,
-        &mut place,
-        &["barley", "straw", "iron_tools"],
-    );
-    spare(&rules, &mut place, 0, "barley", 10_000);
-    spare(&rules, &mut place, 1, "straw", 1000);
-    spare(&rules, &mut place, 1, "iron_tools", 1000);
-    place.pops[1].stock[barley] = 0;
-    let full_oats = 36_000_000_u64.div_ceil(rules.goods[oats].volume_ml);
-    crate::swap_tests::account(&mut place, house, 0, oats, full_oats / 2);
-    let communal = full_oats - full_oats / 2;
-    place.buildings[house]
-        .storehouse_accounts
-        .as_mut()
-        .unwrap()
-        .communal[oats] = communal;
-    place.buildings[house].stock[oats] += communal;
-    assert!(volume_used(&rules, &place.buildings[house].stock, Some(0)).unwrap() >= 36_000_000);
-    assert_eq!(&place.buildings[house].method_levels[1..], &[0, 0]);
-    let before = place.buildings[house]
-        .storehouse_accounts
-        .as_ref()
-        .unwrap()
-        .pops
-        .clone();
-    let locks = crate::contracts::PlaceEstateLocks::default();
-    let snapshot = PlaceMarketSnapshot::new(&rules, &place, None, &locks).unwrap();
-    for good in [straw, iron] {
-        let funded: u128 = snapshot.funded_orders()[0]
-            .iter()
-            .filter(|row| {
-                row.destination
-                    == crate::budget::Destination::BuildingInput {
-                        building: house,
-                        good,
-                    }
-            })
-            .map(|row| row.funded)
-            .sum();
-        assert!(
-            funded > 0,
-            "unfunded building good {}",
-            rules.goods[good].id
-        );
-    }
-    let prices = place.prices_milli.clone();
-    let mut state = crate::fixtures::world(vec![place]);
-    let result = crate::market::run_noon_market_traced(
-        &rules,
-        &mut state,
-        std::slice::from_ref(&prices),
-        &BTreeMap::new(),
-        0,
-        None,
-    )
-    .unwrap();
-    assert!(!result.trace.is_empty());
-    let accounts = state.places[0].buildings[house]
-        .storehouse_accounts
-        .as_ref()
-        .unwrap();
-    assert!(accounts.communal[straw] > 0 && accounts.communal[iron] > 0);
-    assert_eq!(accounts.communal[oats], communal);
-    assert_eq!(accounts.pops, before);
-    let paid = crate::building_condition::prepare_place_structural_upkeep(
-        &rules,
-        &mut state.places[0],
-        &crate::contracts::ContractBook::default(),
-        &prices,
-    )
-    .unwrap();
-    assert!(paid.opened[straw] > 0 && paid.opened[iron] > 0);
-    let restored = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
-    let accounts = restored.places[0].buildings[house]
-        .storehouse_accounts
-        .as_ref()
-        .unwrap();
-    assert_eq!(accounts.pops, before);
-    assert_eq!(accounts.communal[oats], communal);
-    assert_eq!(
-        accounts,
-        state.places[0].buildings[house]
-            .storehouse_accounts
-            .as_ref()
-            .unwrap()
-    );
 }
 
 #[test]

@@ -9,9 +9,9 @@ use std::{collections::BTreeMap, error::Error, fs, path::Path};
 use ck_sim::{CanonicalError, Date};
 
 use ck_economy::internal::trade::{
-    HomeSize, TasteSnapshot, clientship, herd, herd_draw, herd_levels, is_craft_workshop,
-    last_person_assets, live_species, missing_data, ownership_shares, pop_market_holding,
-    pop_occupied_stock, pop_store_accepts, receive_pop, stored_feed, workshop_earnings,
+    HomeSize, TasteSnapshot, clientship, herd, herd_draw, is_craft_workshop, last_person_assets,
+    live_species, missing_data, ownership_shares, pop_market_holding, pop_occupied_stock,
+    pop_store_accepts, receive_pop, workshop_earnings,
 };
 #[cfg(test)]
 use ck_economy::internal::trade_tests::empty_storehouse_accounts;
@@ -42,6 +42,9 @@ use ck_economy_consumption::internal::trade::{
     building_market_sells, comfort_groups, food_lots, home_goods, live_food_targets,
     pop_target_from_food, receive_goods,
 };
+use ck_economy_herds_upkeep::internal::trade::{herd_levels, stored_feed};
+#[cfg(test)]
+use ck_economy_herds_upkeep::upkeep;
 use ck_economy_hiring::internal::worker_settlement;
 use ck_economy_market::internal::budget;
 #[cfg(test)]
@@ -115,20 +118,16 @@ mod fuel {
     pub(crate) use ck_economy::fuel::*;
     pub(crate) use ck_economy_consumption::internal::trade::fuel::debit_comfort_first;
 }
-/// What this crate takes of `grazing`: what it shows to everyone and its internal parts.
-mod grazing {
-    #[cfg(test)]
-    pub(crate) use ck_economy::grazing::*;
-    #[cfg(test)]
-    pub(crate) use ck_economy::internal::trade_tests::grazing::*;
-}
 /// What this crate takes of `herd_condition`: what it shows to everyone and its internal parts.
 mod herd_condition {
-    #[cfg(test)]
-    pub(crate) use ck_economy::herd_condition::*;
     pub(crate) use ck_economy::herd_condition::{Conditions, HerdTransfer};
     pub(crate) use ck_economy::internal::trade::herd_condition::{
-        Group, carcasses, herd_of_job, record_starved, take_heads, validate,
+        Group, carcasses, herd_of_job, record_starved,
+    };
+    #[cfg(test)]
+    pub(crate) use ck_economy_herds_upkeep::herd_condition::*;
+    pub(crate) use ck_economy_herds_upkeep::internal::trade::herd_condition::{
+        take_heads, validate,
     };
 }
 /// What this crate takes of `market`: what it shows to everyone and its internal parts.
@@ -151,9 +150,9 @@ mod spoilage {
 }
 /// What this crate takes of `status`: what it shows to everyone and its internal parts.
 mod status {
-    pub(crate) use ck_economy::internal::trade::status::herd_plan_with_locks;
+    pub(crate) use ck_economy_herds_upkeep::internal::trade::status::herd_plan_with_locks;
     #[cfg(test)]
-    pub(crate) use ck_economy::status::*;
+    pub(crate) use ck_economy_herds_upkeep::status::*;
 }
 /// What this crate takes of `swap`: what it shows to everyone and its internal parts.
 mod swap {

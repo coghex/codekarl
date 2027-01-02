@@ -3,7 +3,7 @@
 //! A module here has the name of the module whose items it opens.
 
 pub use crate::counter_records::add_counter_units;
-pub use crate::herd_capacity::herd_standard_level;
+pub use crate::herd_rules::herd_standard_level;
 pub use crate::ledger_ops::food_postings::record_food_payment;
 pub use crate::ledger_ops::food_postings::record_food_receipt;
 pub use crate::ledger_ops::food_postings::record_shared_food_receipt;
@@ -94,9 +94,7 @@ pub mod food_plan {
 
 /// The condition of animals.
 pub mod herd_condition {
-    pub use crate::herd_condition::{
-        Conditions, HerdTransfer, herd_of_job, put_heads, take_heads, worth_at,
-    };
+    pub use crate::herd_condition::{Conditions, HerdTransfer, herd_of_job, put_heads, worth_at};
 }
 
 /// Draws on stores, and what is held back of them.
@@ -117,11 +115,6 @@ pub mod scenario_rules {
 /// Spoilage.
 pub mod spoilage {
     pub use crate::spoilage::Ages;
-}
-
-/// The standing of homes.
-pub mod status {
-    pub use crate::status::herd_plan;
 }
 
 /// The pay of workers.

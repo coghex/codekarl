@@ -1,6 +1,5 @@
 //! Morning herd products, slaughter, births, and post-payday herd counts.
 
-use crate::daily_stage::feeding::feed_place;
 use crate::daily_stage::morning_planning::plan_place_morning;
 use std::collections::BTreeMap;
 
@@ -139,75 +138,4 @@ fn ck519_morning_stage_commits_and_records_slaughter() {
             .work_in_hand
             .contains_key("butchering")
     );
-}
-
-#[test]
-fn ck887_stores_feed_what_the_pasture_does_not_and_never_what_work_has_bound() {
-    use ck_economy::fixtures::open_feed::place_with;
-    use ck_economy::fixtures::open_feed::species;
-    use ck_sim::Canonical;
-    use ck_sim::Reader;
-    let (rules, mut place) = place_with(
-        &[("cattle_herding", "pasture")],
-        &[("cattle", 25), ("pigs", 0)],
-    );
-    let cattle = species(&rules, "cattle");
-    let [straw, hay] = ["straw", "hay"].map(|id| ck_economy::fixtures::good(&rules, id));
-    place.buildings[0].stock[straw] = 20;
-    place.buildings[0].stock[hay] = 20;
-    let date = ck_economy::fixtures::noon(768, 7, 2);
-    // The pasture feeds ten of the twenty-five.
-    let places = std::slice::from_ref(&place);
-    let part = [(&*place.id, "pasture", 400)];
-    let access = ck_economy::grazing::GrazingAccess::new(&rules, places, part).unwrap();
-    let book = ck_economy::contracts::ContractBook::default();
-    let prices = place.prices_milli.clone();
-    let day = |bound: [u64; 2]| {
-        let mut place = place.clone();
-        let today = BTreeMap::new();
-        let plans = plan_place_morning(&rules, &place, &book, &prices, 7, &today);
-        let mut plans = plans.unwrap();
-        let mut reserved = vec![vec![0; rules.goods.len()]];
-        [reserved[0][straw], reserved[0][hay]] = bound;
-        let mut feed = |place: &mut crate::PlaceState| {
-            let grass =
-                ck_economy::internal::trade_tests::grazing::allot(&rules, place, date, &access)
-                    .unwrap();
-            let day = (date, &prices[..]);
-            feed_place(&rules, place, &mut plans, grass, day, &book, &reserved)
-        };
-        let opened = feed(&mut place).unwrap().opened;
-        (opened, place)
-    };
-    // Half a day's need is 12.5 days of straw, 156.25 kg, and 2.5 days of hay are 15.625 kg.
-    let (opened, mut fed) = day([0, 0]);
-    assert_eq!((opened[straw], opened[hay]), (7, 1));
-    let condition = fed.buildings[0].recipe_state.conditions.of(cattle);
-    assert_eq!((condition.fed_pm, condition.stored_pm), (1000, 600));
-    assert_eq!(fed.buildings[0].stock[straw], 13);
-    // Whoever asks again that day finds nobody hungry, after a reload too. Whose straw it was is known until the noon is over.
-    assert!(!fed.buildings[0].recipe_state.fed_units.is_empty());
-    ck_economy::stored_feed::forget(&mut fed);
-    let state = ck_economy::fixtures::world(vec![fed]);
-    let mut bytes = Vec::new();
-    state.encode(&mut bytes).unwrap();
-    let loaded = crate::EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
-    let fed = &loaded.places[0];
-    assert_eq!(fed.buildings, state.places[0].buildings);
-    let open = fed.buildings[0].recipe_state.open_feed.values();
-    let open = open.flat_map(ck_economy::stored_feed::OpenFeed::grams);
-    let goods = open.map(|(good, _)| good);
-    assert_eq!(goods.collect::<std::collections::BTreeSet<_>>().len(), 2);
-    let again =
-        ck_economy::internal::trade_tests::grazing::allot(&rules, fed, date, &access).unwrap();
-    assert!(again.eaters(fed).is_empty());
-    // The farm keeps its last straw for its roof. The work leaves one truss of hay, which is 25,000 units of 6,250 a day.
-    let (opened, fed) = day([19, 19]);
-    assert_eq!((opened[straw], opened[hay]), (0, 1));
-    let condition = fed.buildings[0].recipe_state.conditions.of(cattle);
-    assert_eq!((condition.fed_pm, condition.stored_pm), (560, 160));
-    let (opened, fed) = day([20, 20]);
-    assert_eq!((opened[straw], opened[hay]), (0, 0));
-    let condition = fed.buildings[0].recipe_state.conditions.of(cattle);
-    assert_eq!((condition.fed_pm, condition.stored_pm), (400, 0));
 }

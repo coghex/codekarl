@@ -14,7 +14,8 @@ pub use crate::state_records::land::WHOLE_CELL_PM;
 
 /// The cells of land that no place owns within `limit_m` of the edge of this place's land and reached without a boat, each with its
 /// distance from the place in metres.
-pub(crate) fn free_land_at(reach: &OreReach, limit_m: u32) -> Vec<(usize, u32)> {
+#[must_use]
+pub fn free_land_at(reach: &OreReach, limit_m: u32) -> Vec<(usize, u32)> {
     let Some(piece) = reach.piece else {
         return Vec::new();
     };

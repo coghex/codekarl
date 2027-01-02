@@ -264,35 +264,3 @@ fn a_farm_that_shrinks_loses_its_mill_last() {
         assert_eq!(after.levels as usize, left);
     }
 }
-
-#[test]
-fn a_repair_is_priced_without_the_miller() {
-    let date = Date {
-        year: 768,
-        month: MONTH,
-        day: 1,
-        hour: 12,
-    };
-    let price = |farm: &Farm, miller: u64| {
-        let mut building = farm.building().clone();
-        building.condition.value = 30_000;
-        building.condition.production_value.months = vec![10_000; 12];
-        building.wage_offers.insert("miller".into(), miller);
-        let prices = &farm.place.prices_milli;
-        let value = crate::building_condition::repair_economics_for_building(
-            &farm.rules,
-            &building,
-            prices,
-            date,
-        );
-        value
-            .unwrap()
-            .map(|value| (value.gain_milli, value.cost_milli))
-    };
-    let (mill, bare) = (Farm::with_mill(), Farm::with_closed_room());
-    assert!(price(&mill, 1000).is_some());
-    assert_eq!(price(&mill, 500_000), price(&bare, 1000));
-    // Nobody but the miller works here, so no repair is begun.
-    let alone = Farm::of(shipped(), &["hand_milling"]);
-    assert_eq!(price(&alone, 1000), None);
-}

@@ -57,11 +57,11 @@ fn ck499_daily_value_ring_records_full_condition_at_each_opening_price() {
         .map(|good| good.base_price)
         .collect::<Vec<_>>();
     let one = ExactRatio::ONE;
-    let tools = ck_economy::building_condition::allocate_production_tools(
+    let tools = ck_economy_herds_upkeep::building_condition::allocate_production_tools(
         &one,
         &one,
         false,
-        ck_economy::building_condition::PreferredTool::Iron,
+        ck_economy_herds_upkeep::building_condition::PreferredTool::Iron,
     )
     .unwrap();
     let mut value = 0_u64;

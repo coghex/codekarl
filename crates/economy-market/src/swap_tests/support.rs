@@ -1,28 +1,11 @@
 //! Shared swap rules, ownership, stock, storehouse and herd fixtures.
 
+pub(crate) use crate::fixtures::herd_swaps::exchange;
 use ck_economy::fixtures::good;
 use ck_economy_consumption::fixtures::{settle_the_rest, spare, want};
-use std::collections::BTreeMap;
 
 use super::*;
 pub(super) use crate::fixtures::{position, swaps::hunger_rules};
-
-pub(crate) fn exchange(rules: &Rules, place: &mut PlaceState) {
-    let mut state = EconomyState {
-        supper: SupperState::default(),
-        contracts: contracts::ContractBook::default(),
-        culture_goods: BTreeMap::new(),
-        culture_samples: BTreeMap::new(),
-        waters: Waters::default(),
-        next_pop_serial: 1,
-        provisional_opening: false,
-        opening_peasant_reservations: OpeningPeasantReservations::default(),
-        places: vec![place.clone()],
-        trade: TradeCounters::default(),
-    };
-    swap::run_daily_swaps(rules, &mut state).unwrap();
-    *place = state.places.remove(0);
-}
 
 /// Every pop's store and account of every good, and the building stocks: the whole of what an exchange could change.
 pub(super) fn goods_everywhere(place: &PlaceState) -> Vec<Vec<u64>> {

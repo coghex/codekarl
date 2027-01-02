@@ -1,6 +1,5 @@
 //! Hand querns and mills at work: what they grind, and the room and the stone that they ask for (CK-877).
 
-use crate::fixtures::building_wants;
 use crate::fixtures::querns::Mill;
 use crate::fixtures::to_order::{BARLEY_BAGS, OAT_BAGS};
 use crate::fixtures::{good, shipped, sync_levels};
@@ -480,44 +479,6 @@ fn grain_without_a_row_for_the_workers_is_none_of_theirs() {
     };
     assert_eq!(owners(true), [0, 0]);
     assert_eq!(owners(false), [0, 0]);
-}
-
-#[test]
-fn a_miller_wears_no_iron_and_the_weaver_beside_one_as_much_as_before() {
-    // By method, the thousandths of a tool worn in a year, and what the farm wants to buy.
-    let year = |methods: &[&str]| {
-        let mut mill = Mill::new(&[]);
-        let definition = mill.rules.building_def("farm").unwrap().clone();
-        let building = &mut mill.place.buildings[0];
-        building.levels = u32::try_from(methods.len()).unwrap();
-        building.method_levels.fill(0);
-        for id in methods {
-            let mut all = definition.methods.iter();
-            building.method_levels[all.position(|item| item.id == *id).unwrap()] = 1;
-        }
-        sync_levels(&mill.rules, building);
-        let wants = building_wants(&mill.rules, &mill.place, 0).wants;
-        let building = &mut mill.place.buildings[0];
-        let pools = ck_economy::level_job_pools(&definition, &building.method_levels).unwrap();
-        let staffed = pools.iter().map(|pool| pool.places * 1_000_000);
-        let staffed = staffed.collect::<Vec<_>>();
-        let mut worn = BTreeMap::<String, u64>::new();
-        for _ in 0..366 {
-            let needs =
-                ck_economy::upkeep::schedule_daily(&definition, building, &pools, &staffed, 366);
-            for need in needs.unwrap() {
-                let method = building.level_records[need.level].method as usize;
-                let worn = worn
-                    .entry(definition.methods[method].id.clone())
-                    .or_default();
-                *worn += need.milli;
-            }
-        }
-        (worn, wants)
-    };
-    let (alone, wants) = year(&["weaving"]);
-    assert_eq!(alone, BTreeMap::from([("weaving".into(), 100)]));
-    assert_eq!(year(&["weaving", "hand_milling"]), (alone, wants));
 }
 
 #[test]

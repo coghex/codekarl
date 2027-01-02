@@ -632,7 +632,6 @@ GUARDS_CORE: tuple[Guard, ...] = (
     ),
     # CK-463: the arrival tests load the shipped economy rules.
     Guard("crates/economy/src/culture_arrival_tests.rs", "economy.core", ("assets/game/",)),
-    Guard("crates/economy/src/lumber_camp_tests.rs", "economy.core", ("assets/game/",)),
     Guard(
         "crates/economy-opening/src/lumber_camp_tests/camp_opening.rs",
         "economy.core",
@@ -641,7 +640,11 @@ GUARDS_CORE: tuple[Guard, ...] = (
     Guard(
         "crates/economy-world/tests/whole_day/camp_production.rs", "economy.core", ("assets/game/",)
     ),
-    Guard("crates/economy/src/lumber_camp_tests/tool_inputs.rs", "economy.core", ("assets/game/",)),
+    Guard(
+        "crates/economy-herds-upkeep/src/lower_tests/lumber_camp.rs",
+        "economy.core",
+        ("assets/game/",),
+    ),
     Guard("crates/economy-opening/src/fixtures/lumber_camps.rs", "economy.core", ("assets/game/",)),
     Guard("crates/economy/src/ore_claims.rs", "economy.core", ("assets/game/economy.toml",)),
     Guard("crates/economy/src/ore_claims/tests.rs", "economy.core", ("assets/game/economy.toml",)),

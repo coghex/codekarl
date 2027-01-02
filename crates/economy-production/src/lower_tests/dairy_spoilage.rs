@@ -71,7 +71,8 @@ fn butter_uses_pooled_production_path_for_milk_salt_and_byproduct() {
     assert_eq!((output[butter], output[buttermilk]), (0, 0));
     assert_eq!(nominal[0]["butter"], ExactRatio::from(120));
     assert_eq!(nominal[0]["buttermilk"], ExactRatio::from(240));
-    let reduced = ck_economy::upkeep::reduce_outputs(&nominal, &[ExactRatio::ONE]).unwrap();
+    let reduced =
+        ck_economy_herds_upkeep::upkeep::reduce_outputs(&nominal, &[ExactRatio::ONE]).unwrap();
     for (id, milli) in reduced {
         recipe::credit_output(&rules, building, &mut output, &id, milli).unwrap();
     }

@@ -6,23 +6,8 @@ use ck_sim::Date;
 
 use super::{building_state, place, sync_levels};
 use crate::{
-    BuildingState, Employment, LandCounts, PlaceState, Rules, common_grazing, level_job_pools,
-    population,
+    BuildingState, Employment, LandCounts, PlaceState, Rules, level_job_pools, population,
 };
-
-/// The common ground that the herds of a place alone on its map use in the year before.
-pub fn common(
-    rules: &Rules,
-    place: &PlaceState,
-    land: &LandCounts,
-    start: Date,
-) -> common_grazing::Year {
-    let lands = BTreeMap::from([(place.id.clone(), land.clone())]);
-    let places = std::slice::from_ref(place);
-    common_grazing::year_before(rules, places, &lands, start)
-        .unwrap()
-        .remove(0)
-}
 
 pub fn date(year: u16, month: u8, day: u8, hour: u8) -> Date {
     Date {

@@ -2,11 +2,6 @@
 //!
 //! A module here has the name of the module whose items it opens.
 
-/// Of `building_condition`.
-pub mod building_condition {
-    pub use crate::building_condition::repair_progress::take_daily_repair_work;
-}
-
 /// Of `building_records`.
 pub mod building_records {
     pub use crate::building_records::WAGE_HISTORY_MONTHS;
@@ -78,8 +73,8 @@ pub mod fuel {
 
 /// Of `herd_capacity`.
 pub mod herd_capacity {
-    pub use crate::herd_capacity::herd_standard_level;
-    pub use crate::herd_capacity::herding_soft_maximums_exact;
+    pub use crate::herd_rules::herd_standard_level;
+    pub use crate::ledger_ops::herds::herding_soft_maximums_exact;
 }
 
 /// Of `housing_fill`.
@@ -89,7 +84,7 @@ pub mod housing_fill {
 
 /// Of `land_limits`.
 pub mod land_limits {
-    pub use crate::land_limits::choose_terrain;
+    pub use crate::state_records::land::choose_terrain;
 }
 
 /// Of `ledger_ops`.
@@ -204,23 +199,6 @@ pub mod storage_capacity {
     pub use crate::storage_capacity::empty_storehouse_accounts;
     pub use crate::storage_capacity::open_stack;
     pub use crate::storage_capacity::room_by_cap_and_volume;
-}
-
-/// Of `upkeep`.
-pub mod upkeep {
-    pub use crate::upkeep::allocate;
-    pub use crate::upkeep::allocate_building;
-    pub use crate::upkeep::daily_tools::DailyNeed;
-    pub use crate::upkeep::daily_tools::Need;
-    pub use crate::upkeep::daily_tools::allocate_building_daily;
-    pub use crate::upkeep::level_needs::Allocation;
-    /// Of `upkeep::level_needs`.
-    ///
-    /// # Errors
-    /// Returns an error for a class that upkeep does not use, or an amount below zero.
-    pub fn need_order(needs: &[Need]) -> Result<Vec<usize>, crate::core_errors::DataError> {
-        crate::upkeep::level_needs::need_order(needs)
-    }
 }
 
 /// Of `water`.

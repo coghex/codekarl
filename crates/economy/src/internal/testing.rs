@@ -15,14 +15,12 @@ use std::collections::BTreeMap;
 use crate::BuildingState;
 use crate::CounterBuckets;
 use crate::DataError;
-use crate::Date;
 use crate::EconomyState;
 use crate::Method;
 use crate::PlaceProductionLedger;
 use crate::PlaceState;
 use crate::PopState;
 use crate::Rules;
-use crate::contracts::PlaceEstateLocks;
 use crate::state_records::food::AlmsDay;
 
 /// Routes what a building's store cannot hold, and records what was received.
@@ -90,18 +88,6 @@ pub fn total_state_stored_goods(
     crate::stock_ledger::total_state_stored_goods(rules, state)
 }
 
-/// The animals that each pop wants for each building, with those it wants for its status.
-///
-/// # Errors
-/// Returns an error for herds that do not fit the rules.
-pub fn herd_wants_with_status(
-    rules: &Rules,
-    place: &PlaceState,
-    locks: &PlaceEstateLocks,
-) -> Result<Vec<Vec<Vec<u64>>>, DataError> {
-    crate::herd_capacity::herd_wants_with_status(rules, place, locks)
-}
-
 /// What a household keeps of the comfort that a good belongs to, where no culture is known: nothing for a good of no comfort.
 ///
 /// # Errors
@@ -125,7 +111,7 @@ pub const fn schedule_paid(schedule: &crate::contracts::Schedule) -> u32 {
 /// The goods of a method's yearly output that serve as tools.
 #[must_use]
 pub fn tools_goods(rules: &Rules, method: &Method) -> Vec<usize> {
-    crate::upkeep::tools_goods(rules, method)
+    crate::rules_data::tools_goods(rules, method)
 }
 
 /// The ordinary jobs, or else the managers' ones, that so many of a pop's hands are counted in, by building.
@@ -381,12 +367,6 @@ pub fn to_order_unfinished_eq(
 #[must_use]
 pub const fn evening_work_level(row: &EveningWork) -> u32 {
     row.test_level()
-}
-
-/// The day's number, as herds count the days since they were fed.
-#[must_use]
-pub fn day_number(date: Date) -> u32 {
-    crate::herd_condition::day_number(date)
 }
 
 /// What a waiting supper has noted of the goods that left a place.

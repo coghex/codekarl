@@ -1,9 +1,9 @@
 //! What a business is worth, and what its liquidation pays (CK-499).
 
-use ck_economy::building_condition::forecast_annual_maintenance_cost;
 use ck_economy::contracts::{ContractBook, PlaceEstateLocks};
 use ck_economy::{BuildingCost, FarmlandQuality, PlaceProductionLedger, resolve_owner_shares};
 use ck_economy_consumption::internal::liquidate_insolvent_with_locks;
+use ck_economy_herds_upkeep::building_condition::forecast_annual_maintenance_cost;
 use ck_economy_production::internal::consumption::wage_offers::business_value_at;
 use ck_economy_world::fixtures::good;
 use ck_sim::Date;

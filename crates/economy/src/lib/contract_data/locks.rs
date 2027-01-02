@@ -43,7 +43,10 @@ pub struct PlaceEstateLocks {
 }
 
 impl PlaceEstateLocks {
-    pub(crate) fn status_estates(&self) -> &std::collections::BTreeMap<u64, EstateHold> {
+    /// The holds of the estates by pop, also of those that hold no stock.
+    #[inline]
+    #[must_use]
+    pub fn status_estates(&self) -> &std::collections::BTreeMap<u64, EstateHold> {
         &self.status_estates
     }
     /// Set how many animals of a species in a building are held for estates and contracts.

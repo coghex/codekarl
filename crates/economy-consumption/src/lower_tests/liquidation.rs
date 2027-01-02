@@ -3,7 +3,8 @@
 use crate::liquidation_payday::{liquidate_insolvent, liquidate_insolvent_with_locks};
 use crate::{EconomyState, Employment, FarmlandQuality, PlaceProductionLedger, PlaceState, Rules};
 use ck_economy::fixtures::{daily_accounting_fixture, level};
-use ck_economy::{MATURE_PAYDAYS, building_condition, contracts, fixtures, herd_condition};
+use ck_economy::{MATURE_PAYDAYS, contracts, fixtures};
+use ck_economy_herds_upkeep::{building_condition, herd_condition};
 use ck_sim::Date;
 use std::collections::BTreeMap;
 

@@ -2,7 +2,7 @@
 //!
 //! A module here has the name of the module whose items it opens.
 
-pub use crate::herd_capacity::{herd_levels, live_species};
+pub use crate::herd_rules::live_species;
 pub use crate::market_data::{TasteSnapshot, pop_market_holding};
 pub use crate::math::herd_draw;
 pub use crate::ownership_shares::is_craft_workshop;
@@ -100,7 +100,7 @@ pub mod herd {
 
 /// The condition of animals.
 pub mod herd_condition {
-    pub use crate::herd_condition::{Group, herd_of_job, take_heads};
+    pub use crate::herd_condition::{Group, herd_of_job};
 
     /// What these animals give when they are cut up at once, by good, in whole units: the yields of their kind in their condition, and the
     /// wool that has grown on them, whatever their condition (CK-886).
@@ -130,20 +130,6 @@ pub mod herd_condition {
         dead: u64,
     ) -> Result<(), crate::DataError> {
         crate::herd_condition::record_starved(rules, place, pop, species, dead)
-    }
-
-    /// Refuse a saved economy with animals that cannot stand as it says. With the game hour `now` all animals at home must have been fed
-    /// at the last noon before it, or have come since; without it no day of feeding is compared with the clock.
-    ///
-    /// # Errors
-    /// Names the first place where they are.
-    #[inline]
-    pub fn validate(
-        rules: &crate::Rules,
-        state: &crate::EconomyState,
-        now: Option<u64>,
-    ) -> Result<(), crate::DataError> {
-        crate::herd_condition::validate(rules, state, now)
     }
 }
 
@@ -216,39 +202,6 @@ pub mod spoilage {
         units_per_good: u64,
     ) -> Option<(u128, u128)> {
         crate::spoilage::transfer_remainders(stock, destination_stock, moved, units_per_good)
-    }
-}
-
-/// The standing of homes.
-pub mod status {
-    /// Rebuild the claim at a reader that carries the place's estate snapshot.
-    #[inline]
-    #[must_use]
-    pub fn herd_plan_with_locks(
-        rules: &crate::Rules,
-        place: &crate::PlaceState,
-        locks: &crate::contracts::PlaceEstateLocks,
-        unlocked: bool,
-    ) -> Option<crate::status::HerdPlan> {
-        crate::status::herd_plan_with_locks(rules, place, locks, unlocked)
-    }
-}
-
-/// Feed from the stores.
-pub mod stored_feed {
-    /// What each owner of a building has of `free` units of a good there, by their `shares`. What animals ate this noon comes off the part of
-    /// their owner alone.
-    ///
-    /// # Errors
-    /// Names what does not fit.
-    #[inline]
-    pub fn parts_of(
-        building: &crate::BuildingState,
-        good: usize,
-        free: u128,
-        shares: &[u64],
-    ) -> Result<Vec<u128>, &'static str> {
-        crate::stored_feed::parts_of(building, good, free, shares)
     }
 }
 

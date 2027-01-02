@@ -1,6 +1,7 @@
 //! Live-animal exchange, herd targets and payments in goods or fuel.
 
 use super::*;
+use crate::fixtures::herd_swaps::cattle_case;
 use ck_economy::fixtures::good;
 use ck_economy_consumption::fixtures::{settle_the_rest, spare, target, want};
 
@@ -13,89 +14,6 @@ fn all_cattle(rules: &Rules, place: &PlaceState) -> u64 {
         .map(|b| b.herds.first().copied().unwrap_or(0))
         .sum::<u64>()
         + place.pops.iter().map(|pop| pop.stock[cattle]).sum::<u64>()
-}
-
-/// One buyer (THIRD, with a day's capacity) of a cow for 24 bushels (cattle 24, oats 1) from the seller herd's owners, who want oats.
-fn cattle_case(seller_head: u64, seller_owners: &[(usize, u64)]) -> (Rules, PlaceState, usize) {
-    let mut rules = herd_rules();
-    let mut place = place(&rules, 3);
-    set_price(&rules, &mut place, "cattle", 24);
-    set_price(&rules, &mut place, "oats", 1);
-    settle_the_rest(&rules, &mut place, &["oats"]);
-    spare(&rules, &mut place, THIRD, "oats", 1000);
-    for &(pop, _) in seller_owners {
-        want(&rules, &mut place, pop, "oats", 100);
-        // An offered animal cannot fund its own payment order.
-        spare(&rules, &mut place, pop, "honey", 1000);
-    }
-    capacity(&mut rules, &mut place, THIRD, 100_000_000);
-    let seller = cattle_farm(&rules, &mut place, seller_head, seller_owners);
-    (rules, place, seller)
-}
-
-#[test]
-fn the_standard_level_is_seventy_per_cent_rounded_down_and_the_two_thirds_level_is_read_nowhere() {
-    let rules = herd_rules();
-    assert_eq!(rules.herd_standard_pm, 700);
-    assert_eq!(herd_standard_level(&rules, 10), 7);
-    assert_eq!(herd_standard_level(&rules, 12), 8);
-    assert_eq!(herd_standard_level(&rules, 1), 0);
-    // Ten a level: 7 is the standard; two thirds of 10 would be 6, so 7 would offer one and 6 would want none.
-    for (count, offer, want) in [(10, 3, 0), (8, 1, 0), (7, 0, 0), (6, 0, 1), (0, 0, 7)] {
-        let mut place = place(&rules, 3);
-        let farm = cattle_farm(&rules, &mut place, count, &[(PEASANT, 1)]);
-        let levels = herd_levels(&rules, &place.buildings[farm]).unwrap();
-        assert_eq!(levels[0], (offer, want), "a herd of {count}");
-    }
-}
-
-#[test]
-fn midmonth_herd_purchase_keeps_the_saved_status_sample_through_reload() {
-    use ck_sim::Canonical;
-    let (rules, mut place, seller) = cattle_case(10, &[(PEASANT, 2), (CLERGY, 1)]);
-    let buyer = cattle_farm(&rules, &mut place, 4, &[(THIRD, 1)]);
-    place.pops[CLERGY].stock[good(&rules, "oats")] = target(&rules, &place, CLERGY, "oats");
-    let profile = status::Profile {
-        components: [
-            ("cattle", 400),
-            ("horses", 300),
-            ("land", 200),
-            ("luxuries", 100),
-        ]
-        .into_iter()
-        .map(|(kind, share)| status::ProfileComponent {
-            kind: kind.into(),
-            share,
-        })
-        .collect(),
-        full: BTreeMap::from([(
-            "noble".into(),
-            BTreeMap::from([
-                ("cattle".into(), [10, 1]),
-                ("horses".into(), [0, 1]),
-                ("land".into(), [0, 1]),
-            ]),
-        )]),
-        sources: Vec::new(),
-    };
-    let holdings = BTreeMap::from([("cattle".into(), fractions::Fraction::integer(4))]);
-    let snapshot = status::sample(&profile, "noble", "ulaid", 1, 900, &holdings, 500)
-        .unwrap()
-        .unwrap();
-    assert_eq!(snapshot.status_pm, 710);
-    place.pops[THIRD].consumption.status = Some(snapshot.clone());
-    place.pops[THIRD].consumption.status_pm = snapshot.status_pm;
-    exchange(&rules, &mut place);
-    assert_eq!(head(&place, seller), 8);
-    assert_eq!(head(&place, buyer), 6);
-    assert_eq!(place.pops[THIRD].consumption.status, Some(snapshot.clone()));
-    let state = fixtures::world(vec![place]);
-    let restored = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
-    assert_eq!(restored.places[0].buildings[buyer].herds[0], 6);
-    assert_eq!(
-        restored.places[0].pops[THIRD].consumption.status,
-        Some(snapshot)
-    );
 }
 
 #[test]

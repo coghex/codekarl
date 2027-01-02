@@ -1,5 +1,5 @@
 //! The daily and monthly step of the economy, above the crates that hold its systems. The application uses the whole economy through this
-//! crate, which passes on all that `ck-economy`, `ck-economy-consumption`, `ck-economy-contracts`, `ck-economy-hiring`, `ck-economy-production`, `ck-economy-trade` and `ck-economy-opening` show except their `internal` parts.
+//! crate, which passes on all that `ck-economy`, `ck-economy-consumption`, `ck-economy-contracts`, `ck-economy-herds-upkeep`, `ck-economy-hiring`, `ck-economy-production`, `ck-economy-trade` and `ck-economy-opening` show except their `internal` parts.
 
 #![deny(unsafe_code)]
 
@@ -17,6 +17,10 @@ pub use ck_economy_consumption::{
 };
 use ck_economy_contracts::internal as contract_step;
 pub use ck_economy_contracts::{clientship, contracts, security};
+pub use ck_economy_herds_upkeep::{
+    building_condition, building_footprint, can_build, common_grazing, grazing, herd_condition,
+    max_buildable_m2, natural_shelter, status, upkeep, validate_water_access,
+};
 use ck_economy_hiring::internal as hiring_step;
 pub use ck_economy_hiring::{
     place_accidents, place_death_plan, place_deaths, place_deliveries, place_demography,

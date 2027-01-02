@@ -3,17 +3,16 @@
 #![deny(unsafe_code)]
 
 use ck_economy::internal::production::{
-    PendingOverflow, WAGE_HISTORY_MONTHS, attributed_job_days_exact, building_condition,
-    building_records, contract_data, core_errors, daily_rounding, debit_storehouse, food_credit,
-    food_rules, good_staffing, ground_capacity, herd, herd_condition, herd_standard_level,
-    herding_care_exact, herding_soft_maximums_exact, household_rules, is_craft_workshop,
-    land_claims, ledger_ops, level_records, manager_factor, manure, method_rules,
-    method_suitability_pm, missing_data, mul_div_floor, no_building_fuel_reserves,
-    owner_shares_readonly, ownership_shares, pool_staffing, production_season,
-    receive_own_make_with_caps, receive_pop, record_food_receipt, record_shared_food_payment,
-    rules_data, spoilage, staffed_production, standing_job_pools, standing_places, state_records,
-    stock_receipts, storage_capacity, storage_keeper_pool, stored_feed, trade_data, upkeep, water,
-    workshop_earnings,
+    PendingOverflow, WAGE_HISTORY_MONTHS, attributed_job_days_exact, building_records,
+    contract_data, core_errors, daily_rounding, debit_storehouse, food_credit, food_rules,
+    good_staffing, ground_capacity, herd, herd_standard_level, herding_soft_maximums_exact,
+    household_rules, is_craft_workshop, land_claims, ledger_ops, level_records, manager_factor,
+    manure, method_rules, method_suitability_pm, missing_data, mul_div_floor,
+    no_building_fuel_reserves, owner_shares_readonly, ownership_shares, pool_staffing,
+    production_season, receive_own_make_with_caps, receive_pop, record_food_receipt,
+    record_shared_food_payment, rules_data, spoilage, staffed_production, standing_job_pools,
+    standing_places, state_records, stock_receipts, storage_capacity, storage_keeper_pool,
+    stored_feed, trade_data, water, workshop_earnings,
 };
 use ck_economy::{
     BuildingForm, BuildingState, BuildingType, DataError, Digging, EconomyState, Employment,
@@ -22,8 +21,12 @@ use ck_economy::{
     Recipe, RecipeInput, RecipeState, Rules, WorkInHand, WorkersPart, away, bigint, body,
     building_job_pools, contracts, derive_level_sums, fractions, herd_maximums, herd_rooms,
     herd_supplies, is_farm_like, largest_remainder, level_job_pools, population,
-    resolved_owner_shares_readonly, staffed_job_days, status, wages, working_method_levels,
+    resolved_owner_shares_readonly, staffed_job_days, wages, working_method_levels,
 };
+use ck_economy_herds_upkeep::internal::production::{
+    building_condition, herd_condition, herding_care_exact, upkeep,
+};
+use ck_economy_herds_upkeep::status;
 use ck_sim::Date;
 use ck_sim::days_in_month;
 use std::collections::BTreeMap;
