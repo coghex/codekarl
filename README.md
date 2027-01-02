@@ -455,10 +455,12 @@ reject changed content.
 | `crates/economy` | `ck-economy`: the economy's data, starting state and rules, independent of maps, windows, Lua and renderers |
 | `crates/economy-consumption` | `ck-economy-consumption`: what homes eat, burn and wear, their food plans and orders, supper, rent and storehouse fees, and what becomes of the goods of people who move or leave |
 | `crates/economy-contracts` | `ck-economy-contracts`: the contracts between pops, from the offer to the last payment or the settlement of an estate, clientship, and the security that a lord gives |
+| `crates/economy-herds-upkeep` | `ck-economy-herds-upkeep`: the animals of a place, on grass and in the stall, their manure and their condition, the land, the upkeep and repair of buildings and tools, and the standing of homes |
 | `crates/economy-hiring` | `ck-economy-hiring`: who takes, leaves or loses a job, moves between places, births, ageing, illness and deaths, accidents, and what is lost when a building decays |
 | `crates/economy-market` | `ck-economy-market`: the market of a place, with what its homes order, the exchange at noon and the day's prices |
 | `crates/economy-opening` | `ck-economy-opening`: how a new game's economy is set up before its first day |
 | `crates/economy-opening-replay` | `ck-economy-opening-replay`: the year before a new game's first day, replayed to fill its stores and accounts |
+| `crates/economy-production` | `ck-economy-production`: the workshops and the fields, with the work of each day and month, what it uses and makes, what its owners expect of it, and the wages |
 | `crates/economy-switching` | `ck-economy-switching`: the planner of production methods, which looks for levels to add, give up or switch |
 | `crates/economy-trade` | `ck-economy-trade`: orders for trade and for vehicles, the choice of a trip, and expeditions from departure to return |
 | `crates/economy-world` | `ck-economy-world`: the economy's daily and monthly step, and the one crate through which the application uses the economy |
