@@ -456,6 +456,7 @@ reject changed content.
 | `crates/economy-contracts` | `ck-economy-contracts`: the contracts between pops, from the offer to the last payment or the settlement of an estate, clientship, and the security that a lord gives |
 | `crates/economy-market` | `ck-economy-market`: the market of a place, with what its homes order, the exchange at noon and the day's prices |
 | `crates/economy-opening` | `ck-economy-opening`: how a new game's economy is set up before its first day |
+| `crates/economy-opening-replay` | `ck-economy-opening-replay`: the year before a new game's first day, replayed to fill its stores and accounts |
 | `crates/economy-switching` | `ck-economy-switching`: the planner of production methods, which looks for levels to add, give up or switch |
 | `crates/economy-trade` | `ck-economy-trade`: orders for trade and for vehicles, the choice of a trip, and expeditions from departure to return |
 | `crates/economy-world` | `ck-economy-world`: the economy's daily and monthly step, and the one crate through which the application uses the economy |
