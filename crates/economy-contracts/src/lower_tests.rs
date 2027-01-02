@@ -4,5 +4,4 @@ use std::collections::BTreeMap;
 
 use crate::{contracts, fixtures, swap_tests, tests as support};
 
-mod status_herds;
 mod workers_part;

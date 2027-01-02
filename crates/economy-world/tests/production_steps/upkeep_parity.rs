@@ -3,10 +3,10 @@
 use ck_economy::fuel::class_ranking;
 use ck_economy::internal::production_tests::ledger_ops::{fraction_value, split_fraction};
 use ck_economy::internal::production_tests::rules_data::missing_data;
-use ck_economy::internal::production_tests::upkeep::{
+use ck_economy::{BuildingState, DataError, RecipeFraction, Rules};
+use ck_economy_herds_upkeep::internal::production_tests::upkeep::{
     Allocation, Need, allocate, allocate_building, need_order,
 };
-use ck_economy::{BuildingState, DataError, RecipeFraction, Rules};
 use ck_economy_production::fixtures::{
     flatten_pasture, generic_test_wood_tool, shipped_production_fixture,
 };

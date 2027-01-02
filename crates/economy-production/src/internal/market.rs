@@ -3,7 +3,7 @@
 pub use crate::live_caps::building_good_cap;
 pub use crate::live_caps::receive_building;
 pub use crate::live_caps::storehouse_good_cap;
-pub use ck_economy::internal::market::*;
+pub use ck_economy_herds_upkeep::internal::market::*;
 
 /// Light for churches.
 pub mod church_light {

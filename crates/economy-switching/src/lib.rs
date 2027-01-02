@@ -78,7 +78,7 @@ mod body {
 }
 
 mod building_condition {
-    pub(crate) use ck_economy::building_condition::*;
+    pub(crate) use ck_economy_herds_upkeep::building_condition::*;
 }
 
 mod contracts {
@@ -102,7 +102,7 @@ mod fuel {
 }
 
 mod herd_condition {
-    pub(crate) use ck_economy::herd_condition::*;
+    pub(crate) use ck_economy_herds_upkeep::herd_condition::*;
 }
 
 mod ore_claims {
@@ -130,7 +130,7 @@ mod trade {
 }
 
 mod upkeep {
-    pub(crate) use ck_economy::internal::upkeep::*;
+    pub(crate) use ck_economy_herds_upkeep::internal::upkeep::*;
 }
 
 mod workshop_earnings {

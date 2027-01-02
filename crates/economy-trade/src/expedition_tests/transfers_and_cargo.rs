@@ -1,6 +1,7 @@
 //! Mixed-vehicle convoys, transfers, animal swaps, hand-cart food, and expired-job return.
 
 use super::*;
+use ck_economy::fixtures::expeditions::give_the_job_its_sheep;
 use ck_economy_consumption::fixtures::target;
 
 #[test]
@@ -167,16 +168,6 @@ fn a_cart_and_a_boat_change_what_moves_at_a_transfer_and_the_return_load_sets_th
     assert_eq!(back_water, 985);
     assert!(back_water > 974, "the lighter return load is faster");
     validate_trade_state(&rules, &state).unwrap();
-}
-
-/// Sets the job's animals as a swap would have, since the fixture has no seller of sheep.
-pub(super) fn give_the_job_its_sheep(rules: &Rules, state: &mut EconomyState, head: u64) {
-    let species = rules
-        .herd_species
-        .iter()
-        .position(|s| s.animal == "sheep")
-        .unwrap();
-    state.places[0].trade.jobs[0].animals[species] = head;
 }
 
 #[test]

@@ -3,54 +3,6 @@
 use super::*;
 
 #[test]
-fn starting_footprints_are_saved_and_construction_obeys_the_smaller_cap() {
-    let data = tiny_start_data();
-    let location = StartLocation {
-        id: "built".to_owned(),
-        kind: "ringfort".to_owned(),
-        size: 1,
-        latitude_e4: 530_000,
-        land: LandCounts {
-            land_cells: BTreeMap::from([("pasture".to_owned(), 8)]),
-            fertility_pm: BTreeMap::from([("pasture".to_owned(), 8000)]),
-            fertile_cells: 8,
-            fertile_cells_by_terrain: BTreeMap::new(),
-            sea: 0,
-            ..Default::default()
-        },
-    };
-    let rules = tiny_rules();
-    let (state, report) =
-        starting_state(&rules, &data, std::slice::from_ref(&location), 10).unwrap();
-    assert!(report.is_empty());
-    let place = &state.places[0];
-    assert_eq!(place.prepared_m2, 22_200);
-    assert_eq!(place.development_pm, 1000);
-    let footprint = building_footprint(&rules, &place.buildings).unwrap();
-    let mut switched = place.buildings.clone();
-    switched[0].method_levels = vec![0, 1];
-    assert_eq!(building_footprint(&rules, &switched).unwrap(), footprint);
-    assert!(can_build(&rules, place, &location.land, 20_000).unwrap());
-    assert!(!can_build(&rules, place, &location.land, 20_001).unwrap());
-
-    let mut overbuilt_rules = rules;
-    overbuilt_rules
-        .footprint_m2_per_unit
-        .insert("farm".to_owned(), 6_000);
-    let (overbuilt, report) =
-        starting_state(&overbuilt_rules, &data, std::slice::from_ref(&location), 10).unwrap();
-    assert_eq!(
-        report,
-        [
-            "built starts over building cap: footprint 30200 m², prepared 50200 m², max_buildable 22400 m²"
-        ]
-    );
-    let place = &overbuilt.places[0];
-    assert!(!can_build(&overbuilt_rules, place, &location.land, 0).unwrap());
-    assert!(!can_build(&overbuilt_rules, place, &location.land, 1).unwrap());
-}
-
-#[test]
 fn authored_building_levels_are_cut_when_no_resource_method_fits() {
     let rules = tiny_rules();
     let (state, report) = starting_state(

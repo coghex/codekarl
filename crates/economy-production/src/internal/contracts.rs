@@ -2,4 +2,4 @@
 
 pub use crate::live_caps::receive_building;
 pub use crate::live_caps::receive_storehouse;
-pub use ck_economy::internal::contracts::*;
+pub use ck_economy_herds_upkeep::internal::contracts::*;

@@ -2,7 +2,8 @@
 
 use crate::core_errors::DataError;
 use crate::rules_data::Rules;
-use crate::state_records::herds::{Holder, OpenFeed, fail};
+use crate::state_records::herds::{Holder, OpenFeed, OpenHere, fail};
+use std::collections::BTreeMap;
 
 /// Opened feed follows the people who move, as opened food does: `people` of the `size` in the home `from` take their part of `theirs`,
 /// what the home had open before anybody left, and of what lies open in its accounts into the home `to`. What they take is taken off
@@ -49,6 +50,7 @@ pub fn follow(
 }
 
 /// Whether a pop has opened feed in a building, of its account or as an owner.
+#[inline]
 pub(crate) fn has_open(building: &crate::BuildingState, pop: usize) -> bool {
     let mut open = building.recipe_state.open_feed.keys();
     open.any(|holder| holder.pop() as usize == pop)
@@ -63,4 +65,71 @@ pub fn throw_away(place: &mut crate::PlaceState, pop: usize) {
         let open = &mut building.recipe_state.open_feed;
         open.retain(|holder, _| holder.pop() as usize != pop);
     }
+}
+
+/// A day's loss of the opened feed of a building, whoever it belongs to.
+///
+/// # Errors
+/// Returns an error for a good without a valid loss or an overflow.
+pub fn spoil_all(
+    feeds: &mut OpenHere,
+    rate: impl Fn(usize) -> Result<u32, DataError>,
+) -> Result<(), DataError> {
+    for feed in feeds.values_mut() {
+        feed.spoil(&rate)?;
+    }
+    feeds.retain(|_, feed| !feed.is_empty());
+    Ok(())
+}
+
+/// Whether the opened feed of a building can have been left by feedings at a place with `pops` homes: less than a unit of each good, of an
+/// owner or in an account of a storehouse.
+#[must_use]
+pub fn valid_in(rules: &Rules, pops: usize, building: &crate::BuildingState) -> bool {
+    let accounts = building.storehouse_accounts.as_ref();
+    let accounts = accounts.map_or(0, |accounts| accounts.pops.len());
+    building
+        .recipe_state
+        .open_feed
+        .iter()
+        .all(|(holder, feed)| {
+            let here = match holder {
+                Holder::Share(_) => pops,
+                Holder::Account(_) => accounts.min(pops),
+            };
+            (holder.pop() as usize) < here
+                && !feed.is_empty()
+                && feed.valid(rules, |unit| unit.checked_sub(1))
+        })
+}
+
+/// What the owners of a building have left of `free` units of a good, divided by their `shares` as if no animal had eaten of it.
+///
+/// # Errors
+/// Returns an error for an owner that is not among the shares, or shares that do not add up.
+pub fn left_of(
+    fed: Option<&BTreeMap<u32, u64>>,
+    free: u128,
+    shares: &[u64],
+) -> Result<Vec<u128>, &'static str> {
+    let Some(fed) = fed else {
+        return crate::ownership_shares::wide_shares(free, shares);
+    };
+    let all = fed.values().map(|&units| u128::from(units)).sum::<u128>() + free;
+    let mut parts = crate::ownership_shares::wide_shares(all, shares)?;
+    let mut lack = 0;
+    for (&pop, &units) in fed {
+        let part = parts.get_mut(pop as usize).ok_or("unknown owner")?;
+        lack += u128::from(units).saturating_sub(*part);
+        *part = part.saturating_sub(units.into());
+    }
+    // Where less is free than when the animals were fed, what an owner had too much of comes out of the largest parts.
+    while lack > 0 {
+        let most = parts.iter_mut().max().filter(|part| **part > 0);
+        let most = most.ok_or("more was fed than there was")?;
+        let units = lack.min(*most);
+        *most -= units;
+        lack -= units;
+    }
+    Ok(parts)
 }

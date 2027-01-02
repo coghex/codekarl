@@ -1,6 +1,6 @@
 //! What `ck-economy-hiring` needs of the private parts of this crate. An item leaves once the module that holds it has a crate of its own.
 
-pub use ck_economy::internal::hiring::*;
+pub use ck_economy_herds_upkeep::internal::hiring::*;
 /// Forecasts.
 pub mod forecast {
     /// The forecast of a month.

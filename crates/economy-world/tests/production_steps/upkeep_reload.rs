@@ -2,7 +2,9 @@
 
 use ck_economy::EconomyState;
 use ck_economy::internal::production_tests::state_records::HoldSplit;
-use ck_economy::internal::production_tests::upkeep::{DailyNeed, allocate_building_daily};
+use ck_economy_herds_upkeep::internal::production_tests::upkeep::{
+    DailyNeed, allocate_building_daily,
+};
 use ck_economy_production::fixtures::{
     add_building, generic_test_wood_tool, good, place, rules, world,
 };

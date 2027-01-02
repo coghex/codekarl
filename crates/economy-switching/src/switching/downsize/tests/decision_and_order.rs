@@ -73,32 +73,6 @@ fn a_record_larger_than_needed_goes_whole_and_leaves_its_surplus_unused() {
 }
 
 #[test]
-fn the_saved_order_is_applied_as_it_stands() {
-    // Records 7 and 9 both work at the look; 7 is the lower earner and is saved. Pausing 9 afterwards leaves the order alone.
-    let (rules, mut place, farm) = farm(3, false, 8);
-    let building = &mut place.buildings[farm];
-    building.level_records[3].paused = true;
-    let def = crate::staffed_production::definition(&rules, building).unwrap();
-    let sizes = building
-        .level_records
-        .iter()
-        .map(|record| {
-            (
-                record.number,
-                def.methods[record.method as usize].size_units,
-            )
-        })
-        .collect::<Vec<_>>();
-    let plan = crate::building_condition::plan_downsize(8, &sizes, &[3, 1, 2, 0])
-        .unwrap()
-        .unwrap();
-    // 8 units, all used (5 + 3): three single units and then the 5-unit level reach the five lost, in the saved order.
-    assert_eq!(plan.lost_units, 5);
-    assert_eq!(plan.removed_records, [3, 1, 2, 0]);
-    assert_eq!(plan.free_units, 3);
-}
-
-#[test]
 fn a_plan_that_a_change_would_rescue_is_judged_on_one_demand_snapshot() {
     // One mature level in a building with room to open one more, wants capped at 1.5 levels' output. Standing: all sold.
     // Opened: only the capped part sells. Both are valued against the same wants, which leave the building out.

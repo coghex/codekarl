@@ -10,8 +10,6 @@ mod bone;
 pub(crate) mod bone_boiling;
 #[path = "tests/brewing.rs"]
 mod brewing;
-#[path = "tests/building_levels.rs"]
-mod building_levels;
 #[path = "tests/character_departure.rs"]
 mod character_departure;
 #[path = "tests/character_moves.rs"]
@@ -40,8 +38,6 @@ mod food_receipts;
 mod fuel_balances;
 #[path = "tests/fuel_stacks.rs"]
 mod fuel_stacks;
-#[path = "tests/herd_opening.rs"]
-mod herd_opening;
 #[path = "tests/herd_seeding.rs"]
 mod herd_seeding;
 #[path = "tests/herd_work.rs"]
@@ -111,6 +107,5 @@ pub(crate) use crate::fixtures::shipped_rules;
 pub(crate) use crate::fixtures::tiny_rules;
 use crate::fixtures::tiny_start_data;
 pub(crate) use crate::fixtures::{
-    farm_with, flatten_pasture, level, level_rules, shipped_production_fixture, sync_levels,
-    with_farm_wood,
+    flatten_pasture, level, level_rules, shipped_production_fixture, sync_levels, with_farm_wood,
 };

@@ -122,34 +122,6 @@ fn case_c_no_fuel_need_means_no_fuel_level_and_a_by_product_is_not_a_reason() {
 }
 
 #[test]
-fn a_cut_for_want_of_land_and_sea_is_reported_as_that() {
-    // Farming is the only method and its field room is two levels: the two cut levels have no room, whatever they serve.
-    let rules = farm_of(vec![farming("farming")], 0);
-    let place = Place {
-        land: land(2, 0),
-        farm: 4,
-        ..Place::new(50)
-    };
-    let (state, report) = place.start(&rules);
-    let farm = state.places[0]
-        .buildings
-        .iter()
-        .find(|building| building.kind == "farm")
-        .unwrap();
-    assert_eq!(farm.units, 10);
-    assert_eq!(
-        building_footprint(&rules, std::slice::from_ref(farm)).unwrap(),
-        4000
-    );
-    assert!(
-        report
-            .iter()
-            .any(|line| line.ends_with("cut levels 4 -> 2 (no method has enough land or sea)")),
-        "{report:?}"
-    );
-}
-
-#[test]
 fn case_d_the_count_of_what_is_provided_carries_from_building_to_building() {
     let rules = rules_with(
         vec![

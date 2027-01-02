@@ -4,7 +4,7 @@ pub use crate::building_orders::building_market_sells;
 pub use crate::dated_alms::receive_goods;
 pub use crate::food_targets::live_food_targets;
 pub use crate::food_targets::pop_target_from_food;
-pub use ck_economy::internal::trade::*;
+pub use ck_economy_herds_upkeep::internal::trade::*;
 
 /// The comforts that a home gathers.
 pub mod comfort_groups {

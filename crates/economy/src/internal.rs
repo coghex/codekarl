@@ -10,6 +10,9 @@ pub mod consumption_tests;
 pub mod contract_tests;
 pub mod contracts;
 pub mod day;
+pub mod herds;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod herds_tests;
 pub mod hiring;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod hiring_tests;
@@ -24,8 +27,8 @@ pub use crate::counter_records::{
     add_counter_units, prepare_place_counters, roll_counter_month,
     roll_counter_month_preserving_demography,
 };
-pub use crate::herd_capacity::herding_care;
-pub use crate::herd_capacity::{herd_standard_level, herding_soft_maximums_exact};
+pub use crate::herd_rules::herd_standard_level;
+pub use crate::ledger_ops::herds::herding_soft_maximums_exact;
 pub use crate::ledger_ops::no_building_fuel_reserves;
 pub use crate::level_records::{method_suitability_pm, seasonal_accounts};
 pub use crate::method_rules::production_season;
@@ -68,30 +71,6 @@ pub mod body {
 /// The calendar and the food of a year, as the start and the planner both reckon them.
 pub mod start_formulas {
     pub use crate::method_rules::KEEPS_DAYS;
-}
-
-/// Repair work.
-pub mod building_condition {
-    pub use crate::building_condition::repair_economics::producer_pool_indices;
-    pub use crate::building_condition::take_daily_repair_work;
-}
-
-/// The grass of the day.
-pub mod common_grazing {
-    /// Give out a day's grass at all places: to each its own ground, and then the common ground among those that still lack some.
-    ///
-    /// # Errors
-    /// Returns an error for levels, species or owners that do not fit the rules.
-    #[inline]
-    pub fn allot(
-        rules: &crate::Rules,
-        places: &[crate::PlaceState],
-        lands: &std::collections::BTreeMap<String, crate::LandCounts>,
-        date: ck_sim::Date,
-        access: &crate::grazing::GrazingAccess,
-    ) -> Result<Vec<crate::grazing::Grass>, crate::DataError> {
-        crate::common_grazing::allot(rules, places, lands, date, access)
-    }
 }
 
 /// The day's stock movements.
@@ -174,20 +153,8 @@ pub mod herd {
 
 /// The condition of animals.
 pub mod herd_condition {
+    pub use crate::herd_condition::carcasses;
     pub use crate::herd_condition::{Give, share_pm};
-    pub use crate::herd_condition::{carcasses, net_births};
-
-    /// Of `before` animals some have died of another cause, and the deaths by starvation that they owed go with them.
-    #[inline]
-    pub fn retire(
-        conditions: &mut crate::herd_condition::Conditions,
-        species: usize,
-        before: u64,
-        dead: u64,
-        left: u64,
-    ) {
-        crate::herd_condition::retire(conditions, species, before, dead, left);
-    }
 }
 
 /// Claims on local ore.
@@ -209,31 +176,6 @@ pub mod spoilage {
     pub use crate::spoilage::keep_days;
 }
 
-/// The standing of homes.
-pub mod status {
-    /// Sample all parts of every pop's status before the day's other phases.
-    ///
-    /// # Errors
-    /// Returns an error for invalid holdings or an invalid profile.
-    #[inline]
-    pub fn sample_place(
-        rules: &crate::Rules,
-        place: &mut crate::PlaceState,
-        book: &crate::contracts::ContractBook,
-    ) -> Result<(), crate::DataError> {
-        crate::status::sample_place(rules, place, book)
-    }
-}
-
-/// Feed from the stores.
-pub mod stored_feed {
-    /// The noon is over: the next day divides what there is anew.
-    #[inline]
-    pub fn forget(place: &mut crate::PlaceState) {
-        crate::stored_feed::forget(place);
-    }
-}
-
 /// Work to order.
 pub mod to_order {
     pub use crate::ledger_ops::levels;
@@ -250,15 +192,8 @@ pub mod trade_data {
 
 /// Tools and upkeep.
 pub mod upkeep {
-    pub use crate::upkeep::daily_tools::{cutting_speeds, tools_compete};
-    pub use crate::upkeep::level_needs::{Period, level_tool_needs, schedule_levels_exact};
-    pub use crate::upkeep::monthly_forecast::forecast_month_upkeep;
-    pub use crate::upkeep::monthly_forecast::protect_forecast_reserves;
-    pub use crate::upkeep::tool_use::ToolUse;
-    pub use crate::upkeep::year_state::YearToDate;
-    pub use crate::upkeep::{
-        ProductionToolRequest, ShearMonth, allocate_building_production_tools,
-    };
+    pub use crate::state_records::upkeep::YearToDate;
+    pub use crate::upkeep::ShearMonth;
 }
 
 /// The plenty of waters.

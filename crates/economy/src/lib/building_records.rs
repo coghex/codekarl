@@ -80,6 +80,7 @@ impl LevelRecord {
 
     /// The places of all jobs of the level's `method`.
     #[must_use]
+    #[inline]
     pub fn all_places(&self, method: &crate::Method) -> Option<u64> {
         method.jobs.iter().try_fold(0_u64, |sum, job| {
             sum.checked_add(self.places_of(job.places))

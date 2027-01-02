@@ -3,9 +3,7 @@
 //! A module here has the name of the module whose items it opens.
 
 pub use crate::counter_records::add_counter_units;
-pub use crate::herd_capacity::herd_levels;
-pub use crate::herd_capacity::herd_wants_with_status;
-pub use crate::herd_capacity::live_species;
+pub use crate::herd_rules::live_species;
 pub use crate::market_data::TasteSnapshot;
 pub use crate::market_data::pop_market_holding;
 pub use crate::ownership_shares::is_craft_workshop;
@@ -51,19 +49,7 @@ pub mod fuel {
 
 /// Prices, orders and wants.
 pub mod market_data {
-    pub use crate::market_data::{
-        Destination, Market, Want, resident_signals_with_estates, visitor_signals,
-    };
-
-    /// The goods that are present in a place, and those that its people want, without its estates.
-    #[cfg(any(test, feature = "test-fixtures"))]
-    #[must_use]
-    pub fn resident_signals(
-        rules: &crate::Rules,
-        place: &crate::PlaceState,
-    ) -> Option<(Vec<bool>, Vec<bool>)> {
-        crate::market_data::resident_signals(rules, place)
-    }
+    pub use crate::market_data::{Destination, Market, Want, visitor_signals};
 }
 
 /// Who owns what part of a building.
@@ -86,16 +72,6 @@ pub mod spoilage {
 /// The staffing of job pools.
 pub mod staffed_production {
     pub use crate::staffed_production::definition;
-}
-
-/// The standing of homes.
-pub mod status {
-    pub use crate::status::{funded_status_rows, herd_plan_with_locks};
-}
-
-/// Feed from the stores.
-pub mod stored_feed {
-    pub use crate::stored_feed::parts_of;
 }
 
 /// The inputs of recipes.

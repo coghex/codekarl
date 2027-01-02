@@ -24,7 +24,7 @@ pub use crate::start_formulas::opening_output_of_herds;
 pub use crate::start_formulas::starting_method_output;
 pub use crate::supply::group::groups;
 pub use crate::wage_offers::paid_share;
-pub use ck_economy::internal::opening::*;
+pub use ck_economy_herds_upkeep::internal::opening::*;
 
 /// Parts of `daily_recipe`.
 pub mod daily_recipe {

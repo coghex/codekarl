@@ -5,13 +5,14 @@ use crate::food_plan::work::accept;
 use crate::stored_feed::stores::reserve;
 use crate::stored_feed::tests::at_farm;
 use crate::{PlaceState, Rules};
-use ck_economy::contracts::{ContractBook, PlaceAssetStage, PlaceEstateLocks, Resource};
+use ck_economy::contracts::{ContractBook, PlaceEstateLocks};
 use ck_economy::fixtures::open_feed::{all, days, herd, open, part, place_with, species};
 use ck_economy::fixtures::stored_feed_tests_owners::key;
 use ck_economy::fixtures::{account, add_building, good, lying, own, storehouse};
 use ck_economy::food_plan::{Delivery, GrainPlace, GrainSource, GrainUse};
-use ck_economy::internal::consumption::stored_feed::{left_of, unit_ticks};
-use ck_economy::stored_feed::{Eater, Holder, Home, OpenFeed, forget};
+use ck_economy::internal::consumption::stored_feed::unit_ticks;
+use ck_economy::stored_feed::{Eater, Holder, Home, OpenFeed};
+use ck_economy_herds_upkeep::stored_feed::forget;
 use ck_sim::Canonical;
 use ck_sim::exact_ratio::ExactRatio;
 use std::collections::BTreeMap;
@@ -23,62 +24,6 @@ fn lot(rules: &Rules, heads: u64) -> Vec<Eater> {
         heads,
         grazed: ExactRatio::ZERO,
     }]
-}
-
-#[test]
-fn ck887_the_grain_that_one_owners_animals_eat_comes_off_that_owners_part_alone() {
-    // Of 100 bushels the first owner protects 30 and its animals eat the other 20. The second protects all its 50.
-    let fed = BTreeMap::from([(0, 20)]);
-    assert_eq!(left_of(Some(&fed), 80, &[1, 1]).unwrap(), [30, 50]);
-    assert_eq!(left_of(None, 80, &[1, 1]).unwrap(), [40, 40]);
-    // If less is free by then, nobody has more than there is.
-    assert_eq!(left_of(Some(&fed), 10, &[1, 1]).unwrap(), [0, 10]);
-
-    let case = crate::fixtures::food_homes::case(2, 7, 1);
-    let (rules, mut place, oats) = (case.rules, case.place, case.oats);
-    let farm = add_building(&rules, &mut place, "farm", 1);
-    for pop in [0, 1] {
-        own(&mut place, farm, pop, 1);
-    }
-    place.buildings[farm].stock[oats] = 2_000_000;
-    let prices = place.prices_milli.clone();
-    let lots = |place: &PlaceState| {
-        let lots = crate::food_lots::divide_lots(&rules, place, &prices).unwrap();
-        [0, 1].map(|pop| lots.of(farm, pop, oats))
-    };
-    let may_give = |place: &PlaceState| {
-        let stage = PlaceAssetStage::snapshot(place).unwrap();
-        let of = |pop| stage.remaining_allowance(pop, farm, Resource::Good(key(oats)));
-        [0, 1].map(|pop| of(pop).unwrap())
-    };
-    let (divided, allowed) = (lots(&place), may_give(&place));
-    let eaters = vec![Eater {
-        home: Home::Lot { job: 0, pop: 0 },
-        species: species(&rules, "pigs"),
-        heads: 1000,
-        grazed: ExactRatio::ZERO,
-    }];
-    let reserved = reserve(&rules, &place, eaters, &prices, &|_, _, _| 0, true).unwrap();
-    let take = |place: &mut PlaceState, building: usize, good: usize, units: u64| {
-        place.buildings[building].stock[good] -= units;
-        Ok(())
-    };
-    let used = reserved
-        .unwrap()
-        .eat(&rules, &mut place, |_, eater| eater.heads, take)
-        .unwrap();
-    let eaten = used.opened[oats];
-    assert!(eaten > 1);
-    assert_eq!(place.buildings[farm].stock[oats], 2_000_000 - eaten);
-    // The markets and the kitchens of that noon read the first, rents and deliveries the second.
-    assert_eq!(lots(&place), [divided[0] - eaten, divided[1]]);
-    assert_eq!(may_give(&place), [allowed[0] - eaten, allowed[1]]);
-    // What is open of it belongs to the owner of the animals. The next day divides the rest anew.
-    let open = &place.buildings[farm].recipe_state.open_feed;
-    assert!(open.keys().all(|&holder| holder == Holder::Share(0)));
-    forget(&mut place);
-    let anew = lots(&place);
-    assert!(anew[0].abs_diff(anew[1]) <= 1);
 }
 
 #[test]

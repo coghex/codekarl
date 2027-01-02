@@ -2,7 +2,7 @@
 
 use ck_economy::PlaceState;
 use ck_economy::contracts::{PlaceAssetStage, PlaceEstateLocks};
-pub use ck_economy::internal::contract_tests::*;
+pub use ck_economy_herds_upkeep::internal::contract_tests::*;
 
 /// What a pop has of a good at its place for a guest's meal.
 #[must_use]

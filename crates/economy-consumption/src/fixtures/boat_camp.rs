@@ -1,7 +1,9 @@
 //! A place with a camp of levels that cut across the water by boat.
 
-use crate::boat_wear::set_ways;
+use crate::boat_wear::{set_ways, validate};
+use crate::{BuildingState, Date};
 use crate::{EconomyState, LandCounts, LevelRecord, Rules};
+use ck_economy::fixtures::good_at;
 use ck_economy::fixtures::islands::{SHORE, island};
 use ck_economy::fixtures::{
     building_state, flatten_pasture, level, prepare_test_people, shipped,
@@ -115,6 +117,44 @@ impl Camp {
 
     pub fn level(&mut self, level: usize) -> &mut LevelRecord {
         &mut self.state.places[0].buildings[0].level_records[level]
+    }
+}
+
+impl Camp {
+    /// One day's staffed days for the camp, as the tools' schedule gives them out.
+    pub fn work(&mut self, people: u64) {
+        let camp = &mut self.state.places[0].buildings[0];
+        let definition = Self::definition(&self.rules);
+        let pools = crate::building_job_pools(definition, camp).unwrap();
+        crate::upkeep::schedule_daily(definition, camp, &pools, &[people * 1_000_000], 365)
+            .unwrap();
+    }
+
+    pub fn building(&self) -> &BuildingState {
+        &self.state.places[0].buildings[0]
+    }
+
+    pub fn balance(&self, level: usize) -> ExactRatio {
+        self.building().level_records[level].boat_wear.days.clone()
+    }
+
+    pub fn stock(&mut self, good: &str, units: u64) {
+        let good = good_at(&self.rules, good);
+        self.state.places[0].buildings[0].stock[good] = units;
+    }
+
+    pub fn held(&self, good: &str) -> u64 {
+        self.building().stock[good_at(&self.rules, good)]
+    }
+
+    /// The game after a save and a load, or what refuses it.
+    pub fn loaded(&self, now: Date) -> Result<EconomyState, String> {
+        use ck_sim::Canonical;
+        let bytes = self.state.to_bytes().unwrap();
+        let mut state = EconomyState::from_bytes(&bytes).unwrap();
+        set_ways(&self.rules, &self.lands, &mut state)?;
+        validate(&self.rules, &state, now)?;
+        Ok(state)
     }
 }
 

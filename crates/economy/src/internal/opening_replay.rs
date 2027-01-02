@@ -85,10 +85,7 @@ pub mod herd {
 pub mod manure {
     pub use crate::manure::Drying;
     pub use crate::manure::MANURE;
-    pub use crate::manure::day_parts;
     pub use crate::manure::good;
-    pub use crate::manure::may_gather;
-    pub use crate::manure::yearly_milli;
 }
 
 /// Parts of `meal_energy`.
@@ -135,7 +132,6 @@ pub mod stock_receipts {
 pub mod stored_feed {
     pub use crate::stored_feed::Eater;
     pub use crate::stored_feed::Home;
-    pub use crate::stored_feed::forget;
     pub use crate::stored_feed::spoil_all;
 }
 

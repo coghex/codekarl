@@ -312,6 +312,3 @@ fn noons_since_settling(now: Date) -> Result<u64, String> {
         .map(u64::from)
         .map_err(|error| error.to_string())
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

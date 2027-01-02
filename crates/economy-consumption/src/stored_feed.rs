@@ -12,8 +12,9 @@ mod grain;
 mod offer;
 pub(crate) mod stores;
 
-pub(crate) use ck_economy::internal::consumption::stored_feed::{left_of, ration};
-pub use ck_economy::stored_feed::*;
+pub(crate) use ck_economy::internal::consumption::stored_feed::left_of;
+pub(crate) use ck_economy_herds_upkeep::internal::consumption::stored_feed::ration;
+pub use ck_economy_herds_upkeep::stored_feed::*;
 
 pub(crate) use stores::{Reserved, live_free, take_free};
 pub use stores::{Used, any, reserve};

@@ -1,7 +1,7 @@
 //! Exact raw output factors for tools, health, and crew strength.
 
 use crate::daily_stage::raw_place::{RawBuildingDay, RawPlaceDay};
-use ck_economy::upkeep;
+use ck_economy_herds_upkeep::upkeep;
 use std::collections::BTreeMap;
 
 #[test]
@@ -289,18 +289,18 @@ fn ck499_raw_stage_applies_exact_tools_and_preserves_full_condition_value() {
     let mut missing = full.clone();
     let need = ExactRatio::ONE;
     let zero_amount = ExactRatio::default();
-    let full_tools = ck_economy::building_condition::allocate_production_tools(
+    let full_tools = ck_economy_herds_upkeep::building_condition::allocate_production_tools(
         &need,
         &need,
         false,
-        ck_economy::building_condition::PreferredTool::Iron,
+        ck_economy_herds_upkeep::building_condition::PreferredTool::Iron,
     )
     .unwrap();
-    let no_tools = ck_economy::building_condition::allocate_production_tools(
+    let no_tools = ck_economy_herds_upkeep::building_condition::allocate_production_tools(
         &need,
         &zero_amount,
         false,
-        ck_economy::building_condition::PreferredTool::Iron,
+        ck_economy_herds_upkeep::building_condition::PreferredTool::Iron,
     )
     .unwrap();
     let full_result = stage
@@ -350,11 +350,11 @@ fn ck499_raw_stage_applies_exact_tools_and_preserves_full_condition_value() {
     )
     .unwrap();
     let small_need = ExactRatio::from_signed(1, 100);
-    let paid = ck_economy::building_condition::allocate_production_tools(
+    let paid = ck_economy_herds_upkeep::building_condition::allocate_production_tools(
         &small_need,
         &small_need,
         false,
-        ck_economy::building_condition::PreferredTool::Iron,
+        ck_economy_herds_upkeep::building_condition::PreferredTool::Iron,
     )
     .unwrap();
     let paid_result = place_stage
@@ -387,7 +387,7 @@ fn ck499_raw_stage_applies_exact_tools_and_preserves_full_condition_value() {
     );
     let mut invalid = place.buildings[index].clone();
     let original = invalid.clone();
-    let bad = ck_economy::building_condition::ProductionTools {
+    let bad = ck_economy_herds_upkeep::building_condition::ProductionTools {
         iron: ExactRatio::default(),
         pairs: ExactRatio::default(),
         missing: ExactRatio::default(),

@@ -22,6 +22,5 @@ mod home_goods;
 mod inland_diet;
 mod market_prices;
 mod rules_class_index;
-mod status_herds;
 mod stock_reservations;
 mod stored_feed_owners;

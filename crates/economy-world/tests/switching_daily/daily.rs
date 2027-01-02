@@ -48,6 +48,8 @@ mod split_capacity;
 mod step_support;
 #[path = "switch_schedule.rs"]
 mod switch_schedule;
+#[path = "upkeep_pauses.rs"]
+mod upkeep_pauses;
 use crate::fixtures::two_producers as fixture;
 use look_support::{five_unit_farm, test_look_in_year, test_make_move};
 use march_support::{YEAR, culling, decision_day, hungry_march, march, on, winter_march};

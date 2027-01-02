@@ -14,20 +14,21 @@ use rayon::prelude::*;
 use ck_economy::{
     BuildingState, DailyMarketOrders, DataError, EconomyState, FarmlandQuality, Good, LandCounts,
     LookCadence, NearbyPlace, Phase, PlaceState, PopMarketOrders, PopState, RecipeInput, Rules,
-    StatusOrder, animal_lots, building_condition, contracts, daily_ledger, food_expedition,
-    herd_condition, largest_remainder, receipt_capacity_ml, store_capacity_ml, value_at_price,
+    StatusOrder, animal_lots, contracts, daily_ledger, food_expedition, largest_remainder,
+    receipt_capacity_ml, store_capacity_ml, value_at_price,
 };
 use ck_economy_consumption::{
     clothing, culture_goods, diet_classes, live_comfort_targets_cultured,
 };
+use ck_economy_herds_upkeep::{building_condition, herd_condition};
 use ck_economy_production::daily_production;
 // The modules keep the names that they have in `ck-economy`.
 use ck_economy::internal::market::{
-    HomeSize, TasteSnapshot, add_counter_units, digging, drift_value, herd_levels,
-    herd_wants_with_status, is_craft_workshop, live_species, market_data, missing_data,
-    mul_div_floor, owner_shares_readonly, ownership_shares, pop_market_holding, pop_occupied_stock,
-    pop_store_limits, receive_pop, staffed_production, stored_feed, total_stored_goods, trade_data,
-    volume_used, workshop_earnings, workshop_store,
+    HomeSize, TasteSnapshot, add_counter_units, digging, drift_value, is_craft_workshop,
+    live_species, market_data, missing_data, mul_div_floor, owner_shares_readonly,
+    ownership_shares, pop_market_holding, pop_occupied_stock, pop_store_limits, receive_pop,
+    staffed_production, total_stored_goods, trade_data, volume_used, workshop_earnings,
+    workshop_store,
 };
 #[cfg(test)]
 use ck_economy::*;
@@ -35,6 +36,11 @@ use ck_economy_consumption::internal::market::{
     building_market_sells_with_status, comfort_groups, food_lots, food_targets, home_goods,
     pop_target_from_food,
 };
+use ck_economy_herds_upkeep::internal::market::{
+    herd_levels, herd_wants_with_status, resident_signals, stored_feed,
+};
+#[cfg(test)]
+use ck_economy_herds_upkeep::upkeep;
 use ck_economy_production::internal::market::{
     building_good_cap, church_light, receive_building, recipe_batch, stock_receipts,
     storage_capacity, storehouse_good_cap,
@@ -42,8 +48,8 @@ use ck_economy_production::internal::market::{
 
 #[cfg(test)]
 use ck_economy::internal::market_tests::{
-    earnings_figures, empty_storehouse_accounts, free_in_lots, herd_capacity, herd_standard_level,
-    hold_room, pop_store_accepts, reserve_building_good, storehouse_group,
+    earnings_figures, empty_storehouse_accounts, free_in_lots, hold_room, pop_store_accepts,
+    reserve_building_good, storehouse_group,
 };
 #[cfg(test)]
 use ck_economy_consumption::internal::market::live_pop_target_units;
@@ -51,6 +57,8 @@ use ck_economy_consumption::internal::market::live_pop_target_units;
 use ck_economy_consumption::internal::market::{building_market_sells, live_food_targets};
 #[cfg(test)]
 use ck_economy_consumption::internal::market_tests::{food_total, known_room, pop_diets};
+#[cfg(test)]
+use ck_economy_herds_upkeep::internal::market_tests::herd_capacity;
 #[cfg(test)]
 use ck_economy_production::internal::testing::building_plan;
 
@@ -127,11 +135,9 @@ mod spoilage {
 
 /// What this crate takes of `status`: its internal parts, and for tests what it shows to everyone.
 mod status {
-    pub(crate) use ck_economy::internal::market::status::*;
+    pub(crate) use ck_economy_herds_upkeep::internal::market::status::*;
     #[cfg(test)]
-    pub(crate) use ck_economy::internal::market_tests::status::*;
-    #[cfg(test)]
-    pub(crate) use ck_economy::status::*;
+    pub(crate) use ck_economy_herds_upkeep::status::*;
 }
 
 /// What this crate takes of `supply`: its internal parts, and for tests what it shows to everyone.

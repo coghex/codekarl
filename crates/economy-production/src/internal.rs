@@ -22,7 +22,7 @@ pub mod testing;
 pub mod trade_tests;
 
 pub use crate::wage_payments::pay_committed_wages_with_locks;
-pub use ck_economy::internal::*;
+pub use ck_economy_herds_upkeep::internal::*;
 
 /// The calendar and the food of a year, as the start and the planner both reckon them.
 pub mod start_formulas {

@@ -43,7 +43,7 @@ pub mod meal_energy {
 
 /// Parts of `stored_feed`.
 pub mod stored_feed {
-    pub use ck_economy::internal::opening_replay::stored_feed::*;
+    pub use ck_economy_herds_upkeep::internal::opening_replay::stored_feed::*;
 
     pub use crate::stored_feed::stores::any;
     pub use crate::stored_feed::stores::reserve;

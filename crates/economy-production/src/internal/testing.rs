@@ -2,7 +2,7 @@
 
 use crate::{BuildingState, BuildingType, DataError, Date, PlaceState, Rules};
 use ck_economy::contracts::PlaceEstateLocks;
-pub use ck_economy::internal::testing::*;
+pub use ck_economy_herds_upkeep::internal::testing::*;
 use std::collections::BTreeMap;
 
 pub use crate::daily_production::holds_debits_and_attendance::sample_attendance;

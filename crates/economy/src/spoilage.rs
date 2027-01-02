@@ -8,7 +8,8 @@ pub use crate::state_records::spoilage::moved_remainder;
 pub use crate::state_records::spoilage::transfer_remainders;
 
 /// Preview age changes when whole building stock is opened and a pantry is debited.
-pub(crate) fn building_pantry_transition(
+#[must_use]
+pub fn building_pantry_transition(
     building: &crate::BuildingState,
     good: u32,
     physical: u64,
@@ -32,7 +33,7 @@ pub(crate) fn building_pantry_transition(
 }
 
 /// Commit a successfully previewed building pantry transition.
-pub(crate) fn commit_building_pantry_transition(
+pub fn commit_building_pantry_transition(
     building: &mut crate::BuildingState,
     stock_age: Ages,
     pantry_age: Ages,

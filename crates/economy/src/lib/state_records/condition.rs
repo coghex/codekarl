@@ -172,7 +172,11 @@ pub struct RepairPlan {
 }
 
 impl RepairPlan {
-    pub(crate) fn validate(&self) -> Result<(), ck_sim::CanonicalError> {
+    /// Whether the plan can have been made by the rules.
+    ///
+    /// # Errors
+    /// Returns an error for a plan without progress or work, more work done than planned, a need below nothing, or a source named twice.
+    pub fn validate(&self) -> Result<(), ck_sim::CanonicalError> {
         let zero = ck_sim::exact_ratio::ExactRatio::ZERO;
         if self.progress.0 <= zero
             || self.work_days.0 <= zero
@@ -424,7 +428,10 @@ pub struct Ruin {
 }
 
 impl Ruin {
-    pub(crate) fn valid(&self) -> bool {
+    /// Whether the ruin has a possible size and date.
+    #[inline]
+    #[must_use]
+    pub fn valid(&self) -> bool {
         (1..=5).contains(&self.units) && self.year != 0 && (1..=12).contains(&self.month)
     }
 }
@@ -652,7 +659,11 @@ impl StructuralCondition {
         Ok(())
     }
 
-    pub(crate) fn validate(&self) -> Result<(), ck_sim::CanonicalError> {
+    /// Whether the condition can have been left by the rules.
+    ///
+    /// # Errors
+    /// Returns an error for a value, a remainder or the share of an owner that cannot be.
+    pub fn validate(&self) -> Result<(), ck_sim::CanonicalError> {
         let zero = ck_sim::exact_ratio::ExactRatio::ZERO;
         let one = ck_sim::exact_ratio::ExactRatio::ONE;
         let owners = self

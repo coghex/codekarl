@@ -2,10 +2,8 @@
 
 pub use crate::building_records::WAGE_HISTORY_MONTHS;
 pub use crate::economy_state::allocate_pop_id;
-pub use crate::herd_capacity::herd_levels;
 pub use crate::household_state::make_pop;
 pub use crate::household_state::merge_into_cohort;
-pub use crate::land_limits::choose_terrain;
 pub use crate::level_records::seasonal_accounts;
 pub use crate::math::herd_draw;
 pub use crate::method_rules::production_season;
@@ -15,6 +13,7 @@ pub use crate::ownership_shares::opening_recipe_culture;
 pub use crate::ownership_shares::owner_shares_readonly;
 pub use crate::ownership_shares::resolve_owner_shares_for;
 pub use crate::rules_data::missing_data;
+pub use crate::state_records::land::choose_terrain;
 pub use crate::stock_receipts::HomeSize;
 pub use crate::stock_receipts::pop_store_accepts;
 pub use crate::stock_receipts::receive_pop;
@@ -154,11 +153,6 @@ pub mod spoilage {
     pub use crate::spoilage::moved_remainder;
     pub use crate::spoilage::multiplier;
     pub use crate::spoilage::spoil_expedition;
-}
-
-/// Parts of `status`.
-pub mod status {
-    pub use crate::status::sample_place;
 }
 
 /// Parts of `storage_capacity`.

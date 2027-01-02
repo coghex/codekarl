@@ -3,7 +3,8 @@
 use ck_economy::fixtures::level_farms::test_offers;
 use ck_economy::fractions::Fraction;
 use ck_economy::internal::staffed_production::definition;
-use ck_economy::{BuildingCost, FarmlandQuality, building_condition, resolve_owner_shares};
+use ck_economy::{BuildingCost, FarmlandQuality, resolve_owner_shares};
+use ck_economy_herds_upkeep::building_condition;
 use ck_economy_production::fixtures::camps::camp_without_tools;
 use ck_economy_production::fixtures::capacity_review::capacity_review_fixture;
 use ck_economy_production::internal::forecast::monthly_forecasts::{

@@ -4,6 +4,8 @@
 pub(crate) mod comfort;
 #[path = "ledger_ops/food_postings.rs"]
 pub(crate) mod food_postings;
+#[path = "ledger_ops/herds.rs"]
+pub(crate) mod herds;
 #[path = "ledger_ops/made_room.rs"]
 pub(crate) mod made_room;
 #[path = "ledger_ops/night_soil.rs"]
@@ -291,7 +293,7 @@ pub fn split_fraction(value: &ExactRatio) -> Result<(u64, Option<RecipeFraction>
 ///
 /// # Errors
 /// Rejects staffing that does not fit the building.
-pub(crate) fn cutters(
+pub fn cutters(
     definition: &BuildingType,
     building: &BuildingState,
     pools: &[JobPool],
@@ -330,6 +332,7 @@ pub fn cuts_carcasses(method: &Method) -> bool {
 
 /// Whether the work of a level wears tools at all. A day's or a month's wear can still round to nothing.
 #[must_use]
+#[inline]
 pub fn wears_tools(method: &Method, record: &LevelRecord) -> bool {
     let gear = method.gear_annual_milli.get("tools").copied().unwrap_or(0);
     let workers = record.all_places(method).unwrap_or(0);
@@ -728,7 +731,8 @@ pub fn reconcile_herd_step(
 /// Adds a day's staffed days to its boat's balance in whole millionths, rounded down. Exact, a balance that is never cleared would gather the
 /// fractions of every day of repair for years, until no save could hold it.
 /// A level without a boat keeps none, nor does one whose boat goes no metres, or whose land the caller never gave.
-pub(crate) fn add_boat_day(record: &mut LevelRecord, staffed: &ExactRatio) {
+#[inline]
+pub fn add_boat_day(record: &mut LevelRecord, staffed: &ExactRatio) {
     if record.boat.is_none() || record.boat_wear.way.is_none_or(|way| way.under_way == 0) {
         return;
     }

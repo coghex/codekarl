@@ -65,9 +65,9 @@ pub struct Meal {
     /// All that it eats.
     pub fed_pm: u16,
     /// What of it comes from common ground.
-    pub(crate) common_pm: u16,
+    pub common_pm: u16,
     /// What of it comes out of the stores.
-    pub(crate) stored_pm: u16,
+    pub stored_pm: u16,
 }
 
 impl From<u16> for Meal {
@@ -242,7 +242,7 @@ impl Conditions {
     }
 
     /// A new month counts its own dead. A group that last fed in the month of `today` has begun it already.
-    pub(crate) fn begin_month(&mut self, heads: &[u64], today: u32) {
+    pub fn begin_month(&mut self, heads: &[u64], today: u32) {
         for species in 0..self.0.len() {
             let mut condition = self.of(species);
             if condition.is_untouched() || condition.fed_on / 100 >= today / 100 {
@@ -309,7 +309,7 @@ pub(crate) fn is_day(number: u32) -> bool {
 }
 
 /// The parts of one bundle: a year's bundle gathered over 365 or 366 days, in thousandths of full care.
-pub(crate) const BUNDLE: u64 = 365 * 366 * 1000;
+pub const BUNDLE: u64 = 365 * 366 * 1000;
 
 /// Days between gathering and burning.
 pub(crate) const DRYING_DAYS: usize = 14;
@@ -383,7 +383,7 @@ impl Canonical for Drying {
 
 /// The parts that a kilogram of feed is counted in. Any share of a day's feed that the seasons, the weather and the shipped weights can
 /// ask for of a gram is whole in them, or is rounded up to the next by less than a grain of dust.
-pub(crate) const TICKS_PER_KG: u128 = 8_190_000;
+pub const TICKS_PER_KG: u128 = 8_190_000;
 
 /// The same for a gram.
 pub(crate) const TICKS_PER_G: u128 = TICKS_PER_KG / 1000;
@@ -401,6 +401,7 @@ pub fn fail() -> DataError {
 ///
 /// # Errors
 /// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+#[inline]
 pub fn unit_ticks(rules: &Rules, good: usize) -> Result<u64, DataError> {
     let ticks = u128::from(rules.goods[good].weight_g) * TICKS_PER_G;
     u64::try_from(ticks).map_err(|_| fail())
@@ -659,6 +660,7 @@ pub enum Home {
 
 impl Home {
     /// Whether these animals are fed before the others: those of a vehicle, and those held to pull one.
+    #[inline]
     pub fn in_harness(self, place: &PlaceState) -> bool {
         match self {
             Self::Building(_) => false,
@@ -668,7 +670,9 @@ impl Home {
     }
 
     /// The pop whose animals they are, if they are of one.
-    pub(crate) fn pop(self) -> Option<usize> {
+    #[inline]
+    #[must_use]
+    pub fn pop(self) -> Option<usize> {
         match self {
             Self::Building(_) => None,
             Self::Lot { pop, .. } | Self::Team { pop, .. } => Some(pop),
@@ -687,4 +691,276 @@ pub struct Eater {
     pub heads: u64,
     /// What they have grazed, in days of one head.
     pub grazed: ExactRatio,
+}
+
+/// What animals in this condition fetch, in thousandths of the price of healthy ones: half at nothing, and all at full condition.
+#[inline]
+#[must_use]
+pub fn price_pm(points: u32) -> u16 {
+    let points = points.min(FULL);
+    u16::try_from(500 + points / 2000).unwrap_or(1000)
+}
+
+/// The price of one animal that fetches `pm` thousandths of `healthy`, the price of a healthy one. Where that has a price, so has this.
+#[inline]
+#[must_use]
+pub fn worth_at(healthy: u128, pm: u16) -> u128 {
+    if pm >= 1000 || healthy == 0 {
+        return healthy;
+    }
+    let pm = u128::from(pm);
+    // The whole thousands and the rest apart, since the product may be too large.
+    (healthy / 1000 * pm + healthy % 1000 * pm / 1000).max(1)
+}
+
+/// Heads on their way from one group to another, with their fleece and how they stand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HerdTransfer {
+    /// Whole animals.
+    pub heads: u64,
+    /// Their allocated saved fleece in the herd model's unit.
+    pub fleece: u64,
+    /// The sum of their condition over the heads, in thousandths of a point.
+    points: u128,
+    /// The deaths by starvation that they owe, in 1/2,500,000 of a head.
+    pub(crate) starving: u64,
+    /// The latest day on which any of them fed.
+    fed_on: u32,
+    fed_pm: u16,
+    common_pm: u16,
+    stored_pm: u16,
+}
+
+impl HerdTransfer {
+    /// Animals in full condition.
+    #[must_use]
+    pub fn healthy(heads: u64, fleece: u64) -> Self {
+        Self {
+            heads,
+            fleece,
+            points: u128::from(heads) * u128::from(FULL),
+            starving: 0,
+            fed_on: 0,
+            fed_pm: 1000,
+            common_pm: 0,
+            stored_pm: 0,
+        }
+    }
+
+    /// Animals that stand so together, for tests.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub fn standing(heads: u64, fleece: u64, points: u32, starving: u64) -> Self {
+        Self {
+            points: u128::from(heads) * u128::from(points),
+            starving,
+            ..Self::healthy(heads, fleece)
+        }
+    }
+
+    /// The condition that they have together.
+    #[must_use]
+    pub fn condition(&self) -> u32 {
+        self.points
+            .checked_div(u128::from(self.heads))
+            .map_or(FULL, |points| u32::try_from(points).unwrap_or(FULL))
+    }
+
+    /// Animals from another source join these on the way. All of them are averaged once, where they arrive.
+    ///
+    /// # Errors
+    /// Returns an error when the sums overflow.
+    pub fn join(&mut self, other: Self) -> Result<(), DataError> {
+        if other.heads == 0 {
+            return Ok(());
+        }
+        let overflow = || missing_data("herds.transfer".into(), "animals on the way overflow");
+        // The newest feeding stands for all, and of one day the one of those who were here first.
+        if self.heads == 0 || other.fed_on > self.fed_on {
+            (self.fed_on, self.fed_pm) = (other.fed_on, other.fed_pm);
+            (self.common_pm, self.stored_pm) = (other.common_pm, other.stored_pm);
+        }
+        self.heads = self.heads.checked_add(other.heads).ok_or_else(overflow)?;
+        self.fleece = self.fleece.checked_add(other.fleece).ok_or_else(overflow)?;
+        self.points = self.points.checked_add(other.points).ok_or_else(overflow)?;
+        self.starving = self
+            .starving
+            .checked_add(other.starving)
+            .ok_or_else(overflow)?;
+        Ok(())
+    }
+
+    /// Part `heads` of them from the rest, with their share of the fleece and of the deaths owed. Both stand alike, and what does not
+    /// divide stays with the rest, so that the parts of one arrival still add up to it.
+    ///
+    /// # Errors
+    /// Returns an error when there are not so many, or their fleece is impossible.
+    pub fn split(&mut self, heads: u64) -> Result<Self, DataError> {
+        let fleece = crate::herd::fleece_share(self.fleece, self.heads, heads)?;
+        if heads == self.heads {
+            return Ok(std::mem::take(self));
+        }
+        if heads == 0 {
+            return Ok(Self::default());
+        }
+        // Whole points a head first, so that no count of heads overflows.
+        let (each, rest) = (
+            self.points / u128::from(self.heads),
+            self.points % u128::from(self.heads),
+        );
+        let points = each * u128::from(heads) + rest * u128::from(heads) / u128::from(self.heads);
+        let part = Self {
+            heads,
+            fleece,
+            points,
+            starving: portion(self.starving, self.heads, heads),
+            ..*self
+        };
+        self.heads -= heads;
+        self.fleece -= fleece;
+        self.points -= points;
+        self.starving -= part.starving;
+        Ok(part)
+    }
+}
+
+/// The part of the deaths owed by `heads` animals that goes with `leaving` of them, rounded down.
+///
+/// # Panics
+/// Panics when more animals leave than there are and their part does not fit.
+#[inline]
+#[must_use]
+pub fn portion(starving: u64, heads: u64, leaving: u64) -> u64 {
+    if heads == 0 {
+        return 0;
+    }
+    u64::try_from(u128::from(starving) * u128::from(leaving) / u128::from(heads))
+        .expect("a part fits")
+}
+
+/// The animals of one species in one place to stand: at a building, or in a lot.
+pub struct Group<'a> {
+    /// The species in rules order.
+    pub species: usize,
+    /// Its name, as the fleece is saved.
+    pub name: &'a str,
+    /// The animals.
+    pub heads: &'a mut u64,
+    /// The wool that has grown on them, by species.
+    pub fleece: &'a mut BTreeMap<String, u64>,
+    /// How they stand, by species.
+    pub conditions: &'a mut Conditions,
+}
+
+impl Group<'_> {
+    /// Take `heads` of the group away. What is left keeps its condition; a group that is empty has none.
+    ///
+    /// # Errors
+    /// Returns an error when there are not so many, or their fleece is impossible.
+    ///
+    /// # Panics
+    /// Never: what is left of the starving is no more than before.
+    pub fn take(self, heads: u64) -> Result<HerdTransfer, DataError> {
+        if heads > *self.heads {
+            return Err(missing_data(
+                "herds.transfer".into(),
+                "more animals leave than there are",
+            ));
+        }
+        if heads == 0 {
+            return Ok(HerdTransfer::default());
+        }
+        let mut condition = self.conditions.of(self.species);
+        let mut all = HerdTransfer {
+            heads: *self.heads,
+            fleece: self.fleece.get(self.name).copied().unwrap_or(0),
+            points: u128::from(condition.points) * u128::from(*self.heads),
+            starving: condition.starving.into(),
+            fed_on: condition.fed_on,
+            fed_pm: condition.fed_pm,
+            common_pm: condition.common_pm,
+            stored_pm: condition.stored_pm,
+        };
+        let part = all.split(heads)?;
+        *self.heads = all.heads;
+        if let Some(fleece) = self.fleece.get_mut(self.name) {
+            *fleece = all.fleece;
+        }
+        if all.heads == 0 {
+            self.conditions.emptied(self.species);
+        } else {
+            condition.starving = u32::try_from(all.starving).expect("no more than before");
+            self.conditions.set(self.species, condition);
+        }
+        Ok(part)
+    }
+
+    /// Animals arrive all at once: the group and they take the average condition, and deaths that together make a whole head
+    /// happen now. Returns the heads that starved.
+    ///
+    /// # Errors
+    /// Returns an error when a count overflows.
+    pub fn put(self, arriving: HerdTransfer) -> Result<u64, DataError> {
+        if arriving.heads == 0 {
+            return if arriving.fleece == 0 {
+                Ok(0)
+            } else {
+                Err(missing_data(
+                    "herds.fleece".into(),
+                    "fleece arrives without an animal",
+                ))
+            };
+        }
+        let mut condition = self.conditions.of(self.species);
+        condition.new_here |= *self.heads == 0;
+        let mut all = HerdTransfer {
+            heads: *self.heads,
+            fleece: self.fleece.get(self.name).copied().unwrap_or(0),
+            points: u128::from(condition.points) * u128::from(*self.heads),
+            starving: condition.starving.into(),
+            fed_on: condition.fed_on,
+            fed_pm: condition.fed_pm,
+            common_pm: condition.common_pm,
+            stored_pm: condition.stored_pm,
+        };
+        all.join(arriving)?;
+        condition.points = all.condition();
+        (condition.fed_on, condition.fed_pm) = (all.fed_on, all.fed_pm);
+        (condition.common_pm, condition.stored_pm) = (all.common_pm, all.stored_pm);
+        let (dead, left) = whole_heads(all.starving.into())?;
+        condition.starving = left;
+        *self.heads = all.heads;
+        if all.fleece > 0 {
+            self.fleece.insert(self.name.to_owned(), all.fleece);
+        }
+        self.conditions.set(self.species, condition);
+        self.starve(dead)?;
+        Ok(dead)
+    }
+
+    /// Lose `dead` heads to hunger. They give nothing, and their fleece is lost.
+    ///
+    /// # Errors
+    /// Returns an error when there are not so many.
+    pub fn starve(self, dead: u64) -> Result<(), DataError> {
+        if dead == 0 {
+            return Ok(());
+        }
+        let mut condition = self.conditions.of(self.species);
+        let total = self.fleece.get(self.name).copied().unwrap_or(0);
+        let lost = crate::herd::fleece_share(total, *self.heads, dead)?;
+        *self.heads -= dead;
+        if let Some(fleece) = self.fleece.get_mut(self.name) {
+            *fleece -= lost;
+        }
+        condition.starved = u32::try_from(dead)
+            .ok()
+            .and_then(|dead| condition.starved.checked_add(dead))
+            .ok_or_else(|| missing_data("herds.starved".into(), "starved heads overflow"))?;
+        self.conditions.set(self.species, condition);
+        if *self.heads == 0 {
+            self.conditions.emptied(self.species);
+        }
+        Ok(())
+    }
 }

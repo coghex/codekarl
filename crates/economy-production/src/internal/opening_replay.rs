@@ -7,7 +7,7 @@ pub use crate::production_validation::check_recipe_state;
 pub use crate::start_formulas::burns_only_fuel;
 pub use crate::start_formulas::food_shares;
 pub use crate::start_formulas::makes_clothing;
-pub use ck_economy::internal::opening_replay::*;
+pub use ck_economy_herds_upkeep::internal::opening_replay::*;
 
 // What its tests need beside that.
 #[cfg(any(test, feature = "test-fixtures"))]

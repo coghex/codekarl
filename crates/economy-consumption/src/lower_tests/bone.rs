@@ -3,7 +3,8 @@
 use crate::food_draw::butcher_emergency;
 use crate::{DailyConsumptionLedger, Rules};
 use ck_economy::fixtures::{flatten_pasture, good_at, shipped_production_fixture, shipped_rules};
-use ck_economy::{herd_condition, population};
+use ck_economy::population;
+use ck_economy_herds_upkeep::herd_condition;
 
 fn prices(rules: &Rules) -> Vec<u64> {
     rules.goods.iter().map(|g| g.base_price * 1000).collect()

@@ -1,10 +1,10 @@
 //! Work that repairs leave to a producer (CK-499).
 
-use ck_economy::internal::production_tests::building_condition::take_daily_repair_work;
 use ck_economy::internal::production_tests::state_records::{
     RepairAmount, RepairIntent, RepairPlan,
 };
 use ck_economy::{level_job_pools, working_method_levels};
+use ck_economy_herds_upkeep::internal::production_tests::building_condition::take_daily_repair_work;
 use ck_economy_production::daily_production::remaining_raw_work_share;
 use ck_economy_production::fixtures::{add_building, place, shipped, sync_levels};
 

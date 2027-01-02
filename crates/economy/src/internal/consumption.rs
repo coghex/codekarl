@@ -4,8 +4,9 @@
 
 pub use crate::building_records::WAGE_HISTORY_MONTHS;
 pub use crate::counter_records::{add_counter_units, prepare_place_counters, record_loss};
-pub use crate::herd_capacity::{herd_levels, herding_soft_maximums_exact, live_species};
+pub use crate::herd_rules::live_species;
 pub use crate::ledger_ops::daily_ownership;
+pub use crate::ledger_ops::herds::herding_soft_maximums_exact;
 pub use crate::level_records::method_suitability_pm;
 pub use crate::market_data::{TasteSnapshot, building_market_holding, pop_market_holding};
 pub use crate::method_rules::production_season;
@@ -175,37 +176,11 @@ pub mod fuel {
     }
 }
 
-/// The grass of the day.
-pub mod grazing {
-    pub use crate::grazing::Grass;
-
-    /// Feed every group at a place once from its grass, and let the weakest starve. The animals that the morning's butchers took
-    /// have gone by now, and their part of the grass feeds the rest of their group.
-    ///
-    /// # Errors
-    /// Returns an error for grass of another place or impossible herds.
-    #[inline]
-    pub fn feed(
-        rules: &crate::rules_data::Rules,
-        place: &mut crate::economy_state::PlaceState,
-        grass: &Grass,
-        date: ck_sim::Date,
-    ) -> Result<crate::grazing::Hunger, crate::core_errors::DataError> {
-        crate::grazing::feed(rules, place, grass, date)
-    }
-}
-
 /// The condition of animals.
 pub mod herd_condition {
     pub use crate::herd_condition::{
-        Give, HerdTransfer, carcasses, herd_of_job, put_heads, share_pm, take_heads,
+        Give, HerdTransfer, carcasses, herd_of_job, put_heads, share_pm,
     };
-
-    /// Forgets the condition of a species that a building no longer keeps.
-    #[inline]
-    pub fn clear_empty_herd(building: &mut crate::BuildingState, species: usize) {
-        crate::herd_condition::clear_empty_herd(building, species);
-    }
 }
 
 /// Household state.
@@ -248,13 +223,13 @@ pub mod ledger_ops {
 
 /// Parts of `manure`.
 pub mod manure {
-    pub use crate::manure::{day_parts, good, may_gather, yearly_milli};
+    pub use crate::manure::good;
     pub use crate::method_rules::MANURE;
 }
 
 /// Prices, orders and wants.
 pub mod market_data {
-    pub use crate::market_data::{rehydrate_market_prices, resident_signals, visitor_signals};
+    pub use crate::market_data::{rehydrate_market_prices, visitor_signals};
 }
 
 /// Movement assets.
@@ -483,7 +458,7 @@ pub mod stored_feed {
 
     /// How stored feed is divided among the animals that grazing leaves hungry, to the last whole tick of its weight (CK-887).
     pub mod ration {
-        pub use crate::stored_feed::ration::{Ask, Lack, Worth, divide, eat};
+        pub use crate::herd_rules::Worth;
     }
 }
 
@@ -521,11 +496,6 @@ pub mod trade_data {
 /// Tools and upkeep.
 pub mod upkeep {
     pub use crate::ledger_ops::wears_tools;
-    pub use crate::upkeep::daily_tools::{
-        DailyNeed, allocate_building_daily, forestry_own_wood_daily,
-    };
-    pub use crate::upkeep::tool_use::ToolUse;
-    pub use crate::upkeep::{finish_daily, schedule_daily, schedule_daily_exact};
 }
 
 /// The plenty of waters.

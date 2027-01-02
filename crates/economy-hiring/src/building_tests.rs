@@ -2,8 +2,8 @@
 
 use std::{cmp::Ordering, collections::BTreeMap};
 
-use ck_economy::building_condition;
 use ck_economy::building_condition::StructuralUpkeepOutcome;
+use ck_economy_herds_upkeep::building_condition;
 use ck_sim::exact_ratio::ExactRatio;
 
 use crate::fixtures::{

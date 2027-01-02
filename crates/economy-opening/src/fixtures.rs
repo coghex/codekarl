@@ -13,6 +13,7 @@ pub mod coast_starts;
 pub mod imports;
 pub mod level_starts;
 pub mod lumber_camps;
+pub mod method_starts;
 
 #[cfg(test)]
 pub use ck_economy_test_support::*;

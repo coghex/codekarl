@@ -3,7 +3,7 @@
 use ck_economy::building_condition::{
     RepairAmount, RepairIntent, RepairPlan, RepairReserveLot, RepairSource,
 };
-use ck_economy::internal::contract_tests::commit_repair_building;
+use ck_economy_herds_upkeep::internal::contract_tests::commit_repair_building;
 
 #[test]
 #[expect(

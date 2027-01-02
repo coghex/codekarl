@@ -3,7 +3,8 @@
 use crate::fixtures::indebted_monastery::indebted_monastery;
 use crate::rules_data::missing_data;
 use ck_economy::fixtures::indebted_monastery::{FARM, MONASTERY};
-use ck_economy::{DataError, EconomyState, Rules, StorageIdentity, building_condition, contracts};
+use ck_economy::{DataError, EconomyState, Rules, StorageIdentity, contracts};
+use ck_economy_herds_upkeep::building_condition;
 use std::collections::BTreeMap;
 
 /// The step that takes the last monk is refused at the storehouse, whose owner type is unknown once its heir, the monk, is gone, and

@@ -19,12 +19,14 @@ pub mod home_fuel;
 pub mod imported_goods;
 pub mod indebted_monastery;
 pub mod mill_farms;
+pub mod mixed_rows;
 pub mod opening_hands;
 pub mod owner_order;
 pub mod owner_shares;
 pub mod payday_levels;
 pub mod payday_month;
 pub mod querns;
+pub mod repeated_rows;
 pub mod salters;
 pub mod supply_support;
 

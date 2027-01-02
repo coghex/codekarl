@@ -101,17 +101,17 @@ GUARDS_APP: tuple[Guard, ...] = (
         ("assets/game/economy.toml",),
     ),
     Guard(
-        "crates/economy/src/upkeep/tests/daily_schedule_and_shearing.rs",
+        "crates/economy-herds-upkeep/src/upkeep/tests/daily_schedule_and_shearing.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),
     Guard(
-        "crates/economy/src/upkeep/tests/level_schedule_and_allocation.rs",
+        "crates/economy-herds-upkeep/src/upkeep/tests/level_schedule_and_allocation.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),
     Guard(
-        "crates/economy/src/upkeep/tests/oracle_parity.rs",
+        "crates/economy-herds-upkeep/src/upkeep/tests/oracle_parity.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),

@@ -77,7 +77,7 @@ fn ck499_repair_quota_sizes_dairy_reservation_and_carcass() {
     let def = &rules.buildings[farm_kind];
     let pools = ck_economy::level_job_pools(def, &place.buildings[farm].method_levels).unwrap();
     let remaining =
-        ck_economy::internal::consumption_tests::repair_progress::take_daily_repair_work(
+        ck_economy_herds_upkeep::internal::consumption_tests::repair_progress::take_daily_repair_work(
             def,
             &mut place.buildings[farm],
             &pools,
@@ -158,7 +158,7 @@ fn ck499_repair_quota_sizes_dairy_reservation_and_carcass() {
     let pools =
         ck_economy::level_job_pools(def, &butcher_place.buildings[farm].method_levels).unwrap();
     let remaining =
-        ck_economy::internal::consumption_tests::repair_progress::take_daily_repair_work(
+        ck_economy_herds_upkeep::internal::consumption_tests::repair_progress::take_daily_repair_work(
             def,
             &mut butcher_place.buildings[farm],
             &pools,
@@ -217,7 +217,7 @@ fn ck499_repair_quota_sizes_dairy_reservation_and_carcass() {
         .unwrap();
     all_plan.work_days = RepairAmount(R::from(60));
     all_plan.attended = RepairAmount(R::ZERO);
-    let none = ck_economy::internal::consumption_tests::repair_progress::take_daily_repair_work(
+    let none = ck_economy_herds_upkeep::internal::consumption_tests::repair_progress::take_daily_repair_work(
         def,
         &mut all_work.buildings[farm],
         &pools,

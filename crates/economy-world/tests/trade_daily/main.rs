@@ -57,6 +57,7 @@ mod disease_onsets;
 mod eight_markets;
 mod everyone_away;
 mod expedition_leave;
+mod fed_teams;
 mod hourly_world;
 mod noon_hiring;
 mod owners_back;

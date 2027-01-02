@@ -235,3 +235,13 @@ pub fn workers(place: &PlaceState, building: usize, job: &str) -> Vec<u64> {
         .map(|entry| entry.jobs.get(job).copied().unwrap_or(0))
         .collect()
 }
+
+/// Sets the job's animals as a swap would have, since the fixture has no seller of sheep.
+pub fn give_the_job_its_sheep(rules: &Rules, state: &mut EconomyState, head: u64) {
+    let species = rules
+        .herd_species
+        .iter()
+        .position(|s| s.animal == "sheep")
+        .unwrap();
+    state.places[0].trade.jobs[0].animals[species] = head;
+}
