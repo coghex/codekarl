@@ -57,7 +57,10 @@ struct Need {
 ///
 /// It is a household's reckoning by the rules and no guarantee: levels count at full work, whoever works them, and nothing is taken off
 /// for what wages, a rent or the noon market take of the fuel before the evening's draw.
-pub(crate) fn floors(
+///
+/// # Errors
+/// Returns an error for a place that does not fit the rules.
+pub fn floors(
     rules: &Rules,
     place: &PlaceState,
     quality: &FarmlandQuality,

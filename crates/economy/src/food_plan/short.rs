@@ -20,7 +20,10 @@ pub fn short_of_food(
 }
 
 /// The same with what a stage has left of the home's `lots` in the buildings.
-pub(crate) fn short_of_food_with(
+///
+/// # Errors
+/// Returns an error for a place that does not fit the rules.
+pub fn short_of_food_with(
     rules: &Rules,
     place: &PlaceState,
     supply: &PlaceState,
@@ -49,7 +52,10 @@ pub fn short_of_food_at_with_deductions(
 }
 
 /// The kcal a pop holds, opened food included, and the [`FOOD_DAYS_KEPT`] days it has to hold.
-pub(crate) fn food_and_line(
+///
+/// # Errors
+/// Returns an error for a place that does not fit the rules.
+pub fn food_and_line(
     rules: &Rules,
     place: &PlaceState,
     supply: &PlaceState,

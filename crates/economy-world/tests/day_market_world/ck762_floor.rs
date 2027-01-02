@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use ck_economy::internal::testing::{fuel_floors, run_lone_group_market};
+use ck_economy::internal::testing::fuel_floors;
+use ck_economy_market::internal::testing::run_lone_group_market;
 
 use super::*;
 

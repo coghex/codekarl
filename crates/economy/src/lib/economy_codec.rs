@@ -7,7 +7,7 @@ use super::{
     clothing, cold, conditions, contracts, deaths, decode_counters, decode_employment,
     decode_level_records, decode_place_counters, decode_pop_consumption, disease, encode_counters,
     encode_employment, encode_length, encode_level_records, encode_place_counters,
-    encode_pop_consumption, good_market, is_craft_workshop, population, security, supply, weight,
+    encode_pop_consumption, is_craft_workshop, market_data, population, security, supply, weight,
     workshop_earnings::WorkshopEarnings,
 };
 
@@ -318,7 +318,7 @@ impl Canonical for EconomyState {
             }
             places.push(PlaceState {
                 month_food_reference,
-                market: good_market::Market::decode(input)?,
+                market: market_data::Market::decode(input)?,
                 month_opening_prices_milli: Vec::new(),
                 supply_cache: supply::Cache::default(),
                 supply_year: u16::decode(input)?,

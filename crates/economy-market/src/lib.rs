@@ -1,0 +1,133 @@
+//! The markets of places: what homes and workshops want to buy and sell, the prices of the day, and the exchange at noon.
+
+#![deny(unsafe_code)]
+
+use std::collections::BTreeMap;
+#[cfg(test)]
+use std::fs;
+
+#[cfg(test)]
+use ck_sim::Canonical;
+use ck_sim::{Date, days_in_month};
+use rayon::prelude::*;
+
+use ck_economy::{
+    BuildingState, DailyMarketOrders, DataError, EconomyState, FarmlandQuality, Good, LandCounts,
+    LookCadence, NearbyPlace, Phase, PlaceState, PopMarketOrders, PopState, RecipeInput, Rules,
+    StatusOrder, animal_lots, building_condition, clothing, contracts, culture_goods, daily_ledger,
+    daily_production, diet_classes, food_expedition, herd_condition, largest_remainder,
+    live_comfort_targets_cultured, receipt_capacity_ml, store_capacity_ml, value_at_price,
+};
+// The modules keep the names that they have in `ck-economy`.
+use ck_economy::internal::market::{
+    HomeSize, TasteSnapshot, add_counter_units, building_good_cap,
+    building_market_sells_with_status, church_light, comfort_groups, digging, drift_value,
+    food_lots, food_targets, herd_levels, herd_wants_with_status, home_goods, is_craft_workshop,
+    live_species, market_data, missing_data, mul_div_floor, owner_shares_readonly,
+    ownership_shares, pop_market_holding, pop_occupied_stock, pop_store_limits,
+    pop_target_from_food, receive_building, receive_pop, recipe_batch, staffed_production,
+    stock_receipts, storage_capacity, stored_feed, storehouse_good_cap, total_stored_goods,
+    trade_data, volume_used, workshop_earnings, workshop_store,
+};
+#[cfg(test)]
+use ck_economy::*;
+
+#[cfg(any(test, feature = "test-fixtures"))]
+use ck_economy::internal::market::{building_market_sells, live_food_targets};
+#[cfg(test)]
+use ck_economy::internal::{
+    market::live_pop_target_units,
+    market_tests::{
+        earnings_figures, empty_storehouse_accounts, food_total, free_in_lots, herd_capacity,
+        herd_standard_level, hold_room, known_room, pop_diets, pop_store_accepts,
+        reserve_building_good, run_daily_consumption_at_prices, storehouse_group,
+    },
+    testing::building_plan,
+};
+
+mod budget;
+#[cfg(any(test, feature = "test-fixtures"))]
+#[doc(hidden)]
+pub mod fixtures;
+mod good_market;
+pub mod internal;
+mod look_days;
+mod market;
+#[path = "lib/market_orders.rs"]
+mod market_orders;
+#[path = "lib/market_prices.rs"]
+mod market_prices;
+mod swap;
+
+/// The shared fixtures by the names that they have in the tests of `ck-economy`.
+#[cfg(test)]
+mod tests {
+    pub(crate) use ck_economy_test_support::*;
+}
+
+#[cfg(test)]
+mod lower_tests;
+#[cfg(test)]
+mod market_tests;
+#[cfg(test)]
+mod swap_tests;
+
+use market_orders::{
+    build_market_sell_preps_at_prices, daily_market_orders_with_pop_orders, finalize_market_orders,
+};
+#[cfg(test)]
+use market_orders::{
+    daily_market_orders, daily_market_orders_with_taste, daily_market_orders_with_views,
+};
+pub use market_prices::target_price;
+#[cfg(test)]
+use market_prices::update_daily_prices;
+use market_prices::{apply_daily_price_step, daily_price_target, validate_saved_prices_for_step};
+
+/// What this crate takes of `food_energy`: its internal parts, and for tests what it shows to everyone.
+mod food_energy {
+    #[cfg(test)]
+    pub(crate) use ck_economy::food_energy::*;
+    pub(crate) use ck_economy::internal::market::food_energy::*;
+}
+
+/// What this crate takes of `food_plan`: its internal parts, and for tests what it shows to everyone.
+mod food_plan {
+    #[cfg(test)]
+    pub(crate) use ck_economy::food_plan::*;
+    pub(crate) use ck_economy::internal::market::food_plan::*;
+    #[cfg(test)]
+    pub(crate) use ck_economy::internal::trade::food_plan::{kept_at, kept_with};
+}
+
+/// What this crate takes of `fuel`: its internal parts, and for tests what it shows to everyone.
+mod fuel {
+    #[cfg(test)]
+    pub(crate) use ck_economy::fuel::*;
+    pub(crate) use ck_economy::internal::market::fuel::*;
+    #[cfg(test)]
+    pub(crate) use ck_economy::internal::market_tests::fuel::*;
+}
+
+/// What this crate takes of `spoilage`: its internal parts, and for tests what it shows to everyone.
+mod spoilage {
+    pub(crate) use ck_economy::internal::market::spoilage::*;
+    #[cfg(test)]
+    pub(crate) use ck_economy::spoilage::*;
+}
+
+/// What this crate takes of `status`: its internal parts, and for tests what it shows to everyone.
+mod status {
+    pub(crate) use ck_economy::internal::market::status::*;
+    #[cfg(test)]
+    pub(crate) use ck_economy::internal::market_tests::status::*;
+    #[cfg(test)]
+    pub(crate) use ck_economy::status::*;
+}
+
+/// What this crate takes of `supply`: its internal parts, and for tests what it shows to everyone.
+mod supply {
+    pub(crate) use ck_economy::internal::market::supply::*;
+    #[cfg(test)]
+    pub(crate) use ck_economy::supply::*;
+}

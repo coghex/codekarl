@@ -1,6 +1,6 @@
 //! CK-678: money set aside for goods that nobody sells goes to the household's other wishes.
 
-use ck_economy::internal::testing::{Destination, NoonGroup, NoonVisit};
+use ck_economy_market::internal::testing::{Destination, NoonGroup, NoonVisit};
 
 use crate::TradeOrders as _;
 use crate::common::tick;

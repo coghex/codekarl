@@ -37,6 +37,7 @@ pub use cargo_and_pace::assign_leg;
 pub use cargo_and_pace::assign_market_load;
 #[cfg(test)]
 use cargo_and_pace::first_fit;
+pub use cargo_and_pace::max_fitting;
 pub use cargo_and_pace::pace_of;
 pub use cargo_and_pace::room_for_more;
 pub use cargo_and_pace::species_of;

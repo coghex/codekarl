@@ -14,7 +14,7 @@ mod apart;
 mod canonical;
 pub(crate) mod expedition;
 mod hands;
-mod jobs;
+pub(crate) mod jobs;
 pub(crate) mod market_report;
 mod vehicle;
 
@@ -25,7 +25,7 @@ pub use apart::{Need, let_go, number_held, take_apart, valid_taken_apart};
 pub(crate) use hands::hand_buildings;
 pub use hands::{free_hand_count, pop_wage, reserve_hands};
 pub(crate) use hands::{held_job_counts, plan_reserve_hands};
-pub(crate) use jobs::{deliver_good, end_unstarted_jobs, lack_of};
+pub(crate) use jobs::end_unstarted_jobs;
 pub use jobs::{
     give_up, in_harness, lacks, place_head, place_held_animals, return_goods, slaughter_held,
 };
@@ -315,6 +315,7 @@ pub struct Job {
 impl Job {
     /// What the job still lacks of a good: its trader's buy order. A job that has started or been given up lacks nothing.
     #[must_use]
+    #[inline]
     pub fn lack(&self, good: usize) -> u64 {
         if self.hands.is_some() || self.given_up.is_some() {
             return 0;
@@ -324,6 +325,7 @@ impl Job {
 
     /// What the job still lacks of an animal species.
     #[must_use]
+    #[inline]
     pub fn animal_lack(&self, species: usize) -> u64 {
         if self.hands.is_some() || self.given_up.is_some() {
             return 0;
@@ -395,7 +397,7 @@ pub struct PlaceTrade {
     /// Away cohorts of expeditions temporarily staged out of `expeditions` for a noon market's
     /// parallel group phase, so the home place still subtracts their crew from household staffing
     /// and daily orders while they trade. Always empty between steps, and not saved.
-    pub(crate) staged_away: Vec<Group>,
+    pub staged_away: Vec<Group>,
 }
 
 #[expect(
@@ -524,6 +526,7 @@ impl PlaceTrade {
 
     /// The animals of a species that given-up jobs of a pop offer at the place, and no herd of the pop could take back (11b.1).
     #[must_use]
+    #[inline]
     pub fn offered(&self, pop: usize, species: usize) -> u64 {
         self.jobs
             .iter()

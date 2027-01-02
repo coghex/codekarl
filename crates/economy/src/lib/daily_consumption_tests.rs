@@ -2,20 +2,12 @@
 
 use super::noon_replay_probe::inputs;
 use super::*;
-use crate::fixtures::noon_places::{DATE, give_one_herb, prices, world};
+use crate::fixtures::noon_places::{DATE, give_one_herb, prefix, prices, world};
 use crate::{fixtures, run_supper, swap_tests};
 use std::sync::Arc;
 
 #[path = "daily_consumption_transaction_tests.rs"]
 mod transaction_tests;
-
-#[path = "perf_wave1_batch19_tests.rs"]
-mod batch19_parity_tests;
-
-fn prefix(rules: &Rules) -> Vec<daily_ledger::Segment> {
-    let zero = vec![0; rules.goods.len()];
-    vec![daily_ledger::unchanged(daily_ledger::Phase::Contracts, zero.clone(), zero).unwrap()]
-}
 
 fn run(
     rules: &Rules,

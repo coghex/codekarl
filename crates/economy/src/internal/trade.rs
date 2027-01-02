@@ -5,7 +5,7 @@
 pub use crate::building_orders::building_market_sells;
 pub use crate::food_targets::live_food_targets;
 pub use crate::herd_capacity::{herd_levels, live_species};
-pub use crate::market_orders::{TasteSnapshot, pop_market_holding, pop_target_from_food};
+pub use crate::market_data::{TasteSnapshot, pop_market_holding, pop_target_from_food};
 pub use crate::overflow_settlement::receive_goods;
 pub use crate::ownership_shares::is_craft_workshop;
 pub use crate::rules_data::missing_data;
@@ -46,11 +46,6 @@ pub mod animal_lots {
     pub fn worth(lots: &[crate::animal_lots::AnimalLot], price: u128) -> u128 {
         crate::animal_lots::worth(lots, price)
     }
-}
-
-/// What homes pay with and what they want.
-pub mod budget {
-    pub use crate::budget::{Destination, FundedOrders, Supplies, Want, fuel_loads};
 }
 
 /// Labour owed to lords.
@@ -188,16 +183,6 @@ pub mod last_person_assets {
     pub use crate::last_person_assets::nobody_left;
 }
 
-/// The prices and the money of the market.
-pub mod market {
-    pub use crate::market::prices_and_days::{PlacePool, asking_price, willing_price};
-
-    /// The homes' claims on what their own workshops made.
-    pub mod own_workshops {
-        pub use crate::market::own_workshops::Claims;
-    }
-}
-
 /// Who owns what part of a building.
 pub mod ownership_shares {
     pub use crate::ownership_shares::{
@@ -299,11 +284,6 @@ pub mod stored_feed {
     ) -> Result<Vec<u128>, &'static str> {
         crate::stored_feed::parts_of(building, good, free, shares)
     }
-}
-
-/// The noon exchange.
-pub mod swap {
-    pub use crate::swap::{HouseholdMarket, PlaceMarketSnapshot, TraderView};
 }
 
 /// The data of trade.

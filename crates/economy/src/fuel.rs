@@ -18,8 +18,10 @@ pub(crate) use after_homes::{
 pub use schedule::Schedule;
 pub use surplus::{Homes, Origin, Rounds, SurplusDay, is_home_fuel};
 
+/// Compares two goods by price for what each supplies, the cheaper first. Each is given by its index and its supply.
 #[inline]
-pub(crate) fn compare_effective_rate(
+#[must_use]
+pub fn compare_effective_rate(
     prices: &[u64],
     a: (usize, u128),
     b: (usize, u128),
@@ -130,7 +132,11 @@ pub fn class_ranking(
     )
 }
 
-pub(super) fn fuel_ranking(
+/// The fuels in the order of their price for heat, the cheapest first or, with `dearest_first`, the dearest.
+///
+/// # Errors
+/// Returns an error for prices that do not fit the goods.
+pub fn fuel_ranking(
     rules: &Rules,
     prices: &[u64],
     dearest_first: bool,

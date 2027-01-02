@@ -2,9 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use ck_economy::internal::testing::{
-    NoonPlace, NoonVisit, ParticipantKind, assigns_home_appending,
-    daily_market_orders_with_pop_orders, fill_payment, noon_visits, ratio, start_back,
+use ck_economy::internal::testing::{assigns_home_appending, ratio, start_back};
+use ck_economy_market::internal::testing::{
+    NoonPlace, NoonVisit, ParticipantKind, daily_market_orders_with_pop_orders, fill_payment,
+    noon_visits,
 };
 use ck_sim::{Canonical as _, Reader};
 

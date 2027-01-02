@@ -21,7 +21,7 @@ struct KeptParts {
 fn step(rules: &Rules, place: &mut PlaceState) -> KeptParts {
     let locks = contracts::PlaceEstateLocks::default();
     let prices = place.prices_milli.clone();
-    let (spare, cover) = ck_economy::internal::testing::supply_own_buildings_parts(
+    let (spare, cover) = ck_economy_market::internal::testing::supply_own_buildings_parts(
         rules, place, &prices, &locks, None, None,
     )
     .unwrap();
@@ -124,7 +124,7 @@ fn month_room(rules: &Rules, place: &PlaceState, building: usize, good: usize) -
         ck_economy::internal::testing::building_plan(rules, place, &mut view, building, prices)
             .unwrap()
             .unwrap();
-    let limits = ck_economy::internal::testing::OwnSupplyLimits::new(
+    let limits = ck_economy_market::internal::testing::OwnSupplyLimits::new(
         rules,
         place,
         &view,
@@ -171,7 +171,7 @@ fn shops(pops: usize) -> Shops {
 
 /// What a workshop orders, by good.
 fn orders(rules: &Rules, place: &PlaceState, shop: usize) -> BTreeMap<usize, u128> {
-    let (funded, _) = ck_economy::internal::testing::orders_with_views(
+    let (funded, _) = ck_economy_market::internal::testing::orders_with_views(
         rules,
         place,
         place,
@@ -184,7 +184,7 @@ fn orders(rules: &Rules, place: &PlaceState, shop: usize) -> BTreeMap<usize, u12
         .into_iter()
         .flatten()
         .filter_map(|row| match row.destination {
-            ck_economy::internal::trade::budget::Destination::BuildingInput { building, good }
+            ck_economy_market::internal::budget::Destination::BuildingInput { building, good }
                 if building == shop =>
             {
                 Some((good, row.units))

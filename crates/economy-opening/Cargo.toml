@@ -11,6 +11,7 @@ test-fixtures = ["ck-economy/test-fixtures", "ck-economy-opening-replay/test-fix
 
 [dependencies]
 ck-economy = { path = "../economy" }
+ck-economy-market = { path = "../economy-market" }
 ck-economy-opening-replay = { path = "../economy-opening-replay" }
 ck-economy-trade = { path = "../economy-trade" }
 ck-sim = { path = "../sim" }
@@ -18,6 +19,7 @@ num-bigint = "0.4"
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
+ck-economy-market = { path = "../economy-market", features = ["test-fixtures"] }
 ck-economy-opening-replay = { path = "../economy-opening-replay", features = ["test-fixtures"] }
 # Two tests pause and reopen the levels of an opening as the planner does.
 ck-economy-switching = { path = "../economy-switching", features = ["test-fixtures"] }

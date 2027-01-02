@@ -1,6 +1,6 @@
 //! CK-790 at the end of the noon market: what a building that looks today may count on buying.
 
-use ck_economy::internal::testing::{NoonGroup, NoonPlace};
+use ck_economy_market::internal::testing::{NoonGroup, NoonPlace};
 
 use super::ck762_fuel_sale::merchant;
 use crate::fixtures::dairy::{SALT, dairy, worth};

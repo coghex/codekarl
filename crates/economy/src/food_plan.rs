@@ -28,10 +28,7 @@ pub use home::HomePlan;
 pub(crate) use home::kept_at;
 pub use home::rate_in;
 pub(crate) use home::{Kept, keep_grain, kept_after, kept_with, line};
-pub(crate) use short::{
-    FOOD_DAYS_KEPT, food_and_line, short_of_food, short_of_food_at_with_deductions,
-    short_of_food_with,
-};
+pub(crate) use short::{short_of_food, short_of_food_at_with_deductions};
 #[cfg(test)]
 pub(crate) use work::accept;
 pub use work::{FoodDay, MilledBefore};
@@ -134,7 +131,7 @@ impl Good {
 
 impl Rules {
     /// What is opened in a pantry for ordinary meals, by good in kcal.
-    pub(crate) fn ready_pantry<'a>(&'a self, pantry: &'a [u64]) -> impl Iterator<Item = u64> + 'a {
+    pub fn ready_pantry<'a>(&'a self, pantry: &'a [u64]) -> impl Iterator<Item = u64> + 'a {
         let rows = self.goods.iter().zip(pantry);
         rows.map(|(good, &opened)| good.ready_part(opened))
     }

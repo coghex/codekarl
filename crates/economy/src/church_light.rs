@@ -230,7 +230,10 @@ fn free_to_burn<'a>(
 }
 
 /// The goods that would each fill what a church is short of for its month, with the units it would take, the first to burn first.
-pub(crate) fn orders(
+///
+/// # Errors
+/// Returns an error for a place that does not fit the rules.
+pub fn orders(
     rules: &Rules,
     place: &PlaceState,
     locks: &PlaceEstateLocks,

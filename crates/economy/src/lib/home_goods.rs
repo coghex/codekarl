@@ -203,7 +203,3 @@ pub(crate) fn account_units(
 ) -> Option<u64> {
     account(place, house, pop, good)
 }
-
-#[cfg(test)]
-#[path = "home_goods_tests.rs"]
-mod tests;

@@ -10,6 +10,7 @@
     )
 )]
 use ck_economy::{internal::*, *};
+use ck_economy_market::internal::look_days;
 use ck_sim::Date;
 
 /// Read-only comparisons of production methods, and the moves that a building plans and makes.
@@ -31,11 +32,12 @@ pub mod internal {
 #[cfg(test)]
 use ck_economy::internal::{
     food_targets::projected_pop_orders,
-    market_orders::daily_market_orders,
     production_validation::{check_level_records, check_production_carries},
     stock_receipts::{receive_building, receive_storehouse},
     storage_capacity::{store_capacity_ml, volume_used},
 };
+#[cfg(test)]
+use ck_economy_market::internal::testing::daily_market_orders;
 #[cfg(test)]
 use ck_economy_test_support as fixtures;
 #[cfg(test)]

@@ -47,7 +47,8 @@ fn save_and_load_keeps_pop_orders_and_next_day_matches_unbroken() {
             });
     }
     let mut markets = vec![good_market::Market::default(); 1];
-    good_market::advance_markets(&r, &unbroken, &mut markets, 0).unwrap();
+    ck_economy_market::internal::good_market::advance_markets(&r, &unbroken, &mut markets, 0)
+        .unwrap();
     unbroken.places[0].market = markets.remove(0);
     rehydrate_market_prices(&r, &mut unbroken).unwrap();
     let day1 = Date {

@@ -3,6 +3,9 @@
 //!
 //! A module here has the name of the module whose items it opens, beside what that one shows to everyone.
 
+pub mod market;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod market_tests;
 pub mod trade;
 pub mod trade_tests;
 
@@ -17,7 +20,6 @@ pub use crate::daily_consumption::{ConsumptionError, run_noon_consumption_in_tra
 pub use crate::herd_capacity::herding_care;
 pub use crate::herd_capacity::{herd_standard_level, herding_soft_maximums_exact};
 pub use crate::liquidation_payday::liquidate_insolvent_with_locks;
-pub use crate::market_prices::{update_daily_prices_at, validate_saved_prices_for_step};
 pub use crate::overflow_settlement::settle_overflow;
 pub use crate::overflow_settlement::settle_overflow_credited;
 pub use crate::ownership_shares::record_workshop_owners;
@@ -264,19 +266,6 @@ pub mod herd_condition {
     }
 }
 
-/// The days on which buildings look at their work.
-pub mod look_days {
-    pub use crate::look_days::look_on_day;
-    #[cfg(any(test, feature = "test-fixtures"))]
-    pub use crate::look_days::own_look_place_id;
-    pub use crate::look_days::weighed_today;
-}
-
-/// The noon market.
-pub mod market {
-    pub use crate::market::opening_and_dispatch::{DUG, NoonDay};
-}
-
 /// Claims on local ore.
 pub mod ore_claims {
     pub use crate::ore_claims::OreHolders;
@@ -352,11 +341,6 @@ pub mod stored_feed {
     pub fn forget(place: &mut crate::PlaceState) {
         crate::stored_feed::forget(place);
     }
-}
-
-/// The noon exchange.
-pub mod swap {
-    pub use crate::swap::run_noon_exchange_traced;
 }
 
 /// Work to order.
@@ -586,12 +570,6 @@ pub mod stock_receipts {
 /// The checks of saved levels.
 pub mod production_validation {
     pub use crate::production_validation::{check_level_records, check_production_carries};
-}
-
-/// What homes order.
-pub mod market_orders {
-    #[cfg(any(test, feature = "test-fixtures"))]
-    pub use crate::market_orders::daily_market_orders;
 }
 
 /// What homes want in a year.

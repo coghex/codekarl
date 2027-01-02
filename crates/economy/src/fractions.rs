@@ -383,6 +383,7 @@ impl Fraction {
     }
     /// The whole units, rounded down, if they fit.
     #[must_use]
+    #[inline]
     pub fn whole(&self) -> Option<u128> {
         self.numerator.divmod(&self.denominator).0.to_u128()
     }

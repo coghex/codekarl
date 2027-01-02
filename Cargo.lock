@@ -89,10 +89,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ck-economy-market"
+version = "0.1.0"
+dependencies = [
+ "ck-economy",
+ "ck-economy-test-support",
+ "ck-sim",
+ "num-bigint",
+ "rayon",
+]
+
+[[package]]
 name = "ck-economy-opening"
 version = "0.1.0"
 dependencies = [
  "ck-economy",
+ "ck-economy-market",
  "ck-economy-opening-replay",
  "ck-economy-switching",
  "ck-economy-test-support",
@@ -119,6 +131,7 @@ name = "ck-economy-switching"
 version = "0.1.0"
 dependencies = [
  "ck-economy",
+ "ck-economy-market",
  "ck-economy-test-support",
  "ck-economy-trade",
  "ck-sim",
@@ -138,6 +151,7 @@ name = "ck-economy-trade"
 version = "0.1.0"
 dependencies = [
  "ck-economy",
+ "ck-economy-market",
  "ck-economy-test-support",
  "ck-sim",
  "num-bigint",
@@ -150,6 +164,7 @@ name = "ck-economy-world"
 version = "0.1.0"
 dependencies = [
  "ck-economy",
+ "ck-economy-market",
  "ck-economy-opening",
  "ck-economy-opening-replay",
  "ck-economy-switching",

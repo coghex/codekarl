@@ -33,3 +33,14 @@ pub fn largest_remainder(total: u64, weights: &[u64]) -> Result<Vec<u64>, &'stat
     }
     Ok(result)
 }
+
+/// Value whole good units in the local price representation (milli-value units).
+///
+/// # Errors
+/// Returns an error if the checked value multiplication overflows.
+#[inline]
+pub fn value_at_price(units: u128, price_milli: u64) -> Result<u128, &'static str> {
+    units
+        .checked_mul(u128::from(price_milli))
+        .ok_or("local price value overflow")
+}

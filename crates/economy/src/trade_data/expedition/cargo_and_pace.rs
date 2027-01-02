@@ -6,6 +6,26 @@ use super::{BTreeMap, Hours, Leg, Mode, Rules, whole};
 /// below it, and it bounds the search for what fits (11c.2 rule 5) to a few million amounts at the most.
 pub const MOST_UNITS: u64 = 1 << 22;
 
+/// The most units, up to `most`, for which `fits` holds, where `fits` is not known to hold below the largest amount that does: a
+/// first-fit assignment can take three units of a good and refuse two, and the amounts that fit can be runs with gaps between them
+/// (11c.2 rule 5 makes the placement depend on the amounts). So the amounts are tried from `most` down, one by one, until one fits:
+/// the first to do so is the largest, exactly. No plan holds more than [`MOST_UNITS`] of a good, which bounds the
+/// amounts tried; `most` above it is brought down to it.
+#[must_use]
+pub fn max_fitting(most: u128, fits: &dyn Fn(u128) -> bool) -> u128 {
+    let most = most.min(u128::from(MOST_UNITS));
+    let mut units = most;
+    loop {
+        if fits(units) {
+            return units;
+        }
+        match units.checked_sub(1) {
+            Some(less) => units = less,
+            None => return 0,
+        }
+    }
+}
+
 /// What a vehicle in an expedition is: its number, its kind and the hours of travel it has worn since its last unit of wear.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExpeditionVehicle {

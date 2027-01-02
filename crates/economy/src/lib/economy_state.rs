@@ -3,7 +3,7 @@
 use super::{
     BTreeMap, BuildingState, Canonical, CanonicalError, CounterBuckets, DailyMarketOrders,
     DataError, PlaceTrade, PopState, Reader, TradeCounters, contracts, culture_goods, fmt,
-    good_market, missing_data, population, security, supply,
+    market_data, missing_data, population, security, supply,
 };
 
 /// A location's economy state and saved local prices.
@@ -12,7 +12,7 @@ pub struct PlaceState {
     /// Saved cheapest food reference from this month's opening price step.
     pub month_food_reference: Option<contracts::FoodReference>,
     /// Saved members of this place's sparse goods market.
-    pub market: good_market::Market,
+    pub market: market_data::Market,
     /// Derived current-month opening prices in good order, rebuilt from the market and rules.
     pub month_opening_prices_milli: Vec<u64>,
     /// Derived supply plans, excluded from saves and state equality.

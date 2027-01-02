@@ -265,12 +265,16 @@ struct Lack {
 
 impl WorkshopMonth {
     /// The most units of `good` the month still takes. A material that several goods serve is one lack for all of them.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown good.
+    #[inline]
     pub fn room(&self, good: usize) -> Result<u64, DataError> {
         units_lacking(&self.lacks, good)
     }
 
     /// Count `units` of `good` that arrived towards what the month lacks.
-    pub(crate) fn fill(&mut self, good: usize, units: u64) {
+    pub fn fill(&mut self, good: usize, units: u64) {
         let mut units = ExactRatio::from(units);
         for lack in &mut self.lacks {
             for (_, effective) in lack.members.iter().filter(|(index, _)| *index == good) {
@@ -308,6 +312,7 @@ pub struct WorkshopLacks {
 
 impl WorkshopLacks {
     /// The most units of `good` that both parts together still take.
+    #[inline]
     pub fn room(&self, good: usize) -> Result<u64, DataError> {
         self.month
             .room(good)?

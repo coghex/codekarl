@@ -7,7 +7,6 @@ pub use crate::herd_capacity::herd_levels;
 pub use crate::household_state::make_pop;
 pub use crate::household_state::merge_into_cohort;
 pub use crate::land_limits::choose_terrain;
-pub use crate::market_prices::update_daily_prices_selected;
 pub use crate::ownership_shares::is_craft_workshop;
 pub use crate::ownership_shares::is_workshop_or_camp;
 pub use crate::ownership_shares::opening_recipe_culture;
@@ -47,7 +46,6 @@ pub use crate::storage_capacity::storehouse_physical_stock;
 pub use crate::wage_payments::WAGE_HISTORY_MONTHS;
 
 // What its tests need beside that.
-pub use crate::budget::Want;
 pub use crate::building_orders::building_supply_protection;
 pub use crate::contracts::asset_stage::PlaceAssetStage;
 pub use crate::contracts::contract_records::Resource;
@@ -65,8 +63,6 @@ pub use crate::local_employment::JobBudget;
 pub use crate::local_employment::fill_monthly_hiring;
 pub use crate::local_employment::hiring_cap;
 pub use crate::manure::Drying;
-pub use crate::market::prices_and_days::MarketFill;
-pub use crate::market::prices_and_days::ParticipantKind;
 pub use crate::named_population::select_provisional_release;
 pub use crate::opening_recipes::project_herds;
 pub use crate::overflow_routes::route_pop_surplus;
@@ -87,7 +83,6 @@ pub use crate::storage_capacity::standing_places;
 pub use crate::supply::group::Alternative;
 pub use crate::supply::group::Group;
 pub use crate::supply::group::groups;
-pub use crate::swap::PlaceMarketSnapshot;
 pub use crate::trade_data::expedition::cargo_and_pace::room_for_more;
 pub use crate::trade_data::expedition::legs_and_timing::Delays;
 pub use crate::trade_data::expedition::legs_and_timing::Leg;
@@ -170,11 +165,6 @@ pub mod fuel {
     pub use crate::fuel::fuel_year_target;
 }
 
-/// Parts of `good_market`.
-pub mod good_market {
-    pub use crate::good_market::opening_markets;
-}
-
 /// Parts of `herd`.
 pub mod herd {
     pub use crate::herd::opening_fleece;
@@ -184,11 +174,6 @@ pub mod herd {
 pub mod land_claims {
     pub use crate::land_claims::LandBudget;
     pub use crate::land_claims::TerrainClaims;
-}
-
-/// Parts of `market`.
-pub mod market {
-    pub use crate::market::run_opening_market;
 }
 
 /// Parts of `meal_energy`.
@@ -276,12 +261,6 @@ pub mod storage_capacity {
 pub mod supply {
     pub use crate::supply::Walked;
     pub use crate::supply::walk_purposes;
-}
-
-/// Parts of `swap`.
-pub mod swap {
-    pub use crate::swap::TraderView;
-    pub use crate::swap::trader_view_with_taste;
 }
 
 /// Parts of `to_order`.

@@ -93,7 +93,10 @@ impl HomePlan {
     /// The plan of a home with its own store and accounts as `place` has them, less what estates hold there and what is already drawn from
     /// each of them, with its `lots` in the buildings, if they are not those of the place as it stands, and with the deliveries that the
     /// place has accepted. None where no grain must be milled, and for a home that nobody eats in.
-    pub(crate) fn of(
+    ///
+    /// # Errors
+    /// Returns an error for a place that does not fit the rules.
+    pub fn of(
         rules: &Rules,
         place: &PlaceState,
         pop: usize,
@@ -156,7 +159,10 @@ impl HomePlan {
     }
 
     /// The same for a home that burns this much a day.
-    pub(crate) fn burning(
+    ///
+    /// # Errors
+    /// Returns an error for a place that does not fit the rules.
+    pub fn burning(
         rules: &Rules,
         place: &PlaceState,
         pop: usize,
@@ -247,7 +253,7 @@ impl HomePlan {
     ///
     /// # Errors
     /// Fails on arithmetic overflow.
-    pub(crate) fn feeds(&self, days: u64, taken: &[(usize, u64)]) -> Result<bool, DataError> {
+    pub fn feeds(&self, days: u64, taken: &[(usize, u64)]) -> Result<bool, DataError> {
         if !cover::has(&self.foods, taken).ok_or_else(fail)? {
             return Ok(false);
         }
@@ -261,7 +267,10 @@ impl HomePlan {
 
     /// Units of a good, no more than `limit`, that it can give away beside what is `taken` and still eat in full on each of the first `days`
     /// days. This very number has been tried. A larger one may pass too, and a smaller one may not: whoever gives less tries that again.
-    pub(crate) fn most(
+    ///
+    /// # Errors
+    /// Returns an error for a place that does not fit the rules.
+    pub fn most(
         &self,
         days: u64,
         taken: &[(usize, u64)],
@@ -850,7 +859,9 @@ pub struct Kept {
 
 impl Kept {
     /// What is kept of a good in one place.
-    pub(crate) fn at(&self, place: GrainPlace, good: usize) -> u64 {
+    #[must_use]
+    #[inline]
+    pub fn at(&self, place: GrainPlace, good: usize) -> u64 {
         let mut rows = self.rows.iter();
         rows.find(|row| (row.0, row.1) == (place, good))
             .map_or(0, |row| row.2)
@@ -874,12 +885,14 @@ impl Kept {
     }
 
     /// What it may still give for ready food, by where it lies and by good.
-    pub(crate) fn for_food(&self) -> &[(GrainPlace, usize, u64)] {
+    #[must_use]
+    #[inline]
+    pub fn for_food(&self) -> &[(GrainPlace, usize, u64)] {
         &self.for_food
     }
 
     /// Lets go of units that go for ready food. None of them where the home may not give them.
-    pub(crate) fn release(&mut self, at: GrainPlace, good: usize, units: u64) -> Option<()> {
+    pub fn release(&mut self, at: GrainPlace, good: usize, units: u64) -> Option<()> {
         let of = |rows: &[(GrainPlace, usize, u64)]| {
             let row = rows.iter().position(|row| (row.0, row.1) == (at, good))?;
             Some((row, rows[row].2.checked_sub(units)?))

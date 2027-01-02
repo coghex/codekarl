@@ -62,3 +62,12 @@ pub fn give_one_herb(rules: &Rules, place: &mut PlaceState) {
 pub fn empty_ledger(rules: &Rules) -> DailyConsumptionLedger {
     DailyConsumptionLedger::place_totals(rules)
 }
+
+/// The contract stage of a noon in which nothing moved.
+pub fn prefix(rules: &Rules) -> Vec<crate::daily_ledger::Segment> {
+    let zero = vec![0; rules.goods.len()];
+    vec![
+        crate::daily_ledger::unchanged(crate::daily_ledger::Phase::Contracts, zero.clone(), zero)
+            .unwrap(),
+    ]
+}

@@ -110,13 +110,19 @@ GUARDS_APP: tuple[Guard, ...] = (
         ("assets/game/economy.toml",),
     ),
     # CK-445: budget tests exercise the shipped near-tier rules.
-    Guard("crates/economy/src/budget.rs", "economy.core", ("assets/game/economy.toml",)),
-    Guard("crates/economy/src/budget/tests.rs", "economy.core", ("assets/game/economy.toml",)),
+    Guard("crates/economy-market/src/budget.rs", "economy.core", ("assets/game/economy.toml",)),
     Guard(
-        "crates/economy/src/budget/tests/routing.rs", "economy.core", ("assets/game/economy.toml",)
+        "crates/economy-market/src/budget/tests.rs", "economy.core", ("assets/game/economy.toml",)
     ),
     Guard(
-        "crates/economy/src/budget/tests/funding.rs", "economy.core", ("assets/game/economy.toml",)
+        "crates/economy-market/src/budget/tests/routing.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy-market/src/budget/tests/funding.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
     ),
     # CK-398: fuel ordering tests read the shipped economy rules.
     Guard("crates/economy/src/fuel.rs", "economy.core", ("assets/game/economy.toml",)),
@@ -150,17 +156,17 @@ GUARDS_APP: tuple[Guard, ...] = (
     # CK-391: the swap's tests load the shipped rules, whose two new numbers (the market capacity of a building level and the
     # swap's loss limit) they read, and run the exchange over them.
     Guard(
-        "crates/economy/src/swap_tests/positions.rs",
+        "crates/economy-market/src/swap_tests/positions.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),
     Guard(
-        "crates/economy/src/swap_tests/allowance.rs",
+        "crates/economy-market/src/swap_tests/allowance.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),
     Guard(
-        "crates/economy/src/swap_tests/herds.rs",
+        "crates/economy-market/src/swap_tests/herds.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),

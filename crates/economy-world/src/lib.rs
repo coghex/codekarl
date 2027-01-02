@@ -9,6 +9,8 @@
 )]
 use ck_economy::internal;
 pub use ck_economy::*;
+use ck_economy_market::internal as market_step;
+pub use ck_economy_market::target_price;
 pub use ck_economy_opening::*;
 pub use ck_economy_switching::switching;
 use ck_economy_trade::internal as trade_step;

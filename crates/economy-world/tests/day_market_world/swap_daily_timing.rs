@@ -24,7 +24,7 @@ fn noon_exchange_goods_can_pay_a_contract_due_the_same_day() {
     }
     let initial = place.pops[PEASANT].stock[oats];
     let mut after_exchange = world(vec![place.clone()]);
-    ck_economy::internal::testing::run_daily_swaps(&rules, &mut after_exchange).unwrap();
+    ck_economy_market::internal::testing::run_daily_swaps(&rules, &mut after_exchange).unwrap();
     assert!(after_exchange.places[0].pops[PEASANT].stock[oats] > initial);
     let due = initial + 1;
     let mut state = world(vec![place]);
@@ -120,9 +120,9 @@ fn a_day_with_no_swap_keeps_the_expected_stocks_and_prices() {
     let place = &state.places[0];
     // No swap is possible, and the orders are what they were: food only, since nobody holds a good without a hunger value above target.
     let mut idle = state.clone();
-    ck_economy::internal::testing::run_daily_swaps(&rules, &mut idle).unwrap();
+    ck_economy_market::internal::testing::run_daily_swaps(&rules, &mut idle).unwrap();
     assert_eq!(idle, state);
-    let orders = ck_economy::internal::testing::daily_market_orders(&rules, place).unwrap();
+    let orders = ck_economy_market::internal::testing::daily_market_orders(&rules, place).unwrap();
     for (index, item) in rules.goods.iter().enumerate() {
         if item.kcal == 0 {
             assert_eq!(orders.sell_units[index], 0, "{}", item.id);

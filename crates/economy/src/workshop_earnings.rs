@@ -35,7 +35,7 @@ impl WorkshopEarnings {
     }
 
     /// The running quarter, the counted quarters and how many of them are filled, and the store count.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) fn figures(&self) -> (i64, [i64; YEAR_QUARTERS], u8, u64) {
         (self.running, self.quarters, self.filled, self.store)
     }
@@ -212,7 +212,10 @@ fn households_use(rules: &Rules, good: usize) -> bool {
 }
 
 /// Units of a product that left for pay: sold, loaded for a trip, or paid as a wage or under a contract.
-pub(crate) fn income(
+///
+/// # Errors
+/// Returns an error when an amount is too large to count.
+pub fn income(
     rules: &Rules,
     building: &mut BuildingState,
     good: usize,
@@ -228,7 +231,10 @@ pub(crate) fn income(
 }
 
 /// A product that left for pay worth `worth_milli` in all.
-pub(crate) fn sold(
+///
+/// # Errors
+/// Returns an error when an amount is too large to count.
+pub fn sold(
     rules: &Rules,
     building: &mut BuildingState,
     good: usize,
@@ -257,18 +263,22 @@ pub(crate) fn taken_home(
 }
 
 /// One source of a payment at noon.
-pub(crate) struct PaymentPart {
+pub struct PaymentPart {
     /// The paying building, or none for the payer's own store.
-    pub(crate) building: Option<usize>,
-    /// The good and units given.
-    pub(crate) good: usize,
-    pub(crate) units: u64,
+    pub building: Option<usize>,
+    /// The good given.
+    pub good: usize,
+    /// How many units of it.
+    pub units: u64,
     /// The good's price at the seller's place that day.
-    pub(crate) price_milli: u64,
+    pub price_milli: u64,
 }
 
 /// Credit each workshop its share, rounded down, of the agreed price of what a payment bought.
-pub(crate) fn payment(
+///
+/// # Errors
+/// Returns an error when an amount is too large to count.
+pub fn payment(
     rules: &Rules,
     buildings: &mut [BuildingState],
     agreed_milli: u128,

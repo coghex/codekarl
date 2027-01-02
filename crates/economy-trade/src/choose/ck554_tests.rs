@@ -1446,9 +1446,14 @@ fn preview_take_ages_matches_reference_with_cultured_diet_and_nutrient_shortage(
             .set(sheep_key, u128::from(sheep_stock) * 300_000);
         let all_present = vec![true; rules.goods.len()];
         let prices = home.prices_milli.clone();
-        home.market
-            .snapshot(&all_present, &all_present, &prices, 365)
-            .unwrap();
+        ck_economy_market::internal::good_market::snapshot(
+            &mut home.market,
+            &all_present,
+            &all_present,
+            &prices,
+            365,
+        )
+        .unwrap();
         let culture_id = home.pops[CLERGY].culture.clone();
         let mut state = world(vec![home]);
         let known = crate::culture_goods::CultureGood {

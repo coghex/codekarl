@@ -153,6 +153,7 @@ impl BuildingState {
 ///
 /// # Errors
 /// Returns an error if the capacity or the keeper count overflows.
+#[inline]
 pub fn receipt_capacity_ml(rules: &Rules, building: &BuildingState) -> Result<u128, DataError> {
     let capacity = kept_capacity_ml(rules, building)?;
     Ok(capacity.saturating_sub(building.open_feed_ml(rules)?))
@@ -283,7 +284,7 @@ fn target_cap(
 }
 
 /// Reusable per-building context for repeated `building_room` queries over the same building.
-pub(crate) struct BuildingRoomContext<'a> {
+pub struct BuildingRoomContext<'a> {
     place: &'a crate::PlaceState,
     building_index: usize,
     definition: Option<&'a crate::BuildingType>,
@@ -296,7 +297,8 @@ pub(crate) struct BuildingRoomContext<'a> {
 }
 
 impl<'a> BuildingRoomContext<'a> {
-    pub(crate) fn new(
+    /// The room of a building of `capacity_ml`. Nothing is counted before it is asked for.
+    pub fn new(
         rules: &'a Rules,
         place: &'a crate::PlaceState,
         building_index: usize,
@@ -401,7 +403,10 @@ impl<'a> BuildingRoomContext<'a> {
     }
 
     /// The volume still free in a building that is not a storehouse.
-    pub(crate) fn free_ml(&mut self, rules: &Rules) -> Result<u128, DataError> {
+    ///
+    /// # Errors
+    /// Returns an error when an amount is too large to count.
+    pub fn free_ml(&mut self, rules: &Rules) -> Result<u128, DataError> {
         let building = &self.place.buildings[self.building_index];
         let used_volume = if let Some(used) = self.used_volume {
             used
@@ -417,12 +422,14 @@ impl<'a> BuildingRoomContext<'a> {
         Ok(net_capacity_ml.saturating_sub(used_volume))
     }
 
-    pub(crate) fn room(
-        &mut self,
-        rules: &Rules,
-        good_index: usize,
-        units: u64,
-    ) -> Result<u64, DataError> {
+    /// How many of `units` of a good the building would take in.
+    ///
+    /// # Errors
+    /// Returns an error for a store that does not fit the rules.
+    ///
+    /// # Panics
+    /// It does not in practice: the room is reckoned just before it is read.
+    pub fn room(&mut self, rules: &Rules, good_index: usize, units: u64) -> Result<u64, DataError> {
         let building = &self.place.buildings[self.building_index];
         if building.storehouse_accounts.is_some() {
             let mut preview = building.clone();

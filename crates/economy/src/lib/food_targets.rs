@@ -459,7 +459,7 @@ impl Beside {
 /// First-pass inputs and rule 4d ranking preserved for a home that has `CK-799` first purchases,
 /// so `GroupMarket::share_out_again` can walk the same order bounded by live offers (CK-834).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct HomeMendPlan {
+pub struct HomeMendPlan {
     pub(crate) needs: food_energy::plate::Needs,
     pub(crate) burn: u64,
     pub(crate) kcal: u128,
@@ -849,11 +849,14 @@ fn apply_mends_to_diet(
 
 /// Recomputes a home's rule 4d/rule 5 `HomeFood` with its first food bounded by live offers (`CK-834`). Returns `None`
 /// if no offered food gains any first units over `first_mends`.
+///
+/// # Errors
+/// Returns an error for a home that does not fit the rules.
 #[expect(
     clippy::too_many_arguments,
     reason = "Reuses the home's original unlocked holdings, rule 4d ranking and barn lots."
 )]
-pub(crate) fn revised_home_food(
+pub fn revised_home_food(
     rules: &Rules,
     supply: &PlaceState,
     pop_index: usize,

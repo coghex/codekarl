@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use ck_economy::internal::{testing::run_noon_exchange, trade_tests::food_expedition};
+use ck_economy::internal::trade_tests::food_expedition;
+use ck_economy_market::internal::testing::run_noon_exchange;
 use ck_economy_trade::{internal::trade, run_trade_hour};
 use ck_economy_world::fixtures::expeditions::hours;
 use ck_economy_world::{EconomyState, Rules};

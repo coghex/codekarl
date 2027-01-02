@@ -1,16 +1,9 @@
 //! Manure in the hearth, the extra fire and the market, in play.
 
 use super::*;
-use crate::DailyConsumptionLedger;
-use crate::budget::{self, Destination};
 use crate::contracts::PlaceEstateLocks;
+use crate::fixtures::hearths::{FUELS, cold_homes, fire, homes, only_fuels, stock_of};
 use crate::swap_tests::{add_building, own, storehouse};
-
-const FUELS: [&str; 3] = ["hardwood", MANURE, "tallow"];
-
-fn stock_of(rules: &Rules, stock: &[u64]) -> [u64; 3] {
-    FUELS.map(|id| stock[at(rules, id)])
-}
 
 /// The rules without extra fires, where a person needs this much heat on a day without cold.
 fn heat_rules(need: u64) -> Rules {
@@ -22,59 +15,10 @@ fn heat_rules(need: u64) -> Rules {
     rules
 }
 
-/// Peasants of one person each, with nothing, where the dearer a fuel burns the cheaper it is.
-fn homes(rules: &Rules, count: usize) -> PlaceState {
-    let mut place = fixture_place(rules, count);
-    place.dh_months = vec![0; 12];
-    for pop in &mut place.pops {
-        pop.kind = "peasant".into();
-        pop.workers = 1;
-        pop.dependents = 0;
-        pop.cells = crate::population::Population::default();
-        pop.stock.fill(0);
-        pop.consumption.hearth_milli = 0;
-        pop.consumption.comfort_milli = 0;
-    }
-    for (id, price) in [("tallow", 1), (MANURE, 1000), ("hardwood", 100_000)] {
-        place.prices_milli[at(rules, id)] = price;
-    }
-    place
-}
-
 fn hold(rules: &Rules, stock: &mut [u64], units: [u64; 3]) {
     for (id, units) in FUELS.iter().zip(units) {
         stock[at(rules, id)] = units;
     }
-}
-
-/// One household's draw and fire; gives the units opened.
-fn fire(
-    rules: &Rules,
-    place: &mut PlaceState,
-    pop: usize,
-    degree_hours: u64,
-    locks: &mut PlaceEstateLocks,
-) -> [u64; 3] {
-    let prices = place.prices_milli.clone();
-    let mut ledger = DailyConsumptionLedger {
-        opened: vec![0; rules.goods.len()],
-        ..Default::default()
-    };
-    let (owners, mut allowances) = crate::daily_ownership(place, rules.goods.len()).unwrap();
-    fuel::draw_and_burn_with_locks(
-        rules,
-        place,
-        pop,
-        &prices,
-        &mut ledger,
-        &owners,
-        &mut allowances,
-        degree_hours,
-        locks,
-        &mut crate::OwnerTurn::outside(),
-    )
-    .unwrap();
-    stock_of(rules, &ledger.opened)
 }
 
 #[test]
@@ -171,7 +115,7 @@ fn a_cold_home_takes_its_workshops_wood_before_the_manure_beside_it() {
     place.buildings[0].opening_owner = Some(0);
     let wood = at(&rules, "hardwood");
     let mut view = place.clone();
-    let want = budget::building_plan(&rules, &place, &mut view, 0, &place.prices_milli)
+    let want = crate::supply::building_plan(&rules, &place, &mut view, 0, &place.prices_milli)
         .unwrap()
         .unwrap()
         .wants[wood];
@@ -191,28 +135,6 @@ fn a_cold_home_takes_its_workshops_wood_before_the_manure_beside_it() {
     hold(&rules, &mut both.buildings[0].stock, [3, 80, 0]);
     fire(&rules, &mut both, 0, 0, &mut PlaceEstateLocks::default());
     assert_eq!(stock_of(&rules, &both.buildings[0].stock), [3, 60, 0]);
-}
-
-/// The shipped rules where the only fuels are these.
-fn only_fuels(ids: &[&str]) -> Rules {
-    let mut rules = shipped();
-    for good in &mut rules.goods {
-        if good.category_supplied("fuel", 1) > 0 && !ids.contains(&good.id.as_str()) {
-            good.supplies.insert("fuel".into(), 0);
-        }
-    }
-    rules
-}
-
-/// A cold year of 24,000 degree-hours, for which one person needs 8,240 of heat and wants 470 for extra fires.
-fn cold_homes(rules: &Rules, count: usize) -> PlaceState {
-    let mut place = homes(rules, count);
-    place.dh_months = vec![2000; 12];
-    let pop = &place.pops[0];
-    assert_eq!(fuel::fuel_year_target(rules, &place, pop).unwrap(), 8240);
-    assert_eq!(fuel::comfort_target(rules, &place, pop).unwrap(), 470);
-    place.prices_milli = rules.goods.iter().map(|g| g.base_price * 1000).collect();
-    place
 }
 
 #[test]
@@ -273,37 +195,6 @@ fn a_home_sells_only_the_load_beyond_its_year_and_its_reserve() {
     let pop = &place.pops[0];
     assert_eq!(fuel::fuel_holding(&rules, &pop.stock, 0).unwrap(), 9000);
     assert_eq!(pop.consumption.comfort_milli, 470);
-}
-
-/// The heat that a household's orders ask for, against the cold and for extra fires, with the value set on each.
-fn orders(rules: &Rules, place: &PlaceState) -> [(u128, u128); 2] {
-    let rows = budget::orders(rules, place, &place.prices_milli).unwrap();
-    [Destination::Fuel, Destination::ComfortFuel].map(|destination| {
-        rows[0]
-            .iter()
-            .filter(|row| row.destination == destination)
-            .fold((0, 0), |(units, value), row| {
-                (units + row.units, value + row.value)
-            })
-    })
-}
-
-#[test]
-fn manure_is_bought_against_the_cold_and_never_for_an_extra_fire() {
-    let manure_only = only_fuels(&[MANURE]);
-    let place = cold_homes(&manure_only, 1);
-    assert_eq!(orders(&manure_only, &place), [(8240, 82_400), (0, 0)]);
-    // Wood of dearer heat sets the value of the extra fire alone.
-    let mut dear = only_fuels(&[MANURE, "hardwood"]);
-    let wood = at(&dear, "hardwood");
-    dear.goods[wood].base_price = 20;
-    let place = cold_homes(&dear, 1);
-    assert_eq!(orders(&dear, &place), [(8240, 82_400), (470, 9_400)]);
-    let prices = &place.prices_milli;
-    let price =
-        |destination| budget::price_fuel_order(&dear, prices, destination, 1000, 100_000).unwrap();
-    assert_eq!(price(Destination::Fuel), Some((at(&dear, MANURE), 10)));
-    assert_eq!(price(Destination::ComfortFuel), Some((wood, 1)));
 }
 
 #[test]

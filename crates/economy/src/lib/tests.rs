@@ -42,8 +42,6 @@ mod emergency_butchering;
 pub(crate) mod field_ground;
 #[path = "tests/food_receipts.rs"]
 mod food_receipts;
-#[path = "tests/food_to_the_harvest.rs"]
-mod food_to_the_harvest;
 #[path = "tests/fuel_balances.rs"]
 mod fuel_balances;
 #[path = "tests/fuel_comfort.rs"]

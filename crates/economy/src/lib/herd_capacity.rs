@@ -423,7 +423,11 @@ pub(crate) fn herd_wants(
     Ok(wants)
 }
 
-pub(super) fn herd_wants_with_status(
+/// The animals that each home wants for each building, with those it wants for its standing: by building, home and species.
+///
+/// # Errors
+/// Returns an error for herds that do not fit the rules.
+pub fn herd_wants_with_status(
     rules: &Rules,
     place: &PlaceState,
     locks: &contracts::PlaceEstateLocks,

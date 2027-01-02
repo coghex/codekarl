@@ -1,6 +1,6 @@
 //! Whole-day fuel comfort test (moved from `ck-economy` in CK-924).
 
-use ck_economy::internal::testing::daily_market_orders;
+use ck_economy_market::internal::testing::daily_market_orders;
 
 use super::*;
 

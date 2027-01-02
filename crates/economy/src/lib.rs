@@ -4,13 +4,6 @@
 //! supplies authored scenario data and derived land counts through plain integers.
 
 #![deny(unsafe_code)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::large_stack_arrays,
-        reason = "the test harness's generated table of every test in this crate is over 16 KiB once the crate has more than 2,048 tests"
-    )
-)]
 
 use std::{collections::BTreeMap, error::Error, fmt, fs, path::Path};
 
@@ -24,7 +17,6 @@ pub mod bigint;
 pub mod births;
 pub mod boat_wear;
 pub mod body;
-mod budget;
 pub mod building_condition;
 mod church_light;
 pub mod clientship;
@@ -63,7 +55,10 @@ mod fresh_food;
 pub mod fuel;
 pub mod genetics;
 pub mod good_categories;
-pub mod good_market;
+/// The saved prices of a place.
+pub mod good_market {
+    pub use crate::market_data::{Entry, Market};
+}
 pub mod grazing;
 mod ground_capacity;
 mod herd;
@@ -74,10 +69,8 @@ pub mod keeper_debt;
 mod land_claims;
 pub mod lifecycle;
 pub mod local_tools;
-mod look_days;
 mod lost_jobs;
 mod manure;
-pub(crate) mod market;
 mod night_soil;
 mod opening_recipes;
 pub mod ore_claims;
@@ -112,7 +105,6 @@ pub mod stored_feed;
 pub mod structural_losses;
 pub mod structural_month;
 pub mod supply;
-mod swap;
 mod to_order;
 mod trade_data;
 pub mod upkeep;
@@ -138,6 +130,11 @@ pub use trade_data::{
     VehicleAnimal, VehicleInput, VehicleKind, VehicleWear,
 };
 
+/// The shared fixtures by the name that they have in the tests of the market.
+#[cfg(test)]
+mod swap_tests {
+    pub(crate) use crate::fixtures::*;
+}
 #[cfg(test)]
 mod building_materials_tests;
 #[cfg(test)]
@@ -146,11 +143,6 @@ mod clientship_tests;
 mod culture_arrival_tests;
 #[cfg(test)]
 mod events_tests;
-/// What the tests here still use of the trips.
-#[cfg(test)]
-mod expedition_tests {
-    pub(crate) use crate::fixtures::expeditions::*;
-}
 /// The fixture places and rules of the economy's own tests, which the application's tests of what reads the economy share (CK-433).
 #[doc(hidden)]
 pub mod fixtures;
@@ -167,8 +159,6 @@ mod personality_tests;
 #[cfg(test)]
 mod stone_iron_tests;
 #[cfg(test)]
-mod swap_tests;
-#[cfg(test)]
 mod workshop_store_tests;
 
 #[cfg(test)]
@@ -183,8 +173,6 @@ mod character_floor_tests;
 #[path = "lib/owner_shares_readonly_tests.rs"]
 mod owner_shares_readonly_tests;
 
-#[cfg(test)]
-mod market_tests;
 #[cfg(test)]
 mod stone_iron_daily_tests;
 
@@ -244,10 +232,8 @@ mod level_validation;
 mod liquidation_payday;
 #[path = "lib/local_employment.rs"]
 mod local_employment;
-#[path = "lib/market_orders.rs"]
-mod market_orders;
-#[path = "lib/market_prices.rs"]
-mod market_prices;
+#[path = "lib/market_data.rs"]
+mod market_data;
 #[path = "lib/math.rs"]
 mod math;
 #[path = "lib/meal_energy.rs"]
@@ -310,6 +296,7 @@ mod storehouse_payments;
 mod wage_payments;
 
 use building_orders::building_market_sells;
+#[cfg(test)]
 use building_orders::building_market_sells_with_status;
 use building_orders::building_supply_protection;
 use building_orders::keep_no_fresh_food_for_keeping;
@@ -351,8 +338,6 @@ use counter_records::{record_loss, record_place_loss};
 use culture_targets::credit_culture_use;
 pub use culture_targets::culture_trial_places;
 pub use culture_targets::live_comfort_targets_cultured;
-#[cfg(test)]
-use culture_targets::record_trial_contacts;
 #[cfg(test)]
 use culture_targets::trial_target_goods;
 pub use culture_targets::validate_culture_goods;
@@ -419,6 +404,7 @@ pub use herd_capacity::herd_maximums;
 pub use herd_capacity::herd_rooms;
 pub(crate) use herd_capacity::herd_standard_level;
 pub use herd_capacity::herd_supplies;
+#[cfg(test)]
 use herd_capacity::herd_wants_with_status;
 #[cfg(test)]
 use herd_capacity::herding_care;
@@ -507,34 +493,14 @@ use local_employment::tag_moved_job;
 #[cfg(test)]
 use local_employment::unemployed_workers;
 
-pub use market_orders::DailyMarketOrders;
-pub use market_orders::PopMarketOrders;
-pub use market_orders::StatusOrder;
-use market_orders::TasteSnapshot;
-use market_orders::build_market_sell_preps_at_prices;
-use market_orders::building_market_holding;
-#[cfg(any(test, feature = "test-fixtures"))]
-use market_orders::daily_market_orders;
-use market_orders::daily_market_orders_with_pop_orders;
-#[cfg(any(test, feature = "test-fixtures"))]
-use market_orders::daily_market_orders_with_taste;
 #[cfg(test)]
-use market_orders::daily_market_orders_with_views;
-use market_orders::finalize_market_orders;
-#[cfg(test)]
-use market_orders::live_food_target_units;
-use market_orders::live_pop_target_units;
-use market_orders::pop_market_holding;
-use market_orders::pop_target_from_food;
+use market_data::live_food_target_units;
+use market_data::live_pop_target_units;
+pub use market_data::rehydrate_market_prices;
+pub use market_data::{DailyMarketOrders, PopMarketOrders, StatusOrder};
+use market_data::{TasteSnapshot, building_market_holding, pop_market_holding};
 
-use market_prices::daily_price_target;
-pub use market_prices::rehydrate_market_prices;
-pub use market_prices::target_price;
-#[cfg(test)]
-use market_prices::update_daily_prices;
-pub use market_prices::value_at_price;
-use market_prices::{apply_daily_price_step, validate_saved_prices_for_step};
-pub use math::largest_remainder;
+pub use math::{largest_remainder, value_at_price};
 
 use meal_energy::consume_pop_energy;
 use meal_energy::finish_pop_energy_meal;
@@ -755,7 +721,6 @@ use storage_capacity::room_by_cap_and_volume;
 use storage_capacity::split_with_caps;
 use storage_capacity::standing_places;
 pub use storage_capacity::store_capacity_ml;
-use storage_capacity::storehouse_good_cap;
 use storage_capacity::storehouse_good_cap_with_caps;
 use storage_capacity::storehouse_group;
 use storage_capacity::storehouse_group_levels;

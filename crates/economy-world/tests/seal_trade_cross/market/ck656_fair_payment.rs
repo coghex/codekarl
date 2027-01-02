@@ -1,6 +1,6 @@
 //! Fair payments: one noon with a visiting merchant.
 
-use ck_economy::internal::testing::{
+use ck_economy_market::internal::testing::{
     Destination, NoonGroup, NoonPlace, NoonVisit, ParticipantKind, Want, fill_payment, fill_price,
 };
 

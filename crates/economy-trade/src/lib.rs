@@ -9,17 +9,16 @@ use std::{collections::BTreeMap, error::Error, fs, path::Path};
 use ck_sim::{CanonicalError, Date};
 
 use ck_economy::internal::trade::{
-    HomeSize, TasteSnapshot, budget, building_market_sells, clientship, comfort_groups, food_lots,
-    herd, herd_draw, herd_levels, home_goods, is_craft_workshop, last_person_assets,
-    live_food_targets, live_species, missing_data, ownership_shares, pop_market_holding,
-    pop_occupied_stock, pop_store_accepts, pop_target_from_food, receive_goods, receive_pop,
-    stored_feed, worker_settlement, workshop_earnings,
+    HomeSize, TasteSnapshot, building_market_sells, clientship, comfort_groups, food_lots, herd,
+    herd_draw, herd_levels, home_goods, is_craft_workshop, last_person_assets, live_food_targets,
+    live_species, missing_data, ownership_shares, pop_market_holding, pop_occupied_stock,
+    pop_store_accepts, pop_target_from_food, receive_goods, receive_pop, stored_feed,
+    worker_settlement, workshop_earnings,
 };
 #[cfg(test)]
 use ck_economy::internal::trade_tests::{
-    butcher_emergency, daily_market_orders, empty_storehouse_accounts, ensure_pop,
-    fill_monthly_hiring, leave_allowance, owner_shares_readonly, pop_store_limits,
-    select_provisional_release, total_stored_goods,
+    butcher_emergency, empty_storehouse_accounts, ensure_pop, fill_monthly_hiring, leave_allowance,
+    owner_shares_readonly, pop_store_limits, select_provisional_release, total_stored_goods,
 };
 #[cfg(test)]
 use ck_economy::*;
@@ -33,6 +32,9 @@ use ck_economy::{
     Employment, Job, JobKind, PlaceTrade, TradeCounters, Vehicle, clothing, fractions, good_market,
     initialize_supper,
 };
+use ck_economy_market::internal::budget;
+#[cfg(test)]
+use ck_economy_market::internal::testing::daily_market_orders;
 #[cfg(test)]
 use ck_economy_test_support as fixtures;
 
@@ -120,10 +122,11 @@ mod herd_condition {
 }
 /// What this crate takes of `market`: what it shows to everyone and its internal parts.
 mod market {
-    pub(crate) use ck_economy::internal::trade::market::own_workshops;
-    pub(crate) use ck_economy::internal::trade::market::{PlacePool, asking_price, willing_price};
     #[cfg(test)]
-    pub(crate) use ck_economy::internal::trade_tests::market::*;
+    pub(crate) use ck_economy_market::internal::market::pop_fuel_target_heat;
+    pub(crate) use ck_economy_market::internal::market::{
+        PlacePool, asking_price, own_workshops, willing_price,
+    };
 }
 /// What this crate takes of `spoilage`: what it shows to everyone and its internal parts.
 mod spoilage {
@@ -143,11 +146,11 @@ mod status {
 }
 /// What this crate takes of `swap`: what it shows to everyone and its internal parts.
 mod swap {
-    pub(crate) use ck_economy::internal::trade::swap::{
+    #[cfg(test)]
+    pub(crate) use ck_economy_market::internal::swap::*;
+    pub(crate) use ck_economy_market::internal::swap::{
         HouseholdMarket, PlaceMarketSnapshot, TraderView,
     };
-    #[cfg(test)]
-    pub(crate) use ck_economy::internal::trade_tests::swap::*;
 }
 /// The data of trade, which lie in `ck-economy`.
 mod trade_data {

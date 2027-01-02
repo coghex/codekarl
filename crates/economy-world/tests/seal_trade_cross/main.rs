@@ -19,8 +19,8 @@ use ck_economy::internal::{
         TasteSnapshot, building_market_sells, ownership_shares, pop_market_holding, trade_data,
     },
     trade_tests::food_expedition,
-    update_daily_prices_at,
 };
+use ck_economy_market::internal::market_prices::update_daily_prices_at;
 use ck_economy_trade::internal::trade;
 use ck_economy_world::fixtures as swap_tests;
 use ck_economy_world::fixtures::{self, expeditions as expedition_tests};

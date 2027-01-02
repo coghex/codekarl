@@ -321,12 +321,14 @@ impl PlaceEstateLocks {
 
     /// The spendable portion of a personal stock; returns `None` if the hold exceeds stock.
     #[must_use]
+    #[inline]
     pub fn personal_available(&self, pop: usize, good: usize, physical: u64) -> Option<u64> {
         physical.checked_sub(*self.personal.get(&(pop, good)).unwrap_or(&0))
     }
 
     /// The spendable portion of one private account; it does not include communal locks.
     #[must_use]
+    #[inline]
     pub fn account_available(
         &self,
         building: usize,
@@ -339,6 +341,7 @@ impl PlaceEstateLocks {
 
     /// The spendable portion of a building good or herd; for a storehouse pass the communal balance.
     #[must_use]
+    #[inline]
     pub fn building_available(
         &self,
         building: usize,
@@ -374,11 +377,7 @@ impl PlaceEstateLocks {
     /// Validate every lock in `self` against `place` and `rules` without cloning `place`.
     /// Matches the validation semantics of [`Self::supply_view`] identically.
     #[must_use]
-    pub(crate) fn validate_against(
-        &self,
-        place: &crate::PlaceState,
-        rules: &crate::Rules,
-    ) -> Option<()> {
+    pub fn validate_against(&self, place: &crate::PlaceState, rules: &crate::Rules) -> Option<()> {
         for (&(pop, good), &units) in &self.personal {
             place.pops.get(pop)?.stock.get(good)?.checked_sub(units)?;
         }
@@ -459,7 +458,7 @@ impl PlaceEstateLocks {
     /// Borrows `place.buildings[building_index]` directly whenever that building has no locks or
     /// repair reserves, otherwise clones only that single [`crate::BuildingState`].
     #[must_use]
-    pub(crate) fn building_supply_view_unchecked<'a>(
+    pub fn building_supply_view_unchecked<'a>(
         &self,
         place: &'a crate::PlaceState,
         building_index: usize,

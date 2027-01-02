@@ -1,8 +1,5 @@
 //! What only the tests of the crates above this one need of its private parts. It is in no production build.
 
-pub use crate::budget::building_plan;
-pub use crate::budget::orders_with_views;
-pub use crate::budget::{Destination, Want};
 pub use crate::clothing::draw;
 pub use crate::contracts::{CloseoutHost, SettlementHost};
 pub use crate::daily_production::HoldSplit;
@@ -21,15 +18,6 @@ pub use crate::fuel::fuel_daily_need;
 pub use crate::home_goods::HomeParts;
 pub use crate::local_employment::assign_job;
 pub use crate::local_employment::fill_local_hiring;
-pub use crate::market::OwnSupplyLimits;
-pub use crate::market::opening_and_dispatch::run_noon_market_traced;
-pub use crate::market::prices_and_days::{ParticipantKind, PlacePool};
-pub use crate::market::testing::{
-    Deal, Given, NoonFlow, NoonGroup, NoonOutcome, NoonPlace, NoonPlan, NoonValuation, NoonVisit,
-    Paid, Wish, noon_visits,
-};
-pub use crate::market_orders::daily_market_orders;
-pub use crate::market_prices::update_daily_prices;
 pub use crate::method_rules::ordinary_places_per_level;
 pub use crate::recruitment::move_open_positions_with_floors;
 pub use crate::rent_collection::collect_monthly_rent;
@@ -40,11 +28,9 @@ pub use crate::supper_state::{
     supper_pending_prices,
 };
 pub use crate::supply::{
-    annual_targets as supply_annual_targets, cached_plan, plan_stock as supply_plan_stock,
+    annual_targets as supply_annual_targets, building_plan, cached_plan,
+    plan_stock as supply_plan_stock,
 };
-pub use crate::swap::run_daily_swaps;
-pub use crate::swap::run_noon_exchange;
-pub use crate::swap::run_noon_exchange_with_locks;
 pub use crate::trade_data::expedition::ratio;
 pub use crate::wage_offers::commit_wage_offers;
 pub use crate::wage_payments::pay_committed_wages;
@@ -53,41 +39,12 @@ pub use crate::workers_part::TestTheirs;
 use std::collections::BTreeMap;
 
 use crate::{
-    BuildingState, BuildingType, CounterBuckets, DailyConsumptionLedger, DailyMarketOrders,
-    DataError, Date, EconomyState, Method, PlaceProductionLedger, PlaceState, PopMarketOrders,
-    PopState, Rules, TasteSnapshot,
+    BuildingState, BuildingType, CounterBuckets, DailyConsumptionLedger, DataError, Date,
+    EconomyState, Method, PlaceProductionLedger, PlaceState, PopState, Rules,
     contracts::{PlaceAssetStage, PlaceEstateLocks},
     daily_ledger::Segment,
     food_plan::alms::AlmsDay,
 };
-
-/// Applies one day of price drift to a place, and saves the orders it was worked out from.
-///
-/// # Errors
-/// Returns an error for prices or orders that do not fit the place or the goods.
-pub fn apply_daily_price_step(
-    rules: &Rules,
-    place: &mut PlaceState,
-    sparse: bool,
-    orders: DailyMarketOrders,
-    pop_orders: Vec<PopMarketOrders>,
-) -> Result<(), DataError> {
-    crate::market_prices::apply_daily_price_step(rules, place, sparse, orders, pop_orders)
-}
-
-/// The day's orders of a place, and those of each of its pops.
-///
-/// # Errors
-/// Returns an error for a place that does not fit the rules.
-pub fn daily_market_orders_with_pop_orders(
-    rules: &Rules,
-    place: &PlaceState,
-    supply: &PlaceState,
-    taste: Option<&TasteSnapshot<'_>>,
-    locks: Option<&PlaceEstateLocks>,
-) -> Result<(DailyMarketOrders, Vec<PopMarketOrders>), DataError> {
-    crate::market_orders::daily_market_orders_with_pop_orders(rules, place, supply, taste, locks)
-}
 
 /// Routes what a building's store cannot hold, and records what was received.
 ///
@@ -162,27 +119,6 @@ pub fn herd_wants_with_status(
     locks: &PlaceEstateLocks,
 ) -> Result<Vec<Vec<Vec<u64>>>, DataError> {
     crate::herd_capacity::herd_wants_with_status(rules, place, locks)
-}
-
-/// The units of a good that the noon market's orders fund for one pop, for the work of one building, where no culture is known.
-///
-/// # Errors
-/// Returns an error for a place that does not fit the rules.
-pub fn funded_building_input(
-    rules: &Rules,
-    place: &PlaceState,
-    locks: &PlaceEstateLocks,
-    pop: usize,
-    building: usize,
-    good: usize,
-) -> Result<u128, DataError> {
-    let wanted = Destination::BuildingInput { building, good };
-    let snapshot = crate::swap::PlaceMarketSnapshot::new(rules, place, None, locks)?;
-    Ok(snapshot.funded_orders()[pop]
-        .iter()
-        .filter(|row| row.destination == wanted)
-        .map(|row| row.funded)
-        .sum())
 }
 
 /// What a household keeps of the comfort that a good belongs to, where no culture is known: nothing for a good of no comfort.
@@ -288,19 +224,6 @@ pub fn own_make_room(
     crate::stock_receipts::own_make_room(rules, building, good)
 }
 
-/// Lets each household supply its own buildings before the market, with nothing held by a contract.
-///
-/// # Errors
-/// Returns an error for a place that does not fit the rules.
-pub fn supply_own_buildings(
-    rules: &Rules,
-    place: &mut PlaceState,
-    prices: &[u64],
-) -> Result<(), DataError> {
-    let locks = PlaceEstateLocks::default();
-    crate::market::supply_own_buildings(rules, place, prices, &locks, None, None).map(|_| ())
-}
-
 /// The ordinary jobs, or else the managers' ones, that so many of a pop's hands are counted in, by building.
 #[must_use]
 pub fn hand_buildings(
@@ -382,18 +305,6 @@ pub fn stock_nominal(
 #[must_use]
 pub fn places_left(budget: &crate::local_employment::JobBudget) -> u64 {
     budget.remaining
-}
-
-/// The goods that were paid in a deal of the noon market, with their units.
-#[must_use]
-pub fn fill_payment(fill: &crate::market::MarketFill) -> &[(usize, u64)] {
-    &fill.payment
-}
-
-/// The price of a deal of the noon market, in thousandths.
-#[must_use]
-pub const fn fill_price(fill: &crate::market::MarketFill) -> u128 {
-    fill.price_milli
 }
 
 /// The staffed days since a level's boat was last paid for.
@@ -480,18 +391,6 @@ pub fn survival_draw_fixture() -> (Rules, PlaceState, usize, usize) {
     crate::supply::survival_draw_fixture()
 }
 
-/// Computes budgeted household orders with food for one place at `prices`.
-///
-/// # Errors
-/// Returns an error if the place state does not fit the rules.
-pub fn budget_orders(
-    rules: &Rules,
-    place: &PlaceState,
-    prices: &[u64],
-) -> Result<Vec<Vec<Want>>, DataError> {
-    crate::budget::test_orders(rules, place, prices)
-}
-
 /// Plans one grouped recipe against mutable `stock` and `pantry` balances.
 ///
 /// # Errors
@@ -520,26 +419,6 @@ pub fn after_homes_answer(
     prices: &[u64],
 ) -> Result<Option<crate::fuel::after_homes::MorningSpare>, DataError> {
     crate::fuel::after_homes::answer(rules, place, index, locks, year, prices)
-}
-
-/// Runs `market::supply_own_buildings` and returns `(spare_by_building_pop_good, kept_cover)`.
-///
-/// # Errors
-/// Returns an error if own-supply settlement fails.
-#[expect(
-    clippy::type_complexity,
-    reason = "Returns BuildingParts spare tensor and cover map directly."
-)]
-pub fn supply_own_buildings_parts(
-    rules: &Rules,
-    place: &mut PlaceState,
-    prices: &[u64],
-    locks: &PlaceEstateLocks,
-    taste: Option<&TasteSnapshot<'_>>,
-    lots: Option<crate::food_lots::FoodLots>,
-) -> Result<(Vec<Vec<Vec<u128>>>, BTreeMap<(usize, usize), u128>), DataError> {
-    let parts = crate::market::supply_own_buildings(rules, place, prices, locks, taste, lots)?;
-    Ok((parts.spare, parts.cover))
 }
 
 /// Staffed due days for a level's boat wear calculation.
@@ -820,12 +699,6 @@ pub fn has_spare_tallow(building: &BuildingState) -> bool {
     building.recipe_state.spare_tallow.is_some()
 }
 
-/// Returns the agreed `price_milli` field of a [`crate::market::MarketFill`].
-#[must_use]
-pub const fn fill_price_milli(fill: &crate::market::MarketFill) -> u128 {
-    fill.price_milli
-}
-
 /// Computes remaining salting room in pounds as an exact ratio, if salted meat is in `rules`.
 ///
 /// # Errors
@@ -944,19 +817,6 @@ pub fn run_noon_consumption_segments(
     )
 }
 
-/// Runs `market::run_group_market` on one isolated place with empty visits and default estate locks.
-///
-/// # Errors
-/// Returns an error if the market step fails.
-pub fn run_lone_group_market(
-    rules: &Rules,
-    place: PlaceState,
-    opening: bool,
-    noon_date: Option<Date>,
-) -> Result<PlaceState, DataError> {
-    crate::market::run_lone_group_market(rules, place, opening, noon_date)
-}
-
 /// The day's number, as herds count the days since they were fed.
 #[must_use]
 pub fn day_number(date: Date) -> u32 {
@@ -975,27 +835,6 @@ pub fn liquidate_insolvent(
     ledger: &mut PlaceProductionLedger,
 ) -> Result<(), DataError> {
     crate::liquidation_payday::liquidate_insolvent(rules, place, debtor, quality, ledger)
-}
-
-/// Takes what a home gives in a sale or an exchange out of its store and its accounts, and returns its age.
-///
-/// # Errors
-/// Returns an error for a home that holds too little.
-pub fn pay_out_of_home(
-    rules: &Rules,
-    locks: &PlaceEstateLocks,
-    place: &mut PlaceState,
-    pop: usize,
-    good: usize,
-    units: u64,
-) -> Result<crate::spoilage::Ages, DataError> {
-    let exchange = crate::swap::Exchange {
-        rules,
-        estate_locks: Some(locks),
-        accounts: true,
-        kept: Kept::default(),
-    };
-    exchange.pay_source(place, 0, pop, good, units)
 }
 
 /// Takes the units of these parts off what a home holds, and leaves their age.
@@ -1062,19 +901,6 @@ pub fn cargo_ahead(ahead: &crate::food_energy::FoodAhead) -> u128 {
     ahead.test_cargo()
 }
 
-/// What a place's pops hold and order as its market opens.
-///
-/// # Errors
-/// Returns an error for a place that does not fit the rules.
-pub fn market_snapshot(
-    rules: &Rules,
-    place: &PlaceState,
-    taste: Option<&TasteSnapshot<'_>>,
-    locks: &PlaceEstateLocks,
-) -> Result<crate::swap::PlaceMarketSnapshot, DataError> {
-    crate::swap::PlaceMarketSnapshot::new(rules, place, taste, locks)
-}
-
 /// Whether a trip can carry home what it bought and what was added to it.
 #[must_use]
 pub fn assigns_home_appending(
@@ -1095,13 +921,4 @@ pub fn start_back(
     rules: &Rules,
 ) -> Result<(), DataError> {
     trip.start_back(rules)
-}
-
-/// Each household's part of each good in each building, as the noon market counts it.
-///
-/// # Errors
-/// Returns an error for a place that does not fit the rules.
-pub fn spare_parts(rules: &Rules, place: &PlaceState) -> Result<Vec<Vec<Vec<u128>>>, DataError> {
-    crate::swap::BuildingParts::new_with(rules, place, &place.prices_milli, 0)
-        .map(|parts| parts.spare)
 }

@@ -2,8 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use ck_economy::internal::testing::{divide_lots, lot_of, market_snapshot};
+use ck_economy::internal::testing::{divide_lots, lot_of};
 use ck_economy::internal::trade::trade_data::in_harness;
+use ck_economy_market::internal::testing::market_snapshot;
 
 use crate::contracts::PlaceEstateLocks;
 use crate::fixtures::food_lots::{eaters, eel_rules, farm, lacks, locked, read};
@@ -128,10 +129,14 @@ fn a_look_a_preview_and_a_load_give_an_owner_the_same() {
     let prices = place.prices_milli.clone();
     let mut about = vec![true; rules.goods.len()];
     about[eels] = false;
-    place
-        .market
-        .snapshot(&about, &vec![true; rules.goods.len()], &prices, 365)
-        .unwrap();
+    ck_economy_market::internal::good_market::snapshot(
+        &mut place.market,
+        &about,
+        &vec![true; rules.goods.len()],
+        &prices,
+        365,
+    )
+    .unwrap();
     let present = place.market.day_presence(rules.goods.len()).unwrap();
     let taste = TasteSnapshot {
         cultures: &cultures,

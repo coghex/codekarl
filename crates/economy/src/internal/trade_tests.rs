@@ -5,9 +5,7 @@ pub use crate::food_draw::butcher_emergency;
 pub use crate::local_employment::fill_monthly_hiring;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use crate::local_employment::leave_allowance;
-#[cfg(any(test, feature = "test-fixtures"))]
-pub use crate::market_orders::daily_market_orders;
-pub use crate::market_orders::live_pop_target_units;
+pub use crate::market_data::live_pop_target_units;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use crate::method_rules::ordinary_places_per_level;
 pub use crate::named_population::select_provisional_release;
@@ -63,22 +61,6 @@ pub mod grazing {
     ) -> Result<crate::grazing::Hunger, crate::DataError> {
         crate::grazing::feed(rules, place, grass, date)
     }
-}
-
-/// The prices and the money of the market.
-pub mod market {
-    pub use crate::market::group_market::pop_fuel_target_heat;
-}
-
-/// The noon exchange.
-pub mod swap {
-    pub use crate::swap::visit::max_fitting;
-    #[cfg(any(test, feature = "test-fixtures"))]
-    pub use crate::swap::visit::{stage_departure, take_spoken};
-    #[cfg(any(test, feature = "test-fixtures"))]
-    pub use crate::swap::{
-        place_totals, place_totals_with_taste, run_daily_swaps, run_noon_exchange, trader_view,
-    };
 }
 
 /// The data of trade.

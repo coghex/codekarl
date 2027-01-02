@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use ck_economy::internal::testing::{Destination, orders_with_views, spare_parts};
+use ck_economy_market::internal::testing::{Destination, orders_with_views, spare_parts};
 
 use crate::contracts::PlaceEstateLocks;
 use crate::fixtures::own_shops::{Shops, fill, full_shop, owned, shared, shops, want};
@@ -63,8 +63,7 @@ fn a_waiting_job_loads_only_what_is_free() {
         smithy,
     } = shops(3);
     assert_eq!(loads(&rules, &place, PEASANT, coal, 50), 0);
-    let view =
-        ck_economy::internal::trade_tests::swap::trader_view(&rules, &place, PEASANT).unwrap();
+    let view = ck_economy_market::internal::swap::trader_view(&rules, &place, PEASANT).unwrap();
     assert_eq!(view.spare[coal], 0);
 
     // Claims of 300 leave 484 free.
