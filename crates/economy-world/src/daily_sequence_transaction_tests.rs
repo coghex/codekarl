@@ -1,6 +1,6 @@
 //! Full driver equivalence for joint and non-joint noon transactions.
 
-use crate::internal::ConsumptionError;
+use crate::daily_consumption::ConsumptionError;
 use crate::step::daily_sequence::*;
 use crate::{
     EconomyState, JointDailyInputs, LandCounts, ProductionLedger, Rules, contracts, culture_goods,

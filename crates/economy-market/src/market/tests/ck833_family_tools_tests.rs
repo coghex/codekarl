@@ -3,9 +3,12 @@
 use super::ck659_repair_tests::{group, plain_rules, stores};
 use super::ck801_service_light_tests::church;
 use super::*;
-use crate::fixtures::{set_price, settle_the_rest};
+use crate::fixtures::set_price;
 use crate::market::repair_orders::{Floors, Purse, RepairOrder, extra_demand, tool_orders};
 use crate::swap_tests::{add_building, capacity, own};
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::settle_the_rest;
+use ck_economy_consumption::fixtures::{spare, want};
 use ck_sim::{Date, GameTime};
 
 const TOOL: &str = "iron_tools";
@@ -173,40 +176,6 @@ fn ck833_two_sellers_fill_one_order_and_the_ordinary_rows() {
         .map(|row| row.funded)
         .sum::<u128>();
     assert_eq!(left, 13);
-}
-
-#[test]
-fn ck833_the_food_is_kept_until_the_harvest() {
-    let rules = crate::fixtures::shipped();
-    let days = |year, month, day| {
-        let date = Date {
-            year,
-            month,
-            day,
-            hour: 12,
-        };
-        crate::food_energy::days_to_harvest(&rules, date).unwrap()
-    };
-    assert_eq!(days(768, 10, 9), 357);
-    assert_eq!((days(768, 10, 1), days(769, 1, 1)), (365, 273));
-    // Never under half a year, and the harvest month itself is one of the twelve.
-    assert_eq!((days(768, 9, 1), days(768, 9, 30)), (183, 183));
-    assert_eq!((days(768, 4, 1), days(768, 3, 31)), (183, 184));
-    // Without a harvest it is the whole year, with its leap day.
-    let mut rules = rules.clone();
-    rules.seasons.remove("grain");
-    let whole = |year, month| {
-        let date = Date {
-            year,
-            month,
-            day: 9,
-            hour: 12,
-        };
-        crate::food_energy::days_to_harvest(&rules, date).unwrap()
-    };
-    assert_eq!((whole(767, 3), whole(768, 3)), (366, 365));
-    // The year after the last one has a leap day.
-    assert_eq!(whole(ck_sim::LAST_YEAR, 12), 366);
 }
 
 /// Gives the household exactly this much food, in whole oats and the opened rest.
@@ -577,7 +546,7 @@ fn may_pay(
     locks: &PlaceEstateLocks,
     good: (usize, u64),
 ) -> [bool; 2] {
-    let tool = crate::fixtures::good(rules, TOOL);
+    let tool = ck_economy::fixtures::good(rules, TOOL);
     let mut place = place.clone();
     crate::food_plan::tell(rules, &mut place, locks);
     let floors = Floors::for_tool(rules, &place, PEASANT, (tool, 183)).unwrap();

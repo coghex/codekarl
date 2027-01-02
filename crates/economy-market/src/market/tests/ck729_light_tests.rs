@@ -2,8 +2,10 @@
 
 use super::*;
 use crate::budget::Destination;
-use crate::fixtures::{place, rules, settle_the_rest, shipped};
+use crate::fixtures::{place, rules, shipped};
 use crate::swap_tests::{capacity, small};
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::settle_the_rest;
 
 const TALLOW: &str = "tallow";
 const WAX: &str = "beeswax";

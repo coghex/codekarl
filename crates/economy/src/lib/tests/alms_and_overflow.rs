@@ -21,7 +21,7 @@ fn overflow_moves_from_building_through_alms_then_source_accounts() {
         condition_states: None,
         cell_weights: weight::CellWeights::default(),
         cold_state: cold::ColdState::default(),
-        clothing_state: clothing::ClothingState::default(),
+        clothing_state: state_records::body::ClothingState::default(),
         disease_state: disease::DiseaseStates::default(),
         death_plans: deaths::DeathPlans::default(),
         demography: deaths::DemographyCounters::default(),
@@ -71,7 +71,7 @@ fn overflow_moves_from_building_through_alms_then_source_accounts() {
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
-            boat_wear: boat_wear::BoatWear::default(),
+            boat_wear: state_records::work::BoatWear::default(),
             paused: false,
             number: 0,
             method: 0,
@@ -177,6 +177,7 @@ fn overflow_moves_from_building_through_alms_then_source_accounts() {
     settle_overflow(
         &rules,
         &food_plan::AlmsDay::default(),
+        &LiveCaps,
         &mut pops,
         &mut buildings,
         0,
@@ -204,7 +205,7 @@ fn overflow_moves_from_building_through_alms_then_source_accounts() {
 
 #[test]
 fn alms_go_to_a_home_with_less_than_sixty_days_of_food_of_its_own() {
-    let (rules, food) = food_lots::tests::eel_rules();
+    let (rules, food) = fixtures::food_lots::eel_rules();
     let mut place = fixtures::place(&rules, 1);
     let pop = &mut place.pops[0];
     pop.consumption.last_food_burn = 1_000;
@@ -240,7 +241,7 @@ fn alms_order_puts_labourers_first_then_the_hungriest_pop() {
         condition_states: None,
         cell_weights: weight::CellWeights::default(),
         cold_state: cold::ColdState::default(),
-        clothing_state: clothing::ClothingState::default(),
+        clothing_state: state_records::body::ClothingState::default(),
         disease_state: disease::DiseaseStates::default(),
         death_plans: deaths::DeathPlans::default(),
         demography: deaths::DemographyCounters::default(),
@@ -296,7 +297,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         condition_states: None,
         cell_weights: weight::CellWeights::default(),
         cold_state: cold::ColdState::default(),
-        clothing_state: clothing::ClothingState::default(),
+        clothing_state: state_records::body::ClothingState::default(),
         disease_state: disease::DiseaseStates::default(),
         death_plans: deaths::DeathPlans::default(),
         demography: deaths::DemographyCounters::default(),
@@ -345,7 +346,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
-            boat_wear: boat_wear::BoatWear::default(),
+            boat_wear: state_records::work::BoatWear::default(),
             paused: false,
             number: 0,
             method: 0,
@@ -480,6 +481,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     settle_overflow_tracked(
         &route_rules,
         &food_plan::AlmsDay::default(),
+        &LiveCaps,
         &mut paid_pops,
         &mut paid_buildings,
         0,
@@ -501,6 +503,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     let lost = route_pop_surplus(
         &route_rules,
         &food_plan::AlmsDay::default(),
+        &LiveCaps,
         &mut route_pops,
         &mut route_buildings,
         0,
@@ -541,6 +544,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     settle_overflow(
         &route_rules,
         &food_plan::AlmsDay::default(),
+        &LiveCaps,
         &mut overhead_pops,
         &mut overhead_buildings,
         0,
@@ -579,6 +583,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         route_pop_surplus(
             &route_rules,
             &food_plan::AlmsDay::default(),
+            &LiveCaps,
             &mut owner_pops,
             &mut owned_buildings,
             0,
@@ -601,6 +606,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         route_pop_surplus(
             &route_rules,
             &food_plan::AlmsDay::default(),
+            &LiveCaps,
             &mut split_pops,
             &mut split_buildings,
             0,
@@ -627,6 +633,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         route_pop_surplus(
             &route_rules,
             &food_plan::AlmsDay::default(),
+            &LiveCaps,
             &mut split_pops,
             &mut weighted,
             0,
@@ -655,6 +662,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         route_pop_surplus(
             &route_rules,
             &food_plan::AlmsDay::default(),
+            &LiveCaps,
             &mut full_pops,
             &mut workplaces,
             0,
@@ -679,6 +687,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         route_pop_surplus(
             &route_rules,
             &food_plan::AlmsDay::default(),
+            &LiveCaps,
             &mut full_pops,
             &mut stores,
             0,
@@ -712,6 +721,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         route_pop_surplus(
             &route_rules,
             &food_plan::AlmsDay::default(),
+            &LiveCaps,
             &mut full_pops,
             &mut churches,
             0,
@@ -742,6 +752,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         route_pop_surplus(
             &route_rules,
             &food_plan::AlmsDay::default(),
+            &LiveCaps,
             &mut unemployed,
             std::slice::from_mut(&mut church),
             0,
@@ -763,6 +774,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         route_pop_surplus(
             &route_rules,
             &food_plan::AlmsDay::default(),
+            &LiveCaps,
             &mut church_pops,
             std::slice::from_mut(&mut church),
             0,
@@ -787,6 +799,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         route_pop_surplus(
             &route_rules,
             &food_plan::AlmsDay::default(),
+            &LiveCaps,
             &mut alms_pops,
             std::slice::from_mut(&mut empty_store),
             0,
@@ -819,6 +832,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     settle_overflow(
         &route_rules,
         &food_plan::AlmsDay::default(),
+        &LiveCaps,
         &mut alms_pops,
         &mut destinations,
         0,
@@ -864,6 +878,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         settle_overflow(
             &route_rules,
             &food_plan::AlmsDay::default(),
+            &LiveCaps,
             &mut ordered_pops,
             &mut ordered,
             0,
@@ -894,6 +909,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
     settle_overflow(
         &rules,
         &food_plan::AlmsDay::default(),
+        &LiveCaps,
         &mut pops,
         &mut buildings,
         0,

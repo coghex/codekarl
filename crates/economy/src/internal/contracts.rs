@@ -3,7 +3,6 @@
 //! A module here has the name of the module whose items it opens.
 
 pub use crate::counter_records::add_counter_units;
-pub use crate::food_draw::debit_storehouse;
 pub use crate::herd_capacity::herd_standard_level;
 pub use crate::overflow_routes::LiveSurplus;
 pub use crate::overflow_routes::Reach;
@@ -13,6 +12,7 @@ pub use crate::payday_credits::record_food_payment;
 pub use crate::payday_credits::record_food_receipt;
 pub use crate::payday_credits::record_shared_food_receipt;
 pub use crate::rules_data::missing_data;
+pub use crate::state_records::debit_storehouse;
 pub use crate::stock_ledger::GoodsMovements;
 pub use crate::stock_ledger::total_stored_goods;
 pub use crate::stock_receipts::receive_building;
@@ -85,22 +85,12 @@ pub mod daily_production {
 
 /// The food of a place by home.
 pub mod food_lots {
-    pub use crate::food_lots::{FoodLots, divide_lots};
+    pub use crate::state_records::food::FoodLots;
 }
 
 /// What a home keeps to eat.
 pub mod food_plan {
-    pub use crate::food_plan::{GrainPlace, Kept, kept_with, milling_active, renew, tell};
-
-    /// The days of alms.
-    pub mod alms {
-        pub use crate::food_plan::alms::alms_day_of;
-    }
-}
-
-/// Fuel for homes.
-pub mod fuel {
-    pub use crate::fuel::debit_comfort_first;
+    pub use crate::food_plan::{GrainPlace, Kept, milling_active};
 }
 
 /// The condition of animals.
@@ -117,7 +107,7 @@ pub mod ledger_ops {
 
 /// Where goods go that have no room.
 pub mod overflow_routes {
-    pub use crate::overflow_routes::{alms_receivers, is_church, release_vehicles};
+    pub use crate::overflow_routes::is_church;
 }
 
 /// The start of a scenario.

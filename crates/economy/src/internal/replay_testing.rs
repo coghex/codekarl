@@ -15,7 +15,7 @@ pub fn volume_used(
 /// Parts of `boat_wear`.
 pub mod boat_wear {
     /// Forgets the way of a boat, as if none was worked out.
-    pub fn forget_way(wear: &mut crate::boat_wear::BoatWear) {
+    pub fn forget_way(wear: &mut crate::state_records::work::BoatWear) {
         wear.way = None;
     }
 }

@@ -9,7 +9,6 @@ use crate::{
 pub(crate) mod meals;
 pub use crate::state_records::ledgers::PackMeal;
 pub use meals::SUPPER;
-pub(crate) use meals::feed;
 pub use meals::feed_one;
 pub(crate) use meals::last_supper_before;
 #[cfg(test)]
@@ -574,7 +573,7 @@ impl FoodRoster {
         if burn > 0 {
             // The day's food is shared among the entries by their burn, by the largest remainder.
             let weights = burns.iter().map(|&b| u128::from(b)).collect::<Vec<_>>();
-            let shares = crate::diet_classes::share_out(total, &weights)?;
+            let shares = crate::food_rules::share_out(total, &weights)?;
             for ((cell, share), personal) in next.cells.iter_mut().zip(shares).zip(&burns) {
                 cell.apply_day(rules, u64::try_from(share).ok()?, *personal)?;
             }
@@ -855,5 +854,27 @@ mod tests {
         assert_eq!(planning_roster(&rules, &place, &[(0, 1), (0, 1)]), None);
         assert_eq!(planning_roster(&rules, &place, &[(0, 99)]), None);
         assert_eq!(place, before);
+    }
+
+    #[test]
+    fn ck622_departure_and_return_meal_boundaries_and_noon_freshness() {
+        let mut rules = crate::fixtures::shipped();
+        let fish = crate::fixtures::good(&rules, "white_fish");
+        rules.goods[fish].kcal = 1000;
+        rules.goods[fish].spoil_ppm = 1_000_000;
+        let good = &rules.goods[fish];
+        for (left, home, meals) in [
+            (9, 17, 0),
+            (9, 18, 1),
+            (15, 18, 1),
+            (18, 18, 0),
+            (18, 42, 1),
+            (17, 42, 2),
+        ] {
+            assert_eq!(supper_count(left, home), meals);
+        }
+        assert_eq!(fresh_supplies_feed(good, 1, 9, 18, 1000), Some(false));
+        assert_eq!(fresh_supplies_feed(good, 1, 15, 18, 1000), Some(true));
+        assert_eq!(fresh_supplies_feed(good, 0, 18, 18, 1000), Some(true));
     }
 }

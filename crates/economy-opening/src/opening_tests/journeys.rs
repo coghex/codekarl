@@ -1,6 +1,7 @@
 //! Initial trips, departures, look timing and save continuity.
 
 use super::*;
+use ck_economy_consumption::fixtures::settle_the_rest;
 
 #[test]
 fn ck477_departures_use_live_noons_and_never_precede_tick_zero() {
@@ -47,12 +48,13 @@ fn a_trip_put_part_way_out_is_where_the_unbroken_game_would_have_it_at_draws_0_a
     for (out, back) in [(60_u64, 30_u64), (1, 4), (30, 10)] {
         for draw in [0_u64, 1, 250, 500, 999] {
             let mut rules = herd_rules();
-            let mut opened = expeditions::two_places(&mut rules);
+            let mut opened = ck_economy_consumption::fixtures::expeditions::two_places(&mut rules);
             start_trip(&rules, &mut opened, out, back, now);
             let moved = advance_opening(&rules, &mut opened.places[0], 1, draw, now)
                 .unwrap_or_else(|error| panic!("{out} {draw}: {error}"));
             // The unbroken game: the same trip ordered `moved` hours earlier and ticked through to the hour before the first tick.
-            let mut unbroken = expeditions::two_places(&mut rules);
+            let mut unbroken =
+                ck_economy_consumption::fixtures::expeditions::two_places(&mut rules);
             let departed = now - moved;
             start_trip(&rules, &mut unbroken, out, back, departed);
             for hour in departed + 1..=now {
@@ -170,8 +172,20 @@ fn ck477_waiting_and_homeward_openings_resume_identically_after_save() {
     let mut covered = [false; 2];
     for seed in 0..200 {
         let mut state = world(vec![
-            fixtures::home_place_for_good(&rules, "home", "cured_fish", 4000, 4000),
-            fixtures::dest_place_for_good(&rules, "dest", "cured_fish", 8000, 1500),
+            ck_economy_consumption::fixtures::home_place_for_good(
+                &rules,
+                "home",
+                "cured_fish",
+                4000,
+                4000,
+            ),
+            ck_economy_consumption::fixtures::dest_place_for_good(
+                &rules,
+                "dest",
+                "cured_fish",
+                8000,
+                1500,
+            ),
         ]);
         let handoff = no_imports(&rules, &mut state);
         let mut network = Net::default().both("home", "dest", 12);

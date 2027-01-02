@@ -1,6 +1,6 @@
 //! Payday credits.
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 use super::payday_plan;
 use super::{
     BuildingState, DataError, PopState, Rules, contracts, daily_production, food_credit,
@@ -154,8 +154,8 @@ pub(super) fn record_shared_food_payment(
     clippy::too_many_arguments,
     reason = "Settlement updates each creditor, both sources and overflow together."
 )]
-#[cfg(test)]
-pub(super) fn settle_claim_class(
+#[cfg(any(test, feature = "test-fixtures"))]
+pub(crate) fn settle_claim_class(
     rules: &Rules,
     prices: &[u64],
     pops: &mut [PopState],
@@ -188,7 +188,7 @@ pub(super) fn settle_claim_class(
     clippy::too_many_arguments,
     reason = "Payday settles one claim class against its output and unlocked stock."
 )]
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn settle_claim_class_with_locks(
     rules: &Rules,
     prices: &[u64],

@@ -2,12 +2,14 @@
 
 use super::*;
 use crate::contracts::{EstateHold, PlaceEstateLocks};
-pub(crate) use crate::fixtures::food_homes::{Case, HOME, SELLER, barter, lacks};
+pub(crate) use crate::fixtures::food_homes::{HOME, SELLER};
 use crate::market::{MarketFill, run_noon_market_traced};
 use crate::{
     fixtures::food_homes::OAT_MEAL,
     food_plan::{GrainPlace, kept_at},
 };
+use ck_economy::fixtures::good;
+pub(crate) use ck_economy_consumption::fixtures::food_homes::{Case, barter, lacks};
 
 /// What a deal brings and how much of it, and what is paid.
 type Deal = (String, u64, Vec<(String, u64)>);

@@ -2647,7 +2647,7 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
     let (report, raised, moved, characters) = {
         let ledger = ck_characters::Ledger::with_nearby(&mut economy, &reach)
             .with_place_names(&names)
-            .with_economy_rules(&rules)
+            .with_economy_rules(&rules, &ck_economy::CarriedAssets)
             .with_start_safety_net();
         let mut world = ck_characters::World {
             rules: &rules.events,

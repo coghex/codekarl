@@ -1,15 +1,21 @@
 //! Whole-day food-energy ledger and noon tests (moved from `ck-economy` in CK-924).
 
 use ck_economy::MealRecord;
-use ck_economy::food_energy::{
-    FeedingCell, FoodAhead, HouseholdBurn, PlaceFoodContext, apply_weight, feed_noon, held_kcal,
-    household_burn, year_projection,
-};
 use ck_economy::internal::testing::food_energy_checks::{
-    ck462_food_use_counts_opened_and_pantry_kcal_in_thousandths,
-    ck518_household_meal_opens_and_consumes_proportional_age,
     food_data_refuses_the_removed_hunger_and_necessities_fields,
     history_replaces_one_expired_bucket_and_roundtrips,
+};
+use ck_economy_consumption::fixtures::expeditions::two_places;
+use ck_economy_consumption::food_energy::FeedingCell;
+use ck_economy_consumption::food_energy::HouseholdBurn;
+use ck_economy_consumption::food_energy::apply_weight;
+use ck_economy_consumption::food_energy::feed_noon;
+use ck_economy_consumption::food_energy::held_kcal;
+use ck_economy_consumption::food_energy::household_burn;
+use ck_economy_consumption::food_energy::year_projection;
+use ck_economy_consumption::internal::testing::food_energy_checks::{
+    ck462_food_use_counts_opened_and_pantry_kcal_in_thousandths,
+    ck518_household_meal_opens_and_consumes_proportional_age,
     minimum_month_uses_the_cheapest_kcal_at_opening_prices, noon_credits_iodine_from_held_salt,
     profiled_meal_uses_unassigned_food_in_proportion,
 };
@@ -38,7 +44,7 @@ fn empty_cohort_keeps_food_and_reports_no_sustainability() {
         0,
         &[],
         &mut allowances,
-        &FoodAhead::year(0),
+        &food_energy::FoodAhead::year(0),
         530_000,
         1,
         &mut ledger,
@@ -64,7 +70,11 @@ fn inbound_cargo_leaves_forecast_when_it_unloads_into_store() {
         clock::tick(&rules, &mut state, at(10, hour));
     }
     let before = &state.places[0];
-    let inbound = |place: &PlaceState| FoodAhead::of(&rules, place, 0).unwrap().test_cargo();
+    let inbound = |place: &PlaceState| {
+        food_energy::FoodAhead::of(&rules, place, 0)
+            .unwrap()
+            .test_cargo()
+    };
     let on_the_way = inbound(before);
     assert!(on_the_way > 0);
     let fish_before = before.pops[0].stock[fish];
@@ -144,7 +154,7 @@ fn communal_food_draw_moves_the_last_units_spoilage_age() {
     let mut allowances = vec![vec![0; rules.goods.len()]];
     allowances[0][vegetables] = 1;
     let prices = place.prices_milli.clone();
-    ck_economy::internal::testing::draw_kcal_in_place(
+    ck_economy_consumption::internal::testing::draw_kcal_in_place(
         &rules,
         &mut place,
         0,
@@ -152,7 +162,7 @@ fn communal_food_draw_moves_the_last_units_spoilage_age() {
         &mut allowances,
         u128::MAX,
         &prices,
-        &contracts::PlaceEstateLocks::default(),
+        &ck_economy::contracts::PlaceEstateLocks::default(),
     )
     .unwrap();
     assert_eq!(place.buildings[house].stock[vegetables], 0);
@@ -198,16 +208,16 @@ fn estate_locks_precede_recipe_protection_in_food_held() {
     place.buildings[farm].stock[milk] = 6;
     place.buildings[farm].stock[oats] = 4;
     place.pops[0].stock[oats] = 5;
-    let mut book = contracts::ContractBook::default();
+    let mut book = ck_economy::contracts::ContractBook::default();
     book.capture_estate(&place, 0).unwrap();
     own(&mut place, farm, 0, 0);
     place.pops[0].workers = 0;
     place.pops[0].dependents = 0;
-    let locks = contracts::PlaceEstateLocks::snapshot(&place, &book).unwrap();
+    let locks = ck_economy::contracts::PlaceEstateLocks::snapshot(&place, &book).unwrap();
     let supply = locks.supply_view(&place, &rules).unwrap();
     assert_eq!(supply.buildings[farm].stock[milk], 3);
     assert_eq!(supply.buildings[farm].stock[oats], 2);
-    let (_, protected) = ck_economy::internal::opening::building_supply_protection(
+    let (_, protected) = ck_economy_consumption::internal::opening::building_supply_protection(
         &rules,
         &supply,
         &supply.prices_milli,
@@ -220,9 +230,9 @@ fn estate_locks_precede_recipe_protection_in_food_held() {
     let shares = vec![resolved];
     assert_eq!(held_kcal(&rules, &supply, 1, &shares), Some(81_200));
     // The context reckons it from the place and its locks, and the picture has no copy of the place.
-    let of_copy = PlaceFoodContext::new(&rules, &supply).unwrap();
-    let of_locks = PlaceFoodContext::with_locks(&rules, &place, &locks).unwrap();
-    let whole = PlaceFoodContext::new(&rules, &place).unwrap();
+    let of_copy = food_energy::PlaceFoodContext::new(&rules, &supply).unwrap();
+    let of_locks = food_energy::PlaceFoodContext::with_locks(&rules, &place, &locks).unwrap();
+    let whole = food_energy::PlaceFoodContext::new(&rules, &place).unwrap();
     for pop in 0..place.pops.len() {
         let held = of_locks.held_kcal(&rules, &place, pop);
         assert_eq!(held, of_copy.held_kcal(&rules, &supply, pop));
@@ -233,10 +243,10 @@ fn estate_locks_precede_recipe_protection_in_food_held() {
     emptied.buildings[farm].stock.fill(0);
     assert!(locks.supply_view(&emptied, &rules).is_none());
     assert_eq!(
-        PlaceFoodContext::with_locks(&rules, &emptied, &locks)
+        food_energy::PlaceFoodContext::with_locks(&rules, &emptied, &locks)
             .unwrap()
             .held_kcal(&rules, &emptied, 1),
-        PlaceFoodContext::new(&rules, &emptied)
+        food_energy::PlaceFoodContext::new(&rules, &emptied)
             .unwrap()
             .held_kcal(&rules, &emptied, 1)
     );
@@ -249,7 +259,8 @@ fn estate_locks_precede_recipe_protection_in_food_held() {
     reader.finish().unwrap();
     rehydrate_market_prices(&rules, &mut restored).unwrap();
     let locked =
-        contracts::PlaceEstateLocks::snapshot(&restored.places[0], &restored.contracts).unwrap();
+        ck_economy::contracts::PlaceEstateLocks::snapshot(&restored.places[0], &restored.contracts)
+            .unwrap();
     let reloaded_supply = locked.supply_view(&restored.places[0], &rules).unwrap();
     assert_eq!(
         held_kcal(&rules, &reloaded_supply, 1, &shares),
@@ -279,7 +290,7 @@ fn negative_net_food_is_clamped_and_paid_months_change_the_projection() {
         ..Default::default()
     };
     let mut allowances = vec![vec![0; rules.goods.len()]];
-    let ahead = FoodAhead::of(&rules, &place, 0).unwrap();
+    let ahead = food_energy::FoodAhead::of(&rules, &place, 0).unwrap();
     let meal = feed_noon(
         &rules,
         &mut place,
@@ -415,7 +426,7 @@ fn place_food_context_matches_standalone_with_coowners_and_protection(rules: &Ru
         day: 1,
         hour: 0,
     };
-    let ctx = PlaceFoodContext::new(rules, &multi).expect("context builds");
+    let ctx = food_energy::PlaceFoodContext::new(rules, &multi).expect("context builds");
     let mut resolved_buildings = multi.buildings.clone();
     let owners: Vec<Vec<u64>> = (0..resolved_buildings.len())
         .map(|i| {
@@ -427,7 +438,7 @@ fn place_food_context_matches_standalone_with_coowners_and_protection(rules: &Ru
             .unwrap()
         })
         .collect();
-    let (_, protected) = ck_economy::internal::opening::building_supply_protection(
+    let (_, protected) = ck_economy_consumption::internal::opening::building_supply_protection(
         rules,
         &multi,
         &multi.prices_milli,
@@ -486,7 +497,7 @@ fn noon_never_eats_forecast_food() {
         0,
         &[],
         &mut allowances,
-        &FoodAhead::year(inbound),
+        &food_energy::FoodAhead::year(inbound),
         530_000,
         1,
         &mut ledger,
@@ -514,12 +525,12 @@ fn noon_eats_only_unreserved_personal_food() {
     place.pops[0].workers = 1;
     place.pops[0].dependents = 0;
     place.pops[0].stock[food] = 4;
-    let mut book = contracts::ContractBook::default();
+    let mut book = ck_economy::contracts::ContractBook::default();
     book.capture_estate(&place, 0).unwrap();
     place.pops[0].stock[food] += 1;
     let key = u32::try_from(food).unwrap();
     place.pops[0].consumption.stock_spoilage.set(key, 500_000);
-    let locks = contracts::PlaceEstateLocks::snapshot(&place, &book).unwrap();
+    let locks = ck_economy::contracts::PlaceEstateLocks::snapshot(&place, &book).unwrap();
     let mut ledger = DailyConsumptionLedger {
         opened: vec![0; rules.goods.len()],
         butchered: vec![0; rules.goods.len()],
@@ -529,14 +540,14 @@ fn noon_eats_only_unreserved_personal_food() {
     };
     let mut allowances = vec![vec![0; rules.goods.len()]];
     let prices = place.prices_milli.clone();
-    let mut turn = ck_economy::internal::testing::owner_turn_outside();
-    let meal = ck_economy::internal::testing::feed_noon_at_prices(
+    let mut turn = ck_economy_consumption::internal::testing::owner_turn_outside();
+    let meal = ck_economy_consumption::internal::testing::feed_noon_at_prices(
         &rules,
         &mut place,
         0,
         &[],
         &mut allowances,
-        &FoodAhead::year(0),
+        &food_energy::FoodAhead::year(0),
         530_000,
         1,
         &mut ledger,
@@ -566,8 +577,8 @@ fn childhood_noon(children: u64, oats: u64) -> (PlaceState, Rules) {
     place.pops[0].workers = 1;
     place.pops[0].dependents = children;
     place.pops[0].stock[food] = oats;
-    let book = contracts::ContractBook::default();
-    let locks = contracts::PlaceEstateLocks::snapshot(&place, &book).unwrap();
+    let book = ck_economy::contracts::ContractBook::default();
+    let locks = ck_economy::contracts::PlaceEstateLocks::snapshot(&place, &book).unwrap();
     let mut ledger = DailyConsumptionLedger {
         opened: vec![0; rules.goods.len()],
         butchered: vec![0; rules.goods.len()],
@@ -577,14 +588,14 @@ fn childhood_noon(children: u64, oats: u64) -> (PlaceState, Rules) {
     };
     let mut allowances = vec![vec![0; rules.goods.len()]];
     let prices = place.prices_milli.clone();
-    let mut turn = ck_economy::internal::testing::owner_turn_outside();
-    ck_economy::internal::testing::feed_noon_at_prices(
+    let mut turn = ck_economy_consumption::internal::testing::owner_turn_outside();
+    ck_economy_consumption::internal::testing::feed_noon_at_prices(
         &rules,
         &mut place,
         0,
         &[],
         &mut allowances,
-        &FoodAhead::year(0),
+        &food_energy::FoodAhead::year(0),
         530_000,
         1,
         &mut ledger,
@@ -642,12 +653,12 @@ fn food_draw_leaves_the_other_owners_reserved_building_stock() {
         .recipe_state
         .stock_spoilage
         .set(key, 1_000_000);
-    let mut book = contracts::ContractBook::default();
+    let mut book = ck_economy::contracts::ContractBook::default();
     book.capture_estate(&place, 0).unwrap();
-    let locks = contracts::PlaceEstateLocks::snapshot(&place, &book).unwrap();
+    let locks = ck_economy::contracts::PlaceEstateLocks::snapshot(&place, &book).unwrap();
     let mut allowances = vec![vec![0; rules.goods.len()]; 2];
     let prices = place.prices_milli.clone();
-    ck_economy::internal::testing::draw_kcal_in_place(
+    ck_economy_consumption::internal::testing::draw_kcal_in_place(
         &rules,
         &mut place,
         1,
@@ -683,7 +694,7 @@ fn ck518_food_draw_carries_age_from_the_private_storehouse_account() {
         .set(key, 600_000);
     let mut allowances = vec![vec![0; rules.goods.len()]];
     let prices = place.prices_milli.clone();
-    ck_economy::internal::testing::draw_kcal_in_place(
+    ck_economy_consumption::internal::testing::draw_kcal_in_place(
         &rules,
         &mut place,
         0,
@@ -691,7 +702,7 @@ fn ck518_food_draw_carries_age_from_the_private_storehouse_account() {
         &mut allowances,
         u128::from(rules.goods[oats].kcal),
         &prices,
-        &contracts::PlaceEstateLocks::default(),
+        &ck_economy::contracts::PlaceEstateLocks::default(),
     )
     .unwrap();
     assert_eq!(place.pops[0].stock[oats], 1);
@@ -715,12 +726,12 @@ fn ck519_food_draw_uses_make_when_old_stock_is_locked() {
     place.buildings[farm]
         .monthly_make
         .insert(u32::try_from(oats).unwrap(), 50);
-    let mut book = contracts::ContractBook::default();
+    let mut book = ck_economy::contracts::ContractBook::default();
     book.capture_estate(&place, 0).unwrap();
-    let locks = contracts::PlaceEstateLocks::snapshot(&place, &book).unwrap();
+    let locks = ck_economy::contracts::PlaceEstateLocks::snapshot(&place, &book).unwrap();
     let mut allowances = vec![vec![0; rules.goods.len()]; 2];
     let prices = place.prices_milli.clone();
-    ck_economy::internal::testing::draw_kcal_in_place(
+    ck_economy_consumption::internal::testing::draw_kcal_in_place(
         &rules,
         &mut place,
         1,
@@ -768,7 +779,7 @@ fn noon_rolls_back_private_draw_and_meal_on_late_failure() {
             0,
             &[],
             &mut allowances,
-            &FoodAhead::year(0),
+            &food_energy::FoodAhead::year(0),
             530_000,
             13,
             &mut ledger
@@ -785,7 +796,7 @@ fn noon_rolls_back_private_draw_and_meal_on_late_failure() {
             0,
             &[],
             &mut allowances,
-            &FoodAhead::year(0),
+            &food_energy::FoodAhead::year(0),
             530_000,
             1,
             &mut ledger

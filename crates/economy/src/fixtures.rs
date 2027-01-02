@@ -13,14 +13,29 @@
 
 use std::{collections::BTreeMap, path::Path};
 
-use super::{
-    BuildingState, CounterBuckets, EconomyState, Employment, HerdCapacity, LandCounts, PlaceState,
-    PlaceTrade, PopConsumption, PopGenetics, PopState, RecipeState, Rules, TradeCounters, Vehicle,
-    WAGE_HISTORY_MONTHS, fuel, live_pop_target_units,
-};
-
+use crate::BuildingState;
+use crate::CounterBuckets;
+use crate::EconomyState;
+use crate::Employment;
+use crate::HerdCapacity;
+use crate::LandCounts;
+use crate::PlaceState;
+use crate::PlaceTrade;
+use crate::PopConsumption;
+use crate::PopGenetics;
+use crate::PopState;
+use crate::RecipeState;
+use crate::Rules;
+use crate::TradeCounters;
+use crate::WAGE_HISTORY_MONTHS;
 #[cfg(any(test, feature = "test-fixtures"))]
-pub mod boat_camp;
+pub mod bone_boiling;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod building_materials;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod character_moves;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod church_light;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod clientship_world;
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -31,6 +46,26 @@ pub mod culture_arrivals;
 pub mod dairy;
 #[cfg(any(test, feature = "test-fixtures"))]
 mod demography;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod fuel_surplus;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod manure_rates;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod night_soil;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod owner_shares;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod payday_month;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod recruitment;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod soap;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod stored_feed_tests_owners;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod supply_support;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod to_order;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use demography::demography_fixture_rules;
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -69,8 +104,6 @@ pub mod fuel_stacks;
 pub mod held_camp;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod home_fuel;
-#[cfg(any(test, feature = "test-fixtures"))]
-pub mod home_stores;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod islands;
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -119,8 +152,6 @@ mod synthetic;
 pub mod workers_farm;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod wrights;
-#[cfg(any(test, feature = "test-fixtures"))]
-pub use crate::daily_consumption::noon_replay_probe::NoonReplayProbe;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use crate::supper_state::{
     clear_pending_supper, has_pending_supper, seed_supper_state, set_supper_last_completed,
@@ -200,10 +231,11 @@ pub fn enrich(rules: &mut Rules, id: &str) {
 
 /// Survival holding and target at the live fuel draw.
 pub fn survival_fuel_at_noon(rules: &Rules, place: &PlaceState, pop: &PopState) -> (u128, u128) {
-    let holding = fuel::fuel_holding(rules, &pop.stock, pop.consumption.hearth_milli).unwrap();
+    let holding =
+        crate::ledger_ops::fuel_holding(rules, &pop.stock, pop.consumption.hearth_milli).unwrap();
     (
         holding.saturating_sub(u128::from(pop.consumption.comfort_milli)),
-        fuel::fuel_year_target(rules, place, pop).unwrap(),
+        crate::ledger_ops::fuel_year_target(rules, place, pop).unwrap(),
     )
 }
 
@@ -413,8 +445,8 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
                 cell_weights: crate::weight::CellWeights::default(),
                 cold_state: crate::cold::ColdState::default(),
                 clothing_state: {
-                    let mut clothing = crate::clothing::ClothingState::default();
-                    clothing.balance_tenths = crate::clothing::daily_need(
+                    let mut clothing = crate::state_records::body::ClothingState::default();
+                    clothing.balance_tenths = crate::food_rules::daily_need(
                         &crate::population::Population::opening(600, 400, kinds[index] == "clergy"),
                     )
                     .unwrap()
@@ -473,58 +505,8 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
     }
 }
 
-pub fn target(rules: &Rules, place: &PlaceState, pop: usize, id: &str) -> u64 {
-    u64::try_from(live_pop_target_units(rules, place, pop, good(rules, id)).unwrap()).unwrap()
-}
-
-/// Sets a pop's store so it holds `spare` above its target of a good.
-pub fn spare(rules: &Rules, place: &mut PlaceState, pop: usize, id: &str, units: u64) {
-    place.pops[pop].stock[good(rules, id)] = target(rules, place, pop, id) + units;
-}
-
-/// Sets a pop's store so it lacks `units` of its target of a good.
-pub fn want(rules: &Rules, place: &mut PlaceState, pop: usize, id: &str, units: u64) {
-    let goal = target(rules, place, pop, id);
-    assert!(
-        goal >= units,
-        "{id}: target {goal} is below the want {units}"
-    );
-    place.pops[pop].stock[good(rules, id)] = goal - units;
-}
-
 pub fn set_price(rules: &Rules, place: &mut PlaceState, id: &str, price: u64) {
     place.prices_milli[good(rules, id)] = price * 1000;
-}
-
-/// Puts every good a case did not set at each pop's target, so it is neither spare nor wanted.
-pub fn settle_the_rest(rules: &Rules, place: &mut PlaceState, set: &[&str]) {
-    let fuel_is_set = rules
-        .goods
-        .iter()
-        .any(|item| item.category_supplied("fuel", 1) > 0 && set.contains(&item.id.as_str()));
-    for pop in 0..place.pops.len() {
-        place.pops[pop].clothing_state.balance_tenths =
-            crate::clothing::daily_need(&place.pops[pop].cells).unwrap() * 365;
-        for item in &rules.goods {
-            if !set.contains(&item.id.as_str()) {
-                place.pops[pop].stock[good(rules, &item.id)] = target(rules, place, pop, &item.id);
-            }
-        }
-        if !fuel_is_set {
-            let heat = fuel::fuel_year_target(rules, place, &place.pops[pop]).unwrap();
-            let (index, supply) = rules
-                .goods
-                .iter()
-                .enumerate()
-                .map(|(i, good)| (i, good.category_supplied("fuel", 1)))
-                .max_by_key(|(_, supply)| *supply)
-                .unwrap();
-            if supply > 0 {
-                place.pops[pop].stock[index] = u64::try_from(heat / supply).unwrap();
-                place.pops[pop].consumption.hearth_milli = u64::try_from(heat % supply).unwrap();
-            }
-        }
-    }
 }
 
 /// The case's rules: the farm keeps only cattle, ten head a level, so a one-level herd's maximum is 10 and its standard level 7 (two
@@ -589,62 +571,6 @@ pub fn rules_with(vehicles: &[&str]) -> Rules {
         .vehicles
         .retain(|vehicle| vehicles.contains(&vehicle.id.as_str()));
     rules
-}
-
-/// A home place whose peasant wants `fish` fish and holds `barley` barley spare, nothing else lacking. Its prices are one.
-pub fn home_place(rules: &Rules, id: &str, fish: u64, barley: u64) -> PlaceState {
-    home_place_for_good(rules, id, "white_fish", fish, barley)
-}
-
-/// A trade home using a specified wanted good, with barley to offer.
-pub fn home_place_for_good(
-    rules: &Rules,
-    id: &str,
-    good_id: &str,
-    wanted: u64,
-    barley: u64,
-) -> PlaceState {
-    let mut home = place(rules, 3);
-    // The peasant has a free vehicle of the first kind the case's rules hold (the ox-cart in the common rules).
-    if !rules.vehicles.is_empty() {
-        home.trade
-            .vehicles
-            .push(Vehicle::given(rules, (1, 0, PEASANT), |_| true).unwrap());
-    }
-    id.clone_into(&mut home.id);
-    for item in ["oats", "barley"] {
-        set_price(rules, &mut home, item, 1);
-    }
-    // Home is short of fish and dearer for it than the destination, so a trip that brings fish for barley gains.
-    set_price(rules, &mut home, good_id, 4);
-    settle_the_rest(rules, &mut home, &[]);
-    want(rules, &mut home, PEASANT, good_id, wanted);
-    spare(rules, &mut home, PEASANT, "barley", barley);
-    home
-}
-
-/// A destination whose monks have `fish` fish to spare and want `barley` barley.
-pub fn dest_place(rules: &Rules, id: &str, fish: u64, barley: u64) -> PlaceState {
-    dest_place_for_good(rules, id, "white_fish", fish, barley)
-}
-
-/// A trade destination offering a specified good and wanting barley.
-pub fn dest_place_for_good(
-    rules: &Rules,
-    id: &str,
-    good_id: &str,
-    offered: u64,
-    barley: u64,
-) -> PlaceState {
-    let mut dest = place(rules, 3);
-    id.clone_into(&mut dest.id);
-    for item in ["oats", "barley", good_id] {
-        set_price(rules, &mut dest, item, 1);
-    }
-    settle_the_rest(rules, &mut dest, &[]);
-    spare(rules, &mut dest, CLERGY, good_id, offered);
-    want(rules, &mut dest, CLERGY, "barley", barley);
-    dest
 }
 
 /// What a building knows of ground that has a stone and a stick to pick up (CK-778).
@@ -972,26 +898,6 @@ pub fn clear_fixture_pop_stock(pop: &mut PopState) {
     pop.consumption.stock_spoilage = crate::spoilage::Ages::default();
 }
 
-/// A smithy of one level with a full year of everything it wants, owned by this household (CK-802).
-#[cfg(any(test, feature = "test-fixtures"))]
-pub fn full_smithy(rules: &Rules, place: &mut PlaceState, pop: usize) -> usize {
-    let mut smithy =
-        crate::craft_workshop(rules, place.pops.len(), "smithy", 1, Some("isles".into())).unwrap();
-    smithy.opening_owner = Some(u32::try_from(pop).unwrap());
-    place.buildings.push(smithy);
-    for pop in &mut place.pops {
-        pop.employment.push(Employment::default());
-    }
-    let shop = place.buildings.len() - 1;
-    for _ in 0..8 {
-        let wants = building_wants(rules, place, shop).wants;
-        for (held, want) in place.buildings[shop].stock.iter_mut().zip(wants) {
-            *held += want;
-        }
-    }
-    shop
-}
-
 /// What a building's plan keeps and wants at the place's prices.
 #[cfg(any(test, feature = "test-fixtures"))]
 pub fn building_wants(
@@ -1038,7 +944,7 @@ pub fn warm_by_turf(rules: &Rules, place: &mut PlaceState) {
     let [wood, turf] = ["hardwood", "peat"].map(|id| good(rules, id));
     let heat = rules.goods[turf].category_supplied("fuel", 1);
     for pop in 0..place.pops.len() {
-        let year = fuel::fuel_year_target(rules, place, &place.pops[pop]).unwrap();
+        let year = crate::ledger_ops::fuel_year_target(rules, place, &place.pops[pop]).unwrap();
         place.pops[pop].stock[wood] = 0;
         place.pops[pop].stock[turf] = u64::try_from(year.div_ceil(heat)).unwrap();
         place.pops[pop].consumption.hearth_milli = 0;

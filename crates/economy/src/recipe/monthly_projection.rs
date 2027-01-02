@@ -1175,7 +1175,7 @@ mod prime_milk_tests {
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
-            boat_wear: crate::boat_wear::BoatWear::default(),
+            boat_wear: crate::state_records::work::BoatWear::default(),
             paused: false,
             number,
             method: u32::try_from(method).unwrap(),

@@ -40,6 +40,7 @@ fn ck517_shared_barn_deposit_and_contract_receipt_follow_held_shares() {
         route_pop_surplus(
             &rules,
             &ck_economy::internal::food_plan::AlmsDay::default(),
+            &LiveCaps,
             &mut place.pops,
             &mut place.buildings,
             0,

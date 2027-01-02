@@ -9,7 +9,7 @@ fn ck477_first_payday_counts_only_live_days_for_a_placed_trip() {
     use crate::fixtures::{CLERGY, add_building};
 
     let mut rules = herd_rules();
-    let mut state = expeditions::two_places(&mut rules);
+    let mut state = ck_economy_consumption::fixtures::expeditions::two_places(&mut rules);
     let home = &mut state.places[0];
     let farm = add_building(&rules, home, "farm", 1);
     home.buildings[farm].method_levels[0] = 1;

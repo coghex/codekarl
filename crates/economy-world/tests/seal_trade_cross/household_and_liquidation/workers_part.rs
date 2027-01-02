@@ -1,14 +1,18 @@
 //! The paths on which food comes into a building or leaves it without its workers' part (CK-796).
 
 use crate::contracts::PlaceEstateLocks;
-use crate::fixtures::workers_farm::{Farm, HANDS, OWNERS};
+use crate::fixtures::workers_farm::{HANDS, OWNERS};
 use crate::spoilage;
 
 #[test]
 fn a_trader_loads_only_what_lies_past_the_part() {
     let load = |owed: u64| {
         // The owners' diet has no oats, so their home counts on none of the farm's.
-        let mut farm = Farm::new(&[("barley", 1000)], &["mixed_farming"], &[]);
+        let mut farm = ck_economy_consumption::fixtures::workers_farm::Farm::new(
+            &[("barley", 1000)],
+            &["mixed_farming"],
+            &[],
+        );
         farm.owes(HANDS, owed);
         farm.makes("oats", 100);
         assert_eq!(farm.part("oats"), owed);
@@ -19,7 +23,10 @@ fn a_trader_loads_only_what_lies_past_the_part() {
         wanted[oats] = 100;
         let prices = farm.place.prices_milli.clone();
         let (rules, place) = (&farm.rules, &farm.place);
-        let mut store = crate::food_lots::FoodStore::plain(rules, place, &locks, &prices).unwrap();
+        let mut store = ck_economy_consumption::internal::food_lots::FoodStore::plain(
+            rules, place, &locks, &prices,
+        )
+        .unwrap();
         let taken = crate::trade::take(
             &farm.rules,
             &mut farm.place,

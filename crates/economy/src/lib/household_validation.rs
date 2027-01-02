@@ -1,8 +1,11 @@
 //! Household validation.
 
-use super::{
-    DataError, EconomyState, Rules, fuel, level_job_pools, missing_data, resolve_owner_shares_for,
-};
+use super::DataError;
+use super::EconomyState;
+use super::Rules;
+use super::level_job_pools;
+use super::missing_data;
+use super::resolve_owner_shares_for;
 
 /// Validate saved death-plan totals against the active cause profiles.
 ///
@@ -97,7 +100,7 @@ pub fn validate_fuel_state(rules: &Rules, state: &EconomyState) -> Result<(), Da
         for (index, pop) in place.pops.iter().enumerate() {
             let entry = format!("places.{}.pops.{index}.fuel", place.id);
             let fuel = &pop.consumption;
-            let holding = fuel::fuel_holding(rules, &pop.stock, fuel.hearth_milli)?;
+            let holding = crate::ledger_ops::fuel_holding(rules, &pop.stock, fuel.hearth_milli)?;
             if u128::from(fuel.comfort_milli) > holding {
                 return Err(missing_data(
                     format!("{entry}.comfort"),

@@ -1,11 +1,8 @@
 //! The load of night soil that the meals of a pop have begun, when its people part.
 
 use crate::core_errors::DataError;
-use crate::counter_records::add_counter_units;
-use crate::economy_state::PlaceState;
 use crate::math::largest_remainder;
 use crate::rules_data::{Rules, missing_data};
-use crate::state_records::spoilage::Ages;
 use serde::Deserialize;
 
 /// The class of goods that feed a field.
@@ -23,13 +20,19 @@ pub struct MealOutput {
 
 /// Whole units that a home made, and those of them that found no place.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Loads {
-    pub(crate) made: u64,
-    pub(crate) lost: u64,
+pub struct Loads {
+    /// Whole units made.
+    pub made: u64,
+    /// Those of them that found no place.
+    pub lost: u64,
 }
 
 impl Loads {
-    pub(crate) fn add(&mut self, other: Self) -> Result<(), DataError> {
+    /// Adds other units to these.
+    ///
+    /// # Errors
+    /// Returns an error if the sum does not fit.
+    pub fn add(&mut self, other: Self) -> Result<(), DataError> {
         for (total, units) in [(&mut self.made, other.made), (&mut self.lost, other.lost)] {
             *total = total.checked_add(units).ok_or_else(overflow)?;
         }
@@ -37,7 +40,9 @@ impl Loads {
     }
 }
 
-pub(crate) fn overflow() -> DataError {
+/// The error of an amount of food or of people that does not fit.
+#[must_use]
+pub fn overflow() -> DataError {
     missing_data(
         "meal_output".into(),
         "an amount of food or of people does not fit",
@@ -66,51 +71,6 @@ pub fn whole_units(remainder: &mut u64, kcal: u64, per_unit: u64) -> Result<u64,
     u64::try_from(units).map_err(|_| overflow())
 }
 
-/// Adds calories to a pop's remainder. The whole loads go to its own store, then by the overflow route, and the rest is lost. The place
-/// counts all of them as made.
-pub(crate) fn add_kcal(
-    rules: &Rules,
-    place: &mut PlaceState,
-    pop: usize,
-    kcal: u64,
-    (good, per_unit): (usize, u64),
-) -> Result<Loads, DataError> {
-    let remainder = &mut place.pops[pop].consumption.night_soil_kcal;
-    let made = whole_units(remainder, kcal, per_unit)?;
-    if made == 0 {
-        return Ok(Loads::default());
-    }
-    add_counter_units(
-        &mut place.counters.current.produced,
-        rules.goods.len(),
-        good,
-        made,
-        "counters.produced",
-    )?;
-    let lost = crate::receive_goods(rules, place, pop, good, made, &mut Ages::default())?;
-    Ok(Loads { made, lost })
-}
-
-/// Gives a pop the remainder that people brought from another. Returns the units made and lost, by good.
-///
-/// # Errors
-/// Returns an error for an overflowing amount or invalid stores.
-pub fn arrive(
-    rules: &Rules,
-    place: &mut PlaceState,
-    pop: usize,
-    kcal: u64,
-) -> Result<[Vec<u64>; 2], DataError> {
-    let mut rows = [vec![0; rules.goods.len()], vec![0; rules.goods.len()]];
-    if kcal > 0 {
-        let output = output(rules).ok_or_else(overflow)?;
-        let loads = add_kcal(rules, place, pop, kcal, output)?;
-        rows[0][output.0] = loads.made;
-        rows[1][output.0] = loads.lost;
-    }
-    Ok(rows)
-}
-
 /// A pop's place and slot.
 pub(crate) type Slot = (usize, usize);
 
@@ -118,10 +78,7 @@ pub(crate) type Slot = (usize, usize);
 ///
 /// # Errors
 /// Returns an error for an overflowing number of heads.
-pub(crate) fn shares(
-    kcal: u64,
-    mut pieces: Vec<(Slot, u64)>,
-) -> Result<Vec<(Slot, u64)>, DataError> {
+pub fn shares(kcal: u64, mut pieces: Vec<(Slot, u64)>) -> Result<Vec<(Slot, u64)>, DataError> {
     pieces.sort_unstable();
     let heads: Vec<_> = pieces.iter().map(|&(_, heads)| heads).collect();
     let parts = largest_remainder(kcal, &heads)

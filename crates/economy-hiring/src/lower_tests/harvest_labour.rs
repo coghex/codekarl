@@ -162,7 +162,7 @@ fn labour_attendance_output_zero_wages_save_reload_death_switch_and_exclusions()
         let today_b =
             ck_economy::internal::testing::sample_attendance(&mut baseline.places[0], false)
                 .unwrap();
-        let raw_l = crate::daily_stage::RawPlaceDay {
+        let raw_l = ck_economy_consumption::daily_stage::RawPlaceDay {
             rules: &rules,
             contracts: &state.contracts,
             waters: &state.places[0].waters.clone(),
@@ -177,7 +177,7 @@ fn labour_attendance_output_zero_wages_save_reload_death_switch_and_exclusions()
         }
         .settle(&mut state.places[0])
         .unwrap();
-        let raw_b = crate::daily_stage::RawPlaceDay {
+        let raw_b = ck_economy_consumption::daily_stage::RawPlaceDay {
             rules: &rules,
             contracts: &baseline.contracts,
             waters: &baseline.places[0].waters.clone(),
@@ -285,7 +285,7 @@ fn labour_attendance_output_zero_wages_save_reload_death_switch_and_exclusions()
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
-            boat_wear: crate::boat_wear::BoatWear::default(),
+            boat_wear: ck_economy_consumption::boat_wear::BoatWear::default(),
             number: 99,
             method: u32::try_from(bee_method).unwrap(),
             ground: Some("pasture".to_owned()),

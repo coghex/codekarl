@@ -37,13 +37,13 @@ fn store_takes(
 }
 
 /// The units that are on their way to homes, by pop slot and good.
-pub(crate) type Promised = BTreeMap<(u32, u32), u64>;
+pub type Promised = BTreeMap<(u32, u32), u64>;
 
 /// Notes the stores of the homes that a building works for, with what is `promised` to them by other buildings.
 ///
 /// # Errors
 /// Returns an error for an order of an unknown home.
-pub(crate) fn note_homes(
+pub fn note_homes(
     pops: &[PopState],
     promised: &Promised,
     order: &mut ToOrder,
@@ -335,7 +335,7 @@ fn look(
 ///
 /// # Errors
 /// Returns an error for a plan that does not fit the building, or for overflow.
-pub(crate) fn keep_what_fits(
+pub fn keep_what_fits(
     rules: &Rules,
     definition: &BuildingType,
     building: &BuildingState,
@@ -371,7 +371,7 @@ fn brings(before: &Homes, after: &Homes) -> Result<Promised, DataError> {
 ///
 /// # Errors
 /// Returns an error for a plan that does not fit the building, or for overflow.
-pub(crate) fn promise(
+pub fn promise(
     rules: &Rules,
     definition: &BuildingType,
     building: &BuildingState,
@@ -418,7 +418,7 @@ pub fn hold_planned(
 }
 
 /// Gives back the room that the morning has held for the goods of the work to order.
-pub(crate) fn release(rules: &Rules, definition: &BuildingType, building: &mut BuildingState) {
+pub fn release(rules: &Rules, definition: &BuildingType, building: &mut BuildingState) {
     let methods = definition.methods.iter();
     let to_order = methods.filter(|method| method.made_to_order.is_some());
     for id in to_order
@@ -435,7 +435,7 @@ pub(crate) fn release(rules: &Rules, definition: &BuildingType, building: &mut B
 }
 
 /// Holds the room that the building's store has for these units by good when of its stock only `left` is still there.
-pub(super) fn hold(
+pub(crate) fn hold(
     rules: &Rules,
     building: &mut BuildingState,
     units: &BTreeMap<u32, u64>,

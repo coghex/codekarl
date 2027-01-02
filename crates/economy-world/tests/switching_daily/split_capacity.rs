@@ -1,6 +1,7 @@
 //! A level that splits, merges and opens again.
 
 use super::*;
+use ck_economy_consumption::internal::testing::fill_local_hiring;
 
 #[test]
 #[expect(

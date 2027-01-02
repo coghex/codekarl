@@ -1,6 +1,7 @@
 //! Mixed-vehicle convoys, transfers, animal swaps, hand-cart food, and expired-job return.
 
 use super::*;
+use ck_economy_consumption::fixtures::target;
 
 #[test]
 fn a_convoy_travels_at_its_slowest_members_pace_and_carries_the_fractions_of_an_hour_to_the_next_leg()

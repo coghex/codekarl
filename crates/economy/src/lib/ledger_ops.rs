@@ -1,16 +1,23 @@
 //! What is taken from the stock, the work and the spare fuel of a place, and how it is counted.
 
+#[path = "ledger_ops/comfort.rs"]
+pub(crate) mod comfort;
 #[path = "ledger_ops/night_soil.rs"]
 pub(crate) mod night_soil;
 
 #[path = "ledger_ops/open_feed.rs"]
 pub(crate) mod open_feed;
+use crate::building_records::LevelRecord;
 use crate::building_records::{BuildingState, RecipeFraction};
 use crate::construction_rules::BuildingType;
 use crate::contract_data::Resource;
 use crate::contract_data::book::ContractBook;
 use crate::core_errors::DataError;
+use crate::economy_state::PlaceState;
+use crate::household_state::PopState;
+use crate::math::largest_remainder;
 use crate::method_rules::{Method, Recipe, RecipeInput, salts};
+use crate::ownership_shares::resolve_owner_shares;
 use crate::rules_data::{Rules, is_home_fuel, is_zero_procurement_recipe_input, missing_data};
 use crate::staffed_production::JobPool;
 use crate::state_records::fuel::{MorningSpare, SpareFuel, SpareTallow, Taken};
@@ -43,7 +50,7 @@ pub fn retain_locked(holds: &mut [HoldSplit], survivors: u64) -> Option<()> {
     if survivors > total {
         return None;
     }
-    let shares = crate::largest_remainder(survivors, &weights).ok()?;
+    let shares = largest_remainder(survivors, &weights).ok()?;
     let next = holds
         .iter()
         .zip(weights)
@@ -124,7 +131,8 @@ pub fn debit_building(
 }
 
 /// Calculate a pop's payday claim from its saved effective days and committed job offers.
-pub(crate) fn worked_pay(
+#[must_use]
+pub fn worked_pay(
     worked: &JobDays,
     offers: &BTreeMap<String, u64>,
     building: usize,
@@ -147,7 +155,7 @@ pub(crate) type JobDays = BTreeMap<(u32, u32, String), u64>;
 /// The men and women of each (building, pop, job) at work this morning: the held crew less the hands away and the labour
 /// shifts that are not serving today (CK-459 §2.4: the factor reads the cells of the workers present in the snapshot). A job
 /// with no entry is read at its held crew.
-pub(crate) type PresentCrews = BTreeMap<(u32, u32, String), [u64; 2]>;
+pub type PresentCrews = BTreeMap<(u32, u32, String), [u64; 2]>;
 
 /// Attribute exact remaining pooled days to each level after repair takes work.
 ///
@@ -298,7 +306,8 @@ pub(crate) fn cutters(
 }
 
 /// Whether a method cuts up carcasses.
-pub(crate) fn cuts_carcasses(method: &Method) -> bool {
+#[must_use]
+pub fn cuts_carcasses(method: &Method) -> bool {
     method
         .recipes
         .iter()
@@ -306,7 +315,8 @@ pub(crate) fn cuts_carcasses(method: &Method) -> bool {
 }
 
 /// Whether the work of a level wears tools at all. A day's or a month's wear can still round to nothing.
-pub(crate) fn wears_tools(method: &Method, record: &crate::LevelRecord) -> bool {
+#[must_use]
+pub fn wears_tools(method: &Method, record: &LevelRecord) -> bool {
     let gear = method.gear_annual_milli.get("tools").copied().unwrap_or(0);
     let workers = record.all_places(method).unwrap_or(0);
     workers > 0 && (gear > 0 || (method.worker_tools_milli > 0 && record.ore_factor_pm > 0))
@@ -698,4 +708,132 @@ pub fn reconcile_herd_step(
     let held = next.reconcile_herd_locks(place, building, species, step.heads)?;
     *contracts = next;
     Ok(held)
+}
+
+/// Adds a day's staffed days to its boat's balance in whole millionths, rounded down. Exact, a balance that is never cleared would gather the
+/// fractions of every day of repair for years, until no save could hold it.
+/// A level without a boat keeps none, nor does one whose boat goes no metres, or whose land the caller never gave.
+pub(crate) fn add_boat_day(record: &mut LevelRecord, staffed: &ExactRatio) {
+    if record.boat.is_none() || record.boat_wear.way.is_none_or(|way| way.under_way == 0) {
+        return;
+    }
+    let micro = (staffed * ExactRatio::from(MICRO)).floor();
+    record.boat_wear.days += micro / ExactRatio::from(MICRO);
+}
+
+/// The parts of a staffed day that a balance counts.
+pub const MICRO: u64 = 1_000_000;
+
+/// The fuel that a home burns against the cold in `days` days with this many degree-hours.
+///
+/// # Errors
+/// Returns an error for an unknown kind of pop or an overflow.
+pub fn fuel_year_need(
+    rules: &Rules,
+    pop: &PopState,
+    days: u64,
+    degree_hours: u64,
+) -> Result<u128, DataError> {
+    let kind = rules
+        .pop_types
+        .iter()
+        .find(|kind| kind.id == pop.kind)
+        .ok_or_else(|| missing_data(format!("pop_types.{}", pop.kind), "definition is missing"))?;
+    let overflow = || missing_data("fuel.year".to_owned(), "year target overflow");
+    let flat = u128::from(kind.fuel_need_milli_day)
+        .checked_mul(u128::from(days))
+        .ok_or_else(overflow)?;
+    let heat = u128::from(kind.fuel_heat_micro_per_degree_day)
+        .checked_mul(u128::from(degree_hours))
+        .ok_or_else(overflow)?
+        / 240_000;
+    let people = u128::from(pop.workers) + u128::from(pop.dependents);
+    people
+        .checked_mul(flat.checked_add(heat).ok_or_else(overflow)?)
+        .ok_or_else(overflow)
+}
+
+/// The fuel that a home burns in a year against the cold, by the weather of the place's last twelve months.
+///
+/// # Errors
+/// Returns an error when the months are not twelve or the sum overflows.
+pub fn fuel_year_target(
+    rules: &Rules,
+    place: &PlaceState,
+    pop: &PopState,
+) -> Result<u128, DataError> {
+    let overflow = || missing_data(format!("places.{}.fuel", place.id), "year record overflow");
+    if place.dh_months.len() != 12 || place.dh_month_days.len() != 12 {
+        return Err(missing_data(
+            format!("places.{}.fuel", place.id),
+            "expected twelve months",
+        ));
+    }
+    let degree_hours = place
+        .dh_months
+        .iter()
+        .try_fold(0_u64, |sum, value| sum.checked_add(*value))
+        .ok_or_else(overflow)?;
+    let days = place
+        .dh_month_days
+        .iter()
+        .map(|days| u64::from(*days))
+        .sum();
+    fuel_year_need(rules, pop, days, degree_hours)
+}
+
+/// Zero reserve for each building: survival fuel is held in personal stores.
+pub fn no_building_fuel_reserves(
+    rules: &Rules,
+    place: &PlaceState,
+    _prices: &[u64],
+) -> Vec<Vec<u64>> {
+    vec![vec![0; rules.goods.len()]; place.buildings.len()]
+}
+
+pub(crate) type OwnershipAndAllowances = (Vec<Vec<u64>>, Vec<Vec<u64>>);
+
+/// The owner shares of every building, and what each home may take of the common storehouse today.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+///
+/// # Panics
+/// It does not in practice: the building was chosen for its accounts.
+pub fn daily_ownership(
+    place: &mut PlaceState,
+    goods: usize,
+) -> Result<OwnershipAndAllowances, DataError> {
+    let mut owners = Vec::with_capacity(place.buildings.len());
+    for index in 0..place.buildings.len() {
+        owners.push(resolve_owner_shares(place, index)?);
+    }
+    let mut allowances = vec![vec![0; goods]; place.pops.len()];
+    if let Some(index) = place
+        .buildings
+        .iter()
+        .position(|building| building.storehouse_accounts.is_some())
+    {
+        let account = &place.buildings[index]
+            .storehouse_accounts
+            .as_ref()
+            .expect("selected account")
+            .communal;
+        if account.len() != goods {
+            return Err(missing_data(
+                "storehouse.accounts".to_owned(),
+                "communal account dimensions do not match goods",
+            ));
+        }
+        if owners[index].iter().any(|share| *share > 0) {
+            for (good, amount) in account.iter().enumerate() {
+                let awards = largest_remainder(*amount, &owners[index])
+                    .map_err(|problem| missing_data("ownership".to_owned(), problem))?;
+                for (pop, award) in awards.into_iter().enumerate() {
+                    allowances[pop][good] = award;
+                }
+            }
+        }
+    }
+    Ok((owners, allowances))
 }

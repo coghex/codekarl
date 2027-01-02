@@ -147,11 +147,11 @@ fn ck517_storehouse_estate_settlement_keeps_living_private_account() {
     let supply = locks.supply_view(&world.places[0], &rules).unwrap();
     let shares = vec![vec![0, 1000, 0]];
     assert_eq!(
-        crate::food_energy::held_kcal(&rules, &supply, 1, &shares).unwrap(),
+        ck_economy_consumption::food_energy::held_kcal(&rules, &supply, 1, &shares).unwrap(),
         0
     );
     assert_eq!(
-        crate::food_energy::held_kcal(&rules, &supply, 2, &shares).unwrap(),
+        ck_economy_consumption::food_energy::held_kcal(&rules, &supply, 2, &shares).unwrap(),
         609_000
     );
     run_noon_stage(
@@ -173,7 +173,7 @@ fn ck517_storehouse_estate_settlement_keeps_living_private_account() {
         (2, 15, 17)
     );
     assert_eq!(
-        crate::food_energy::held_kcal(&rules, place, 1, &shares).unwrap(),
+        ck_economy_consumption::food_energy::held_kcal(&rules, place, 1, &shares).unwrap(),
         81_200
     );
     assert_eq!(

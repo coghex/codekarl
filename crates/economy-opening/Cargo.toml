@@ -7,10 +7,11 @@ publish.workspace = true
 
 [features]
 # What the tests of the crates above need of the opening. Only [dev-dependencies] may enable it.
-test-fixtures = ["ck-economy/test-fixtures", "ck-economy-contracts/test-fixtures", "ck-economy-opening-replay/test-fixtures", "ck-economy-trade/test-fixtures"]
+test-fixtures = ["ck-economy/test-fixtures", "ck-economy-consumption/test-fixtures", "ck-economy-contracts/test-fixtures", "ck-economy-opening-replay/test-fixtures", "ck-economy-trade/test-fixtures"]
 
 [dependencies]
 ck-economy = { path = "../economy" }
+ck-economy-consumption = { path = "../economy-consumption" }
 ck-economy-contracts = { path = "../economy-contracts" }
 ck-economy-market = { path = "../economy-market" }
 ck-economy-opening-replay = { path = "../economy-opening-replay" }
@@ -20,6 +21,7 @@ num-bigint = "0.4"
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
+ck-economy-consumption = { path = "../economy-consumption", features = ["test-fixtures"] }
 ck-economy-contracts = { path = "../economy-contracts", features = ["test-fixtures"] }
 ck-economy-market = { path = "../economy-market", features = ["test-fixtures"] }
 ck-economy-opening-replay = { path = "../economy-opening-replay", features = ["test-fixtures"] }

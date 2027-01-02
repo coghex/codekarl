@@ -3,9 +3,12 @@
 
 use super::*;
 use crate::budget::Destination;
-use crate::fixtures::{building_wants, place, rules, set_price, settle_the_rest, warm_by_turf};
+use crate::fixtures::{building_wants, place, rules, set_price, warm_by_turf};
 use crate::market::own_supply::supply_own_buildings;
 use crate::swap_tests::{add_building, small};
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::settle_the_rest;
+use ck_economy_consumption::fixtures::{spare, want};
 
 /// What the workshop's household pays with, at a price of 1.
 const HERBS: &str = "herbs";

@@ -19,8 +19,8 @@ fn fuel_orders_choose_cheapest_per_unit_and_preserve_fractional_target() {
     pop.dependents = 0;
     pop.stock[hardwood] = 300;
     pop.stock[peat] = 100;
-    swap_tests::settle_the_rest(&rules, place, &["hardwood", "peat"]);
-    swap_tests::spare(&rules, place, 0, "wool", 100_000);
+    ck_economy_consumption::fixtures::settle_the_rest(&rules, place, &["hardwood", "peat"]);
+    ck_economy_consumption::fixtures::spare(&rules, place, 0, "wool", 100_000);
     let orders = daily_market_orders(&rules, place).unwrap();
     assert_eq!(
         (orders.buy_units[hardwood], orders.buy_units[peat]),

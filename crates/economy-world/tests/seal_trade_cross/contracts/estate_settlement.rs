@@ -43,7 +43,8 @@ fn a_released_estate_passes_its_free_vehicles_to_one_living_pop() {
 
 #[test]
 fn a_released_estate_keeps_the_vehicles_that_a_remaining_job_names() {
-    use crate::expedition_tests::{the_plan, two_places};
+    use crate::expedition_tests::the_plan;
+    use ck_economy_consumption::fixtures::expeditions::two_places;
     let mut rules = crate::fixtures::rules();
     let mut state = two_places(&mut rules);
     for number in [2, 3] {

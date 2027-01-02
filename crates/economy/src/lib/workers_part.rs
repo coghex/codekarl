@@ -4,20 +4,17 @@
 //! labour are a count of units in its store that nobody else takes. The homes eat from it by day, and what they open comes off their pay.
 //! Pay is by the wage, so the part counts for no more than the building owes its workers.
 
-use super::{
-    BTreeMap, BuildingState, DataError, Date, PlaceState, Rules,
-    contracts::PlaceEstateLocks,
-    daily_production::{self, HoldSplit},
-    days_in_month,
-    evening_keeping::store,
+use crate::contracts::PlaceEstateLocks;
+use crate::daily_production::HoldSplit;
+use crate::fractions::Fraction;
+use crate::state_records::evening::store;
+#[cfg(test)]
+use crate::state_records::work::UNIT;
+use crate::{
+    BTreeMap, BuildingState, DataError, Date, PlaceState, Rules, daily_production, days_in_month,
     largest_remainder, owner_shares_readonly, receive_pop, record_food_receipt,
     record_shared_food_payment, spoilage, stock_receipts,
 };
-#[cfg(test)]
-use super::{Canonical, Reader};
-use crate::fractions::Fraction;
-#[cfg(test)]
-use crate::state_records::work::UNIT;
 
 #[cfg(test)]
 #[path = "workers_part_tests.rs"]
@@ -60,21 +57,20 @@ pub fn settle_unpaid_draws(building: &mut BuildingState) {
 
 /// The homes of one building: its owners, and what each worker's home may still draw.
 #[derive(Clone, Debug)]
-pub(crate) struct Crew {
+pub struct Crew {
     /// The owners' shares.
     owners: Vec<u64>,
     /// What payday would owe each worker's home if it came today, less the worth it has drawn.
-    pub(crate) balances: Vec<u64>,
+    pub balances: Vec<u64>,
     month_days: u8,
 }
 
 impl Crew {
     /// None for a building without a worker's home.
-    pub(crate) fn of(
-        place: &PlaceState,
-        index: usize,
-        date: Date,
-    ) -> Result<Option<Self>, DataError> {
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+    pub fn of(place: &PlaceState, index: usize, date: Date) -> Result<Option<Self>, DataError> {
         let building = place.buildings.get(index).ok_or_else(fail)?;
         if building.abandoned {
             return Ok(None);
@@ -140,12 +136,15 @@ impl Crew {
 }
 
 /// What a building's reckoning and its receipts go by on a day.
-pub(crate) struct PartDay<'a> {
-    pub(crate) rules: &'a Rules,
-    pub(crate) prices: &'a [u64],
-    pub(crate) date: Date,
+pub struct PartDay<'a> {
+    /// The rules.
+    pub rules: &'a Rules,
+    /// The opening prices of the day.
+    pub prices: &'a [u64],
+    /// The day.
+    pub date: Date,
     /// The estates' holds in the building, by good.
-    pub(crate) estate: &'a [HoldSplit],
+    pub estate: &'a [HoldSplit],
 }
 
 impl PartDay<'_> {
@@ -206,7 +205,10 @@ impl PartDay<'_> {
     /// A building's receipt of what it made. `growth` is what the workers' part of each food grows by, in billionths of a unit. The part is
     /// cut to the wages before anything is sent out. Where it is more than the store can hold, what is over goes home to the workers as pay,
     /// as far as they have room, and `route` sends the rest of the make on its way.
-    pub(crate) fn receive(
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+    pub fn receive(
         &self,
         place: &mut PlaceState,
         index: usize,
@@ -345,7 +347,7 @@ pub fn begin_day(
 }
 
 /// A worker's home opens units of the part. They are in its stock already and leave the building's store here, with their age.
-pub(crate) fn open_at_work(
+pub fn open_at_work(
     rules: &Rules,
     place: &mut PlaceState,
     (index, pop): (usize, usize),
@@ -388,7 +390,7 @@ pub(crate) fn open_at_work(
 
 /// Of what a building's recipes make, the share of each good that is its workers': the share they had in the main input.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Theirs(BTreeMap<String, (Fraction, Fraction)>);
+pub struct Theirs(BTreeMap<String, (Fraction, Fraction)>);
 
 /// Test-fixture wrapper around `Theirs` so integration tests can pass recipe shares directly to `growth`.
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -407,7 +409,8 @@ impl Theirs {
         }
     }
 
-    pub(crate) fn join(&mut self, other: Self) {
+    /// Adds the amounts of other buildings to these.
+    pub fn join(&mut self, other: Self) {
         for (id, (whole, theirs)) in other.0 {
             let row = self
                 .0
@@ -431,7 +434,10 @@ pub(crate) fn labour(definition: &super::BuildingType) -> Fraction {
 
 /// What the workers' part of each food grows by, in billionths of a unit, when the building makes this many thousandths of each good. A
 /// good that is not in `theirs` was made of nothing with a part, and goes by the building's thousandths for labour.
-pub(crate) fn growth(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn growth(
     rules: &Rules,
     definition: &super::BuildingType,
     made_milli: &[u64],
@@ -453,7 +459,10 @@ pub(crate) fn growth(
 }
 
 /// The same for goods made to order, whose exact thousandths are known (CK-877), added to `growth`.
-pub(crate) fn grow_with(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn grow_with(
     rules: &Rules,
     definition: &super::BuildingType,
     made: &BTreeMap<String, Fraction>,
@@ -479,7 +488,10 @@ pub(crate) fn grow_with(
 }
 
 /// What the workers' part of each food grows by when the building makes these units of its own land, waters or animals.
-pub(crate) fn raw_growth(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn raw_growth(
     rules: &Rules,
     building: &BuildingState,
     output: &[u64],

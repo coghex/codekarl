@@ -1,6 +1,7 @@
 //! Tests for market prices.
 
 use super::*;
+use ck_economy_consumption::internal::market_tests::{food_target_units, live_food_target_units};
 
 #[test]
 fn target_price_uses_the_named_k_and_floors_negative_ratios() {

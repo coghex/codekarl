@@ -3,9 +3,12 @@
 use super::*;
 use crate::budget::{Destination, Want};
 use crate::culture_goods::CultureGood;
-use crate::fixtures::{place, rules, set_price, settle_the_rest, target};
+use crate::fixtures::{place, rules, set_price};
 use crate::food_energy::FULL_STORE;
 use crate::swap_tests::{capacity, small};
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::spare;
+use ck_economy_consumption::fixtures::{settle_the_rest, target};
 
 const A: &str = "oats";
 const B: &str = "barley";

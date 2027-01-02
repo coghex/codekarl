@@ -2,9 +2,11 @@
 
 use std::collections::BTreeMap;
 
+use crate::daily_consumption::run_noon_consumption_in_transaction;
+use crate::fixtures;
+use crate::fixtures::has_pending_supper;
 use crate::fixtures::noon_places::{DATE, empty_ledger, give_one_herb, prices, world};
-use crate::fixtures::{self, NoonReplayProbe, has_pending_supper};
-use crate::internal::{ConsumptionError, missing_data, run_noon_consumption_in_transaction};
+use crate::internal::missing_data;
 use crate::step::daily_sequence::with_consumption_retry;
 use crate::{DailyConsumptionLedger, EconomyState, Rules};
 
@@ -17,7 +19,8 @@ fn compare_replay(
 ) {
     let before = source.clone();
     let rows = prices(source);
-    let jobs = NoonReplayProbe::new(rules, source, &rows);
+    let jobs =
+        crate::daily_consumption::noon_replay_probe::NoonReplayProbe::new(rules, source, &rows);
     let mut serial_places = source.places.clone();
     let mut serial_ledger = prefix.clone();
     let expected = jobs
@@ -33,7 +36,7 @@ fn compare_replay(
         let mut ledger = prefix.clone();
         let result = jobs.run_private(&mut next.places, &mut ledger, parallel);
         if parallel && expect_retry {
-            assert!(matches!(&result, Err(ConsumptionError::Retry)));
+            assert!(matches!(&result, Err(crate::daily_consumption::ConsumptionError::Retry)));
             assert_ne!(
                 next.places, source.places,
                 "speculation mutated private places"
@@ -43,7 +46,7 @@ fn compare_replay(
                 "gather must not replace the running ledger on failure"
             );
         } else {
-            assert!(matches!(&result, Err(ConsumptionError::Data(error)) if error == &expected));
+            assert!(matches!(&result, Err(crate::daily_consumption::ConsumptionError::Data(error)) if error == &expected));
             assert_eq!(next.places, serial_places);
             assert_eq!(ledger, serial_ledger);
         }
@@ -99,7 +102,8 @@ fn ck630_replay_failed_ordered_merge_and_unsafe_dimensions() {
     let mut prefix = empty_ledger(&rules);
     prefix.ticked[herb] = u64::MAX - 1;
     let rows = prices(&state);
-    let jobs = NoonReplayProbe::new(&rules, &state, &rows);
+    let jobs =
+        crate::daily_consumption::noon_replay_probe::NoonReplayProbe::new(&rules, &state, &rows);
     for (index, place) in state.places.iter().enumerate() {
         let mut local = empty_ledger(&rules);
         jobs.consume_place(index, &mut place.clone(), &rows[index], &mut local)
@@ -122,7 +126,12 @@ fn ck630_replay_failed_ordered_merge_and_unsafe_dimensions() {
         .clear();
     let rows = prices(&unsafe_shape);
     assert!(
-        !NoonReplayProbe::new(&rules, &unsafe_shape, &rows).speculation_safe(&unsafe_shape.places)
+        !crate::daily_consumption::noon_replay_probe::NoonReplayProbe::new(
+            &rules,
+            &unsafe_shape,
+            &rows
+        )
+        .speculation_safe(&unsafe_shape.places)
     );
     compare_replay(&rules, &unsafe_shape, &prefix, "ledger.daily.ticked", false);
 }

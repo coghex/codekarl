@@ -6,36 +6,28 @@
 
 use std::collections::BTreeMap;
 
-#[cfg(test)]
-use ck_sim::Canonical;
 use serde::Deserialize;
 
 use crate::{DataError, Rules, missing_data};
 
-mod grain;
-mod offer;
 pub(crate) mod ration;
-mod stores;
 #[cfg(test)]
 pub(crate) mod tests;
 
 pub(crate) use crate::ledger_ops::open_feed::follow;
 pub(crate) use crate::ledger_ops::open_feed::has_open;
-pub(crate) use crate::ledger_ops::open_feed::throw_away;
 use crate::state_records::herds::CLASS;
 pub(crate) use crate::state_records::herds::FedUnits;
 pub use crate::state_records::herds::Holder;
 #[cfg(test)]
 use crate::state_records::herds::MOST_UNITS;
-use crate::state_records::herds::Mass;
 pub use crate::state_records::herds::OpenFeed;
 pub use crate::state_records::herds::OpenHere;
 use crate::state_records::herds::fail;
+#[cfg(test)]
 use crate::state_records::herds::unit_ticks;
-pub use offer::{Eater, Home};
+pub use crate::state_records::herds::{Eater, Home};
 use ration::Worth;
-pub(crate) use stores::{Reserved, live_free, take_free};
-pub use stores::{Used, any, reserve};
 
 /// What the goods of the class `animal_feed` are to each species. Empty where no animal eats from the stores.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -118,7 +110,10 @@ impl AnimalFeed {
     }
 
     /// The same by the numbers of the rules, or nothing where no animal eats from the stores.
-    pub(crate) fn table(&self, rules: &Rules) -> Result<Option<Table>, DataError> {
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+    pub fn table(&self, rules: &Rules) -> Result<Option<Table>, DataError> {
         if self.steps.is_empty() {
             return Ok(None);
         }
@@ -144,15 +139,16 @@ impl AnimalFeed {
 }
 
 /// The rations by the indexes of the goods and the species.
-pub(crate) struct Table {
-    steps: Vec<Vec<usize>>,
+pub struct Table {
+    /// The feeds of each step, in the order in which the steps are offered.
+    pub steps: Vec<Vec<usize>>,
     /// The units that each species needs a day, and the worth of each feed to it.
-    species: Vec<(u32, BTreeMap<usize, Worth>)>,
+    pub species: Vec<(u32, BTreeMap<usize, Worth>)>,
 }
 
 impl Table {
     /// The feeds in the order in which they are offered.
-    fn goods(&self) -> impl Iterator<Item = usize> + '_ {
+    pub fn goods(&self) -> impl Iterator<Item = usize> + '_ {
         self.steps.iter().flatten().copied()
     }
 }

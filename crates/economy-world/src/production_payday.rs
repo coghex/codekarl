@@ -499,6 +499,7 @@ pub(crate) fn monthly_production(
             settle_overflow_credited(
                 rules,
                 &alms,
+                &ck_economy::internal::stores::LiveCaps,
                 &mut place.pops,
                 &mut place.buildings,
                 building_index,

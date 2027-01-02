@@ -6,8 +6,8 @@ use super::*;
 fn ck462_neutral_known_profiles_keep_the_existing_price_orders() {
     let rules = fixtures::rules();
     let mut place = fixtures::place(&rules, 3);
-    let oats = fixtures::good(&rules, "oats");
-    let wool = fixtures::good(&rules, "wool");
+    let oats = ck_economy::fixtures::good(&rules, "oats");
+    let wool = ck_economy::fixtures::good(&rules, "wool");
     place.pops[0].stock[oats] = 10_000;
     place.pops[1].stock[wool] = 50_000;
     let ids: Vec<_> = rules.goods.iter().map(|good| good.id.clone()).collect();

@@ -1,15 +1,15 @@
 //! Grain of the last resort for food, as the market itself has it after each deal (CK-895).
 
-use ck_economy::internal::testing::{kept_at, kept_for_food};
+use ck_economy::internal::testing::kept_for_food;
+use ck_economy_consumption::internal::testing::kept_at;
 use ck_economy_market::internal::testing::{NoonOutcome, fill_payment};
 
 use super::ck762_fuel_sale::merchant;
 use crate::contracts::PlaceEstateLocks;
-use crate::fixtures::{
-    food_homes::{HOME, barter},
-    noon,
-};
+use crate::fixtures::food_homes::HOME;
+use crate::fixtures::noon;
 use crate::food_plan::GrainPlace;
+use ck_economy_consumption::fixtures::food_homes::barter;
 
 #[test]
 fn ck895_a_caravan_takes_no_more_grain_than_it_lacks() {

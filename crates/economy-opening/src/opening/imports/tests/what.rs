@@ -256,7 +256,7 @@ fn two_fish_purposes() -> (Rules, crate::PlaceState, usize) {
     });
     let mut home = place(&rules, "home", 6, 4);
     // The pop has all the fish it wants, so that it asks for none.
-    crate::fixtures::spare(&rules, &mut home, 0, "white_fish", 0);
+    ck_economy_consumption::fixtures::spare(&rules, &mut home, 0, "white_fish", 0);
     let works = add_workshop(&rules, &mut home);
     (rules, home, works)
 }
@@ -725,7 +725,7 @@ fn ck802_bone_from_elsewhere_makes_up_the_handle_that_a_smithy_lacks() {
     let bone = good(&rules, "bone");
     let mut home = place(&rules, "home", 6, 4);
     home.supply_year = 769;
-    let smithy = crate::fixtures::full_smithy(&rules, &mut home, 0);
+    let smithy = ck_economy_consumption::fixtures::full_smithy(&rules, &mut home, 0);
     crate::fixtures::handles_short(&rules, &mut home, smithy, 1);
     let held = home.buildings[smithy].stock[bone];
     let mut state = state(vec![home, place(&rules, "maker", 6, 4)]);

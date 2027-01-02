@@ -82,7 +82,7 @@ impl Allocations {
                 }
                 let batches = crate::supply::monthly_batches(rules, method, recipe, levels, year)?;
                 for item in crate::recipe_batch::requirements(rules, method, recipe)? {
-                    if crate::fuel::is_zero_procurement_input(rules, method, &item.input) {
+                    if crate::rules_data::is_zero_procurement_input(rules, method, &item.input) {
                         continue;
                     }
                     add_use(
@@ -190,8 +190,8 @@ pub fn takes(rules: &Rules, method: &Method, input: &Input, good: usize) -> bool
         Input::Good(wanted) => *wanted == good,
         Input::Class { id, .. } | Input::BuildingClass(id) => {
             rules.goods[good].category_supplied(id, 1) > 0
-                && (crate::fuel::is_home_fuel(&rules.goods[good])
-                    || !crate::fuel::is_zero_procurement_input(rules, method, input))
+                && (crate::rules_data::is_home_fuel(&rules.goods[good])
+                    || !crate::rules_data::is_zero_procurement_input(rules, method, input))
         }
     }
 }

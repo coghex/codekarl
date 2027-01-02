@@ -8,7 +8,10 @@ use crate::state_records::herds::{Holder, OpenFeed, fail};
 /// what the home had open before anybody left, and of what lies open in its accounts into the home `to`. What they take is taken off
 /// `theirs`. What the new home has no room for stays, as whole goods do. This goes before the whole goods, which find only the room that it
 /// leaves. A home's part of what its buildings have open stays there, as its part of their stock does.
-pub(crate) fn follow(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn follow(
     rules: &Rules,
     places: &mut [crate::PlaceState],
     [from, to]: [(usize, usize); 2],
@@ -52,7 +55,7 @@ pub(crate) fn has_open(building: &crate::BuildingState, pop: usize) -> bool {
 }
 
 /// What a pop with nobody left had open is lost. It had been opened, and so was no stock any more.
-pub(crate) fn throw_away(place: &mut crate::PlaceState, pop: usize) {
+pub fn throw_away(place: &mut crate::PlaceState, pop: usize) {
     if let Some(pop) = place.pops.get_mut(pop) {
         pop.consumption.open_feed = OpenFeed::default();
     }

@@ -2,9 +2,12 @@
 
 use super::*;
 use crate::budget::{Destination, Want};
-use crate::fixtures::{place, rules, set_price, settle_the_rest};
+use crate::fixtures::{place, rules, set_price};
 use crate::market::testing::{Given, Wish, joined as group, share};
 use crate::swap_tests::capacity;
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::settle_the_rest;
+use ck_economy_consumption::fixtures::{spare, want};
 /// The budget, the wishes, the goods on offer, the first list and the second.
 type Case<'a> = (u128, Vec<Wish>, &'a [&'a str], Given, Given);
 
@@ -229,7 +232,7 @@ fn ck834_make_place(rules: &mut Rules, peasant_lacks: bool) -> PlaceState {
     p.pops[PEASANT].stock.fill(0);
     p.pops[CLERGY].stock.fill(0);
     settle_the_rest(rules, &mut p, &[]);
-    let oats_need = crate::fixtures::target(rules, &p, PEASANT, "oats");
+    let oats_need = ck_economy_consumption::fixtures::target(rules, &p, PEASANT, "oats");
     p.pops[PEASANT].stock[oats] = oats_need + 500;
     if peasant_lacks {
         p.pops[PEASANT].stock[vegetables] = 1;

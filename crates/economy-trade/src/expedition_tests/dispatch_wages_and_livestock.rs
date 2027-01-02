@@ -1,6 +1,7 @@
 //! Dispatch wages, market days, driven livestock, and saved-clock state checks.
 
 use super::*;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, target, want};
 
 #[test]
 fn hired_hands_are_paid_for_both_days_of_a_thirty_five_hour_trip() {

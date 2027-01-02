@@ -4,8 +4,44 @@ use super::{
     BTreeMap, BuildingState, DataError, EconomyState, PlaceState, PopGenetics, PopState, Rules,
     births, building_condition, building_job_pools, contracts, deaths, food_energy,
     last_person_assets::AssetUndo, missing_data, place_deaths, population, population_transfer,
-    resolve_place_ownership, security, transfer_last_work, transfer_wage_claims, weight,
+    resolve_place_ownership, security, staged_assets, transfer_last_work, transfer_wage_claims,
+    weight,
 };
+
+/// How the goods of a named person go along when they join another pop. The meals decide where goods that find no room go, so the crate of
+/// the meals does this.
+pub trait MovedAssets: std::fmt::Debug {
+    /// Carries what the last person of `from` owns to `to`, and passes on what stays behind. An error can leave the economy half changed:
+    /// the caller puts it back.
+    ///
+    /// # Errors
+    /// Refuses holdings that do not match the rules, or do not fit.
+    fn carry_last_person_assets(
+        &self,
+        economy: &mut EconomyState,
+        rules: &Rules,
+        from: (&str, usize),
+        to: (&str, usize),
+        snapshot: staged_assets::Snapshot,
+    ) -> Result<(), DataError>;
+
+    /// Once one person of `from` has joined `to` and `staying` people are left: divides the unfinished load of night soil by heads. An error
+    /// can leave the economy half changed: the caller puts it back.
+    ///
+    /// # Errors
+    /// Refuses a load that does not fit.
+    fn carry_unfinished_load(
+        &self,
+        economy: &mut EconomyState,
+        rules: &Rules,
+        from: (&str, usize),
+        to: (&str, usize),
+        staying: u64,
+    ) -> Result<(), DataError>;
+}
+
+/// The rules that settle a move, with who carries the goods.
+type Settling<'a> = (&'a Rules, &'a dyn MovedAssets);
 
 /// What a removed character head took from a pop, so that it can be put back if the death it belongs to does not commit (CK-364).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -775,9 +811,10 @@ impl EconomyState {
         to: (&str, usize),
         minor: bool,
         rules: &Rules,
+        assets: &dyn MovedAssets,
     ) -> Result<MoveUndo, DataError> {
         self.require_provisional_opening()?;
-        self.move_character_head_inner(from, to, minor, None, None, Some(rules))
+        self.move_character_head_inner(from, to, minor, None, None, Some((rules, assets)))
     }
 
     /// Move a provisional opening character while preserving the sex of any released job.
@@ -791,9 +828,10 @@ impl EconomyState {
         minor: bool,
         person: population::PersonCell,
         rules: &Rules,
+        assets: &dyn MovedAssets,
     ) -> Result<MoveUndo, DataError> {
         self.require_provisional_opening()?;
-        self.move_character_head_inner(from, to, minor, Some((rules, person)), None, None)
+        self.move_character_head_inner(from, to, minor, Some(((rules, assets), person)), None, None)
     }
 
     /// Move a named character in its exact cell, outside anonymous employment.
@@ -826,6 +864,7 @@ impl EconomyState {
         to: (&str, usize),
         person: population::PersonCell,
         rules: &Rules,
+        assets: &dyn MovedAssets,
     ) -> Result<MoveUndo, DataError> {
         self.move_character_head_inner(
             from,
@@ -833,7 +872,7 @@ impl EconomyState {
             person.stage != population::Stage::Adult,
             None,
             Some(person),
-            Some(rules),
+            Some((rules, assets)),
         )
     }
 
@@ -846,10 +885,13 @@ impl EconomyState {
         from: (&str, usize),
         to: (&str, usize),
         minor: bool,
-        provisional: Option<(&Rules, population::PersonCell)>,
+        provisional: Option<(Settling<'_>, population::PersonCell)>,
         named: Option<population::PersonCell>,
-        security_rules: Option<&Rules>,
+        security_rules: Option<Settling<'_>>,
     ) -> Result<MoveUndo, DataError> {
+        let settling = security_rules.or(provisional.map(|(settling, _)| settling));
+        let security_rules = security_rules.map(|(rules, _)| rules);
+        let provisional = provisional.map(|((rules, _), person)| (rules, person));
         let find = |places: &[PlaceState], (place, slot): (&str, usize)| {
             places
                 .iter()
@@ -1073,14 +1115,14 @@ impl EconomyState {
             self.restore_character_move(&undo);
             return Err(error);
         }
-        if let (Some(rules), Some(snapshot)) = (rules, snapshot)
-            && let Err(error) = self.carry_last_person_assets(rules, from, to, snapshot)
+        if let (Some((rules, assets)), Some(snapshot)) = (settling, snapshot)
+            && let Err(error) = assets.carry_last_person_assets(self, rules, from, to, snapshot)
         {
             self.restore_character_move(&undo);
             return Err(error);
         }
-        if let Some(rules) = rules.filter(|_| shares_load)
-            && let Err(error) = self.carry_unfinished_load(rules, from, to, source_size - 1)
+        if let Some((rules, assets)) = settling.filter(|_| shares_load)
+            && let Err(error) = assets.carry_unfinished_load(self, rules, from, to, source_size - 1)
         {
             self.restore_character_move(&undo);
             return Err(error);

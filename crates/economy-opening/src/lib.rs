@@ -9,7 +9,7 @@
         reason = "the modules keep the names that they had below, through the root of the crate"
     )
 )]
-use ck_economy::internal::opening::*;
+use ck_economy::*;
 #[cfg_attr(
     not(test),
     expect(
@@ -17,7 +17,7 @@ use ck_economy::internal::opening::*;
         reason = "the modules keep the names that they had below, through the root of the crate"
     )
 )]
-use ck_economy::*;
+use ck_economy_consumption::internal::opening::*;
 #[cfg(test)]
 use ck_economy_trade::{
     internal::{
@@ -29,19 +29,26 @@ use ck_economy_trade::{
 
 // lower modules
 use ck_economy::internal::opening::{
-    building_records, fresh_food, herd, land_claims, meal_energy, opening_hands, ownership_shares,
+    building_records, herd, land_claims, meal_energy, opening_hands, ownership_shares,
     population_moves, salting, start_formulas, storage_capacity, to_order, wage_offers,
 };
+use ck_economy_consumption::boat_wear;
+use ck_economy_consumption::clothing;
+use ck_economy_consumption::culture_goods;
+use ck_economy_consumption::initialize_cold_coverage;
+use ck_economy_consumption::internal::opening::fresh_food;
 use ck_economy_market::internal::{market, market_prices::update_daily_prices_selected};
 use ck_sim::{Date, days_in_month};
 use std::collections::BTreeMap;
 
 #[cfg(test)]
-use ck_economy::internal::testing::*;
+use ck_economy::internal::manager_factor;
 #[cfg(test)]
-use ck_economy::internal::{
-    manager_factor, pool_staffing, storage_keeper_claims_with_days, total_stored_goods,
-};
+use ck_economy::internal::pool_staffing;
+#[cfg(test)]
+use ck_economy_consumption::internal::storage_keeper_claims_with_days;
+#[cfg(test)]
+use ck_economy_consumption::internal::testing::*;
 #[cfg(test)]
 use ck_economy_market::internal::{market_prices::update_daily_prices_at, testing::*};
 #[cfg(test)]
@@ -88,13 +95,13 @@ mod trade {
     pub(crate) use ck_economy_trade::internal::trade::*;
 }
 mod food_energy {
-    pub(crate) use ck_economy::food_energy::*;
+    pub(crate) use ck_economy_consumption::food_energy::*;
 }
 mod food_plan {
-    pub(crate) use ck_economy::food_plan::*;
+    pub(crate) use ck_economy_consumption::food_plan::*;
 }
 mod fuel {
-    pub(crate) use ck_economy::fuel::*;
+    pub(crate) use ck_economy_consumption::fuel::*;
 }
 mod good_market {
     pub(crate) use ck_economy::good_market::*;

@@ -1,8 +1,7 @@
 //! Liquidation of a farm whose worker is away for trade.
 
-use ck_economy::internal::testing::{
-    commit_wage_offers, has_rosters, liquidate_insolvent, sample_attendance,
-};
+use ck_economy::internal::testing::{commit_wage_offers, has_rosters, sample_attendance};
+use ck_economy_consumption::internal::testing::liquidate_insolvent;
 
 use crate::common::tick;
 use crate::fixtures::sync_levels;
@@ -88,11 +87,10 @@ fn assert_home_without_a_job(state: &EconomyState, debtor: usize) {
 
 #[test]
 fn liquidation_releases_a_hand_away_on_a_trade_job() {
-    use crate::{
-        expedition_tests::{at, hours, two_places},
-        population::Sex,
-        swap_tests::{PEASANT, good, herd_rules},
-    };
+    use crate::expedition_tests::{at, hours};
+    use crate::population::Sex;
+    use crate::swap_tests::{PEASANT, good, herd_rules};
+    use ck_economy_consumption::fixtures::expeditions::two_places;
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
     let farm = worked_farm(&rules, &mut state.places[0]);
@@ -124,11 +122,10 @@ fn liquidation_releases_a_hand_away_on_a_trade_job() {
 
 #[test]
 fn liquidation_releases_a_worker_away_on_an_expedition() {
-    use crate::{
-        expedition_tests::{at, hours, the_plan, two_places},
-        population::Sex,
-        swap_tests::{PEASANT, good, herd_rules},
-    };
+    use crate::expedition_tests::{at, hours, the_plan};
+    use crate::population::Sex;
+    use crate::swap_tests::{PEASANT, good, herd_rules};
+    use ck_economy_consumption::fixtures::expeditions::two_places;
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
     let farm = worked_farm(&rules, &mut state.places[0]);

@@ -607,7 +607,9 @@ impl RawYield {
         Some((u64::try_from(whole).ok()?, total % TICKS_PER_UNIT))
     }
 
-    pub(crate) fn ratio(self) -> Option<([u128; 6], u128)> {
+    /// The yield of the day as factors over one divisor. None if an amount does not fit.
+    #[must_use]
+    pub fn ratio(self) -> Option<([u128; 6], u128)> {
         if !(28..=31).contains(&self.month_days)
             // Filled places can pass the places by a heavy crew's output factor (CK-459 §2.4), which the body rules hold
             // to at most four.

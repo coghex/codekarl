@@ -1,6 +1,7 @@
 //! Travel limits, noon waits and supply convergence.
 
 use super::*;
+use ck_economy_consumption::fixtures::{dest_place, home_place};
 
 /// A way of `hundredths` hundredths of an hour at every pace, on land (2350 is 23.5 hours).
 fn fixed_hours(hundredths: u64) -> Leg {

@@ -227,6 +227,7 @@ pub fn settle_lost_units(
         settle_overflow(
             rules,
             &alms,
+            &ck_economy::internal::stores::LiveCaps,
             &mut staged.pops,
             &mut staged.buildings,
             building_index,

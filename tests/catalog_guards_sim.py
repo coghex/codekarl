@@ -674,7 +674,7 @@ GUARDS_SIM: tuple[Guard, ...] = (
         ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),
     Guard(
-        "crates/economy-opening/src/noble_tests/production.rs",
+        "crates/economy-world/tests/whole_day/noble_stewards.rs",
         "economy.core",
         ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),

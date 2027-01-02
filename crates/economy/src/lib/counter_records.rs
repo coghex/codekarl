@@ -309,7 +309,10 @@ pub(crate) fn record_place_loss(
 }
 
 /// Records units lost because nothing at the place could take them, on the place's and the pop's counters.
-pub(crate) fn record_loss(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn record_loss(
     rules: &Rules,
     place: &mut PlaceState,
     pop: usize,

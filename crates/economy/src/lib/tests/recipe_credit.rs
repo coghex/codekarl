@@ -60,6 +60,7 @@ fn ck517_mead_credit_follows_fresh_wages_and_retained_output() {
     settle_overflow_credited(
         &rules,
         &food_plan::AlmsDay::default(),
+        &LiveCaps,
         &mut place.pops,
         &mut place.buildings,
         farm,
@@ -154,6 +155,7 @@ fn ck517_mead_credit_follows_overflow_into_the_owners_account_or_is_lost() {
     settle_overflow_credited(
         &rules,
         &food_plan::AlmsDay::default(),
+        &LiveCaps,
         &mut place.pops,
         &mut place.buildings,
         farm,
@@ -188,6 +190,7 @@ fn ck517_mead_credit_follows_overflow_into_the_owners_account_or_is_lost() {
     settle_overflow_credited(
         &rules,
         &food_plan::AlmsDay::default(),
+        &LiveCaps,
         &mut full.pops,
         &mut full.buildings,
         farm,
@@ -343,6 +346,7 @@ fn ck517_cheese_and_mead_credit_is_independent_of_recipe_order() {
             settle_overflow_credited(
                 &rules,
                 &food_plan::AlmsDay::default(),
+                &LiveCaps,
                 &mut place.pops,
                 &mut place.buildings,
                 building,
@@ -405,6 +409,7 @@ fn ck517_half_cheese_runs_keep_milk_credit_across_month_and_reload() {
     settle_overflow_tracked(
         &rules,
         &food_plan::AlmsDay::default(),
+        &LiveCaps,
         &mut place.pops,
         &mut place.buildings,
         farm,
@@ -453,6 +458,7 @@ fn ck517_half_cheese_runs_keep_milk_credit_across_month_and_reload() {
             settle_overflow_credited(
                 &rules,
                 &food_plan::AlmsDay::default(),
+                &LiveCaps,
                 &mut place.pops,
                 &mut place.buildings,
                 farm,

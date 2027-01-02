@@ -1,6 +1,7 @@
 //! Profitable trips, destination selection and competing forecasts.
 
 use super::*;
+use ck_economy_consumption::fixtures::{dest_place, home_place, spare, want};
 
 #[test]
 fn a_trip_that_pays_is_made_a_job_and_the_trader_has_looked() {

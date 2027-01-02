@@ -49,5 +49,4 @@ pub(super) fn built(
 
 mod household;
 mod opening;
-mod production;
 mod shipped_data;

@@ -5,7 +5,6 @@ use super::{
     IntoParallelRefMutIterator, ParallelIterator, PlaceProductionLedger, PlaceState,
     ProductionLedger, Rules, missing_data,
 };
-pub(super) use crate::state_records::ledgers::add_daily_good;
 
 /// Per-place quantities entering and leaving storage.
 pub type GoodsMovements = Vec<(Vec<u64>, Vec<u64>)>;
@@ -37,7 +36,11 @@ pub fn total_stored_goods(rules: &Rules, place: &PlaceState) -> Result<Vec<u64>,
     Ok(totals)
 }
 
-pub(super) fn total_state_stored_goods(
+/// The goods stored in all places, by good.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn total_state_stored_goods(
     rules: &Rules,
     state: &EconomyState,
 ) -> Result<Vec<u64>, DataError> {
@@ -52,7 +55,11 @@ pub(super) fn total_state_stored_goods(
     Ok(totals)
 }
 
-pub(super) fn total_state_herds(
+/// The animals in all places, by species.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn total_state_herds(
     state: &EconomyState,
     species_count: usize,
 ) -> Result<Vec<u64>, DataError> {
@@ -179,7 +186,10 @@ pub fn reconcile_intervening_stock(
 }
 
 /// Keep the world result equal to the sum of the per-place results at each boundary.
-pub(super) fn sum_world_stock(ledger: &mut ProductionLedger) -> Result<(), DataError> {
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn sum_world_stock(ledger: &mut ProductionLedger) -> Result<(), DataError> {
     ledger.stock_after.fill(0);
     ledger.intervening_stock_change.fill(0);
     ledger.settlement_stock_change.fill(0);
@@ -212,7 +222,10 @@ pub(super) fn sum_world_stock(ledger: &mut ProductionLedger) -> Result<(), DataE
 }
 
 /// Add the change between two whole-place stock totals to a ledger's closing stock.
-pub(super) fn record_stock_change(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn record_stock_change(
     ledger: &mut PlaceProductionLedger,
     before: &[u64],
     after: &[u64],

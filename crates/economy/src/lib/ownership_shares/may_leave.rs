@@ -12,7 +12,10 @@ fn fail() -> DataError {
 
 /// How many of `wanted` units may leave a joint stock of so many, so that after any part of them the owners still get what each of them
 /// `needs` when the rest is divided by their `shares`.
-pub(crate) fn may_leave(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn may_leave(
     there: u64,
     shares: &[u64],
     needs: &[(usize, u64)],

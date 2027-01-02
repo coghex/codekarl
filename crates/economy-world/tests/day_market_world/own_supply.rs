@@ -1,5 +1,6 @@
 //! Whole-day own-supply and workshop-keeping tests (moved from `ck-economy` in CK-924).
 
+use ck_economy_consumption::fixtures::{settle_the_rest, spare};
 use std::collections::BTreeMap;
 
 use super::*;
@@ -287,7 +288,7 @@ fn at_noon_own_supply_comes_first_and_a_neighbour_gets_none_of_the_kept_sacks() 
     place.buildings[neighbour].stock[coal] = 0;
     // The neighbour has herbs to pay with, and the pile's household lacks as many.
     spare(&rules, &mut place, THIRD, "herbs", 40);
-    fixtures::want(&rules, &mut place, PEASANT, "herbs", 40);
+    ck_economy_consumption::fixtures::want(&rules, &mut place, PEASANT, "herbs", 40);
     capacity(&mut rules, &mut place, PEASANT, 100_000_000);
     let held = lacking(&rules, &mut place, bloomery, coal, 6);
     assert!(orders(&rules, &place, neighbour)[&coal] > 0);

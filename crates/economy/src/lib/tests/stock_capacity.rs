@@ -3,30 +3,6 @@
 use super::*;
 
 #[test]
-fn outside_stacks_obey_caps_but_do_not_fill_stores() {
-    let mut rules = tiny_rules();
-    rules.goods[0].volume_ml = 720_000;
-    rules.goods[0].pop_limit_milli = 10_000;
-    let mut fuel = rules.goods[0].clone();
-    fuel.id = "hardwood".into();
-    fuel.volume_ml = 100_000;
-    fuel.pop_limit_milli = 2_000;
-    fuel.stacked_outside = true;
-    rules.goods.push(fuel);
-    let mut pop = reserve_test_pop(1);
-    pop.stock = vec![1, 0];
-    assert_eq!(receive_pop(&rules, &mut pop, 1, 3).unwrap(), 1);
-    assert_eq!(receive_pop(&rules, &mut pop, 0, 1).unwrap(), 1);
-    assert_eq!(volume_used(&rules, &pop.stock, None).unwrap(), 720_000);
-    rules.goods[0].volume_ml = 800_000;
-    let mut building = reserve_test_building(1, 0);
-    building.stock = vec![1, 0];
-    building.employment[0].workers = 8;
-    assert_eq!(receive_building(&rules, &mut building, 1, 3).unwrap(), 1);
-    assert_eq!(volume_used(&rules, &building.stock, None).unwrap(), 800_000);
-}
-
-#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "The receipt regression compares all three storage routes and their limits together."
@@ -45,7 +21,7 @@ fn pop_building_and_storehouse_receipts_obey_good_and_volume_limits() {
         condition_states: None,
         cell_weights: weight::CellWeights::default(),
         cold_state: cold::ColdState::default(),
-        clothing_state: clothing::ClothingState::default(),
+        clothing_state: state_records::body::ClothingState::default(),
         disease_state: disease::DiseaseStates::default(),
         death_plans: deaths::DeathPlans::default(),
         demography: deaths::DemographyCounters::default(),
@@ -98,7 +74,7 @@ fn pop_building_and_storehouse_receipts_obey_good_and_volume_limits() {
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
-            boat_wear: boat_wear::BoatWear::default(),
+            boat_wear: state_records::work::BoatWear::default(),
             paused: false,
             number: 0,
             method: 0,
@@ -312,40 +288,6 @@ fn a_butter_building_can_hold_a_year_of_salt_within_its_physical_volume() {
         .position(|good| good.id == "sea_salt")
         .unwrap();
     assert!(building_good_cap(&rules, building, salt).unwrap() >= 286);
-}
-
-#[test]
-fn drawing_respects_per_good_cap_without_changing_the_goods_total() {
-    let (rules, mut state) = daily_accounting_fixture();
-    let food = rules
-        .goods
-        .iter()
-        .position(|good| good.id == "food")
-        .unwrap();
-    state.places[0].pops[0].stock[food] = 1;
-    state.places[0].buildings[0].stock[food] = 2;
-    state.places[0].buildings[0]
-        .storehouse_accounts
-        .as_mut()
-        .unwrap()
-        .pops[0][food] = 2;
-    let before = total_state_stored_goods(&rules, &state).unwrap();
-    draw_pop(&rules, &mut state.places[0], 0).unwrap();
-    let after = total_state_stored_goods(&rules, &state).unwrap();
-    assert_eq!(
-        before, after,
-        "drawing transfers rather than consumes units"
-    );
-    assert_eq!(state.places[0].pops[0].stock[food], 1);
-    assert_eq!(
-        state.places[0].buildings[0]
-            .storehouse_accounts
-            .as_ref()
-            .unwrap()
-            .pops[0][food],
-        2,
-        "the full per-good cap leaves the refused source units in the account"
-    );
 }
 
 #[test]

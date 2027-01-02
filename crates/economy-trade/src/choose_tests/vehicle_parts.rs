@@ -1,6 +1,7 @@
 //! A look in play orders a vehicle only if its parts can be had at the trader's place now, and the order asks for those (CK-731 A).
 
 use super::*;
+use ck_economy_consumption::fixtures::{dest_place, home_place};
 
 /// A home whose peasant has no vehicle, wants fish and has 40 barley spare, both light enough for a trip on foot to gain a little.
 fn home(rules: &mut Rules) -> PlaceState {

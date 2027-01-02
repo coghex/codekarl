@@ -1,0 +1,13 @@
+//! Daily-stage tests for production, processing, and structural settlement.
+
+mod field_ground;
+mod live_day_processing;
+mod morning_dairy;
+mod morning_herds;
+mod prepaid_rounding;
+mod production_value;
+mod raw_carries;
+mod raw_tool_factors;
+mod recipe_reservations;
+mod structural_and_repair;
+mod whole_carcasses;

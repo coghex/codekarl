@@ -1,6 +1,7 @@
 //! Shared market fixture helpers used across `market_tests` topic submodules.
 
 use super::*;
+use ck_economy::fixtures::good;
 
 /// Gives a place an ample market pool (both volume and weight) via a 1-unit farm.
 pub(super) fn ample_pool(rules: &mut Rules, place: &mut PlaceState) {

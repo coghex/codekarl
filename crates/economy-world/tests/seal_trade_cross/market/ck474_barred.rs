@@ -6,11 +6,10 @@ use ck_economy_market::internal::testing::{
 
 use crate::TradeOrders as _;
 use crate::common::tick;
-use crate::fixtures::{
-    CLERGY, PEASANT, THIRD,
-    expeditions::{at, hours, the_plan, two_places},
-    good, herd_rules, spare, want,
-};
+use crate::fixtures::expeditions::{at, hours, the_plan};
+use crate::fixtures::{CLERGY, PEASANT, THIRD, good, herd_rules};
+use ck_economy_consumption::fixtures::expeditions::two_places;
+use ck_economy_consumption::fixtures::{spare, want};
 
 #[test]
 fn ck474_unsold_food_stays_aboard_until_departure() {

@@ -1,16 +1,12 @@
 //! Households with tallow for light and heat (CK-724, CK-728).
 
 #![expect(
-    clippy::unwrap_used,
     clippy::indexing_slicing,
     reason = "test fixtures: a failure to build one is a failing test"
 )]
 
-use crate::{
-    DailyConsumptionLedger, Date, EconomyState, Rules,
-    daily_consumption::run_daily_consumption_with_ledger,
-    fixtures::{good as good_at, shipped_production_fixture},
-};
+use crate::fixtures::{good as good_at, shipped_production_fixture};
+use crate::{EconomyState, Rules};
 
 /// One pop of this kind with these goods and nothing else, on a day without cold, at the rules' prices.
 pub fn household(rules: &Rules, kind: &str, people: u64, stock: &[(&str, u64)]) -> EconomyState {
@@ -37,16 +33,4 @@ pub fn household(rules: &Rules, kind: &str, people: u64, stock: &[(&str, u64)]) 
     pop.consumption.hearth_milli = 0;
     pop.consumption.comfort_milli = 0;
     state
-}
-
-pub fn noon(rules: &Rules, state: &mut EconomyState) -> DailyConsumptionLedger {
-    let noon = Date {
-        year: 768,
-        month: 1,
-        day: 2,
-        hour: 12,
-    };
-    run_daily_consumption_with_ledger(rules, state, noon)
-        .unwrap()
-        .1
 }

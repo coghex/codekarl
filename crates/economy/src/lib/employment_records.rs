@@ -1,8 +1,8 @@
 //! Employment records.
 
-use super::{BTreeMap, Canonical, CanonicalError, Reader, clientship, encode_length};
 use crate::economy_state::PlaceState;
 use crate::population::Sex;
+use crate::{BTreeMap, Canonical, CanonicalError, Reader, encode_length};
 
 /// Numbers of women and men employed in a job.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -48,7 +48,7 @@ pub struct Employment {
     /// Paid, producing workers (including harvest-labour workers flagged in `labour`).
     pub workers: u64,
     /// Saved harvest-labour shifts by job id (CK-475 §4.3); always a subset of `sex_jobs`.
-    pub labour: BTreeMap<String, Vec<clientship::LabourShift>>,
+    pub labour: BTreeMap<String, Vec<crate::contract_data::LabourShift>>,
 }
 
 impl Employment {
@@ -151,7 +151,7 @@ impl Employment {
             };
             existing.count = sum;
         } else {
-            shifts.push(clientship::LabourShift {
+            shifts.push(crate::contract_data::LabourShift {
                 contract,
                 sex,
                 remaining_days,
@@ -256,7 +256,7 @@ impl Employment {
     /// Remove every labour shift matching `predicate` and its backing workers atomically.
     pub fn remove_labour_where(
         &mut self,
-        predicate: impl Fn(&clientship::LabourShift) -> bool,
+        predicate: impl Fn(&crate::contract_data::LabourShift) -> bool,
     ) -> Option<u64> {
         let mut next = self.clone();
         let mut total_removed = 0_u64;

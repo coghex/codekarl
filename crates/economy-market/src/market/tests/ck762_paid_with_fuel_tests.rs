@@ -1,9 +1,11 @@
 //! CK-762: a home that sells fuel from under its year is paid by all it wishes for its own home, not only by what its budget pays for.
 
-use super::ck762_fuel_sale_tests::{Homes, alone, fuel_rules, held, homes};
+use super::ck762_fuel_sale_tests::{Homes, alone, fuel_rules, held};
 use super::*;
 use crate::budget::Destination;
 use crate::swap_tests::add_building;
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::fuel_homes::homes;
 
 /// The homes of the first cases, but the seller has nothing above its targets and lacks this much oats.
 fn poor(rules: &Rules, list: Homes<'_>, lack: u64) -> PlaceState {

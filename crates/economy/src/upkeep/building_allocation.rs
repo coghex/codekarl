@@ -148,7 +148,7 @@ pub fn allocate(
         let slot = class_slot(&need.class)
             .ok_or_else(|| missing_data("upkeep.need".into(), "invalid upkeep need"))?;
         if rankings[slot].is_none() {
-            rankings[slot] = Some(crate::fuel::class_ranking(
+            rankings[slot] = Some(crate::rules_data::class_ranking(
                 rules,
                 prices,
                 &need.class,
@@ -258,7 +258,7 @@ pub fn allocate_building(
         let slot = class_slot(&need.class)
             .ok_or_else(|| missing_data("upkeep.need".into(), "invalid upkeep need"))?;
         if rankings[slot].is_none() {
-            rankings[slot] = Some(crate::fuel::class_ranking(
+            rankings[slot] = Some(crate::rules_data::class_ranking(
                 rules,
                 prices,
                 &need.class,

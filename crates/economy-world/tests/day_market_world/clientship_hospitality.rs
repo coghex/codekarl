@@ -380,7 +380,7 @@ fn december_first_render_and_hospitality_share_one_daily_building_allowance() {
         );
         let prices = vec![state.places[0].prices_milli.clone()];
         let mut segments = Vec::new();
-        ck_economy::internal::testing::run_noon_consumption_segments(
+        meals::daily_consumption::run_noon_consumption(
             &rules,
             &mut state,
             dec1,
@@ -393,7 +393,7 @@ fn december_first_render_and_hospitality_share_one_daily_building_allowance() {
         )
         .unwrap();
         assert!(segments[0].reconciles());
-        state.supper.finish_noon(&rules, &state.places).unwrap();
+        finish_noon(&mut state.supper, &rules, &state.places).unwrap();
         assert_eq!(state.places[0].buildings[0].stock[oats], 10 - render_oats);
         let bytes = state.to_bytes().unwrap();
         let mut saved = EconomyState::from_bytes(&bytes).unwrap();
@@ -446,7 +446,7 @@ fn ck622_remote_hospitality_uses_evening_census_and_december_dates() {
             .iter()
             .map(|place| place.prices_milli.clone())
             .collect::<Vec<_>>();
-        let (_, ledger) = ck_economy::internal::testing::run_noon_consumption_segments(
+        let (_, ledger) = meals::daily_consumption::run_noon_consumption(
             &rules,
             &mut state,
             noon,
@@ -460,7 +460,7 @@ fn ck622_remote_hospitality_uses_evening_census_and_december_dates() {
         .unwrap();
         assert_eq!(ledger.kcal_eaten, 0);
         assert_eq!(state.places[0].pops[0].consumption.last_food_eaten, 0);
-        state.supper.finish_noon(&rules, &state.places).unwrap();
+        finish_noon(&mut state.supper, &rules, &state.places).unwrap();
         let evening = Date { hour: 18, ..noon };
         let (meal, segments) = run_supper(&rules, &mut state, evening, &BTreeMap::new()).unwrap();
         let lord = &state.places[0].pops[0].consumption;
@@ -555,7 +555,7 @@ fn a_lord_eats_of_the_fish_that_his_clients_curer_and_helpings_left() {
     let prices = ck_economy::internal::testing::supper_pending_prices(&before);
     let mut again = before.clone();
     let mut serial = Vec::new();
-    ck_economy::internal::testing::run_supper_phase(
+    meals::daily_consumption::run_supper_phase(
         &rules,
         &mut again,
         at(18),

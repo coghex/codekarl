@@ -963,7 +963,7 @@ mod tests {
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
-            boat_wear: crate::boat_wear::BoatWear::default(),
+            boat_wear: ck_economy_consumption::boat_wear::BoatWear::default(),
             paused: false,
             number: 0,
             method,

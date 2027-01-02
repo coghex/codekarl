@@ -1,6 +1,6 @@
 //! Goods that reach a culture (CK-463).
 
-use crate::culture_goods::{Arrival, ArrivalSource, ArrivalTime, CultureGood};
+use crate::state_records::culture::{Arrival, ArrivalSource, ArrivalTime, CultureGood};
 
 pub fn good(known: bool, factor_pm: u16) -> CultureGood {
     CultureGood {

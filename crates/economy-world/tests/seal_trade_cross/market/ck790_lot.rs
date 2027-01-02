@@ -3,8 +3,10 @@
 use ck_economy_market::internal::testing::{NoonGroup, NoonPlace};
 
 use super::ck762_fuel_sale::merchant;
-use crate::fixtures::dairy::{SALT, dairy, worth};
-use crate::fixtures::{CLERGY, PEASANT, good, spare, want};
+use crate::fixtures::dairy::{SALT, worth};
+use crate::fixtures::{CLERGY, PEASANT, good};
+use ck_economy_consumption::fixtures::dairy::dairy;
+use ck_economy_consumption::fixtures::{spare, want};
 
 #[test]
 fn ck790_what_was_sold_is_gone_and_a_visitors_goods_count() {

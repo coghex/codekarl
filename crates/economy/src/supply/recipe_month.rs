@@ -128,7 +128,7 @@ impl RecipeMonth {
 /// Whether a good is no fuel at all, or one the homes burn for heat.
 fn heats_homes_or_no_fuel(rules: &Rules, good: usize) -> bool {
     let good = &rules.goods[good];
-    good.category_supplied("fuel", 1) == 0 || crate::fuel::is_home_fuel(good)
+    good.category_supplied("fuel", 1) == 0 || crate::rules_data::is_home_fuel(good)
 }
 
 impl Gap {

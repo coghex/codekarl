@@ -20,10 +20,10 @@ pub use carcass_and_slaughter::slaughter_pass;
 pub use carcass_and_slaughter::spend_in_hand;
 pub use carcass_and_slaughter::spoil_in_hand;
 
-pub(crate) use morning_allocation::MilkLot;
+pub use morning_allocation::MilkLot;
 pub use morning_allocation::MorningPlan;
 pub use morning_allocation::MorningRecipe;
-pub(crate) use morning_allocation::SharedMorning;
+pub use morning_allocation::SharedMorning;
 pub(crate) use morning_allocation::allocate_shared_morning;
 
 pub use planning_and_recipes::plan;
@@ -40,7 +40,7 @@ pub use rates_milk_and_shear::recipe_credit_rates;
 pub use rates_milk_and_shear::shear_close;
 pub use rates_milk_and_shear::shear_close_with_exact_tools;
 
-pub(crate) use rounding_and_work::CuttingSpeeds;
+pub use rounding_and_work::CuttingSpeeds;
 pub use rounding_and_work::Plan;
 pub use rounding_and_work::Requirement;
 use rounding_and_work::attribute_cut;

@@ -231,7 +231,7 @@ fn ck874_a_food_that_the_home_may_not_take_leaves_the_missing_wish_as_it_was() {
 fn ck874_the_steps_are_reckoned_again_for_the_foods_that_are_bought() {
     let mut rules = crate::fixtures::rules();
     rules.food_near_pm = 83;
-    let [a, b] = ["oats", "barley"].map(|id| crate::fixtures::good(&rules, id));
+    let [a, b] = ["oats", "barley"].map(|id| ck_economy::fixtures::good(&rules, id));
     let place = crate::fixtures::place(&rules, 1);
     let goods = rules.goods.len();
     let mends = |units| {

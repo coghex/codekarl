@@ -9,7 +9,8 @@ use crate::food_energy::{FoodAhead, FoodHistory};
 /// A trip home with iron, or with nothing, gives a household no day to look to (CK-786).
 #[test]
 fn a_load_without_food_leaves_the_plan_as_it_is() {
-    use crate::expedition_tests::{at, hours, the_plan, two_places};
+    use crate::expedition_tests::{at, hours, the_plan};
+    use ck_economy_consumption::fixtures::expeditions::two_places;
     let mut rules = crate::fixtures::herd_rules();
     let mut state = two_places(&mut rules);
     let of = |id: &str| crate::fixtures::good(&rules, id);

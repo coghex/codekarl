@@ -7,23 +7,23 @@ use std::collections::BTreeMap;
 
 use num_bigint::BigInt;
 
-use super::{fuel_holding, fuel_year_target, is_home_fuel};
 pub use crate::ledger_ops::fuel_margin_allows;
 pub use crate::ledger_ops::held;
+#[cfg(test)]
 pub(crate) use crate::ledger_ops::reckon;
 pub use crate::ledger_ops::set_weighed;
 pub(crate) use crate::ledger_ops::spend;
-pub(crate) use crate::ledger_ops::spend_tallow;
-pub(crate) use crate::ledger_ops::within_spare_for;
 pub(crate) use crate::ledger_ops::works_on_spare;
+use crate::ledger_ops::{fuel_holding, fuel_year_target};
+use crate::rules_data::is_home_fuel;
 pub use crate::rules_data::is_zero_procurement_input;
-pub(crate) use crate::rules_data::is_zero_procurement_recipe_input;
 pub use crate::state_records::fuel::LookFuel;
 pub(crate) use crate::state_records::fuel::MorningSpare;
 pub(crate) use crate::state_records::fuel::Reckoning;
 pub use crate::state_records::fuel::Spare;
 pub use crate::state_records::fuel::SpareFuel;
 pub use crate::state_records::fuel::SpareTallow;
+#[cfg(test)]
 pub(crate) use crate::state_records::fuel::Taken;
 use crate::{
     BuildingState, DataError, Method, PlaceState, Rules, contracts::PlaceEstateLocks, missing_data,
@@ -83,7 +83,7 @@ pub(crate) fn homes_have_a_month(
 ///
 /// # Errors
 /// Returns an error for invalid rules, records, prices or stock.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) fn spare_fuel(
     rules: &Rules,
     building: &BuildingState,
@@ -208,8 +208,8 @@ fn spare_tallow_with_claims(
             continue;
         }
         let pop = place.pops.get(owner).ok_or_else(overflow)?;
-        let groups = crate::comfort_groups::comfort_groups(rules, pop, None, prices)?;
-        if let Some(group) = crate::comfort_groups::group_of(&groups, tallow_good)
+        let groups = crate::ledger_ops::comfort::comfort_groups(rules, pop, None, prices)?;
+        if let Some(group) = crate::ledger_ops::comfort::group_of(&groups, tallow_good)
             && let Some(tallow_supply) = group.supply(tallow_good)
         {
             let near = group
@@ -243,7 +243,7 @@ fn spare_tallow_with_claims(
 ///
 /// # Errors
 /// Returns an error for invalid shares, stock, locks, rules or prices.
-pub(crate) fn answer(
+pub fn answer(
     rules: &Rules,
     place: &PlaceState,
     index: usize,

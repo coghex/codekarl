@@ -121,7 +121,9 @@ impl Big {
         matches!(self.0, Repr::Small(0))
     }
 
-    pub(crate) fn from_le_bytes(bytes: &[u8]) -> Self {
+    /// The number of these bytes, the lowest first.
+    #[must_use]
+    pub fn from_le_bytes(bytes: &[u8]) -> Self {
         let len = bytes.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
         if len <= 16 {
             let mut buf = [0_u8; 16];

@@ -1,6 +1,7 @@
 //! Tests for fuel opening.
 
 use super::*;
+use ck_economy_consumption::internal::opening::building_supply_protection;
 
 #[test]
 fn fuel_sale_protects_inputs_without_a_building_reserve() {

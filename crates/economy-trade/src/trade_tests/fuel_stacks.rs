@@ -2,12 +2,11 @@
 
 use ck_sim::{Canonical as _, Reader};
 
-use crate::fixtures::{
-    self,
-    fuel_stacks::{made, make, stack_rules, turf_farm},
-    good,
-};
+use crate::fixtures;
+use crate::fixtures::fuel_stacks::{made, stack_rules, turf_farm};
+use crate::fixtures::good;
 use crate::{EconomyState, validate_trade_state};
+use ck_economy_consumption::fixtures::fuel_stacks::make;
 
 #[test]
 fn turf_nobody_has_room_for_stays_at_the_farm_outside_the_months_make() {

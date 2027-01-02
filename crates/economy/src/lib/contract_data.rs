@@ -5,8 +5,6 @@ pub(crate) mod schedules;
 
 #[path = "contract_data/book.rs"]
 pub(crate) mod book;
-#[path = "contract_data/draws.rs"]
-pub(crate) mod draws;
 #[path = "contract_data/kinds.rs"]
 pub(crate) mod kinds;
 #[path = "contract_data/locks.rs"]

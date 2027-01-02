@@ -59,6 +59,7 @@ fn ck517_cheese_from_made_bought_or_granted_milk_credits_only_the_milk() {
             settle_overflow_tracked(
                 &rules,
                 &ck_economy::internal::food_plan::AlmsDay::default(),
+                &ck_economy::internal::stores::LiveCaps,
                 &mut place.pops,
                 &mut place.buildings,
                 0,

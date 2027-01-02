@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::herd_condition::Condition;
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, want};
 
 fn stands(place: &mut PlaceState, farm: usize, species: usize, points: u32) {
     let condition = Condition {

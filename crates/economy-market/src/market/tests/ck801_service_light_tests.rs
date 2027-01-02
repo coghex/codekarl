@@ -1,9 +1,12 @@
 //! CK-801: after the repairs, a household pays for the light of its church from what it has over.
 
 use super::*;
-use crate::fixtures::{place, set_price, settle_the_rest};
+use crate::fixtures::{place, set_price};
 use crate::market::repair_orders::extra_demand;
 use crate::swap_tests::{add_building, own, small};
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::settle_the_rest;
+use ck_economy_consumption::fixtures::{spare, want};
 
 const TALLOW: &str = "tallow";
 const WAX: &str = "beeswax";

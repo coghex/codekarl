@@ -18,7 +18,8 @@ fn pop(workers: u64, dependents: u64, mean: i64) -> PopState {
         condition_states: None,
         cell_weights: ck_economy::weight::CellWeights::default(),
         cold_state: ck_economy::cold::ColdState::default(),
-        clothing_state: ck_economy::clothing::ClothingState::default(),
+        clothing_state:
+            ck_economy::internal::consumption::state_records::body::ClothingState::default(),
         disease_state: ck_economy::disease::DiseaseStates::default(),
         death_plans: ck_economy::deaths::DeathPlans::default(),
         demography: ck_economy::deaths::DemographyCounters::default(),
@@ -208,6 +209,34 @@ fn a_source_that_cannot_write_the_pops_refuses_a_marriage_between_two_pops_but_n
     ));
 }
 
+/// The goods of those who move, where nobody does.
+#[derive(Debug)]
+struct NobodyMoves;
+
+impl ck_economy::MovedAssets for NobodyMoves {
+    fn carry_last_person_assets(
+        &self,
+        _: &mut EconomyState,
+        _: &Rules,
+        _: (&str, usize),
+        _: (&str, usize),
+        _: ck_economy::staged_assets::Snapshot,
+    ) -> Result<(), ck_economy::DataError> {
+        unreachable!("a death moves nobody")
+    }
+
+    fn carry_unfinished_load(
+        &self,
+        _: &mut EconomyState,
+        _: &Rules,
+        _: (&str, usize),
+        _: (&str, usize),
+        _: u64,
+    ) -> Result<(), ck_economy::DataError> {
+        unreachable!("a death moves nobody")
+    }
+}
+
 #[test]
 fn a_ledger_with_rules_ends_the_waiting_jobs_of_a_pop_whose_last_character_dies() {
     let rules = ck_economy::fixtures::shipped();
@@ -229,7 +258,7 @@ fn a_ledger_with_rules_ends_the_waiting_jobs_of_a_pop_whose_last_character_dies(
     assert_ne!(state.places[0].pops[0].stock, stock, "the job holds goods");
     validate_trade_state_at(&rules, &state, 0).unwrap();
     Ledger::new(&mut state)
-        .with_economy_rules(&rules)
+        .with_economy_rules(&rules, &NobodyMoves)
         .remove_head_person(&locator, false, man, "age")
         .unwrap();
     assert!(state.places[0].trade.jobs.is_empty());

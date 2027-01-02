@@ -1,8 +1,9 @@
 //! Whole-day fuel-floor test (moved from `ck-economy` in CK-924).
 
+use ck_economy_consumption::fixtures::settle_the_rest;
 use std::collections::BTreeMap;
 
-use ck_economy::internal::testing::fuel_floors;
+use ck_economy_consumption::internal::testing::fuel_floors;
 use ck_economy_market::internal::testing::run_lone_group_market;
 
 use super::*;

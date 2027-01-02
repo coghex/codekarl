@@ -2,10 +2,10 @@
 
 use super::chain_support::{FarmOf, method_at, place_of};
 use super::chains::coast;
-use super::fresh_food::{made, people};
 use super::*;
 use crate::start_formulas::YEAR_KCAL;
 use crate::tests::good_at;
+use ck_economy_consumption::fixtures::fresh_food::{made, people};
 
 /// The kcal the people of a place eat of so much, less what work uses up.
 fn eaten(eaters: &Eaters, made: &[&[Fraction]], used: &[u128]) -> u128 {

@@ -41,7 +41,6 @@ pub use cargo_and_pace::max_fitting;
 pub use cargo_and_pace::pace_of;
 pub use cargo_and_pace::room_for_more;
 pub use cargo_and_pace::species_of;
-pub(crate) use cargo_and_pace::unit_load;
 pub(crate) use cargo_and_pace::vehicle_pace;
 pub use state_and_encoding::PanelMetrics;
 

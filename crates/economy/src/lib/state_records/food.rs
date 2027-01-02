@@ -3,7 +3,10 @@
 use crate::contracts::{PlaceEstateLocks, Resource};
 use crate::core_errors::DataError;
 use crate::economy_state::PlaceState;
+use crate::food_energy::FoodEnergyRules;
+use crate::population::{Sex, Stage};
 use crate::rules_data::missing_data;
+use crate::state_records::body::{Activity, nearest};
 use crate::state_records::spoilage::moved_remainder;
 use ck_sim::exact_ratio::ExactRatio;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -12,12 +15,15 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FoodLots {
     pops: usize,
-    pub(crate) goods: usize,
-    pub(crate) units: Vec<u64>,
+    /// How many goods the rules have.
+    pub goods: usize,
+    /// The units, in the order of [`FoodLots::at`].
+    pub units: Vec<u64>,
 }
 
 impl FoodLots {
-    pub(crate) fn empty(place: &PlaceState, goods: usize) -> Self {
+    /// Lots of this size with nothing in them.
+    pub fn empty(place: &PlaceState, goods: usize) -> Self {
         let pops = place.pops.len();
         Self {
             pops,
@@ -26,7 +32,9 @@ impl FoodLots {
         }
     }
 
-    pub(crate) fn at(&self, building: usize, pop: usize, good: usize) -> usize {
+    /// Where the units of a household stand.
+    #[must_use]
+    pub fn at(&self, building: usize, pop: usize, good: usize) -> usize {
         (building * self.pops + pop) * self.goods + good
     }
 
@@ -38,7 +46,7 @@ impl FoodLots {
     }
 
     /// All the units of a food in a building that are divided.
-    pub(crate) fn free(&self, building: usize, good: usize) -> Option<u64> {
+    pub fn free(&self, building: usize, good: usize) -> Option<u64> {
         let mut lots = (0..self.pops).map(|pop| self.of(building, pop, good));
         lots.try_fold(0_u64, u64::checked_add)
     }
@@ -61,7 +69,9 @@ impl FoodLots {
         Ok(())
     }
 
-    pub(crate) fn buildings(&self) -> usize {
+    /// How many buildings they cover.
+    #[must_use]
+    pub fn buildings(&self) -> usize {
         self.units
             .len()
             .checked_div(self.pops * self.goods)
@@ -153,22 +163,27 @@ pub enum AlmsDay {
 
 /// Kcal that a home lacks on some days on end, evenly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Lack {
+pub struct Lack {
     /// The first of the days, counted from today as 0.
-    pub(crate) from: u64,
-    pub(crate) days: u64,
-    pub(crate) kcal: u128,
+    pub from: u64,
+    /// How many days it lasts.
+    pub days: u64,
+    /// What is lacking on all of them together.
+    pub kcal: u128,
     /// Whether it is food to pay out before the meals. Nobody goes hungry for what is not paid.
-    pub(crate) pays: bool,
+    pub pays: bool,
 }
 
 impl Lack {
-    pub(crate) fn by(&self, days: u64) -> Option<u128> {
+    /// What is lacking by the end of the first `days` days.
+    #[must_use]
+    pub fn by(&self, days: u64) -> Option<u128> {
         Some(self.kcal.checked_mul(days.into())? / u128::from(self.days))
     }
 
     /// The first `days` days and the rest, each without one that lacks nothing.
-    pub(crate) fn split(self, days: u64) -> Option<[Option<Self>; 2]> {
+    #[must_use]
+    pub fn split(self, days: u64) -> Option<[Option<Self>; 2]> {
         let days = days.min(self.days);
         let before = self.by(days)?;
         let part = |from, days, kcal| {
@@ -188,38 +203,42 @@ impl Lack {
 
 /// Whole units of a food in one place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Lot {
-    pub(crate) units: u64,
+pub struct Lot {
+    /// The whole units.
+    pub units: u64,
     /// The kcal of a unit.
-    pub(crate) value: u64,
+    pub value: u64,
     /// The losses that have not yet made a whole unit, in millionths of a unit, and what it loses a day, in millionths.
-    pub(crate) wear: Wear,
+    pub wear: Wear,
     /// The same where less may be lost than is reckoned with: in a share of what lies together with other people's, nobody knows whose unit
     /// goes first. It is the same as `wear` where there is nothing to doubt.
-    pub(crate) least: Wear,
+    pub least: Wear,
     /// Whether the first unit that is lost of what lies together may be one of these, however few of them stay.
-    pub(crate) first: bool,
+    pub first: bool,
     /// What an opened unit loses a day at home, in millionths.
-    pub(crate) open_rate: u32,
+    pub open_rate: u32,
     /// The first day whose meals can use it, counted from today as 0.
-    pub(crate) from: u64,
+    pub from: u64,
     /// Whether it still loses once before the meals of that day.
-    pub(crate) early: bool,
+    pub early: bool,
 }
 
 /// How a store loses food.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Wear {
-    pub(crate) lost: u128,
-    pub(crate) rate: u32,
+pub struct Wear {
+    /// The losses that have not yet made a whole unit, in millionths of a unit.
+    pub lost: u128,
+    /// What a unit loses a day, in millionths.
+    pub rate: u32,
     /// Units that lie there too and are not the home's to eat. They lose with its own, and it is the home's that go.
-    pub(crate) beside: u64,
+    pub beside: u64,
 }
 
 impl Wear {
     /// The most that can be left of the losses begun when only so many of the units stay. What leaves takes its part along, rounded down each
     /// time, so that each unit may leave a millionth too much behind.
-    pub(crate) fn left(self, units: u64, stay: u64) -> Option<Self> {
+    #[must_use]
+    pub fn left(self, units: u64, stay: u64) -> Option<Self> {
         let leave = units.checked_sub(stay)?;
         let lies = units.checked_add(self.beside)?;
         let gone = moved_remainder(lies, self.lost, leave)?;
@@ -243,7 +262,8 @@ impl Wear {
 
 impl Lot {
     /// A lot whose losses are known.
-    pub(crate) const fn sure(units: u64, value: u64, wear: Wear, open_rate: u32) -> Self {
+    #[must_use]
+    pub const fn sure(units: u64, value: u64, wear: Wear, open_rate: u32) -> Self {
         Self {
             units,
             value,
@@ -257,7 +277,8 @@ impl Lot {
     }
 
     /// The same lot when only so many of its units are there.
-    pub(crate) fn left(&self, units: u64) -> Option<Self> {
+    #[must_use]
+    pub fn left(&self, units: u64) -> Option<Self> {
         Some(Self {
             units,
             wear: self.wear.left(self.units, units)?,
@@ -290,25 +311,22 @@ impl Lot {
 
 /// What a home keeps of its lots.
 #[derive(Clone, Debug)]
-pub(crate) struct Hold {
+pub struct Hold {
     /// The whole units of each lot.
-    pub(crate) units: Vec<u64>,
+    pub units: Vec<u64>,
     /// What it lacks with all of them, the earliest first.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "only tests ask what stays uncovered")
-    )]
-    pub(crate) lacks: Vec<Lack>,
+    pub lacks: Vec<Lack>,
 }
 
 /// Days on end on which the same food comes in every day, after what comes on the first of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Run {
-    pub(crate) days: u64,
+pub struct Run {
+    /// How many days it lasts.
+    pub days: u64,
     /// Net kcal that are there before the meals of the first day.
-    pub(crate) first: i128,
+    pub first: i128,
     /// Net kcal that come in evenly over all the days.
-    pub(crate) spread: i128,
+    pub spread: i128,
 }
 
 impl Run {
@@ -337,11 +355,11 @@ impl Run {
 
 /// The coming days of a home, in order from today.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Runs(pub(crate) Vec<Run>);
+pub struct Runs(pub Vec<Run>);
 
 impl Runs {
     /// Leaves out what comes after the first `days` days.
-    pub(crate) fn end_after(&mut self, days: u64) -> Option<()> {
+    pub fn end_after(&mut self, days: u64) -> Option<()> {
         let mut left = days;
         let mut runs = Vec::with_capacity(self.0.len());
         for run in self.0.drain(..) {
@@ -361,7 +379,7 @@ impl Runs {
     }
 
     /// Adds food that is there before the meals of `day`. Food that comes after the last day is of no use here.
-    pub(crate) fn add(&mut self, day: u64, kcal: i128) -> Option<()> {
+    pub fn add(&mut self, day: u64, kcal: i128) -> Option<()> {
         let mut from = 0_u64;
         for at in 0..self.0.len() {
             let run = self.0[at];
@@ -385,7 +403,8 @@ impl Runs {
 
     /// What a home that burns `burn` a day lacks when it eats only what comes in, and pays out what goes out, the earliest first. What a
     /// full day leaves is carried on. Of today's meals it has already eaten `spent`.
-    pub(crate) fn lacks(&self, burn: u64, spent: u64) -> Option<Vec<Lack>> {
+    #[must_use]
+    pub fn lacks(&self, burn: u64, spent: u64) -> Option<Vec<Lack>> {
         let mut runs = self.0.clone();
         if let Some(today) = runs.first().copied().filter(|run| run.days > 1) {
             let (today, rest) = today.split(1)?;
@@ -440,37 +459,39 @@ impl Runs {
 
 /// Food of one good that lies in one place, or that comes to a home at one time. Losses are in millionths of a kcal.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Part {
-    pub(crate) kcal: u128,
+pub struct Part {
+    /// The food, in kcal.
+    pub kcal: u128,
     /// The losses that the place has begun. They may take food from the first noon on.
-    pub(crate) begun: u128,
+    pub begun: u128,
     /// The most that it loses at a noon, in millionths.
-    pub(crate) rate: u32,
+    pub rate: u32,
     /// The kcal that lie with it and are not for the home.
-    pub(crate) beside: u128,
+    pub beside: u128,
     /// The first day whose meals can use it, counted from today as 0.
-    pub(crate) from: u64,
+    pub from: u64,
     /// Whether a noon comes before the meals of that day.
-    pub(crate) early: bool,
+    pub early: bool,
     /// Whether nothing more is laid in there. All that it loses is then no more than what the home has there.
-    pub(crate) closed: bool,
+    pub closed: bool,
 }
 
 /// All the food of one good that a home has or gets.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Food {
-    pub(crate) good: usize,
+pub struct Food {
+    /// The index of the good.
+    pub good: usize,
     /// The kcal of a unit.
-    pub(crate) unit: u64,
+    pub unit: u64,
     /// What the good loses a day at home, in millionths.
-    pub(crate) rate: u32,
+    pub rate: u32,
     /// Its parts by the day on which they come.
-    pub(crate) parts: Vec<Part>,
+    pub parts: Vec<Part>,
 }
 
 impl Food {
     /// What is there today, in kcal.
-    pub(crate) fn today(&self) -> Option<u128> {
+    pub fn today(&self) -> Option<u128> {
         let parts = self.parts.iter().filter(|part| part.from == 0);
         parts.map(|part| part.kcal).try_fold(0, u128::checked_add)
     }
@@ -493,29 +514,35 @@ pub struct MilledBefore {
 
 /// Deliveries that were accepted on a day.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Work {
+pub struct Work {
     /// The day from which the deliveries count their days, as days of the calendar.
-    pub(crate) day: u64,
-    pub(crate) deliveries: Vec<Delivery>,
-    pub(crate) milled: Vec<MilledBefore>,
+    pub day: u64,
+    /// The deliveries.
+    pub deliveries: Vec<Delivery>,
+    /// The flour of the food history for which they stand.
+    pub milled: Vec<MilledBefore>,
 }
 
 /// The deliveries of one home, their days counted from today, and the flour of its food history for which they stand.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct HomeWork {
-    pub(crate) deliveries: Vec<Delivery>,
-    pub(crate) milled: Vec<MilledBefore>,
+pub struct HomeWork {
+    /// The deliveries.
+    pub deliveries: Vec<Delivery>,
+    /// The flour of the history that gives way to them.
+    pub milled: Vec<MilledBefore>,
 }
 
 /// The plans and the lots of a place as they were last asked for. Each is used again only while all that it is made of is the same.
 #[derive(Debug, Default)]
-pub(crate) struct Seen {
-    pub(crate) homes: std::collections::BTreeMap<usize, Vec<Arc<HomePlan>>>,
-    pub(crate) lots: Option<(Box<PlaceState>, Arc<PlaceEstateLocks>, Arc<FoodLots>)>,
+pub struct Seen {
+    /// The plans by home, at most [`SEEN`] of each.
+    pub homes: std::collections::BTreeMap<usize, Vec<Arc<HomePlan>>>,
+    /// The lots, with the place and the locks that they were made of.
+    pub lots: Option<(Box<PlaceState>, Arc<PlaceEstateLocks>, Arc<FoodLots>)>,
 }
 
 /// The plans of a home that are remembered: as it stands, with and without what lies in the buildings, and once goods have been drawn.
-pub(crate) const SEEN: usize = 4;
+pub const SEEN: usize = 4;
 
 /// What a place knows of its food today. It is a view of other records and is not saved: the supper is told again when a game is loaded, and
 /// whoever plans the work owns its records, saves them, and has them accepted again.
@@ -523,11 +550,12 @@ pub(crate) const SEEN: usize = 4;
 pub struct FoodDay {
     /// The hour of the last supper.
     pub(crate) supper: Option<u64>,
-    pub(crate) work: Option<Arc<Work>>,
+    /// The deliveries that were accepted for the place.
+    pub work: Option<Arc<Work>>,
     /// What estates and the workers' parts held in the place when it was last told.
-    pub(crate) locks: Arc<PlaceEstateLocks>,
+    pub locks: Arc<PlaceEstateLocks>,
     /// Whether this is a view of the place without all that.
-    pub(crate) apart: bool,
+    pub apart: bool,
     seen: Mutex<Seen>,
 }
 
@@ -553,25 +581,27 @@ impl PartialEq for FoodDay {
 
 impl Eq for FoodDay {}
 
-pub(crate) const fn day_of(hours: u64) -> u64 {
+/// The day of an hour of the game.
+#[must_use]
+pub const fn day_of(hours: u64) -> u64 {
     hours / 24
 }
 
 impl FoodDay {
     /// Whether any flour is on its way.
-    pub(crate) const fn has_work(&self) -> bool {
+    pub const fn has_work(&self) -> bool {
         self.work.is_some()
     }
 
     /// Whether today's supper is over.
-    pub(crate) fn supper_is_over(&self, now: ck_sim::GameTime) -> bool {
+    pub fn supper_is_over(&self, now: ck_sim::GameTime) -> bool {
         self.supper
             .is_some_and(|hour| day_of(hour) == day_of(now.hours()))
     }
 
     /// The deliveries that were accepted and are still to come, their days counted from today. Which of them find their grain as the place
     /// stands now, the plans of the homes say.
-    pub(crate) fn deliveries(&self, now: ck_sim::GameTime) -> impl Iterator<Item = Delivery> + '_ {
+    pub fn deliveries(&self, now: ck_sim::GameTime) -> impl Iterator<Item = Delivery> + '_ {
         let passed = self
             .work
             .as_ref()
@@ -584,7 +614,7 @@ impl FoodDay {
     }
 
     /// What was accepted for one home.
-    pub(crate) fn work_for(&self, now: ck_sim::GameTime, pop: usize) -> HomeWork {
+    pub fn work_for(&self, now: ck_sim::GameTime, pop: usize) -> HomeWork {
         let Some(work) = &self.work else {
             return HomeWork::default();
         };
@@ -596,23 +626,24 @@ impl FoodDay {
         }
     }
 
-    pub(crate) fn seen(&self) -> MutexGuard<'_, Seen> {
+    /// The plans and the lots that are remembered.
+    pub fn seen(&self) -> MutexGuard<'_, Seen> {
         // What is remembered is whole at every moment.
         self.seen.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// What estates and workers held in the place when it was last told. None in a view that lacks it already.
-    pub(crate) fn holds(&self) -> Option<&PlaceEstateLocks> {
+    pub fn holds(&self) -> Option<&PlaceEstateLocks> {
         (!self.apart).then_some(&*self.locks)
     }
 
     /// Whether this is the day of a view that lacks what estates hold.
-    pub(crate) const fn is_apart(&self) -> bool {
+    pub const fn is_apart(&self) -> bool {
         self.apart
     }
 
     /// The units of a good that a view of the place leaves out of a building though they lie there.
-    pub(crate) fn apart(&self, building: usize, good: usize) -> u64 {
+    pub fn apart(&self, building: usize, good: usize) -> u64 {
         let good = u32::try_from(good).ok().filter(|_| self.apart);
         good.map_or(0, |good| {
             taken_by(|all| {
@@ -623,7 +654,7 @@ impl FoodDay {
     }
 
     /// Of `stock` units in a home's own store or account those that are free, and those that lie there for an estate.
-    pub(crate) fn free(&self, pop: usize, at: GrainPlace, good: usize, stock: u64) -> (u64, u64) {
+    pub fn free(&self, pop: usize, at: GrainPlace, good: usize, stock: u64) -> (u64, u64) {
         let held = taken_by(|all| match at {
             GrainPlace::Store => self.locks.personal_available(pop, good, all),
             GrainPlace::Account(house) => self.locks.account_available(house, pop, good, all),
@@ -638,7 +669,7 @@ impl FoodDay {
     }
 
     /// Tells it what estates and workers hold in its place.
-    pub(crate) fn tell_locks(&mut self, locks: PlaceEstateLocks) {
+    pub fn tell_locks(&mut self, locks: PlaceEstateLocks) {
         self.locks = Arc::new(locks);
     }
 
@@ -656,10 +687,13 @@ pub(crate) fn taken_by(free: impl Fn(u64) -> Option<u64>) -> u64 {
 
 /// A lot of food of the home, and what of it is already on its way to a mill.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Source {
-    pub(crate) at: GrainSource,
-    pub(crate) lot: Lot,
-    pub(crate) claimed: ExactRatio,
+pub struct Source {
+    /// Where it lies.
+    pub at: GrainSource,
+    /// The whole lot.
+    pub lot: Lot,
+    /// What of it is claimed for a mill, in units.
+    pub claimed: ExactRatio,
 }
 
 impl Source {
@@ -669,35 +703,38 @@ impl Source {
     }
 
     /// The lot without the units that claims have begun. They lie there and lose until the mill takes them.
-    pub(crate) fn left(&self) -> Option<Lot> {
+    #[must_use]
+    pub fn left(&self) -> Option<Lot> {
         self.lot.without(self.begun()?)
     }
 }
 
 /// All that a home's plan is made of. Two states of a place in which these are the same have the same plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Facts {
-    pub(crate) burn: u64,
+pub struct Facts {
+    /// What the home burns a day, in kcal.
+    pub burn: u64,
     /// What it has eaten today of its burn.
-    pub(crate) spent: u64,
+    pub spent: u64,
     /// The days to the end of the harvest month.
-    pub(crate) harvest: u64,
+    pub harvest: u64,
     /// The days of the whole plan.
-    pub(crate) days: u64,
+    pub days: u64,
     /// What comes in and goes out by day without the flour of the deliveries, if all of them come.
-    pub(crate) runs: Runs,
+    pub runs: Runs,
     /// All the food that is ready to eat, by good.
-    pub(crate) ready: Vec<Food>,
+    pub ready: Vec<Food>,
     /// The kcal of it in its own store and accounts, opened food included, as whoever counts them in this place finds them. Where the place
     /// still has what estates hold there, that is among them.
-    pub(crate) own: u128,
+    pub own: u128,
     /// What last resorts have left of their bushels, by good. Only the next last resort may eat it, and it eats it first (CK-895).
-    pub(crate) opened: Vec<Food>,
+    pub opened: Vec<Food>,
     /// Its unmilled grain. Nothing of it is claimed yet.
-    pub(crate) sources: Vec<Source>,
+    pub sources: Vec<Source>,
     /// The deliveries that it was promised, and the flour that each would bring.
-    pub(crate) work: HomeWork,
-    pub(crate) flour: Vec<Food>,
+    pub work: HomeWork,
+    /// The flour of the deliveries, by good.
+    pub flour: Vec<Food>,
 }
 
 /// The food plan of one home from today for the twelve months to come. Only what it keeps for its last resort ends with the harvest month.
@@ -707,26 +744,30 @@ pub(crate) struct Facts {
 /// alms, the tools and the free grain.
 #[derive(Clone, Debug)]
 pub struct HomePlan {
-    pub(crate) facts: Facts,
-    pub(crate) sources: Vec<Source>,
+    /// What the plan is made of.
+    pub facts: Facts,
+    /// Its unmilled grain by where it lies.
+    pub sources: Vec<Source>,
     /// The deliveries that stand, and the flour of the history that gives way to them.
-    pub(crate) work: HomeWork,
+    pub work: HomeWork,
     /// Its ready food and their flour, in the order in which they are eaten.
-    pub(crate) foods: Vec<Food>,
+    pub foods: Vec<Food>,
     /// What the food that comes in leaves it lacking on all the days of the plan.
-    pub(crate) lacks: Vec<Lack>,
+    pub lacks: Vec<Lack>,
     /// The meals that its ordinary food leaves out on them.
-    pub(crate) missing: Vec<Lack>,
-    pub(crate) held: OnceLock<Hold>,
+    pub missing: Vec<Lack>,
+    /// What the home keeps of that grain, worked out when it is first asked for.
+    pub held: OnceLock<Hold>,
 }
 
 impl HomePlan {
-    pub(crate) const fn facts(&self) -> &Facts {
+    /// What the plan is made of.
+    pub const fn facts(&self) -> &Facts {
         &self.facts
     }
 
     /// The deliveries that stand.
-    pub(crate) const fn work(&self) -> &HomeWork {
+    pub const fn work(&self) -> &HomeWork {
         &self.work
     }
 }
@@ -734,9 +775,10 @@ impl HomePlan {
 /// The whole units of unmilled grain that a home keeps, by where they lie. Nothing else may take them. Empty where no grain must be milled.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Kept {
-    pub(crate) rows: Vec<(GrainPlace, usize, u64)>,
+    /// The place, the good and the units.
+    pub rows: Vec<(GrainPlace, usize, u64)>,
     /// Those of them for its last resort that it may still give for ready food, in the same exchange alone (CK-895).
-    pub(crate) for_food: Vec<(GrainPlace, usize, u64)>,
+    pub for_food: Vec<(GrainPlace, usize, u64)>,
 }
 
 impl Kept {
@@ -750,7 +792,7 @@ impl Kept {
     }
 
     /// What is kept in the buildings, by building and good.
-    pub(crate) fn in_buildings(&self) -> impl Iterator<Item = (usize, usize, u64)> + '_ {
+    pub fn in_buildings(&self) -> impl Iterator<Item = (usize, usize, u64)> + '_ {
         self.rows.iter().filter_map(|&(at, good, units)| match at {
             GrainPlace::Share(building) => Some((building, good, units)),
             _ => None,
@@ -785,4 +827,68 @@ impl Kept {
         self.for_food[given].2 = still;
         Some(())
     }
+}
+
+/// What a person burns in a day, in whole kcal (CK-538 rule 12): `(slope / 10 x kg + intercept) x basal_pm / 1000 +
+/// (MET - 1) x kg x hours` on the person's weight in grams, with the job's activity kept as its whole sum over its
+/// whole count of places and rounded once.
+#[must_use]
+pub fn daily_burn(
+    rules: &FoodEnergyRules,
+    stage: Stage,
+    sex: Sex,
+    grams: i64,
+    activity: Activity,
+    hours: u32,
+) -> Option<i64> {
+    if !rules.valid() || grams < 0 || activity.places == 0 || activity.sum < activity.places {
+        return None;
+    }
+    let age = match stage {
+        Stage::Infant => return None,
+        Stage::Child => 0,
+        Stage::Adult | Stage::Disabled => 1,
+        Stage::Elder => 2,
+    };
+    let sex_index = usize::from(sex == Sex::Woman);
+    let [slope, intercept] = rules.basal[age][sex_index];
+    let grams = i128::from(grams);
+    let places = i128::from(activity.places);
+    let basal = (i128::from(slope)
+        .checked_mul(grams)?
+        .checked_add(i128::from(intercept) * 10_000)?)
+    .checked_mul(i128::from(rules.basal_pm))?
+    .checked_mul(places)?;
+    let work = (i128::from(activity.sum) - places)
+        .checked_mul(grams)?
+        .checked_mul(i128::from(hours))?
+        .checked_mul(10_000)?;
+    i64::try_from(nearest(
+        basal.checked_add(work)?,
+        10_000_000_i128.checked_mul(places)?,
+    )?)
+    .ok()
+}
+
+/// The days that a home must be able to eat in full not to need alms.
+pub const DAYS: u64 = 60;
+
+/// Whether a home with this much food ready and this daily burn lacks a meal of the coming sixty days.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub(crate) fn in_need(
+    alms: &AlmsDay,
+    index: usize,
+    food: u128,
+    burn: u128,
+) -> Result<bool, DataError> {
+    let held = food / burn < u128::from(DAYS);
+    let AlmsDay::Dated(lines) = alms else {
+        return Ok(held);
+    };
+    let line = lines
+        .get(index)
+        .ok_or_else(|| missing_data("alms.food".into(), "invalid food ahead"))?;
+    Ok(line.map_or(held, |line| food < line))
 }

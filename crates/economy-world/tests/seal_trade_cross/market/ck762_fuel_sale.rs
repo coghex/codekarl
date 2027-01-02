@@ -5,9 +5,11 @@ use ck_economy_market::internal::testing::{NoonOutcome, NoonVisit};
 use crate::Rules;
 use crate::TradeOrders as _;
 use crate::common::tick;
-use crate::fixtures::expeditions::{at, hours, the_plan, two_places};
-use crate::fixtures::fuel_homes::{Homes, fuel_rules, held, homes};
+use crate::fixtures::expeditions::{at, hours, the_plan};
+use crate::fixtures::fuel_homes::{Homes, fuel_rules, held};
 use crate::fixtures::{PEASANT, good, herd_rules};
+use ck_economy_consumption::fixtures::expeditions::two_places;
+use ck_economy_consumption::fixtures::fuel_homes::homes;
 
 /// A merchant with oats who wants ten loads of hardwood and has five.
 pub(super) fn merchant(rules: &Rules) -> NoonVisit {

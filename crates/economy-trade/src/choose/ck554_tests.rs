@@ -6,11 +6,10 @@ use super::evaluation::{JourneyCache, Timing};
 use super::trade_looks::{DestinationEvents, DestinationOutcome};
 use super::*;
 use crate::expedition::{Delays, room_for_more};
-use crate::fixtures::{
-    CLERGY, PEASANT, dest_place, good, home_place, rules_with, seed_planning_cells, spare, world,
-};
+use crate::fixtures::{CLERGY, PEASANT, good, rules_with, seed_planning_cells, world};
 use crate::fixtures::{account, add_building, own, storehouse};
 use crate::home_goods::HomeParts;
+use ck_economy_consumption::fixtures::{dest_place, home_place, spare};
 
 /// Where the monks' units of each good come from when so many are drawn.
 fn drawn_from(place: &PlaceState, units: &[u64]) -> Vec<HomeParts> {
@@ -238,7 +237,7 @@ fn outgoing_age_matches_the_original_draw_from_each_stock_source() {
     for source in ["personal", "account", "owned building"] {
         let mut home = crate::fixtures::place(&rules, 2);
         let stock = if source == "owned building" {
-            crate::fixtures::target(&rules, &home, CLERGY, "white_fish") + 12
+            ck_economy_consumption::fixtures::target(&rules, &home, CLERGY, "white_fish") + 12
         } else {
             12
         };
@@ -432,7 +431,8 @@ fn preview_take_ages_matches_reference_on_mixed_food_and_failure_paths() {
         .entry(trade::convert(CLERGY))
         .or_default()
         .set(key, 2_000_000);
-    let building_stock = crate::fixtures::target(&rules, &home, CLERGY, "white_fish") + 100;
+    let building_stock =
+        ck_economy_consumption::fixtures::target(&rules, &home, CLERGY, "white_fish") + 100;
     let farm = add_building(&rules, &mut home, "monastery", 1);
     own(&mut home, farm, CLERGY, 1);
     home.buildings[farm].stock[fish] = building_stock;
@@ -585,7 +585,8 @@ fn preview_take_ages_matches_reference_on_mixed_food_and_failure_paths() {
         .pops[PEASANT][fish] = 1;
     let farm = add_building(&rules, &mut locked_house, "monastery", 1);
     own(&mut locked_house, farm, CLERGY, 1);
-    let barn_fish = crate::fixtures::target(&rules, &locked_house, CLERGY, "white_fish") + 100;
+    let barn_fish =
+        ck_economy_consumption::fixtures::target(&rules, &locked_house, CLERGY, "white_fish") + 100;
     locked_house.buildings[farm].stock[fish] = barn_fish;
     locked_house.buildings[farm]
         .recipe_state
@@ -1399,7 +1400,7 @@ fn preview_take_ages_matches_reference_with_cultured_diet_and_nutrient_shortage(
 
     let build_state = |personal_days: u64, account_days: u64| {
         let mut home = crate::fixtures::place(&rules, 2);
-        let burn = crate::food_energy::household_burn(&rules, &home, CLERGY)
+        let burn = ck_economy_consumption::food_energy::household_burn(&rules, &home, CLERGY)
             .unwrap()
             .total;
         let oats_day = burn.div_ceil(rules.goods[oats].kcal);
@@ -1660,12 +1661,16 @@ fn preview_take_ages_matches_reference_with_cultured_diet_and_nutrient_shortage(
         .unwrap();
     crate::expedition_tests::tick(&rules, &mut state_c, crate::expedition_tests::at(10, 5));
     assert_eq!(
-        crate::food_energy::household_burn(&rules, &state_c.places[0], CLERGY)
+        ck_economy_consumption::food_energy::household_burn(&rules, &state_c.places[0], CLERGY)
             .unwrap()
             .total,
         0
     );
-    assert!(crate::food_energy::all_home_burn(&rules, &state_c.places[0], CLERGY).unwrap() > 0);
+    assert!(
+        ck_economy_consumption::food_energy::all_home_burn(&rules, &state_c.places[0], CLERGY)
+            .unwrap()
+            > 0
+    );
     // Keep personal cow_cheese below the 60-day return dairy reserve (~38 units for 2 adults)
     // so deducting 20 personal cow_cheese increases the barn sheep_cheese hold by ~20 units.
     state_c.places[0].pops[CLERGY].stock[cow_cheese] = 20;
@@ -1774,7 +1779,8 @@ fn opening_forecast_with_malformed_vehicle_and_nonempty_locks_avoids_supply_init
         .set(key, 20_u128 * 300_000);
     let farm = add_building(&rules, &mut home, "monastery", 1);
     own(&mut home, farm, CLERGY, 1);
-    let building_stock = crate::fixtures::target(&rules, &home, CLERGY, "white_fish") + 100;
+    let building_stock =
+        ck_economy_consumption::fixtures::target(&rules, &home, CLERGY, "white_fish") + 100;
     home.buildings[farm].stock[fish] = building_stock;
     home.buildings[farm]
         .recipe_state

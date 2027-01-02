@@ -135,7 +135,7 @@ impl Fixture {
         empty.cells = Population::default();
         empty.workers = 0;
         empty.dependents = 0;
-        empty.clothing_state = clothing::ClothingState::default();
+        empty.clothing_state = ck_economy_consumption::clothing::ClothingState::default();
         let _ = field_building(&rules, &mut local);
         let _ = field_building(&rules, &mut remote);
         let job = field_job(&rules, &local, 0);

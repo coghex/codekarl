@@ -48,8 +48,8 @@ fn live_market_reads_follow_the_herd_and_survive_reload() {
         components: Vec::new(),
         targets: [Some(F::integer(20)), None],
     });
-    crate::fixtures::settle_the_rest(&rules, &mut place, &["oats"]);
-    crate::fixtures::spare(&rules, &mut place, 0, "oats", 100_000);
+    ck_economy_consumption::fixtures::settle_the_rest(&rules, &mut place, &["oats"]);
+    ck_economy_consumption::fixtures::spare(&rules, &mut place, 0, "oats", 100_000);
     let locks = crate::contracts::PlaceEstateLocks::default();
     let prices: Vec<_> = rules.goods.iter().map(|good| good.base_price).collect();
     for (heads, wanted, offered) in [(14, 6, 0), (18, 2, 0), (20, 0, 0), (21, 0, 1)] {
@@ -227,7 +227,7 @@ fn funded_status_part_belongs_to_the_owner_that_raised_the_line() {
         .position(|item| item.animal == "cattle")
         .unwrap();
     rules.herd_species[species].head_per_herder = 13;
-    let good = crate::fixtures::good(&rules, "cattle");
+    let good = ck_economy::fixtures::good(&rules, "cattle");
     let mut place = crate::fixtures::place(&rules, 2);
     let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
     for owner in 0..2 {

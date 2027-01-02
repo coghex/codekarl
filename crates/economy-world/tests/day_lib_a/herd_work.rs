@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use ck_economy::internal::testing::butcher_emergency;
+use ck_economy_consumption::internal::testing::butcher_emergency;
 
 use super::*;
 

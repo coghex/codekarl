@@ -1,6 +1,8 @@
 //! Frozen chooser valuations and the daily production value ring.
 
 use super::*;
+use ck_economy_consumption::daily_stage::RawBuildingDay;
+use ck_economy_consumption::internal::testing::{plan_place_morning_at, stock_nominal};
 
 #[test]
 #[expect(
@@ -284,10 +286,14 @@ fn ck499_chooser_values_frozen_raw_and_recipe_output_before_noon() {
     market_place.buildings.push(market_building);
     market_place.prices_milli.clone_from(&witness_prices);
     crate::tests::prepare_test_people(&mut market_place);
-    crate::fixtures::settle_the_rest(&live_rules, &mut market_place, &["oats", "barley"]);
-    crate::fixtures::spare(&live_rules, &mut market_place, 0, "oats", 0);
-    crate::fixtures::spare(&live_rules, &mut market_place, 0, "barley", 10_000);
-    crate::fixtures::spare(&live_rules, &mut market_place, 1, "oats", 10_000);
+    ck_economy_consumption::fixtures::settle_the_rest(
+        &live_rules,
+        &mut market_place,
+        &["oats", "barley"],
+    );
+    ck_economy_consumption::fixtures::spare(&live_rules, &mut market_place, 0, "oats", 0);
+    ck_economy_consumption::fixtures::spare(&live_rules, &mut market_place, 0, "barley", 10_000);
+    ck_economy_consumption::fixtures::spare(&live_rules, &mut market_place, 1, "oats", 10_000);
     let barley = crate::fixtures::good(&live_rules, "barley");
     market_place.prices_milli[barley] = market_place.prices_milli[oats];
     market_place.pops[1].stock[barley] = 0;

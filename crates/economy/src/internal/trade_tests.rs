@@ -1,11 +1,8 @@
 //! What the tests of `ck-economy-trade` read of the private parts of this crate, beside what the crate itself needs.
 
-#[cfg(any(test, feature = "test-fixtures"))]
-pub use crate::food_draw::butcher_emergency;
 pub use crate::local_employment::fill_monthly_hiring;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use crate::local_employment::leave_allowance;
-pub use crate::market_data::live_pop_target_units;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use crate::method_rules::ordinary_places_per_level;
 pub use crate::named_population::select_provisional_release;
@@ -20,11 +17,6 @@ pub use crate::stock_receipts::pop_store_limits;
 /// The food of people on a trip.
 pub mod food_expedition {
     pub use crate::food_expedition::meals::{feed, feed_one};
-}
-
-/// What a home keeps to eat.
-pub mod food_plan {
-    pub use crate::food_plan::short::{FOOD_DAYS_KEPT, short_of_food_at_with_deductions};
 }
 
 /// Fuel for homes.
@@ -85,14 +77,6 @@ pub mod spoilage {
 pub mod daily_production {
     #[cfg(any(test, feature = "test-fixtures"))]
     pub use crate::daily_production::holds_debits_and_attendance::sample_attendance;
-}
-
-/// The arithmetic of meals.
-pub mod food_energy {
-    /// What a home does when it has nothing else to eat.
-    pub mod last_resort {
-        pub use crate::food_energy::last_resort::emergency_half;
-    }
 }
 
 /// The ageing of homes.

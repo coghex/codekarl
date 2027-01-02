@@ -4,10 +4,9 @@ use super::good;
 use crate::{
     BuildingForm, BuildingState, Digging, Employment, LevelRecord, LevelRecords, LocalTools,
     MATURE_PAYDAYS, PlaceState, RecipeState, Rules, StorehouseAccounts, WAGE_HISTORY_MONTHS,
-    WorkersPart, boat_wear, building_condition, derive_level_sums, disease, population, upkeep,
+    WorkersPart, building_condition, derive_level_sums, disease, population, upkeep,
     workshop_earnings,
 };
-
 use std::collections::BTreeMap;
 
 /// Every pop of the place has `people` people, all workers.
@@ -186,7 +185,7 @@ pub fn cattle_farm(
         ore_factor_pm: 1000,
         weight_pm: 1000,
         boat: None,
-        boat_wear: boat_wear::BoatWear::default(),
+        boat_wear: crate::state_records::work::BoatWear::default(),
         paused: false,
         number: 0,
         method: u32::try_from(farming).unwrap(),

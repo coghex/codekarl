@@ -126,7 +126,7 @@ pub fn cached_plan_arc_for_building(
         PlanKey::from_building(building),
         std::sync::Arc::clone(&plan),
     ));
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     {
         cache.plan_computations += 1;
     }
@@ -498,7 +498,7 @@ fn cached_building_for<'a>(
     };
     slots[1] = slots[0].take();
     slots[0] = Some(fresh);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     {
         cache.target_computations += 1;
     }
@@ -506,7 +506,7 @@ fn cached_building_for<'a>(
 }
 
 #[cfg(any(test, feature = "test-fixtures"))]
-fn building_targets(
+pub(crate) fn building_targets(
     rules: &Rules,
     place: &crate::PlaceState,
     index: usize,
@@ -734,18 +734,4 @@ pub fn building_plan(
 }
 
 #[cfg(any(test, feature = "test-fixtures"))]
-#[cfg_attr(
-    all(not(test), feature = "test-fixtures"),
-    expect(
-        clippy::wildcard_imports,
-        reason = "test-fixture module shared with integration tests"
-    )
-)]
 mod tests;
-
-/// Shared supply fixture for daily price and owner-draw tests.
-#[cfg(any(test, feature = "test-fixtures"))]
-#[must_use]
-pub(crate) fn survival_draw_fixture() -> (Rules, crate::PlaceState, usize, usize) {
-    tests::support::survival_draw_fixture()
-}

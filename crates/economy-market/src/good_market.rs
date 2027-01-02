@@ -392,9 +392,9 @@ mod tests {
         let mut place = crate::fixtures::place(&rules, 1);
         place.buildings.clear();
         place.pops[0].stock.fill(0);
-        let oats = crate::fixtures::good(&rules, "oats");
-        let wood = crate::fixtures::good(&rules, "hardwood");
-        let peat = crate::fixtures::good(&rules, "peat");
+        let oats = ck_economy::fixtures::good(&rules, "oats");
+        let wood = ck_economy::fixtures::good(&rules, "hardwood");
+        let peat = ck_economy::fixtures::good(&rules, "peat");
         place.pops[0].stock[oats] = 1;
         let (present, wanted) = resident_signals(&rules, &place).unwrap();
         assert!(present[oats]);
@@ -414,7 +414,7 @@ mod tests {
         place.pops[0].stock.fill(0);
         place.buildings.clear();
         crate::fixtures::fishery(&rules, &mut place);
-        let fish = crate::fixtures::good(&rules, "white_fish");
+        let fish = ck_economy::fixtures::good(&rules, "white_fish");
         assert_eq!(place.buildings[0].stock[fish], 0);
         let (present, _) = resident_signals(&rules, &place).unwrap();
         assert!(present[fish]);
@@ -429,7 +429,7 @@ mod tests {
             .iter()
             .position(|species| species.animal == "horses")
             .unwrap();
-        let horse_good = crate::fixtures::good(&rules, "horses");
+        let horse_good = ck_economy::fixtures::good(&rules, "horses");
         let mut animals = vec![0; rules.herd_species.len()];
         animals[horse] = 1;
         place.trade.jobs.push(crate::Job {
@@ -457,8 +457,8 @@ mod tests {
     fn taste_wants_known_goods_and_trials_only_when_present() {
         let rules = crate::fixtures::rules();
         let place = crate::fixtures::place(&rules, 1);
-        let oats = crate::fixtures::good(&rules, "oats");
-        let fish = crate::fixtures::good(&rules, "white_fish");
+        let oats = ck_economy::fixtures::good(&rules, "oats");
+        let fish = ck_economy::fixtures::good(&rules, "white_fish");
         let mut values = vec![
             crate::culture_goods::CultureGood {
                 known: false,
@@ -490,8 +490,8 @@ mod tests {
             place.pops[0].kind.clone(),
             BTreeMap::from([("dairy".into(), 1000)]),
         );
-        let cow = crate::fixtures::good(&rules, "cow_milk");
-        let butter = crate::fixtures::good(&rules, "butter");
+        let cow = ck_economy::fixtures::good(&rules, "cow_milk");
+        let butter = ck_economy::fixtures::good(&rules, "butter");
         let mut values = vec![
             crate::culture_goods::CultureGood {
                 known: false,
@@ -527,8 +527,8 @@ mod tests {
             crate::fixtures::place(&rules, 1),
         ]);
         let plan = crate::fixtures::expeditions::the_plan(&rules, 4, 4);
-        let barley = crate::fixtures::good(&rules, "barley");
-        let fish = crate::fixtures::good(&rules, "white_fish");
+        let barley = ck_economy::fixtures::good(&rules, "barley");
+        let fish = ck_economy::fixtures::good(&rules, "white_fish");
         state.places[0].trade.expeditions.push(crate::Expedition {
             number: 1,
             trader: 0,
@@ -609,7 +609,7 @@ mod tests {
             ),
             (1234, 37, 8)
         );
-        let honey = crate::fixtures::good(&rules, "honey");
+        let honey = ck_economy::fixtures::good(&rules, "honey");
         let visitor = &mut state.places[0].trade.expeditions[0];
         visitor.plan.wanted[honey] = 1;
         visitor.received[fish] = visitor.plan.wanted[fish];
@@ -645,8 +645,8 @@ mod tests {
             };
             rules.goods.len()
         ];
-        let fish = crate::fixtures::good(&rules, "white_fish");
-        let wood = crate::fixtures::good(&rules, "hardwood");
+        let fish = ck_economy::fixtures::good(&rules, "white_fish");
+        let wood = ck_economy::fixtures::good(&rules, "hardwood");
         entries[fish].known = true;
         state.culture_goods.insert(culture, entries);
         let mut markets = vec![Market::default()];
@@ -711,8 +711,8 @@ mod tests {
     #[test]
     fn price_step_moves_members_only_and_rejects_bad_orders_atomically() {
         let rules = crate::fixtures::rules();
-        let oats = crate::fixtures::good(&rules, "oats");
-        let fish = crate::fixtures::good(&rules, "white_fish");
+        let oats = ck_economy::fixtures::good(&rules, "oats");
+        let fish = ck_economy::fixtures::good(&rules, "white_fish");
         let mut market = Market::default();
         market.enter(
             u32::try_from(oats).unwrap(),

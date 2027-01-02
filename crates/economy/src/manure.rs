@@ -2,12 +2,8 @@
 
 pub use crate::method_rules::MANURE;
 use crate::state_records::herds::BUNDLE;
-#[cfg(test)]
-use crate::state_records::herds::DRYING_DAYS;
 pub use crate::state_records::herds::Drying;
 use crate::{BuildingState, BuildingType, DataError, JobPool, Rules, missing_data};
-#[cfg(test)]
-use ck_sim::Canonical;
 use ck_sim::exact_ratio::ExactRatio;
 
 /// The good's index, or none where the rules have no manure.

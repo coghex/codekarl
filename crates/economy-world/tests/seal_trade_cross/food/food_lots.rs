@@ -2,16 +2,17 @@
 
 use std::collections::BTreeMap;
 
-use ck_economy::internal::testing::{divide_lots, lot_of};
+use ck_economy::internal::testing::lot_of;
 use ck_economy::internal::trade::trade_data::in_harness;
+use ck_economy_consumption::internal::testing::divide_lots;
 use ck_economy_market::internal::testing::market_snapshot;
 
 use crate::contracts::PlaceEstateLocks;
-use crate::fixtures::food_lots::{eaters, eel_rules, farm, lacks, locked, read};
+use crate::fixtures::food_lots::{eel_rules, farm, locked};
 use crate::fixtures::{account, good, storehouse};
-use crate::food_lots::FoodStore;
 use crate::trade_data::{Job, JobKind};
 use crate::{PlaceState, Rules, TasteSnapshot};
+use ck_economy_consumption::fixtures::food_lots::{eaters, lacks, read};
 
 /// A pop's job that lacks so much of a food.
 fn job(rules: &Rules, place: &mut PlaceState, pop: usize, food: usize, units: u64) {
@@ -61,7 +62,10 @@ fn two_waiting_jobs_of_an_owner_load_its_own_spare_once() {
     for _ in 0..2 {
         job(&rules, &mut place, 1, eels, 3);
     }
-    let mut store = FoodStore::plain(&rules, &place, &locks, &prices).unwrap();
+    let mut store = ck_economy_consumption::internal::food_lots::FoodStore::plain(
+        &rules, &place, &locks, &prices,
+    )
+    .unwrap();
     crate::trade::take_waiting_with_locks(&rules, &mut place, &prices, &locks, &mut store).unwrap();
     let loaded: Vec<u64> = place.trade.jobs.iter().map(|job| job.stock[eels]).collect();
     assert_eq!(loaded, [3, 0]);
@@ -151,7 +155,9 @@ fn a_look_a_preview_and_a_load_give_an_owner_the_same() {
         lot_of(&lots, shared, 1, eels)
     );
 
-    let sells = crate::building_market_sells(&rules, &place, &prices).unwrap();
+    let sells =
+        ck_economy_consumption::internal::trade::building_market_sells(&rules, &place, &prices)
+            .unwrap();
     let owners: Vec<Vec<u64>> = crate::ownership_shares::owner_shares_readonly_all(&place)
         .unwrap()
         .into_iter()
@@ -190,7 +196,10 @@ fn a_look_a_preview_and_a_load_give_an_owner_the_same() {
             Some(&taste),
         )
         .unwrap();
-        let mut store = FoodStore::now(&rules, &place, &locks, &prices, &cultures, None).unwrap();
+        let mut store = ck_economy_consumption::internal::food_lots::FoodStore::now(
+            &rules, &place, &locks, &prices, &cultures, None,
+        )
+        .unwrap();
         let taken = crate::trade::take(
             &rules,
             &mut place.clone(),
@@ -236,7 +245,9 @@ fn a_job_that_takes_the_homes_beef_leaves_the_pork_in_the_barn() {
     // The beef may lie in the home's store, or in its accounts in two storehouses (CK-831).
     let houses = [0, 1].map(|_| storehouse(&rules, &mut place));
     let owners = vec![vec![1000]; place.buildings.len()];
-    let sells = crate::building_market_sells(&rules, &place, &prices).unwrap();
+    let sells =
+        ck_economy_consumption::internal::trade::building_market_sells(&rules, &place, &prices)
+            .unwrap();
     let herds: Vec<Vec<u64>> = place
         .buildings
         .iter()
@@ -263,7 +274,10 @@ fn a_job_that_takes_the_homes_beef_leaves_the_pork_in_the_barn() {
             &harness, &food, None,
         )
         .unwrap();
-        let mut store = FoodStore::plain(&rules, &place, &locks, &prices).unwrap();
+        let mut store = ck_economy_consumption::internal::food_lots::FoodStore::plain(
+            &rules, &place, &locks, &prices,
+        )
+        .unwrap();
         let taken = crate::trade::take(
             &rules,
             &mut place.clone(),

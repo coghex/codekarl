@@ -1,12 +1,12 @@
 //! What an estate holds of a home's food does not leave with a load.
 
-use ck_economy::internal::testing::{PlaceFood, kept_at};
+use ck_economy_consumption::internal::testing::kept_at;
 
 use crate::contracts::PlaceEstateLocks;
-use crate::fixtures::food_homes::{STORE, both, case, estate, lay};
-use crate::food_lots::FoodStore;
+use crate::fixtures::food_homes::STORE;
 use crate::food_plan::GrainPlace;
 use crate::{fixtures::storehouse, trade};
+use ck_economy_consumption::fixtures::food_homes::{both, case, estate, lay};
 
 #[test]
 fn ck894_a_load_from_an_account_of_another_age_is_what_its_preview_said() {
@@ -25,7 +25,13 @@ fn ck894_a_load_from_an_account_of_another_age_is_what_its_preview_said() {
         let animals = vec![0; case.rules.herd_species.len()];
         let prices = place.prices_milli.clone();
         let view = locks.supply_view(&place, &case.rules).unwrap();
-        let homes = PlaceFood::now(&case.rules, &view, &prices, None).unwrap();
+        let homes = ck_economy_consumption::internal::testing::PlaceFood::now(
+            &case.rules,
+            &view,
+            &prices,
+            None,
+        )
+        .unwrap();
         let before = place.clone();
         let (told, ages) = trade::try_take(
             &case.rules,
@@ -41,7 +47,13 @@ fn ck894_a_load_from_an_account_of_another_age_is_what_its_preview_said() {
         )
         .unwrap();
         assert_eq!(place, before);
-        let mut lots = FoodStore::plain(&case.rules, &place, &locks, &prices).unwrap();
+        let mut lots = ck_economy_consumption::internal::food_lots::FoodStore::plain(
+            &case.rules,
+            &place,
+            &locks,
+            &prices,
+        )
+        .unwrap();
         let mut age = crate::spoilage::Ages::default();
         let none = vec![0; goods.len()];
         let got = trade::take(

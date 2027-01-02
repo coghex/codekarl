@@ -10,12 +10,12 @@ use ck_economy::{
 // The modules keep the names that they have in `ck-economy`.
 use ck_economy::internal::contracts::{
     GoodsMovements, LiveSurplus, Reach, Route, add_counter_units, animal_lots, contract_data,
-    daily_ledger, daily_production, debit_storehouse, food_lots, food_plan, fuel, herd_condition,
-    herd_standard_level, ledger_ops, missing_data, overflow_routes, place_surplus,
-    receive_building, receive_pop, receive_storehouse, record_food_payment, record_food_receipt,
-    record_shared_food_receipt, scenario_rules, split_with_caps, spoilage, status,
-    total_stored_goods, wages, workshop_earnings,
+    daily_ledger, daily_production, debit_storehouse, herd_condition, herd_standard_level,
+    ledger_ops, missing_data, place_surplus, receive_building, receive_pop, receive_storehouse,
+    record_food_payment, record_food_receipt, record_shared_food_receipt, scenario_rules,
+    split_with_caps, spoilage, status, total_stored_goods, wages, workshop_earnings,
 };
+use ck_economy_consumption::internal::contracts::{food_lots, food_plan, fuel, overflow_routes};
 
 pub mod clientship;
 pub mod contracts;

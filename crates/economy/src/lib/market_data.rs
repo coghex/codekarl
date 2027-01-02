@@ -4,10 +4,13 @@ use std::collections::BTreeMap;
 
 use ck_sim::{Canonical, CanonicalError, Reader};
 
-use crate::{
-    BuildingState, DataError, EconomyState, PlaceState, PopState, Rules, culture_goods,
-    live_food_targets, missing_data, storehouse_physical_stock_checked, tier_target_units,
-};
+use crate::BuildingState;
+use crate::DataError;
+use crate::EconomyState;
+use crate::PlaceState;
+use crate::Rules;
+use crate::missing_data;
+use crate::storehouse_physical_stock_checked;
 
 /// The saved price state of one market member.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,10 +92,7 @@ impl Market {
 /// Presence and functional demand known from a resident place before adding visitors and tastes.
 /// Returns `None` for inconsistent saved dimensions or references.
 #[must_use]
-pub(crate) fn resident_signals(
-    rules: &Rules,
-    place: &PlaceState,
-) -> Option<(Vec<bool>, Vec<bool>)> {
+pub fn resident_signals(rules: &Rules, place: &PlaceState) -> Option<(Vec<bool>, Vec<bool>)> {
     resident_signals_with_estates(rules, place, &crate::contracts::ContractBook::default())
 }
 
@@ -327,43 +327,10 @@ pub struct StatusOrder {
     pub heads: u64,
 }
 
-pub(crate) fn live_food_target_units(
-    rules: &Rules,
-    place: &PlaceState,
-    pop_index: usize,
-    good_index: usize,
-) -> Result<u128, DataError> {
-    live_food_targets(rules, place, pop_index)?
-        .get(good_index)
-        .copied()
-        .ok_or_else(|| missing_data("market.good".into(), "unknown good"))
-}
-
-/// How much of a good a home wants to hold.
-///
-/// # Errors
-/// Returns an error for an inconsistent place.
-pub fn live_pop_target_units(
-    rules: &Rules,
-    place: &PlaceState,
-    pop_index: usize,
-    good_index: usize,
-) -> Result<u128, DataError> {
-    let food = live_food_target_units(rules, place, pop_index, good_index)?;
-    let short_of_food = crate::food_plan::short_of_food(rules, place, place, pop_index)?;
-    pop_target_from_food(
-        rules,
-        &place.pops[pop_index],
-        good_index,
-        food,
-        short_of_food,
-    )
-}
-
 /// Cultural tastes and actual goods present at one price or exchange snapshot.
 pub struct TasteSnapshot<'a> {
     /// What each culture knows and likes of the goods.
-    pub cultures: &'a BTreeMap<String, Vec<culture_goods::CultureGood>>,
+    pub cultures: &'a BTreeMap<String, Vec<crate::state_records::culture::CultureGood>>,
     /// Whether the place has each good.
     pub present: &'a [bool],
     /// The place's latitude, for the sun on its homes. None in the opening's market, which does not ask what a body lacks (CK-799).
@@ -409,7 +376,11 @@ pub fn pop_market_holding(
     Ok(holding)
 }
 
-pub(crate) fn building_market_holding(
+/// What a building holds of a good as its own, as the market counts it.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn building_market_holding(
     rules: &Rules,
     place: &PlaceState,
     building: &BuildingState,
@@ -445,32 +416,6 @@ pub(crate) fn building_market_holding(
             )
         },
     )?))
-}
-
-/// What a pop wishes to hold of a good: the largest of its `food` target, its comforts and, unless it is short of food, a year of
-/// table salt.
-///
-/// # Errors
-/// Returns an error for a state that does not fit the rules.
-pub fn pop_target_from_food(
-    rules: &Rules,
-    pop: &PopState,
-    good_index: usize,
-    food: u128,
-    short_of_food: bool,
-) -> Result<u128, DataError> {
-    let people = pop
-        .workers
-        .checked_add(pop.dependents)
-        .ok_or_else(|| missing_data("market.pop.size".into(), "population overflow"))?;
-    let comfort = tier_target_units(rules, &pop.kind, people, good_index, 1)?
-        .max(tier_target_units(rules, &pop.kind, people, good_index, 2)?);
-    let salt = if short_of_food {
-        0
-    } else {
-        crate::food_energy::table_salt_for_a_year(&rules.goods[good_index], people)
-    };
-    Ok(food.max(comfort).max(salt))
 }
 
 /// What a wish is for.

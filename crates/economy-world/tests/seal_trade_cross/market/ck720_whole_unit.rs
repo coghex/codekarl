@@ -4,9 +4,11 @@ use ck_economy_market::internal::testing::{NoonGroup, NoonVisit, ParticipantKind
 
 use crate::TradeOrders as _;
 use crate::common::tick;
-use crate::fixtures::expeditions::{at, hours, the_plan, two_places};
-use crate::fixtures::{CLERGY, PEASANT, THIRD, capacity, good, herd_rules, settle_the_rest, spare};
+use crate::fixtures::expeditions::{at, hours, the_plan};
+use crate::fixtures::{CLERGY, PEASANT, THIRD, capacity, good, herd_rules};
 use crate::{PlaceState, Rules};
+use ck_economy_consumption::fixtures::expeditions::two_places;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare};
 
 /// Monks with herbs to spare who want barley, labourers with barley who lack herbs, and a visiting trader like them.
 struct Fair {

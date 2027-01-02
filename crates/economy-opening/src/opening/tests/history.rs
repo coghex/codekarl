@@ -10,7 +10,7 @@ use crate::fixtures::{PEASANT, herd_rules};
 #[test]
 fn ck477_synthetic_presence_does_not_escape_the_opening_market() {
     let mut rules = herd_rules();
-    let mut state = crate::fixtures::expeditions::two_places(&mut rules);
+    let mut state = ck_economy_consumption::fixtures::expeditions::two_places(&mut rules);
     let market = &mut state.places[1].market;
     market.enter(0, 1000);
     market.0.get_mut(&0).unwrap().present_today = true;
@@ -28,7 +28,7 @@ fn ck477_synthetic_presence_does_not_escape_the_opening_market() {
 #[test]
 fn ck477_placed_trip_at_tick_zero_has_no_history_or_attendance() {
     let mut rules = herd_rules();
-    let mut state = crate::fixtures::expeditions::two_places(&mut rules);
+    let mut state = ck_economy_consumption::fixtures::expeditions::two_places(&mut rules);
     let plan = crate::fixtures::expeditions::the_plan(&rules, 1, 1);
     state.order_trade(&rules, 0, PEASANT, plan, 0).unwrap();
     start_new_job(&rules, &mut state, 0, 0).unwrap();
@@ -53,7 +53,7 @@ fn ck477_zero_offset_waits_for_the_next_hour_and_loads_at_both_clocks() {
 
     for start in [0, 240, 252] {
         let mut rules = herd_rules();
-        let mut state = crate::fixtures::expeditions::two_places(&mut rules);
+        let mut state = ck_economy_consumption::fixtures::expeditions::two_places(&mut rules);
         let plan = crate::fixtures::expeditions::the_plan(&rules, 10, 10);
         state.order_trade(&rules, 0, PEASANT, plan, start).unwrap();
         start_new_job(&rules, &mut state, 0, start).unwrap();
@@ -93,7 +93,7 @@ fn ck477_zero_offset_waits_for_the_next_hour_and_loads_at_both_clocks() {
 fn ck477_departure_at_first_noon_uses_the_real_market() {
     let start = 252;
     let mut rules = herd_rules();
-    let mut state = crate::fixtures::expeditions::two_places(&mut rules);
+    let mut state = ck_economy_consumption::fixtures::expeditions::two_places(&mut rules);
     let plan = crate::fixtures::expeditions::the_plan(&rules, 1, 5);
     state
         .order_trade(&rules, 0, PEASANT, plan, start - 1)
@@ -160,7 +160,7 @@ fn ck477_departure_at_first_noon_uses_the_real_market() {
 fn ck477_return_due_at_start_unloads_on_the_first_live_hour() {
     let start = 240;
     let mut rules = herd_rules();
-    let mut state = crate::fixtures::expeditions::two_places(&mut rules);
+    let mut state = ck_economy_consumption::fixtures::expeditions::two_places(&mut rules);
     let plan = crate::fixtures::expeditions::the_plan(&rules, 1, 13);
     state
         .order_trade(&rules, 0, PEASANT, plan, start - 1)
@@ -212,7 +212,7 @@ fn ck477_historical_return_with_expired_rest_looks_in_first_live_hour() {
     let mut rules = herd_rules();
     rules.expedition.looks = true;
     rules.expedition.rest_hours = 4;
-    let mut state = crate::fixtures::expeditions::two_places(&mut rules);
+    let mut state = ck_economy_consumption::fixtures::expeditions::two_places(&mut rules);
     let plan = crate::fixtures::expeditions::the_plan(&rules, 1, 1);
     state
         .order_trade(&rules, 0, PEASANT, plan, start - 1)
@@ -261,7 +261,7 @@ fn ck477_historical_return_with_expired_rest_looks_in_first_live_hour() {
 fn ck477_history_stages_only_a_departure_before_the_first_tick() {
     for (low, high, should_stage) in [(180, 220, false), (880, 920, true)] {
         let mut rules = herd_rules();
-        let mut state = crate::fixtures::expeditions::two_places(&mut rules);
+        let mut state = ck_economy_consumption::fixtures::expeditions::two_places(&mut rules);
         let plan = crate::fixtures::expeditions::the_plan(&rules, 1, 1);
         state.order_trade(&rules, 0, PEASANT, plan, 239).unwrap();
         start_new_job(&rules, &mut state, 0, 239).unwrap();
@@ -293,7 +293,7 @@ fn ck477_history_stages_only_a_departure_before_the_first_tick() {
 #[test]
 fn ck477_reviewers_one_hour_trip_leaves_at_tick_231() {
     let mut rules = herd_rules();
-    let mut state = crate::fixtures::expeditions::two_places(&mut rules);
+    let mut state = ck_economy_consumption::fixtures::expeditions::two_places(&mut rules);
     let plan = crate::fixtures::expeditions::the_plan(&rules, 1, 1);
     state.order_trade(&rules, 0, PEASANT, plan, 239).unwrap();
     start_new_job(&rules, &mut state, 0, 239).unwrap();
@@ -318,7 +318,7 @@ fn ck477_reviewers_one_hour_trip_leaves_at_tick_231() {
 #[test]
 fn ck477_a_history_crossing_a_month_records_no_prestart_days_away() {
     let mut rules = herd_rules();
-    let mut state = crate::fixtures::expeditions::two_places(&mut rules);
+    let mut state = ck_economy_consumption::fixtures::expeditions::two_places(&mut rules);
     let start = crate::fixtures::expeditions::hours(crate::fixtures::expeditions::at(10, 6));
     let plan = crate::fixtures::expeditions::the_plan(&rules, 1000, 1);
     state

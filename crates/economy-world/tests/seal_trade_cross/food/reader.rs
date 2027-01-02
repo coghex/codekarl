@@ -2,17 +2,18 @@
 //!
 //! In these homes a bushel of oats is half of what the home burns in a day, and a bag of meal all of it. Five bags are ground of a bushel.
 
-use ck_economy::internal::testing::{PlaceFood, kept_at, kept_in};
+use ck_economy::internal::testing::kept_in;
+use ck_economy_consumption::internal::testing::kept_at;
 
 use crate::contracts::PlaceEstateLocks;
-use crate::fixtures::food_homes::{Case, STORE, case, reload, waits};
-use crate::food_lots::FoodStore;
+use crate::fixtures::food_homes::{STORE, reload, waits};
 use crate::food_plan::GrainPlace;
 use crate::{
     EconomyState, PlaceState, fixtures,
     fixtures::{account, storehouse},
     trade,
 };
+use ck_economy_consumption::fixtures::food_homes::{Case, case};
 
 #[test]
 fn ck894_work_that_is_told_again_after_a_reload_gives_the_same_plan() {
@@ -100,7 +101,13 @@ fn ck894_a_new_job_takes_what_its_preview_says() {
         (goods[case.oats], goods[case.meal]) = (30, 3);
         let animals = vec![0; case.rules.herd_species.len()];
         let prices = place.prices_milli.clone();
-        let homes = PlaceFood::now(&case.rules, &place, &prices, None).unwrap();
+        let homes = ck_economy_consumption::internal::testing::PlaceFood::now(
+            &case.rules,
+            &place,
+            &prices,
+            None,
+        )
+        .unwrap();
         let (told, ages) = trade::try_take(
             &case.rules,
             &place,
@@ -114,7 +121,13 @@ fn ck894_a_new_job_takes_what_its_preview_says() {
             None,
         )
         .unwrap();
-        let mut lots = FoodStore::plain(&case.rules, &place, &locks, &prices).unwrap();
+        let mut lots = ck_economy_consumption::internal::food_lots::FoodStore::plain(
+            &case.rules,
+            &place,
+            &locks,
+            &prices,
+        )
+        .unwrap();
         let mut age = crate::spoilage::Ages::default();
         let none = vec![0; goods.len()];
         let got = trade::take(
@@ -222,7 +235,13 @@ fn ck894_bags_of_one_good_count_as_one_store() {
         assert_eq!(case.kept(), 2, "{bags} and {held}");
         // A load leaves it there, as its preview says.
         let prices = case.place.prices_milli.clone();
-        let homes = PlaceFood::now(&case.rules, &case.place, &prices, None).unwrap();
+        let homes = ck_economy_consumption::internal::testing::PlaceFood::now(
+            &case.rules,
+            &case.place,
+            &prices,
+            None,
+        )
+        .unwrap();
         let mut goods = vec![0; case.rules.goods.len()];
         goods[case.oats] = 1;
         let animals = vec![0; case.rules.herd_species.len()];

@@ -1,4 +1,5 @@
 use super::*;
+use ck_economy_consumption::fixtures::{dest_place, home_place};
 
 #[test]
 fn a_game_saved_between_a_look_and_the_next_noon_goes_on_as_the_unbroken_game_would() {

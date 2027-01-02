@@ -6,8 +6,7 @@
 use std::{collections::BTreeMap, path::Path};
 
 pub(crate) use super::fixtures::{
-    CLERGY, PEASANT, THIRD, good, herd_rules, place, rules, set_price, settle_the_rest, shipped,
-    spare, target, want,
+    CLERGY, PEASANT, THIRD, herd_rules, place, rules, set_price, shipped,
 };
 use super::market::PlacePool;
 use super::swap::Position;
@@ -27,7 +26,6 @@ mod support;
 pub(crate) use super::fixtures::{
     account, add_building, capacity, cattle_farm, head, own, small, stock, storehouse,
 };
-use daily_timing::on;
 pub(crate) use support::exchange;
 use support::{
     at_its_limit, example_a, fill_grain_room_to, goods_everywhere, hunger_rules, position, total,

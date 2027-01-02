@@ -22,8 +22,8 @@ use super::market::{
     MarketFill, ParticipantKind, PlacePool, asking_price, run_noon_market_traced, willing_price,
 };
 use super::swap_tests::{
-    CLERGY, THIRD, add_building, capacity, cattle_farm, exchange, good, head, herd_rules, own,
-    place, rules, set_price, settle_the_rest, small, spare, target, want,
+    CLERGY, THIRD, add_building, capacity, cattle_farm, exchange, head, herd_rules, own, place,
+    rules, set_price, small,
 };
 use super::*;
 

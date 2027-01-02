@@ -298,7 +298,7 @@ pub fn good_cap(
             }));
             for (input, num, den) in requirements {
                 // Zero-procurement inputs (fuel and soap's tallow) of a method on spare fuel take no room of their own (CK-809, CK-820).
-                if crate::fuel::is_zero_procurement_recipe_input(rules, method, input) {
+                if crate::rules_data::is_zero_procurement_recipe_input(rules, method, input) {
                     continue;
                 }
                 if let Some(value) = input_cap(

@@ -14,7 +14,7 @@ use ck_sim::{Canonical, GameTime, Reader};
 
 use super::fixtures::{
     CLERGY, PEASANT, THIRD, add_building, capacity, cattle_farm, good, head, herd_rules,
-    leave_nobody, own, place, set_price, settle_the_rest, spare, stock, storehouse, target, want,
+    leave_nobody, own, place, set_price, stock, storehouse,
 };
 use super::*;
 
@@ -30,8 +30,9 @@ mod trip_lifecycle_and_map;
 mod validation_and_reload;
 mod wear_timing_and_averages;
 
+pub(crate) use ck_economy_consumption::fixtures::expeditions::two_places;
 pub(crate) use fixtures::expeditions::{
-    add_vehicle, at, date_of, fixed_leg, hours, kind, the_plan, trip_expedition, two_places,
+    add_vehicle, at, date_of, fixed_leg, hours, kind, the_plan, trip_expedition,
 };
 use fixtures::expeditions::{goods, vehicles};
 pub(crate) use support::{cattle_trip, run_trip};

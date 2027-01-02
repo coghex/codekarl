@@ -16,7 +16,7 @@ use crate::{
     },
     missing_data,
 };
-pub use ck_economy::clientship::{
+pub use ck_economy_consumption::clientship::{
     LabourShift, hospitality_clients, hospitality_groups, is_hospitality_day,
 };
 pub use ck_economy_hiring::internal::harvest_labour::is_harvest_labour_month;

@@ -1,6 +1,8 @@
 //! Own-price clearing formulas, step-by-step worked examples, and two-buyer baskets.
 
 use super::*;
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, target, want};
 
 #[test]
 fn own_price_formulas_match_worked_example_and_boundaries() {

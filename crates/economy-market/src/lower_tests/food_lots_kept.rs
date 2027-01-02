@@ -1,9 +1,10 @@
 //! CK-810: the barn keeps the food its owners count on, and one division of it serves the whole noon.
 
 use super::*;
-pub(crate) use crate::fixtures::food_lots::{eaters, eel_rules, farm, lacks, read};
+pub(crate) use crate::fixtures::food_lots::{eel_rules, farm};
 use crate::swap::BuildingParts;
 use crate::swap_tests::{account, storehouse};
+pub(crate) use ck_economy_consumption::fixtures::food_lots::{eaters, lacks, read};
 
 #[test]
 fn a_farm_keeps_what_its_owner_counts_on_and_offers_the_rest() {

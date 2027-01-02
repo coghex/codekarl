@@ -1192,7 +1192,7 @@ impl Rules {
                         RecipeInput::Good(id) => self
                             .goods
                             .iter()
-                            .any(|good| good.id == *id && crate::fuel::is_home_fuel(good)),
+                            .any(|good| good.id == *id && crate::rules_data::is_home_fuel(good)),
                         RecipeInput::Class(id) => id == "fuel",
                         _ => true,
                     };

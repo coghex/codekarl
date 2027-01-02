@@ -31,7 +31,7 @@ fn a_perishable_shipment_arrives_as_the_design_works_it_with_its_age() {
     let fish = good(&rules, "oats");
     rules.goods[fish].spoil_ppm = 300_000;
     let mut home = place(&rules, "home", 600, 400);
-    let wanted = crate::fixtures::target(&rules, &home, 0, "oats");
+    let wanted = ck_economy_consumption::fixtures::target(&rules, &home, 0, "oats");
     assert!(wanted > 19, "{wanted}");
     // The pop lacks 19 of its target and has room for 5 more.
     let held = wanted - 19;

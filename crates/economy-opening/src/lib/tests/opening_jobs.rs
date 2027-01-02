@@ -774,7 +774,14 @@ fn monastery_start_fills_manager_and_ordinary_jobs_from_their_eligible_pops() {
         childhood_mark: false,
     };
     let undo = economy
-        .move_character_head_provisional(("fort", 2), ("fort", 0), false, person, &rules)
+        .move_character_head_provisional(
+            ("fort", 2),
+            ("fort", 0),
+            false,
+            person,
+            &rules,
+            &ck_economy_consumption::CarriedAssets,
+        )
         .unwrap();
     assert_eq!(
         economy.places[0].buildings[0].employment[2].sex_jobs["brewer"].men,

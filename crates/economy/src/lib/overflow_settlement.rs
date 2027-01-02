@@ -1,17 +1,35 @@
 //! Overflow settlement.
 
-use super::{
-    BuildingState, CounterBuckets, DataError, Landing, LiveSurplus, PlaceProductionLedger,
-    PlaceState, PopState, Reach, Route, Rules, Surplus, add_counter_units, daily_production,
-    food_credit,
-    food_plan::AlmsDay,
-    fuel::{Homes, SurplusDay, is_home_fuel},
-    give_away, largest_remainder,
-    last_person_assets::nobody_left,
-    missing_data, place_surplus, receive_building, receive_pop, record_food_kcal, record_loss,
-    record_shared_food_kcal, record_shared_food_payment, resolve_all_shares, route_past_account,
-    route_pop_surplus_aged, spoilage, take_food_credit, workshop_earnings,
-};
+use crate::BuildingState;
+use crate::CounterBuckets;
+use crate::DataError;
+use crate::Landing;
+use crate::LiveSurplus;
+use crate::PlaceProductionLedger;
+use crate::PopState;
+use crate::Reach;
+use crate::ReceiptCaps;
+use crate::Route;
+use crate::Rules;
+use crate::Surplus;
+use crate::add_counter_units;
+use crate::food_credit;
+use crate::food_plan::AlmsDay;
+use crate::give_away;
+use crate::largest_remainder;
+use crate::missing_data;
+use crate::place_surplus;
+use crate::receive_own_make_with_caps;
+use crate::record_food_kcal;
+use crate::record_shared_food_kcal;
+use crate::record_shared_food_payment;
+use crate::resolve_all_shares;
+use crate::rules_data::is_home_fuel;
+use crate::spoilage;
+use crate::state_records::fuel::{Homes, SurplusDay};
+use crate::stock_receipts::receive_building_with_caps;
+use crate::take_food_credit;
+use crate::workshop_earnings;
 
 /// Give what a store has no room for to those who have a part in it, and account for it.
 ///
@@ -24,6 +42,7 @@ use super::{
 pub fn settle_overflow(
     rules: &Rules,
     alms: &AlmsDay,
+    caps: &impl ReceiptCaps,
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
     source_building: usize,
@@ -35,6 +54,7 @@ pub fn settle_overflow(
     settle_overflow_tracked(
         rules,
         alms,
+        caps,
         pops,
         buildings,
         source_building,
@@ -53,6 +73,7 @@ pub fn settle_overflow(
 pub(super) fn settle_overflow_tracked(
     rules: &Rules,
     alms: &AlmsDay,
+    caps: &impl ReceiptCaps,
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
     source_building: usize,
@@ -83,6 +104,7 @@ pub(super) fn settle_overflow_tracked(
     settle_overflow_credited(
         rules,
         alms,
+        caps,
         pops,
         buildings,
         source_building,
@@ -106,6 +128,7 @@ pub(super) fn settle_overflow_tracked(
 pub fn settle_overflow_credited(
     rules: &Rules,
     alms: &AlmsDay,
+    caps: &impl ReceiptCaps,
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
     source_building: usize,
@@ -118,6 +141,7 @@ pub fn settle_overflow_credited(
     settle_own_output(
         rules,
         alms,
+        caps,
         pops,
         buildings,
         source_building,
@@ -132,13 +156,17 @@ pub fn settle_overflow_credited(
 
 /// Settle lots as [`settle_overflow_credited`] does. With a day given, a building's own output of wood, turf or manure that its store
 /// cannot take first covers what the homes need, the owners' before the others' (CK-757).
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
 #[expect(
     clippy::too_many_arguments,
     reason = "Food credit follows every overflow landing."
 )]
-pub(super) fn settle_own_output(
+pub fn settle_own_output(
     rules: &Rules,
     alms: &AlmsDay,
+    caps: &impl ReceiptCaps,
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
     source_building: usize,
@@ -152,6 +180,7 @@ pub(super) fn settle_own_output(
     let mut settlement = Settlement {
         rules,
         alms,
+        caps,
         pops,
         buildings,
         source: source_building,
@@ -172,9 +201,10 @@ pub(super) fn settle_own_output(
 }
 
 /// The settlement of one good from one building.
-struct Settlement<'a> {
+struct Settlement<'a, C> {
     rules: &'a Rules,
     alms: &'a AlmsDay,
+    caps: &'a C,
     pops: &'a mut [PopState],
     buildings: &'a mut [BuildingState],
     source: usize,
@@ -185,7 +215,7 @@ struct Settlement<'a> {
     shares: Vec<Vec<u64>>,
 }
 
-impl Settlement<'_> {
+impl<C: ReceiptCaps> Settlement<'_, C> {
     fn read_shares(&mut self) -> Result<(), DataError> {
         if self.shares.is_empty() {
             self.shares = resolve_all_shares(self.pops, self.buildings)?;
@@ -197,13 +227,14 @@ impl Settlement<'_> {
     fn send(
         &mut self,
         lot: &mut food_credit::CreditLot,
-        steps: impl FnOnce(&mut LiveSurplus<'_>, &[Vec<u64>]) -> Result<(), DataError>,
+        steps: impl FnOnce(&mut LiveSurplus<'_, C>, &[Vec<u64>]) -> Result<(), DataError>,
     ) -> Result<(), DataError> {
         let mut age = spoilage::Ages::default();
         age.set(self.key, lot.spoilage_age);
         let mut goods = LiveSurplus::new(
             self.rules,
             self.alms,
+            self.caps,
             self.pops,
             self.buildings,
             self.good,
@@ -247,12 +278,14 @@ impl Settlement<'_> {
 
     /// A pop's pay that did not fit at home. It stays that pop's pay wherever it lands. Returns the units lost.
     fn pay(&mut self, pop: usize, pay: &food_credit::CreditLot) -> Result<u64, DataError> {
+        let caps = self.caps;
         self.read_shares()?;
         let mut age = spoilage::Ages::default();
         age.set(self.key, pay.spoilage_age);
         let mut goods = LiveSurplus::new(
             self.rules,
             self.alms,
+            self.caps,
             self.pops,
             self.buildings,
             self.good,
@@ -269,6 +302,7 @@ impl Settlement<'_> {
                 accounts: true,
                 reach: Reach::Alms,
             },
+            caps,
         )?;
         let lost = goods.left();
         let mut landings = goods.into_landings();
@@ -316,6 +350,7 @@ impl Settlement<'_> {
         output: &food_credit::CreditLot,
         surplus: Option<&SurplusDay<'_>>,
     ) -> Result<u64, DataError> {
+        let caps = self.caps;
         let mut lot = output.clone();
         self.keep_at_source(&mut lot)?;
         if lot.units == 0 {
@@ -361,6 +396,7 @@ impl Settlement<'_> {
                         accounts: true,
                         reach: Reach::Voucher,
                     },
+                    caps,
                 )?;
                 Ok(())
             })?;
@@ -434,9 +470,9 @@ impl Settlement<'_> {
                 accounts.communal[self.good]
             });
         let returned = if lot.own_make {
-            daily_production::receive_own_make(self.rules, source, self.good, offered)?
+            receive_own_make_with_caps(self.rules, source, self.good, offered, self.caps)?
         } else {
-            receive_building(self.rules, source, self.good, offered)?
+            receive_building_with_caps(self.rules, source, self.good, offered, self.caps)?
         };
         let mut age = spoilage::Ages::default();
         age.set(self.key, lot.spoilage_age);
@@ -503,57 +539,4 @@ impl Settlement<'_> {
             .ok_or_else(|| missing_data("ledger.loss".to_owned(), "loss total overflow"))?;
         Ok(())
     }
-}
-
-/// Brings units of a good from outside a pop to its store and, beyond its room, on by the overflow route with the pop as giver, past
-/// its own account when nobody is left in it. Returns the units that nothing took, recorded as lost.
-///
-/// # Errors
-/// Returns an error for a state that does not fit the rules.
-pub fn receive_goods(
-    rules: &Rules,
-    place: &mut PlaceState,
-    pop: usize,
-    good: usize,
-    units: u64,
-    age: &mut spoilage::Ages,
-) -> Result<u64, DataError> {
-    let key = u32::try_from(good)
-        .map_err(|_| missing_data("trade.unload".into(), "good index overflow"))?;
-    let held = place.pops[pop].stock[good];
-    let mut left = receive_pop(rules, &mut place.pops[pop], good, units)?;
-    age.transfer(
-        &mut place.pops[pop].consumption.stock_spoilage,
-        key,
-        units,
-        units - left,
-        held,
-        1,
-    )
-    .ok_or_else(|| missing_data("trade.unload".into(), "invalid returning stock age"))?;
-    left = if nobody_left(&place.pops[pop]) {
-        route_past_account(
-            rules,
-            &crate::food_plan::alms::alms_day_of(rules, place)?,
-            &mut place.pops,
-            &mut place.buildings,
-            pop,
-            good,
-            left,
-            age,
-        )?
-    } else {
-        route_pop_surplus_aged(
-            rules,
-            &crate::food_plan::alms::alms_day_of(rules, place)?,
-            &mut place.pops,
-            &mut place.buildings,
-            pop,
-            good,
-            left,
-            age,
-        )?
-    };
-    record_loss(rules, place, pop, good, left)?;
-    Ok(left)
 }

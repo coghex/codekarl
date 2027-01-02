@@ -3,16 +3,20 @@ use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::BigInt;
 
 use super::Input;
+use crate::DataError;
+use crate::Rules;
+use crate::missing_data;
+use crate::recipe_batch;
 pub use crate::state_records::supply_groups::Alternative;
 pub use crate::state_records::supply_groups::Group;
-use crate::{DataError, Rules, fuel, missing_data, recipe_batch};
 
 fn price(rules: &Rules, prices: &[u64], input: &Input) -> Result<ExactRatio, DataError> {
     let (index, contribution) = match input {
         Input::Good(index) => (*index, ExactRatio::ONE),
         Input::Class { id, quality } => {
-            let (index, effective) = fuel::cheapest_class_member(rules, prices, id, quality)?
-                .ok_or_else(|| missing_data("supply.group".into(), "class has no member"))?;
+            let (index, effective) =
+                crate::rules_data::cheapest_class_member(rules, prices, id, quality)?
+                    .ok_or_else(|| missing_data("supply.group".into(), "class has no member"))?;
             (index, ExactRatio::from_unsigned(effective, 1_000_000))
         }
         Input::BuildingClass(id) => {
@@ -140,7 +144,7 @@ fn method_group(
         *offset += requirements.len();
         let procured: Vec<bool> = requirements
             .iter()
-            .map(|req| !fuel::is_zero_procurement_input(rules, method, &req.input))
+            .map(|req| !crate::rules_data::is_zero_procurement_input(rules, method, &req.input))
             .collect();
         if !procured.iter().any(|&item| item) {
             continue;
@@ -221,7 +225,7 @@ pub(super) fn members(
     match input {
         Input::Good(index) if *index < rules.goods.len() => Ok(vec![(*index, ExactRatio::ONE)]),
         Input::Good(_) => Err(missing_data("supply.group".into(), "unknown good")),
-        Input::Class { id, quality } => Ok(fuel::class_ranking_with_effective(
+        Input::Class { id, quality } => Ok(crate::rules_data::class_ranking_with_effective(
             rules, prices, id, quality, false,
         )?
         .into_iter()

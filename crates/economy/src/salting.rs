@@ -223,7 +223,3 @@ pub fn left_of(orders: u128, there: &Q) -> Q {
 fn invalid_stock() -> DataError {
     missing_data("salting.stock".into(), "invalid stock of salted meat")
 }
-
-#[cfg(test)]
-#[path = "salting/tests.rs"]
-mod tests;

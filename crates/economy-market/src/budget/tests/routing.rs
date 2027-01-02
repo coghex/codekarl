@@ -275,8 +275,8 @@ fn funded_clothing_routes_one_shared_need_and_uses_cheapest_person_days() {
 #[test]
 fn price_fuel_skips_a_cheaper_heat_good_when_its_base_value_is_unfunded() {
     let rules = crate::swap_tests::herd_rules();
-    let wood = crate::swap_tests::good(&rules, "hardwood");
-    let peat = crate::swap_tests::good(&rules, "peat");
+    let wood = ck_economy::fixtures::good(&rules, "hardwood");
+    let peat = ck_economy::fixtures::good(&rules, "peat");
     let mut prices: Vec<_> = rules.goods.iter().map(|g| g.base_price * 1000).collect();
     prices[wood] = 1000;
     prices[peat] = 1400;

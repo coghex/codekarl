@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::BuildingForm;
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::settle_the_rest;
 
 /// A building of a household with one level of one method, and nothing in store.
 pub(super) fn maker(
@@ -269,7 +271,7 @@ fn a_home_gives_a_brewer_only_the_barley_it_would_sell_and_once() {
     rules.goods[barley].volume_ml = 1;
     let mut place = place_of(&rules, 1);
     let brewers = [(); 2].map(|()| maker(&rules, &mut place, "farm", "brewing", PEASANT));
-    let target = crate::fixtures::target(&rules, &place, PEASANT, "barley");
+    let target = ck_economy_consumption::fixtures::target(&rules, &place, PEASANT, "barley");
     assert!(target > 100 && brewers.map(|at| room(&rules, &place, at, barley)) == [38, 38]);
     for (spare, sent) in [(0, [0, 0]), (5, [3, 2])] {
         let mut noon = place.clone();
@@ -376,7 +378,7 @@ fn ck802_owners_give_their_smithy_the_two_pounds_of_bone_that_it_is_a_handle_sho
     let mut place = place_of(&rules, 1);
     crate::fixtures::warm_by_turf(&rules, &mut place);
     let bone = good(&rules, "bone");
-    let smithy = crate::fixtures::full_smithy(&rules, &mut place, PEASANT);
+    let smithy = ck_economy_consumption::fixtures::full_smithy(&rules, &mut place, PEASANT);
     // The smithy has its month of a hundred handles but for one: eighty in wood and nineteen in bone.
     place.buildings[smithy].stock[good(&rules, "hardwood")] = 4;
     short_by(&rules, &mut place, smithy, bone, 2);
@@ -513,7 +515,7 @@ fn ck894_an_owner_sends_its_workshops_no_food_of_its_twenty_days() {
 fn ck894_a_home_tries_the_very_number_that_moves() {
     // Five units at home that lose 5.4 in a hundred a day, and 349 tomorrow. With one kept for today the home is fed. Every other one that
     // is kept too costs more in losses over the nineteen days than it brings, as they are reckoned.
-    let mut case = crate::fixtures::food_homes::case(1, 9, 11);
+    let mut case = ck_economy_consumption::fixtures::food_homes::case(1, 9, 11);
     case.rules.goods[case.meal].spoil_ppm = 54_000;
     case.place.pops[0].stock[case.meal] = 5;
     case.place.pops[0].stock[case.oats] = 70;

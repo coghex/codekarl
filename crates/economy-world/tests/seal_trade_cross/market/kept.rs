@@ -34,7 +34,10 @@ fn loads(rules: &Rules, place: &PlaceState, pop: usize, good: usize, units: u64)
         .map(|good| good.base_price * 1000)
         .collect();
     let locks = PlaceEstateLocks::default();
-    let mut store = crate::food_lots::FoodStore::plain(rules, &place, &locks, &prices).unwrap();
+    let mut store = ck_economy_consumption::internal::food_lots::FoodStore::plain(
+        rules, &place, &locks, &prices,
+    )
+    .unwrap();
     crate::trade::take(
         rules,
         &mut place,

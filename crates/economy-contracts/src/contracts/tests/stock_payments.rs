@@ -40,7 +40,7 @@ fn ck517_contract_payment_from_a_coowned_building_debits_only_the_payer() {
         .set(key, 600_000);
     let shares = vec![vec![500, 500, 0]];
     let held = |place: &crate::PlaceState, pop| {
-        crate::food_energy::held_kcal(&rules, place, pop, &shares).unwrap()
+        ck_economy_consumption::food_energy::held_kcal(&rules, place, pop, &shares).unwrap()
     };
     assert_eq!(held(&place, 0), 243_600);
     assert_eq!(held(&place, 1), 243_600);
@@ -458,7 +458,9 @@ fn ck894_no_payment_takes_the_grain_of_the_last_resort() {
     crate::fixtures::mark_unmilled(&mut rules.goods[oats]);
     let rules = rules.clone();
     let locks = PlaceEstateLocks::default();
-    let kept = ck_economy::internal::testing::kept_at(&rules, &state.places[0], 0, &locks).unwrap();
+    let kept =
+        ck_economy_consumption::internal::testing::kept_at(&rules, &state.places[0], 0, &locks)
+            .unwrap();
     let kept = kept.of(oats, false);
     assert!(kept > 0 && kept < 1_000);
     let mut assets = WorldAssets::new(&rules, &state, &book, 0).unwrap();
@@ -471,7 +473,7 @@ fn ck894_no_payment_takes_the_grain_of_the_last_resort() {
 
 #[test]
 fn ck894_what_another_owner_pays_leaves_a_home_its_own_grain() {
-    use crate::fixtures::food_homes::case;
+    use ck_economy_consumption::fixtures::food_homes::case;
     // Six days are left. The first home has other food for all of them, and the second needs six bushels. They own a farm with equal shares, so
     // twelve have to stay there, however many the first home would have to spare of its own half.
     for (held, estate, free) in [(12, 0, 0), (18, 6, 0), (16, 0, 2), (20, 6, 1), (40, 0, 14)] {
@@ -518,8 +520,8 @@ fn ck894_what_another_owner_pays_leaves_a_home_its_own_grain() {
 
 #[test]
 fn ck895_an_owner_whose_people_are_away_leaves_the_other_its_grain() {
-    use crate::fixtures::food_homes::{case, nobody_home};
     use ck_economy::food_plan::{GrainPlace, GrainSource, GrainUse};
+    use ck_economy_consumption::fixtures::food_homes::{case, nobody_home};
     // The second home needs six bushels for its last resort, or has other food and was promised flour of four.
     for (flour, held, free) in [(false, 12, 0), (false, 16, 2), (true, 8, 0), (true, 12, 2)] {
         let mut case = case(3, 9, 25);
@@ -552,7 +554,7 @@ fn ck895_an_owner_whose_people_are_away_leaves_the_other_its_grain() {
 
 #[test]
 fn ck894_a_contract_is_paid_from_the_lot_that_is_free() {
-    use crate::fixtures::food_homes::case;
+    use ck_economy_consumption::fixtures::food_homes::case;
     let mut case = case(2, 9, 25);
     case.rules.goods[case.oats].spoil_ppm = 1_000;
     let house = crate::swap_tests::storehouse(&case.rules, &mut case.place);
@@ -571,7 +573,7 @@ fn ck894_a_contract_is_paid_from_the_lot_that_is_free() {
 
 #[test]
 fn ck894_a_settlement_takes_its_own_holds_with_its_lots() {
-    use crate::fixtures::food_homes::case;
+    use ck_economy_consumption::fixtures::food_homes::case;
     // Six days are left, and the home's farm has ready food for three. Another's estate holds it, and the place has not been told.
     let mut case = case(3, 9, 25);
     let farm = crate::swap_tests::add_building(&case.rules, &mut case.place, "farm", 1);

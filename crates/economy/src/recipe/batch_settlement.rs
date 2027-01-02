@@ -682,7 +682,7 @@ pub(super) fn settle_batch_method(
             if let Some(spare) = &building.recipe_state.spare_fuel
                 && method.fuel_after_homes
             {
-                available = crate::fuel::after_homes::within_spare_for(
+                available = crate::ledger_ops::within_spare_for(
                     rules,
                     spare,
                     building.recipe_state.spare_tallow.as_ref(),
@@ -738,12 +738,13 @@ pub(super) fn settle_batch_method(
                 .enumerate()
                 .filter(|(_, debit)| **debit > 0)
             {
-                let own = method.fuel_after_homes && crate::fuel::is_home_fuel(&rules.goods[index]);
+                let own =
+                    method.fuel_after_homes && crate::rules_data::is_home_fuel(&rules.goods[index]);
                 let taken = debit;
                 if let Some(spare) = &mut building.recipe_state.spare_fuel {
-                    crate::fuel::after_homes::spend(spare, index, debit, own);
+                    crate::ledger_ops::spend(spare, index, debit, own);
                 }
-                crate::fuel::after_homes::spend_tallow(
+                crate::ledger_ops::spend_tallow(
                     building.recipe_state.spare_tallow.as_mut(),
                     index,
                     debit,
@@ -788,7 +789,7 @@ pub(super) fn settle_batch_method(
                 }
                 // A look pays for spare fuel by what is burnt of it (CK-809).
                 let by_use = if let Some(spare) = &mut building.recipe_state.spare_fuel {
-                    let taken = crate::fuel::after_homes::Taken {
+                    let taken = crate::state_records::fuel::Taken {
                         opened: u64::try_from(old.floor().to_integer()).map_err(|_| {
                             missing_data("recipe.batch".into(), "opened fuel overflow")
                         })?,
@@ -796,7 +797,7 @@ pub(super) fn settle_batch_method(
                         units,
                         internal: made_here,
                     };
-                    crate::fuel::after_homes::reckon(spare, index, taken, own)?
+                    crate::ledger_ops::reckon(spare, index, taken, own)?
                 } else {
                     0
                 };

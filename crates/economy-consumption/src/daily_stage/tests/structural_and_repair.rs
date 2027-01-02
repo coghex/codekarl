@@ -1,0 +1,400 @@
+//! Structural transitions, repair work, and reconciliation at payday.
+
+use crate::daily_stage::morning_planning::plan_place_morning_with_exact;
+use std::collections::BTreeMap;
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The witness follows the repair quota into both recipe allocations."
+)]
+fn ck499_repair_quota_sizes_dairy_reservation_and_carcass() {
+    use ck_economy::building_condition::RepairAmount;
+    use ck_economy::building_condition::RepairIntent;
+    use ck_economy::building_condition::RepairPlan;
+    use ck_sim::exact_ratio::ExactRatio as R;
+    let date = ck_sim::Date {
+        year: 768,
+        month: 4,
+        day: 2,
+        hour: 12,
+    };
+    let mut rules = ck_economy::fixtures::shipped();
+    let farm_kind = rules
+        .buildings
+        .iter()
+        .position(|kind| kind.id == "farm")
+        .unwrap();
+    let dairy = rules.buildings[farm_kind]
+        .methods
+        .iter()
+        .position(|method| method.id == "butter_making")
+        .unwrap();
+    let milk = ck_economy::fixtures::good(&rules, "cow_milk");
+    let salt = ck_economy::fixtures::good(&rules, "sea_salt");
+    // Milk that keeps is churned at noon, not in the evening (CK-792).
+    rules.goods[milk].spoil_ppm = 0;
+    let method = &mut rules.buildings[farm_kind].methods[dairy];
+    method.jobs.truncate(1);
+    method.jobs[0].places = 1;
+    let job = method.jobs[0].id.clone();
+    method.producer = Some(job.clone());
+    method.recipes = vec![ck_economy::Recipe {
+        input: crate::RecipeInput::Good("cow_milk".into()),
+        input_units: 100,
+        input_denominator: 1,
+        extra_inputs: vec![ck_economy::RecipeIngredient {
+            input: crate::RecipeInput::Good("sea_salt".into()),
+            quantity: ck_economy::ProductionRatio {
+                numerator: 100,
+                denominator: 1,
+            },
+        }],
+        physical_byproducts: vec![],
+        work_milli: 1000,
+        outputs_milli: BTreeMap::from([("butter".into(), 1000)]),
+        season: None,
+    }];
+    let mut place = ck_economy::fixtures::place(&rules, 1);
+    let farm = ck_economy::fixtures::add_building(&rules, &mut place, "farm", 1);
+    ck_economy::fixtures::own(&mut place, farm, 0, 1);
+    place.buildings[farm].method_levels[dairy] = 1;
+    ck_economy::fixtures::sync_levels(&rules, &mut place.buildings[farm]);
+    place.buildings[farm].stock[milk] = 100;
+    place.buildings[farm].stock[salt] = 100;
+    let plan = |work: R| RepairIntent {
+        target: 120_000,
+        remaining_materials: BTreeMap::new(),
+        plan: Some(RepairPlan {
+            progress: RepairAmount(R::ONE),
+            work_days: RepairAmount(work),
+            attended: RepairAmount(R::ZERO),
+            needs: BTreeMap::new(),
+            source_order: vec![],
+        }),
+    };
+    place.buildings[farm].condition.repair_intent = Some(plan(R::from_signed(69, 5)));
+    let def = &rules.buildings[farm_kind];
+    let pools = ck_economy::level_job_pools(def, &place.buildings[farm].method_levels).unwrap();
+    let remaining =
+        ck_economy::internal::consumption_tests::repair_progress::take_daily_repair_work(
+            def,
+            &mut place.buildings[farm],
+            &pools,
+            &[1_000_000],
+            30,
+        )
+        .unwrap();
+    assert_eq!(remaining, vec![R::from_signed(27, 50)]);
+    let today = BTreeMap::from([((u32::try_from(farm).unwrap(), 0, job), 1_000_000)]);
+    let prices = place.prices_milli.clone();
+    let book = ck_economy::contracts::ContractBook::default();
+    let morning = plan_place_morning_with_exact(
+        &rules,
+        &place,
+        &book,
+        &prices,
+        date,
+        &today,
+        &ck_economy::internal::consumption::daily_production::PresentCrews::new(),
+        Some(&[Some(remaining)]),
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            morning[farm].recipes.reservation.stock[milk],
+            morning[farm].recipes.reservation.stock[salt]
+        ),
+        (54, 54)
+    );
+
+    // Two producer pools each give 0.46 to repair. The butcher's 0.54
+    // still commits an eligible head and leaves 0.46 days of work in hand.
+    let herding = rules.buildings[farm_kind]
+        .methods
+        .iter()
+        .position(|method| method.id == "cattle_herding")
+        .unwrap();
+    let butcher = rules.buildings[farm_kind]
+        .methods
+        .iter()
+        .position(|method| method.id == "butchering")
+        .unwrap();
+    for (index, id) in [(herding, "herder"), (butcher, "butcher")] {
+        let method = &mut rules.buildings[farm_kind].methods[index];
+        method.jobs.truncate(1);
+        method.jobs[0].id = id.into();
+        method.jobs[0].places = 1;
+        method.producer = Some(id.into());
+    }
+    let method = &mut rules.buildings[farm_kind].methods[butcher];
+    method.recipes.retain(
+        |recipe| matches!(&recipe.input, crate::RecipeInput::Butcher(id) if id == "cattle"),
+    );
+    method.recipes[0].work_milli = 1000;
+    let cattle = rules
+        .herd_species
+        .iter()
+        .position(|species| species.animal == "cattle")
+        .unwrap();
+    let cattle_good = ck_economy::fixtures::good(&rules, "cattle");
+    let beef = ck_economy::fixtures::good(&rules, "beef");
+    let mut butcher_place = ck_economy::fixtures::place(&rules, 1);
+    butcher_place.pops[0].culture = "connachta".into();
+    let farm = ck_economy::fixtures::add_building(&rules, &mut butcher_place, "farm", 2);
+    ck_economy::fixtures::own(&mut butcher_place, farm, 0, 2);
+    butcher_place.buildings[farm].employment[0].jobs =
+        BTreeMap::from([("herder".into(), 1), ("butcher".into(), 1)]);
+    butcher_place.buildings[farm].method_levels[herding] = 1;
+    butcher_place.buildings[farm].method_levels[butcher] = 1;
+    ck_economy::fixtures::sync_levels(&rules, &mut butcher_place.buildings[farm]);
+    butcher_place.buildings[farm].herds = vec![0; rules.herd_species.len()];
+    // This herd has one head above the actual staffed breeding floor.
+    butcher_place.buildings[farm].herds[cattle] = 15;
+    butcher_place.buildings[farm].condition.repair_intent = Some(plan(R::from_signed(138, 5)));
+    butcher_place.prices_milli[cattle_good] = 1;
+    butcher_place.prices_milli[beef] = 1000;
+    let def = &rules.buildings[farm_kind];
+    let pools =
+        ck_economy::level_job_pools(def, &butcher_place.buildings[farm].method_levels).unwrap();
+    let remaining =
+        ck_economy::internal::consumption_tests::repair_progress::take_daily_repair_work(
+            def,
+            &mut butcher_place.buildings[farm],
+            &pools,
+            &[1_000_000, 1_000_000],
+            30,
+        )
+        .unwrap();
+    assert_eq!(remaining, vec![R::from_signed(27, 50); 2]);
+    let today = BTreeMap::from([
+        (
+            (u32::try_from(farm).unwrap(), 0, "herder".into()),
+            1_000_000,
+        ),
+        (
+            (u32::try_from(farm).unwrap(), 0, "butcher".into()),
+            1_000_000,
+        ),
+    ]);
+    let prices = butcher_place.prices_milli.clone();
+    let morning = plan_place_morning_with_exact(
+        &rules,
+        &butcher_place,
+        &book,
+        &prices,
+        date,
+        &today,
+        &ck_economy::internal::consumption::daily_production::PresentCrews::new(),
+        Some(&[Some(remaining)]),
+    )
+    .unwrap();
+    assert_eq!(morning[farm].slaughtered[cattle], 1);
+    let butcher_level = butcher_place.buildings[farm]
+        .level_records
+        .iter()
+        .find(|record| record.method as usize == butcher)
+        .unwrap()
+        .number;
+    assert_eq!(
+        morning[farm].herd_nominal[&butcher_level]["beef"],
+        ck_economy::fractions::Fraction::integer(118_800)
+    );
+    let preview = morning[farm].herd_preview.as_ref().unwrap();
+    assert_eq!(preview.herds[cattle], 14);
+    assert_eq!(
+        preview.recipe_state.work_in_hand["butchering"].work_milli,
+        460
+    );
+    let mut all_work = butcher_place.clone();
+    let all_plan = all_work.buildings[farm]
+        .condition
+        .repair_intent
+        .as_mut()
+        .unwrap()
+        .plan
+        .as_mut()
+        .unwrap();
+    all_plan.work_days = RepairAmount(R::from(60));
+    all_plan.attended = RepairAmount(R::ZERO);
+    let none = ck_economy::internal::consumption_tests::repair_progress::take_daily_repair_work(
+        def,
+        &mut all_work.buildings[farm],
+        &pools,
+        &[1_000_000, 1_000_000],
+        30,
+    )
+    .unwrap();
+    assert_eq!(none, vec![R::ZERO; 2]);
+    let no_work = plan_place_morning_with_exact(
+        &rules,
+        &all_work,
+        &book,
+        &prices,
+        date,
+        &today,
+        &ck_economy::internal::consumption::daily_production::PresentCrews::new(),
+        Some(&[Some(none)]),
+    )
+    .unwrap();
+    assert_eq!(no_work[farm].slaughtered[cattle], 0);
+}
+
+/// CK-459 review 5: on a repair day a strong crew's strength-scaled production days may exceed the nominal places (up to the
+/// body ceiling) without aborting the morning, and the raw reader and the recipe reader of one heavy job pool take the same
+/// post-repair pool: the scaled pool floored once, times the same exact remaining fraction.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The fixture traces one morning end to end"
+)]
+fn ck459_a_strong_crew_on_a_repair_day_keeps_raw_and_recipe_on_one_pool() {
+    let mut rules = ck_economy::fixtures::shipped();
+    let farm_kind = rules
+        .buildings
+        .iter()
+        .position(|kind| kind.id == "farm")
+        .unwrap();
+    let butter = rules.buildings[farm_kind]
+        .methods
+        .iter()
+        .position(|method| method.id == "butter_making")
+        .unwrap();
+    let mixed = rules.buildings[farm_kind]
+        .methods
+        .iter()
+        .position(|method| method.id == "mixed_farming")
+        .unwrap();
+    rules.buildings[farm_kind].methods[butter].recipes = vec![ck_economy::Recipe {
+        input: crate::RecipeInput::Good("hardwood".into()),
+        input_units: 1,
+        input_denominator: 1,
+        extra_inputs: vec![],
+        physical_byproducts: vec![],
+        work_milli: 1000,
+        outputs_milli: BTreeMap::from([("oats".into(), 1000)]),
+        season: None,
+    }];
+    // One heavy peasant_labour pool shared by the raw crop level and the recipe level.
+    for index in [butter, mixed] {
+        for job in &mut rules.buildings[farm_kind].methods[index].jobs {
+            if job.id == "peasant_labour" {
+                job.activity = 4;
+            }
+        }
+    }
+    let definition = &rules.buildings[farm_kind];
+    let mut place = ck_economy::fixtures::place(&rules, 1);
+    place.pops[0].kind = "peasant".into();
+    place.pops[0].genetics.mean[0] = 170_000;
+    place.pops[0].genetics.mean[1] = 68_000;
+    place.pops[0].genetics.mean[2] = 10_000;
+    place.pops[0].cell_weights =
+        ck_economy::weight::CellWeights::at_genetics(&rules, &place.pops[0].genetics).unwrap();
+    place.pops[0].cell_weights.strength_units = 12_000 * ck_economy::weight::STRENGTH_UNITS;
+    let farm = ck_economy::fixtures::add_building(&rules, &mut place, "farm", 1);
+    ck_economy::fixtures::own(&mut place, farm, 0, 10);
+    let building = &mut place.buildings[farm];
+    building.method_levels = vec![0; definition.methods.len()];
+    building.method_levels[butter] = 1;
+    building.method_levels[mixed] = 1;
+    ck_economy::fixtures::sync_levels(&rules, building);
+    let wood = ck_economy::fixtures::good(&rules, "hardwood");
+    building.stock[wood] = 100;
+    let pools =
+        ck_economy::level_job_pools(definition, &crate::working_method_levels(building).unwrap())
+            .unwrap();
+    let heavy = pools
+        .iter()
+        .position(|pool| pool.job.id == "peasant_labour")
+        .unwrap();
+    let places = pools[heavy].places;
+    building.employment[0].workers = places;
+    building.employment[0]
+        .jobs
+        .insert("peasant_labour".into(), places);
+    building.employment[0].sex_jobs.insert(
+        "peasant_labour".into(),
+        ck_economy::SexCounts {
+            men: places,
+            women: 0,
+        },
+    );
+    let today = pools
+        .iter()
+        .map(|pool| {
+            (
+                (u32::try_from(farm).unwrap(), 0, pool.job.id.clone()),
+                // One millionth-day short of full: the floor of the scaled pool then matters.
+                pool.places * 1_000_000 - 1,
+            )
+        })
+        .collect();
+    let prices = rules
+        .goods
+        .iter()
+        .map(|good| good.base_price)
+        .collect::<Vec<_>>();
+    let date = ck_sim::Date {
+        year: 768,
+        month: 3,
+        day: 1,
+        hour: 12,
+    };
+    let book = ck_economy::contracts::ContractBook::default();
+    let strong = plan_place_morning_with_exact(
+        &rules,
+        &place,
+        &book,
+        &prices,
+        date,
+        &today,
+        &ck_economy::internal::consumption::daily_production::PresentCrews::new(),
+        None,
+    )
+    .unwrap();
+    // A repair that leaves 19/20 of every pool: scaled by 1.1 that is about 1.045 x the places, above the nominal places.
+    let exact_days = pools
+        .iter()
+        .map(|pool| {
+            ck_sim::exact_ratio::ExactRatio::from_signed(
+                i128::from((pool.places * 1_000_000 - 1) * 19),
+                i128::from(20 * 1_000_000),
+            )
+        })
+        .collect::<Vec<_>>();
+    let repaired = plan_place_morning_with_exact(
+        &rules,
+        &place,
+        &book,
+        &prices,
+        date,
+        &today,
+        &ck_economy::internal::consumption::daily_production::PresentCrews::new(),
+        Some(&[Some(exact_days.clone())]),
+    )
+    .expect("a strong crew's scaled post-repair days above the nominal places are valid");
+    let share = ck_economy::fractions::Fraction::ratio(19, 20);
+    assert_eq!(
+        repaired[farm].level_work[butter][0].1,
+        strong[farm].level_work[butter][0].1.mul(&share),
+        "the recipe reader takes the scaled pool times the repair remainder"
+    );
+    // The raw reader of the same pool reads that same remainder of the same scaled pool.
+    let staffed_micro = pools
+        .iter()
+        .map(|pool| pool.places * 1_000_000 - 1)
+        .collect::<Vec<_>>();
+    let raw_share = ck_economy::daily_production::remaining_raw_work_share(
+        &definition.methods[mixed],
+        "oats",
+        &pools,
+        &staffed_micro,
+        &exact_days,
+    )
+    .unwrap();
+    assert_eq!(
+        raw_share,
+        ck_sim::exact_ratio::ExactRatio::from_signed(19, 20)
+    );
+}

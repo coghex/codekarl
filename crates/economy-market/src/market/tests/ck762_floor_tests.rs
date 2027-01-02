@@ -1,10 +1,12 @@
 //! CK-762: a home keeps the fuel it needs until its own camp or bog gives again.
 
-use super::ck762_fuel_sale_tests::{Homes, fuel_rules, held, homes, market};
+use super::ck762_fuel_sale_tests::{Homes, fuel_rules, held, market};
 use super::*;
 use crate::fuel::floor::floors;
 use crate::swap_tests::add_building;
 use crate::{Date, FarmlandQuality};
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::fuel_homes::homes;
 
 const LENGTHS: [u8; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 

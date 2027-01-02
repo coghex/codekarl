@@ -3,7 +3,9 @@
 use super::recipes::{held, maker, short_by};
 use super::*;
 use crate::fixtures::CLERGY;
-use crate::fixtures::food_lots::{eaters, eel_rules, farm, lacks};
+use crate::fixtures::food_lots::{eel_rules, farm};
+use ck_economy_consumption::fixtures::food_lots::{eaters, lacks};
+use ck_economy_consumption::fixtures::settle_the_rest;
 
 /// The third home pays with herbs, which the two owners of the farm want.
 fn herbs_for_food(rules: &Rules, place: &mut PlaceState) {
@@ -12,9 +14,9 @@ fn herbs_for_food(rules: &Rules, place: &mut PlaceState) {
         crate::fixtures::set_price(rules, place, id, 1);
     }
     for pop in [PEASANT, CLERGY] {
-        crate::fixtures::want(rules, place, pop, "herbs", 10);
+        ck_economy_consumption::fixtures::want(rules, place, pop, "herbs", 10);
     }
-    crate::fixtures::spare(rules, place, THIRD, "herbs", 100);
+    ck_economy_consumption::fixtures::spare(rules, place, THIRD, "herbs", 100);
 }
 
 #[test]

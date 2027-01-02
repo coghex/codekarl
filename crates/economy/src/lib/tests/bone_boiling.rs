@@ -1,199 +1,15 @@
 //! Tallow boiled out of old bones, on fuel the homes can spare (CK-809).
 
 use super::*;
-pub(crate) use crate::fixtures::rules_without_farm_upkeep;
-use crate::{
-    contracts::ContractBook, daily_stage::BuildingMorning, fixtures, fuel::after_homes, supply,
-    swap_tests,
+use crate::contracts::ContractBook;
+use crate::fixtures::bone_boiling::{
+    BOILER, asked_in_the_morning, farm, for_the_look, good, method, month_of_heat,
 };
+pub(crate) use crate::fixtures::rules_without_farm_upkeep;
+use crate::fuel::after_homes;
+use crate::supply;
+use crate::swap_tests;
 use std::collections::BTreeMap;
-
-fn method(rules: &Rules, id: &str) -> usize {
-    let farm = rules.buildings.iter().find(|kind| kind.id == "farm");
-    let mut methods = farm.unwrap().methods.iter();
-    methods.position(|method| method.id == id).unwrap()
-}
-
-fn good(rules: &Rules, id: &str) -> usize {
-    fixtures::good(rules, id)
-}
-
-/// A farm of one home with `levels` and `stock`, and the home warm for the year.
-fn farm(rules: &Rules, levels: &[&str], stock: &[(&str, u64)]) -> PlaceState {
-    let mut place = fixtures::place(rules, 1);
-    let farm = swap_tests::add_building(rules, &mut place, "farm", 1);
-    swap_tests::own(&mut place, farm, 0, 1);
-    let building = &mut place.buildings[farm];
-    building.method_levels.fill(0);
-    for id in levels {
-        building.method_levels[method(rules, id)] = 1;
-    }
-    sync_levels(rules, building);
-    building.stock.fill(0);
-    for &(id, units) in stock {
-        building.stock[good(rules, id)] = units;
-    }
-    prepare_test_people(&mut place);
-    place.pops[0].stock.fill(0);
-    place.pops[0].consumption.comfort_milli = 0;
-    let line = month_of_heat(rules, &place, 0);
-    place.pops[0].consumption.hearth_milli = line;
-    place
-}
-
-/// The line of rule 2 for a home, in thousandths of heat.
-fn month_of_heat(rules: &Rules, place: &PlaceState, pop: usize) -> u64 {
-    let year = fuel::fuel_year_target(rules, place, &place.pops[pop]).unwrap();
-    u64::try_from(year * u128::from(rules.fuel_near_pm) / 1000).unwrap()
-}
-
-/// The morning's plan with every job of the farm filled for the day.
-fn morning(rules: &Rules, place: &PlaceState) -> BuildingMorning {
-    let definition = rules.buildings.iter().find(|kind| kind.id == "farm");
-    let levels = &place.buildings[0].method_levels;
-    let pools = level_job_pools(definition.unwrap(), levels).unwrap();
-    let today = pools
-        .iter()
-        .map(|pool| ((0, 0, pool.job.id.clone()), pool.places * 1_000_000))
-        .collect();
-    let (book, prices) = (ContractBook::default(), &place.prices_milli);
-    let plans = daily_stage::plan_place_morning(rules, place, &book, prices, 6, &today);
-    plans.unwrap().remove(0)
-}
-
-fn noon(rules: &Rules, place: &mut PlaceState, plan: &mut BuildingMorning) {
-    let definition = rules.buildings.iter().find(|kind| kind.id == "farm");
-    let rates = daily_recipe::recipe_credit_rates(rules, definition.unwrap()).unwrap();
-    let factors = vec![1000; place.buildings[0].level_records.len()];
-    let prices = place.prices_milli.clone();
-    plan.process_reserved(rules, place, 0, &prices, 6, &factors, &rates)
-        .unwrap();
-}
-
-/// A whole noon at the farm: what it made of tallow, for whoever has it now.
-fn boil(rules: &Rules, place: &mut PlaceState) -> u64 {
-    let tallow = good(rules, "tallow");
-    let before = total_stored_goods(rules, place).unwrap()[tallow];
-    let mut plan = morning(rules, place);
-    noon(rules, place, &mut plan);
-    total_stored_goods(rules, place).unwrap()[tallow] - before
-}
-
-fn opened(place: &PlaceState, id: &str) -> u64 {
-    let pantry = &place.buildings[0].recipe_state.pantry_milli;
-    pantry.get(id).copied().unwrap_or(0)
-}
-
-fn whole(rules: &Rules, place: &PlaceState, id: &str) -> u64 {
-    place.buildings[0].stock[good(rules, id)]
-}
-
-const BOILER: [&str; 1] = ["bone_boiling"];
-
-#[test]
-fn ck809_twenty_pounds_of_bone_make_a_pound_of_tallow() {
-    let rules = rules_without_farm_upkeep();
-    for (fuel, left) in [("hardwood", 728), ("peat", 611)] {
-        let mut place = farm(&rules, &BOILER, &[("bone", 20), (fuel, 1)]);
-        assert_eq!(boil(&rules, &mut place), 1, "{fuel}");
-        assert_eq!(
-            (whole(&rules, &place, "bone"), whole(&rules, &place, fuel)),
-            (0, 0)
-        );
-        assert_eq!(opened(&place, fuel), left, "{fuel}");
-        assert!(place.buildings[0].recipe_state.spare_fuel.is_none());
-    }
-}
-
-#[test]
-fn ck809_the_boiler_waits_for_every_owners_month_of_heat() {
-    let rules = rules_without_farm_upkeep();
-    let store = [("bone", 20), ("hardwood", 1)];
-    let mut two = farm(&rules, &BOILER, &store);
-    let mut other = two.pops[0].clone();
-    other.kind = "labourer".into();
-    two.pops.push(other);
-    two.buildings[0].employment.push(Employment::default());
-    swap_tests::own(&mut two, 0, 1, 1);
-    two.pops[1].consumption.hearth_milli = month_of_heat(&rules, &two, 1);
-
-    let mut short = two.clone();
-    short.pops[1].consumption.hearth_milli -= 1;
-    let before = short.buildings[0].clone();
-    assert_eq!(boil(&rules, &mut short), 0);
-    assert_eq!(short.buildings[0].stock, before.stock);
-    assert_eq!(short.buildings[0].recipe_state, before.recipe_state);
-
-    // What a home has set aside for comfort is no part of it.
-    let mut comfort = two.clone();
-    comfort.pops[1].consumption.comfort_milli = 1;
-    assert_eq!(boil(&rules, &mut comfort), 0);
-
-    assert_eq!(boil(&rules, &mut two.clone()), 1);
-    // A home without a share has no say.
-    swap_tests::own(&mut two, 0, 1, 0);
-    two.pops[1].consumption.hearth_milli = 0;
-    assert_eq!(boil(&rules, &mut two), 1);
-}
-
-#[test]
-fn ck809_heat_that_comes_after_the_morning_does_not_light_the_boiler() {
-    let rules = rules_without_farm_upkeep();
-    let mut place = farm(&rules, &BOILER, &[("bone", 20), ("hardwood", 1)]);
-    let line = place.pops[0].consumption.hearth_milli;
-    place.pops[0].consumption.hearth_milli = 0;
-    let mut plan = morning(&rules, &place);
-    place.pops[0].consumption.hearth_milli = line;
-    noon(&rules, &mut place, &mut plan);
-    assert_eq!(
-        (
-            whole(&rules, &place, "bone"),
-            whole(&rules, &place, "hardwood")
-        ),
-        (20, 1)
-    );
-}
-
-#[test]
-fn ck809_tallow_never_boils_bones() {
-    let rules = rules_without_farm_upkeep();
-    let tallow = good(&rules, "tallow");
-    let soap = good(&rules, "soap");
-    let mut alone = farm(&rules, &BOILER, &[("bone", 20), ("tallow", 50)]);
-    // Cheaper than any wood, so that the ordinary ranking would take it first.
-    alone.prices_milli[tallow] = 1;
-    let mut beside = alone.clone();
-    beside.buildings[0].stock[good(&rules, "hardwood")] = 1;
-    // Price soap out here so the bone recipe alone is weighed against cheap tallow.
-    beside.prices_milli[soap] = 0;
-    assert_eq!(boil(&rules, &mut alone), 0);
-    assert_eq!(alone.buildings[0].stock[soap], 0);
-    assert_eq!(boil(&rules, &mut beside), 1);
-    assert_eq!(opened(&beside, "hardwood"), 728);
-
-    // Nor does tallow that an earlier recipe of the building opened.
-    let mut open = farm(&rules, &BOILER, &[("bone", 20)]);
-    open.buildings[0]
-        .recipe_state
-        .pantry_milli
-        .insert("tallow".into(), 900);
-    assert_eq!(boil(&rules, &mut open), 0);
-    assert_eq!(opened(&open, "tallow"), 900);
-}
-
-#[test]
-fn ck809_fuel_that_comes_at_noon_waits_for_the_next_day() {
-    let rules = rules_without_farm_upkeep();
-    let wood = good(&rules, "hardwood");
-    // A load boils three batches and two thirds: the bones of ten would take three loads.
-    let mut place = farm(&rules, &BOILER, &[("bone", 200), ("hardwood", 1)]);
-    let mut plan = morning(&rules, &place);
-    place.buildings[0].stock[wood] += 5;
-    noon(&rules, &mut place, &mut plan);
-    assert_eq!(whole(&rules, &place, "hardwood"), 5);
-    assert!(opened(&place, "hardwood") <= 1);
-    assert_eq!(whole(&rules, &place, "bone"), 200 - 74);
-}
 
 #[test]
 fn ck809_the_boiler_leaves_what_other_work_claims() {
@@ -287,7 +103,7 @@ fn ck809_no_fuel_is_ordered_for_the_boiler_and_bone_is() {
         .collect();
     assert_eq!(fuels, vec![0.into(), 0.into()]);
     let soap_tallow = of(
-        &|input| matches!(input, supply::Input::Good(good) if *good == crate::fixtures::good(&rules, "tallow")),
+        &|input| matches!(input, supply::Input::Good(good) if *good == fixtures::good(&rules, "tallow")),
     );
     assert_eq!(soap_tallow, 0.into());
 }
@@ -381,58 +197,6 @@ fn ck820_fuel_after_homes_allows_non_home_fuel_good_and_refuses_home_fuel() {
 }
 
 #[test]
-fn ck809_the_boiler_spends_its_spare_once_over_the_day() {
-    let rules = shipped_rules();
-    let wood = good(&rules, "hardwood");
-    let index = u32::try_from(wood).unwrap();
-    let held = |place: &PlaceState| {
-        let building = &place.buildings[0];
-        after_homes::spare_fuel(&rules, building, 768, &place.prices_milli).unwrap()[&index]
-    };
-    // The farm's own upkeep claims some wood; one load and a part of another are more than that.
-    let mut place = farm(&rules, &BOILER, &[("bone", 200), ("hardwood", 1)]);
-    while held(&place).left < 1000 {
-        place.buildings[0].stock[wood] += 1;
-    }
-    let spare = held(&place);
-    assert!(spare.claimed > 0 && spare.left < 2000, "{spare:?}");
-
-    let mut plan = morning(&rules, &place);
-    let left = plan.recipes.spare_fuel.as_ref().unwrap()[&index];
-    assert_eq!(left.claimed, spare.claimed);
-    // Upkeep uses the claimed wood, and fresh wood comes at noon.
-    let account = plan.recipes.spare_fuel.as_mut();
-    let before = BTreeMap::from([(wood, spare.claimed)]);
-    after_homes::spend_upkeep(account, &before, &BTreeMap::from([(wood, 0)]));
-    assert_eq!(plan.recipes.spare_fuel.as_ref().unwrap()[&index].claimed, 0);
-    place.buildings[0].stock[wood] += 5;
-    noon(&rules, &mut place, &mut plan);
-    let burned = 200 - whole(&rules, &place, "bone");
-    // Twenty pounds of bone to 272 thousandths of a load, whole pounds and thousandths rounded up.
-    assert!(
-        burned > 0 && burned * 272 <= (spare.left + 1) * 20 + 272,
-        "{burned}"
-    );
-}
-
-#[test]
-fn ck809_a_refusal_leaves_opened_and_prepaid_fuel_alone() {
-    let rules = rules_without_farm_upkeep();
-    let mut place = farm(&rules, &BOILER, &[("bone", 40), ("peat", 1)]);
-    place.buildings[0].stock[good(&rules, "bone")] = 20;
-    assert_eq!(boil(&rules, &mut place), 1);
-    place.buildings[0].stock[good(&rules, "bone")] = 20;
-    // The turf is open and paid a little ahead; then the home burns down its hearth.
-    let before = place.buildings[0].clone();
-    assert!(!before.recipe_state.monthly_inputs.is_empty());
-    place.pops[0].stock.fill(0);
-    place.pops[0].consumption.hearth_milli = 0;
-    assert_eq!(boil(&rules, &mut place), 0);
-    assert_eq!(place.buildings[0].stock, before.stock);
-    assert_eq!(place.buildings[0].recipe_state, before.recipe_state);
-}
-
-#[test]
 fn ck809_a_farm_nobody_owns_has_nobody_to_ask() {
     let rules = shipped_rules();
     let mut place = farm(&rules, &BOILER, &[]);
@@ -447,31 +211,6 @@ fn ck809_a_farm_nobody_owns_has_nobody_to_ask() {
     let (shares, _) = resolved_owner_shares_readonly(&place, 0).unwrap();
     assert!(shares.iter().all(|&share| share == 0), "{shares:?}");
     assert!(asked(&place));
-}
-
-#[test]
-fn ck809_a_farm_with_cattle_boils_no_more_than_its_spare_fuel() {
-    let rules = rules_without_farm_upkeep();
-    let wood = good(&rules, "hardwood");
-    let store = [("bone", 200), ("hardwood", 1)];
-    let mut place = farm(&rules, &["butchering", "bone_boiling"], &store);
-    place.buildings[0].herds = vec![0; rules.herd_species.len()];
-    let species = &rules.herd_species;
-    let cattle = species.iter().position(|one| one.animal == "cattle");
-    place.buildings[0].herds[cattle.unwrap()] = 25;
-    for warm in [true, false] {
-        let mut place = place.clone();
-        if !warm {
-            place.pops[0].consumption.hearth_milli = 0;
-        }
-        let mut plan = morning(&rules, &place);
-        let boiler = method(&rules, "bone_boiling");
-        let boils = plan.recipes.recipes.iter().any(|row| row.method == boiler);
-        assert_eq!(boils, warm);
-        place.buildings[0].stock[wood] += 5;
-        noon(&rules, &mut place, &mut plan);
-        assert_eq!(place.buildings[0].stock[wood], if warm { 5 } else { 6 });
-    }
 }
 
 #[test]
@@ -502,27 +241,6 @@ fn ck809_a_months_reserve_beside_a_curer_keeps_bone_and_no_fuel_for_the_boiler()
     assert_eq!(units.iter().sum::<u64>(), 6000);
     assert!(!alone.recipes.is_empty());
     assert_eq!(both.recipes, alone.recipes);
-}
-
-/// The morning's answer for the farm's work and look, with what the open estates of `book` lock.
-fn asked_in_the_morning(rules: &Rules, place: &mut PlaceState, book: &ContractBook) {
-    let locks = contracts::PlaceEstateLocks::snapshot(place, book).unwrap();
-    let prices = place.prices_milli.clone();
-    let asked = after_homes::to_ask(rules, place, &vec![true; place.buildings.len()]);
-    after_homes::ask_in_the_morning(rules, place, &asked, &locks, 768, &prices).unwrap();
-}
-
-/// What the farm's look of the evening may burn, in thousandths by good.
-fn for_the_look(rules: &Rules, place: &mut PlaceState, book: &ContractBook) -> Vec<u64> {
-    let locks = contracts::PlaceEstateLocks::snapshot(place, book).unwrap();
-    let prices = place.prices_milli.clone();
-    after_homes::keep_for_the_looks(rules, place, &locks, 768, &prices).unwrap();
-    let spare = after_homes::weighed(rules, place, 0, 768, &prices).unwrap();
-    let left = spare
-        .into_iter()
-        .flat_map(|s| s.fuels)
-        .map(|(_, held)| held.left);
-    left.filter(|&left| left > 0).collect()
 }
 
 #[test]
@@ -596,18 +314,6 @@ fn ck809_the_evenings_look_keeps_the_mornings_answer() {
     assert_eq!(for_the_look(&rules, &mut more.clone(), &book), [2000]);
     more.buildings[0].stock[wood] = 1;
     assert_eq!(for_the_look(&rules, &mut more, &book), [1000]);
-}
-
-#[test]
-fn ck809_the_days_boiling_leaves_the_look_the_rest() {
-    let rules = rules_without_farm_upkeep();
-    let book = ContractBook::default();
-    let mut place = farm(&rules, &BOILER, &[("bone", 20), ("hardwood", 1)]);
-    asked_in_the_morning(&rules, &mut place, &book);
-    assert_eq!(boil(&rules, &mut place), 1);
-    // New wood does not refill what the day has burnt.
-    place.buildings[0].stock[good(&rules, "hardwood")] = 3;
-    assert_eq!(for_the_look(&rules, &mut place, &book), [728]);
 }
 
 #[test]

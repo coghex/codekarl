@@ -2,50 +2,9 @@
 
 use super::*;
 use crate::daily_production::{DrawSource, HoldSplit, debit_building};
-use crate::fixtures::{
-    fuel_stacks::{ledger, made, make, set_turf_levels, stack_rules, turf_farm},
-    good,
-};
+use crate::fixtures::fuel_stacks::{set_turf_levels, stack_rules, turf_farm};
+use crate::fixtures::good;
 use crate::spoilage::{daily_loss_with_stack, effective_rate, multiplier, spoil_place};
-
-#[test]
-fn only_a_makers_own_wood_and_turf_stay_and_only_when_no_one_has_room() {
-    let rules = stack_rules();
-    let (peat, brushwood) = (good(&rules, "peat"), good(&rules, "brushwood"));
-    // The household has room for 200, so it ends the day as before.
-    let (mut place, farm) = turf_farm(&rules, 1);
-    place.pops[0].stock[peat] -= 200;
-    let home = place.pops[0].stock[peat];
-    assert_eq!(make(&rules, &mut place, farm, peat, 250), 0);
-    assert_eq!(place.buildings[farm].stock[peat], 50);
-    assert_eq!(place.pops[0].stock[peat], home + 200);
-    // Turf the farm receives and has no room for is thrown away, and so is its own brushwood.
-    let mut received = ledger(&rules, &place);
-    settle_overflow(
-        &rules,
-        &food_plan::AlmsDay::default(),
-        &mut place.pops,
-        &mut place.buildings,
-        farm,
-        peat,
-        &[(None, 70)],
-        &mut place.counters,
-        &mut received,
-    )
-    .unwrap();
-    assert_eq!(
-        (received.lost[peat], place.buildings[farm].stock[peat]),
-        (70, 50)
-    );
-    place.counters.current.losses = 0;
-    let room = make(&rules, &mut place.clone(), farm, brushwood, 0);
-    assert_eq!(room, 0);
-    assert!(make(&rules, &mut place, farm, brushwood, 100_000) > 0);
-    assert_eq!(
-        place.buildings[farm].stock[brushwood],
-        made(&place, farm, brushwood)
-    );
-}
 
 /// The loss of a day by the rule: the part within the limit at the building's rate, the rest at the rate of a stack.
 fn expected(stock: u64, limit: u64, rate: u32, stack_rate: u32, carried: u128) -> (u64, u128) {
@@ -125,46 +84,6 @@ fn after_a_lost_level_the_stack_is_what_stands_above_the_new_limit() {
     assert_eq!(place.buildings[farm].stock[peat], 170);
     let lost = 50_000 * u64::from(rate) / 1_000_000;
     assert_eq!(place.buildings.last().unwrap().stock[wood], 50_000 - lost);
-}
-
-#[test]
-fn a_sale_takes_the_stack_before_the_months_make_and_wages_may_be_paid_from_it() {
-    let rules = stack_rules();
-    let peat = good(&rules, "peat");
-    let (mut place, farm) = turf_farm(&rules, 1);
-    make(&rules, &mut place, farm, peat, 300);
-    let building = &mut place.buildings[farm];
-    let split = HoldSplit::default();
-    debit_building(building, peat, 240, split, DrawSource::Ordinary).unwrap();
-    assert_eq!((building.stock[peat], made(&place, farm, peat)), (60, 50));
-    let building = &mut place.buildings[farm];
-    debit_building(building, peat, 30, split, DrawSource::Ordinary).unwrap();
-    assert_eq!((building.stock[peat], made(&place, farm, peat)), (30, 30));
-
-    // Arrears worth 40 loads, no output of the month: they are paid from the stack.
-    let (mut place, farm) = turf_farm(&rules, 1);
-    place.pops[0].stock.fill(0);
-    let building = &mut place.buildings[farm];
-    building.stock.fill(0);
-    building.stock[peat] = 300;
-    building.wage_arrears = BTreeMap::from([(0, 40 * place.prices_milli[peat])]);
-    let kind = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
-    let none = vec![0; rules.goods.len()];
-    let paid = pay_committed_wages(
-        &rules,
-        &place.prices_milli,
-        &mut place.pops,
-        building,
-        kind,
-        1,
-        &none,
-        &[],
-        30,
-        &[0],
-    )
-    .unwrap();
-    assert!(paid.is_empty());
-    assert_eq!((building.stock[peat], place.pops[0].stock[peat]), (260, 40));
 }
 
 #[test]

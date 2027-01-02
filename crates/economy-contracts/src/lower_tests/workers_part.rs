@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::contract_data::{Resource, locks::PlaceEstateLocks, stage::PlaceAssetStage};
-use crate::fixtures::workers_farm::{Farm, HANDS, MORE_HANDS, OATS, OWNERS, at, made};
+use crate::fixtures::workers_farm::{HANDS, MORE_HANDS, OATS, OWNERS, at};
+use ck_economy_consumption::fixtures::workers_farm::made;
 
 #[test]
 fn owners_pay_a_contract_only_past_the_part() {
@@ -13,7 +14,7 @@ fn owners_pay_a_contract_only_past_the_part() {
         let locks = PlaceEstateLocks::snapshot(&farm.place, &farm.book).unwrap();
         // This is also what an owner has for the lords' winter meal.
         let stage = PlaceAssetStage::snapshot(&farm.place).unwrap();
-        let assets = ck_economy::internal::contract_tests::available_good_assets(
+        let assets = ck_economy_consumption::internal::contract_tests::available_good_assets(
             &stage,
             &farm.place,
             OWNERS,
@@ -70,7 +71,8 @@ fn owners_pay_a_contract_only_past_the_part() {
 
 #[test]
 fn a_dead_owners_half_is_settled_out_of_what_lies_past_the_part() {
-    let mut farm = Farm::new(OATS, &["mixed_farming"], &[]);
+    let mut farm =
+        ck_economy_consumption::fixtures::workers_farm::Farm::new(OATS, &["mixed_farming"], &[]);
     // Two homes own the farm, and the hands are owed forty.
     farm.place.pops[MORE_HANDS].workers = 10;
     farm.place.buildings[0].heir = None;

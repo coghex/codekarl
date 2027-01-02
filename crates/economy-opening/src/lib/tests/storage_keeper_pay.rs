@@ -1,6 +1,7 @@
 //! Tests for storage keeper pay.
 
 use super::*;
+use ck_economy_consumption::storage_keeper_claims;
 use ck_sim::Canonical;
 
 #[test]

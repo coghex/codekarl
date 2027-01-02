@@ -1,13 +1,13 @@
 //! What the start and the running economy both reckon a year by: the calendar, what a level gives, and the food that people can eat of it.
 //! It uses no module that places the opening's levels or hires for them (CK-911).
 
-use super::{
+use crate::opening_hands::{LevelHands, crew, weight_byproducts, worked};
+use crate::{
     BTreeMap, BuildingForm, BuildingState, BuildingType, DataError, Employment, LevelRecord,
     Method, PlaceState, RecipeInput, RecipeState, Rules, WAGE_HISTORY_MONTHS, building_condition,
-    days_in_month, diet_classes, method_suitability_pm, missing_data, opening_recipes,
-    owner_shares_readonly, spoilage,
+    days_in_month, method_suitability_pm, missing_data, opening_recipes, owner_shares_readonly,
+    spoilage,
 };
-use crate::opening_hands::{LevelHands, crew, weight_byproducts, worked};
 use std::collections::BTreeSet;
 
 #[path = "start_formulas/months_food.rs"]
@@ -53,8 +53,8 @@ pub fn fresh_goods(rules: &Rules) -> Result<FreshGoods, DataError> {
     let mut entry_of = vec![None::<(bool, String)>; rules.goods.len()];
     for (kind, profile) in &rules.diet_profiles {
         let invalid = || missing_data(format!("diet_profiles.{kind}"), "invalid entry");
-        let order = diet_classes::profile_order(rules, profile).ok_or_else(invalid)?;
-        let weights = diet_classes::profile_weights(rules, profile).ok_or_else(invalid)?;
+        let order = crate::food_rules::profile_order(rules, profile).ok_or_else(invalid)?;
+        let weights = crate::food_rules::profile_weights(rules, profile).ok_or_else(invalid)?;
         for (entry, weight) in order.into_iter().zip(weights) {
             for good in weight.members {
                 let found = (entry.class, entry.id.clone());

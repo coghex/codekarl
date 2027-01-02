@@ -50,7 +50,8 @@ impl ck_sim::Canonical for StageAllowances {
 }
 
 impl StageAllowances {
-    pub(crate) fn retain_live(&mut self, place: &crate::PlaceState) {
+    /// Forgets the homes and the buildings that the place no longer has.
+    pub fn retain_live(&mut self, place: &crate::PlaceState) {
         self.0.retain(|(pop, building, _), _| {
             (*building as usize) < place.buildings.len()
                 && place.pops.iter().any(|row| row.id == *pop)
@@ -121,10 +122,7 @@ pub struct PlaceAssetStage {
 
 impl PlaceAssetStage {
     /// Save the unspent slot-indexed allowances under stable population identities.
-    pub(crate) fn remaining_for_supper(
-        &self,
-        place: &crate::PlaceState,
-    ) -> Option<StageAllowances> {
+    pub fn remaining_for_supper(&self, place: &crate::PlaceState) -> Option<StageAllowances> {
         let mut result = StageAllowances::default();
         for (&(slot, building, resource), &amount) in &self.allowances.0 {
             if amount == 0 {
@@ -143,7 +141,7 @@ impl PlaceAssetStage {
     }
 
     /// Intersect today's remaining stable rights with the current slot-indexed live allowance.
-    pub(crate) fn limit_to_remaining(
+    pub fn limit_to_remaining(
         &mut self,
         remaining: &StageAllowances,
         place: &crate::PlaceState,
@@ -271,10 +269,7 @@ impl PlaceAssetStage {
 
     /// Snapshot a place's ownership shares and CK-470 §4.2 daily building allowances against a contract book.
     #[must_use]
-    pub(crate) fn snapshot_for_book(
-        place: &crate::PlaceState,
-        book: &ContractBook,
-    ) -> Option<Self> {
+    pub fn snapshot_for_book(place: &crate::PlaceState, book: &ContractBook) -> Option<Self> {
         Self::snapshot_with_estates(place, &book.estates)
     }
 

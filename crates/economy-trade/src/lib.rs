@@ -9,28 +9,38 @@ use std::{collections::BTreeMap, error::Error, fs, path::Path};
 use ck_sim::{CanonicalError, Date};
 
 use ck_economy::internal::trade::{
-    HomeSize, TasteSnapshot, building_market_sells, clientship, comfort_groups, food_lots, herd,
-    herd_draw, herd_levels, home_goods, is_craft_workshop, last_person_assets, live_food_targets,
-    live_species, missing_data, ownership_shares, pop_market_holding, pop_occupied_stock,
-    pop_store_accepts, pop_target_from_food, receive_goods, receive_pop, stored_feed,
-    workshop_earnings,
+    HomeSize, TasteSnapshot, clientship, herd, herd_draw, herd_levels, is_craft_workshop,
+    last_person_assets, live_species, missing_data, ownership_shares, pop_market_holding,
+    pop_occupied_stock, pop_store_accepts, receive_pop, stored_feed, workshop_earnings,
 };
 #[cfg(test)]
-use ck_economy::internal::trade_tests::{
-    butcher_emergency, empty_storehouse_accounts, fill_monthly_hiring, leave_allowance,
-    owner_shares_readonly, pop_store_limits, select_provisional_release, total_stored_goods,
-};
+use ck_economy::internal::trade_tests::empty_storehouse_accounts;
+#[cfg(test)]
+use ck_economy::internal::trade_tests::leave_allowance;
+#[cfg(test)]
+use ck_economy::internal::trade_tests::owner_shares_readonly;
+#[cfg(test)]
+use ck_economy::internal::trade_tests::pop_store_limits;
+#[cfg(test)]
+use ck_economy::internal::trade_tests::total_stored_goods;
 #[cfg(test)]
 use ck_economy::*;
 use ck_economy::{
     Assigned, BuildingState, DataError, EconomyState, FarmlandQuality, Good, HerdSpecies,
-    PlaceState, Rules, SupperState, VehicleKind, away, culture_goods, daily_production, deaths,
-    disease, population, rehydrate_market_prices, resolve_owner_shares,
+    PlaceState, Rules, SupperState, VehicleKind, away, daily_production, deaths, disease,
+    population, rehydrate_market_prices, resolve_owner_shares,
 };
 #[cfg(test)]
 use ck_economy::{
-    Employment, Job, JobKind, PlaceTrade, TradeCounters, Vehicle, clothing, fractions, good_market,
+    Employment, Job, JobKind, PlaceTrade, TradeCounters, Vehicle, fractions, good_market,
     initialize_supper,
+};
+#[cfg(test)]
+use ck_economy_consumption::clothing;
+use ck_economy_consumption::culture_goods;
+use ck_economy_consumption::internal::trade::{
+    building_market_sells, comfort_groups, food_lots, home_goods, live_food_targets,
+    pop_target_from_food, receive_goods,
 };
 use ck_economy_hiring::internal::worker_settlement;
 use ck_economy_market::internal::budget;
@@ -72,15 +82,13 @@ mod contracts {
     #[cfg(test)]
     pub(crate) use ck_economy::contracts::*;
     pub(crate) use ck_economy::contracts::{ContractBook, PlaceEstateLocks, Resource};
-    pub(crate) use ck_economy::internal::trade::contracts::release_vehicles;
+    pub(crate) use ck_economy_consumption::internal::trade::contracts::release_vehicles;
 }
 /// What this crate takes of `food_energy`: what it shows to everyone and its internal parts.
 mod food_energy {
     #[cfg(test)]
     pub(crate) use ck_economy::food_energy::*;
     pub(crate) use ck_economy::internal::trade::food_energy::{nearest, shortage_fraction};
-    #[cfg(test)]
-    pub(crate) use ck_economy::internal::trade_tests::food_energy::*;
 }
 /// What this crate takes of `food_expedition`: what it shows to everyone and its internal parts.
 mod food_expedition {
@@ -93,17 +101,18 @@ mod food_expedition {
 }
 /// What this crate takes of `food_plan`: what it shows to everyone and its internal parts.
 mod food_plan {
-    pub(crate) use ck_economy::internal::trade::food_plan::{
-        Kept, kept_at, kept_with, short_of_food,
+    pub(crate) use ck_economy::internal::trade::food_plan::Kept;
+    pub(crate) use ck_economy_consumption::internal::trade::food_plan::{
+        kept_at, kept_with, short_of_food,
     };
     #[cfg(test)]
-    pub(crate) use ck_economy::internal::trade_tests::food_plan::*;
+    pub(crate) use ck_economy_consumption::internal::trade_tests::food_plan::*;
 }
 /// What this crate takes of `fuel`: what it shows to everyone and its internal parts.
 mod fuel {
     #[cfg(test)]
     pub(crate) use ck_economy::fuel::*;
-    pub(crate) use ck_economy::internal::trade::fuel::debit_comfort_first;
+    pub(crate) use ck_economy_consumption::internal::trade::fuel::debit_comfort_first;
 }
 /// What this crate takes of `grazing`: what it shows to everyone and its internal parts.
 mod grazing {

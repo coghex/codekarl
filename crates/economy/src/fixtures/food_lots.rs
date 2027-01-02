@@ -2,13 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::{
-    PlaceState, Rules,
-    contracts::{ContractBook, EstateHold, PlaceEstateLocks, Resource},
-    fixtures::{add_building, good, own},
-    food_lots::PlaceFood,
-    food_targets,
-};
+use crate::contracts::{ContractBook, EstateHold, PlaceEstateLocks, Resource};
+use crate::fixtures::{add_building, good, own};
+use crate::{PlaceState, Rules};
 
 /// Rules where everybody eats eels alone, 100 kcal each and never bad.
 pub fn eel_rules() -> (Rules, usize) {
@@ -21,22 +17,6 @@ pub fn eel_rules() -> (Rules, usize) {
         profile.clone_from(&diet);
     }
     (rules, eels)
-}
-
-/// A place whose homes have all they need of food in their opened stores.
-pub fn eaters(rules: &Rules, food: usize, pops: usize) -> PlaceState {
-    let mut place = crate::fixtures::place(rules, pops);
-    for pop in 0..pops {
-        place.pops[pop].kind = "peasant".into();
-        lacks(rules, &mut place, pop, food, 0);
-    }
-    place
-}
-
-/// Opens so much food that a home still counts on exactly `kcal` more.
-pub fn lacks(rules: &Rules, place: &mut PlaceState, pop: usize, food: usize, kcal: u64) {
-    let (target, _) = food_targets::food_total(rules, place, pop).unwrap();
-    place.pops[pop].consumption.pantry_kcal[food] = u64::try_from(target).unwrap() - kcal;
 }
 
 /// A farm with these owners by pop, holding `units` of a food.
@@ -53,10 +33,6 @@ pub fn farm(
     }
     place.buildings[farm].stock[food] = units;
     farm
-}
-
-pub fn read(rules: &Rules, place: &PlaceState) -> PlaceFood {
-    PlaceFood::now(rules, place, &place.prices_milli, None).unwrap()
 }
 
 /// An estate's hold on units in a building.

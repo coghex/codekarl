@@ -1,6 +1,7 @@
 //! Three-carrier convoys, located delays, noon exchange conservation, and waiting receipts.
 
 use super::*;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, target, want};
 
 // ---- Review 6 (CK-432): the same cases through the other phases and across a transfer ----
 

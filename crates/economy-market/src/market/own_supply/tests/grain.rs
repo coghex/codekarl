@@ -2,7 +2,8 @@
 
 use super::recipes::{held, maker};
 use super::*;
-use crate::fixtures::food_homes::case;
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::food_homes::case;
 
 const SECOND: usize = 1 - PEASANT;
 
@@ -42,7 +43,7 @@ fn ck895_grain_that_went_to_a_brewer_is_not_sold_again() {
 }
 
 /// Barley that is no meal and of which two bushels are a day's food, and eels of a day's food each. Nothing spoils or takes room.
-fn barley_and_eels(case: &mut crate::fixtures::food_homes::Case) -> [usize; 2] {
+fn barley_and_eels(case: &mut ck_economy_consumption::fixtures::food_homes::Case) -> [usize; 2] {
     let found = ["barley", "eels"].map(|id| good(&case.rules, id));
     for (at, [raw, ready]) in found.into_iter().zip([[case.burn / 2, 0], [0, case.burn]]) {
         let item = &mut case.rules.goods[at];

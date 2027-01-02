@@ -1,27 +1,11 @@
 //! What only the tests of the crates above this one need of its private parts. It is in no production build.
 
-pub use crate::clothing::draw;
 pub use crate::daily_production::HoldSplit;
 pub use crate::daily_production::holds_debits_and_attendance::sample_attendance;
 pub use crate::daily_recipe::plan_morning;
-pub use crate::daily_stage::morning_planning::plan_place_morning;
-pub use crate::daily_stage::morning_planning::plan_place_morning_at;
-pub use crate::food_draw::butcher_emergency;
-pub use crate::food_lots::PlaceFood;
-pub use crate::food_plan::home::{Kept, kept_at};
-pub use crate::food_targets::pop_target_units;
-pub use crate::food_targets::projected_buy_units;
-pub use crate::food_targets::projected_pop_order_units;
-pub use crate::fuel::draw_and_burn;
-pub use crate::fuel::fuel_daily_need;
-pub use crate::home_goods::HomeParts;
 pub use crate::local_employment::assign_job;
-pub use crate::local_employment::fill_local_hiring;
 pub use crate::method_rules::ordinary_places_per_level;
-pub use crate::recruitment::move_open_positions_with_floors;
-pub use crate::rent_collection::collect_monthly_rent;
-pub use crate::storehouse_payments::charge_storehouse_fees;
-pub use crate::storehouse_payments::pay_storehouse_fee;
+pub use crate::state_records::food::Kept;
 pub use crate::supper_state::{
     has_pending_supper as supper_has_pending, set_supper_last_completed, supper_pending_keeping,
     supper_pending_prices,
@@ -37,13 +21,19 @@ pub use crate::workers_part::TestTheirs;
 
 use std::collections::BTreeMap;
 
-use crate::{
-    BuildingState, BuildingType, CounterBuckets, DailyConsumptionLedger, DataError, Date,
-    EconomyState, Method, PlaceProductionLedger, PlaceState, PopState, Rules,
-    contracts::{PlaceAssetStage, PlaceEstateLocks},
-    daily_ledger::Segment,
-    food_plan::alms::AlmsDay,
-};
+use crate::BuildingState;
+use crate::BuildingType;
+use crate::CounterBuckets;
+use crate::DataError;
+use crate::Date;
+use crate::EconomyState;
+use crate::Method;
+use crate::PlaceProductionLedger;
+use crate::PlaceState;
+use crate::PopState;
+use crate::Rules;
+use crate::contracts::PlaceEstateLocks;
+use crate::state_records::food::AlmsDay;
 
 /// Routes what a building's store cannot hold, and records what was received.
 ///
@@ -56,6 +46,7 @@ use crate::{
 pub fn settle_overflow_tracked(
     rules: &Rules,
     alms: &AlmsDay,
+    caps: &impl crate::ReceiptCaps,
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
     source_building: usize,
@@ -68,6 +59,7 @@ pub fn settle_overflow_tracked(
     crate::overflow_settlement::settle_overflow_tracked(
         rules,
         alms,
+        caps,
         pops,
         buildings,
         source_building,
@@ -130,42 +122,8 @@ pub fn comfort_store(
     prices_milli: &[u64],
     good: usize,
 ) -> Result<Option<u128>, DataError> {
-    let groups = crate::comfort_groups::comfort_groups(rules, pop, None, prices_milli)?;
-    Ok(crate::comfort_groups::group_of(&groups, good).map(|group| group.store))
-}
-
-/// Holds supper as a step of its own.
-///
-/// # Errors
-/// Returns an error for a state that does not fit the rules or has no noon before it.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "It passes on the arguments of the meal it opens."
-)]
-pub fn run_supper_phase(
-    rules: &Rules,
-    state: &mut EconomyState,
-    date: Date,
-    prices: &[Vec<u64>],
-    degree_hours: &BTreeMap<String, u64>,
-    latitudes: &BTreeMap<String, i32>,
-    shelter: &BTreeMap<String, u64>,
-    segments: Option<&mut Vec<Segment>>,
-    contract_stages: Option<Vec<PlaceAssetStage>>,
-    parallel: bool,
-) -> Result<(Vec<Vec<u16>>, DailyConsumptionLedger), DataError> {
-    crate::daily_consumption::run_supper_phase(
-        rules,
-        state,
-        date,
-        prices,
-        degree_hours,
-        latitudes,
-        shelter,
-        segments,
-        contract_stages,
-        parallel,
-    )
+    let groups = crate::ledger_ops::comfort::comfort_groups(rules, pop, None, prices_milli)?;
+    Ok(crate::ledger_ops::comfort::group_of(&groups, good).map(|group| group.store))
 }
 
 /// Returns the number of scheduled periods paid on `schedule`.
@@ -269,19 +227,6 @@ pub fn put_heads(
     crate::herd_condition::put_heads(building, rules, species, arriving).map(|_| ())
 }
 
-/// The animals of each species that a building's morning plan slaughters.
-#[must_use]
-pub fn slaughtered(plan: &crate::daily_stage::morning_planning::BuildingMorning) -> &[u64] {
-    &plan.slaughtered
-}
-
-/// The output that a building's morning plan expects from its stock, by method and good.
-pub fn stock_nominal(
-    plan: &mut crate::daily_stage::morning_planning::BuildingMorning,
-) -> &mut BTreeMap<u32, BTreeMap<String, crate::fractions::Fraction>> {
-    &mut plan.stock_nominal
-}
-
 /// The places that a job may still fill this month.
 #[must_use]
 pub fn places_left(budget: &crate::local_employment::JobBudget) -> u64 {
@@ -326,50 +271,20 @@ pub fn refuse_look_fuel(building: &mut BuildingState) {
 
 // CK-924 whole-day test seams (kept separated from CK-923 items above).
 
-pub use crate::evening_keeping::EveningWork;
+pub use crate::state_records::evening::EveningWork;
 
 /// Shared unit-level food-energy subchecks called by `ledger_holds_and_noon`.
 pub mod food_energy_checks {
-    /// Runs the shared CK-518 opened-and-pantry household meal check.
-    pub fn ck518_household_meal_opens_and_consumes_proportional_age() {
-        crate::food_energy::test_checks::ck518_household_meal_opens_and_consumes_proportional_age();
-    }
-
-    /// Runs the shared profiled-meal proportional unassigned-food check.
-    pub fn profiled_meal_uses_unassigned_food_in_proportion() {
-        crate::food_energy::test_checks::profiled_meal_uses_unassigned_food_in_proportion();
-    }
-
-    /// Runs the shared CK-462 opened-and-pantry food count check.
-    pub fn ck462_food_use_counts_opened_and_pantry_kcal_in_thousandths() {
-        crate::food_energy::test_checks::ck462_food_use_counts_opened_and_pantry_kcal_in_thousandths();
-    }
-
-    /// Runs the shared salt-iodine noon credit check.
-    pub fn noon_credits_iodine_from_held_salt() {
-        crate::food_energy::test_checks::noon_credits_iodine_from_held_salt();
-    }
 
     /// Runs the shared expired-bucket history replacement and roundtrip check.
     pub fn history_replaces_one_expired_bucket_and_roundtrips() {
         crate::food_energy::test_checks::history_replaces_one_expired_bucket_and_roundtrips();
     }
 
-    /// Runs the shared opening-price cheapest-kcal minimum month check.
-    pub fn minimum_month_uses_the_cheapest_kcal_at_opening_prices() {
-        crate::food_energy::test_checks::minimum_month_uses_the_cheapest_kcal_at_opening_prices();
-    }
-
     /// Runs the shared removed hunger/necessities field refusal check.
     pub fn food_data_refuses_the_removed_hunger_and_necessities_fields() {
         crate::food_energy::test_checks::food_data_refuses_the_removed_hunger_and_necessities_fields();
     }
-}
-
-/// Shared supply fixture for daily price and owner-draw tests.
-#[must_use]
-pub fn survival_draw_fixture() -> (Rules, PlaceState, usize, usize) {
-    crate::supply::survival_draw_fixture()
 }
 
 /// Plans one grouped recipe against mutable `stock` and `pantry` balances.
@@ -400,31 +315,6 @@ pub fn after_homes_answer(
     prices: &[u64],
 ) -> Result<Option<crate::fuel::after_homes::MorningSpare>, DataError> {
     crate::fuel::after_homes::answer(rules, place, index, locks, year, prices)
-}
-
-/// Staffed due days for a level's boat wear calculation.
-///
-/// # Errors
-/// Returns an error if boat wear data on the rule or level is invalid.
-pub fn boat_wear_due_days(
-    rules: &Rules,
-    method: &Method,
-    record: &crate::LevelRecord,
-) -> Result<Option<ck_sim::exact_ratio::ExactRatio>, DataError> {
-    crate::boat_wear::due_days(rules, method, record)
-}
-
-/// Fuel reserve floor in thousandths of a load for each home of `place`.
-///
-/// # Errors
-/// Returns an error if fuel or climate state does not fit the rules.
-pub fn fuel_floors(
-    rules: &Rules,
-    place: &PlaceState,
-    quality: &crate::FarmlandQuality,
-    date: Date,
-) -> Result<Vec<u128>, DataError> {
-    crate::fuel::floor::floors(rules, place, quality, date)
 }
 
 /// The part of a good made to order that is begun and not whole yet.
@@ -477,28 +367,6 @@ pub fn evening_work_set_tools(
 #[must_use]
 pub fn fraction_ratio(numerator: u128, denominator: u128) -> crate::fractions::Fraction {
     crate::fractions::Fraction::ratio(numerator, denominator)
-}
-
-/// Works pending evening keeping rows on one place and returns its `segment`.
-///
-/// # Errors
-/// Returns an error if the rows or state do not fit the rules.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Forwards the keeping-work phase inputs to evening_keeping::work_place."
-)]
-pub fn evening_work_place_segment(
-    rules: &Rules,
-    place: &mut PlaceState,
-    book: &crate::contracts::ContractBook,
-    prices: &[u64],
-    date: Date,
-    rows: &[EveningWork],
-    opening: Vec<u64>,
-    on_plates: u128,
-) -> Result<Segment, DataError> {
-    crate::evening_keeping::work_place(rules, place, book, prices, date, rows, opening, on_plates)
-        .map(|kept| kept.segment)
 }
 
 /// Returns the workers'-part remaining wage balances of a building, if any home holds a claim there.
@@ -568,77 +436,7 @@ pub fn debit_storehouse(
     good_index: usize,
     amount: u64,
 ) -> Result<(), DataError> {
-    crate::food_draw::debit_storehouse(building, pop_index, good_index, amount)
-}
-
-/// Draws household food up to `target` kcal directly into one place state.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Forwards the food-draw arguments for place-level tests."
-)]
-pub fn draw_kcal_in_place(
-    rules: &Rules,
-    next: &mut PlaceState,
-    pop: usize,
-    owners: &[Vec<u64>],
-    remaining_allowances: &mut [Vec<u64>],
-    target: u128,
-    prices: &[u64],
-    locks: &PlaceEstateLocks,
-) -> Option<()> {
-    crate::food_energy::draw_kcal_in_place(
-        rules,
-        next,
-        pop,
-        owners,
-        remaining_allowances,
-        target,
-        prices,
-        locks,
-    )
-}
-
-/// Constructs an outside-of-pass `TestOwnerTurn` for tests.
-#[must_use]
-pub fn owner_turn_outside() -> crate::owner_turn::TestOwnerTurn<'static> {
-    crate::owner_turn::TestOwnerTurn(crate::OwnerTurn::outside())
-}
-
-/// Runs one noon feeding step with caller-supplied opening prices.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Forwards the noon feeding arguments directly for place-level tests."
-)]
-pub fn feed_noon_at_prices(
-    rules: &Rules,
-    place: &mut PlaceState,
-    pop: usize,
-    owners: &[Vec<u64>],
-    allowances: &mut [Vec<u64>],
-    ahead: &crate::food_energy::FoodAhead,
-    latitude_e4: i32,
-    month: u8,
-    ledger: &mut DailyConsumptionLedger,
-    prices: &[u64],
-    culture: Option<&[crate::culture_goods::CultureGood]>,
-    locks: &PlaceEstateLocks,
-    turn: &mut crate::owner_turn::TestOwnerTurn<'_>,
-) -> Option<crate::food_energy::NoonMeal> {
-    crate::food_energy::meals_and_nutrients::feed_noon_at_prices(
-        rules,
-        place,
-        pop,
-        owners,
-        allowances,
-        ahead,
-        latitude_e4,
-        month,
-        ledger,
-        prices,
-        culture,
-        locks,
-        &mut turn.0,
-    )
+    crate::state_records::debit_storehouse(building, pop_index, good_index, amount)
 }
 
 /// Whether `building`'s stored `look_fuel` state is `NotAsked`.
@@ -704,12 +502,14 @@ pub fn supply_group_preferred_is_single_good(
 
 /// Returns the transient boat way on a level record.
 #[must_use]
-pub fn boat_wear_way(record: &crate::LevelRecord) -> Option<crate::boat_wear::BoatWay> {
+pub fn boat_wear_way(record: &crate::LevelRecord) -> Option<crate::state_records::work::BoatWay> {
     record.boat_wear.way
 }
 
 /// Takes and clears the transient boat way on a level record.
-pub fn take_boat_wear_way(record: &mut crate::LevelRecord) -> Option<crate::boat_wear::BoatWay> {
+pub fn take_boat_wear_way(
+    record: &mut crate::LevelRecord,
+) -> Option<crate::state_records::work::BoatWay> {
     record.boat_wear.way.take()
 }
 
@@ -718,7 +518,7 @@ pub fn add_boat_wear_day(
     record: &mut crate::LevelRecord,
     staffed: &ck_sim::exact_ratio::ExactRatio,
 ) {
-    crate::boat_wear::add_boat_day(record, staffed);
+    crate::ledger_ops::add_boat_day(record, staffed);
 }
 
 /// Returns total staffed places on a level record for `method`.
@@ -748,69 +548,10 @@ pub const fn evening_work_level(row: &EveningWork) -> u32 {
     row.test_level()
 }
 
-/// Runs noon consumption into `segments` with optional contract stage allowances.
-///
-/// # Errors
-/// Returns an error if consumption fails.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Forwards noon consumption parameters directly for hospitality replay tests."
-)]
-pub fn run_noon_consumption_segments(
-    rules: &Rules,
-    state: &mut EconomyState,
-    date: Date,
-    prices: &[Vec<u64>],
-    degree_hours: &BTreeMap<String, u64>,
-    latitudes: &BTreeMap<String, i32>,
-    shelter: &BTreeMap<String, u64>,
-    segments: Option<&mut Vec<Segment>>,
-    stages: Option<Vec<PlaceAssetStage>>,
-) -> Result<(Vec<Vec<u16>>, DailyConsumptionLedger), DataError> {
-    crate::daily_consumption::run_noon_consumption(
-        rules,
-        state,
-        date,
-        prices,
-        degree_hours,
-        latitudes,
-        shelter,
-        segments,
-        stages,
-    )
-}
-
 /// The day's number, as herds count the days since they were fed.
 #[must_use]
 pub fn day_number(date: Date) -> u32 {
     crate::herd_condition::day_number(date)
-}
-
-/// Liquidates a building whose owners cannot pay its wages, in a place where estates hold nothing.
-///
-/// # Errors
-/// Returns an error for stock or employment that does not fit the rules.
-pub fn liquidate_insolvent(
-    rules: &Rules,
-    place: &mut PlaceState,
-    debtor: usize,
-    quality: &crate::FarmlandQuality,
-    ledger: &mut PlaceProductionLedger,
-) -> Result<(), DataError> {
-    crate::liquidation_payday::liquidate_insolvent(rules, place, debtor, quality, ledger)
-}
-
-/// Takes the units of these parts off what a home holds, and leaves their age.
-///
-/// # Errors
-/// Returns an error for a home that holds too little.
-pub fn leave_parts(
-    parts: &HomeParts,
-    place: &mut PlaceState,
-    pop: usize,
-    good: usize,
-) -> Result<(), DataError> {
-    parts.leave(place, pop, good)
 }
 
 /// What a waiting supper has noted of the goods that left a place.
@@ -840,28 +581,15 @@ pub fn kept_for_food(kept: &Kept) -> &[(crate::food_plan::GrainPlace, usize, u64
     kept.for_food()
 }
 
-/// The lots of food in a place's buildings by household.
-///
-/// # Errors
-/// Returns an error for stock that does not fit the rules.
-pub fn divide_lots(
-    rules: &Rules,
-    supply: &PlaceState,
-    prices: &[u64],
-) -> Result<crate::food_lots::FoodLots, DataError> {
-    crate::food_lots::divide_lots(rules, supply, prices)
-}
-
 /// A household's units of a food in a building.
 #[must_use]
-pub fn lot_of(lots: &crate::food_lots::FoodLots, building: usize, pop: usize, good: usize) -> u64 {
+pub fn lot_of(
+    lots: &crate::state_records::food::FoodLots,
+    building: usize,
+    pop: usize,
+    good: usize,
+) -> u64 {
     lots.of(building, pop, good)
-}
-
-/// All the cargo that comes to a home within its view.
-#[must_use]
-pub fn cargo_ahead(ahead: &crate::food_energy::FoodAhead) -> u128 {
-    ahead.test_cargo()
 }
 
 /// Whether a trip can carry home what it bought and what was added to it.

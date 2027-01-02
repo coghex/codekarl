@@ -145,7 +145,7 @@ pub fn allocate_daily(
             continue;
         }
         let ranking =
-            crate::fuel::class_ranking(rules, prices, &need.class, &BTreeMap::new(), false)?;
+            crate::rules_data::class_ranking(rules, prices, &need.class, &BTreeMap::new(), false)?;
         let mut left = wanted.checked_sub(need.own_supply_micro).ok_or_else(fail)?;
         for good in ranking {
             if left == 0 {

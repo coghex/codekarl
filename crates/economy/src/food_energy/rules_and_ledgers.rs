@@ -305,7 +305,7 @@ impl FoodHistory {
 
     /// Whether the month in progress has turned and is still on its first day.
     #[must_use]
-    pub(crate) fn on_first_day(&self) -> bool {
+    pub fn on_first_day(&self) -> bool {
         self.on_first_day
     }
 
@@ -328,14 +328,16 @@ impl FoodHistory {
     }
 
     /// What this month's other days brought last year beyond what they have brought so far.
-    pub(crate) fn still_to_come(&self) -> u64 {
+    #[must_use]
+    pub fn still_to_come(&self) -> u64 {
         self.prior_other
             .saturating_sub(self.other[usize::from(self.current)])
     }
 
     /// What the month this many months after this one is expected to bring, on its first day and on its other days. This month
     /// stands for the same month a year on with its own first day, and with the larger of its other days' food and last year's.
-    pub(crate) fn month_ahead(&self, after: usize) -> [u64; 2] {
+    #[must_use]
+    pub fn month_ahead(&self, after: usize) -> [u64; 2] {
         let now = usize::from(self.current);
         let month = (now + after) % 12;
         let other = self.other[month];

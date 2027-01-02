@@ -1,9 +1,10 @@
 //! The month's leaving where workers are away on a trip (CK-486).
 
 use super::*;
+use ck_economy_consumption::fixtures::expeditions::two_places;
 
 #[path = "../../../economy-trade/src/expedition_tests/clock.rs"]
-mod clock;
+pub(crate) mod clock;
 use clock::tick;
 
 #[test]

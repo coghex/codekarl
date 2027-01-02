@@ -616,7 +616,7 @@ GUARDS_CORE: tuple[Guard, ...] = (
         ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),
     Guard(
-        "crates/economy/src/clientship_tests/hospitality.rs",
+        "crates/economy-world/tests/daily_meals/clientship_hospitality.rs",
         "economy.core",
         ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),
@@ -683,10 +683,20 @@ GUARDS_CORE: tuple[Guard, ...] = (
         )
         for topic in (
             "clothing",
-            "comfort_orders",
             "daily_food",
             "opening_jobs",
         )
+    ),
+    # CK-926: the orders for comforts of the homes start from the shipped rules.
+    Guard(
+        "crates/economy-consumption/src/lower_tests/comfort_orders.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy-consumption/src/fixtures/boat_camp.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
     ),
     # CK-919: the orders for comforts are tested with the market, and start from the shipped rules.
     Guard(
@@ -701,11 +711,12 @@ GUARDS_CORE: tuple[Guard, ...] = (
             ("assets/game/economy.toml",),
         )
         for topic in (
-            "boat_camp",
+            "building_materials",
             "fee_state",
             "home_fuel",
             "owner_order",
             "production",
+            "supply_support",
             "synthetic",
         )
     ),
@@ -716,7 +727,13 @@ GUARDS_CORE: tuple[Guard, ...] = (
             "economy.core",
             ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
         )
-        for topic in ("iron_start", "smithy_start")
+        for topic in ("iron_start",)
+    ),
+    # CK-926: the smiths of an opening use up their first tools in a whole day.
+    Guard(
+        "crates/economy-world/tests/whole_day/smithy_start.rs",
+        "economy.core",
+        ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),
     # CK-917: the tests of the start of the economy that wait for a trip share the clock of the trip tests by path.
     Guard(
@@ -755,7 +772,7 @@ GUARDS_CORE: tuple[Guard, ...] = (
         for topic in ("herd_work", "production_staffing")
     ),
     Guard(
-        "crates/economy/src/lib/tests/fuel_comfort.rs",
+        "crates/economy-consumption/src/lower_tests/fuel_comfort.rs",
         "economy.core",
         ("assets/game/weather.toml",),
     ),

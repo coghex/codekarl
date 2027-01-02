@@ -5,7 +5,9 @@ pub(super) use crate::fixtures::add_building;
 pub(super) use crate::fixtures::own_shops::{
     fill, full_shop, lacking, month_room, owned, shared, want, wright,
 };
-use crate::fixtures::{PEASANT, THIRD, good, settle_the_rest, world};
+use crate::fixtures::{PEASANT, THIRD, world};
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::settle_the_rest;
 
 mod barn;
 mod grain;
@@ -354,7 +356,7 @@ fn an_owner_offers_turf_that_stands_stacked_at_the_farm() {
     pop.stock[peat] =
         crate::pop_store_accepts(&rules, people, &vec![0; rules.goods.len()], peat, u64::MAX)
             .unwrap();
-    crate::route_daily_raw(
+    ck_economy_consumption::route_daily_raw(
         &rules,
         &mut place,
         farm,

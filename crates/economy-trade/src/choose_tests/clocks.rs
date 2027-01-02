@@ -1,6 +1,7 @@
 //! Periodic and rest looks, vehicle completion and save continuity.
 
 use super::*;
+use ck_economy_consumption::fixtures::{dest_place, home_place, settle_the_rest};
 
 fn quiet_world(rules: &Rules) -> EconomyState {
     // Nobody wants anything the other place has, so a look makes no job and only the clock is seen.

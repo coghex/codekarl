@@ -9,7 +9,7 @@ use super::{
 
 #[path = "ownership_shares/may_leave.rs"]
 mod may_leave;
-pub(crate) use may_leave::may_leave;
+pub use may_leave::may_leave;
 
 /// The kind of people that owns a building of this `kind`, if one does.
 #[must_use]
@@ -626,7 +626,7 @@ pub struct ReadonlyMemo {
     entries: Vec<Option<(Vec<u64>, bool)>>,
     served: Vec<bool>,
     served_prefix: usize,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) resolutions: usize,
 }
 
@@ -638,7 +638,7 @@ impl ReadonlyMemo {
             entries: vec![None; building_count],
             served: vec![false; pop_count],
             served_prefix: 0,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-fixtures"))]
             resolutions: 0,
         }
     }
@@ -697,7 +697,7 @@ pub fn owner_shares_readonly_all_into(
 
 /// Memoized read-only equivalent of `resolve_owner_shares` sharing resolved entries and
 /// cumulative storehouse coverage across one immutable `PlaceState`.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) fn resolved_owner_shares_cached<'a>(
     place: &PlaceState,
     building_index: usize,
@@ -854,7 +854,7 @@ fn ensure_readonly_cached(
     if memo.entries[building_index].is_some() {
         return Ok(());
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     {
         memo.resolutions += 1;
     }

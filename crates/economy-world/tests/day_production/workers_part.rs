@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use ck_economy::internal::testing::workers_part_crew_balances;
 
 use super::*;
-use ck_economy_world::fixtures::workers_farm::{Farm, HANDS, at, method};
+use ck_economy_consumption::fixtures::workers_farm::Farm;
+use ck_economy_world::fixtures::workers_farm::{HANDS, at, method};
 
 fn farm_world(farm: Farm) -> (Rules, EconomyState) {
     let mut place = farm.place;

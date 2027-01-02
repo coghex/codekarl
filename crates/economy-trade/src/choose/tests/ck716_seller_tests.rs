@@ -5,10 +5,9 @@ use super::*;
 use crate::TradeOrders as _;
 use crate::expedition::Delays;
 use crate::expedition_tests::{at, hours, tick};
-use crate::fixtures::{
-    CLERGY, PEASANT, THIRD, good, seed_planning_cells, set_price, settle_the_rest, spare, want,
-};
+use crate::fixtures::{CLERGY, PEASANT, THIRD, good, seed_planning_cells, set_price};
 use crate::fixtures::{add_building, capacity, own};
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, want};
 
 /// The peasant's plan with its cart at the second place, two hours away, where other plans have spoken for `spoken`.
 fn plan_there(

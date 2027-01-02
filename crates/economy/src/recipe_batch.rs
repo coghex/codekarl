@@ -3,8 +3,12 @@
 use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::BigInt;
 
+use crate::DataError;
+use crate::Rules;
+use crate::missing_data;
+use crate::recipe;
 pub use crate::state_records::supply::Requirement;
-use crate::{DataError, Rules, fuel, missing_data, recipe, supply};
+use crate::supply;
 
 /// A pooled batch decision, before output attribution to level records.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,7 +125,7 @@ pub fn plan_recipe(
     let max_batches = work_days * BigInt::from(1000) / BigInt::from(recipe.work_milli);
     let filtered;
     let available = if method.fuel_after_homes
-        && fuel::is_zero_procurement_recipe_input(rules, method, &recipe.input)
+        && crate::rules_data::is_zero_procurement_recipe_input(rules, method, &recipe.input)
     {
         filtered = available_milli
             .iter()
@@ -130,8 +134,8 @@ pub fn plan_recipe(
             .map(|(good, (&amount, item))| {
                 if item.category_supplied("fuel", 1) == 0
                     || matches!(&recipe.input, crate::RecipeInput::Good(id) if id == &item.id)
-                    || (fuel::is_home_fuel(item)
-                        && fuel::after_homes::fuel_margin_allows(
+                    || (crate::rules_data::is_home_fuel(item)
+                        && crate::ledger_ops::fuel_margin_allows(
                             rules, prices, method, recipe, good,
                         ))
                 {
@@ -197,9 +201,9 @@ fn members(
             "building class is not a recipe input",
         )),
         supply::Input::Class { id, quality } => {
-            let mut order = fuel::class_ranking(rules, prices, id, quality, false)?;
+            let mut order = crate::rules_data::class_ranking(rules, prices, id, quality, false)?;
             if home_fuels_only && id == "fuel" {
-                order.retain(|&index| fuel::is_home_fuel(&rules.goods[index]));
+                order.retain(|&index| crate::rules_data::is_home_fuel(&rules.goods[index]));
             }
             Ok(order
                 .into_iter()

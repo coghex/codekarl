@@ -183,7 +183,7 @@ pub fn schedule_daily(
         if record.paused {
             continue;
         }
-        crate::boat_wear::add_boat_day(record, &ExactRatio::from_unsigned(days.into(), 1_000_000));
+        crate::ledger_ops::add_boat_day(record, &ExactRatio::from_unsigned(days.into(), 1_000_000));
         let method = definition
             .methods
             .get(record.method as usize)
@@ -253,7 +253,7 @@ pub fn schedule_daily_exact(
         if record.paused {
             continue;
         }
-        crate::boat_wear::add_boat_day(record, &days);
+        crate::ledger_ops::add_boat_day(record, &days);
         let method = definition
             .methods
             .get(record.method as usize)

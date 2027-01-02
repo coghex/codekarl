@@ -1,6 +1,8 @@
 //! Exchange across neighbouring places.
 
 use super::*;
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, want};
 
 #[test]
 fn neighbour_exchange_uses_each_sellers_price_and_does_not_cross_a_chain() {

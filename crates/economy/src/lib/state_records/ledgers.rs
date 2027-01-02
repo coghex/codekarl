@@ -33,7 +33,11 @@ pub struct PackMeal {
     pub total_kcal: u128,
 }
 
-pub(crate) fn add_daily_good(
+/// Adds an amount to the entry of a good.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn add_daily_good(
     values: &mut [u64],
     index: usize,
     amount: u64,
@@ -140,7 +144,10 @@ impl DailyConsumptionLedger {
     }
 
     /// Count what came out of a vehicle that was taken apart, by good.
-    pub(crate) fn count_taken_apart(&mut self, parts: &[u64]) -> Result<(), DataError> {
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+    pub fn count_taken_apart(&mut self, parts: &[u64]) -> Result<(), DataError> {
         for (good, &units) in parts.iter().enumerate().filter(|(_, units)| **units > 0) {
             let entry = "ledger.daily.taken_apart";
             add_daily_good(&mut self.taken_apart, good, units, entry)?;
@@ -150,7 +157,7 @@ impl DailyConsumptionLedger {
 
     /// Add a place's contributions to a speculative running ledger.
     /// A failed addition requires serial replay for the exact original error.
-    pub(crate) fn merge_place(&mut self, place: Self) -> Option<()> {
+    pub fn merge_place(&mut self, place: Self) -> Option<()> {
         let Self {
             culture_used,
             stock_before: _,
@@ -223,7 +230,7 @@ impl DailyConsumptionLedger {
     }
 
     /// Validate the pantry equation from actual eating and record the separate account.
-    pub(crate) fn record_pantry_meal(
+    pub fn record_pantry_meal(
         &mut self,
         rules: &Rules,
         place: &crate::economy_state::PlaceState,
@@ -271,7 +278,11 @@ impl DailyConsumptionLedger {
         Some(())
     }
 
-    pub(crate) fn record_culture_opening(
+    /// Counts food that the people of a culture opened.
+    ///
+    /// # Errors
+    /// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+    pub fn record_culture_opening(
         &mut self,
         culture: &str,
         index: usize,

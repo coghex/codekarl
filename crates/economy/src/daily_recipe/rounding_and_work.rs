@@ -112,7 +112,7 @@ impl Plan {
 }
 
 /// How fast each level cuts carcasses, by its number. A level that is not named cuts at full speed (CK-783).
-pub(crate) type CuttingSpeeds = std::collections::BTreeMap<u32, Fraction>;
+pub type CuttingSpeeds = std::collections::BTreeMap<u32, Fraction>;
 
 /// The cutting that the levels can do in the work that they have left.
 pub(crate) fn cutting_capacity(levels: &[(u32, Fraction)], speeds: &CuttingSpeeds) -> Fraction {

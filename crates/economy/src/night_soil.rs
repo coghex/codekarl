@@ -3,35 +3,13 @@
 use std::collections::BTreeMap;
 
 pub(crate) use crate::ledger_ops::night_soil::FERTILIZER;
-pub(crate) use crate::ledger_ops::night_soil::Loads;
 pub use crate::ledger_ops::night_soil::MealOutput;
 pub(crate) use crate::ledger_ops::night_soil::Slot;
-use crate::ledger_ops::night_soil::add_kcal;
-pub(crate) use crate::ledger_ops::night_soil::arrive;
 pub use crate::ledger_ops::night_soil::output;
 use crate::ledger_ops::night_soil::overflow;
 pub(crate) use crate::ledger_ops::night_soil::shares;
 pub use crate::ledger_ops::night_soil::whole_units;
 use crate::{DataError, PlaceState, PopState, Rules};
-
-/// Settles what each home of a place ate today, once all its meals are final.
-///
-/// # Errors
-/// Returns an error for an overflowing amount or invalid stores.
-pub(crate) fn settle_day(
-    rules: &Rules,
-    place: &mut PlaceState,
-) -> Result<Option<(usize, Loads)>, DataError> {
-    let Some(output) = output(rules) else {
-        return Ok(None);
-    };
-    let mut loads = Loads::default();
-    for pop in 0..place.pops.len() {
-        let eaten = place.pops[pop].consumption.last_food_eaten;
-        loads.add(add_kcal(rules, place, pop, eaten, output)?)?;
-    }
-    Ok(Some((output.0, loads)))
-}
 
 /// The remainders that people bring to other pops in one step of moves, by the pop they join.
 #[derive(Default)]

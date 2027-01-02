@@ -8,7 +8,13 @@ fn paid_after_marriage(oats: u64, to: (&str, usize)) -> ([u64; 4], u64, BTreeMap
     let mut state = before.clone();
     let marry = |state: &mut EconomyState| {
         state
-            .move_character_head_named_with_rules(("fixture", 1), to, MAN, &rules)
+            .move_character_head_named_with_rules(
+                ("fixture", 1),
+                to,
+                MAN,
+                &rules,
+                &ck_economy_consumption::CarriedAssets,
+            )
             .unwrap()
     };
     let undo = marry(&mut state);

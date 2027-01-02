@@ -2,11 +2,8 @@
 //!
 //! A module here has the name of the module whose items it opens.
 
-pub use crate::building_orders::building_market_sells;
-pub use crate::food_targets::live_food_targets;
 pub use crate::herd_capacity::{herd_levels, live_species};
-pub use crate::market_data::{TasteSnapshot, pop_market_holding, pop_target_from_food};
-pub use crate::overflow_settlement::receive_goods;
+pub use crate::market_data::{TasteSnapshot, pop_market_holding};
 pub use crate::ownership_shares::is_craft_workshop;
 pub use crate::rules_data::missing_data;
 pub use crate::start_formulas::herd_draw;
@@ -61,18 +58,13 @@ pub mod clientship {
 
 /// The comforts that a home gathers.
 pub mod comfort_groups {
-    pub use crate::comfort_groups::{comfort_groups, group_of, set_member_targets};
-}
-
-/// Contracts, and the goods and animals they hold.
-pub mod contracts {
-    pub use crate::overflow_routes::release_vehicles;
+    pub use crate::ledger_ops::comfort::{comfort_groups, group_of};
 }
 
 /// The arithmetic of meals.
 pub mod food_energy {
-    pub use crate::food_energy::burn_and_staffing::nearest;
-    pub use crate::food_energy::meals_and_nutrients::shortage_fraction;
+    pub use crate::state_records::body::nearest;
+    pub use crate::state_records::body::shortage_fraction;
 }
 
 /// The food of people on a trip.
@@ -95,28 +87,12 @@ pub mod food_expedition {
 
 /// The homes' shares of stored food.
 pub mod food_lots {
-    pub use crate::food_lots::{FoodStore, PlaceFood, is_market_food};
+    pub use crate::food_rules::is_market_food;
 }
 
 /// What a home keeps to eat.
 pub mod food_plan {
-    pub use crate::food_plan::home::{Kept, kept_at, kept_with};
-    pub use crate::food_plan::short::short_of_food;
-}
-
-/// Fuel for homes.
-pub mod fuel {
-
-    /// Take burned or given fuel off the comfort that a home set aside first.
-    #[inline]
-    pub fn debit_comfort_first(
-        rules: &crate::Rules,
-        pop: &mut crate::PopState,
-        good: usize,
-        units: u64,
-    ) {
-        crate::fuel::debit_comfort_first(rules, pop, good, units);
-    }
+    pub use crate::state_records::food::Kept;
 }
 
 /// The monthly step of a herd.
@@ -171,11 +147,6 @@ pub mod herd_condition {
     ) -> Result<(), crate::DataError> {
         crate::herd_condition::validate(rules, state, now)
     }
-}
-
-/// Goods in the homes.
-pub mod home_goods {
-    pub use crate::home_goods::HomeParts;
 }
 
 /// What the last person of a home leaves.

@@ -1,8 +1,7 @@
 use super::*;
-pub(crate) use crate::fixtures::{
-    food_homes::{GRAINS, OAT_MEAL, marked},
-    mark_unmilled as mark,
-};
+pub(crate) use crate::fixtures::food_homes::GRAINS;
+pub(crate) use crate::fixtures::food_homes::marked;
+pub(crate) use crate::fixtures::mark_unmilled as mark;
 use crate::fixtures::{good, shipped};
 
 fn refused(rules: &Rules) -> String {

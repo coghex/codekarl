@@ -7,7 +7,8 @@
 
 use std::collections::BTreeMap;
 
-use ck_economy::fixtures::{PEASANT, add_building, good, place, rules, settle_the_rest};
+use ck_economy::fixtures::{PEASANT, add_building, good, place, rules};
+use ck_economy_consumption::fixtures::settle_the_rest;
 
 use crate::{PlaceState, Rules, market::OwnSupplyLimits};
 

@@ -6,8 +6,10 @@ use ck_economy_market::internal::testing::{
 
 use crate::TradeOrders as _;
 use crate::common::tick;
-use crate::fixtures::expeditions::{at, hours, the_plan, two_places};
-use crate::fixtures::{CLERGY, PEASANT, THIRD, good, herd_rules, spare};
+use crate::fixtures::expeditions::{at, hours, the_plan};
+use crate::fixtures::{CLERGY, PEASANT, THIRD, good, herd_rules};
+use ck_economy_consumption::fixtures::expeditions::two_places;
+use ck_economy_consumption::fixtures::spare;
 
 #[test]
 fn a_noon_refuses_unfair_payments_and_goes_on() {

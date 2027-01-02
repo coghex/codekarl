@@ -22,7 +22,7 @@ fn ck499_paused_building_orders_structural_materials() {
     crate::tests::sync_levels(&rules, &mut place.buildings[farm]);
     place.buildings[farm].level_records[0].paused = true;
     crate::swap_tests::own(&mut place, farm, 0, 1);
-    let straw = crate::fixtures::good(&rules, "straw");
+    let straw = ck_economy::fixtures::good(&rules, "straw");
     let prices = rules
         .goods
         .iter()
@@ -49,7 +49,8 @@ fn ck499_paused_building_orders_structural_materials() {
 
 #[test]
 fn building_salt_shortfall_funds_one_of_two_units() {
-    use crate::swap_tests::{add_building, good, herd_rules, own, place};
+    use crate::swap_tests::{add_building, herd_rules, own, place};
+    use ck_economy::fixtures::good;
     let mut rules = herd_rules();
     let farm = rules
         .buildings
@@ -183,7 +184,8 @@ fn building_inputs_use_one_owners_tier_three_budget_without_pooling() {
 
 #[test]
 fn target_kinds_read_their_own_near_term_shares() {
-    use crate::swap_tests::{good, herd_rules, place};
+    use crate::swap_tests::{herd_rules, place};
+    use ck_economy::fixtures::good;
     let mut rules = herd_rules();
     let place = place(&rules, 1);
     let oats = good(&rules, "oats");
@@ -229,7 +231,9 @@ fn target_kinds_read_their_own_near_term_shares() {
 
 #[test]
 fn budget_sums_two_goods_at_base_values() {
-    use crate::swap_tests::{good, herd_rules, place, settle_the_rest, spare};
+    use crate::swap_tests::{herd_rules, place};
+    use ck_economy::fixtures::good;
+    use ck_economy_consumption::fixtures::{settle_the_rest, spare};
     let rules = herd_rules();
     let mut place = place(&rules, 1);
     settle_the_rest(&rules, &mut place, &[]);
@@ -249,7 +253,9 @@ fn budget_sums_two_goods_at_base_values() {
 
 #[test]
 fn budget_uses_the_exchange_parts_for_resolved_building_owners() {
-    use crate::swap_tests::{add_building, good, herd_rules, own, place, settle_the_rest};
+    use crate::swap_tests::{add_building, herd_rules, own, place};
+    use ck_economy::fixtures::good;
+    use ck_economy_consumption::fixtures::settle_the_rest;
     let rules = herd_rules();
     let mut place = place(&rules, 2);
     settle_the_rest(&rules, &mut place, &[]);
@@ -282,7 +288,9 @@ fn budget_uses_the_exchange_parts_for_resolved_building_owners() {
 
 #[test]
 fn a_private_storehouse_account_funds_only_its_holder() {
-    use crate::swap_tests::{add_building, good, herd_rules, place, settle_the_rest};
+    use crate::swap_tests::{add_building, herd_rules, place};
+    use ck_economy::fixtures::good;
+    use ck_economy_consumption::fixtures::settle_the_rest;
     let rules = herd_rules();
     let mut place = place(&rules, 2);
     settle_the_rest(&rules, &mut place, &[]);
@@ -341,7 +349,9 @@ fn no_spare_means_no_funded_orders() {
 
 #[test]
 fn a_real_pop_cannot_order_more_base_value_than_its_spare() {
-    use crate::swap_tests::{good, herd_rules, place, spare};
+    use crate::swap_tests::{herd_rules, place};
+    use ck_economy::fixtures::good;
+    use ck_economy_consumption::fixtures::spare;
     let rules = herd_rules();
     let mut place = place(&rules, 1);
     spare(&rules, &mut place, 0, "oats", 10);
@@ -456,7 +466,7 @@ fn building_plan_readonly_matches_building_plan_and_precomputed_orders_match_unc
     let mut state = crate::tests::shipped_production_fixture(&rules);
     crate::rehydrate_market_prices(&rules, &mut state).unwrap();
     let place = &mut state.places[0];
-    let straw = crate::fixtures::good(&rules, "straw");
+    let straw = ck_economy::fixtures::good(&rules, "straw");
     let straw_key = u32::try_from(straw).unwrap();
     // 1. Add a damaged condition, active repair_intent, and RepairSource::Building reserve on the
     // first standing non-storehouse building so `credit_repair_reserve` demonstrably lowers wants.
@@ -745,7 +755,7 @@ fn pop_order_prep_preserves_caller_error_mapping_and_per_pop_ordering() {
     // 2. Market sell-loop defers fuel/clothing pop_target_from_food until budgeting:
     // (a) With hardwood.spoil_ppm = 1_000_001 and pop 1's stock cleared, daily_market_orders
     //     hits pop 1's market.pop.stock error before budgeting inspects hardwood.
-    let hardwood = crate::fixtures::good(&rules, "hardwood");
+    let hardwood = ck_economy::fixtures::good(&rules, "hardwood");
     let mut deferred_rules = rules.clone();
     deferred_rules.goods[hardwood].spoil_ppm = 1_000_001;
     let mut deferred_place = crate::fixtures::place(&deferred_rules, 2);
@@ -778,7 +788,7 @@ fn pop_order_prep_preserves_caller_error_mapping_and_per_pop_ordering() {
     //     spoil_ppm) must also retain baseline market.good / invalid spoilage rate validation
     //     when precomputed by daily_market_orders_with_pop_orders.
     let mut clergy_rules = crate::fixtures::shipped();
-    let beeswax = crate::fixtures::good(&clergy_rules, "beeswax");
+    let beeswax = ck_economy::fixtures::good(&clergy_rules, "beeswax");
     clergy_rules.goods[beeswax].spoil_ppm = 1_000_001;
     let mut clergy_place = crate::fixtures::place(&clergy_rules, 1);
     clergy_place.pops[0].kind = "clergy".into();

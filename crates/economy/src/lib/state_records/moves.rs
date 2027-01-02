@@ -30,20 +30,25 @@ impl Canonical for SavedOreClaim {
 /// A contiguous run of units with the step's whole-kcal credit divided by largest remainder.
 #[derive(Clone, Debug)]
 pub struct CreditLot {
-    pub(crate) units: u64,
-    pub(crate) per_unit: u64,
-    pub(crate) extra: u64,
+    /// How many units.
+    pub units: u64,
+    /// The kcal of each of them.
+    pub per_unit: u64,
+    /// How many of them have one kcal more.
+    pub extra: u64,
     /// Spoilage remainder carried by this lot, in millionths of a whole unit.
-    pub(crate) spoilage_age: u128,
+    pub spoilage_age: u128,
     /// An owner's wage from its building's saved make, still being routed.
     /// Holds the good's price that day (CK-655).
-    pub(crate) owner_move: Option<u64>,
+    pub owner_move: Option<u64>,
     /// A daily output lot becomes make only if its source building retains it.
-    pub(crate) own_make: bool,
+    pub own_make: bool,
 }
 
 impl CreditLot {
-    pub(crate) fn new(units: u64, kcal: u64) -> Option<Self> {
+    /// Divides the kcal among the units. None if there is kcal and no unit.
+    #[must_use]
+    pub fn new(units: u64, kcal: u64) -> Option<Self> {
         if units == 0 {
             return (kcal == 0).then_some(Self {
                 units: 0,

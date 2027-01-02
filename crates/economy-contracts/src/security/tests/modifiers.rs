@@ -336,7 +336,13 @@ fn moving_victim_pop_away_leaves_homicide_in_source_place_and_refilled_pop_compu
     assert_eq!(state.places[0].security.violence.current, 1);
 
     let undo = state
-        .move_character_head_named_with_rules(("src", 0), ("dst", 0), person, &rules)
+        .move_character_head_named_with_rules(
+            ("src", 0),
+            ("dst", 0),
+            person,
+            &rules,
+            &ck_economy_consumption::CarriedAssets,
+        )
         .unwrap();
     // dst pop 0 (noble refilled from 0 at a 1200-person snapshot place) gets 500 + 50 (home) + 200 (retinue) = 750 immediately!
     assert_eq!(state.places[1].pops[0].consumption.security_pm, 750);

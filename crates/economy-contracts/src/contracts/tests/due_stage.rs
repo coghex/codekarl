@@ -102,10 +102,10 @@ fn live_world_due_transfer_admits_a_good_without_changing_culture_ledgers() {
     let mut state = crate::fixtures::world(vec![payer, receiver]);
     state.culture_goods.insert(
         culture,
-        crate::culture_goods::opening(
+        ck_economy_consumption::culture_goods::opening(
             &ids,
             &rules.culture_goods["isles"],
-            &crate::culture_goods::Defaults::default(),
+            &ck_economy_consumption::culture_goods::Defaults::default(),
         ),
     );
     let ledgers = state.culture_goods.clone();

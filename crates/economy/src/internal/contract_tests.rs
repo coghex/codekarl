@@ -2,10 +2,8 @@
 //!
 //! Each function here makes one call of the function that it is named after, with the same arguments, or reads or sets one field.
 
-use crate::{
-    DataError, PlaceState, PopType, Rules,
-    contracts::{ContractBook, PlaceAssetStage, PlaceEstateLocks, TermCarry},
-};
+use crate::contracts::{ContractBook, TermCarry};
+use crate::{DataError, PlaceState, PopType, Rules};
 
 /// Carries out the repair that a building has planned.
 ///
@@ -63,16 +61,4 @@ pub const fn set_year(book: &mut ContractBook, year: Option<u16>) {
 #[must_use]
 pub const fn remainder_billionths(carry: &TermCarry) -> u32 {
     carry.remainder_billionths
-}
-
-/// What a pop has of a good at its place for a guest's meal.
-#[must_use]
-pub fn available_good_assets(
-    stage: &PlaceAssetStage,
-    place: &PlaceState,
-    pop_index: usize,
-    good: usize,
-    locks: &PlaceEstateLocks,
-) -> Option<u64> {
-    crate::contract_data::draws::available_good_assets(stage, place, pop_index, good, locks)
 }

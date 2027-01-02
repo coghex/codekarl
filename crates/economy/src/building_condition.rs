@@ -10,7 +10,7 @@ mod condition_state;
 mod condition_value;
 pub(crate) mod repair_economics;
 mod repair_planning;
-mod repair_progress;
+pub(crate) mod repair_progress;
 mod repair_reserves;
 mod ruins;
 mod tool_allocation;

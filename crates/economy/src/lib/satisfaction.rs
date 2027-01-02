@@ -191,11 +191,11 @@ pub fn apportion_food(total: u128, monastery: &[u128]) -> Result<Vec<u128>, Data
     Ok(result)
 }
 
-pub(super) fn credit_benefits(
-    pop: &mut PopState,
-    good: &Good,
-    units: u64,
-) -> Result<(), DataError> {
+/// Credits a home with what the use of a good is worth to it.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn credit_benefits(pop: &mut PopState, good: &Good, units: u64) -> Result<(), DataError> {
     for (balance, value, tier) in [
         (
             &mut pop.consumption.necessities_centi,

@@ -3,10 +3,17 @@
 use super::{DataError, PlaceState, Rules, building_job_pools, missing_data, wages};
 
 #[cfg(any(test, feature = "test-fixtures"))]
-use super::{
-    BTreeMap, Employment, ProductionJob, SexCounts, give, largest_remainder,
-    move_open_positions_with_serial, resolve_owner_shares,
-};
+use crate::Employment;
+#[cfg(any(test, feature = "test-fixtures"))]
+use crate::ProductionJob;
+#[cfg(any(test, feature = "test-fixtures"))]
+use crate::SexCounts;
+#[cfg(any(test, feature = "test-fixtures"))]
+use crate::give;
+#[cfg(any(test, feature = "test-fixtures"))]
+use crate::largest_remainder;
+#[cfg(any(test, feature = "test-fixtures"))]
+use crate::resolve_owner_shares;
 
 #[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn release_excess_employment(place: &mut PlaceState) -> Result<(), DataError> {
@@ -205,7 +212,7 @@ pub fn hiring_cap(open: u64, hire_pm: u16) -> Result<u64, DataError> {
 }
 
 #[cfg(any(test, feature = "test-fixtures"))]
-pub(super) fn unemployed_workers(place: &PlaceState, pop_index: usize) -> Result<u64, DataError> {
+pub(crate) fn unemployed_workers(place: &PlaceState, pop_index: usize) -> Result<u64, DataError> {
     let pop = &place.pops[pop_index];
     let employed = pop.employment.iter().try_fold(0_u64, |sum, job| {
         sum.checked_add(job.workers)
@@ -442,24 +449,6 @@ pub(super) fn hire_special_turn(
         }
     }
     Ok((open, budget))
-}
-
-/// Fills the empty places of a place's buildings from its own pops.
-///
-/// # Errors
-/// Returns an error for a job that no pop of the rules may hold.
-#[cfg(any(test, feature = "test-fixtures"))]
-pub fn fill_local_hiring(rules: &Rules, place: &mut PlaceState) -> Result<(), DataError> {
-    let budgets = fill_monthly_hiring(rules, place)?;
-    move_open_positions_with_serial(
-        rules,
-        std::slice::from_mut(place),
-        &mut 1,
-        &BTreeMap::new(),
-        &[budgets],
-        &BTreeMap::new(),
-    )?;
-    Ok(())
 }
 
 /// How many workers of a job may leave it in a month.

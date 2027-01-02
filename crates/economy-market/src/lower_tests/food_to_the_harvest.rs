@@ -1,10 +1,9 @@
 //! A home keeps the food that lasts it to its next harvest or payday, and offers the rest (CK-786, rule 7).
 
 use super::*;
-use crate::{
-    fixtures::{good, place},
-    food_energy::{FoodHistory, YearFood, household_burn},
-};
+use crate::fixtures::place;
+use crate::food_energy::{FoodHistory, YearFood, household_burn};
+use ck_economy::fixtures::good;
 
 /// A home on the noon of 2 October that was paid a year of food the day before, and eats oats and barley in equal parts.
 fn paid_yesterday() -> (Rules, PlaceState, u64) {

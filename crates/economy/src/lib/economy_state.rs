@@ -1,9 +1,9 @@
 //! Economy state.
 
-use super::{
+use crate::{
     BTreeMap, BuildingState, Canonical, CanonicalError, CounterBuckets, DailyMarketOrders,
-    DataError, PlaceTrade, PopState, Reader, TradeCounters, contracts, culture_goods, fmt,
-    market_data, missing_data, population, security, supply,
+    DataError, PlaceTrade, PopState, Reader, TradeCounters, contracts, fmt, market_data,
+    missing_data, population, security, supply,
 };
 
 /// A location's economy state and saved local prices.
@@ -191,9 +191,9 @@ pub struct EconomyState {
     /// Shared contract records, credit and unsettled estate holds.
     pub contracts: contracts::ContractBook,
     /// Saved knowledge, taste and annual counters by culture and good order.
-    pub culture_goods: BTreeMap<String, Vec<culture_goods::CultureGood>>,
+    pub culture_goods: BTreeMap<String, Vec<crate::state_records::culture::CultureGood>>,
     /// The population each culture's learning checks count, saved on each 1st of a month (CK-463).
-    pub culture_samples: BTreeMap<String, culture_goods::CultureSample>,
+    pub culture_samples: BTreeMap<String, crate::state_records::culture::CultureSample>,
     /// Places in scenario-file order.
     pub places: Vec<PlaceState>,
     /// How many vehicles and jobs have been numbered (CK-431). Saved.

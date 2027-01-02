@@ -1,8 +1,11 @@
 //! What is saved of a herd beside its heads: its condition, its opened feed and its drying manure.
 
 use crate::core_errors::DataError;
+use crate::economy_state::PlaceState;
 use crate::rules_data::{Rules, missing_data};
 use crate::state_records::spoilage::{Ages, SCALE, daily_loss, moved_remainder};
+use crate::trade_data::Job;
+use ck_sim::exact_ratio::ExactRatio;
 use ck_sim::{Canonical, CanonicalError, Reader};
 use std::collections::BTreeMap;
 
@@ -387,12 +390,17 @@ pub(crate) const TICKS_PER_G: u128 = TICKS_PER_KG / 1000;
 /// The class of the goods that animals eat.
 pub(crate) const CLASS: &str = "animal_feed";
 
-pub(crate) fn fail() -> DataError {
+/// The error of stored feed that is not valid.
+#[must_use]
+pub fn fail() -> DataError {
     missing_data("herds.stored_feed".into(), "invalid stored feed")
 }
 
 /// The ticks in a whole unit of a good.
-pub(crate) fn unit_ticks(rules: &Rules, good: usize) -> Result<u64, DataError> {
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn unit_ticks(rules: &Rules, good: usize) -> Result<u64, DataError> {
     let ticks = u128::from(rules.goods[good].weight_g) * TICKS_PER_G;
     u64::try_from(ticks).map_err(|_| fail())
 }
@@ -422,14 +430,16 @@ pub type OpenHere = BTreeMap<Holder, OpenFeed>;
 
 /// Feed in ticks with the loss that is still under one tick, as [`Ages`] count it.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Mass {
-    pub(crate) ticks: u64,
-    pub(crate) age: u128,
+pub struct Mass {
+    /// The whole ticks.
+    pub ticks: u64,
+    /// The loss that is still under one tick.
+    pub age: u128,
 }
 
 impl Mass {
     /// Takes a part of it away, with as much of its age.
-    pub(crate) fn take(&mut self, ticks: u128) -> Option<Self> {
+    pub fn take(&mut self, ticks: u128) -> Option<Self> {
         let ticks = u64::try_from(ticks).ok()?;
         let age = moved_remainder(self.ticks, self.age, ticks)?;
         self.ticks = self.ticks.checked_sub(ticks)?;
@@ -454,7 +464,9 @@ impl OpenFeed {
         self.ticks.is_empty()
     }
 
-    pub(crate) fn of(&self, good: usize) -> u64 {
+    /// The ticks of a good that are open.
+    #[must_use]
+    pub fn of(&self, good: usize) -> u64 {
         let key = u32::try_from(good).ok();
         key.and_then(|key| self.ticks.get(&key))
             .copied()
@@ -470,7 +482,7 @@ impl OpenFeed {
     }
 
     /// Take feed of a good out, with as much of its age.
-    pub(crate) fn take(&mut self, good: usize, ticks: u128) -> Option<Mass> {
+    pub fn take(&mut self, good: usize, ticks: u128) -> Option<Mass> {
         let key = u32::try_from(good).ok()?;
         let mut mass = Mass {
             ticks: self.of(good),
@@ -482,7 +494,7 @@ impl OpenFeed {
     }
 
     /// Put feed of a good with what is open.
-    pub(crate) fn add(&mut self, good: usize, more: Mass) -> Option<()> {
+    pub fn add(&mut self, good: usize, more: Mass) -> Option<()> {
         let key = u32::try_from(good).ok()?;
         let ticks = self.of(good).checked_add(more.ticks)?;
         let age = self.ages.get(key).checked_add(more.age)?;
@@ -618,4 +630,57 @@ impl Canonical for OpenFeed {
             ages: Ages::decode(input)?,
         })
     }
+}
+
+/// Whose animals a group are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Home {
+    /// The herd of a building.
+    Building(usize),
+    /// Animals held for a job of this pop, by the order of the job.
+    Lot {
+        /// The place of the job among the jobs.
+        job: usize,
+        /// The pop that holds the animals.
+        pop: usize,
+    },
+    /// The team of a vehicle of this pop, by the order of the vehicle (CK-882).
+    Team {
+        /// The place of the vehicle among the vehicles.
+        vehicle: usize,
+        /// The pop that holds the vehicle.
+        pop: usize,
+    },
+}
+
+impl Home {
+    /// Whether these animals are fed before the others: those of a vehicle, and those held to pull one.
+    pub fn in_harness(self, place: &PlaceState) -> bool {
+        match self {
+            Self::Building(_) => false,
+            Self::Lot { job, .. } => place.trade.jobs.get(job).is_some_and(Job::for_harness),
+            Self::Team { .. } => true,
+        }
+    }
+
+    /// The pop whose animals they are, if they are of one.
+    pub(crate) fn pop(self) -> Option<usize> {
+        match self {
+            Self::Building(_) => None,
+            Self::Lot { pop, .. } | Self::Team { pop, .. } => Some(pop),
+        }
+    }
+}
+
+/// The animals of one species in one place to stand, which grazing has left hungry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Eater {
+    /// Whose they are.
+    pub home: Home,
+    /// Their species, by its place among the species of the rules.
+    pub species: usize,
+    /// How many they are.
+    pub heads: u64,
+    /// What they have grazed, in days of one head.
+    pub grazed: ExactRatio,
 }
