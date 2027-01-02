@@ -115,11 +115,11 @@ class BatchGateBase(unittest.TestCase):
         self.store.ensure()
         self.calls: list[object] = []
         self.real_gc_start = postpublish._start_gc
-        self.gc_starts: list[tuple[Path, Path]] = []
+        self.gc_starts: list[tuple[Path, Path, str]] = []
         self.gc_start_patch = mock.patch.object(
             postpublish,
             "_start_gc",
-            side_effect=lambda hub, tools: self.gc_starts.append((hub, tools)),
+            side_effect=lambda hub, tools, scope: self.gc_starts.append((hub, tools, scope)),
         )
         self.gc_start_patch.start()
         self.addCleanup(self.gc_start_patch.stop)

@@ -148,6 +148,9 @@ class State:
             # Only a batch writes CK-6's chat-inputs record.
             env.pop("CK_CHAT_INPUTS", None)
             env.pop("CK_CI_LOCK_FD", None)
+        if self.batch or self.slot is not None:
+            # Batch checks and isolated ck-full slots never share or reuse an incremental cache.
+            env["CARGO_INCREMENTAL"] = "0"
         if step is not None and step.full_spec and self.level in ("full", "planned"):
             env["CK_REQUIRE_FULL_SPEC"] = "1"
         # The analyzer runs once, in the build-script unit shared by doc, test and build; Clippy's

@@ -201,6 +201,7 @@ def _dispatch(root: Path, hub: Path, argv: list[str] | None = None) -> int:  # n
         # if it was collected first, the pointer is read again (up to 3 attempts).
         with lease.source(lambda: read_pointer(hub)) as state:
             _create_worker(Path(state["repo"]), destination, hub)
+        postpublish.note_worker_gc()
         print(destination)
         return 0
     if args.command == "doctor":
@@ -265,6 +266,7 @@ def _dispatch(root: Path, hub: Path, argv: list[str] | None = None) -> int:  # n
         return 0
     if args.command == "withdraw":
         _withdraw(store, args.submission, args.reason)
+        postpublish.note_worker_gc()
         return 0
     raise RuntimeError(f"Unsupported command: {args.command}")
 
@@ -436,6 +438,7 @@ def _submit(root: Path, hub: Path, store: meta.Store, args: argparse.Namespace) 
                 "authors": authors,
             }
             store.append_event_locked(supersession, f"Supersede {old_id} with {capture_id}")
+    postpublish.note_worker_gc()
     print(capture_id)
     return 0
 

@@ -519,7 +519,11 @@ class SimGroup(unittest.TestCase):
         units = group_units(step, TARGETS)
         self.assertEqual(
             {(kind, name) for _, kind, name, _, _ in units},
-            {("lib", "ck_sim"), ("doc", "ck_sim")},
+            {
+                ("lib", "ck_sim"),
+                ("doc", "ck_sim"),
+                ("test", "backtrace_line_tables"),  # CK-933: line-table backtrace witness
+            },
         )
         self.assertEqual({unit[0] for unit in units}, {"ck-sim"})
         self.assertEqual({need_of(unit) for unit in units}, {"plain"})

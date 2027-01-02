@@ -212,6 +212,39 @@ class BuildDirectories(CheckFixture):
                 self.assertEqual(env["CARGO_TARGET_DIR"], str(self.copy / "target"))
                 self.assertEqual(env["CARGO_BUILD_BUILD_DIR"], str(self.copy / "target"))
 
+    def test_06b1_cargo_incremental_is_zero_only_for_batch_and_slots(self) -> None:
+        with mock.patch.dict(os.environ, {"CARGO_INCREMENTAL": "1"}):
+            batch_state = check.State(
+                self.copy, self.hub, "full", batch=True, target=self.copy / "target", slot=None
+            )
+            self.assertEqual(batch_state.environment(None).get("CARGO_INCREMENTAL"), "0")
+            for slot_num in (0, 1):
+                slot_state = check.State(
+                    self.copy,
+                    self.hub,
+                    "full",
+                    batch=False,
+                    target=self.copy / f"target/ck-full/{slot_num}",
+                    slot=(slot_num, 10 + slot_num),
+                )
+                self.assertEqual(
+                    slot_state.environment(None).get("CARGO_INCREMENTAL"), "0", slot_num
+                )
+            for level in ("quick", "fast"):
+                manual_state = check.State(
+                    self.copy, self.hub, level, batch=False, target=self.copy / "target", slot=None
+                )
+                self.assertEqual(
+                    manual_state.environment(None).get("CARGO_INCREMENTAL"), "1", level
+                )
+        with mock.patch.dict(os.environ):
+            os.environ.pop("CARGO_INCREMENTAL", None)
+            for level in ("quick", "fast"):
+                manual_state = check.State(
+                    self.copy, self.hub, level, batch=False, target=self.copy / "target", slot=None
+                )
+                self.assertNotIn("CARGO_INCREMENTAL", manual_state.environment(None), level)
+
     def test_06c_full_spec_is_set_only_for_the_full_steps(self) -> None:
         by_name = {step.name: step for step in check.STEPS}
         state = check.State(self.copy, self.hub, "full", batch=False, target=self.copy / "target")

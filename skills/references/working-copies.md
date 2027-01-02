@@ -21,7 +21,8 @@ See the [review gate](review-gate.md#authorship-and-independence) for provenance
 
 Keep one concern per patch and per submission. Give independent work separate
 submissions. See [tooling](../../docs/tooling.md) and [the worker skill](../ck-work/SKILL.md).
-Use `tools/ck sync` to update a clean copy after publication.
+Use `tools/ck sync` to update a clean copy after publication. A successful sync sets the default
+remote to its accepted checkpoint so pulled patches are distinguished from the copy’s own work.
 
 ## Documentation
 
@@ -78,25 +79,42 @@ comment giving their reason. Comments explain why, not what.
   rerun the same `tools/ck` command. `tools/ck batch status BID` shows a collected
   candidate as `collected`; its receipt stays valid evidence.
 
+## Build folders
+
+Run `tools/ck cargo clean` in your own copy as soon as a newer copy replaces it, its submission
+is accepted, withdrawn, or replaced, its work rests, or before clearing its tab. Keep logs and
+evidence outside `target/`, moving any existing evidence out before cleaning. Keep one build folder
+per worker. A second is allowed only for a direct comparison and goes away as soon as it ends.
+Clean the build folder only. Preserve the copy, sources and patches. Managers sweep accepted
+build folders after publication. Below 100 GB free, clear old folders before starting another
+full test run. Batches still need 50 GB free.
+
 ## Garbage collection
 
-`tools/ck gc` is a dry run: gc itself deletes and writes nothing. Read its report first.
-The manager or owner may run it manually on this hub; workers and reviewers use it only in
-disposable fixture hubs, never against this hub. After a command advances the accepted pointer,
-the controller also starts detached, best-effort `gc --apply` after releasing publication locks.
-It logs the plan and each removal or refusal in `.pipeline/maintenance/gc.log`; this cannot delay
-or fail publication, and overlapping automatic runs are skipped.
+`tools/ck gc` is a dry run. It deletes and writes nothing. Read its report first. The manager or
+owner may run it manually on the real hub. Workers and reviewers use disposable fixture hubs.
+After a pointer advance, the controller starts detached, best-effort full collection and the
+owner's optional post-publish hook. Successful `ck submit`, `ck withdraw` and `ck worker` request
+only worker-target and authorized trash cleanup. Both triggers run after transactional locks
+are released, and simultaneous triggers in one command use the full scope. Automatic collection
+logs to `.pipeline/maintenance/gc.log` and skips overlapping runs.
 
-`--apply` removes only superseded lease-capable checkpoints outside the retention window (7 days
-plus the 3 newest of each kind), their `target/`, idle worker-copy `target/` directories, and trash
-left by an interrupted run. A worker target is eligible only if every process has no cwd or open
-file anywhere in its copy and no file below `target/` has been modified for at least six hours.
-Collection takes the worker directory's exclusive lease and rechecks both conditions immediately
-before the atomic rename to `.pipeline/trash/`. Build processes must use the shared worker-directory
-lease; an external build that does not participate and starts after the recheck is outside this
-guarantee. Source, `.pijul`, patches, evidence, captures, records, the current checkpoint's source
-and retained checkpoints are never removed. Pre-lease checkpoints and their build output remain
-report-only; gc refuses while a recovery condition exists.
+Full collection considers superseded lease-capable checkpoints outside the retention window
+(seven days plus the three newest of each kind), their `target/` folders, worker `target/` folders
+and authorized trash. A worker copy whose own launcher takes a Cargo shared directory lease is
+eligible after one idle hour. A lease-capable copy can also qualify immediately when its recorded
+patches indicate accepted, withdrawn or superseded work. The finished-copy heuristic describes
+a rebuildable cache and does not inspect unrecorded edits. Copies with older or unreadable
+launchers keep the six-hour idle window and process scan.
+
+Collection takes the exclusive worker lease and rechecks capability, eligibility and process
+activity before the atomic rename into trash. Both `tools/ck cargo` paths pass the shared lease
+to Cargo and its descendants. Commands run outside that wrapper can start after the process scan
+without a lease. Measurement, queue and event reads, process scans and trash deletion run outside the gate locks.
+The collector confirms the metadata snapshot under the locks. A queue update during a sweep
+allows one retry with a fresh snapshot. A recovery condition prevents new renames, and an initial refusal removes nothing. Sources,
+patches, evidence, captures, records and the current checkpoint's source are preserved. Pre-lease
+checkpoints and their build output remain report-only.
 
 ## Pijul equivalents
 

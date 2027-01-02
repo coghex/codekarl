@@ -560,6 +560,9 @@ def sync(root: Path, hub: Path) -> None:
     )
     if status["changes"] or status["untracked"]:
         raise RuntimeError("sync did not produce a clean working copy")
+    # Remember the accepted source, even when it supplied nothing new. Future build-cache
+    # sweeps must distinguish patches pulled from this checkpoint from the copy's own patches.
+    pipeline.pijul(root, "remote", "default", state["repo"])
 
 
 def is_docs_descendant(hub: Path, current: bytes, ancestor: bytes) -> bool:

@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gate import classes, cli, lease, meta, pointer, provenance, reviews, sessions
+from gate import classes, cli, lease, meta, pointer, postpublish, provenance, reviews, sessions
 from gate.records import (
     ReviewRow,
     is_manifest_v2,
@@ -423,7 +423,11 @@ class GateCriteria(GateCriteriaBase):
                 )
         (self.root / "source.txt").write_text("owner edited\n")
         self.run_cli("record", "-m", "owner edit", "--issue", patch_issue, "source.txt")
-        sid = self.run_cli("submit", "--issue", submit_issue, "--spec", "owner change").strip()
+        with mock.patch.object(postpublish, "_start_gc") as maintenance:
+            sid = self.run_cli("submit", "--issue", submit_issue, "--spec", "owner change").strip()
+        maintenance.assert_called_once_with(
+            self.hub, Path(postpublish.__file__).resolve().parent.parent, "workers"
+        )
         queue_path = self.hub / ".pipeline/queue" / f"{sid}.json"
         manifest = load_manifest(json.loads(queue_path.read_bytes()), str(queue_path))
         assert is_manifest_v2(manifest)

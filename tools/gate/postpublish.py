@@ -3,7 +3,7 @@
 When a `ck` command has itself advanced the accepted pointer, automatic gc and (when installed) the
 owner's hook are started detached after the command has finished and every transactional lock is
 released. Automatic gc is best effort, deduplicated by a nonblocking maintenance lock, and writes its
-report to `.pipeline/maintenance/gc.log`. The hook remains untracked and installed by the owner. A
+report to `.pipeline/maintenance/gc.log`. Worker, submit and withdraw request only a worker sweep. The hook remains untracked and installed by the owner. A
 spawn failure never changes the publication command's exit status.
 """
 
@@ -25,12 +25,13 @@ GC_LOG = ".pipeline/maintenance/gc.log"
 # Environment that tells a child which descriptors it inherited; the hook inherits none.
 INHERITED = (lease.ANNOUNCE, "CK_CI_LOCK_FD")
 
-_STATE = {"advanced": False}
+_STATE = {"advanced": False, "worker_gc": False}
 
 
 def begin() -> None:
     """A command starts: nothing has advanced the pointer yet."""
     _STATE["advanced"] = False
+    _STATE["worker_gc"] = False
 
 
 def note_advance() -> None:
@@ -38,19 +39,25 @@ def note_advance() -> None:
     _STATE["advanced"] = True
 
 
+def note_worker_gc() -> None:
+    """A successful worker, submit or withdraw requests a worker-only sweep."""
+    _STATE["worker_gc"] = True
+
+
 def after_command(hub: Path) -> None:
-    """Start best-effort post-publication maintenance if the pointer advanced; never raises."""
-    if not _STATE["advanced"]:
-        return
-    _STATE["advanced"] = False
-    tools = Path(__file__).resolve().parent.parent
-    _start_gc(hub, tools)
-    hook = hub / HOOK
-    if hook.is_file() and os.access(hook, os.X_OK):
-        _start_hook(hub, hook)
+    """Start at most one sweep after the command's transactional locks are released."""
+    advanced, worker_gc = _STATE["advanced"], _STATE["worker_gc"]
+    begin()
+    if advanced or worker_gc:
+        tools = Path(__file__).resolve().parent.parent
+        _start_gc(hub, tools, "all" if advanced else "workers")
+    if advanced:
+        hook = hub / HOOK
+        if hook.is_file() and os.access(hook, os.X_OK):
+            _start_hook(hub, hook)
 
 
-def _start_gc(hub: Path, tools: Path) -> None:
+def _start_gc(hub: Path, tools: Path, scope: str) -> None:
     """Run `gate.gc.automatic` from this pinned controller in its own detached process."""
     try:
         log_path = hub / GC_LOG
@@ -61,7 +68,7 @@ def _start_gc(hub: Path, tools: Path) -> None:
             "import sys; from pathlib import Path; "
             "tools, hub = Path(sys.argv[1]), Path(sys.argv[2]); "
             "sys.path.insert(0, str(tools)); "
-            "from gate.gc import automatic; raise SystemExit(automatic(hub, tools))"
+            "from gate.gc import automatic; raise SystemExit(automatic(hub, tools, scope=sys.argv[3]))"
         )
         descriptor = os.open(
             log_path,
@@ -70,7 +77,7 @@ def _start_gc(hub: Path, tools: Path) -> None:
         )
         with os.fdopen(descriptor, "ab") as log:
             _spawn(
-                [sys.executable, "-B", "-c", code, str(tools), str(hub)],
+                [sys.executable, "-B", "-c", code, str(tools), str(hub), scope],
                 cwd=hub,
                 env=_child_environment(hub),
                 stdin=subprocess.DEVNULL,

@@ -26,6 +26,7 @@ and names the worker report path.
 3. Route immutable submissions to independent reviewers under the gate rules.
    Follow the [publication procedure](~/work/codekarl/skills/references/review-gate.md#submission-and-acceptance)
    through receipt verification.
+   Sweep accepted build folders after publication and clear old folders before a new full test run when free space is below 100 GB.
 4. Follow the [renewal direction](~/work/codekarl/skills/AGENT-POLICY.md#session-contexts)
    at dispatch, on wakes, on landing and at milestone completion. Follow the
    [full check procedure](~/work/codekarl/skills/references/checks.md#check-levels)

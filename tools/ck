@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import TypedDict
 
@@ -158,6 +159,20 @@ def run_tests(executable: list[str], root: Path, env: dict[str, str]) -> int:
         return 128 + signal.SIGINT
 
 
+# Worker Cargo shared-lease capability. The collector reads this marker from the local launcher.
+WORKER_CARGO_LEASE = 1
+
+
+def cargo_lease(root: Path, hub: Path) -> AbstractContextManager[int | None]:
+    """Lease a worker copy for Cargo; a standalone trampoline needs no local gate package."""
+    if root.parent != hub / ".pipeline/workers":
+        return nullcontext()
+    sys.path.insert(0, str(root / "tools"))
+    from gate import lease  # noqa: PLC0415  # only worker copies need the gate package
+
+    return lease.leased(root)
+
+
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
     marker = root / ".ck-hub"
@@ -198,18 +213,25 @@ def main() -> None:
             subprocess.run(["ssh-add", str(key)], env=env, check=True, capture_output=True)
             env["CK_SIGNING_ACTIVE"] = str(hub)
             try:
-                if command == "cargo" and cargo_subcommand(args[1:]) in {"test", "t", "bench"}:
-                    returncode = run_tests(executable, root, env)
-                else:
-                    # Ctrl+C sends SIGINT to the whole foreground group: the child handles it as it
-                    # always did, and this wrapper keeps waiting for it instead of raising
-                    # KeyboardInterrupt, which would make `subprocess.run` kill the child while it
-                    # unwinds. A handler, unlike SIG_IGN, is reset by exec, so the child's own SIGINT
-                    # behaviour is untouched.
-                    signal.signal(signal.SIGINT, lambda _signal, _frame: None)
-                    returncode = subprocess.run(
-                        executable, check=False, cwd=root, env=env
-                    ).returncode
+                with cargo_lease(root, hub) if command == "cargo" else nullcontext() as cargo_fd:
+                    if command == "cargo" and cargo_subcommand(args[1:]) in {"test", "t", "bench"}:
+                        # scratch.run uses lease.run, which passes and announces all held leases.
+                        returncode = run_tests(executable, root, env)
+                    else:
+                        # Ctrl+C reaches both the child and the wrapper. A handler keeps the
+                        # wrapper waiting without raising KeyboardInterrupt. Unlike SIG_IGN,
+                        # exec resets the handler, so the foreground child still handles SIGINT
+                        # as it normally would.
+                        signal.signal(signal.SIGINT, lambda _signal, _frame: None)
+                        pass_fds: tuple[int, ...] = ()
+                        if cargo_fd is not None:
+                            from gate import lease  # noqa: PLC0415  # loaded only in a worker
+
+                            pass_fds = lease.descriptors()
+                            env[lease.ANNOUNCE] = lease.announcement()
+                        returncode = subprocess.run(
+                            executable, check=False, cwd=root, env=env, pass_fds=pass_fds
+                        ).returncode
             finally:
                 # A second Ctrl+C must not cut short the agent's stop (the one child that inherits this).
                 signal.signal(signal.SIGINT, signal.SIG_IGN)
