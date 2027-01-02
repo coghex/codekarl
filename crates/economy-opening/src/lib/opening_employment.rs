@@ -2,9 +2,9 @@
 
 use super::{
     BuildingState, DataError, Employment, HeldPeasant, OpeningTurn, PlaceState, PopState, Rules,
-    SexCounts, building_job_pools, is_craft_workshop, is_workshop_or_camp, missing_data,
-    place_hiring::{Idle, most_idle},
-    population, resolve_owner_shares_for,
+    SexCounts, building_job_pools, is_craft_workshop, is_workshop_or_camp,
+    local_employment::{Idle, most_idle},
+    missing_data, population, resolve_owner_shares_for,
 };
 
 /// Whom a job asks in a stage of the opening's hiring.

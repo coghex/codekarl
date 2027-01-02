@@ -491,8 +491,9 @@ impl ColdState {
         protected_pressure(&rules.exposure_at(temperature_tenths)?, self.cover_pm)
     }
 
+    /// Take one hour of cold into the day, and return its pressure under the cover of the home. Returns `None` for an invalid share.
     // A place has one temperature per hour, so its already-validated exposure can be reused.
-    pub(crate) fn hour_with_exposure(
+    pub fn hour_with_exposure(
         &mut self,
         exposure: &ExactRatio,
         clothing_pm: u16,

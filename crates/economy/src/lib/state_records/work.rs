@@ -495,7 +495,7 @@ impl Default for BoatWear {
 
 /// The jobs of a place that an operation took somebody from. Those that are empty when it commits are filled together.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LostJobs(pub(crate) BTreeMap<usize, BTreeSet<String>>);
+pub struct LostJobs(pub BTreeMap<usize, BTreeSet<String>>);
 
 impl LostJobs {
     /// One job of a building.
@@ -513,14 +513,14 @@ impl LostJobs {
     }
 
     /// Also those of another step of the same operation.
-    pub(crate) fn join(&mut self, other: Self) {
+    pub fn join(&mut self, other: Self) {
         for (building, jobs) in other.0 {
             self.0.entry(building).or_default().extend(jobs);
         }
     }
 
     /// The jobs that had somebody before an operation and have nobody after it.
-    pub(crate) fn between(before: &PlaceState, after: &PlaceState) -> Self {
+    pub fn between(before: &PlaceState, after: &PlaceState) -> Self {
         let mut lost = Self::default();
         for (index, (old, new)) in before.buildings.iter().zip(&after.buildings).enumerate() {
             if old.employment == new.employment {
@@ -535,7 +535,8 @@ impl LostJobs {
 }
 
 /// The jobs of a building that somebody holds, at home or away.
-pub(crate) fn occupied(building: &BuildingState) -> BTreeSet<&String> {
+#[must_use]
+pub fn occupied(building: &BuildingState) -> BTreeSet<&String> {
     let entries = building.employment.iter().flat_map(|entry| &entry.jobs);
     entries
         .filter(|(_, count)| **count > 0)

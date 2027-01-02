@@ -15,6 +15,7 @@ pub struct SexCounts {
 
 impl SexCounts {
     /// The people of one sex.
+    #[inline]
     #[must_use]
     pub fn of(&self, sex: Sex) -> u64 {
         match sex {
@@ -91,6 +92,7 @@ impl Employment {
     }
 
     /// Total labour workers in one job across both sexes.
+    #[inline]
     #[must_use]
     pub fn labour_total(&self, id: &str) -> u64 {
         let counts = self.labour_counts(id);
@@ -98,6 +100,7 @@ impl Employment {
     }
 
     /// Labour workers of one sex in one job.
+    #[inline]
     #[must_use]
     pub fn labour_count(&self, id: &str, sex: Sex) -> u64 {
         let counts = self.labour_counts(id);
@@ -251,7 +254,7 @@ impl Employment {
     }
 
     /// Remove every labour shift matching `predicate` and its backing workers atomically.
-    pub(crate) fn remove_labour_where(
+    pub fn remove_labour_where(
         &mut self,
         predicate: impl Fn(&clientship::LabourShift) -> bool,
     ) -> Option<u64> {

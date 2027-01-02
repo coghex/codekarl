@@ -103,7 +103,9 @@ pub(super) fn satisfaction_baseline(pop: &PopType, needs: [u16; 3]) -> i64 {
     satisfaction_adjusted(pop, needs, None, 0, None, 0)
 }
 
-pub(super) fn satisfaction_adjusted(
+/// The satisfaction that needs, status and security lead to.
+#[must_use]
+pub fn satisfaction_adjusted(
     pop: &PopType,
     needs: [u16; 3],
     status: Option<&status::Snapshot>,

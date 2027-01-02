@@ -32,7 +32,10 @@ pub fn free_hand_count(place: &PlaceState, pop: usize) -> Result<u64, DataError>
 type ReservedHands = (Vec<(u32, u64)>, Vec<crate::away::AwayRow>);
 
 /// Unflagged places this pop's away hands still hold in one job.
-pub(crate) fn held_job_counts(
+///
+/// # Errors
+/// Returns an error if a count overflows.
+pub fn held_job_counts(
     place: &PlaceState,
     building: usize,
     pop: usize,

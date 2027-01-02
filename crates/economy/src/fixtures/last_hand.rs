@@ -1,14 +1,8 @@
-//! The last man of a pop, his work on a farm and the payday that hires him away.
-
-use std::collections::BTreeMap;
-
-use ck_sim::Date;
+//! The last man of a pop and his work on a farm.
 
 use crate::fixtures::{add_building, sync_levels};
-use crate::place_hiring::monthly::monthly_phase_traced;
 use crate::{
-    EconomyState, NearbyPlace, PlaceProductionLedger, PopState, ProductionLedger, Rules,
-    daily_ledger, fixtures, level_job_pools, place_hiring, population, validate_wage_state,
+    EconomyState, PopState, Rules, fixtures, level_job_pools, population, validate_wage_state,
 };
 
 pub const MAN: population::PersonCell = population::PersonCell {
@@ -22,44 +16,6 @@ pub fn people(pop: &mut PopState, men: u64) {
     pop.cells.men.adults = men;
     pop.workers = men;
     pop.dependents = 0;
-}
-
-/// The monthly step of 1 March, which people of `old` may leave for `new`.
-pub fn month(rules: &Rules, state: &mut EconomyState) -> Vec<daily_ledger::Segment> {
-    let (goods, species) = (rules.goods.len(), rules.herd_species.len());
-    let mut production = ProductionLedger::new(goods, species);
-    let mut named = BTreeMap::new();
-    for place in &state.places {
-        let ledger = PlaceProductionLedger::new(&place.id, goods, species);
-        production.places.push(ledger);
-        production.intake_pm.push(vec![1000; place.pops.len()]);
-        let nobody = vec![population::Population::default(); place.pops.len()];
-        named.insert(place.id.clone(), nobody);
-    }
-    let prices: Vec<_> = state
-        .places
-        .iter()
-        .map(|place| place.prices_milli.clone())
-        .collect();
-    let old = NearbyPlace {
-        id: "old".into(),
-        distance_m: 1,
-    };
-    let input = place_hiring::MonthlyInputs {
-        date: Date {
-            year: 768,
-            month: 3,
-            day: 1,
-            hour: 12,
-        },
-        named: &named,
-        shelter: &BTreeMap::new(),
-        nearby: &BTreeMap::from([("new".into(), vec![old])]),
-        prices: &prices,
-        quality: &BTreeMap::new(),
-        degree_hours: &BTreeMap::new(),
-    };
-    monthly_phase_traced(rules, state, &mut production, &input).unwrap()
 }
 
 /// On 30 June a man alone in slot 1 has worked the month at the farm of the peasants in slot 3, which has `oats` in store. At a price

@@ -30,7 +30,9 @@ pub mod culture_arrivals;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod dairy;
 #[cfg(any(test, feature = "test-fixtures"))]
-pub mod death_hours;
+mod demography;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use demography::demography_fixture_rules;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod evening_keeping;
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -50,6 +52,10 @@ mod ground;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod hearths;
 #[cfg(any(test, feature = "test-fixtures"))]
+pub mod households;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod indebted_monastery;
+#[cfg(any(test, feature = "test-fixtures"))]
 pub mod inland;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod open_feed;
@@ -60,6 +66,8 @@ pub use ground::{oats_only, pasture_and_bog, rules_without_farm_upkeep, two_fiel
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod fuel_stacks;
 #[cfg(any(test, feature = "test-fixtures"))]
+pub mod held_camp;
+#[cfg(any(test, feature = "test-fixtures"))]
 pub mod home_fuel;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod home_stores;
@@ -68,7 +76,11 @@ pub mod islands;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod last_hand;
 #[cfg(any(test, feature = "test-fixtures"))]
+pub mod level_farms;
+#[cfg(any(test, feature = "test-fixtures"))]
 pub mod live_day;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod mixed_house;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod nobles;
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -78,9 +90,11 @@ pub mod owner_order;
 #[cfg(any(test, feature = "test-fixtures"))]
 mod placement;
 #[cfg(any(test, feature = "test-fixtures"))]
+pub mod workshops;
+#[cfg(any(test, feature = "test-fixtures"))]
 pub use placement::{
-    add_abandoned_camp, ranked_transfer_fixture, released_man, return_to_an_abandoned_camp,
-    storehouse_after_a_peasant_farm, two_producers,
+    add_abandoned_camp, ranked_transfer_fixture, released_man, storehouse_after_a_peasant_farm,
+    two_producers,
 };
 #[cfg(any(test, feature = "test-fixtures"))]
 mod places;

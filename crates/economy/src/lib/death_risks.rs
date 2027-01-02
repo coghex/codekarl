@@ -11,7 +11,9 @@ use crate::state_records::disease::DiseaseTrack;
 use ck_sim::exact_ratio::ExactRatio;
 use std::collections::HashMap;
 
-pub(crate) fn fail() -> DataError {
+/// The error of a plan of deaths that does not fit the place.
+#[must_use]
+pub fn fail() -> DataError {
     missing_data(
         "deaths.plan".into(),
         "inconsistent census, pool, or daily plan",
@@ -129,7 +131,7 @@ pub(crate) enum ConditionCheck {
 }
 
 /// Pre-resolved cause-table breakdown reused across all pops in a place during an hour.
-pub(crate) struct RulesEligibilityTable<'a> {
+pub struct RulesEligibilityTable<'a> {
     has_plague: bool,
     disease_ids: Vec<&'a str>,
     condition_ids: Vec<(&'a str, ConditionKind)>,
@@ -143,7 +145,9 @@ pub(crate) enum ConditionKind {
 }
 
 impl<'a> RulesEligibilityTable<'a> {
-    pub(crate) fn new(rules: &'a Rules) -> Self {
+    /// Sort the causes of death of the rules by what a check needs of them.
+    #[must_use]
+    pub fn new(rules: &'a Rules) -> Self {
         let mut has_plague = false;
         let mut disease_ids = Vec::new();
         let mut condition_ids = Vec::new();
@@ -184,14 +188,16 @@ impl<'a> RulesEligibilityTable<'a> {
 
 /// Pre-resolved per-pop disease and condition pool handles for validating all 10 cells of a
 /// quiet pop without repeating `BTreeMap` lookups and binary searches on every cell.
-pub(crate) struct PopEligibilityPlan<'a> {
+pub struct PopEligibilityPlan<'a> {
     has_plague: bool,
     diseases: Vec<&'a DiseaseTrack>,
     conditions: Vec<ConditionCheck>,
 }
 
 impl<'a> PopEligibilityPlan<'a> {
-    pub(crate) fn new(table: &RulesEligibilityTable<'_>) -> Self {
+    /// An empty plan. [`Self::populate`] fills it for a pop.
+    #[must_use]
+    pub fn new(table: &RulesEligibilityTable<'_>) -> Self {
         Self {
             has_plague: table.has_plague,
             diseases: Vec::new(),
@@ -199,7 +205,8 @@ impl<'a> PopEligibilityPlan<'a> {
         }
     }
 
-    pub(crate) fn populate(&mut self, table: &RulesEligibilityTable<'_>, pop: &'a crate::PopState) {
+    /// Fill the plan for a pop, in place of the pop before it.
+    pub fn populate(&mut self, table: &RulesEligibilityTable<'_>, pop: &'a crate::PopState) {
         self.has_plague = table.has_plague;
         self.diseases.clear();
         if !pop.disease_state.diseases.is_empty() {
@@ -225,9 +232,12 @@ impl<'a> PopEligibilityPlan<'a> {
         }
     }
 
-    /// Validates the same disease and condition pool invariants as [`eligible_counts_for_home`]
+    /// Validates the same disease and condition pool invariants as `eligible_counts_for_home`
     /// for one cell, preserving exact per-cell error precedence.
-    pub(crate) fn validate_cell(
+    ///
+    /// # Errors
+    /// Returns an error if the pools of the cell do not add up to its people.
+    pub fn validate_cell(
         &self,
         pop: &crate::PopState,
         home: &Population,

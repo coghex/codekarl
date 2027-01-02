@@ -12,12 +12,18 @@ pub use crate::state_records::moves::PlannedMove;
 pub use crate::state_records::moves::PlannedSource;
 
 /// Move the goods, balances and claims associated with a selected moving group.
+///
+/// # Errors
+/// Returns an error for places that do not fit the rules, or if a sum overflows.
+///
+/// # Panics
+/// Panics if a place or a pop does not exist.
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "The original and destination accounts move together for one selected group."
 )]
-pub(crate) fn transfer_movement_assets(
+pub fn transfer_movement_assets(
     rules: &Rules,
     places: &mut [PlaceState],
     source_place_index: usize,
@@ -455,7 +461,10 @@ fn take_worked_days(place: &mut PlaceState, slot: u32) -> JobDays {
 
 /// Everyone is about to leave a pop to work elsewhere. The days they worked this month end, as at a death, and so does the worth they drew
 /// against them, by the measure of a saved claim that leaves the place. The rest of that worth is left to go with their saved claims.
-pub(crate) fn end_worked_days(place: &mut PlaceState, pop: usize) -> Result<(), DataError> {
+///
+/// # Errors
+/// Returns an error for a pop or a building that does not exist, or if a sum overflows.
+pub fn end_worked_days(place: &mut PlaceState, pop: usize) -> Result<(), DataError> {
     let slot = u32::try_from(pop).map_err(|_| days_fail())?;
     let days = take_worked_days(place, slot);
     let buildings: BTreeSet<u32> = days.keys().map(|(building, _, _)| *building).collect();

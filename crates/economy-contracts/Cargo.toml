@@ -7,10 +7,11 @@ publish.workspace = true
 
 [features]
 # What tests of the crates above take of this one. Only [dev-dependencies] may enable it.
-test-fixtures = ["ck-economy/test-fixtures"]
+test-fixtures = ["ck-economy/test-fixtures", "ck-economy-hiring/test-fixtures"]
 
 [dependencies]
 ck-economy = { path = "../economy" }
+ck-economy-hiring = { path = "../economy-hiring" }
 ck-sim = { path = "../sim" }
 num-bigint = "0.4"
 

@@ -83,6 +83,7 @@ pub(crate) use monthly_projection::monthly_milk_values;
 pub(crate) use monthly_projection::monthly_projection_with_tools;
 #[cfg(test)]
 pub(crate) use monthly_projection::monthly_recipe_projection;
+#[cfg(test)]
 pub(crate) use monthly_projection::monthly_recipe_values;
 #[cfg(test)]
 pub(crate) use monthly_projection::monthly_shearing_values;

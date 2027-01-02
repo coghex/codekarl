@@ -1,39 +1,7 @@
 //! Tests for downsize rounding, decision threshold, removal order, and save roundtrips.
 
 use super::*;
-
-fn date() -> Date {
-    Date {
-        year: 768,
-        month: 4,
-        day: 1,
-        hour: 12,
-    }
-}
-
-fn settle(rules: &Rules, place: &mut PlaceState, farm: usize, order: &[u32]) {
-    let prices = rules
-        .goods
-        .iter()
-        .map(|good| good.base_price * 1000)
-        .collect::<Vec<_>>();
-    let mut ledger =
-        crate::PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
-    let mut book = crate::contracts::ContractBook::default();
-    crate::structural_losses::settle_lost_units(
-        rules,
-        place,
-        farm,
-        date(),
-        &prices,
-        &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
-        &mut ledger,
-        42,
-        &mut book,
-        Some(order),
-    )
-    .unwrap();
-}
+use ck_economy_hiring::fixtures::lose_units as settle;
 
 #[test]
 fn rounding_goes_half_away_from_zero() {
@@ -102,37 +70,6 @@ fn a_record_larger_than_needed_goes_whole_and_leaves_its_surplus_unused() {
     assert_eq!(building.condition.ruins.len(), 1);
     assert_eq!(building.condition.ruins[0].units, 5);
     assert!(!building.condition.ruins_only);
-}
-
-#[test]
-fn a_downsize_takes_the_unused_units_then_the_ordered_records_and_a_ruin() {
-    let (rules, mut place, farm) = farm(7, true, 15);
-    // The order the look saved: the paused record, then the poorest working beekeeper.
-    settle(&rules, &mut place, farm, &[7, 3]);
-    let building = &place.buildings[farm];
-    assert_eq!(building.units, 10);
-    let numbers = building.level_records.len();
-    assert_eq!(numbers, 6);
-    assert_eq!(building.condition.ruins.len(), 1);
-    assert_eq!(building.condition.ruins[0].units, 5);
-    // Every remaining unit is used: five of mixed farming and five beekeepers.
-    let def = crate::staffed_production::definition(&rules, building).unwrap();
-    let used = building
-        .level_records
-        .iter()
-        .map(|record| def.methods[record.method as usize].size_units)
-        .sum::<u32>();
-    assert_eq!(used, 10);
-}
-
-#[test]
-fn a_small_building_loses_all_its_units() {
-    let (rules, mut place, farm) = farm(0, false, 5);
-    settle(&rules, &mut place, farm, &[0]);
-    let building = &place.buildings[farm];
-    assert_eq!(building.units, 0);
-    assert!(building.level_records.is_empty());
-    assert!(building.condition.ruins_only);
 }
 
 #[test]

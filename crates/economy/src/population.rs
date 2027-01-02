@@ -52,6 +52,7 @@ pub const fn stage_for_age(age: u32, disabled: bool) -> Stage {
 }
 
 /// Whole job places allowed by a per-mille sex maximum.
+#[inline]
 #[must_use]
 pub fn sex_capacity(places: u64, maximum: u16) -> Option<u64> {
     if maximum > 1000 {
@@ -979,12 +980,14 @@ impl Population {
     }
 
     /// Number of able adults.
+    #[inline]
     #[must_use]
     pub fn workers(&self) -> u64 {
         self.women.adults + self.men.adults
     }
 
     /// Number of people outside the able adult cells.
+    #[inline]
     #[must_use]
     pub fn dependents(&self) -> u64 {
         [&self.women, &self.men]

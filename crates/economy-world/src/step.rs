@@ -5,18 +5,18 @@ use std::collections::BTreeMap;
 use ck_sim::{Date, days_in_month};
 use rayon::prelude::*;
 
+use crate::hiring_step::{harvest_labour, place_demography, place_hiring, vacated_jobs};
 use crate::internal::{
     ConsumptionError, PendingOverflow, WAGE_HISTORY_MONTHS, add_counter_units, boat_wear, body,
-    building_condition, church_light, clientship, common_grazing, culture_populations,
-    daily_ledger, daily_production, daily_stage, diet_rows, evening_keeping, food_credit,
-    food_lots, food_plan, fuel, herd, herd_condition, herding_care, liquidate_insolvent_with_locks,
-    manager_factor, missing_data, ore_claims, pay_committed_wages_with_locks, payday_plan,
-    place_demography, place_hiring, pool_staffing, prepare_place_counters,
-    reconcile_intervening_stock, record_trial_contacts, record_workshop_owners, roll_counter_month,
-    roll_counter_month_preserving_demography, run_noon_consumption_in_transaction,
-    settle_overflow_credited, spoilage, status, storage_keeper_claims_with_days, stored_feed,
-    to_order, total_herds, total_stored_goods, trade_data, upkeep, vacated_jobs, wage_offers,
-    water, workers_part, workshop_earnings,
+    building_condition, church_light, common_grazing, culture_populations, daily_ledger,
+    daily_production, daily_stage, diet_rows, evening_keeping, food_credit, food_lots, food_plan,
+    fuel, herd, herd_condition, herding_care, liquidate_insolvent_with_locks, manager_factor,
+    missing_data, ore_claims, pay_committed_wages_with_locks, payday_plan, pool_staffing,
+    prepare_place_counters, reconcile_intervening_stock, record_trial_contacts,
+    record_workshop_owners, roll_counter_month, roll_counter_month_preserving_demography,
+    run_noon_consumption_in_transaction, settle_overflow_credited, spoilage, status,
+    storage_keeper_claims_with_days, stored_feed, to_order, total_herds, total_stored_goods,
+    trade_data, upkeep, wage_offers, water, workers_part, workshop_earnings,
 };
 use crate::market_step::{
     good_market, look_days, market,

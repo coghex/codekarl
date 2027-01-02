@@ -471,3 +471,31 @@ pub fn leave_allowance(workers: u64, away: u64, leave_pm: u16) -> Result<u64, Da
     u64::try_from(u128::from(workers.saturating_sub(away)) * u128::from(leave_pm) / 1000)
         .map_err(|_| missing_data("employment.leave_pm".to_owned(), "leave budget exceeds u64"))
 }
+
+/// A household asked for its next local without work.
+pub struct Idle<'a> {
+    /// Its index among the pops of the place.
+    pub pop: usize,
+    /// Its kind.
+    pub kind: &'a str,
+    /// Its adults of the sex asked for who are free.
+    pub free: u64,
+    /// All its adults of that sex, those at work among them.
+    pub adults: u64,
+}
+
+/// The household that gives the next local (CK-745): of the first kind in the order asked that has anybody free, the one with the
+/// largest part of its adults free. Of equal parts the earlier gives.
+pub fn most_idle<'a>(asked: impl Iterator<Item = Idle<'a>>) -> Option<usize> {
+    let part = |one: &Idle<'_>, other: &Idle<'_>| u128::from(one.free) * u128::from(other.adults);
+    asked
+        .filter(|row| row.free > 0)
+        .reduce(|best, row| {
+            if row.kind == best.kind && part(&row, &best) > part(&best, &row) {
+                row
+            } else {
+                best
+            }
+        })
+        .map(|row| row.pop)
+}

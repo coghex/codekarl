@@ -494,6 +494,7 @@ impl Genetics {
     }
 
     /// The Mendelian conditions, by name.
+    #[inline]
     #[must_use]
     pub const fn mendelian(&self) -> &BTreeMap<String, Mendelian> {
         &self.mendelian

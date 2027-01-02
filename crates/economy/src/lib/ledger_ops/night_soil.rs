@@ -95,7 +95,7 @@ pub(crate) fn add_kcal(
 ///
 /// # Errors
 /// Returns an error for an overflowing amount or invalid stores.
-pub(crate) fn arrive(
+pub fn arrive(
     rules: &Rules,
     place: &mut PlaceState,
     pop: usize,

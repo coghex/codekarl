@@ -93,6 +93,7 @@ impl ConditionStates {
     }
 
     /// Stable condition identifiers.
+    #[inline]
     #[must_use]
     pub fn ids(&self) -> &[String] {
         &self.0.ids
@@ -279,6 +280,7 @@ impl ConditionStates {
     }
 
     /// Inspect one home cell without changing its allocation carries.
+    #[inline]
     #[must_use]
     pub fn cell(&self, index: usize) -> Option<&Memberships> {
         self.0.cells.get(index)

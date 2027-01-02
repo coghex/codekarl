@@ -1,6 +1,7 @@
 //! Looks and moves with an offer for every job. `ck-economy-world` reads this file by path for its tests of whole days (CK-915).
 
 use super::*;
+pub(super) use crate::fixtures::level_farms::test_offers;
 
 #[expect(
     clippy::too_many_arguments,
@@ -23,14 +24,6 @@ pub(super) fn test_look_in_year(
         }
     }
     look_in_year(rules, &place, land, building, month, year, prices, jobs)
-}
-
-pub(super) fn test_offers(def: &BuildingType, building: &mut BuildingState) {
-    for method in &def.methods {
-        for job in &method.jobs {
-            building.wage_offers.entry(job.id.clone()).or_insert(0);
-        }
-    }
 }
 
 #[expect(

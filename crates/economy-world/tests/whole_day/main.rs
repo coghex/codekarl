@@ -35,6 +35,7 @@ mod salting;
 mod seasonal_levels;
 mod shipped_levels_witness;
 mod step_errors;
+mod storage_hiring;
 mod storage_keeper_pay;
 mod storehouse_fees;
 mod supply_group;

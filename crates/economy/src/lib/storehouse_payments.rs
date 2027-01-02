@@ -449,11 +449,15 @@ pub fn charge_storehouse_fees(
     charge_storehouse_fees_traced(rules, state, month_index, year, ledger).map(|_| ())
 }
 
+/// Charge the month's fees of storehouses, and note the goods that change hands.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
 #[expect(
     clippy::too_many_lines,
     reason = "The full operation is kept together to preserve its ordered accounting."
 )]
-pub(super) fn charge_storehouse_fees_traced(
+pub fn charge_storehouse_fees_traced(
     rules: &Rules,
     state: &mut EconomyState,
     month_index: usize,

@@ -34,7 +34,11 @@ pub(super) fn source_can_fill(
     }
 }
 
-pub(super) fn source_order(
+/// The pops of a place that have leave left and can fill an open position, the lowest wage first.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn source_order(
     rules: &Rules,
     place: &PlaceState,
     position_kind: &str,
@@ -225,7 +229,13 @@ pub(super) fn move_open_positions(
 }
 
 /// Accrue only the fractional part; unused whole departures expire this month.
-pub(super) fn accrue_leave(
+///
+/// # Errors
+/// Returns an error for an invalid carry or rate, or if the leave does not fit a `u64`.
+///
+/// # Panics
+/// Never: what is left is below 1000.
+pub fn accrue_leave(
     workers: u64,
     away: u64,
     leave_pm: u16,

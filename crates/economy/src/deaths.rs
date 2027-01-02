@@ -226,13 +226,14 @@ pub struct Cause {
 ///
 /// Built from an immutable `&Causes` for a single hourly pass so Rust's borrow checker prevents
 /// any mutation while indexed, without persistent cache state on [`crate::Rules`].
-pub(crate) struct WorkRiskIndex<'a> {
+pub struct WorkRiskIndex<'a> {
     by_method: std::collections::HashMap<&'a str, Vec<(&'a str, &'a WorkRisk)>>,
 }
 
 impl<'a> WorkRiskIndex<'a> {
+    /// The index of a table of causes. For a method and a job that have two rows the first one counts.
     #[must_use]
-    pub(crate) fn new(causes: &'a Causes) -> Self {
+    pub fn new(causes: &'a Causes) -> Self {
         let mut by_method: std::collections::HashMap<&'a str, Vec<(&'a str, &'a WorkRisk)>> =
             std::collections::HashMap::new();
         for row in &causes.work_risk {
@@ -258,14 +259,20 @@ impl<'a> WorkRiskIndex<'a> {
 /// sum is bounded by `(2^64 - 1) * (2^32 - 1) < 2^96`, so `u128` accumulation is exact and
 /// cannot overflow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct StandingWorkTotals {
-    pub(crate) places: u64,
-    pub(crate) death: [u128; 2],
-    pub(crate) injury: [u128; 2],
+pub struct StandingWorkTotals {
+    /// The places of work that the sums cover.
+    pub places: u64,
+    /// The sums for deaths, of men and of women.
+    pub death: [u128; 2],
+    /// The sums for injuries, of men and of women.
+    pub injury: [u128; 2],
 }
 
 impl StandingWorkTotals {
-    pub(crate) fn into_rates(self) -> [(ExactRatio, ExactRatio); 2] {
+    /// The yearly rates of death and of injury for one place of work, for men and for women.
+    #[inline]
+    #[must_use]
+    pub fn into_rates(self) -> [(ExactRatio, ExactRatio); 2] {
         let denom = u128::from(self.places);
         [
             (
@@ -352,7 +359,7 @@ impl Causes {
     /// Single-pass standing work-risk sums for both sexes without intermediate `Vec`/`BigInt`
     /// allocations.
     #[must_use]
-    pub(crate) fn standing_work_totals(
+    pub fn standing_work_totals(
         &self,
         work_risk: Option<&WorkRiskIndex<'_>>,
         building: &crate::BuildingType,
@@ -434,7 +441,7 @@ impl Causes {
 
     /// Single-pass standing work rates for `[Sex::Man, Sex::Woman]`.
     #[must_use]
-    pub(crate) fn standing_work_rate_both(
+    pub fn standing_work_rate_both(
         &self,
         work_risk: Option<&WorkRiskIndex<'_>>,
         building: &crate::BuildingType,

@@ -6,6 +6,7 @@
     reason = "test fixtures: a failure to read one is a failing test"
 )]
 
+pub mod noon_parity;
 pub mod own_shops;
 
 #[cfg(test)]

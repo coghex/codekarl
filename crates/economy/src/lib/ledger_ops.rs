@@ -340,7 +340,8 @@ pub fn levels(
 }
 
 /// Whether a level of such a method stands at `building` and works.
-pub(crate) fn works_on_spare(rules: &Rules, building: &BuildingState) -> bool {
+#[must_use]
+pub fn works_on_spare(rules: &Rules, building: &BuildingState) -> bool {
     let definition = rules.buildings.iter().find(|kind| kind.id == building.kind);
     definition.is_some_and(|definition| {
         building.level_records.iter().any(|record| {

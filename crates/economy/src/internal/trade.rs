@@ -305,11 +305,6 @@ pub mod trade_data {
     }
 }
 
-/// The way back to work.
-pub mod worker_settlement {
-    pub use crate::worker_settlement::{ReturnsTogether, offer_each_return, offer_flagged_returns};
-}
-
 /// The earnings of workshops.
 pub mod workshop_earnings {
 

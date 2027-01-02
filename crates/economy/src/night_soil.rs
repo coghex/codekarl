@@ -35,14 +35,14 @@ pub(crate) fn settle_day(
 
 /// The remainders that people bring to other pops in one step of moves, by the pop they join.
 #[derive(Default)]
-pub(crate) struct Brought(pub(crate) BTreeMap<Slot, u64>);
+pub struct Brought(pub BTreeMap<Slot, u64>);
 
 impl Brought {
     /// Shares what a pop held before the step among all its people: those who stay keep theirs.
     ///
     /// # Errors
     /// Returns an error if more people arrive than the pop had.
-    pub(crate) fn share(
+    pub fn share(
         &mut self,
         places: &mut [PlaceState],
         source: Slot,

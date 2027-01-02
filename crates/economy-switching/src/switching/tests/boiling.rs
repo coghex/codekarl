@@ -1,47 +1,13 @@
 //! The look ahead at a boiler of bones (CK-809): it burns no more than what its building can spare on the day of the look.
 
 use super::*;
+pub(super) use crate::fixtures::level_farms::boiler_farm as farm;
 use crate::fuel::after_homes;
 
 const YEAR: u16 = 768;
 
 fn named(rules: &Rules, id: &str) -> usize {
     rules.goods.iter().position(|good| good.id == id).unwrap()
-}
-
-/// A farm with a level of each of `methods`, bone for years and `wood` loads, whose owners are warm.
-pub(super) fn farm(methods: &[&str], wood: u64) -> (Rules, PlaceState) {
-    let rules = crate::fixtures::rules_without_farm_upkeep();
-    let mut place = crate::fixtures::place(&rules, 1);
-    let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
-    crate::swap_tests::own(&mut place, farm, 0, 1);
-    let kind = rules
-        .buildings
-        .iter()
-        .find(|kind| kind.id == "farm")
-        .unwrap();
-    let building = &mut place.buildings[farm];
-    building.method_levels.fill(0);
-    // Room for a level of mixed farming and one beside it.
-    building.units = 6;
-    for id in methods {
-        let method = kind.methods.iter().position(|method| method.id == *id);
-        building.method_levels[method.unwrap()] = 1;
-    }
-    crate::tests::sync_levels(&rules, building);
-    building.stock.fill(0);
-    building.herds = vec![0; rules.herd_species.len()];
-    building.herd_birth_carries = vec![0; rules.herd_species.len()];
-    building.herd_death_carries = vec![0; rules.herd_species.len()];
-    building.herd_grazing_sums = vec![0; rules.herd_species.len()];
-    building.stock[named(&rules, "bone")] = 1_000_000;
-    building.stock[named(&rules, "hardwood")] = wood;
-    // Without tools a level is reckoned at half its work.
-    building.stock[named(&rules, "iron_tools")] = 1000;
-    crate::tests::prepare_test_people(&mut place);
-    place.pops[0].consumption.comfort_milli = 0;
-    place.pops[0].consumption.hearth_milli = 1_000_000_000;
-    (rules, place)
 }
 
 /// The tallow of twelve months, in units, on the answer that `place` gives today.
@@ -293,56 +259,6 @@ fn ck809_heat_burnt_is_wanted_only_when_the_others_supply_runs_out() {
     let short = homes.mul(&Fraction::ratio(1, 2));
     assert_eq!(want.heat, short);
     assert_eq!(want.burning(&burn).heat, short.add(&burn));
-}
-
-#[test]
-fn ck809_one_who_comes_back_is_offered_the_boiler_by_its_spare_fuel() {
-    let (mut rules, place) = farm(&["beekeeping", "bone_boiling"], 1000);
-    // The boiler gets a job of its own, and tallow so dear that its work earns the most.
-    let mut kinds = rules.buildings.iter_mut();
-    let kind = kinds.find(|kind| kind.id == "farm").unwrap();
-    let mut methods = kind.methods.iter_mut();
-    let boiler = methods.find(|method| method.id == "bone_boiling").unwrap();
-    boiler.jobs[0].id = "boiler".into();
-    boiler.producer = Some("boiler".into());
-    // The owner works with the bees already, and there is room for one more.
-    let mut methods = kind.methods.iter_mut();
-    let bees = methods.find(|method| method.id == "beekeeping").unwrap();
-    bees.jobs[0].places = 2;
-    let tallow = named(&rules, "tallow");
-    let job_taken = |hearth: u64| {
-        let mut place = place.clone();
-        place.prices_milli[tallow] *= 1000;
-        let offers = &mut place.buildings[0].wage_offers;
-        offers.extend(["boiler", "peasant_labour"].map(|job| (job.to_owned(), 0)));
-        place.pops[0].consumption.hearth_milli = hearth;
-        place.pops[0].stock.fill(0);
-        let row = crate::away::AwayRow {
-            building: Some(0),
-            job: Some("peasant_labour".into()),
-            sex: crate::population::Sex::Man,
-            count: 1,
-            flagged: 1,
-            disease: BTreeMap::new(),
-            conditions: BTreeMap::new(),
-            plague: [1, 0, 0, 0],
-        };
-        let noon = Date {
-            year: YEAR,
-            month: 3,
-            day: 5,
-            hour: 12,
-        };
-        let now = ck_sim::GameTime::from_date(noon).unwrap().hours();
-        let quality = crate::FarmlandQuality::uniform(1000);
-        offer_flagged_returns(&rules, &mut place, 0, &[row], 3, &quality, now).unwrap();
-        assert!(place.buildings[0].recipe_state.spare_fuel.is_none());
-        let jobs = &place.buildings[0].employment[0].sex_jobs;
-        jobs.keys().cloned().collect::<Vec<_>>()
-    };
-    assert_eq!(job_taken(1_000_000_000), ["boiler", "peasant_labour"]);
-    // A cold home's boiler stands still, so other work comes first.
-    assert_eq!(job_taken(0), ["peasant_labour"]);
 }
 
 fn soap_look_farm(

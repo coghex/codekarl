@@ -1,6 +1,7 @@
 //! Shared test fixtures and assertion helpers for downsize evaluation and settlement.
 
 use super::*;
+pub(super) use crate::fixtures::level_farms::beekeepers_farm as farm;
 
 pub(super) fn figure(number: u32, size: u32, earnings: i64) -> RecordFigure {
     RecordFigure {
@@ -10,42 +11,6 @@ pub(super) fn figure(number: u32, size: u32, earnings: i64) -> RecordFigure {
         made: BTreeMap::new(),
         used: BTreeMap::new(),
     }
-}
-
-/// The spec's 15-unit farm: one 5-unit mixed-farming level (record 0), `bees` 1-unit beekeeping levels (records 1..) and
-/// room left unused. The last beekeeping record is paused when `paused` is set.
-pub(super) fn farm(bees: u32, paused: bool, units: u32) -> (Rules, PlaceState, usize) {
-    let rules = crate::fixtures::shipped();
-    let mut place = crate::fixtures::place(&rules, 2);
-    for pop in &mut place.pops {
-        pop.disease_state = crate::disease::DiseaseStates::default();
-    }
-    let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
-    let def = rules
-        .buildings
-        .iter()
-        .find(|kind| kind.id == "farm")
-        .unwrap();
-    let method = |id: &str| def.methods.iter().position(|item| item.id == id).unwrap();
-    place.buildings[farm].method_levels = vec![0; def.methods.len()];
-    place.buildings[farm].method_levels[method("mixed_farming")] = 1;
-    place.buildings[farm].method_levels[method("beekeeping")] = bees;
-    place.buildings[farm].units = units;
-    place.buildings[farm].condition.value = 90_000;
-    place.buildings[farm]
-        .wage_offers
-        .insert("peasant_labour".into(), 1000);
-    crate::tests::sync_levels(&rules, &mut place.buildings[farm]);
-    if paused {
-        place.buildings[farm]
-            .level_records
-            .last_mut()
-            .unwrap()
-            .paused = true;
-    }
-    crate::swap_tests::own(&mut place, farm, 0, 1);
-    crate::swap_tests::own(&mut place, farm, 1, 1);
-    (rules, place, farm)
 }
 
 /// Wants far above anything the fixtures make, so output is valued at its price.

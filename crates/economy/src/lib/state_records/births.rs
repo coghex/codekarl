@@ -137,6 +137,7 @@ impl DeliveryPlan {
     }
 
     /// Take one due delivery if an eligible woman is still at home.
+    #[inline]
     pub fn take_delivery(&mut self, eligible: bool) -> bool {
         if eligible && self.credit >= DELIVERY {
             self.credit -= DELIVERY;
@@ -167,6 +168,7 @@ impl DeliveryPlan {
     }
 
     /// Allocate one baby's sex, including babies who will be stillborn.
+    #[inline]
     #[must_use]
     pub fn baby_sex(&mut self) -> crate::population::Sex {
         self.sex += 512;

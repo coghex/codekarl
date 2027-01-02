@@ -1,7 +1,6 @@
 //! Collapse geometry, ruin expiry, and retained owners and stock.
 
 use super::*;
-use crate::structural_month::remove_expired_ruins;
 
 #[test]
 fn ck499_ruins_only_farm_keeps_snapshotted_owners_after_workers_leave() {
@@ -201,53 +200,6 @@ fn ck499_saved_ruins_decay_on_the_sixtieth_month_only() {
 }
 
 #[test]
-fn ck518_removed_storehouse_writes_off_unpaid_fees() {
-    let rules = crate::fixtures::shipped();
-    let mut place = crate::fixtures::place(&rules, 1);
-    let slot = crate::swap_tests::add_building(&rules, &mut place, "storehouse", 1);
-    let salt = crate::fixtures::good(&rules, "sea_salt");
-    let building = &mut place.buildings[slot];
-    building.units = 0;
-    building.levels = 0;
-    building.condition.ruins_only = true;
-    building.storehouse_accounts = Some(crate::empty_storehouse_accounts(&rules, 1));
-    building.fee_pending[salt] = 3;
-    building
-        .recipe_state
-        .fee_spoilage
-        .set(u32::try_from(salt).unwrap(), 200_000);
-    let mut book = crate::contracts::ContractBook::default();
-    let prices = place.prices_milli.clone();
-    let date = ck_sim::Date {
-        year: 773,
-        month: 4,
-        day: 1,
-        hour: 0,
-    };
-    remove_expired_ruins(
-        &rules,
-        &mut place,
-        &mut book,
-        date,
-        &prices,
-        &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
-        1,
-    )
-    .unwrap();
-    assert!(
-        place
-            .buildings
-            .iter()
-            .all(|building| building.kind != "storehouse")
-    );
-    assert_eq!(place.counters.current.ruin_removed_milli["sea_salt"], 3_000);
-    let mut bytes = Vec::new();
-    crate::encode_place_counters(&place.counters, &mut bytes).unwrap();
-    let loaded = crate::decode_place_counters(&mut ck_sim::Reader::new(&bytes)).unwrap();
-    assert_eq!(loaded.current.ruin_removed_milli["sea_salt"], 3_000);
-}
-
-#[test]
 fn ck499_ruin_guard_detects_an_away_build_hand_until_the_job_ends() {
     use crate::trade_data::{Hands, Job, JobKind, PlaceTrade};
     let mut trade = PlaceTrade::default();
@@ -281,123 +233,6 @@ fn ck499_ruin_guard_detects_an_away_build_hand_until_the_job_ends() {
     assert!(!ruin_has_away_reference(&trade, 2));
     trade.jobs.clear();
     assert!(!ruin_has_away_reference(&trade, 3));
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The witness retains the away hand, estate and saved-slot transition together."
-)]
-fn ck499_expired_ruin_waits_for_away_hands_then_reindexes_and_records_pantry() {
-    use crate::trade_data::{Hands, Job, JobKind};
-    let rules = crate::fixtures::shipped();
-    let mut place = crate::fixtures::place(&rules, 1);
-    place.pops[0].id = 42;
-    let ruin = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
-    let survivor = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
-    crate::swap_tests::own(&mut place, survivor, 0, 1);
-    let oats = crate::fixtures::good(&rules, "oats");
-    place.buildings[survivor].stock[oats] = 1;
-    place.buildings[ruin].units = 0;
-    place.buildings[ruin].condition.ruins_only = true;
-    place.buildings[ruin]
-        .recipe_state
-        .pantry_milli
-        .insert("hardwood".into(), 300);
-    let hands = |building| Hands {
-        pop: 0,
-        count: 1,
-        by_building: vec![(building, 1)],
-        rows: Vec::new(),
-        started: 0,
-        done: 24,
-        paid: Vec::new(),
-    };
-    place.trade.jobs.push(Job {
-        number: 1,
-        pop: 0,
-        kind: JobKind::Build {
-            vehicle: 0,
-            trip: None,
-            parts: Vec::new(),
-        },
-        made: 0,
-        need_goods: Vec::new(),
-        need_animals: Vec::new(),
-        stock: Vec::new(),
-        animals: Vec::new(),
-        fleece: std::collections::BTreeMap::new(),
-        conditions: crate::herd_condition::Conditions::default(),
-        hands: Some(hands(0)),
-        given_up: None,
-    });
-    let mut book = crate::contracts::ContractBook::default();
-    book.estates.insert(
-        42,
-        crate::contracts::EstateHold {
-            pop: 42,
-            place: place.id.clone(),
-            owner_shares: std::collections::BTreeMap::from([(0, 500), (1, 500)]),
-            buildings: std::collections::BTreeMap::from([(
-                1,
-                std::collections::BTreeMap::from([(
-                    crate::contracts::Resource::Good(u32::try_from(oats).unwrap()),
-                    1,
-                )]),
-            )]),
-            ..Default::default()
-        },
-    );
-    let date = ck_sim::Date {
-        year: 773,
-        month: 4,
-        day: 1,
-        hour: 0,
-    };
-    let prices = place.prices_milli.clone();
-    remove_expired_ruins(
-        &rules,
-        &mut place,
-        &mut book,
-        date,
-        &prices,
-        &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
-        1,
-    )
-    .unwrap();
-    assert_eq!(place.buildings.len(), 2);
-    assert!(place.counters.current.ruin_removed_milli.is_empty());
-    place.trade.jobs[0].hands = Some(hands(1));
-    remove_expired_ruins(
-        &rules,
-        &mut place,
-        &mut book,
-        date,
-        &prices,
-        &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
-        1,
-    )
-    .unwrap();
-    assert_eq!(place.buildings.len(), 1);
-    assert_eq!(place.pops[0].employment.len(), 1);
-    assert_eq!(
-        place.trade.jobs[0].hands.as_ref().unwrap().by_building,
-        [(0, 1)]
-    );
-    assert_eq!(place.counters.current.ruin_removed_milli["hardwood"], 300);
-    let mut bytes = Vec::new();
-    crate::encode_place_counters(&place.counters, &mut bytes).unwrap();
-    let loaded = crate::decode_place_counters(&mut ck_sim::Reader::new(&bytes)).unwrap();
-    assert_eq!(loaded.current.ruin_removed_milli["hardwood"], 300);
-    assert_eq!(
-        book.estates[&42].owner_shares,
-        std::collections::BTreeMap::from([(0, 500)])
-    );
-    assert_eq!(
-        book.estates[&42].buildings[&0]
-            [&crate::contracts::Resource::Good(u32::try_from(oats).unwrap())],
-        1
-    );
 }
 
 #[test]

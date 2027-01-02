@@ -21,6 +21,7 @@ mod expedition {
     pub(crate) use ck_economy::internal::trade_tests::food_expedition::feed;
 }
 
+mod batch19_parity;
 mod ck762_floor;
 mod clientship_hospitality;
 mod contracts_due_stage;
@@ -29,6 +30,7 @@ mod food_energy_ledger_holds_and_noon;
 mod funding;
 mod market_neighbours_and_save_reload;
 mod own_supply;
+mod repair_stock;
 mod security_lifecycle;
 mod security_modifiers;
 mod security_support;

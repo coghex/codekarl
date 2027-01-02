@@ -1,10 +1,11 @@
 //! What works to order is judged by no forecast: it only takes its room, and its worker and his pay are real (CK-877).
 
 use super::*;
-use crate::fixtures::{good, place, shipped};
-use crate::swap_tests::{add_building, own};
+use crate::fixtures::level_farms::{hire_at_farm, mill_farm};
+use crate::fixtures::{good, shipped};
 
 const MONTH: u8 = 9;
+
 const FARM: &[&str] = &["mixed_farming", "brewing", "beekeeping", "hand_milling"];
 
 /// A farm with a field, a brewer and bees, some grain, and one unit more that a mill takes or a closed room of the same size.
@@ -76,50 +77,11 @@ impl Farm {
 
     /// Give a pop so many workers more in a job.
     fn employ(&mut self, pop: usize, job: &str, count: u64) {
-        let mut entry = self.place.buildings[0].employment[pop].clone();
-        entry.sex_jobs.clear();
-        *entry.jobs.entry(job.into()).or_default() += count;
-        entry.workers += count;
-        self.place.buildings[0].employment[pop] = entry.clone();
-        self.place.pops[pop].employment[0] = entry;
-        crate::tests::prepare_test_people(&mut self.place);
+        hire_at_farm(&mut self.place, pop, job, count);
     }
 
     fn of(rules: Rules, levels: &[&str]) -> Self {
-        let mut place = place(&rules, 2);
-        for pop in &mut place.pops {
-            pop.disease_state = crate::disease::DiseaseStates::default();
-        }
-        place.pops[1].kind = "labourer".into();
-        let at = add_building(&rules, &mut place, "farm", 1);
-        assert_eq!(at, 0);
-        let def = rules.building_def("farm").unwrap();
-        let building = &mut place.buildings[at];
-        building.method_levels = vec![0; def.methods.len()];
-        for id in levels {
-            building.method_levels[index(&rules, id)] += 1;
-        }
-        // One unit is free, so that the looks try new levels beside swaps.
-        let sizes = def.methods.iter().zip(&building.method_levels);
-        building.units = 1 + sizes.map(|(it, count)| it.size_units * count).sum::<u32>();
-        building.herds = vec![0; rules.herd_species.len()];
-        building.herd_birth_carries = vec![0; rules.herd_species.len()];
-        building.herd_death_carries = vec![0; rules.herd_species.len()];
-        for id in ["barley", "oats"] {
-            building.stock[good(&rules, id)] = 20;
-        }
-        for method in &def.methods {
-            let offers = method.jobs.iter().map(|job| (job.id.clone(), 1000));
-            building.wage_offers.extend(offers);
-        }
-        crate::tests::sync_levels(&rules, building);
-        own(&mut place, at, 0, 12);
-        place.prices_milli = rules
-            .goods
-            .iter()
-            .map(|good| good.base_price * 1000)
-            .collect();
-        crate::tests::prepare_test_people(&mut place);
+        let place = mill_farm(&rules, levels);
         Self { rules, place }
     }
 
@@ -430,53 +392,6 @@ fn a_miller_stays_at_work_when_another_level_changes() {
     )
     .unwrap();
     assert_eq!(after.employment[1].jobs["miller"], 1);
-}
-
-/// Who loses his work in the building may take an open place at the mill, but only if there is no other.
-#[test]
-fn a_released_worker_takes_an_open_mill_last() {
-    for (open, paid, takes) in [
-        (true, 1_000_000_000, "peasant_labour"),
-        (false, 1_000_000_000, "miller"),
-        (false, 0, ""),
-    ] {
-        let mut farm = Farm::of(shipped(), FARM);
-        own(&mut farm.place, 0, 0, 0);
-        for pool in building_job_pools(farm.def(), farm.building()).unwrap() {
-            let kept_open = u64::from(open && pool.job.id == "peasant_labour");
-            if pool.job.id != "miller" {
-                farm.employ(0, &pool.job.id, pool.places - kept_open);
-            }
-        }
-        let offers = &mut farm.place.buildings[0].wage_offers;
-        for offer in offers.values_mut() {
-            *offer = 1_000_000_000;
-        }
-        offers.insert("miller".into(), paid);
-        let freed = Freed::worker(0, crate::population::Sex::Man, None);
-        let mut buildings = farm.place.buildings.clone();
-        offer_released(
-            &farm.rules,
-            &farm.place.prices_milli,
-            &farm.place.pops,
-            &mut buildings,
-            0,
-            farm.def(),
-            MONTH,
-            30,
-            &farm.quality(),
-            vec![freed],
-            &[false, false],
-            None,
-            &farm.place.waters,
-        )
-        .unwrap();
-        let before = &farm.building().employment[0].jobs;
-        let mut jobs = buildings[0].employment[0].jobs.iter();
-        let taken = jobs.find(|(id, count)| before.get(*id) != Some(count));
-        let taken = taken.map_or("", |(id, _)| id.as_str());
-        assert_eq!(taken, takes, "{open} {paid}");
-    }
 }
 
 #[test]

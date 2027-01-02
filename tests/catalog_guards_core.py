@@ -621,7 +621,7 @@ GUARDS_CORE: tuple[Guard, ...] = (
         ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),
     Guard(
-        "crates/economy/src/clientship_tests/harvest_labour.rs",
+        "crates/economy-hiring/src/lower_tests/harvest_labour.rs",
         "economy.core",
         ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),
@@ -671,11 +671,6 @@ GUARDS_CORE: tuple[Guard, ...] = (
     ),
     Guard(
         "crates/economy-contracts/src/security/tests/protection.rs",
-        "economy.core",
-        ("assets/game/economy.toml",),
-    ),
-    Guard(
-        "crates/economy-contracts/src/security/tests/lifecycle.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),

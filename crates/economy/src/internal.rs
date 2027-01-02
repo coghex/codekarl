@@ -6,6 +6,9 @@
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod contract_tests;
 pub mod contracts;
+pub mod hiring;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod hiring_tests;
 pub mod market;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod market_tests;
@@ -105,11 +108,6 @@ pub mod building_condition {
 /// The lamps of churches.
 pub mod church_light {
     pub use crate::church_light::lamps;
-}
-
-/// Labour owed to lords.
-pub mod clientship {
-    pub use crate::harvest_labour::release_finished_labour;
 }
 
 /// The grass of the day.
@@ -281,31 +279,6 @@ pub mod payday_plan {
     pub use crate::payday_plan::month_of_inputs;
 }
 
-/// Births, ageing, sickness and death.
-pub mod place_demography {
-    pub use crate::place_demography::Inputs;
-
-    /// Apply the noon transitions to a private copy, which the caller discards on an error.
-    ///
-    /// # Errors
-    /// Returns an error for an inconsistent census, place or map input.
-    #[inline]
-    pub fn apply_in_transaction(
-        rules: &crate::Rules,
-        next: &mut crate::EconomyState,
-        inputs: &Inputs<'_>,
-    ) -> Result<(), crate::DataError> {
-        crate::place_demography::apply_in_transaction(rules, next, inputs)
-    }
-}
-
-/// The month of hiring and rent.
-pub mod place_hiring {
-    pub use crate::place_hiring::MonthlyInputs;
-    pub use crate::place_hiring::monthly::monthly_phase_traced;
-    pub use crate::place_hiring::monthly::{FillInputs, fill_places};
-}
-
 /// Spoilage.
 pub mod spoilage {
     pub use crate::spoilage::keep_days;
@@ -365,13 +338,6 @@ pub mod upkeep {
     pub use crate::upkeep::{
         ProductionToolRequest, ShearMonth, allocate_building_production_tools,
     };
-}
-
-/// Jobs that lost their worker.
-pub mod vacated_jobs {
-    pub use crate::vacated_jobs::Emptied;
-    pub use crate::vacated_jobs::fill_emptied;
-    pub use crate::vacated_jobs::{Day, fill_vacated_jobs};
 }
 
 /// The wages that buildings offer.
@@ -444,24 +410,6 @@ pub mod workshop_store {
     pub use crate::workshop_store::crowded;
 }
 
-/// Workers who lose or find a place.
-pub mod worker_settlement {
-    #[cfg(any(test, feature = "test-fixtures"))]
-    pub use crate::worker_settlement::place_internal;
-    pub use crate::worker_settlement::settle_sex_jobs;
-    pub use crate::worker_settlement::{
-        Freed, TransferSex, offer_flagged_returns, offer_released, transfer_sex,
-    };
-}
-
-/// The order of jobs by pay.
-pub mod job_ranking {
-    pub use crate::job_ranking::ranked_jobs;
-    pub use crate::job_ranking::trim_and_rank_jobs_for_days;
-    #[cfg(any(test, feature = "test-fixtures"))]
-    pub use crate::job_ranking::{trim_and_rank_jobs, trim_jobs};
-}
-
 /// The salting of meat and fish.
 pub mod salting {
     pub use crate::salting::GOOD;
@@ -487,16 +435,6 @@ pub mod free_ground {
         release_saved_sources, saved_cuts,
     };
     pub use crate::free_ground::{overdrawn_ground, planned_ore_claims};
-}
-
-/// Levels and heads lost with a building.
-pub mod structural_losses {
-    pub use crate::structural_losses::{
-        HerdSwitch, is_land, settle_lost_units, switching_heads_for, validate_carries_across_levels,
-    };
-    pub use crate::structural_losses::{
-        settle_collapse, settle_place_structural_upkeep, settle_structural_upkeep,
-    };
 }
 
 /// Exact amounts.

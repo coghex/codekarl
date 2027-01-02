@@ -240,7 +240,11 @@ pub fn collect_monthly_rent(
     collect_monthly_rent_traced(rules, place, fill, days, &locks, ledger).map(|_| ())
 }
 
-pub(super) fn collect_monthly_rent_traced(
+/// Collect the month's rent, and note the goods that change hands.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn collect_monthly_rent_traced(
     rules: &Rules,
     place: &mut PlaceState,
     fill: &HousingFill,

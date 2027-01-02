@@ -298,7 +298,8 @@ impl FoodHistory {
     }
 
     /// Tell the record the day of the month, before anything is received on it.
-    pub(crate) fn begin_day(&mut self, day: u8) {
+    #[inline]
+    pub fn begin_day(&mut self, day: u8) {
         self.on_first_day &= day == 1;
     }
 

@@ -12,7 +12,8 @@ fn fail() -> DataError {
 /// A source pop's assets and whole-pop size before its first monthly primary leaves.
 #[derive(Clone, Debug)]
 pub struct Snapshot {
-    pub(crate) pop: PopState,
+    /// The pop as it was.
+    pub pop: PopState,
     remaining: PopState,
     size: u64,
     people_remaining: u64,
