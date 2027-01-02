@@ -32,12 +32,14 @@ pub use home::HomePlan;
 #[cfg(test)]
 pub(crate) use home::kept_at;
 pub use home::rate_in;
-pub(crate) use home::{Kept, keep_grain, kept_after, kept_with, line};
+pub use home::{Kept, kept_with};
+pub(crate) use home::{keep_grain, kept_after, line};
 pub(crate) use short::{short_of_food, short_of_food_at_with_deductions};
+pub(crate) use work::HomeWork;
 #[cfg(test)]
 pub(crate) use work::accept;
 pub use work::{FoodDay, MilledBefore};
-pub(crate) use work::{HomeWork, renew, tell};
+pub use work::{renew, tell};
 
 /// What is opened in a pantry for ordinary meals, by good in kcal.
 pub fn ready_pantry<'a>(rules: &'a Rules, pantry: &'a [u64]) -> impl Iterator<Item = u64> + 'a {

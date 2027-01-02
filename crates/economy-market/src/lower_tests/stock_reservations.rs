@@ -7,7 +7,8 @@ use crate::{
     },
     fixtures::noon as date,
 };
-use ck_economy::internal::market_tests::{apply_estate_capture, run_noon_stage};
+use ck_economy::internal::market_tests::apply_estate_capture;
+use ck_economy_contracts::contracts::run_noon_stage;
 
 #[test]
 fn ck499_estate_displaces_repair_backing_before_both_order_books() {

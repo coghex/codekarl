@@ -1,6 +1,6 @@
 //! Assets protected from draws, from cargo to repair earmarks.
 
-use ck_economy::internal::testing::{CloseoutHost as _, SettlementHost as _};
+use ck_economy_contracts::internal::testing::{CloseoutHost as _, SettlementHost as _};
 use ck_sim::GameTime;
 
 use crate::TradeOrders as _;

@@ -347,7 +347,7 @@ pub fn release_finished_labour(state: &mut EconomyState) -> Result<(), DataError
 ///
 /// # Errors
 /// Returns a data error if an employment record's labour shifts exceed its sex counts.
-pub(crate) fn release_ended_contract_labour(
+pub fn release_ended_contract_labour(
     state: &mut EconomyState,
     book: &ContractBook,
 ) -> Result<(), DataError> {

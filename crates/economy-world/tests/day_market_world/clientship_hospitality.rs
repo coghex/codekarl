@@ -351,18 +351,19 @@ fn december_first_render_and_hospitality_share_one_daily_building_allowance() {
         let dec1 = date(768, 12, 1);
         let now = GameTime::from_date(dec1).unwrap().hours();
         let contract_stages = if owned {
-            let (updated, _, stages) = ck_economy::internal::testing::run_noon_stage_owned(
-                &rules,
-                state,
-                dec1,
-                &BTreeMap::new(),
-                now,
-            )
-            .unwrap();
+            let (updated, _, stages) =
+                ck_economy_contracts::internal::testing::run_noon_stage_owned(
+                    &rules,
+                    state,
+                    dec1,
+                    &BTreeMap::new(),
+                    now,
+                )
+                .unwrap();
             state = updated;
             stages
         } else {
-            ck_economy::internal::testing::run_noon_stage_traced_with_stages(
+            ck_economy_contracts::internal::testing::run_noon_stage_traced_with_stages(
                 &rules,
                 &mut state,
                 dec1,

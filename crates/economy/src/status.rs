@@ -664,7 +664,7 @@ pub fn funded_status_rows(
     clippy::too_many_lines,
     reason = "Purchase placement and both reserve views use the same ownership snapshot."
 )]
-pub(crate) fn herd_plan(
+pub fn herd_plan(
     rules: &crate::Rules,
     place: &crate::PlaceState,
     book: &crate::contracts::ContractBook,

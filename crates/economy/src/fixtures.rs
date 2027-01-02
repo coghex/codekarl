@@ -22,6 +22,8 @@ use super::{
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod boat_camp;
 #[cfg(any(test, feature = "test-fixtures"))]
+pub mod clientship_world;
+#[cfg(any(test, feature = "test-fixtures"))]
 pub mod craft_shops;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod culture_arrivals;
@@ -93,6 +95,8 @@ mod production;
 pub mod replay;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod security_world;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod stage_shares;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod swaps;
 #[cfg(any(test, feature = "test-fixtures"))]

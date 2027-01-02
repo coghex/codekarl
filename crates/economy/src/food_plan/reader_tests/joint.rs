@@ -1,35 +1,7 @@
 //! Nothing leaves a stock with several owners that one of them would miss when it is divided again (CK-895).
 
 use super::*;
-
-/// Leaves a home of one grown man who is away, so that nobody eats there.
-pub(crate) fn nobody_home(case: &mut Case, pop: usize) {
-    let mut cells = crate::population::Population::default();
-    cells.men.adults = 1;
-    case.place.pops[pop].cells = cells;
-    let row = crate::away::AwayRow {
-        building: None,
-        job: None,
-        sex: crate::population::Sex::Man,
-        count: 1,
-        flagged: 0,
-        disease: BTreeMap::new(),
-        conditions: BTreeMap::new(),
-        plague: [1, 0, 0, 0],
-    };
-    case.place
-        .trade
-        .staged_away
-        .push(crate::trade_data::expedition::Group {
-            pop: u32::try_from(pop).unwrap(),
-            count: 1,
-            by_building: Vec::new(),
-            rows: vec![row],
-            paid: Vec::new(),
-        });
-    let burn = crate::food_energy::household_burn(&case.rules, &case.place, pop);
-    assert_eq!(burn.unwrap().total, 0);
-}
+use crate::fixtures::food_homes::nobody_home;
 
 #[test]
 fn ck895_a_sole_owner_and_its_own_store_know_no_such_bound() {

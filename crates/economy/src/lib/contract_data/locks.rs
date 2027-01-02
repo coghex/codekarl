@@ -30,8 +30,10 @@ pub struct EstateHold {
 pub struct PlaceEstateLocks {
     pub(crate) personal: std::collections::BTreeMap<(usize, usize), u64>,
     pub(crate) accounts: std::collections::BTreeMap<(usize, usize, usize), u64>,
-    pub(crate) buildings: std::collections::BTreeMap<(usize, Resource), u64>,
-    pub(crate) building_made: std::collections::BTreeMap<(usize, u32), u64>,
+    /// What estates hold of the goods and animals of each building.
+    pub buildings: std::collections::BTreeMap<(usize, Resource), u64>,
+    /// Of the goods held in buildings, the part from this month's make.
+    pub building_made: std::collections::BTreeMap<(usize, u32), u64>,
     repair_whole: std::collections::BTreeMap<(usize, u32), HoldSplit>,
     pub(crate) building_pantry: std::collections::BTreeMap<(usize, u32), u64>,
     /// Of the holds on building goods, the workers' part of the food (CK-796).

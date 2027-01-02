@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use ck_economy::security;
+use ck_economy_world::security;
 
 use super::security_support::{
     basic_world, clientship_kind, date, make_contract, shipped_rules, status_sample,

@@ -249,9 +249,9 @@ fn fill_places_traced(
     if input
         .placement
         .as_ref()
-        .is_some_and(|placement| crate::clientship::is_harvest_labour_month(placement.month))
+        .is_some_and(|placement| crate::harvest_labour::is_harvest_labour_month(placement.month))
     {
-        crate::clientship::hire_harvest_labour(rules, &mut next, &named)?;
+        crate::harvest_labour::hire_harvest_labour(rules, &mut next, &named)?;
     }
     for destination in 0..next.places.len() {
         super::owners_back::fill_resumed(

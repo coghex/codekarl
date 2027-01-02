@@ -606,12 +606,12 @@ GUARDS_CORE: tuple[Guard, ...] = (
     ),
     # CK-475: the clientship opening-contract tests load the shipped game rules and Ireland-768 economy.
     Guard(
-        "crates/economy/src/clientship_tests/support.rs",
+        "crates/economy/src/fixtures/clientship_world.rs",
         "economy.core",
         ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),
     Guard(
-        "crates/economy/src/clientship_tests/obligations.rs",
+        "crates/economy-contracts/src/clientship_tests/obligations.rs",
         "economy.core",
         ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),
@@ -651,25 +651,31 @@ GUARDS_CORE: tuple[Guard, ...] = (
         ("assets/game/economy.toml",),
     ),
     # CK-471: security tests load the shipped economy rules.
-    Guard("crates/economy/src/security.rs", "economy.core", ("assets/game/economy.toml",)),
-    Guard("crates/economy/src/security/tests.rs", "economy.core", ("assets/game/economy.toml",)),
     Guard(
-        "crates/economy/src/security/tests/support.rs",
+        "crates/economy-contracts/src/security.rs", "economy.core", ("assets/game/economy.toml",)
+    ),
+    Guard(
+        "crates/economy-contracts/src/security/tests.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),
     Guard(
-        "crates/economy/src/security/tests/modifiers.rs",
+        "crates/economy-contracts/src/security/tests/support.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),
     Guard(
-        "crates/economy/src/security/tests/protection.rs",
+        "crates/economy-contracts/src/security/tests/modifiers.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),
     Guard(
-        "crates/economy/src/security/tests/lifecycle.rs",
+        "crates/economy-contracts/src/security/tests/protection.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy-contracts/src/security/tests/lifecycle.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),

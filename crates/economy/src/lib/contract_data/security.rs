@@ -408,16 +408,25 @@ pub fn violence_modifier_pm(homicides: u64, place_people: u64) -> i32 {
     -points * 10
 }
 
-pub(crate) struct BestProtection {
-    pub(crate) contract: u64,
-    pub(crate) kind: String,
-    pub(crate) protector: u64,
-    pub(crate) protection_pm: i32,
-    pub(crate) strength: Option<(u16, i32)>,
-    pub(crate) total_pm: i32,
+/// The protection contract that gives a pop the most security.
+pub struct BestProtection {
+    /// The contract.
+    pub contract: u64,
+    /// The id of its kind.
+    pub kind: String,
+    /// The pop that protects.
+    pub protector: u64,
+    /// What the contract itself gives.
+    pub protection_pm: i32,
+    /// The standing of the protector and what it adds.
+    pub strength: Option<(u16, i32)>,
+    /// Both together, by which the contracts are compared.
+    pub total_pm: i32,
 }
 
-pub(crate) fn place_headcount(place: &PlaceState) -> Option<u64> {
+/// The people of all pops of a place, or nothing when the sum overflows.
+#[must_use]
+pub fn place_headcount(place: &PlaceState) -> Option<u64> {
     place.pops.iter().try_fold(0_u64, |sum, pop| {
         pop.workers
             .checked_add(pop.dependents)
@@ -427,7 +436,7 @@ pub(crate) fn place_headcount(place: &PlaceState) -> Option<u64> {
 
 impl BestProtection {
     /// The modifiers of this contract: its protection, and its protector's strength when there is any.
-    pub(crate) fn modifiers(&self) -> impl Iterator<Item = Modifier> {
+    pub fn modifiers(&self) -> impl Iterator<Item = Modifier> {
         let strength =
             self.strength
                 .filter(|&(_, amount_pm)| amount_pm > 0)
@@ -451,7 +460,9 @@ impl BestProtection {
     }
 }
 
-pub(crate) fn build_snapshot(
+/// The security of a pop from its rules, its place and its best protection, or nothing when the rules do not know the pop.
+#[must_use]
+pub fn build_snapshot(
     rules: &Rules,
     pop: &crate::PopState,
     place_people: u64,

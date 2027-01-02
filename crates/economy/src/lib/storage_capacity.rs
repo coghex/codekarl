@@ -5,8 +5,11 @@ use super::{
     is_farm_like, largest_remainder, level_job_pools, missing_data, supply, workshop_store,
 };
 
-// Split a receipt by weight, repeatedly redistributing shares that do not fit.
-pub(super) fn split_with_caps(
+/// Split a receipt by weight, repeatedly redistributing shares that do not fit.
+///
+/// # Errors
+/// Refuses weights and capacities of different lengths and an overflow.
+pub fn split_with_caps(
     total: u64,
     weights: &[u64],
     caps: &[u64],

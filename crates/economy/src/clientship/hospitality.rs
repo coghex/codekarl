@@ -91,7 +91,7 @@ fn draw_and_eat_client_share(
     }
     let mut available_units = Vec::with_capacity(rules.goods.len());
     for good in 0..rules.goods.len() {
-        available_units.push(crate::contracts::asset_stage::available_good_assets(
+        available_units.push(crate::contract_data::draws::available_good_assets(
             asset_stage,
             place,
             client_pop,
@@ -127,7 +127,7 @@ fn draw_and_eat_client_share(
             .unwrap_or(0);
         let opened = available_units[good].checked_sub(virtual_client.stock[good])?;
         if opened > 0 {
-            let (taken, mut age) = crate::contracts::asset_stage::debit_good_assets(
+            let (taken, mut age) = crate::contract_data::draws::debit_good_assets(
                 asset_stage,
                 place,
                 client_pop,

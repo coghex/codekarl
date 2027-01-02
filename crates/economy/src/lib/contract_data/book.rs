@@ -113,11 +113,15 @@ impl Canonical for CleanYear {
 
 /// A contract side whose new position must be checked at the next contract stage.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RangeCheck {
-    pub(crate) number: u64,
-    pub(crate) side: u8,
-    pub(crate) destination: String,
-    pub(crate) counterparty: String,
+pub struct RangeCheck {
+    /// The contract.
+    pub number: u64,
+    /// The side that moved.
+    pub side: u8,
+    /// The place it moved to.
+    pub destination: String,
+    /// The place of the other side.
+    pub counterparty: String,
 }
 
 impl Canonical for RangeCheck {
@@ -164,6 +168,11 @@ impl Credit {
     #[must_use]
     pub const fn value(self) -> u16 {
         self.0
+    }
+
+    /// Take a fixed loss, down to zero at the least.
+    pub const fn lose(&mut self, loss_pm: u16) {
+        self.0 = self.0.saturating_sub(loss_pm);
     }
 
     /// Apply a floored proportional loss, returning `None` for invalid values or overflow.
@@ -498,9 +507,12 @@ pub struct ContractBook {
     pub new_counts: std::collections::BTreeMap<u64, Vec<NewCounter>>,
     /// Unsettled estates by dead pop identity.
     pub estates: std::collections::BTreeMap<u64, EstateHold>,
-    pub(crate) estate_order: Vec<u64>,
-    pub(crate) range_checks: Vec<RangeCheck>,
-    pub(crate) merged_pops: Vec<u64>,
+    /// The unsettled estates in the order in which they were captured.
+    pub estate_order: Vec<u64>,
+    /// Contract sides that moved and must be checked for range at the next contract stage.
+    pub range_checks: Vec<RangeCheck>,
+    /// Pops that another joined, whose contract limits the next stage checks.
+    pub merged_pops: Vec<u64>,
 }
 
 impl Default for ContractBook {

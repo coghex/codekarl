@@ -7,7 +7,7 @@ use rayon::prelude::*;
 
 use crate::internal::{
     ConsumptionError, PendingOverflow, WAGE_HISTORY_MONTHS, add_counter_units, boat_wear, body,
-    building_condition, church_light, clientship, common_grazing, contracts, culture_populations,
+    building_condition, church_light, clientship, common_grazing, culture_populations,
     daily_ledger, daily_production, daily_stage, diet_rows, evening_keeping, food_credit,
     food_lots, food_plan, fuel, herd, herd_condition, herding_care, liquidate_insolvent_with_locks,
     manager_factor, missing_data, ore_claims, pay_committed_wages_with_locks, payday_plan,
@@ -32,6 +32,14 @@ use crate::{
     population, rehydrate_market_prices, resolve_owner_shares, run_supper,
     run_trade_hour_with_quality, security, working_method_levels,
 };
+
+/// The contracts of the day: what the crates below show to everyone, and the passes that only the step runs.
+mod contracts {
+    pub(super) use crate::contract_step::contracts::*;
+    pub(super) use crate::contracts::{
+        PlaceEstateLocks, month_food_reference, reconcile_herd_step,
+    };
+}
 
 #[path = "daily_requests.rs"]
 pub(crate) mod daily_requests;

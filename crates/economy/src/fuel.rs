@@ -188,7 +188,11 @@ pub fn holding_days(rules: &Rules, place: &PlaceState, pop_index: usize) -> Opti
     Some(elapsed.min(365))
 }
 
-pub(super) fn debit_comfort_first(rules: &Rules, pop: &mut PopState, good: usize, units: u64) {
+/// Takes the heat of fuel that leaves a pop's store from the heat it holds for comfort, as far as that goes.
+///
+/// # Panics
+/// Never: what it takes is no more than the balance.
+pub fn debit_comfort_first(rules: &Rules, pop: &mut PopState, good: usize, units: u64) {
     let heat = u128::from(units).saturating_mul(rules.fuel_supply(good));
     let debit = heat.min(u128::from(pop.consumption.comfort_milli));
     pop.consumption.comfort_milli -= u64::try_from(debit).expect("bounded by comfort balance");

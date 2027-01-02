@@ -3,7 +3,6 @@
 //! Each function here makes one call of the function that it is named after, with the same arguments, or reads or sets one field.
 
 pub use crate::building_orders::building_supply_protection;
-pub use crate::contracts::run_noon_stage;
 pub use crate::culture_targets::record_trial_contacts;
 pub use crate::food_targets::tier_target_units;
 pub use crate::herd_capacity::herd_standard_level;
@@ -265,17 +264,6 @@ pub mod status {
         book: &crate::contracts::ContractBook,
     ) -> Option<Vec<Vec<u16>>> {
         crate::status::owner_shares(place, book)
-    }
-
-    /// The heads that stay for their owners' standing.
-    #[must_use]
-    pub fn herd_plan(
-        rules: &crate::Rules,
-        place: &crate::PlaceState,
-        book: &crate::contracts::ContractBook,
-        locks: Option<&crate::contracts::PlaceEstateLocks>,
-    ) -> Option<HerdPlan> {
-        crate::status::herd_plan(rules, place, book, locks)
     }
 
     /// The heads that each owner's status adds to each building, by species.

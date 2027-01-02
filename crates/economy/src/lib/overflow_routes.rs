@@ -192,9 +192,9 @@ pub struct Route<'a> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Placed {
     /// Units in the pop's own stores.
-    pub(super) own: u64,
+    pub own: u64,
     /// Units placed after its own stores.
-    pub(super) beyond: u64,
+    pub beyond: u64,
 }
 
 /// Place what a pop's personal store cannot hold, in the owner's order (nobles-food r196, CK-661): the ordinary buildings it owns
@@ -404,7 +404,7 @@ fn split_among(goods: &mut impl Surplus, weighted: &[(usize, u64)]) -> Result<()
 }
 
 /// A surplus in the live place. It moves the goods' age with them and lists where they landed.
-pub(super) struct LiveSurplus<'a> {
+pub struct LiveSurplus<'a> {
     rules: &'a Rules,
     alms: &'a AlmsDay,
     pops: &'a mut [PopState],
@@ -417,7 +417,11 @@ pub(super) struct LiveSurplus<'a> {
 }
 
 impl<'a> LiveSurplus<'a> {
-    pub(super) fn new(
+    /// The surplus of the places within reach, still to be counted.
+    ///
+    /// # Errors
+    /// Refuses a good whose index is too large.
+    pub fn new(
         rules: &'a Rules,
         alms: &'a AlmsDay,
         pops: &'a mut [PopState],
@@ -1174,10 +1178,10 @@ pub fn needs_draw_order(buildings: &[BuildingState]) -> Vec<usize> {
 }
 
 /// The living peasant and labourer pops of a place, in alms order.
-pub(crate) fn alms_receivers(
-    rules: &Rules,
-    place: &PlaceState,
-) -> Result<Vec<usize>, &'static str> {
+///
+/// # Errors
+/// Refuses a place whose day of alms or order of alms cannot be found.
+pub fn alms_receivers(rules: &Rules, place: &PlaceState) -> Result<Vec<usize>, &'static str> {
     let mut order = alms_order(
         rules,
         &crate::food_plan::alms::alms_day_of(rules, place)
@@ -1254,7 +1258,9 @@ pub fn release_vehicles(
     Ok(())
 }
 
-pub(crate) fn is_church(rules: &Rules, building: &BuildingState) -> bool {
+/// Whether a building is a church.
+#[must_use]
+pub fn is_church(rules: &Rules, building: &BuildingState) -> bool {
     rules
         .buildings
         .iter()

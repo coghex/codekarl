@@ -10,6 +10,7 @@ use ck_sim::Date;
 use crate::{
     PlaceState, Rules,
     contracts::{ContractBook, PlaceEstateLocks},
+    daily_production,
     fixtures::{
         add_building, enrich, flatten_pasture, good, own, place, prepare_test_people, shipped,
         sync_levels,
@@ -17,6 +18,8 @@ use crate::{
     workers_part::{PartDay, raw_growth},
 };
 
+/// Everyone eats oats.
+pub const OATS: &[(&str, u16)] = &[("oats", 1000)];
 pub const OWNERS: usize = 0;
 pub const HANDS: usize = 1;
 pub const MORE_HANDS: usize = 2;
@@ -163,4 +166,27 @@ impl Farm {
     pub fn part(&self, id: &str) -> u64 {
         self.place.buildings[0].workers_part.counts(self.key(id))
     }
+
+    pub fn home(&self, pop: usize, id: &str) -> u64 {
+        self.place.pops[pop].stock[self.good(id)]
+    }
+
+    /// An owner or the market takes units of a food past all holds. None if they are not there.
+    pub fn sells(&mut self, id: &str, units: u64) -> Option<()> {
+        let (good, key) = (self.good(id), self.key(id));
+        let locks = PlaceEstateLocks::snapshot(&self.place, &self.book).unwrap();
+        let held = locks.building_good_split(0, key).unwrap();
+        let ordinary = daily_production::DrawSource::Ordinary;
+        let farm = &mut self.place.buildings[0];
+        daily_production::debit_building(farm, good, units, held, ordinary)
+    }
+}
+
+/// A farm whose hands are owed forty. It has made a hundred units of a food: forty are the hands', and sixty are the owners'.
+pub fn made(id: &str) -> Farm {
+    let mut farm = Farm::new(OATS, &["mixed_farming"], &[]);
+    farm.owes(HANDS, 40);
+    farm.makes(id, 100);
+    assert_eq!((farm.store(id), farm.part(id)), (100, 40));
+    farm
 }

@@ -8,7 +8,7 @@ use super::{
 pub(super) use crate::state_records::ledgers::add_daily_good;
 
 /// Per-place quantities entering and leaving storage.
-pub(crate) type GoodsMovements = Vec<(Vec<u64>, Vec<u64>)>;
+pub type GoodsMovements = Vec<(Vec<u64>, Vec<u64>)>;
 
 /// The units of each good in the stores of all pops and buildings of a place.
 ///

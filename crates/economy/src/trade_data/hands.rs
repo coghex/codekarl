@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 /// Returns an error for a state that does not fit the rules.
 pub fn free_hand_count(place: &PlaceState, pop: usize) -> Result<u64, DataError> {
     let state = &place.pops[pop];
-    let labour = crate::clientship::pop_labour_total(place, pop);
+    let labour = crate::employment_records::pop_labour_total(place, pop);
     if let Some(free) = state
         .disease_state
         .home_adults()
@@ -108,7 +108,7 @@ fn select_hands(
             selected: None,
         });
     };
-    let pop_labour = crate::clientship::pop_labour_counts(place, pop);
+    let pop_labour = crate::employment_records::pop_labour_counts(place, pop);
     let free = crate::SexCounts {
         men: raw_free
             .men
