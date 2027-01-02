@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use ck_economy::internal::testing::budget_orders;
+use ck_economy_market::internal::testing::budget_orders;
 
 use super::*;
 

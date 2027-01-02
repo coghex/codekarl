@@ -1,6 +1,6 @@
 //! CK-762: a home that holds more fuel than its place's bar sells what is above it to homes that hold less than the bar.
 
-use ck_economy::internal::testing::{NoonOutcome, NoonVisit};
+use ck_economy_market::internal::testing::{NoonOutcome, NoonVisit};
 
 use crate::Rules;
 use crate::TradeOrders as _;

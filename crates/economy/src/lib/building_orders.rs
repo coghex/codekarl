@@ -106,7 +106,11 @@ pub fn keep_no_fresh_food_for_keeping(
     Ok(())
 }
 
-pub(super) fn building_market_sells_with_status(
+/// What each building can sell of each good, with the herds that its owners keep for their standing held back.
+///
+/// # Errors
+/// Returns an error for a place that does not fit the rules.
+pub fn building_market_sells_with_status(
     rules: &Rules,
     place: &PlaceState,
     supply: &PlaceState,

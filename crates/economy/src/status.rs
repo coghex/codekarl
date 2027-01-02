@@ -359,7 +359,7 @@ pub(crate) fn sample(
 }
 
 /// Resolve the living shares without assigning an unsettled estate to its co-owners.
-fn owner_shares(
+pub(crate) fn owner_shares(
     place: &crate::PlaceState,
     book: &crate::contracts::ContractBook,
 ) -> Option<Vec<Vec<u16>>> {
@@ -599,7 +599,7 @@ pub struct HerdPlan {
 }
 
 /// Rebuild the claim at a reader that carries the place's estate snapshot.
-pub(crate) fn herd_plan_with_locks(
+pub fn herd_plan_with_locks(
     rules: &crate::Rules,
     place: &crate::PlaceState,
     locks: &crate::contracts::PlaceEstateLocks,
@@ -612,18 +612,23 @@ pub(crate) fn herd_plan_with_locks(
 
 type FundedStatusRead = (Vec<crate::StatusOrder>, Vec<[bool; 2]>, Vec<[bool; 2]>);
 
-pub(crate) fn funded_status_rows(
+/// The funded orders for status herds among the `rows` of a place's homes, and for each home whether it has room for cattle and horses and
+/// whether it still needs them.
+///
+/// # Errors
+/// Returns an error for rows or herds that do not fit the place.
+pub fn funded_status_rows(
     rules: &crate::Rules,
     place: &crate::PlaceState,
     locks: &crate::contracts::PlaceEstateLocks,
-    rows: &[Vec<crate::budget::Want>],
+    rows: &[Vec<crate::market_data::Want>],
 ) -> Result<FundedStatusRead, crate::DataError> {
     let fail = || crate::missing_data("market.status".into(), "invalid funded status row");
     let plan = herd_plan_with_locks(rules, place, locks, true).ok_or_else(fail)?;
     let mut result = Vec::new();
     for (pop, rows) in rows.iter().enumerate() {
         for row in rows {
-            if let crate::budget::Destination::Herd {
+            if let crate::market_data::Destination::Herd {
                 building, species, ..
             } = row.destination
             {

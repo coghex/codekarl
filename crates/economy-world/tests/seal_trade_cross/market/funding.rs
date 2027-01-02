@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use ck_economy::internal::testing::{Destination, Want, budget_orders};
 use ck_economy::internal::trade_tests::live_pop_target_units;
+use ck_economy_market::internal::testing::{Destination, Want, budget_orders};
 
 use crate::pop_market_holding;
 

@@ -4,79 +4,20 @@ use super::*;
 use crate::fixtures::lying;
 use crate::{
     PlaceState,
-    fixtures::good,
+    fixtures::{
+        good,
+        open_feed::{all, days, herd, open, part, place_with, serve, species},
+    },
     food_plan::GrainPlace,
-    grazing::tests::{place_with, species},
     swap_tests::{account, add_building, own, storehouse},
 };
 use ck_sim::exact_ratio::ExactRatio;
 
 mod owners;
 
-fn days(count: u64) -> ExactRatio {
-    ExactRatio::from(count)
-}
-
-fn herd(rules: &Rules, building: usize, animal: &str, heads: u64, grazed: u64) -> Eater {
-    Eater {
-        home: Home::Building(building),
-        species: species(rules, animal),
-        heads,
-        grazed: days(grazed),
-    }
-}
-
-/// Feeds these groups out of all that lies in the place but its grain, when `left` of their heads are still there.
-fn serve(
-    rules: &Rules,
-    place: &mut PlaceState,
-    eaters: Vec<Eater>,
-    left: impl Fn(&Eater) -> u64,
-) -> stores::Used {
-    let view = place.clone();
-    let free = |at, pop: usize, good: usize| match at {
-        GrainPlace::Store => view.pops[pop].stock[good],
-        GrainPlace::Share(building) => {
-            let building = &view.buildings[building];
-            let accounts = building.storehouse_accounts.as_ref();
-            accounts.map_or(building.stock[good], |accounts| accounts.communal[good])
-        }
-        GrainPlace::Account(building) => {
-            let accounts = view.buildings[building].storehouse_accounts.as_ref();
-            accounts.map_or(0, |accounts| accounts.pops[pop][good])
-        }
-    };
-    let prices = place.prices_milli.clone();
-    let feed = reserve(rules, &view, eaters, &prices, &free, false).unwrap();
-    let take = |place: &mut PlaceState, building: usize, good: usize, units: u64| {
-        place.buildings[building].stock[good] -= units;
-        Ok(())
-    };
-    let feed = feed.expect("there is feed");
-    feed.eat(rules, place, |_, eater| left(eater), take)
-        .unwrap()
-}
-
-fn all(eater: &Eater) -> u64 {
-    eater.heads
-}
-
-/// The kilograms of a good that lie open, in thousandths.
-fn open(rules: &Rules, feed: &OpenFeed, id: &str) -> u64 {
-    let key = u32::try_from(good(rules, id)).unwrap();
-    feed.grams()
-        .find(|row| row.0 == key)
-        .map_or(0, |(_, grams)| grams)
-}
-
 /// What lies open in a farm of the first home alone.
 fn at_farm(place: &PlaceState, farm: usize) -> OpenFeed {
     part(place, farm, Holder::Share(0))
-}
-
-fn part(place: &PlaceState, building: usize, holder: Holder) -> OpenFeed {
-    let open = &place.buildings[building].recipe_state.open_feed;
-    open.get(&holder).cloned().unwrap_or_default()
 }
 
 #[test]

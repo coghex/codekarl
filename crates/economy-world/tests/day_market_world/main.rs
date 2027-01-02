@@ -10,7 +10,7 @@ use ck_economy_world::*;
 use ck_sim::{Canonical, Date, GameTime};
 
 mod swap {
-    pub(crate) use ck_economy::internal::trade_tests::swap::run_noon_exchange;
+    pub(crate) use ck_economy_market::internal::swap::run_noon_exchange;
 }
 mod trade {
     pub(crate) use ck_economy_trade::internal::trade::{

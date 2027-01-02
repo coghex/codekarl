@@ -53,11 +53,11 @@ pub(crate) fn short_of(body: &NutrientStatus) -> [bool; STORES] {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mend {
     /// The food.
-    pub(crate) good: usize,
+    pub good: usize,
     /// How many.
-    pub(crate) units: u128,
+    pub units: u128,
     /// Its place in the order. Foods that mend equally for their price have the same.
-    pub(crate) rank: usize,
+    pub rank: usize,
 }
 
 impl Mend {

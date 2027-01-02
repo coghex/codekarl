@@ -22,7 +22,10 @@ pub(super) fn building_members(
 /// Credit the backed repair reserve to its repair class before computing wants.
 /// The supplied building is an inventory view whose reserved stock was already
 /// removed; `physical` retains the saved reserve and intent.
-pub(crate) fn credit_repair_reserve(
+///
+/// # Errors
+/// Returns an error for a reserve that does not fit the goods.
+pub fn credit_repair_reserve(
     rules: &Rules,
     view: &mut crate::BuildingState,
     physical: &crate::BuildingState,
@@ -73,7 +76,10 @@ pub(super) fn repair_daily_use(
 }
 
 /// Plan an already-unlocked order view with the physical repair reservation credited first.
-pub(crate) fn plan_order_view_with_reserve(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn plan_order_view_with_reserve(
     rules: &Rules,
     view: &crate::BuildingState,
     physical: &crate::BuildingState,
@@ -92,7 +98,10 @@ pub(crate) fn plan_order_view_with_reserve(
 ///
 /// The planner gives stock to the recipes first, so a building that also works with a repair good would lack it for repairs until
 /// its whole year of work was in store.
-pub(crate) fn repairs_first(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn repairs_first(
     rules: &Rules,
     view: &crate::BuildingState,
     physical: &crate::BuildingState,
@@ -120,10 +129,10 @@ fn tools() -> Input {
 }
 
 /// The good that a building's plan would buy as a tool at these prices, and how many tools a unit of it is.
-pub(crate) fn work_tool(
-    rules: &Rules,
-    prices: &[u64],
-) -> Result<Option<(usize, ExactRatio)>, DataError> {
+///
+/// # Errors
+/// Returns an error for prices that do not fit the goods.
+pub fn work_tool(rules: &Rules, prices: &[u64]) -> Result<Option<(usize, ExactRatio)>, DataError> {
     let members = group::members(rules, prices, &tools())?;
     Ok(members.into_iter().next())
 }
@@ -133,7 +142,7 @@ pub(crate) fn work_tool(
 ///
 /// # Errors
 /// Returns an error for invalid rules, records, prices or dimensions.
-pub(crate) fn month_of_work_tools(
+pub fn month_of_work_tools(
     rules: &Rules,
     view: &crate::BuildingState,
     physical: &crate::BuildingState,
@@ -454,7 +463,10 @@ pub(super) fn keeping(
 }
 
 /// Whether a good keeps for a year in a building, so that the plan orders it for the year.
-pub(crate) fn keeps_a_year(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn keeps_a_year(
     rules: &Rules,
     building: &crate::BuildingState,
     good: usize,

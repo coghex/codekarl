@@ -1,6 +1,6 @@
 //! Tests for barred bids, unsold food on returning caravans, and opening requotes.
 
-use ck_economy::internal::testing::{
+use ck_economy_market::internal::testing::{
     NoonFlow, NoonGroup, NoonPlace, NoonVisit, ParticipantKind, PlacePool,
 };
 

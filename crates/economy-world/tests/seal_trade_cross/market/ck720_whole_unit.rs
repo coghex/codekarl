@@ -1,6 +1,6 @@
 //! CK-720: a payment in whole units is also fair when it is worth no more than the buyer's bid.
 
-use ck_economy::internal::testing::{NoonGroup, NoonVisit, ParticipantKind, PlacePool};
+use ck_economy_market::internal::testing::{NoonGroup, NoonVisit, ParticipantKind, PlacePool};
 
 use crate::TradeOrders as _;
 use crate::common::tick;

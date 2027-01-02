@@ -1,5 +1,6 @@
 //! The fixture places and rules of the economy's tests, with those that run whole days. Hidden from the documentation: it is for tests.
 
+pub use ck_economy_market::fixtures::{assert_ck462_shipped_opening_parity, own_shops, position};
 pub use ck_economy_test_support::*;
 
 use crate::{EconomyState, Rules};

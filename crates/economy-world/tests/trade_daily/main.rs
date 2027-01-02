@@ -16,8 +16,8 @@ use ck_economy::internal::{
     total_stored_goods,
     trade::pop_market_holding,
     trade_tests::{live_pop_target_units, ordinary_places_per_level},
-    update_daily_prices_at,
 };
+use ck_economy_market::internal::market_prices::update_daily_prices_at;
 use orders::{saved_trade_state, workers};
 use table::{Table, fixed, step};
 use trade_data::expedition::ratio;
@@ -36,7 +36,7 @@ mod expedition {
     pub(crate) use ck_economy::internal::trade_tests::food_expedition::feed;
 }
 mod swap {
-    pub(crate) use ck_economy::internal::trade_tests::swap::run_noon_exchange;
+    pub(crate) use ck_economy_market::internal::swap::run_noon_exchange;
 }
 mod trade_data {
     pub(crate) use ck_economy::internal::trade::trade_data::convert;

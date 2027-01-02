@@ -241,15 +241,14 @@ fn first_error_precedence_and_early_no_limit_path() {
     // -> day_presence returns None -> `market.presence` error).
     state.culture_goods.insert("connachta".into(), Vec::new());
     let extra = rules.goods.len() + 1;
-    state.places[0]
-        .market
-        .snapshot(
-            &vec![true; extra],
-            &vec![true; extra],
-            &vec![1000; extra],
-            365,
-        )
-        .unwrap();
+    ck_economy_market::internal::good_market::snapshot(
+        &mut state.places[0].market,
+        &vec![true; extra],
+        &vec![true; extra],
+        &vec![1000; extra],
+        365,
+    )
+    .unwrap();
     // Also introduce a competing estate-lock failure: capture an estate hold on pop 0 (`id = 77`).
     state.places[0].pops[PEASANT].stock[oats] = 10;
     state

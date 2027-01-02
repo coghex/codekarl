@@ -25,7 +25,7 @@ pub fn lacks(rules: &Rules, place: &PlaceState) -> (Vec<Vec<u64>>, Vec<Vec<u64>>
 
 /// The units of a good a pop's waiting jobs still lack in all: what a swap may deliver straight into their stockpiles, beyond what the
 /// pop's own store has room for (r5 3.4: the job's stockpile is its own receiving account).
-pub(crate) fn lack_of(place: &PlaceState, pop: usize, good: usize) -> u64 {
+pub fn lack_of(place: &PlaceState, pop: usize, good: usize) -> u64 {
     place
         .trade
         .jobs
@@ -36,7 +36,7 @@ pub(crate) fn lack_of(place: &PlaceState, pop: usize, good: usize) -> u64 {
 
 /// Delivers goods a pop received for its jobs straight into the oldest of its jobs that lack them, never through its store, and
 /// returns how many units went in (r5 3.4: goods got for a job go to the job).
-pub(crate) fn deliver_good(place: &mut PlaceState, pop: usize, good: usize, units: u64) -> u64 {
+pub fn deliver_good(place: &mut PlaceState, pop: usize, good: usize, units: u64) -> u64 {
     let mut left = units;
     let mut moved = 0;
     for job in &mut place.trade.jobs {

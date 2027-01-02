@@ -41,18 +41,23 @@ impl AnimalLot {
 
     /// What one of them fetches, in thousandths of the price of a healthy animal.
     #[must_use]
+    #[inline]
     pub fn pm(&self) -> u16 {
         price_pm(self.points)
     }
 
     /// Whether these stood in the same place and the same condition when the other was noted.
-    pub(crate) fn is_as(&self, other: &Self) -> bool {
+    #[must_use]
+    #[inline]
+    pub fn is_as(&self, other: &Self) -> bool {
         self.from == other.from && self.points == other.points
     }
 }
 
 /// How many animals there are.
-pub(crate) fn heads(lots: &[AnimalLot]) -> u128 {
+#[must_use]
+#[inline]
+pub fn heads(lots: &[AnimalLot]) -> u128 {
     lots.iter().map(|lot| u128::from(lot.heads)).sum()
 }
 
@@ -65,12 +70,14 @@ pub(crate) fn worth(lots: &[AnimalLot], price: u128) -> u128 {
 }
 
 /// The first `most` heads, or all if there are fewer.
-pub(crate) fn first(mut lots: Vec<AnimalLot>, most: u128) -> Vec<AnimalLot> {
+#[must_use]
+#[inline]
+pub fn first(mut lots: Vec<AnimalLot>, most: u128) -> Vec<AnimalLot> {
     take_first(&mut lots, most)
 }
 
 /// Takes the first `most` heads away, or as many as there are, and gives them back.
-pub(crate) fn take_first(lots: &mut Vec<AnimalLot>, mut most: u128) -> Vec<AnimalLot> {
+pub fn take_first(lots: &mut Vec<AnimalLot>, mut most: u128) -> Vec<AnimalLot> {
     let mut taken = Vec::new();
     lots.retain_mut(|lot| {
         let part = u64::try_from(most).unwrap_or(u64::MAX).min(lot.heads);
@@ -88,7 +95,7 @@ pub(crate) fn take_first(lots: &mut Vec<AnimalLot>, mut most: u128) -> Vec<Anima
 }
 
 /// Takes `gone` out of the lots where they stood, as far as there are so many.
-pub(crate) fn remove(lots: &mut Vec<AnimalLot>, gone: &[AnimalLot]) {
+pub fn remove(lots: &mut Vec<AnimalLot>, gone: &[AnimalLot]) {
     for gone in gone {
         if let Some(lot) = lots.iter_mut().find(|lot| lot.is_as(gone)) {
             lot.heads = lot.heads.saturating_sub(gone.heads);
@@ -99,7 +106,7 @@ pub(crate) fn remove(lots: &mut Vec<AnimalLot>, gone: &[AnimalLot]) {
 
 /// The first `own` animals of a species that a household's given-up jobs hold, those of the oldest job first. Any past what the jobs hold
 /// are only a number.
-pub(crate) fn of_given_up_jobs(
+pub fn of_given_up_jobs(
     place: &PlaceState,
     (pop, species): (usize, usize),
     own: u128,
@@ -134,19 +141,21 @@ impl Arrivals {
         arrivals
     }
 
-    pub(crate) fn push(&mut self, from: Stand, animals: HerdTransfer) {
+    /// Adds animals that stood at `from`, if there are any.
+    pub fn push(&mut self, from: Stand, animals: HerdTransfer) {
         if animals.heads > 0 {
             self.0.push((from, animals));
         }
     }
 
     /// More animals leave after these.
-    pub(crate) fn extend(&mut self, others: Self) {
+    pub fn extend(&mut self, others: Self) {
         self.0.extend(others.0);
     }
 
     /// Whether no animal is left.
     #[must_use]
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -178,7 +187,7 @@ impl Arrivals {
     ///
     /// # Errors
     /// Returns an error when there are not so many, or a sum overflows.
-    pub(crate) fn take(&mut self, mut heads: u64) -> Result<HerdTransfer, DataError> {
+    pub fn take(&mut self, mut heads: u64) -> Result<HerdTransfer, DataError> {
         let mut taken = HerdTransfer::default();
         for (_, part) in &mut self.0 {
             if heads == 0 {
@@ -202,7 +211,7 @@ impl Arrivals {
     ///
     /// # Errors
     /// Returns an error when a sum overflows.
-    pub(crate) fn rest(&mut self) -> Result<HerdTransfer, DataError> {
+    pub fn rest(&mut self) -> Result<HerdTransfer, DataError> {
         self.take(self.heads()?)
     }
 }

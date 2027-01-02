@@ -11,7 +11,7 @@ use super::{
 ///
 /// A fuel that no home burns for its heat fills no gap for fuel.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct RecipeMonth(Vec<Gap>);
+pub struct RecipeMonth(Vec<Gap>);
 
 #[derive(Clone, Debug)]
 struct Gap {
@@ -38,7 +38,7 @@ impl RecipeMonth {
     ///
     /// # Errors
     /// Returns an error for invalid rules, records, prices or dimensions.
-    pub(crate) fn new(
+    pub fn new(
         rules: &Rules,
         building: &crate::BuildingState,
         year: u16,
@@ -100,7 +100,11 @@ impl RecipeMonth {
     }
 
     /// The most units of `good` that the gaps still take, each its own.
-    pub(crate) fn room(&self, good: usize) -> Result<u64, DataError> {
+    ///
+    /// # Errors
+    /// Returns an error for an unknown good.
+    #[inline]
+    pub fn room(&self, good: usize) -> Result<u64, DataError> {
         self.0.iter().try_fold(0_u64, |sum, gap| {
             sum.checked_add(gap.room(good)?)
                 .ok_or_else(|| missing_data("supply.month".into(), "room overflow"))
@@ -108,7 +112,10 @@ impl RecipeMonth {
     }
 
     /// Counts `units` of `good` that arrived, each whole unit for one gap.
-    pub(crate) fn fill(&mut self, good: usize, mut units: u64) -> Result<(), DataError> {
+    ///
+    /// # Errors
+    /// Returns an error for an unknown good.
+    pub fn fill(&mut self, good: usize, mut units: u64) -> Result<(), DataError> {
         for gap in &mut self.0 {
             let used = units.min(gap.room(good)?);
             gap.fill(good, used);

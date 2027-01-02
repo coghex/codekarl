@@ -28,7 +28,7 @@ pub(crate) mod test_checks {
 pub(crate) mod burn_and_staffing;
 mod draws_intake_and_targets;
 mod fetch;
-mod food_ahead;
+pub(crate) mod food_ahead;
 mod from_stores;
 pub(crate) mod last_helping;
 pub(crate) mod last_resort;
@@ -79,7 +79,7 @@ use draws_intake_and_targets::{brings_food_home, cargo_kcal};
 
 pub(crate) use fetch::Errand;
 pub use food_ahead::{FoodAhead, Leanest};
-pub(crate) use food_ahead::{days_to_harvest, harvest_month_end, holds_milled, runs};
+pub(crate) use food_ahead::{harvest_month_end, holds_milled, runs};
 
 pub use meals_and_nutrients::CellEnergy;
 pub use meals_and_nutrients::MealNutrients;

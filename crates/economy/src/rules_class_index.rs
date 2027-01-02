@@ -408,8 +408,12 @@ impl Rules {
         Ok(())
     }
 
+    /// Calls `f` with each good that heats and the heat of a unit, in the order of the rules.
+    ///
+    /// # Errors
+    /// Returns the first error of `f`.
     #[inline]
-    pub(crate) fn for_each_fuel_member<E>(
+    pub fn for_each_fuel_member<E>(
         &self,
         mut f: impl FnMut(usize, u128) -> Result<(), E>,
     ) -> Result<(), E> {
@@ -458,8 +462,10 @@ impl Rules {
             .map_or(0, |good| good.category_supplied("fuel", 1))
     }
 
+    /// Whether homes burn a good: it heats, and fuel is its category.
+    #[must_use]
     #[inline]
-    pub(crate) fn is_home_fuel(&self, good_index: usize) -> bool {
+    pub fn is_home_fuel(&self, good_index: usize) -> bool {
         self.fuel_supply(good_index) > 0
             && self
                 .goods
@@ -490,8 +496,10 @@ impl Rules {
         self.goods.iter().position(|good| good.id == id)
     }
 
+    /// The foods that the market sells as food: neither fuels nor live animals.
+    #[must_use]
     #[inline]
-    pub(crate) fn market_foods(&self) -> Cow<'_, [usize]> {
+    pub fn market_foods(&self) -> Cow<'_, [usize]> {
         let index = self.class_index();
         if index.matches_goods_and_herds(self) {
             if index
@@ -1152,78 +1160,6 @@ mod tests {
         for &(i, s) in &after {
             assert_eq!(rules.goods[i].category_supplied("fuel", 1), s);
         }
-    }
-
-    #[test]
-    fn market_foods_tracks_live_fuel_toggle_in_both_directions_for_lots_and_parts() {
-        let mut rules = crate::fixtures::shipped();
-        let oats = rules
-            .goods
-            .iter()
-            .position(|g| g.id == "oats")
-            .expect("oats good");
-        // Tag a staple food as fuel so toggling `supplies["fuel"]` flips its market-food status.
-        if !rules.goods[oats].tags.iter().any(|t| t == "fuel") {
-            rules.goods[oats].tags.push("fuel".into());
-        }
-        rules.goods[oats].supplies.insert("fuel".into(), 1000);
-        rules.invalidate_derived_caches();
-
-        // Warm the index with fuel > 0 (excluded from market_foods).
-        assert!(!rules.market_foods().contains(&oats));
-
-        // Toggle positive -> 0 without invalidating: must immediately enter market_foods.
-        rules.goods[oats].supplies.insert("fuel".into(), 0);
-        let live = crate::live_species(&rules);
-        assert!(crate::food_lots::is_market_food(&rules, &live, oats));
-        assert!(rules.market_foods().contains(&oats));
-
-        // Verify FoodLots::divide and BuildingParts::whole see the toggled good as food (with a
-        // household holding part of the lot for its own food target, lowering BuildingParts spare).
-        let mut place = crate::fixtures::place(&rules, 1);
-        crate::fixtures::fishery(&rules, &mut place);
-        place.buildings[0].opening_owner = Some(0);
-        place.pops[0].stock.fill(0);
-        let prices: Vec<u64> = rules.goods.iter().map(|g| g.base_price * 1000).collect();
-        place.prices_milli.clone_from(&prices);
-        place.buildings[0].stock[oats] = 20;
-        let lots_food = crate::food_lots::FoodLots::divide(&rules, &place, &prices).unwrap();
-        assert_eq!(lots_food.of(0, 0, oats), 20);
-        let food_as_food = crate::food_lots::PlaceFood::now(&rules, &place, &prices, None).unwrap();
-        let parts_as_food = crate::swap::BuildingParts::whole(
-            &rules,
-            &place,
-            &place,
-            &prices,
-            0,
-            &crate::contracts::PlaceEstateLocks::default(),
-            food_as_food,
-        )
-        .unwrap();
-        assert!(
-            parts_as_food.spare[0][0][oats] < 20,
-            "household should retain part of the food lot while fuel supply is zero (got spare={})",
-            parts_as_food.spare[0][0][oats]
-        );
-
-        // Toggle 0 -> positive without invalidating: must immediately leave market_foods and lots.
-        rules.goods[oats].supplies.insert("fuel".into(), 1000);
-        assert!(!crate::food_lots::is_market_food(&rules, &live, oats));
-        assert!(!rules.market_foods().contains(&oats));
-        let lots_fuel = crate::food_lots::FoodLots::divide(&rules, &place, &prices).unwrap();
-        assert_eq!(lots_fuel.of(0, 0, oats), 0);
-        let food_as_fuel = crate::food_lots::PlaceFood::now(&rules, &place, &prices, None).unwrap();
-        let parts_as_fuel = crate::swap::BuildingParts::whole(
-            &rules,
-            &place,
-            &place,
-            &prices,
-            0,
-            &crate::contracts::PlaceEstateLocks::default(),
-            food_as_fuel,
-        )
-        .unwrap();
-        assert_eq!(parts_as_fuel.spare[0][0][oats], 20);
     }
 
     #[test]

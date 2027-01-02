@@ -351,8 +351,8 @@ fn daily_wanted_for_place(
     use num_bigint::BigInt;
     use std::collections::BTreeMap;
     let mut additions = BTreeMap::<(String, usize), u128>::new();
-    let (mut present, mut wanted) = crate::good_market::resident_signals(rules, place)?;
-    crate::good_market::visitor_signals(state, place_index, now, &mut present, &mut wanted)?;
+    let (mut present, mut wanted) = crate::market_data::resident_signals(rules, place)?;
+    crate::market_data::visitor_signals(state, place_index, now, &mut present, &mut wanted)?;
     for (pop_index, pop) in place.pops.iter().enumerate() {
         let culture = state.culture_goods.get(&pop.culture)?;
         let wealth = 500_u16.checked_add(pop.consumption.luxuries_pm / 2)?;

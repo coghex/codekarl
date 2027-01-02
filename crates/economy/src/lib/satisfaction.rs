@@ -3,7 +3,10 @@
 use super::{DataError, Good, PopState, PopType, Rules, missing_data, security, status};
 
 /// Apply one saved signed drift step, preserving the fractional remainder.
-pub(super) fn drift_value(
+///
+/// # Errors
+/// Returns an error when the arithmetic overflows.
+pub fn drift_value(
     value: i64,
     target: i64,
     numerator: i64,

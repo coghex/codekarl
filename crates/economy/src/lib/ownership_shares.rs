@@ -64,6 +64,7 @@ pub(super) fn update_recipe_culture(
 
 /// Whether a building of this kind is a craft workshop.
 #[must_use]
+#[inline]
 pub fn is_craft_workshop(kind: &str) -> bool {
     matches!(
         kind,
@@ -722,7 +723,13 @@ pub(crate) fn resolved_owner_shares_cached<'a>(
 
 /// Memoized read-only equivalent of `owner_shares_readonly` (`OwnershipRead::Existing`)
 /// sharing resolved entries and cumulative storehouse coverage lazily per building index.
-pub(crate) fn owner_shares_readonly_cached<'a>(
+///
+/// # Errors
+/// Returns an error for an unknown building, or a `memo` of another place.
+///
+/// # Panics
+/// It does not in practice: the entry is made just before it is read.
+pub fn owner_shares_readonly_cached<'a>(
     place: &PlaceState,
     building_index: usize,
     memo: &'a mut ReadonlyMemo,
@@ -1008,8 +1015,9 @@ fn owner_shares_readonly_with_memo(
 
 /// Return `Some(index)` when `weights` has exactly one positive entry, allowing zero-allocation
 /// single-owner share assignment without sorting remainders.
+#[must_use]
 #[inline]
-pub(crate) fn single_owner_index(weights: &[u64]) -> Option<usize> {
+pub fn single_owner_index(weights: &[u64]) -> Option<usize> {
     let mut sole = None;
     for (index, &weight) in weights.iter().enumerate() {
         if weight > 0 {

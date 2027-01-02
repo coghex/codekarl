@@ -3,11 +3,13 @@
 use std::collections::BTreeMap;
 
 use ck_economy::internal::testing::{
-    fill_payment, fill_price_milli, pay_committed_wages, plan_place_morning_at,
-    run_noon_market_traced, set_supper_last_completed,
+    pay_committed_wages, plan_place_morning_at, set_supper_last_completed,
 };
 use ck_economy::internal::workshop_earnings::close_quarters;
 use ck_economy::workshop_earnings::WorkshopEarnings;
+use ck_economy_market::internal::testing::{
+    fill_payment, fill_price_milli, run_noon_market_traced,
+};
 use ck_economy_world::fixtures::{rules as base_rules, world as fixture_world};
 use ck_sim::exact_ratio::ExactRatio;
 use contracts::{ContractBook, PlaceEstateLocks, Resource};
@@ -221,7 +223,10 @@ fn trading_place(
     (place, index)
 }
 
-fn market(rules: &Rules, place: &mut PlaceState) -> Vec<ck_economy::internal::opening::MarketFill> {
+fn market(
+    rules: &Rules,
+    place: &mut PlaceState,
+) -> Vec<ck_economy_market::internal::market::MarketFill> {
     let prices = vec![place.prices_milli.clone()];
     let mut state = fixture_world(vec![place.clone()]);
     let outcome =

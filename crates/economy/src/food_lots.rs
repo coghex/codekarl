@@ -36,11 +36,10 @@ impl FoodLots {
     ///
     /// `supply` is the place less what estates hold. What the work of a building keeps is not free, a storehouse has only its common
     /// stock to divide, and a building nobody owns divides nothing.
-    pub(crate) fn divide(
-        rules: &Rules,
-        supply: &PlaceState,
-        prices: &[u64],
-    ) -> Result<Self, DataError> {
+    ///
+    /// # Errors
+    /// Returns an error for a place that does not fit the rules.
+    pub fn divide(rules: &Rules, supply: &PlaceState, prices: &[u64]) -> Result<Self, DataError> {
         let buildings = supply.buildings.iter().map(Cow::Borrowed);
         Self::divide_buildings(rules, supply, &buildings.collect::<Vec<_>>(), prices)
     }
@@ -103,7 +102,9 @@ impl FoodLots {
     }
 
     /// A household's units of a food in a building.
-    pub(crate) fn of(&self, building: usize, pop: usize, good: usize) -> u64 {
+    #[must_use]
+    #[inline]
+    pub fn of(&self, building: usize, pop: usize, good: usize) -> u64 {
         self.units[self.at(building, pop, good)]
     }
 
@@ -232,30 +233,31 @@ pub fn is_market_food(rules: &Rules, live: &[Option<usize>], good: usize) -> boo
 
 /// What a home's food target makes of all it has.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct HomeFood {
+pub struct HomeFood {
     /// Units by good to have in its own store and accounts: what it keeps there and what it still wants.
-    pub(crate) targets: Vec<u128>,
+    pub targets: Vec<u128>,
     /// Kcal by good that it counts on from its lots in the buildings.
-    pub(crate) barn: Vec<u128>,
+    pub barn: Vec<u128>,
     /// The units among its targets that it buys first, for what its body is short of, in their order.
-    pub(crate) mends: Vec<crate::food_energy::mends::Mend>,
+    pub mends: Vec<crate::food_energy::mends::Mend>,
     /// First-pass inputs and rule 4d ranking kept for second sharing when `mends` is non-empty (CK-834).
-    pub(crate) mend_plan: Option<Box<food_targets::HomeMendPlan>>,
+    pub mend_plan: Option<Box<food_targets::HomeMendPlan>>,
     /// The other units that it wants by its diet's uses, the use that is served first at the front (CK-874).
-    pub(crate) orders: Vec<diet_classes::FoodOrder>,
+    pub orders: Vec<diet_classes::FoodOrder>,
     /// What its classes had to order by, kept for live exchange where it orders for any.
-    pub(crate) known: Option<Box<diet_classes::KnownRoom>>,
+    pub known: Option<Box<diet_classes::KnownRoom>>,
     /// The unmilled grain that it keeps for its last resort and for the mill, by where it lies (CK-894). What it keeps in its own store and
     /// accounts is among its targets too.
-    pub(crate) grain: crate::food_plan::Kept,
+    pub grain: crate::food_plan::Kept,
 }
 
 /// The homes that were reckoned again after food had moved, and what has changed for them.
 #[derive(Debug, Default)]
-pub(crate) struct KeptAgain {
-    pub(crate) homes: Vec<usize>,
+pub struct KeptAgain {
+    /// The homes that were reckoned again.
+    pub homes: Vec<usize>,
     /// By home and grain, the units that it kept in its own store and accounts and those that it keeps now.
-    pub(crate) changes: Vec<(usize, usize, u64, u64)>,
+    pub changes: Vec<(usize, usize, u64, u64)>,
 }
 
 /// Every home's food at one moment, with what each can spare in the buildings.
@@ -289,7 +291,10 @@ impl PlaceFood {
     }
 
     /// Reads the place at live exchange, retaining first-pass mend plans for second sharing (`CK-834`).
-    pub(crate) fn now_for_exchange(
+    ///
+    /// # Errors
+    /// Returns an error for a place that does not fit the rules.
+    pub fn now_for_exchange(
         rules: &Rules,
         supply: &PlaceState,
         prices: &[u64],
@@ -316,7 +321,10 @@ impl PlaceFood {
     }
 
     /// Reads the homes against `lots`, retaining first-pass mend plans for live exchange (`CK-834`).
-    pub(crate) fn of_for_exchange(
+    ///
+    /// # Errors
+    /// Returns an error for a place that does not fit the rules.
+    pub fn of_for_exchange(
         rules: &Rules,
         supply: &PlaceState,
         taste: Option<&TasteSnapshot<'_>>,
@@ -330,7 +338,10 @@ impl PlaceFood {
     /// Reads the homes again after goods have moved at the place in the same noon, retaining first-pass
     /// mend plans for live exchange (`CK-834`). A home that has the food it had `then`, in the same lots,
     /// keeps its earlier reading with its plan.
-    pub(crate) fn again_for_exchange(
+    ///
+    /// # Errors
+    /// Returns an error for a place that does not fit the rules.
+    pub fn again_for_exchange(
         &self,
         rules: &Rules,
         supply: &PlaceState,
@@ -387,23 +398,36 @@ impl PlaceFood {
         self.home(pop).map(|home| !home.mends.is_empty())
     }
 
-    pub(crate) fn home(&self, pop: usize) -> Result<&HomeFood, DataError> {
+    /// The food of a home.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown home.
+    #[inline]
+    pub fn home(&self, pop: usize) -> Result<&HomeFood, DataError> {
         self.homes
             .get(pop)
             .ok_or_else(|| missing_data("market.pop".into(), "unknown pop"))
     }
 
-    pub(crate) fn lots(&self) -> &FoodLots {
+    /// The lots as they were divided.
+    #[must_use]
+    #[inline]
+    pub fn lots(&self) -> &FoodLots {
         &self.lots
     }
 
     /// The lots less all that has been taken out of the buildings since.
-    pub(crate) fn left(&self) -> &FoodLots {
+    #[must_use]
+    #[inline]
+    pub fn left(&self) -> &FoodLots {
         self.left.as_ref().unwrap_or(&self.lots)
     }
 
     /// See `BuildingParts::food_moved`, the only caller.
-    pub(crate) fn moved(
+    ///
+    /// # Errors
+    /// Returns an error for goods that were not there, or a place that does not fit the rules.
+    pub fn moved(
         &mut self,
         rules: &Rules,
         place: &PlaceState,
@@ -473,7 +497,11 @@ impl PlaceFood {
         Ok(kept)
     }
 
-    pub(crate) fn spare_with(
+    /// What a home can part with if its food were `home`, by building and good.
+    ///
+    /// # Errors
+    /// Returns an error for a home that does not fit the lots.
+    pub fn spare_with(
         &self,
         rules: &Rules,
         pop: usize,
@@ -483,12 +511,14 @@ impl PlaceFood {
     }
 
     /// How many homes the place has.
-    pub(crate) fn homes(&self) -> usize {
+    #[must_use]
+    pub fn homes(&self) -> usize {
         self.homes.len()
     }
 
     /// What a household can part with of a food in a building.
     #[must_use]
+    #[inline]
     pub fn spare(&self, building: usize, pop: usize, good: usize) -> u64 {
         self.spare.of(building, pop, good)
     }
@@ -530,7 +560,8 @@ impl PlaceFood {
 
     /// What all the owners together can part with of a food in a building.
     #[cfg(any(test, feature = "test-fixtures"))]
-    pub(crate) fn offered(&self, building: usize, good: usize) -> u128 {
+    #[must_use]
+    pub fn offered(&self, building: usize, good: usize) -> u128 {
         (0..self.homes.len())
             .map(|pop| u128::from(self.spare(building, pop, good)))
             .sum()
@@ -538,13 +569,17 @@ impl PlaceFood {
 }
 
 /// The food that the homes of a place had when it was read.
-pub(crate) struct FoodThen {
+pub struct FoodThen {
     /// Units by household and good in its own store and accounts.
     held: Vec<Vec<u128>>,
 }
 
 impl FoodThen {
-    pub(crate) fn of(rules: &Rules, supply: &PlaceState) -> Result<Self, DataError> {
+    /// What the homes of a place hold of each food now.
+    ///
+    /// # Errors
+    /// Returns an error for a place that does not fit the rules.
+    pub fn of(rules: &Rules, supply: &PlaceState) -> Result<Self, DataError> {
         let goods = rules.goods.iter().enumerate();
         let foods: Vec<usize> = goods
             .filter(|row| row.1.food_value() > 0)

@@ -687,6 +687,12 @@ GUARDS_CORE: tuple[Guard, ...] = (
             "opening_jobs",
         )
     ),
+    # CK-919: the orders for comforts are tested with the market, and start from the shipped rules.
+    Guard(
+        "crates/economy-market/src/lower_tests/comfort_orders.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
     *(
         Guard(
             f"crates/economy/src/fixtures/{topic}.rs",

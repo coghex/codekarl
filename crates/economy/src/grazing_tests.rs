@@ -1,52 +1,8 @@
 //! Tests of the day's grass (CK-886).
 
 use super::*;
+pub(crate) use crate::fixtures::open_feed::{place_with, species};
 use crate::{fixtures, herd_condition::Condition};
-
-/// A farm of the first household, with these levels on their ground and these animals. Its pasture is all alike.
-pub(crate) fn place_with(levels: &[(&str, &str)], heads: &[(&str, u64)]) -> (Rules, PlaceState) {
-    let rules = fixtures::shipped();
-    let mut place = fixtures::place(&rules, 2);
-    let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
-    crate::swap_tests::own(&mut place, farm, 0, 1);
-    place.buildings.retain(|building| building.kind == "farm");
-    let kind = rules
-        .buildings
-        .iter()
-        .find(|kind| kind.id == "farm")
-        .unwrap();
-    let building = &mut place.buildings[0];
-    building.method_levels = vec![0; kind.methods.len()];
-    let method = |id: &str| {
-        kind.methods
-            .iter()
-            .position(|method| method.id == id)
-            .unwrap()
-    };
-    for (level, _) in levels {
-        building.method_levels[method(level)] += 1;
-    }
-    crate::tests::sync_levels(&rules, building);
-    let mut left = levels.to_vec();
-    for record in &mut building.level_records {
-        let id = &kind.methods[record.method as usize].id;
-        let at = left.iter().position(|(level, _)| level == id).unwrap();
-        record.ground = Some(left.remove(at).1.to_owned());
-    }
-    building.herds = vec![0; rules.herd_species.len()];
-    for &(animal, count) in heads {
-        building.herds[species(&rules, animal)] = count;
-    }
-    (rules, place)
-}
-
-pub(crate) fn species(rules: &Rules, animal: &str) -> usize {
-    rules
-        .herd_species
-        .iter()
-        .position(|species| species.animal == animal)
-        .unwrap()
-}
 
 /// What the first building's animals find in July, when the season leaves all, and `open_pm` of the pasture lies open.
 fn found(rules: &Rules, place: &PlaceState, month: u8, open_pm: u16) -> Vec<ExactRatio> {

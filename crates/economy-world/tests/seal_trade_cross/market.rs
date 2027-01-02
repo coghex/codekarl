@@ -1,6 +1,6 @@
 //! The noon market with a visiting trader.
 
-pub(crate) use ck_economy::internal::opening::market::run_opening_market;
+pub(crate) use ck_economy_market::internal::market::run_opening_market;
 
 mod caravans;
 mod ck474_barred;

@@ -3,8 +3,9 @@
 use super::*;
 use ck_economy::internal::opening::monthly_recipe_projection;
 use ck_economy::internal::spoilage::spoil_place;
-use ck_economy::internal::testing::{cached_plan, run_daily_swaps};
-use ck_economy_world::fixtures::swaps::{hunger_rules, position};
+use ck_economy::internal::testing::cached_plan;
+use ck_economy_market::internal::testing::run_daily_swaps;
+use ck_economy_world::fixtures::{position, swaps::hunger_rules};
 
 // ---------------------------------------------------------------- the exchange in the day
 

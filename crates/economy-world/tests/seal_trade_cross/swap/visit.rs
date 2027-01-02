@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use ck_economy::internal::testing::{NoonFlow, NoonPlace, noon_visits, run_noon_exchange};
+use ck_economy_market::internal::testing::{NoonFlow, NoonPlace, noon_visits, run_noon_exchange};
 
 use crate::TradeOrders as _;
 use crate::common::tick;
@@ -54,7 +54,8 @@ fn ck462_visitor_introduces_a_trial_comfort_good_to_the_price_step_and_exchange(
         .iter()
         .map(|place| place.market.clone())
         .collect();
-    crate::good_market::advance_markets(&rules, &state, &mut markets, now).unwrap();
+    ck_economy_market::internal::good_market::advance_markets(&rules, &state, &mut markets, now)
+        .unwrap();
     for (place, market) in state.places.iter_mut().zip(markets) {
         place.market = market;
     }

@@ -467,7 +467,10 @@ pub(crate) fn cached_plan_arc(
 
 /// Shared reference to the cached planner result for an explicit building view (e.g. a single
 /// lock-masked [`crate::BuildingState`] without cloning the whole [`crate::PlaceState`]).
-pub(crate) fn cached_plan_arc_for_building(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn cached_plan_arc_for_building(
     rules: &Rules,
     place: &crate::PlaceState,
     building: &crate::BuildingState,
@@ -517,7 +520,10 @@ pub(crate) fn cached_plan_arc_for_building(
 }
 
 /// Every good that a recipe of the building's standing levels takes, containers left out (CK-687).
-pub(crate) fn workshop_materials(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn workshop_materials(
     rules: &Rules,
     place: &crate::PlaceState,
     index: usize,
@@ -543,7 +549,10 @@ pub(crate) fn workshop_materials(
 }
 
 /// Every good that a recipe of the building's standing levels takes or is packed in (CK-782).
-pub(crate) fn recipe_supplies(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn recipe_supplies(
     rules: &Rules,
     place: &crate::PlaceState,
     index: usize,
@@ -1085,7 +1094,7 @@ pub struct StockPlan {
 
 mod allocation;
 mod fill;
-mod planning;
+pub(crate) mod planning;
 pub(crate) mod recipe_month;
 pub(crate) mod reserve;
 pub(crate) mod targets;
@@ -1094,15 +1103,14 @@ mod walk;
 use planning::building_members;
 pub(crate) use planning::credit_repair_reserve;
 use planning::grouped_plan;
-pub(crate) use planning::keeps_a_year;
-pub(crate) use planning::month_of_work_tools;
 use planning::order_lots;
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) use planning::plan_order_view_with_reserve;
 pub use planning::plan_stock;
 use planning::repair_daily_use;
+#[cfg(test)]
 pub(crate) use planning::repairs_first;
 use planning::units_alone;
-pub(crate) use planning::work_tool;
 
 pub(crate) use walk::Claims;
 pub use walk::Walked;
@@ -1123,6 +1131,58 @@ pub use allocation::forecast_draw;
 pub use allocation::order;
 pub use allocation::target_cap;
 pub(crate) use allocation::target_cap_bounded;
+
+/// What a building sets aside and wants to buy, before anyone's budget or its own room limits it, or nothing for one that does not
+/// stand.
+/// The building's `view` is left as the stock those wants were planned from.
+///
+/// # Errors
+/// Returns an error for a building or a stock that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn building_plan(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    view: &mut crate::PlaceState,
+    index: usize,
+    prices: &[u64],
+) -> Result<Option<StockPlan>, DataError> {
+    let building = &place.buildings[index];
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == building.kind)
+        .ok_or_else(|| missing_data("supply.orders".into(), "unknown building"))?;
+    if crate::building_condition::standing_units(definition, building)
+        .map_err(|problem| missing_data("supply.orders".into(), problem))?
+        == 0
+    {
+        return Ok(None);
+    }
+    if let Some(communal) = view.buildings[index]
+        .storehouse_accounts
+        .as_ref()
+        .map(|accounts| accounts.communal.clone())
+    {
+        view.buildings[index].stock = communal;
+    }
+    credit_repair_reserve(rules, &mut view.buildings[index], building)?;
+    let plan = if building
+        .condition
+        .repair_reserve
+        .contains_key(&crate::building_condition::RepairSource::Building)
+    {
+        plan_order_view_with_reserve(
+            rules,
+            &view.buildings[index],
+            building,
+            view.supply_year,
+            prices,
+        )?
+    } else {
+        cached_plan(rules, view, index, prices, "supply.orders")?
+    };
+    Ok(Some(plan))
+}
 
 #[cfg(any(test, feature = "test-fixtures"))]
 #[cfg_attr(

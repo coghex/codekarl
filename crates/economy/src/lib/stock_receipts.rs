@@ -53,13 +53,21 @@ impl HomeSize {
     }
 
     /// The room that the home's store has for anything but `stock`, which lies in it with the opened feed.
-    pub(super) fn free_ml(self, rules: &Rules, stock: &[u64]) -> Result<u128, DataError> {
+    ///
+    /// # Errors
+    /// Returns an error when an amount is too large to count.
+    #[inline]
+    pub fn free_ml(self, rules: &Rules, stock: &[u64]) -> Result<u128, DataError> {
         let (_, capacity) = pop_store_limits(rules, self.people, 0)?;
         Ok(capacity.saturating_sub(self.used_ml(rules, stock)?))
     }
 
     /// The room that `stock` takes in the home's store together with the opened feed.
-    pub(super) fn used_ml(self, rules: &Rules, stock: &[u64]) -> Result<u128, DataError> {
+    ///
+    /// # Errors
+    /// Returns an error when an amount is too large to count.
+    #[inline]
+    pub fn used_ml(self, rules: &Rules, stock: &[u64]) -> Result<u128, DataError> {
         Ok(super::volume_used(rules, stock, None)? + self.open_ml)
     }
 }
@@ -224,7 +232,10 @@ fn stock_with_held_room<'a>(
 }
 
 /// The units of a good that an ordinary building's store would take now from outside, as `receive_building` takes them.
-pub(super) fn receipt_room(
+///
+/// # Errors
+/// Returns an error for a store that does not fit the rules.
+pub fn receipt_room(
     rules: &Rules,
     building: &BuildingState,
     good: usize,

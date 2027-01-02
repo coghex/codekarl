@@ -69,9 +69,9 @@ pub struct ComfortGroup {
     /// What the household keeps.
     pub(crate) store: u128,
     /// Every member with what a unit supplies, in the order they are burned at the day's prices.
-    pub(crate) members: Vec<(usize, u128)>,
+    pub members: Vec<(usize, u128)>,
     /// The member that is ordered: the first its culture knows.
-    pub(crate) chosen: Option<usize>,
+    pub chosen: Option<usize>,
 }
 
 impl ComfortGroup {
@@ -82,11 +82,16 @@ impl ComfortGroup {
     }
 
     /// The store in whole units of a member.
-    pub(crate) fn store_units(&self, good: usize) -> Option<u128> {
+    #[must_use]
+    #[inline]
+    pub fn store_units(&self, good: usize) -> Option<u128> {
         self.supply(good).map(|supply| self.store.div_ceil(supply))
     }
 
     /// What the household holds of the class: its home and its own storehouse account, locked units included.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown home.
     pub fn held(&self, place: &PlaceState, pop: usize) -> Result<u128, DataError> {
         self.members
             .iter()
@@ -99,6 +104,9 @@ impl ComfortGroup {
     }
 
     /// The first `near_pm` thousandths of the store.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown home.
     pub fn near(&self, near_pm: u16) -> Result<u128, DataError> {
         Ok(self
             .store
@@ -108,7 +116,10 @@ impl ComfortGroup {
     }
 
     /// Whole units of the chosen member that fill the store's first `near_pm` thousandths, and those that fill the whole store.
-    pub(crate) fn lack(&self, held: u128, near_pm: u16) -> Result<(u128, u128), DataError> {
+    ///
+    /// # Errors
+    /// Returns an error when an amount is too large to count.
+    pub fn lack(&self, held: u128, near_pm: u16) -> Result<(u128, u128), DataError> {
         let Some(supply) = self.chosen.and_then(|good| self.supply(good)) else {
             return Ok((0, 0));
         };
@@ -136,12 +147,16 @@ impl ComfortGroup {
 
 /// The group a good belongs to among a household's.
 #[must_use]
+#[inline]
 pub fn group_of(groups: &[ComfortGroup], good: usize) -> Option<&ComfortGroup> {
     groups.iter().find(|group| group.supply(good).is_some())
 }
 
 /// Caps what heat lets a household offer of a fuel that is also a listed comfort at what it holds beyond the store.
-pub(crate) fn cap_spare(
+///
+/// # Errors
+/// Returns an error for a place that does not fit the rules.
+pub fn cap_spare(
     groups: &[ComfortGroup],
     place: &PlaceState,
     pop: usize,

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::{good, rules};
-use crate::{PlaceState, Rules, swap::pop_position};
+use crate::Rules;
 
 /// The profiles of the hunger cases: every pop eats fish alone, and wants herbs and beeswax for comfort, so a pop's days of food are
 /// its pounds of fish over ten (six people need 600 centi a day, a pound of fish gives 60).
@@ -35,10 +35,4 @@ pub fn hunger_rules() -> Rules {
     }
     rules.validate("fixture").unwrap();
     rules
-}
-
-/// What a home can part with of a good, and what it wants of it.
-pub fn position(rules: &Rules, place: &PlaceState, pop: usize, id: &str) -> (u128, u128) {
-    let found = pop_position(rules, place, pop, good(rules, id)).unwrap();
-    (found.spare, found.want)
 }

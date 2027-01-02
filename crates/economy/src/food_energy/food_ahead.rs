@@ -21,7 +21,8 @@ const LEAST_DAYS_TO_HARVEST: u64 = 183;
 
 /// The days of food that a family keeps when it pays with food for tools: those to the end of the harvest month, but never fewer than half a
 /// year (CK-833).
-pub(crate) fn days_to_harvest(rules: &crate::Rules, date: Date) -> Option<u64> {
+#[must_use]
+pub fn days_to_harvest(rules: &crate::Rules, date: Date) -> Option<u64> {
     let (harvest, year) = harvest_month_end(rules, date)?;
     Some(harvest.clamp(LEAST_DAYS_TO_HARVEST, year))
 }

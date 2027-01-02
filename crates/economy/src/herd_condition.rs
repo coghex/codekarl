@@ -842,7 +842,10 @@ impl Group<'_> {
 
 /// Animals that starved as they joined others on a movement count as lost at the place, and to the pop that received them if it lives
 /// there. The day's own hunger and the payday's are in the production ledger instead.
-pub(crate) fn record_starved(
+///
+/// # Errors
+/// Returns an error when an amount is too large to count.
+pub fn record_starved(
     rules: &Rules,
     place: &mut crate::PlaceState,
     pop: Option<usize>,

@@ -17,6 +17,7 @@ use ck_economy::internal::{
     food_lots,
     testing::*,
 };
+use ck_economy_market::internal::testing::*;
 use ck_economy_trade::internal::trade;
 use ck_economy_world::fixtures;
 use ck_economy_world::fixtures as swap_tests;

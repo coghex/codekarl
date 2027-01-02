@@ -29,10 +29,10 @@ use ck_economy_trade::{
 
 // lower modules
 use ck_economy::internal::opening::{
-    building_records, fresh_food, herd, land_claims, market, meal_energy, opening_hands,
-    ownership_shares, population_moves, salting, start_formulas, storage_capacity, to_order,
-    wage_offers,
+    building_records, fresh_food, herd, land_claims, meal_energy, opening_hands, ownership_shares,
+    population_moves, salting, start_formulas, storage_capacity, to_order, wage_offers,
 };
+use ck_economy_market::internal::{market, market_prices::update_daily_prices_selected};
 use ck_sim::{Date, days_in_month};
 use std::collections::BTreeMap;
 
@@ -41,8 +41,9 @@ use ck_economy::internal::testing::*;
 #[cfg(test)]
 use ck_economy::internal::{
     manager_factor, pool_staffing, storage_keeper_claims_with_days, total_stored_goods,
-    update_daily_prices_at,
 };
+#[cfg(test)]
+use ck_economy_market::internal::{market_prices::update_daily_prices_at, testing::*};
 #[cfg(test)]
 use ck_economy_opening_replay::OPENING_STOCKS_RULE_VERSION;
 #[cfg(test)]
@@ -75,9 +76,7 @@ mod expedition {
     pub(crate) use ck_economy_trade::internal::expedition::*;
 }
 mod swap {
-    pub(crate) use ck_economy::internal::opening::swap::*;
-    #[cfg(test)]
-    pub(crate) use ck_economy::internal::testing::run_noon_exchange;
+    pub(crate) use ck_economy_market::internal::swap::*;
 }
 mod trade {
     pub(crate) use ck_economy::internal::opening::trade::*;
@@ -94,6 +93,7 @@ mod fuel {
 }
 mod good_market {
     pub(crate) use ck_economy::good_market::*;
+    pub(crate) use ck_economy_market::internal::good_market::*;
 }
 mod opening_replay {
     pub(crate) use ck_economy_opening_replay::internal::*;

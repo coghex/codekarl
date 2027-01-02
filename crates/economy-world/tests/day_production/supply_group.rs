@@ -1,10 +1,10 @@
 //! Whole-day supply group test (moved from `ck-economy` in CK-924).
 
 use ck_economy::internal::opening::groups;
-use ck_economy::internal::opening::swap::trader_view_with_taste;
 use ck_economy::internal::testing::{
     cached_plan, supply_group_plan, supply_group_preferred_is_single_good,
 };
+use ck_economy_market::internal::swap::trader_view_with_taste;
 use ck_sim::exact_ratio::ExactRatio;
 
 use super::*;

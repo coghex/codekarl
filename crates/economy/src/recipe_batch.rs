@@ -38,7 +38,7 @@ pub struct RecipePlan {
 ///
 /// # Errors
 /// Returns an error for an unknown good.
-pub(crate) fn makes(rules: &Rules, recipe: &crate::Recipe) -> Result<Vec<usize>, DataError> {
+pub fn makes(rules: &Rules, recipe: &crate::Recipe) -> Result<Vec<usize>, DataError> {
     let outputs = recipe.outputs_milli.keys();
     let products = &recipe.physical_byproducts;
     let mut goods = outputs

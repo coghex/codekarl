@@ -22,6 +22,10 @@ use super::{
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod boat_camp;
 #[cfg(any(test, feature = "test-fixtures"))]
+pub mod craft_shops;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod culture_arrivals;
+#[cfg(any(test, feature = "test-fixtures"))]
 pub mod dairy;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod death_hours;
@@ -41,6 +45,14 @@ pub mod food_records;
 pub mod fuel_homes;
 #[cfg(any(test, feature = "test-fixtures"))]
 mod ground;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod hearths;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod inland;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod open_feed;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod tallow_homes;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use ground::{oats_only, pasture_and_bog, rules_without_farm_upkeep, two_fields};
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -75,8 +87,6 @@ pub use places::{
     account, add_building, building_state, capacity, cattle_farm, head, hire_kinds, leave_nobody,
     own, small, stock, storehouse,
 };
-#[cfg(any(test, feature = "test-fixtures"))]
-pub mod own_shops;
 #[cfg(any(test, feature = "test-fixtures"))]
 mod production;
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -305,76 +315,6 @@ pub fn noon(year: u16, month: u8, day: u8) -> ck_sim::Date {
 
 pub fn good(rules: &Rules, id: &str) -> usize {
     rules.goods.iter().position(|item| item.id == id).unwrap()
-}
-
-/// Compare cultured opening orders and moved member prices with the pre-culture baseline at every place.
-#[cfg(any(test, feature = "test-fixtures"))]
-pub fn assert_ck462_shipped_opening_parity(rules: &Rules, state: &EconomyState, now: u64) {
-    let mut markets: Vec<_> = state
-        .places
-        .iter()
-        .map(|place| place.market.clone())
-        .collect();
-    crate::good_market::advance_markets(rules, state, &mut markets, now).unwrap();
-    for (place, market) in state.places.iter().zip(markets) {
-        for pop in &place.pops {
-            assert!(
-                state.culture_goods[&pop.culture]
-                    .iter()
-                    .all(|entry| entry.known),
-                "{}: {} knows every shipped good",
-                place.id,
-                pop.culture
-            );
-        }
-        let present = market.day_presence(rules.goods.len()).unwrap();
-        let taste = crate::TasteSnapshot {
-            cultures: &state.culture_goods,
-            present: &present,
-            latitude_e4: None,
-        };
-        let baseline = crate::daily_market_orders(rules, place).unwrap();
-        let actual = crate::daily_market_orders_with_taste(rules, place, Some(&taste)).unwrap();
-        let mut moved = market.clone();
-        crate::good_market::step_prices(rules, &mut moved, &actual).unwrap();
-        for (&key, entry) in &market.0 {
-            let index = usize::try_from(key).unwrap();
-            assert_eq!(
-                (actual.buy_units[index], actual.sell_units[index]),
-                (baseline.buy_units[index], baseline.sell_units[index]),
-                "{} / {} orders",
-                place.id,
-                rules.goods[index].id
-            );
-            let good = &rules.goods[index];
-            let buy = crate::value_at_price(baseline.buy_units[index], entry.price_milli).unwrap();
-            let sell =
-                crate::value_at_price(baseline.sell_units[index], entry.price_milli).unwrap();
-            let target = if buy == 0 && sell == 0 {
-                entry.price_milli
-            } else {
-                crate::target_price(good.base_price, buy, sell, rules.price_k_pm).unwrap()
-            };
-            let mut carry = entry.drift_carry;
-            let expected = crate::drift_value(
-                i64::try_from(entry.price_milli).unwrap(),
-                i64::try_from(target).unwrap(),
-                100,
-                1000,
-                &mut carry,
-                1,
-                i64::try_from(good.base_price * 5000).unwrap(),
-            )
-            .unwrap();
-            assert_eq!(
-                moved.0[&key].price_milli,
-                u64::try_from(expected).unwrap(),
-                "{} / {} price",
-                place.id,
-                good.id
-            );
-        }
-    }
 }
 
 /// The shipped rules with every pop kind on one diet and comfort profile, so each pop has a target for oats, barley, fish and honey
@@ -1042,7 +982,7 @@ pub fn building_wants(
     building: usize,
 ) -> crate::supply::StockPlan {
     let mut view = place.clone();
-    crate::budget::building_plan(rules, place, &mut view, building, &place.prices_milli)
+    crate::supply::building_plan(rules, place, &mut view, building, &place.prices_milli)
         .unwrap()
         .unwrap()
 }
@@ -1075,8 +1015,8 @@ pub fn handles_short(rules: &Rules, place: &mut PlaceState, shop: usize, handles
 }
 
 /// Every household has its year of heat in turf and no wood.
-#[cfg(test)]
-pub(crate) fn warm_by_turf(rules: &Rules, place: &mut PlaceState) {
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn warm_by_turf(rules: &Rules, place: &mut PlaceState) {
     let [wood, turf] = ["hardwood", "peat"].map(|id| good(rules, id));
     let heat = rules.goods[turf].category_supplied("fuel", 1);
     for pop in 0..place.pops.len() {

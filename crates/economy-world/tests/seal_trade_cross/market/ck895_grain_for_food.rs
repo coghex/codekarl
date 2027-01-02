@@ -1,6 +1,7 @@
 //! Grain of the last resort for food, as the market itself has it after each deal (CK-895).
 
-use ck_economy::internal::testing::{NoonOutcome, fill_payment, kept_at, kept_for_food};
+use ck_economy::internal::testing::{kept_at, kept_for_food};
+use ck_economy_market::internal::testing::{NoonOutcome, fill_payment};
 
 use super::ck762_fuel_sale::merchant;
 use crate::contracts::PlaceEstateLocks;

@@ -533,15 +533,21 @@ fn ck462_direct_forecast_uses_the_saved_day_presence_for_trial_demand() {
         .collect();
     let wanted = vec![true; rules.goods.len()];
     let mut present = vec![false; rules.goods.len()];
-    state.places[1]
-        .market
-        .snapshot(&present, &wanted, &base, 365)
-        .unwrap();
+    ck_economy_market::internal::good_market::snapshot(
+        &mut state.places[1].market,
+        &present,
+        &wanted,
+        &base,
+        365,
+    )
+    .unwrap();
     present[barley] = true;
-    state.places[1]
-        .market
-        .enter_present(&present, &base)
-        .unwrap();
+    ck_economy_market::internal::good_market::enter_present(
+        &mut state.places[1].market,
+        &present,
+        &base,
+    )
+    .unwrap();
     state.places[1].market =
         crate::good_market::Market::from_bytes(&state.places[1].market.to_bytes().unwrap())
             .unwrap();
@@ -646,10 +652,14 @@ fn ck462_direct_forecast_uses_the_saved_day_presence_for_trial_demand() {
         0,
         "late presence is not in today's forecast"
     );
-    state.places[1]
-        .market
-        .snapshot(&present, &wanted, &base, 365)
-        .unwrap();
+    ck_economy_market::internal::good_market::snapshot(
+        &mut state.places[1].market,
+        &present,
+        &wanted,
+        &base,
+        365,
+    )
+    .unwrap();
     assert!(
         forecast(&state) > 0,
         "the next day's funded trial can pay for fish"

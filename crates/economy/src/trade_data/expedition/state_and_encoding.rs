@@ -687,12 +687,9 @@ impl Expedition {
         self.market_appended.fill(0);
     }
 
-    pub(crate) fn assigns_home_appending(
-        &self,
-        rules: &Rules,
-        bought: &[u64],
-        appended: &[u64],
-    ) -> bool {
+    /// Whether the vehicles can carry home what was `bought` with what was `appended`, on every way that the road home takes.
+    #[must_use]
+    pub fn assigns_home_appending(&self, rules: &Rules, bought: &[u64], appended: &[u64]) -> bool {
         let Some(cargo) = bought
             .iter()
             .zip(appended)
@@ -915,7 +912,10 @@ impl Expedition {
     }
 
     /// Turns it round at its destination: it goes back along the way home from its first leg, at the pace of the return load.
-    pub(crate) fn start_back(&mut self, rules: &Rules) -> Result<(), DataError> {
+    ///
+    /// # Errors
+    /// Returns an error for a road home that the rules do not allow.
+    pub fn start_back(&mut self, rules: &Rules) -> Result<(), DataError> {
         self.phase = Phase::Homeward;
         self.homeward_load.clone_from(&self.cargo);
         self.leg = 0;

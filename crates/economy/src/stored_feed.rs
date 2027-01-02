@@ -24,7 +24,7 @@ pub(crate) mod tests;
 pub use offer::{Eater, Home};
 use ration::Worth;
 pub(crate) use stores::{Reserved, live_free, take_free};
-pub use stores::{any, reserve};
+pub use stores::{Used, any, reserve};
 
 /// The class of the goods that animals eat.
 const CLASS: &str = "animal_feed";
@@ -447,7 +447,10 @@ pub(crate) type FedUnits = BTreeMap<u32, BTreeMap<u32, u64>>;
 
 /// What each owner of a building has of `free` units of a good there, by their `shares`. What animals ate this noon comes off the part of
 /// their owner alone.
-pub(crate) fn parts_of(
+///
+/// # Errors
+/// Names what does not fit.
+pub fn parts_of(
     building: &crate::BuildingState,
     good: usize,
     free: u128,

@@ -1,8 +1,7 @@
 //! What a home gives out of its store and its accounts (CK-831).
 
-use ck_economy::internal::testing::{
-    HomeParts, Kept, debit_storehouse, leave_parts, pay_out_of_home,
-};
+use ck_economy::internal::testing::{HomeParts, Kept, debit_storehouse, leave_parts};
+use ck_economy_market::internal::testing::pay_out_of_home;
 use ck_economy_world::fixtures::{account as credit, home_stores::Case, own};
 
 use crate::{

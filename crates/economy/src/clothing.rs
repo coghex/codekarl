@@ -195,7 +195,13 @@ pub fn holding_with_accounts(
 }
 
 /// Whole clothing goods that can be sold while retaining the target, dearest first.
-pub(super) fn spare(
+///
+/// # Errors
+/// Returns an error for prices or stock that do not fit the goods.
+///
+/// # Panics
+/// It does not in practice: what is sold is bounded by the stock.
+pub fn spare(
     rules: &crate::Rules,
     stock: &[u64],
     balance: u64,

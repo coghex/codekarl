@@ -336,7 +336,8 @@ pub(crate) fn hold_room(
 }
 
 /// The volume that held room takes in the store.
-pub(crate) fn held_ml(rules: &Rules, building: &BuildingState) -> u128 {
+#[must_use]
+pub fn held_ml(rules: &Rules, building: &BuildingState) -> u128 {
     building
         .recipe_state
         .held_room
@@ -349,7 +350,8 @@ pub(crate) fn held_ml(rules: &Rules, building: &BuildingState) -> u128 {
 }
 
 /// The units of `good` that held room counts as already in the store.
-pub(crate) fn held_units(building: &BuildingState, good: usize) -> u64 {
+#[must_use]
+pub fn held_units(building: &BuildingState, good: usize) -> u64 {
     u32::try_from(good)
         .ok()
         .and_then(|good| building.recipe_state.held_room.get(&good).copied())
