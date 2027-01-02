@@ -403,9 +403,23 @@ impl FoodAhead {
     }
 
     /// All the cargo that comes within the view.
+    ///
+    /// # Panics
+    /// Panics if the forecast series is empty or its cargo total overflows `u128`.
     #[cfg(test)]
     pub(crate) fn cargo(&self) -> u128 {
         u128::try_from(self.points.last().unwrap().cargo).unwrap()
+    }
+
+    /// Returns total inbound cargo in the forecast series for integration tests.
+    ///
+    /// # Panics
+    /// Panics if the forecast series is empty or its cargo total overflows `u128`.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub fn test_cargo(&self) -> u128 {
+        u128::try_from(self.points.last().expect("non-empty forecast series").cargo)
+            .expect("cargo total fits in u128")
     }
 
     /// One day a year on, with nothing coming but this cargo.

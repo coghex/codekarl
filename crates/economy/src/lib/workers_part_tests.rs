@@ -2,12 +2,12 @@
 
 use super::*;
 use crate::{
-    DailyConsumptionLedger, EconomyState,
+    DailyConsumptionLedger,
     contracts::{ContractBook, EstateHold, Resource},
     evening_keeping::{EveningWork, work_left, work_place},
     fixtures,
     food_energy::{FoodHistory, plate::Foods, supper::Table},
-    run_noon_economy, run_supper, run_trade_hour, swap_tests, tests as support, total_stored_goods,
+    swap_tests, tests as support, total_stored_goods,
 };
 
 #[path = "workers_part_tests/paths.rs"]
@@ -856,18 +856,6 @@ fn the_records_have_each_food_on_its_day_and_once() {
     assert_eq!(records(&farm), [expected.clone(), expected]);
 }
 
-fn world(farm: Farm) -> (Rules, EconomyState) {
-    let mut place = farm.place;
-    for (index, pop) in place.pops.iter_mut().enumerate() {
-        pop.id = ck_sim::pop_id(index as u64 + 1);
-    }
-    place.pops.truncate(2);
-    for building in &mut place.buildings {
-        building.employment.truncate(2);
-    }
-    (farm.rules, fixtures::world(vec![place]))
-}
-
 fn reloaded(part: &WorkersPart) -> WorkersPart {
     let mut bytes = Vec::new();
     part.encode(&mut bytes).unwrap();
@@ -897,64 +885,6 @@ fn a_building_loads_as_it_was_after_its_last_draw_has_left() {
     gone(&farm.place);
     lapsed.restore(&mut farm.place, HANDS);
     assert_eq!(farm.place, before);
-}
-
-/// Whole days up to the payday of 1 July, saved and read again each evening. The hands catch fish, and a curer works what is left of it.
-#[test]
-fn a_month_of_whole_days_keeps_the_part_within_the_store_and_the_wages() {
-    let stock = [("oats", 200), ("sea_salt", 50), ("hardwood", 500)];
-    let diet = [("oats", 650), ("fish", 350)];
-    let mut farm = Farm::new(&diet, &["mixed_farming", "fish_curing"], &stock);
-    let all_year = farm.rules.seasons["stone"].clone();
-    farm.rules.seasons.insert("white_fish".into(), all_year);
-    let making = method(&farm.rules, "mixed_farming");
-    let mut kinds = farm.rules.buildings.iter_mut();
-    let kind = kinds.find(|kind| kind.id == "farm");
-    let making = &mut kind.unwrap().methods[making];
-    making.producer = Some("peasant_labour".into());
-    making.annual_output = BTreeMap::from([("white_fish".into(), 10_950)]);
-    making.made_by.clear();
-    making.byproducts.clear();
-    making.weight_byproducts.clear();
-    let job = crate::Employment {
-        workers: 5,
-        jobs: BTreeMap::from([("peasant_labour".to_owned(), 5)]),
-        ..crate::Employment::default()
-    };
-    farm.place.buildings[0].employment[HANDS] = job.clone();
-    farm.place.pops[HANDS].employment[0] = job;
-    support::prepare_test_people(&mut farm.place);
-    let offers = &mut farm.place.buildings[0].wage_offers;
-    offers.insert("peasant_labour".into(), 100_000);
-    support::sync_levels(&farm.rules, &mut farm.place.buildings[0]);
-    let (fish, slot) = (farm.good("white_fish"), u32::try_from(HANDS).unwrap());
-    let (rules, mut state) = world(farm);
-    let mut drew = 0;
-    for day in 25..=31 {
-        let (month, day) = if day > 30 { (7, day - 30) } else { (6, day) };
-        run_noon_economy(&rules, &mut state, at(month, day, 12)).unwrap();
-        let part = state.places[0].buildings[0].workers_part.clone();
-        if month == 7 {
-            // Payday took what they drew off the claim, and the month begins with the first day's make.
-            assert!(!part.drawn.contains_key(&slot));
-            break;
-        }
-        assert!(part.foods[&u32::try_from(fish).unwrap()].units > 0);
-        for hour in 12..18 {
-            run_trade_hour(&rules, &mut state, at(month, day, hour)).unwrap();
-        }
-        run_supper(&rules, &mut state, at(month, day, 18), &BTreeMap::new()).unwrap();
-        let building = &state.places[0].buildings[0];
-        assert!(building.workers_part.valid_for(&building.stock, 2));
-        let now = building.workers_part.drawn.get(&slot).copied().unwrap_or(0);
-        assert!(now >= drew);
-        drew = now;
-        let crew = Crew::of(&state.places[0], 0, at(month, day, 18)).unwrap();
-        assert!(crew.unwrap().balances[HANDS] < 1_000_000);
-        crate::trade::validate_trade_state(&rules, &state).unwrap();
-        assert_eq!(reloaded(&building.workers_part), building.workers_part);
-    }
-    assert!(drew > 0);
 }
 
 #[test]

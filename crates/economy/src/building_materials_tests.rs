@@ -5,11 +5,7 @@
 
 use std::path::Path;
 
-use super::fixtures::production_fixture;
-use super::tests::{
-    farm_with, flatten_pasture, level, set_monastery_staffing, shipped_production_fixture,
-    stock_fixture_upkeep, sync_levels, two_method_staffing_fixture,
-};
+use super::tests::{flatten_pasture, shipped_production_fixture};
 use super::*;
 
 fn shipped() -> Rules {
@@ -20,19 +16,9 @@ fn shipped() -> Rules {
     rules
 }
 
-fn at(month: u8) -> Date {
-    Date {
-        year: 768,
-        month,
-        day: 1,
-        hour: 12,
-    }
-}
-
 fn good_at(rules: &Rules, id: &str) -> usize {
     rules.goods.iter().position(|good| good.id == id).unwrap()
 }
 
-mod harvest;
 mod wood_fuels;
 mod workshops;

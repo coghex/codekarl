@@ -95,11 +95,11 @@ pub use noon_stage::MatchPolicy;
 pub use noon_stage::Offer;
 pub use noon_stage::match_in_world;
 pub use noon_stage::run_noon_stage;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) use noon_stage::run_noon_stage_owned;
 #[cfg(test)]
 pub(crate) use noon_stage::run_noon_stage_traced;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) use noon_stage::run_noon_stage_traced_with_stages;
 
 pub use schedules::Period;

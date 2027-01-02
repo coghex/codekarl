@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     PlaceState,
     daily_production::HoldSplit,
-    fixtures::{building_wants, good, place, run_day_on, shipped, world},
+    fixtures::{building_wants, good, place, shipped, world},
     swap_tests, tests as support,
 };
 
@@ -364,50 +364,6 @@ fn a_mill_that_rests_keeps_what_it_has_begun_and_one_that_is_gone_loses_it() {
 }
 
 #[test]
-fn a_whole_day_puts_the_bags_and_sacks_in_the_store_and_a_poor_mill_is_slower() {
-    // By the building's condition and its iron tools, the bushels ground.
-    let ground = |condition: u32, iron: u64| {
-        let mut mill = Mill::new(&[("barley", 40), ("stone", 1)]);
-        // The people need no grain of the farm's.
-        for id in ["oats", "white_fish", "butter"] {
-            mill.place.pops[0].stock[good(&mill.rules, id)] = 100_000;
-        }
-        mill.place.buildings[0].condition.value = condition;
-        mill.place.buildings[0].stock[good(&mill.rules, "iron_tools")] = iron;
-        mill.wants(&[(BARLEY_BAGS, Some(0), 100)]);
-        let (barley, husks) = (mill.key(BARLEY_BAGS), mill.key("husks"));
-        let mut state = world(vec![mill.place.clone()]);
-        let date = ck_sim::Date {
-            year: 768,
-            month: 6,
-            day: 2,
-            hour: 12,
-        };
-        let land = crate::LandCounts::default();
-        let ledger = run_day_on(&mill.rules, &mut state, date, &land).unwrap();
-        let recipes = &state.places[0].buildings[0].recipe_state;
-        // The day is over, and with it its orders. Only the bag that is begun is kept.
-        assert!(recipes.to_order.finished.is_empty() && recipes.to_order.orders.is_empty());
-        let bags = ledger.produced[barley as usize];
-        let begun = recipes.to_order.begun(barley, Some(0)).unwrap();
-        let bushels = (ExactRatio::from(bags) + begun) / ExactRatio::from(5_u64);
-        // Each bushel leaves 700 thousandths of a sack.
-        let part = recipes.output_milli.get("husks").copied().unwrap_or(0);
-        let part =
-            ExactRatio::from(part) + fraction_value(recipes.output_fractions.get("husks")).unwrap();
-        let sacks = ExactRatio::from(ledger.produced[husks as usize] * 1000) + part;
-        assert_eq!(sacks, &bushels * ExactRatio::from(700_u64));
-        bushels
-    };
-    let good_mill = ground(100_000, 0);
-    assert!(good_mill > ExactRatio::ZERO);
-    // Iron makes the quern no faster.
-    assert_eq!(ground(100_000, 10), good_mill);
-    assert_eq!(ground(60_000, 0), good_mill);
-    assert_eq!(ground(30_000, 0), good_mill / ExactRatio::from(2_u64));
-}
-
-#[test]
 fn a_miller_wears_no_iron_and_the_weaver_beside_one_as_much_as_before() {
     // By method, the thousandths of a tool worn in a year, and what the farm wants to buy.
     let year = |methods: &[&str]| {
@@ -530,55 +486,6 @@ fn a_saved_part_of_a_bag_has_to_fit_the_rules() {
     }
     mill.state().to_order.unfinished = BTreeMap::from([(flour, BTreeMap::new())]);
     assert!(!valid(&mill.rules, &definition, &mill.place.buildings[0]));
-}
-
-/// A day at a mill with a bag that is nine tenths done, and with grain and stone that are already paid for. The farm's own store has no room
-/// for a bag. Gives the bags made, and whether the mill's work and materials are as they were.
-fn a_day_with_a_nearly_whole_bag(home_is_full: bool, recipient: Option<u32>) -> (u64, bool) {
-    let mut mill = Mill::with(shipped(), &[("barley", 1), ("stone", 1)]);
-    let barley = mill.key(BARLEY_BAGS);
-    mill.place.buildings[0].stock[barley as usize] = 0;
-    // Something was ground before, so that grain and stone are open.
-    mill.wants(&[(BARLEY_BAGS, recipient, 1)]);
-    let mut roomy = Mill::new(&[("barley", 1), ("stone", 1)]);
-    roomy.wants(&[(BARLEY_BAGS, recipient, 1)]);
-    assert!(roomy.grinds(days(9 * 218, 10 * 1000)).is_empty());
-    mill.place.buildings[0].clone_from(&roomy.place.buildings[0]);
-    if home_is_full {
-        let people = mill.place.pops[0].workers + mill.place.pops[0].dependents;
-        let limit = mill.rules.goods[barley as usize].pop_limit_milli * people / 1000;
-        // More than the limit, for some of it spoils before noon.
-        mill.place.pops[0].stock[barley as usize] = limit * 2;
-    }
-    mill.wants(&[(BARLEY_BAGS, recipient, 1)]);
-    let before = mill.place.buildings[0].recipe_state.clone();
-    let store = mill.place.buildings[0].stock.clone();
-    let mut state = world(vec![mill.place.clone()]);
-    let date = ck_sim::Date {
-        year: 768,
-        month: 6,
-        day: 2,
-        hour: 12,
-    };
-    let land = crate::LandCounts::default();
-    let ledger = run_day_on(&mill.rules, &mut state, date, &land).unwrap();
-    let building = &state.places[0].buildings[0];
-    let after = &building.recipe_state;
-    let untouched = after.monthly_inputs == before.monthly_inputs
-        && after.pantry_milli == before.pantry_milli
-        && after.to_order.unfinished == before.to_order.unfinished
-        && after.output_milli == before.output_milli
-        && building.stock == store;
-    (ledger.produced[barley as usize], untouched)
-}
-
-#[test]
-fn a_nearly_whole_bag_is_finished_only_where_there_is_room_for_it() {
-    // The home that ordered it has room, and then none.
-    assert_eq!(a_day_with_a_nearly_whole_bag(false, Some(0)), (1, false));
-    assert_eq!(a_day_with_a_nearly_whole_bag(true, Some(0)), (0, true));
-    // What is for sale has to fit in the farm's own store.
-    assert_eq!(a_day_with_a_nearly_whole_bag(false, None), (0, true));
 }
 
 /// The bags that two mills plan for the same home, which has room for three. The first has this much barley. With `cattle` both farms also
@@ -999,118 +906,6 @@ fn a_sack_of_husks_from_one_mill_takes_the_room_that_the_next_one_counted_on() {
     };
     assert_eq!(bags(false), (0, 1, 0));
     assert_eq!(bags(true), (1, 0, 200));
-}
-
-#[test]
-fn a_brewer_before_the_mill_does_not_take_the_room_for_a_bag_after_its_grain_is_used() {
-    // On a whole day. Both farms are the first home's, which has room for one bag. The brewer's store is full, so his ale goes there too.
-    let day = |orders: bool| {
-        let mut mill = brewery(&[]);
-        let key = mill.key(BARLEY_BAGS);
-        let [husks, ale] = ["husks", "ale"].map(|id| good(&mill.rules, id));
-        for good in &mut mill.rules.goods {
-            good.spoil_ppm = 0;
-        }
-        for (good, litres) in [(husks, 1), (key as usize, 8)] {
-            mill.rules.goods[good].volume_ml = litres * 1000;
-        }
-        for id in ["barley", "stone"] {
-            mill.state().pantry_milli.insert(id.into(), 1000);
-        }
-        mill.fill_store();
-        let (rules, place) = (&mill.rules, &mut mill.place);
-        let at = swap_tests::add_building(rules, place, "farm", 1);
-        swap_tests::own(place, at, 0, 1);
-        place.buildings[at] = place.buildings[0].clone();
-        staff(place, 0, &["peasant_labour"]);
-        staff(place, at, &["miller"]);
-        crate::fixtures::settle_the_rest(rules, place, &["ale", "husks", BARLEY_BAGS, OAT_BAGS]);
-        let pop = &mut place.pops[0];
-        pop.stock[ale] = 0;
-        let people = pop.workers + pop.dependents;
-        let takes = |stock: &[u64], id: usize| {
-            crate::stock_receipts::pop_store_accepts(rules, people, stock, id, u64::MAX).unwrap()
-        };
-        pop.stock[husks] = takes(&pop.stock, husks) - 8;
-        assert_eq!(takes(&pop.stock, key as usize), 1);
-        if orders {
-            place.buildings[at].recipe_state.to_order.orders = vec![Order {
-                good: key,
-                recipient: Some(0),
-                wanted: 1,
-                made: 0,
-            }];
-        }
-        let mut state = world(vec![place.clone()]);
-        let date = crate::fixtures::noon(768, 6, 2);
-        let land = crate::LandCounts::default();
-        let ledger = run_day_on(rules, &mut state, date, &land).unwrap();
-        let home = &state.places[0].pops[0].stock;
-        assert!(ledger.produced[ale] > 1);
-        (ledger.produced[key as usize], home[key as usize], home[ale])
-    };
-    // His ale would fill the room, and the bag comes before it.
-    assert_eq!(day(false), (0, 0, 1));
-    assert_eq!(day(true), (1, 1, 0));
-}
-
-#[test]
-fn two_mills_make_no_more_for_a_home_than_the_market_of_the_day_leaves_room_for() {
-    // The bags that mills with orders for so many make on a whole day for the second home, which has room for four in the morning. With
-    // `sale` the first home has cheese to sell, and the second buys some of it for oats. The mills are the first home's.
-    let day = |wants: &[u64], sale: bool| {
-        let mut mill = Mill::cramped(&[]);
-        let key = mill.key(BARLEY_BAGS);
-        let [oats, husks, cheese] = ["oats", "husks", "cow_cheese"].map(|id| good(&mill.rules, id));
-        // Only what is made, bought and paid changes the room.
-        for good in &mut mill.rules.goods {
-            good.spoil_ppm = 0;
-        }
-        for (good, litres) in [(oats, 1), (husks, 1), (key as usize, 8)] {
-            mill.rules.goods[good].volume_ml = litres * 1000;
-        }
-        for id in ["barley", "stone"] {
-            mill.state().pantry_milli.insert(id.into(), 1000);
-        }
-        mill.fill_store();
-        let (rules, place) = (&mill.rules, &mut mill.place);
-        for _ in 1..wants.len() {
-            let at = swap_tests::add_building(rules, place, "farm", 1);
-            swap_tests::own(place, at, 0, 1);
-            place.buildings[at] = place.buildings[0].clone();
-        }
-        let set = ["oats", "cow_cheese", "husks", BARLEY_BAGS, OAT_BAGS];
-        crate::fixtures::settle_the_rest(rules, place, &set);
-        crate::fixtures::want(rules, place, 0, "oats", 4000);
-        let spare = if sale { 10_000 } else { 0 };
-        crate::fixtures::spare(rules, place, 0, "cow_cheese", spare);
-        crate::fixtures::spare(rules, place, 1, "oats", 10_000);
-        place.prices_milli[cheese] = place.prices_milli[oats];
-        let pop = &mut place.pops[1];
-        pop.stock[cheese] = 0;
-        let people = pop.workers + pop.dependents;
-        let takes = |stock: &[u64], id: usize| {
-            crate::stock_receipts::pop_store_accepts(rules, people, stock, id, u64::MAX).unwrap()
-        };
-        pop.stock[husks] = takes(&pop.stock, husks) - 4 * 8;
-        assert_eq!(takes(&pop.stock, key as usize), 4);
-        for (building, &wanted) in place.buildings.iter_mut().zip(wants) {
-            building.recipe_state.to_order.orders = vec![Order {
-                good: key,
-                recipient: Some(1),
-                wanted,
-                made: 0,
-            }];
-        }
-        let mut state = world(vec![place.clone()]);
-        let date = crate::fixtures::noon(768, 6, 2);
-        let land = crate::LandCounts::default();
-        let ledger = run_day_on(rules, &mut state, date, &land).unwrap();
-        ledger.produced[key as usize]
-    };
-    for wants in [&[4][..], &[2, 2], &[3, 4]] {
-        assert_eq!((day(wants, false), day(wants, true)), (4, 3), "{wants:?}");
-    }
 }
 
 #[test]

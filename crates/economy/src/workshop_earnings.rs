@@ -9,9 +9,6 @@ use crate::{
 };
 use ck_sim::exact_ratio::ExactRatio;
 
-#[cfg(test)]
-mod tests;
-
 /// Quarters a workshop is judged on.
 const YEAR_QUARTERS: usize = 4;
 
@@ -41,6 +38,39 @@ impl WorkshopEarnings {
     #[cfg(test)]
     pub(crate) fn figures(&self) -> (i64, [i64; YEAR_QUARTERS], u8, u64) {
         (self.running, self.quarters, self.filled, self.store)
+    }
+
+    /// Constructs a `WorkshopEarnings` value for integration tests.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub fn test_new(quarters: [i64; 4], filled: u8, running: i64, full: bool, store: u64) -> Self {
+        Self {
+            running,
+            quarters,
+            filled,
+            full,
+            store,
+        }
+    }
+
+    /// Returns the running quarter figure for tests.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub fn test_running(&self) -> i64 {
+        self.running
+    }
+
+    /// Sets the running quarter figure for tests.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub fn test_set_running(&mut self, value: i64) {
+        self.running = value;
+    }
+
+    /// Returns the counted quarters, filled count, and full-quarter flag for tests.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub fn test_quarters_state(&self) -> ([i64; 4], u8, bool) {
+        (self.quarters, self.filled, self.full)
     }
 
     fn add(&mut self, amount: i128) -> Result<(), DataError> {

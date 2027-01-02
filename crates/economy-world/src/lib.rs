@@ -31,6 +31,8 @@ pub use step::{
 // The tests of the step's private parts. They are attached here and not in the files of the step, which `ck-economy` still takes by path
 // for its own tests: there they would run a second time.
 #[cfg(test)]
+mod daily_requests_degree_hour_tests;
+#[cfg(test)]
 mod daily_requests_step_error_tests;
 #[cfg(test)]
 mod daily_sequence_transaction_tests;

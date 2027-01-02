@@ -58,6 +58,17 @@ impl Eq for RulesIdentity {}
 #[derive(Clone, Debug, Default)]
 pub struct Cache(std::sync::Arc<std::sync::Mutex<CacheState>>);
 
+#[cfg(any(test, feature = "test-fixtures"))]
+impl Cache {
+    /// Resets and disables this cache for cold-oracle comparison tests.
+    pub(crate) fn test_reset_disabled(&mut self) {
+        *self = Self::default();
+        if let Ok(mut state) = self.0.lock() {
+            state.disabled = true;
+        }
+    }
+}
+
 impl PartialEq for Cache {
     fn eq(&self, _other: &Self) -> bool {
         true
@@ -76,7 +87,7 @@ struct CacheState {
     base_targets: Vec<Option<(TargetsKey, std::sync::Arc<Vec<Purpose>>)>>,
     /// Per-building memoization for `projected_milk_food` used by noon/supper views.
     milk_food: Vec<Option<(MilkFoodKey, u64)>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     disabled: bool,
     #[cfg(test)]
     target_computations: usize,
@@ -469,7 +480,7 @@ pub(crate) fn cached_plan_arc_for_building(
         .0
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     if cache.disabled {
         let cold = building_targets_for_building(
             rules,
@@ -517,7 +528,7 @@ pub(crate) fn workshop_materials(
         .0
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     if cache.disabled {
         let cold = building_targets(rules, place, index, prices, "supply.materials")?;
         return cold.materials(rules, prices).map(std::sync::Arc::new);
@@ -543,7 +554,7 @@ pub(crate) fn recipe_supplies(
         .0
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     if cache.disabled {
         let cold = building_targets(rules, place, index, prices, "supply.supplies")?;
         return cold.supplies(rules, prices).map(std::sync::Arc::new);
@@ -691,7 +702,7 @@ pub(crate) fn cached_projected_milk_food(
         .0
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     if cache.disabled {
         return recipe::projected_milk_food(rules, building, year, month);
     }
@@ -743,7 +754,7 @@ pub(crate) fn cached_base_annual_targets(
         .0
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     if cache.disabled {
         return annual_targets(rules, definition, building, 768, base_prices)
             .map(std::sync::Arc::new);
@@ -858,7 +869,7 @@ impl CacheState {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 fn building_targets(
     rules: &Rules,
     place: &crate::PlaceState,
@@ -1111,5 +1122,19 @@ pub use allocation::order;
 pub use allocation::target_cap;
 pub(crate) use allocation::target_cap_bounded;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
+#[cfg_attr(
+    all(not(test), feature = "test-fixtures"),
+    expect(
+        clippy::wildcard_imports,
+        reason = "test-fixture module shared with integration tests"
+    )
+)]
 mod tests;
+
+/// Shared supply fixture for daily price and owner-draw tests.
+#[cfg(any(test, feature = "test-fixtures"))]
+#[must_use]
+pub(crate) fn survival_draw_fixture() -> (Rules, crate::PlaceState, usize, usize) {
+    tests::support::survival_draw_fixture()
+}

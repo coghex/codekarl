@@ -83,6 +83,43 @@ pub fn set_supper_last_completed(state: &mut EconomyState, value: Option<u64>) {
     state.supper.last_completed = value;
 }
 
+/// Returns mutable access to pending evening keeping rows for `place_id`.
+///
+/// # Panics
+/// Panics if no supper is pending or `place_id` is absent.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn supper_pending_keeping<'a>(
+    state: &'a mut EconomyState,
+    place_id: &str,
+) -> &'a mut Vec<EveningWork> {
+    let pending = state.supper.pending.as_mut().expect("pending supper");
+    &mut pending
+        .places
+        .get_mut(place_id)
+        .expect("pending place")
+        .keeping
+}
+
+/// Returns the saved pending-supper prices in `state.places` order.
+///
+/// # Panics
+/// Panics if no supper is pending or a place is missing from the snapshot.
+#[cfg(any(test, feature = "test-fixtures"))]
+#[must_use]
+pub fn supper_pending_prices(state: &EconomyState) -> Vec<Vec<u64>> {
+    let saved = &state
+        .supper
+        .pending
+        .as_ref()
+        .expect("pending supper")
+        .places;
+    state
+        .places
+        .iter()
+        .map(|place| saved[&place.id].prices.clone())
+        .collect()
+}
+
 impl SupperPlace {
     /// What the hours since noon moved, up to a place's stock now; nothing where that does not reconcile.
     pub(crate) fn interval(&self, closing: Vec<u64>) -> Option<daily_ledger::Segment> {

@@ -373,30 +373,6 @@ fn cached_owner_draws_match_cold_draws_at_each_existing_refresh() {
     );
 }
 
-#[test]
-fn daily_price_and_owner_draw_paths_match_with_cache_disabled() {
-    let (rules, place, _, _) = survival_draw_fixture();
-    let mut cached = crate::EconomyState {
-        places: vec![place],
-        ..Default::default()
-    };
-    let mut cold = cached.clone();
-    cold.places[0].supply_cache = Cache::default();
-    cold.places[0].supply_cache.0.lock().unwrap().disabled = true;
-    for day in [2, 3] {
-        let date = ck_sim::Date {
-            year: 768,
-            month: 1,
-            day,
-            hour: 12,
-        };
-        let actual = crate::run_daily_economy(&rules, &mut cached, date).unwrap();
-        let expected = crate::run_daily_economy(&rules, &mut cold, date).unwrap();
-        assert_eq!(actual, expected);
-        assert_eq!(cached, cold);
-    }
-}
-
 /// The building's cached plan is the one made afresh. Returns how often its year of work has been worked out.
 fn like_cold(rules: &Rules, place: &crate::PlaceState, building: usize) -> usize {
     let prices = &place.prices_milli;

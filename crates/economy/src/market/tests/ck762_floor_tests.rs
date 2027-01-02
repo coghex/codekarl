@@ -214,60 +214,6 @@ fn ck762_co_owners_count_whole_loads_a_day() {
 }
 
 #[test]
-fn ck762_what_the_floor_counts_on_comes_home() {
-    let rules = rules_of(1000, 0);
-    let [oats, wood] = ["oats", "hardwood"].map(|id| good(&rules, id));
-    let mut place = flat(&rules, &[(10, 350), (2, 0)], 1);
-    let camp = works(&rules, &mut place, "lumber_camp", &[(0, 1000)]);
-    let new_year = on(769, 1, 1);
-    let (_, sold) = noon(&rules, &place, new_year);
-    assert_eq!(sold, [341, 9]);
-    // From that noon on the other home has nothing to pay with, and nobody but the owner takes from the camp.
-    for (pop, wood_held) in place.pops.iter_mut().zip(sold) {
-        pop.stock[wood] = wood_held;
-    }
-    place.pops[1].stock[oats] -= 1_000_000;
-    let hands = crate::Employment {
-        workers: 10,
-        jobs: BTreeMap::from([("fellers".to_owned(), 10)]),
-        ..crate::Employment::default()
-    };
-    place.buildings[camp].employment[0] = hands.clone();
-    place.pops[0].employment[camp] = hands;
-    crate::tests::stock_fixture_upkeep(&rules, &mut place.buildings[camp]);
-    let upkeep = u128::from(place.buildings[camp].stock[wood]) * 1000;
-    crate::tests::prepare_test_people(&mut place);
-    place.month_opening_prices_milli = place.prices_milli.clone();
-    let mut state = crate::fixtures::world(vec![place]);
-    crate::rehydrate_market_prices(&rules, &mut state).unwrap();
-    crate::fixtures::save_fixture_prices(&mut state);
-    let cold = BTreeMap::from([(state.places[0].id.clone(), 274)]);
-    let days = (1..=31)
-        .map(|day| (1, day))
-        .chain((1..=28).map(|day| (2, day)));
-    for (month, day) in days {
-        crate::run_daily_economy_with_degree_hours(
-            &rules,
-            &mut state,
-            on(769, month, day),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &cold,
-        )
-        .unwrap();
-    }
-    let place = &state.places[0];
-    let march = floors(&rules, place, &FarmlandQuality::uniform(0), on(769, 3, 1)).unwrap()[0];
-    let heat = fuel::fuel_holding(&rules, &place.pops[0].stock, 0).unwrap();
-    // The camp's wood for its upkeep was no part of the forecast.
-    assert!(heat >= march + upkeep, "{heat} is under {march}");
-}
-
-#[test]
 fn ck762_the_owner_counts_what_its_store_takes_and_its_workshop_leaves() {
     // One level as shipped cuts 107 loads a day in February, and its store takes 60.
     let mut rules = rules_of(12_000, 0);

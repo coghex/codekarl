@@ -67,6 +67,12 @@ impl ToOrder {
         let begun = self.unfinished.get(&good);
         fraction_value(begun.and_then(|parts| parts.get(&recipient)))
     }
+
+    /// Takes and clears `finished` outputs for tests.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub(crate) fn test_take_finished(&mut self) -> BTreeMap<u32, u64> {
+        std::mem::take(&mut self.finished)
+    }
 }
 
 impl Canonical for ToOrder {
