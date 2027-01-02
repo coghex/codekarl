@@ -7,7 +7,7 @@ publish.workspace = true
 
 [features]
 # The fixture places and rules for tests. Only [dev-dependencies] may enable it.
-test-fixtures = ["ck-economy/test-fixtures", "ck-economy-consumption/test-fixtures", "ck-economy-contracts/test-fixtures", "ck-economy-hiring/test-fixtures", "ck-economy-market/test-fixtures", "ck-economy-opening/test-fixtures", "ck-economy-opening-replay/test-fixtures", "ck-economy-switching/test-fixtures", "ck-economy-trade/test-fixtures", "dep:ck-economy-test-support"]
+test-fixtures = ["ck-economy-consumption/test-fixtures", "ck-economy-contracts/test-fixtures", "ck-economy-hiring/test-fixtures", "ck-economy-market/test-fixtures", "ck-economy-opening-replay/test-fixtures", "ck-economy-opening/test-fixtures", "ck-economy-production/test-fixtures", "ck-economy-switching/test-fixtures", "ck-economy-trade/test-fixtures", "ck-economy/test-fixtures", "dep:ck-economy-test-support"]
 
 [dependencies]
 ck-economy = { path = "../economy" }
@@ -17,6 +17,7 @@ ck-economy-hiring = { path = "../economy-hiring" }
 ck-economy-market = { path = "../economy-market" }
 ck-economy-opening = { path = "../economy-opening" }
 ck-economy-opening-replay = { path = "../economy-opening-replay" }
+ck-economy-production = { path = "../economy-production" }
 ck-economy-switching = { path = "../economy-switching" }
 ck-economy-test-support = { path = "../economy-test-support", optional = true }
 ck-economy-trade = { path = "../economy-trade" }
@@ -25,7 +26,9 @@ rayon = "1"
 
 [dev-dependencies]
 ck-economy = { path = "../economy", features = ["legacy-hunger"] }
+ck-economy-production = { path = "../economy-production", features = ["legacy-hunger"] }
 ck-economy-world = { path = ".", features = ["test-fixtures"] }
+num-bigint = "0.4"
 
 [lints]
 workspace = true

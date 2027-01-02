@@ -22,6 +22,14 @@ use ck_economy_hiring::internal::{
     job_ranking, structural_losses, vacated_jobs, worker_settlement,
 };
 use ck_economy_market::internal::look_days;
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "the planner names the economy's items by the paths that they have in `ck-economy`"
+    )
+)]
+use ck_economy_production::*;
 use ck_sim::Date;
 
 /// Read-only comparisons of production methods, and the moves that a building plans and makes.
@@ -40,14 +48,14 @@ pub mod internal {
     };
 }
 
-#[cfg(test)]
-use ck_economy::internal::production_validation::{check_level_records, check_production_carries};
-#[cfg(test)]
-use ck_economy::internal::stock_receipts::receive_building;
+#[cfg(any(test, feature = "test-fixtures"))]
+#[doc(hidden)]
+pub mod fixtures;
+
 #[cfg(test)]
 use ck_economy_market::internal::testing::daily_market_orders;
 #[cfg(test)]
-use ck_economy_test_support as fixtures;
+use ck_economy_production::internal::production_validation::check_production_carries;
 #[cfg(test)]
 use ck_sim::days_in_month;
 
@@ -78,10 +86,7 @@ mod contracts {
 }
 
 #[cfg(test)]
-mod daily_production {
-    pub(crate) use ck_economy::daily_production::*;
-    pub(crate) use ck_economy::internal::daily_production::*;
-}
+mod daily_production {}
 
 mod food_plan {
     pub(crate) use ck_economy_consumption::internal::food_plan::*;
@@ -107,16 +112,16 @@ mod ore_claims {
 
 #[cfg(test)]
 mod recipe {
-    pub(crate) use ck_economy::internal::recipe::*;
+    pub(crate) use ck_economy_production::internal::recipe::*;
 }
 
 mod spoilage {
-    pub(crate) use ck_economy::internal::spoilage::*;
+    pub(crate) use ck_economy_production::internal::spoilage::*;
 }
 
 mod supply {
-    pub(crate) use ck_economy::internal::supply::*;
-    pub(crate) use ck_economy::supply::*;
+    pub(crate) use ck_economy_production::internal::supply::*;
+    pub(crate) use ck_economy_production::supply::*;
 }
 
 #[cfg(test)]

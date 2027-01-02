@@ -173,6 +173,7 @@ impl Fraction {
 
     /// The whole number `n`.
     #[must_use]
+    #[inline]
     pub fn integer(n: u128) -> Self {
         Self {
             numerator: Big::new(n),

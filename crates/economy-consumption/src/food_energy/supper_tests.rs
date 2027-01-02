@@ -986,8 +986,9 @@ fn a_nursing_mothers_iodine_is_among_what_the_plate_lacks() {
 #[test]
 fn a_hungry_owner_eats_what_was_laid_into_their_second_account() {
     use ck_economy::fixtures::owner_order::{
-        account_units, full_pops, owned, owned_house, plain, pop_room, settle, unit_rules,
+        account_units, full_pops, owned, owned_house, plain, pop_room, unit_rules,
     };
+    use ck_economy_production::fixtures::owner_order::settle;
     let mut rules = unit_rules();
     for kind in ["peasant", "clergy"] {
         let diet = [("oats".to_owned(), 1000)];

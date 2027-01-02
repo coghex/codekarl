@@ -342,7 +342,7 @@ fn daily_tool_debit_removes_age_with_the_last_pantry_units() {
         building,
         &vec![0; count],
         &used,
-        &vec![crate::daily_production::HoldSplit::default(); count],
+        &vec![crate::state_records::HoldSplit::default(); count],
         &used,
     )
     .unwrap();

@@ -2,7 +2,7 @@
 
 use crate::daily_stage::morning_planning::plan_place_morning_at;
 use crate::daily_stage::raw_place::RawPlaceDay;
-use ck_economy::internal::consumption::daily_production;
+use ck_economy_production::internal::consumption::daily_production;
 use std::collections::BTreeMap;
 
 #[test]
@@ -123,7 +123,9 @@ fn exact_three_days_of_smithing_do_not_lose_prepaid_rounding() {
                 .iter()
                 .find(|kind| kind.id == "wright")
                 .unwrap();
-            let rates = ck_economy::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
+            let rates =
+                ck_economy_production::daily_recipe::recipe_credit_rates(&rules, definition)
+                    .unwrap();
             made += morning[index]
                 .process_reserved(
                     &rules,

@@ -2,6 +2,10 @@
 
 #[path = "ledger_ops/comfort.rs"]
 pub(crate) mod comfort;
+#[path = "ledger_ops/food_postings.rs"]
+pub(crate) mod food_postings;
+#[path = "ledger_ops/made_room.rs"]
+pub(crate) mod made_room;
 #[path = "ledger_ops/night_soil.rs"]
 pub(crate) mod night_soil;
 
@@ -21,6 +25,7 @@ use crate::ownership_shares::resolve_owner_shares;
 use crate::rules_data::{Rules, is_home_fuel, is_zero_procurement_recipe_input, missing_data};
 use crate::staffed_production::JobPool;
 use crate::state_records::fuel::{MorningSpare, SpareFuel, SpareTallow, Taken};
+use crate::state_records::supply::{Input, Requirement};
 use crate::state_records::{HoldSplit, debit_hold};
 use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::{BigInt, Sign};
@@ -150,7 +155,7 @@ pub fn worked_pay(
 }
 
 /// Effective millionth-days, keyed by building, pop and job.
-pub(crate) type JobDays = BTreeMap<(u32, u32, String), u64>;
+pub type JobDays = BTreeMap<(u32, u32, String), u64>;
 
 /// The men and women of each (building, pop, job) at work this morning: the held crew less the hands away and the labour
 /// shifts that are not serving today (CK-459 §2.4: the factor reads the cells of the workers present in the snapshot). A job
@@ -219,11 +224,18 @@ pub fn level_staffed_exact(
     Ok(result)
 }
 
-pub(crate) fn zero() -> ExactRatio {
+/// Nothing, as an exact amount.
+#[must_use]
+#[inline]
+pub fn zero() -> ExactRatio {
     ExactRatio::ZERO
 }
 
-pub(crate) fn fraction_value(value: Option<&RecipeFraction>) -> Result<ExactRatio, DataError> {
+/// The exact amount of a saved fraction, and zero where none is saved.
+///
+/// # Errors
+/// Returns an error for a fraction that is not in its saved form.
+pub fn fraction_value(value: Option<&RecipeFraction>) -> Result<ExactRatio, DataError> {
     let Some(value) = value else {
         return Ok(zero());
     };
@@ -249,9 +261,11 @@ pub(crate) fn fraction_value(value: Option<&RecipeFraction>) -> Result<ExactRati
     Ok(fraction)
 }
 
-pub(crate) fn split_fraction(
-    value: &ExactRatio,
-) -> Result<(u64, Option<RecipeFraction>), DataError> {
+/// Splits an amount into whole units and the fraction to save, if any is left.
+///
+/// # Errors
+/// Returns an error for an amount below zero, or whole units beyond `u64`.
+pub fn split_fraction(value: &ExactRatio) -> Result<(u64, Option<RecipeFraction>), DataError> {
     if value < &zero() {
         return Err(missing_data("recipe.fraction".into(), "negative quantity"));
     }
@@ -435,7 +449,8 @@ pub fn fuel_margin_allows(
 /// What a method on spare fuel may take of each good that is `available`, in thousandths:
 /// of a home fuel what is left and profitable for the recipe, of tallow for soap's named input its allowance above reserve,
 /// of any other fuel nothing, and of everything else all.
-pub(crate) fn within_spare_for(
+#[must_use]
+pub fn within_spare_for(
     rules: &Rules,
     spare: &SpareFuel,
     tallow: Option<&SpareTallow>,
@@ -469,7 +484,7 @@ pub(crate) fn within_spare_for(
 }
 
 /// Take `milli` of a good out of the account: the method's own use from what is left for it, any other use from its claim first.
-pub(crate) fn spend(spare: &mut SpareFuel, good: usize, milli: u64, own: bool) {
+pub fn spend(spare: &mut SpareFuel, good: usize, milli: u64, own: bool) {
     let held = u32::try_from(good)
         .ok()
         .and_then(|good| spare.get_mut(&good));
@@ -481,7 +496,7 @@ pub(crate) fn spend(spare: &mut SpareFuel, good: usize, milli: u64, own: bool) {
 }
 
 /// Take `milli` of tallow out of the soap tallow allowance, crediting non-spare claims first.
-pub(crate) fn spend_tallow(tallow: Option<&mut SpareTallow>, good: usize, milli: u64, own: bool) {
+pub fn spend_tallow(tallow: Option<&mut SpareTallow>, good: usize, milli: u64, own: bool) {
     let Some(tallow) = tallow else { return };
     if usize::try_from(tallow.good).ok() != Some(good) {
         return;
@@ -495,7 +510,7 @@ pub(crate) fn spend_tallow(tallow: Option<&mut SpareTallow>, good: usize, milli:
 ///
 /// # Errors
 /// Returns an error if the account overflows or more is taken than opened.
-pub(crate) fn reckon(
+pub fn reckon(
     spare: &mut SpareFuel,
     good: usize,
     taken: Taken,
@@ -508,7 +523,7 @@ pub(crate) fn reckon(
         .ok_or_else(|| missing_data("fuel.after_homes".into(), "invalid fuel account"))
 }
 
-/// Store a [`weighed`](crate::fuel::after_homes::weighed) answer on `building`'s recipe state.
+/// Store the spare fuel that the workshops weighed on `building`'s recipe state.
 pub fn set_weighed(building: &mut BuildingState, spare: Option<MorningSpare>) {
     if let Some(spare) = spare {
         building.recipe_state.spare_fuel = Some(spare.fuels);
@@ -836,4 +851,162 @@ pub fn daily_ownership(
         }
     }
     Ok((owners, allowances))
+}
+
+pub(crate) fn gcd(mut left: u128, mut right: u128) -> u128 {
+    while right != 0 {
+        (left, right) = (right, left % right);
+    }
+    left
+}
+
+// Floor only after adding all pool shares. Big integers are an overflow fallback,
+// not rational objects or a per-day saved fraction.
+pub(crate) fn floor_fraction_sum(parts: &[(u128, u128)]) -> Option<u64> {
+    let mut numerator = 0_u128;
+    let mut denominator = 1_u128;
+    let mut wide = false;
+    for &(part, divisor) in parts {
+        if divisor == 0 {
+            return None;
+        }
+        let common = gcd(denominator, divisor);
+        let left = divisor / common;
+        let right = denominator / common;
+        let next = numerator
+            .checked_mul(left)
+            .and_then(|a| part.checked_mul(right).and_then(|b| a.checked_add(b)))
+            .zip(denominator.checked_mul(left));
+        let Some((n, d)) = next else {
+            wide = true;
+            break;
+        };
+        let reduced = gcd(n, d);
+        numerator = n / reduced;
+        denominator = d / reduced;
+    }
+    if !wide {
+        return u64::try_from(numerator / denominator).ok();
+    }
+    let mut numerator = num_bigint::BigUint::from(0_u8);
+    let mut denominator = num_bigint::BigUint::from(1_u8);
+    for &(part, divisor) in parts {
+        if divisor == 0 {
+            return None;
+        }
+        numerator = numerator * divisor + num_bigint::BigUint::from(part) * &denominator;
+        denominator *= divisor;
+    }
+    u64::try_from(numerator / denominator).ok()
+}
+
+/// Attribute pooled effective days to levels by each level's places in every job.
+/// Each level's sum is floored once to a whole millionth-day.
+///
+/// # Errors
+/// Returns an error when levels, pools, saved staffing or totals do not agree.
+pub fn level_staffed_micro(
+    definition: &BuildingType,
+    building: &BuildingState,
+    pools: &[JobPool],
+    staffed: &[u64],
+) -> Result<Vec<u64>, DataError> {
+    let fail = || missing_data("production.attendance".into(), "invalid level attribution");
+    if pools.len() != staffed.len() {
+        return Err(fail());
+    }
+    for (pool, &days) in pools.iter().zip(staffed) {
+        if days > pool.places.checked_mul(1_000_000).ok_or_else(fail)? {
+            return Err(fail());
+        }
+    }
+    let mut totals = vec![0_u64; pools.len()];
+    let mut result = Vec::with_capacity(building.level_records.len());
+    for record in &building.level_records {
+        let method = definition
+            .methods
+            .get(record.method as usize)
+            .ok_or_else(fail)?;
+        let mut parts = Vec::new();
+        if !record.paused {
+            for job in &method.jobs {
+                let index = pools
+                    .iter()
+                    .position(|pool| pool.job.id == job.id)
+                    .ok_or_else(fail)?;
+                let places = record.places_of(job.places);
+                totals[index] = totals[index].checked_add(places).ok_or_else(fail)?;
+                let pool = pools[index].places;
+                if pool != 0 {
+                    parts.push((
+                        u128::from(staffed[index]) * u128::from(places),
+                        u128::from(pool),
+                    ));
+                } else if places != 0 || staffed[index] != 0 {
+                    return Err(fail());
+                }
+            }
+        }
+        result.push(floor_fraction_sum(&parts).ok_or_else(fail)?);
+    }
+    if totals
+        .iter()
+        .zip(pools)
+        .any(|(total, pool)| *total != pool.places)
+    {
+        return Err(fail());
+    }
+    Ok(result)
+}
+
+/// Convert authored stock inputs to exact normalized requirements.
+///
+/// # Errors
+/// Returns an error for an invalid good, input type or coefficient.
+pub fn requirements(
+    rules: &Rules,
+    method: &Method,
+    recipe: &Recipe,
+) -> Result<Vec<Requirement>, DataError> {
+    let make_input =
+        |input: &RecipeInput, numerator: u64, denominator: u64| -> Result<Requirement, DataError> {
+            if numerator == 0 || denominator == 0 {
+                return Err(missing_data("recipe.batch".into(), "invalid coefficient"));
+            }
+            let quantity = ExactRatio::from_signed(i128::from(numerator), i128::from(denominator));
+            match input {
+                RecipeInput::Good(id) => {
+                    let good = rules
+                        .goods
+                        .iter()
+                        .position(|good| &good.id == id)
+                        .ok_or_else(|| missing_data("recipe.batch".into(), "unknown good"))?;
+                    Ok(Requirement {
+                        input: Input::Good(good),
+                        per_batch: quantity,
+                    })
+                }
+                RecipeInput::Class(id) => Ok(Requirement {
+                    input: Input::Class {
+                        id: id.clone(),
+                        quality: method.input_quality_pm.clone(),
+                    },
+                    per_batch: quantity / BigInt::from(1000),
+                }),
+                _ => Err(missing_data("recipe.batch".into(), "non-stock input")),
+            }
+        };
+    let mut requirements = vec![make_input(
+        &recipe.input,
+        recipe.input_units,
+        recipe.input_denominator,
+    )?];
+    for item in &recipe.extra_inputs {
+        requirements.push(make_input(
+            &item.input,
+            item.quantity.numerator,
+            item.quantity.denominator,
+        )?);
+    }
+    Ok(requirements)
 }

@@ -19,6 +19,7 @@ pub mod market_tests;
 pub mod trade;
 pub mod trade_tests;
 
+pub use crate::building_records::WAGE_HISTORY_MONTHS;
 pub use crate::counter_records::{
     add_counter_units, prepare_place_counters, roll_counter_month,
     roll_counter_month_preserving_demography,
@@ -26,19 +27,22 @@ pub use crate::counter_records::{
 pub use crate::herd_capacity::herding_care;
 pub use crate::herd_capacity::{herd_standard_level, herding_soft_maximums_exact};
 pub use crate::ledger_ops::no_building_fuel_reserves;
+pub use crate::level_records::{method_suitability_pm, seasonal_accounts};
+pub use crate::method_rules::production_season;
 pub use crate::overflow_settlement::settle_overflow;
 pub use crate::overflow_settlement::settle_overflow_credited;
 pub use crate::ownership_shares::record_workshop_owners;
 pub use crate::ownership_shares::{is_craft_workshop, owner_pop_kind};
-pub use crate::payday_credits::PendingOverflow;
 pub use crate::rules_data::missing_data;
-pub use crate::seasonal_accounts::{method_suitability_pm, production_season, seasonal_accounts};
 pub use crate::staffed_production::{manager_factor, pool_staffing};
+pub use crate::state_records::moves::PendingOverflow;
 pub use crate::stock_ledger::{reconcile_intervening_stock, total_herds, total_stored_goods};
-pub use crate::wage_payments::{WAGE_HISTORY_MONTHS, pay_committed_wages_with_locks};
 
 pub mod opening;
 pub mod opening_replay;
+pub mod production;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod production_tests;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod replay_testing;
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -55,7 +59,7 @@ pub mod body {
         place: &crate::PlaceState,
         building_index: usize,
         pools: &[crate::JobPool],
-        crews: &crate::daily_production::PresentCrews,
+        crews: &crate::ledger_ops::PresentCrews,
     ) -> Option<Vec<ck_sim::exact_ratio::ExactRatio>> {
         crate::body::production_factors(rules, place, building_index, pools, crews)
     }
@@ -63,7 +67,7 @@ pub mod body {
 
 /// The calendar and the food of a year, as the start and the planner both reckon them.
 pub mod start_formulas {
-    pub use crate::start_formulas::{Food, FoodYear, KEEPS_DAYS, Room, YEAR_KCAL, foods};
+    pub use crate::method_rules::KEEPS_DAYS;
 }
 
 /// Repair work.
@@ -72,14 +76,8 @@ pub mod building_condition {
     pub use crate::building_condition::take_daily_repair_work;
 }
 
-/// The lamps of churches.
-pub mod church_light {
-    pub use crate::church_light::lamps;
-}
-
 /// The grass of the day.
 pub mod common_grazing {
-
     /// Give out a day's grass at all places: to each its own ground, and then the common ground among those that still lack some.
     ///
     /// # Errors
@@ -117,22 +115,11 @@ pub mod daily_ledger {
 
 /// The workers present in the morning.
 pub mod daily_production {
-    pub use crate::daily_production::carry_and_day_yields::TICKS_PER_UNIT;
-    pub use crate::daily_production::holds_debits_and_attendance::sample_attendance_crews;
-    pub use crate::daily_production::pooled_effective_days;
-    pub use crate::daily_production::raw_accrual_and_staffing::{
-        accrue_raw_good, accrue_raw_pooled, accrue_raw_pooled_exact, level_staffed_micro,
-    };
-}
-
-/// The steps of a day's production.
-pub mod daily_stage {
-    pub use crate::daily_stage::production_ledger::{add_production, production_snapshots};
+    pub use crate::ledger_ops::level_staffed_micro;
 }
 
 /// Health by diet.
 pub mod diet_rows {
-
     /// Disable those whose condition comes to it today, and give their jobs. `next` may be partly changed on an error.
     ///
     /// # Errors
@@ -157,11 +144,6 @@ pub mod food_lots {
     pub use crate::state_records::food::FoodLots;
 }
 
-/// The caps of the stores as they stand.
-pub mod stores {
-    pub use crate::storage_capacity::LiveCaps;
-}
-
 /// The food plans of homes.
 pub mod food_plan {
     pub use crate::state_records::food::AlmsDay;
@@ -169,20 +151,19 @@ pub mod food_plan {
 
 /// Fuel for homes, and what it leaves for work.
 pub mod fuel {
-    pub use crate::fuel::after_homes::{LookFuel, SpareFuel, SpareTallow};
-    pub use crate::fuel::after_homes::{is_zero_procurement_input, only_spare_fuel};
     pub use crate::ledger_ops::fuel_year_target;
     pub use crate::rules_data::class_ranking;
     pub use crate::rules_data::is_home_fuel;
+    pub use crate::rules_data::is_zero_procurement_input;
+    pub use crate::state_records::fuel::{LookFuel, SpareFuel, SpareTallow};
 
     /// The fuel that homes can spare for work.
     pub mod after_homes {
-        pub use crate::fuel::after_homes::{LookFuel, Spare, set_weighed, weighed};
-        pub use crate::fuel::after_homes::{
-            SpareFuel, any_spare, ask_in_the_morning, forget, held, keep_for_the_looks,
-            spend_upkeep, to_ask,
-        };
-        pub use crate::fuel::after_homes::{asked, fuel_margin_allows};
+        pub use crate::ledger_ops::fuel_margin_allows;
+        pub use crate::ledger_ops::held;
+        pub use crate::ledger_ops::set_weighed;
+        pub use crate::state_records::fuel::SpareFuel;
+        pub use crate::state_records::fuel::{LookFuel, Spare};
     }
 }
 
@@ -223,20 +204,13 @@ pub mod ore_claims {
     }
 }
 
-/// What a building keeps at payday.
-pub mod payday_plan {
-    pub use crate::payday_plan::month_of_inputs;
-}
-
 /// Spoilage.
 pub mod spoilage {
     pub use crate::spoilage::keep_days;
-    pub use crate::spoilage::losses::spoil_place;
 }
 
 /// The standing of homes.
 pub mod status {
-
     /// Sample all parts of every pop's status before the day's other phases.
     ///
     /// # Errors
@@ -253,7 +227,6 @@ pub mod status {
 
 /// Feed from the stores.
 pub mod stored_feed {
-
     /// The noon is over: the next day divides what there is anew.
     #[inline]
     pub fn forget(place: &mut crate::PlaceState) {
@@ -263,9 +236,8 @@ pub mod stored_feed {
 
 /// Work to order.
 pub mod to_order {
-    pub use crate::to_order::close_month;
-    pub use crate::to_order::room::{hold_planned, note_rooms};
-    pub use crate::to_order::{judged, judges, judging, judging_type, levels, refuse_real};
+    pub use crate::ledger_ops::levels;
+    pub use crate::method_rules::{judged, judging};
 }
 
 /// The data of trade.
@@ -289,28 +261,14 @@ pub mod upkeep {
     };
 }
 
-/// The wages that buildings offer.
-pub mod wage_offers {
-    pub use crate::wage_offers::commit_wage_offers_for_days;
-    #[cfg(any(test, feature = "test-fixtures"))]
-    pub use crate::wage_offers::{business_value, commit_wage_offers};
-    pub use crate::wage_offers::{business_value_at, herd_output, paid_share};
-}
-
 /// The plenty of waters.
 pub mod water {
     pub use crate::water::abundance;
     pub use crate::water::annual_mean;
 }
 
-/// The workers' part of a building's stock.
-pub mod workers_part {
-    pub use crate::workers_part::{begin_day, settle_unpaid_draws};
-}
-
 /// The earnings of workshops.
 pub mod workshop_earnings {
-
     /// On the first day of a quarter, count the quarter just ended if it was full, and begin the next.
     ///
     /// # Errors
@@ -344,25 +302,16 @@ pub mod land_claims {
     pub use crate::land_claims::{MATERIALS, MaterialClaims, TerrainClaims};
 }
 
-/// The inputs of recipes.
-pub mod supply {
-    pub use crate::supply::targets::yearly_batches;
-}
-
 /// The staffing of job pools.
 pub mod staffed_production {
     pub use crate::staffed_production::definition;
 }
 
-/// The stores of workshops.
-pub mod workshop_store {
-    pub use crate::workshop_store::crowded;
-}
-
 /// The salting of meat and fish.
 pub mod salting {
-    pub use crate::salting::GOOD;
-    pub use crate::salting::{Forecast, batches_for, good, room, salts};
+    pub use crate::method_rules::salts;
+    pub use crate::rules_data::GOOD;
+    pub use crate::rules_data::good;
 }
 
 /// The ground that levels may use.
@@ -386,68 +335,9 @@ pub mod fractions {
     pub use crate::fractions::{amount, as_rational};
 }
 
-/// The forecasts of a building's year.
-pub mod forecast {
-
-    /// What a forecast year receives from outside.
-    pub mod allocations {
-        pub use crate::forecast::allocations::{Allocations, supplied, takes};
-    }
-
-    /// The crew of a forecast.
-    pub mod crew_staffing {
-        pub use crate::forecast::crew_staffing::{crew_production_staffing, scale_fraction};
-    }
-
-    /// The joint year of a building's levels.
-    pub mod joint_projection {
-        #[cfg(any(test, feature = "test-fixtures"))]
-        pub use crate::forecast::joint_projection::joint_projection;
-        pub use crate::forecast::joint_projection::{
-            JointProjection, LookUpkeep, current_joint_projection, joint_projection_with_upkeep,
-            look_month_output,
-        };
-        pub use crate::forecast::joint_projection::{
-            MonthOutput, MonthOutputRows, raw_gross, sparse_output,
-        };
-    }
-
-    /// The months of a forecast.
-    pub mod monthly_forecasts {
-        pub use crate::forecast::monthly_forecasts::{
-            CrewFactors, Span, add_weight_byproducts, method_units, monthly_forecast_values,
-            monthly_level_profit,
-        };
-        pub use crate::forecast::monthly_forecasts::{
-            monthly_herding_value, monthly_level_value, needed_raw_goods, normal_forecast_value,
-            prime_forecast_raw, prime_forecast_raw_cached,
-        };
-    }
-}
-
-/// The work of recipes.
-pub mod recipe {
-    pub use crate::recipe::batch_settlement::ForecastTrace;
-    pub use crate::recipe::milk_year::MilkMade;
-    pub use crate::recipe::monthly_projection::{monthly_recipe_projection, monthly_recipe_values};
-    #[cfg(any(test, feature = "test-fixtures"))]
-    pub use crate::recipe::pooled_settlement::settle_all_exact;
-    pub use crate::recipe::projected_milk_food_cached;
-}
-
 /// The jobs that an operation took somebody from.
 pub mod lost_jobs {
     pub use crate::lost_jobs::LostJobs;
-}
-
-/// What comes into stores.
-pub mod stock_receipts {
-    pub use crate::stock_receipts::{receive_building, receive_storehouse};
-}
-
-/// The checks of saved levels.
-pub mod production_validation {
-    pub use crate::production_validation::{check_level_records, check_production_carries};
 }
 
 /// The room of stores.

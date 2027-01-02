@@ -7,10 +7,11 @@ publish.workspace = true
 
 [features]
 # What tests of the crates above take of this one. Only [dev-dependencies] may enable it.
-test-fixtures = ["ck-economy/test-fixtures"]
+test-fixtures = ["ck-economy-production/test-fixtures", "ck-economy/test-fixtures"]
 
 [dependencies]
 ck-economy = { path = "../economy" }
+ck-economy-production = { path = "../economy-production" }
 ck-sim = { path = "../sim" }
 num-bigint = "0.4"
 rayon = "1"
@@ -18,6 +19,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 
 [dev-dependencies]
 ck-economy = { path = "../economy", features = ["legacy-hunger", "test-fixtures"] }
+ck-economy-production = { path = "../economy-production", features = ["test-fixtures"] }
 ck-economy-test-support = { path = "../economy-test-support" }
 
 [lints]

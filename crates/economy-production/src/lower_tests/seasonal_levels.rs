@@ -1,0 +1,195 @@
+//! Tests for seasonal levels.
+
+use crate::FarmlandQuality;
+use crate::fixtures::{farm_with, level, level_rules, shipped_production_fixture, shipped_rules};
+use crate::production_validation::check_unpaid_accounts;
+use crate::seasonal_accounts::{accrue_unpaid_work, seed_unpaid_work};
+use ck_economy::internal::production::level_records;
+use std::collections::BTreeMap;
+
+#[test]
+fn mature_crop_accounts_follow_the_calendar_across_two_years() {
+    let mut account = ck_economy::bigint::Big::new(30 * 144_000);
+    for month in (1..=12).cycle().take(24) {
+        accrue_unpaid_work(
+            &mut account,
+            120,
+            1000,
+            13,
+            if month == 9 { 1000 } else { 0 },
+            10,
+            10,
+            1000,
+            1,
+            1,
+        );
+        let expected = match month {
+            8 => Some(110),
+            9 => Some(0),
+            10 => Some(10),
+            12 => Some(30),
+            _ => None,
+        };
+        if let Some(units) = expected {
+            assert_eq!(account.to_u128(), Some(units * 144_000), "month {month}");
+        }
+    }
+}
+
+#[test]
+fn opening_accounts_cover_the_twelve_months_before_the_first_payday() {
+    let mut rules = level_rules();
+    rules.fertility_reference_pm = 1000;
+    rules
+        .buildings
+        .iter_mut()
+        .find(|b| b.id == "farm")
+        .unwrap()
+        .methods[0]
+        .annual_output = BTreeMap::from([("oats".into(), 120)]);
+    let mut state = shipped_production_fixture(&rules);
+    farm_with(&rules, &mut state, vec![level(0, 0, Some("pasture"), 13)]);
+    let place = &mut state.places[0];
+    place.buildings.truncate(1);
+    for (month, expected) in [(1, 30_u128), (5, 70)] {
+        place.buildings[0].level_records[0]
+            .unpaid_work
+            .get_mut("oats")
+            .unwrap()
+            .clone_from(&ck_economy::bigint::Big::default());
+        seed_unpaid_work(
+            &rules,
+            &place.pops,
+            &mut place.buildings,
+            &FarmlandQuality::uniform(1000),
+            month,
+        )
+        .unwrap();
+        assert_eq!(
+            place.buildings[0].level_records[0].unpaid_work["oats"].to_u128(),
+            Some(expected * 144_000)
+        );
+    }
+    rules
+        .buildings
+        .iter_mut()
+        .find(|b| b.id == "farm")
+        .unwrap()
+        .methods[1]
+        .annual_output = BTreeMap::from([("white_fish".into(), 1000)]);
+    farm_with(&rules, &mut state, vec![level(0, 1, None, 13)]);
+    let place = &mut state.places[0];
+    for month in [1, 5] {
+        seed_unpaid_work(
+            &rules,
+            &place.pops,
+            &mut place.buildings,
+            &FarmlandQuality::uniform(1000),
+            month,
+        )
+        .unwrap();
+        assert!(place.buildings[0].level_records[0].unpaid_work.is_empty());
+    }
+}
+
+#[test]
+fn seasonal_account_arithmetic_tracks_the_fish_season_for_two_years() {
+    let rules = shipped_rules();
+    let mut account = ck_economy::bigint::Big::new(166 * 144_000);
+    for month in (1..=12).cycle().take(24) {
+        accrue_unpaid_work(
+            &mut account,
+            1000,
+            1000,
+            13,
+            u128::from(rules.seasons["white_fish"][month - 1]),
+            10,
+            10,
+            1000,
+            1,
+            1,
+        );
+        let expected = match month {
+            4 => Some(55_200_000),
+            9 => Some(0),
+            12 => Some(166 * 144_000),
+            _ => None,
+        };
+        if let Some(expected) = expected {
+            assert_eq!(account.to_u128(), Some(expected), "month {month}");
+        }
+    }
+}
+
+#[test]
+fn unpaid_work_rounds_each_fractional_month_down() {
+    let mut third = ck_economy::bigint::Big::default();
+    accrue_unpaid_work(&mut third, 301, 1000, 13, 0, 1, 3, 1000, 1, 1);
+    assert_eq!(third.to_u128(), Some(1_204_000));
+    let mut account = ck_economy::bigint::Big::default();
+    // A yearly amount of 100 + 1/7 units, from one worker in seven positions.
+    accrue_unpaid_work(&mut account, 701, 1000, 13, 0, 1, 7, 1000, 1, 1);
+    assert_eq!(account.to_u128(), Some(1_201_714));
+}
+
+#[test]
+fn unpaid_work_accrues_at_each_months_yield_and_saturates_at_zero() {
+    let mut full = ck_economy::bigint::Big::default();
+    let mut half = ck_economy::bigint::Big::default();
+    // October: the first level is fully staffed, the second half staffed.
+    accrue_unpaid_work(&mut full, 100, 1000, 13, 0, 10, 10, 1000, 1, 1);
+    accrue_unpaid_work(&mut half, 100, 1000, 13, 0, 5, 10, 1000, 1, 1);
+    // November: both are half staffed; previous work retains October's yield.
+    for account in [&mut full, &mut half] {
+        accrue_unpaid_work(account, 100, 1000, 13, 0, 5, 10, 1000, 1, 1);
+    }
+    assert_eq!(full.to_u128(), Some(1_800_000));
+    assert_eq!(half.to_u128(), Some(1_200_000));
+    accrue_unpaid_work(&mut full, 100, 1000, 13, 1000, 5, 10, 1000, 1, 1);
+    assert_eq!(full, ck_economy::bigint::Big::default());
+    // Grain taken up on 1 December reaches its first payday on 1 January.
+    let mut young = ck_economy::bigint::Big::default();
+    accrue_unpaid_work(&mut young, 100, 1000, 1, 0, 10, 10, 1000, 1, 1);
+    assert_eq!(young, ck_economy::bigint::Big::default());
+}
+
+#[test]
+fn non_growing_level_refuses_an_unpaid_account() {
+    let rules = level_rules();
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == "farm")
+        .unwrap();
+    let method = &definition.methods[1];
+    assert!(!method.grows);
+    let mut record = level(0, 1, None, 13);
+    assert!(check_unpaid_accounts(&rules, definition, method, &record, "farm level 0").is_ok());
+    record
+        .unpaid_work
+        .insert("white_fish".into(), ck_economy::bigint::Big::default());
+    assert!(
+        check_unpaid_accounts(&rules, definition, method, &record, "farm level 0")
+            .unwrap_err()
+            .contains("farm level 0")
+    );
+}
+
+#[test]
+fn paused_level_rejects_nonzero_unpaid_work_with_level_name() {
+    let rules = level_rules();
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == "farm")
+        .unwrap();
+    let method = &definition.methods[0];
+    let mut record = level(0, 0, Some("pasture"), 13);
+    record.paused = true;
+    record.unpaid_work = level_records::seasonal_accounts(&rules, definition, method);
+    *record.unpaid_work.values_mut().next().unwrap() = ck_economy::bigint::Big::new(1);
+    let error =
+        check_unpaid_accounts(&rules, definition, method, &record, "farm level 0").unwrap_err();
+    assert!(error.contains("farm level 0"));
+    assert!(error.contains("non-zero"));
+}

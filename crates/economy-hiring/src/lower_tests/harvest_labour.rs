@@ -157,11 +157,16 @@ fn labour_attendance_output_zero_wages_save_reload_death_switch_and_exclusions()
     let prices = state.places[0].prices_milli.clone();
     for day in 2..=6_u8 {
         let d = date(768, 9, day);
-        let today_l =
-            ck_economy::internal::testing::sample_attendance(&mut state.places[0], false).unwrap();
-        let today_b =
-            ck_economy::internal::testing::sample_attendance(&mut baseline.places[0], false)
-                .unwrap();
+        let today_l = ck_economy_production::internal::testing::sample_attendance(
+            &mut state.places[0],
+            false,
+        )
+        .unwrap();
+        let today_b = ck_economy_production::internal::testing::sample_attendance(
+            &mut baseline.places[0],
+            false,
+        )
+        .unwrap();
         let raw_l = ck_economy_consumption::daily_stage::RawPlaceDay {
             rules: &rules,
             contracts: &state.contracts,
@@ -355,7 +360,8 @@ fn labour_attendance_output_zero_wages_save_reload_death_switch_and_exclusions()
 
     // Run remaining 5 days on `state` -> labour_days reaches 20, release_finished_labour returns both to free pool!
     for _ in 0..5 {
-        ck_economy::internal::testing::sample_attendance(&mut state.places[0], false).unwrap();
+        ck_economy_production::internal::testing::sample_attendance(&mut state.places[0], false)
+            .unwrap();
     }
     assert_eq!(state.places[0].buildings[0].labour_days["field_hands"], 20);
     crate::harvest_labour::release_finished_labour(&mut state).unwrap();

@@ -25,7 +25,7 @@ pub fn draw_structural_tools(
     building: &mut crate::BuildingState,
     need: &ck_sim::exact_ratio::ExactRatio,
     pantry_holds: &[u64],
-    locks: &[crate::daily_production::HoldSplit],
+    locks: &[crate::state_records::HoldSplit],
 ) -> Result<StructuralTools, crate::DataError> {
     let mut staged = building.clone();
     let iron = draw_building_structural_class(

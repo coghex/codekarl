@@ -25,8 +25,6 @@ mod idle_households;
 mod inland_diet;
 #[path = "tests/iron_start.rs"]
 mod iron_start;
-#[path = "tests/level_paydays.rs"]
-mod level_paydays;
 #[path = "tests/opening_hands.rs"]
 pub(crate) mod opening_hands_tests;
 #[path = "tests/opening_jobs.rs"]

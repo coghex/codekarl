@@ -8,7 +8,7 @@ GUARDS_SIM: tuple[Guard, ...] = (
     # CK-877: the test of rules whose flour takes no room loads changed shipped rules from a folder
     # that has the other data files beside them.
     Guard(
-        "crates/economy/src/to_order_tests.rs",
+        "crates/economy/src/lib/tests/workshop_rules.rs",
         "economy.core",
         (
             "assets/game/economy.toml",

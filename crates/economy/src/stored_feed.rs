@@ -19,13 +19,9 @@ pub(crate) use crate::ledger_ops::open_feed::has_open;
 use crate::state_records::herds::CLASS;
 pub(crate) use crate::state_records::herds::FedUnits;
 pub use crate::state_records::herds::Holder;
-#[cfg(test)]
-use crate::state_records::herds::MOST_UNITS;
 pub use crate::state_records::herds::OpenFeed;
 pub use crate::state_records::herds::OpenHere;
 use crate::state_records::herds::fail;
-#[cfg(test)]
-use crate::state_records::herds::unit_ticks;
 pub use crate::state_records::herds::{Eater, Home};
 use ration::Worth;
 
@@ -170,7 +166,8 @@ pub fn spoil_all(
 
 /// Whether the opened feed of a building can have been left by feedings at a place with `pops` homes: less than a unit of each good, of an
 /// owner or in an account of a storehouse.
-pub(crate) fn valid_in(rules: &Rules, pops: usize, building: &crate::BuildingState) -> bool {
+#[must_use]
+pub fn valid_in(rules: &Rules, pops: usize, building: &crate::BuildingState) -> bool {
     let accounts = building.storehouse_accounts.as_ref();
     let accounts = accounts.map_or(0, |accounts| accounts.pops.len());
     building

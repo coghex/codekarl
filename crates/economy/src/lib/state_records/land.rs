@@ -595,6 +595,7 @@ pub struct ByGround<T> {
 impl<T> ByGround<T> {
     /// The value of a kind of ground.
     #[must_use]
+    #[inline]
     pub fn of(&self, ground: CutGround) -> &T {
         match ground {
             CutGround::Forest => &self.forest,
@@ -801,6 +802,7 @@ impl FarmlandQuality {
     /// The quality of a level's own ground, in per-mille. A level without a ground, and a ground whose fertile cells are not
     /// counted, take the place's mean.
     #[must_use]
+    #[inline]
     pub fn on(&self, ground: Option<&str>) -> u16 {
         ground
             .and_then(|ground| self.by_ground.get(ground))

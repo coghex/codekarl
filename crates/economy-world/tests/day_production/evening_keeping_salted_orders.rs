@@ -139,7 +139,7 @@ fn what_the_homes_eat_at_supper_is_salted_again_the_same_evening() {
     let wanted = |state: &EconomyState| {
         let place = &state.places[0];
         let locks = contracts::PlaceEstateLocks::before_parts(place, &state.contracts).unwrap();
-        let room = ck_economy::internal::testing::salting_room(
+        let room = ck_economy_production::internal::testing::salting_room(
             &rules,
             place,
             place.salted_meat_orders,

@@ -1,27 +1,11 @@
 //! Manure in the hearth, the extra fire and the market, in play.
 
-use crate::fixtures::hearths::{cold_homes, fire};
-use crate::{EconomyState, PlaceState, Rules};
+use crate::fixtures::hearths::{cold_homes, fire, heat_rules, hold};
+use crate::{EconomyState, PlaceState};
 use ck_economy::contracts::PlaceEstateLocks;
-use ck_economy::fixtures::hearths::{FUELS, MANURE, homes, only_fuels, stock_of};
+use ck_economy::fixtures::hearths::{MANURE, homes, only_fuels, stock_of};
 use ck_economy::fixtures::{add_building, good as at, own, shipped, storehouse, world};
 use ck_sim::Canonical;
-
-/// The rules without extra fires, where a person needs this much heat on a day without cold.
-fn heat_rules(need: u64) -> Rules {
-    let mut rules = shipped();
-    rules.comfort_heat_pm = 0;
-    for kind in &mut rules.pop_types {
-        kind.fuel_need_milli_day = need;
-    }
-    rules
-}
-
-fn hold(rules: &Rules, stock: &mut [u64], units: [u64; 3]) {
-    for (id, units) in FUELS.iter().zip(units) {
-        stock[at(rules, id)] = units;
-    }
-}
 
 #[test]
 fn a_home_burns_wood_then_manure_then_tallow_whatever_they_cost() {
@@ -105,38 +89,6 @@ fn a_storehouse_gives_each_owner_wood_before_manure_within_its_part() {
     let left = place.buildings[house].storehouse_accounts.as_ref().unwrap();
     assert_eq!(stock_of(&rules, &left.communal), [1, 19, 0]);
     assert_eq!(stock_of(&rules, &place.pops[0].stock), [0, 1, 0]);
-}
-
-#[test]
-fn a_cold_home_takes_its_workshops_wood_before_the_manure_beside_it() {
-    let rules = heat_rules(20);
-    let mut place = homes(&rules, 1);
-    let shop = ck_economy::craft_workshop(&rules, 1, "wright", 1, Some("gaelic".into())).unwrap();
-    place.buildings.push(shop);
-    place.pops[0].employment.push(crate::Employment::default());
-    place.buildings[0].opening_owner = Some(0);
-    let wood = at(&rules, "hardwood");
-    let mut view = place.clone();
-    let want = ck_economy::supply::building_plan(&rules, &place, &mut view, 0, &place.prices_milli)
-        .unwrap()
-        .unwrap()
-        .wants[wood];
-    assert!(want > 0);
-    // Three loads are part of the month's materials, so only the pass for a cold home reaches them; its near need is one load.
-    place.buildings[0].stock[wood] = 3;
-    assert_eq!(
-        fire(&rules, &mut place, 0, 0, &mut PlaceEstateLocks::default()),
-        [1, 0, 0]
-    );
-    let taken = 3 - place.buildings[0].stock[wood];
-    assert_eq!(taken, 1);
-    // With manure in the shop, which is nobody's material, the home takes its own limit of twenty and leaves the month alone.
-    let mut both = homes(&rules, 1);
-    both.buildings.push(place.buildings[0].clone());
-    both.pops[0].employment.push(crate::Employment::default());
-    hold(&rules, &mut both.buildings[0].stock, [3, 80, 0]);
-    fire(&rules, &mut both, 0, 0, &mut PlaceEstateLocks::default());
-    assert_eq!(stock_of(&rules, &both.buildings[0].stock), [3, 60, 0]);
 }
 
 #[test]

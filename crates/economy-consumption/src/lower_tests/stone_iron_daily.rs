@@ -5,8 +5,9 @@ use crate::{
     PlaceWaters, Rules, fuel, rehydrate_market_prices,
 };
 use ck_economy::fixtures::craft_shops::staffed_workshop;
-use ck_economy::internal::consumption::daily_production;
-use ck_economy::{contracts, craft_workshop, daily_recipe, fixtures, fractions};
+use ck_economy::{contracts, craft_workshop, fixtures, fractions};
+use ck_economy_production::daily_recipe;
+use ck_economy_production::internal::consumption::daily_production;
 use ck_sim::{Canonical, Date};
 use std::collections::BTreeMap;
 

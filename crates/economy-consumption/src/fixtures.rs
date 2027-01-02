@@ -12,6 +12,7 @@
 )]
 
 pub mod boat_camp;
+pub mod bone_boiling;
 pub mod dairy;
 pub mod evening_keeping;
 pub mod expeditions;
@@ -22,9 +23,12 @@ pub mod fuel_homes;
 pub mod fuel_stacks;
 pub mod hearths;
 pub mod home_stores;
+pub mod manure_days;
 pub mod mends;
+pub mod mill_days;
 pub mod nobles;
 pub mod open_feed;
+pub mod soap_boilers;
 pub mod supply_support;
 pub mod teams;
 pub mod workers_farm;
@@ -33,11 +37,11 @@ use crate::food_targets::live_pop_target_units;
 use crate::{Employment, PlaceState, Rules};
 use ck_economy::fixtures::CLERGY;
 use ck_economy::fixtures::PEASANT;
-use ck_economy::fixtures::building_wants;
 use ck_economy::fixtures::good;
 use ck_economy::fixtures::place;
 use ck_economy::fixtures::set_price;
 use ck_economy::{Vehicle, fuel};
+use ck_economy_production::fixtures::building_wants;
 
 pub fn target(rules: &Rules, place: &PlaceState, pop: usize, id: &str) -> u64 {
     u64::try_from(live_pop_target_units(rules, place, pop, good(rules, id)).unwrap()).unwrap()

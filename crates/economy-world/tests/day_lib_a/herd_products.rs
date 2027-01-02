@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use ck_economy::internal::opening::starting_method_output;
+use ck_economy_production::internal::opening::starting_method_output;
 
 use super::*;
 

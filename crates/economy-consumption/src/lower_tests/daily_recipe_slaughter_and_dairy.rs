@@ -1,8 +1,8 @@
 //! Tests for daily slaughter allocation, carcass carry, and herd milk accrual.
 
-use ck_economy::daily_recipe::{CuttingSpeeds, plan_morning, recipe_credit_rates};
 use ck_economy::fractions::Fraction;
-use ck_economy::internal::consumption::daily_recipe::allocate_shared_morning;
+use ck_economy_production::daily_recipe::{CuttingSpeeds, plan_morning, recipe_credit_rates};
+use ck_economy_production::internal::consumption::daily_recipe::allocate_shared_morning;
 
 #[test]
 #[expect(
@@ -85,7 +85,8 @@ fn ck519_shared_morning_ranks_slaughter_milk_and_stock_work() {
     building.herds[cattle] = floor + 1;
     let mut work = vec![Vec::new(); definition.methods.len()];
     work[butcher].push((building.level_records[0].number, Fraction::integer(1)));
-    let estate = vec![ck_economy::daily_production::HoldSplit::default(); rules.goods.len()];
+    let estate =
+        vec![ck_economy_production::daily_production::HoldSplit::default(); rules.goods.len()];
     let locks = ck_economy::contracts::PlaceEstateLocks::default();
     let date = ck_sim::Date {
         year: 768,
@@ -169,7 +170,7 @@ fn ck519_shared_morning_ranks_slaughter_milk_and_stock_work() {
         recipes: no_surplus.stock,
         level_work: no_surplus.remaining,
         reservation_splits: vec![
-            ck_economy::daily_production::HoldSplit::default();
+            ck_economy_production::daily_production::HoldSplit::default();
             rules.goods.len()
         ],
         estate: estate.clone(),

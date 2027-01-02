@@ -2,7 +2,7 @@
 
 pub use crate::culture_targets::culture_populations;
 pub use crate::food_targets::projected_pop_orders;
-pub use ck_economy::internal::opening::*;
+pub use ck_economy_production::internal::opening::*;
 // What its tests need beside that.
 pub use crate::building_orders::building_supply_protection;
 pub use crate::food_targets::live_food_targets;

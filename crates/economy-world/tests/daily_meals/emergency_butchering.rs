@@ -9,10 +9,11 @@ use ck_economy::{
     HerdYield, LevelRecord, LocalTools, MATURE_PAYDAYS, OpeningPeasantReservations, PlaceState,
     PlaceTrade, PlaceWaters, PopConsumption, PopGenetics, PopState, RecipeState, SupperState,
     TradeCounters, Waters, WorkersPart, births, building_condition, cold, contracts, deaths,
-    disease, fixtures, fixtures as swap_tests, good_market, population, security, supply, upkeep,
-    weight, workshop_earnings,
+    disease, fixtures, fixtures as swap_tests, good_market, population, security, upkeep, weight,
+    workshop_earnings,
 };
 use ck_economy_consumption::{boat_wear, clothing};
+use ck_economy_production::supply;
 use ck_economy_world::fixtures::meals::daily_consumption::run_daily_consumption_with_ledger;
 use ck_economy_world::run_daily_consumption;
 use ck_sim::Date;

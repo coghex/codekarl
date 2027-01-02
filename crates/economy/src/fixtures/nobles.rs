@@ -7,7 +7,7 @@ use crate::{
     LandCounts, LevelRecords, LocalTools, NobleStart, PlaceState, PlaceTrade, PlaceWaters,
     PopConsumption, PopGenetics, PopState, RecipeState, Rules, ScenarioEconomy, StartDefaults,
     StartOverride, WAGE_HISTORY_MONTHS, WorkersPart, births, building_condition, cold, deaths,
-    disease, food_plan, good_market, population, security, supply, weight, workshop_earnings,
+    disease, food_plan, good_market, population, security, weight, workshop_earnings,
 };
 
 pub fn pasture(cells: u32, fertility_each: u64) -> LandCounts {
@@ -269,7 +269,7 @@ pub fn place_of(
         month_food_reference: None,
         market: good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
-        supply_cache: supply::Cache::default(),
+        supply_cache: crate::state_records::supply::Cache::default(),
         supply_year: 768,
         now: ck_sim::GameTime::from_hours(24),
         id: "fixture".to_owned(),

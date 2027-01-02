@@ -159,8 +159,6 @@ use crate::forecast::monthly_forecasts::CrewFactors;
 use crate::forecast::monthly_forecasts::Span;
 use crate::forecast::monthly_forecasts::method_units;
 use crate::forecast::monthly_forecasts::monthly_forecast_values;
-#[cfg(test)]
-use crate::forecast::monthly_forecasts::monthly_herding_value;
 use crate::forecast::monthly_forecasts::monthly_level_profit;
 #[cfg(test)]
 use crate::forecast::monthly_forecasts::monthly_level_value;
@@ -226,8 +224,6 @@ use place_food::Standing;
 use place_food::less;
 use place_food::lost_by;
 
-#[cfg(test)]
-use crate::forecast::allocations::Allocations;
 use spare::to_spare;
 use spare::with_lots;
 

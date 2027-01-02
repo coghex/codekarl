@@ -86,13 +86,17 @@ GUARDS_APP: tuple[Guard, ...] = (
     ),
     # CK-454: class, recipe and upkeep witnesses read the shipped economy rules.
     Guard(
-        "crates/economy/src/recipe/tests/input_allocation.rs",
+        "crates/economy-production/src/recipe/tests/input_allocation.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),
-    Guard("crates/economy/src/recipe_batch.rs", "economy.core", ("assets/game/economy.toml",)),
     Guard(
-        "crates/economy/src/supply/tests/support.rs",
+        "crates/economy-production/src/recipe_batch.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy-production/src/supply/tests/support.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),

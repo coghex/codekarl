@@ -1,8 +1,10 @@
 //! Whole-day soap tests (moved from `ck-economy` in CK-924).
 
 use ck_economy::internal::testing::{
-    after_homes_answer, carry_spares_from_morning_plan, comfort_store, has_spare_tallow,
-    look_fuel_is_not_asked, morning_plan_spare_tallow_left, set_recipe_church_light,
+    comfort_store, has_spare_tallow, look_fuel_is_not_asked, set_recipe_church_light,
+};
+use ck_economy_production::internal::testing::{
+    after_homes_answer, carry_spares_from_morning_plan, morning_plan_spare_tallow_left,
 };
 use contracts::PlaceEstateLocks;
 use fractions::Fraction;

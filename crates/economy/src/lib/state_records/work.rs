@@ -13,6 +13,7 @@ use ck_sim::exact_ratio::ExactRatio;
 use ck_sim::{Canonical, CanonicalError, Reader};
 use num_bigint::BigUint;
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Whether this cumulative quantity is posted upward or downward.
@@ -98,7 +99,7 @@ impl MonthlyRound {
 
     /// Read the exact cumulative amount without applying its posting direction.
     #[must_use]
-    pub(crate) fn as_fraction(&self) -> Option<Fraction> {
+    pub fn as_fraction(&self) -> Option<Fraction> {
         if !self.is_valid() {
             return None;
         }
@@ -113,7 +114,8 @@ impl MonthlyRound {
     }
 
     /// The part of a milliunit left over, which an amount rounded down has not posted yet.
-    pub(crate) fn unposted(&self) -> Option<Fraction> {
+    #[must_use]
+    pub fn unposted(&self) -> Option<Fraction> {
         self.as_fraction()?
             .sub(&Fraction::integer(u128::from(self.whole)))
     }
@@ -130,7 +132,8 @@ impl MonthlyRound {
     }
 
     /// The amount with nothing left of it but what is debited beyond its use, or none where nothing is. The next uses take that first.
-    pub(crate) fn only_prepaid(self) -> Option<Self> {
+    #[must_use]
+    pub fn only_prepaid(self) -> Option<Self> {
         (!self.numerator.is_empty()).then_some(Self { whole: 0, ..self })
     }
 
@@ -200,7 +203,7 @@ impl MonthlyRound {
 
     /// Add an exact integer fraction, including values wider than 128 bits.
     #[must_use]
-    pub(crate) fn add_fraction(&mut self, amount: &Fraction, direction: Direction) -> Option<u64> {
+    pub fn add_fraction(&mut self, amount: &Fraction, direction: Direction) -> Option<u64> {
         if let (Some(numerator), Some(denominator)) =
             (amount.numerator.to_u128(), amount.denominator.to_u128())
         {
@@ -302,10 +305,12 @@ impl MonthlyRound {
 /// The store of a home as it will be once what is on its way has come.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HomeStore {
-    pub(crate) people: u64,
-    pub(crate) stock: Vec<u64>,
+    /// How many live in the home.
+    pub people: u64,
+    /// Its goods, by their place in the rules.
+    pub stock: Vec<u64>,
     /// The feed that lies open in it (CK-887).
-    pub(crate) open_feed: OpenFeed,
+    pub open_feed: OpenFeed,
 }
 
 /// The stores of homes, by pop slot.
@@ -331,13 +336,21 @@ pub struct ToOrder {
     /// saved, so that it has to be set anew each day.
     pub orders: Vec<Order>,
     /// The part of a unit begun, by good and by whom it is for.
-    pub(crate) unfinished: BTreeMap<u32, BTreeMap<Option<u32>, RecipeFraction>>,
+    pub unfinished: BTreeMap<u32, BTreeMap<Option<u32>, RecipeFraction>>,
     /// The workers' share of each main input that lies opened in the building: the share they had in the units it comes from.
-    pub(crate) theirs: BTreeMap<u32, MonthlyRound>,
+    pub theirs: BTreeMap<u32, MonthlyRound>,
     /// The stores of the homes that have ordered something, with what is on its way to them (`note_homes`). It is not saved.
     pub homes: Homes,
     /// Whole units by good made in the pass that is being settled, until they are put in the store. It is not saved.
     pub finished: BTreeMap<u32, u64>,
+}
+
+impl ToOrder {
+    /// Takes and clears `finished` outputs for tests.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub(crate) fn test_take_finished(&mut self) -> BTreeMap<u32, u64> {
+        std::mem::take(&mut self.finished)
+    }
 }
 
 impl Canonical for ToOrder {
@@ -593,7 +606,9 @@ pub fn working_method_levels(building: &BuildingState) -> Result<Vec<u32>, DataE
 /// What is under one unit is counted in billionths.
 pub(crate) const UNIT: u64 = 1_000_000_000;
 
-pub(crate) fn fail() -> DataError {
+/// The error for a workers' part that is invalid or overflows.
+#[must_use]
+pub fn fail() -> DataError {
     missing_data(
         "building.workers_part".into(),
         "invalid workers' part or arithmetic",
@@ -625,11 +640,14 @@ pub struct WorkersPart {
 impl WorkersPart {
     /// The units of a food that count today.
     #[must_use]
+    #[inline]
     pub fn counts(&self, good: u32) -> u64 {
         self.foods.get(&good).map_or(0, |food| food.counts)
     }
 
-    pub(crate) fn grow(&mut self, good: u32, billionths: u64) -> Option<()> {
+    /// Adds to the workers' part of `good`, in billionths of a unit. Nothing is returned if it overflows.
+    #[inline]
+    pub fn grow(&mut self, good: u32, billionths: u64) -> Option<()> {
         let food = self.foods.entry(good).or_default();
         let carry = food.carry.checked_add(billionths)?;
         food.units = food.units.checked_add(carry / UNIT)?;
@@ -645,7 +663,9 @@ impl WorkersPart {
         }
     }
 
-    pub(crate) fn take(&mut self, good: u32, units: u64) -> Option<()> {
+    /// Takes whole units out of the workers' part of `good`. Nothing is returned if it holds fewer.
+    #[inline]
+    pub fn take(&mut self, good: u32, units: u64) -> Option<()> {
         let food = self.foods.get_mut(&good)?;
         food.units = food.units.checked_sub(units)?;
         food.counts = food.counts.checked_sub(units)?;
@@ -654,7 +674,8 @@ impl WorkersPart {
 
     /// What the building's own work takes from the part when it takes `units` of the `free` units it may take: the two sides give as they
     /// stand to each other.
-    pub(crate) fn given(&self, good: u32, units: u64, free: u64) -> Option<u64> {
+    #[must_use]
+    pub fn given(&self, good: u32, units: u64, free: u64) -> Option<u64> {
         let part = self.counts(good).min(free);
         if part == 0 || units == 0 {
             return Some(0);
@@ -666,7 +687,7 @@ impl WorkersPart {
     }
 
     /// The building's own work has taken `units` of the `free` units it might take.
-    pub(crate) fn worked(&mut self, good: u32, units: u64, free: u64) -> Option<()> {
+    pub fn worked(&mut self, good: u32, units: u64, free: u64) -> Option<()> {
         let given = self.given(good, units, free)?;
         if given > 0 {
             self.take(good, given)?;
@@ -689,7 +710,7 @@ impl WorkersPart {
     }
 
     /// Payday has settled the month: the part and the worth drawn begin again at nothing.
-    pub(crate) fn end_month(&mut self) {
+    pub fn end_month(&mut self) {
         for food in self.foods.values_mut() {
             *food = FoodPart::default();
         }
@@ -743,7 +764,10 @@ impl WorkersPart {
 }
 
 /// This share of `milli` thousandths of a unit, to the nearest billionth of one, so that days that add up to a unit give one.
-pub(crate) fn billionths(share: &Fraction, milli: &Fraction) -> Result<u64, DataError> {
+///
+/// # Errors
+/// Returns an error if an amount overflows.
+pub fn billionths(share: &Fraction, milli: &Fraction) -> Result<u64, DataError> {
     let exact = share
         .mul(milli)
         .mul(&Fraction::integer((UNIT / 1000).into()));
@@ -784,4 +808,54 @@ impl Canonical for WorkersPart {
             month_days: u8::decode(input)?,
         })
     }
+}
+
+/// A saved amount of whole units and a fraction, or nothing for a fraction that is not in its saved form.
+#[must_use]
+pub fn saved_quantity(whole: u64, fraction: Option<&RecipeFraction>) -> Option<Fraction> {
+    let whole = Fraction::integer(u128::from(whole));
+    let Some(fraction) = fraction else {
+        return Some(whole);
+    };
+    if fraction.numerator.last() == Some(&0) || fraction.denominator.last() == Some(&0) {
+        return None;
+    }
+    let numerator = Big::from_le_bytes(&fraction.numerator);
+    let denominator = Big::from_le_bytes(&fraction.denominator);
+    if numerator == Big::default() || numerator.cmp(&denominator) != Ordering::Less {
+        return None;
+    }
+    let reduced = Fraction::new(numerator.clone(), denominator.clone());
+    if reduced.numerator != numerator || reduced.denominator != denominator {
+        return None;
+    }
+    Some(whole.add(&reduced))
+}
+
+/// Splits an amount into whole units and the fraction to save, if any is left. Nothing is returned for an invalid amount.
+#[must_use]
+pub fn split_saved(value: &Fraction) -> Option<(u64, Option<RecipeFraction>)> {
+    if value.denominator == Big::default() {
+        return None;
+    }
+    let (whole, remainder) = value.numerator.divmod(&value.denominator);
+    let whole = u64::try_from(whole.to_u128()?).ok()?;
+    if remainder == Big::default() {
+        return Some((whole, None));
+    }
+    let mut numerator = remainder.to_le_bytes();
+    let mut denominator = value.denominator.to_le_bytes();
+    while numerator.last() == Some(&0) {
+        numerator.pop();
+    }
+    while denominator.last() == Some(&0) {
+        denominator.pop();
+    }
+    Some((
+        whole,
+        Some(RecipeFraction {
+            numerator,
+            denominator,
+        }),
+    ))
 }

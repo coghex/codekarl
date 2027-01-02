@@ -211,7 +211,9 @@ pub struct ComfortGroup {
 }
 
 impl ComfortGroup {
-    pub(crate) fn supply(&self, good: usize) -> Option<u128> {
+    /// What a unit of `good` supplies, if it is a member.
+    #[must_use]
+    pub fn supply(&self, good: usize) -> Option<u128> {
         self.members
             .iter()
             .find_map(|&(member, supply)| (member == good).then_some(supply))

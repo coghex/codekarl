@@ -19,10 +19,10 @@ pub use crate::storehouse_payments::charge_storehouse_fees;
 pub use crate::storehouse_payments::pay_storehouse_fee;
 use ck_economy::contracts::PlaceEstateLocks;
 use ck_economy::daily_ledger::Segment;
-pub use ck_economy::internal::testing::*;
 use ck_economy::{
     DailyConsumptionLedger, DataError, Method, PlaceProductionLedger, PlaceState, Rules,
 };
+pub use ck_economy_production::internal::testing::*;
 use ck_sim::Date;
 use std::collections::BTreeMap;
 

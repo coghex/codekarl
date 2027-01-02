@@ -56,7 +56,7 @@ pub fn preview_daily_input(
 
 /// Preview a pooled exact input amount of arbitrary integer width.
 #[must_use]
-pub(crate) fn preview_daily_fraction(
+pub fn preview_daily_fraction(
     state: &crate::RecipeState,
     method: u32,
     good: u32,
@@ -73,7 +73,7 @@ pub(crate) fn preview_daily_fraction(
 
 /// Post the exact pooled input amount selected by daily processing.
 #[must_use]
-pub(crate) fn post_daily_fraction(
+pub fn post_daily_fraction(
     state: &mut crate::RecipeState,
     method: u32,
     good: u32,
@@ -98,7 +98,7 @@ pub(crate) fn post_daily_fraction(
 
 /// Post one level's exact output milliunits, rounding down over the month.
 #[must_use]
-pub(crate) fn post_daily_output_fraction(
+pub fn post_daily_output_fraction(
     state: &mut crate::RecipeState,
     level: u32,
     good: u32,
@@ -123,7 +123,7 @@ pub(crate) fn post_daily_output_fraction(
 
 /// Post one level and output good's container milliunits, rounding up.
 #[must_use]
-pub(crate) fn post_daily_container_fraction(
+pub fn post_daily_container_fraction(
     state: &mut crate::RecipeState,
     level: u32,
     good: u32,

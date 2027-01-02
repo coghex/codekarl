@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use super::{
-    BuildingState, DataError, LiveCaps, PopState, ReceiptCaps, Rules, StorehouseAccounts,
+    BuildingState, DataError, PopState, ReceiptCaps, Rules, StorehouseAccounts,
     building_good_cap_with_caps, missing_data, room_by_cap_and_volume,
     storehouse_good_cap_with_caps, storehouse_group, storehouse_group_levels,
 };
@@ -33,7 +33,8 @@ pub fn pop_store_limits(
 /// What the room of a home's store depends on beside its stock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HomeSize {
-    pub(super) people: u64,
+    /// How many live in the home.
+    pub people: u64,
     /// The volume of the feed that lies open in its store (CK-887).
     pub open_ml: u128,
 }
@@ -139,19 +140,6 @@ pub fn receive_pop(
     Ok(offered - accepted)
 }
 
-/// Put a good into the store of a building and give what found no room.
-///
-/// # Errors
-/// Returns an error when the good or the store does not fit the rules, or a number overflows.
-pub fn receive_building(
-    rules: &Rules,
-    building: &mut BuildingState,
-    good_index: usize,
-    offered: u64,
-) -> Result<u64, DataError> {
-    receive_building_with_caps(rules, building, good_index, offered, &LiveCaps)
-}
-
 /// Puts goods into a building's store, by the caps given, and returns what did not fit.
 ///
 /// # Errors
@@ -231,49 +219,21 @@ fn stock_with_held_room<'a>(
     Ok(occupied)
 }
 
-/// The units of a good that an ordinary building's store would take now from outside, as `receive_building` takes them.
-///
-/// # Errors
-/// Returns an error for a store that does not fit the rules.
-pub fn receipt_room(
-    rules: &Rules,
-    building: &BuildingState,
-    good: usize,
-) -> Result<u64, DataError> {
-    ordinary_building_accepts(rules, building, &building.stock, good, u64::MAX, &LiveCaps)
-}
-
-/// The units of its own `good` that an ordinary building's store would take now.
-pub(super) fn own_make_room(
-    rules: &Rules,
-    building: &BuildingState,
-    good: usize,
-) -> Result<u64, DataError> {
-    ordinary_make_accepts(rules, building, &building.stock, good, u64::MAX, &LiveCaps)
-}
-
-/// How many of `offered` units of its own make an ordinary building would keep if it held `stock`.
-pub(crate) fn own_make_accepts(
-    rules: &Rules,
-    building: &BuildingState,
-    stock: &[u64],
-    good: usize,
-    offered: u64,
-) -> Result<u64, DataError> {
-    ordinary_make_accepts(rules, building, stock, good, offered, &LiveCaps)
-}
-
 /// The units that a storehouse would take now for a pop's account, or for its common stock.
 ///
 /// # Errors
 /// Returns an error for a state that does not fit the rules, or if an amount does not fit.
-pub fn storehouse_room(
+///
+/// # Errors
+/// Returns an error for a storehouse that does not fit the rules.
+pub fn storehouse_room_with_caps(
     rules: &Rules,
     building: &BuildingState,
     account_pop: Option<usize>,
     good: usize,
+    caps: &impl ReceiptCaps,
 ) -> Result<u64, DataError> {
-    let Some(limits) = storehouse_limits(rules, building, account_pop, good, &LiveCaps)? else {
+    let Some(limits) = storehouse_limits(rules, building, account_pop, good, caps)? else {
         return Ok(0);
     };
     room_by_cap_and_volume(
@@ -285,51 +245,6 @@ pub fn storehouse_room(
         limits.group,
         u64::MAX,
     )
-}
-
-/// The units of its own `good` that a building of any kind would keep now.
-pub(crate) fn own_store_room(
-    rules: &Rules,
-    building: &BuildingState,
-    good: usize,
-) -> Result<u64, DataError> {
-    if building.storehouse_accounts.is_some() {
-        storehouse_room(rules, building, None, good)
-    } else {
-        own_make_room(rules, building, good)
-    }
-}
-
-/// As [`own_store_room`], once the units in `opened`, by good, have left the store.
-pub(super) fn own_store_room_without(
-    rules: &Rules,
-    building: &BuildingState,
-    good: usize,
-    opened: &[u64],
-) -> Result<u64, DataError> {
-    let mut left = ProjectedStock {
-        stock: building.stock.clone(),
-        communal: building
-            .storehouse_accounts
-            .as_ref()
-            .map(|accounts| accounts.communal.clone()),
-    };
-    left.take_out(opened)?;
-    left.own_make_accepts(rules, building, good, u64::MAX, &LiveCaps)
-}
-
-/// Put a good into a storehouse, on the account of a pop or on the common one, and give what found no room.
-///
-/// # Errors
-/// Returns an error when the accounts are missing or do not fit the rules, or a number overflows.
-pub fn receive_storehouse(
-    rules: &Rules,
-    building: &mut BuildingState,
-    account_pop: Option<usize>,
-    good_index: usize,
-    offered: u64,
-) -> Result<u64, DataError> {
-    receive_storehouse_with_caps(rules, building, account_pop, good_index, offered, &LiveCaps)
 }
 
 /// Puts goods into a storehouse, by the caps given, and returns what did not fit.
@@ -448,7 +363,11 @@ fn storehouse_limits(
     }))
 }
 
-fn ordinary_make_accepts(
+/// How many of the `offered` units of its own make a building without a storehouse group has room for beside `stock`.
+///
+/// # Errors
+/// Returns an error when the good is outside the rules or an amount overflows.
+pub fn ordinary_make_accepts(
     rules: &Rules,
     building: &BuildingState,
     stock: &[u64],

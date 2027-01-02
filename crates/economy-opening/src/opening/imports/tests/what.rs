@@ -1,5 +1,6 @@
 //! B. What is asked for.
 
+use ck_economy_production::fixtures::imported_goods::tools_only;
 use std::collections::BTreeMap;
 
 use super::common::{Table, add_workshop, good, handoff, ok, place, recipe_of, rules, state};
@@ -14,10 +15,6 @@ fn with_brushwood_fuel(rules: &mut Rules) {
         .unwrap()
         .supplies
         .insert("fuel".to_owned(), 250);
-}
-
-fn tools_only(rules: &mut Rules, input: RecipeInput, batches: u64) {
-    recipe_of(rules, input, 1000, 1, batches);
 }
 
 /// A pop of 10 people holding 87 of its 92 sea salt, and a maker `hours` away that may send plenty: what the pop holds after, and the
@@ -101,99 +98,6 @@ fn pooled_fuel_partly_met_asks_for_the_next_fuel_for_what_is_left() {
     assert_eq!(state.places[0].pops[0].stock[hardwood], 6);
     assert_eq!(state.places[0].pops[0].stock[peat], 6);
     assert_eq!(report.goods[hardwood], (6, 1));
-}
-
-/// A wright whose costs are all zero but wood, and the walk of its purposes: `(class, target)`.
-fn structural(cost: &crate::BuildingCost) -> (Rules, crate::PlaceState, usize) {
-    let mut rules = rules();
-    tools_only(&mut rules, RecipeInput::Good("oats".to_owned()), 1);
-    for costs in rules.building_costs.values_mut() {
-        for item in costs.values_mut() {
-            *item = cost.clone();
-        }
-    }
-    let mut home = place(&rules, "home", 6, 4);
-    let works = add_workshop(&rules, &mut home);
-    (rules, home, works)
-}
-
-fn walked_target(
-    rules: &Rules,
-    home: &crate::PlaceState,
-    works: usize,
-    class: &str,
-) -> (ck_sim::exact_ratio::ExactRatio, Vec<String>) {
-    let prices: Vec<u64> = rules
-        .goods
-        .iter()
-        .map(|item| item.base_price * 1000)
-        .collect();
-    let walked = crate::supply::walk_purposes(
-        rules,
-        &home.buildings[works],
-        home.supply_year,
-        &prices,
-        &home.buildings[works].stock,
-    )
-    .unwrap();
-    let found = walked
-        .iter()
-        .find(|item| matches!(&item.purpose.input, crate::supply::Input::BuildingClass(id) if id == class))
-        .unwrap_or_else(|| panic!("no {class} purpose"));
-    (
-        found.purpose.target.clone(),
-        found
-            .members
-            .iter()
-            .map(|(member, _)| rules.goods[*member].id.clone())
-            .collect(),
-    )
-}
-
-#[test]
-fn a_structural_wood_purpose_short_ten_effective_units_receives_ten_brushwood() {
-    let cost = crate::BuildingCost {
-        wood: 10_000,
-        work_days: 1,
-        ..crate::BuildingCost::default()
-    };
-    let (rules, mut home, works) = structural(&cost);
-    let (target, members) = walked_target(&rules, &home, works, "wood");
-    assert!(members.contains(&"brushwood".to_owned()));
-    // Three loads of hardwood stand for ten faggots, by their weight (CK-825), and ten more are missing.
-    let whole = u64::try_from(target.ceil().to_integer()).unwrap();
-    let faggots = whole.checked_sub(20).unwrap();
-    home.buildings[works].stock[good(&rules, "hardwood")] = 3;
-    home.buildings[works].stock[good(&rules, "brushwood")] = faggots;
-    let maker = place(&rules, "maker", 6, 4);
-    let mut state = state(vec![home, maker]);
-    let handoff = handoff(&rules, &state, &[("maker", "brushwood", 1000, 1000)]);
-    ok(
-        &rules,
-        &mut state,
-        &handoff,
-        &mut Table::new(&[("home", "maker", 0)]),
-    );
-    assert_eq!(
-        state.places[0].buildings[works].stock[good(&rules, "brushwood")],
-        faggots + 10
-    );
-}
-
-#[test]
-fn the_members_of_cut_stone_and_lime_purposes_include_those_goods() {
-    let cost = crate::BuildingCost {
-        cut_stone: 5,
-        lime: 5,
-        work_days: 1,
-        ..crate::BuildingCost::default()
-    };
-    let (rules, home, works) = structural(&cost);
-    for class in ["cut_stone", "lime"] {
-        let (target, members) = walked_target(&rules, &home, works, class);
-        assert!(target > ck_sim::exact_ratio::ExactRatio::ZERO, "{class}");
-        assert!(members.contains(&class.to_owned()), "{class}: {members:?}");
-    }
 }
 
 #[test]
@@ -717,31 +621,6 @@ fn a_salt_pan_makes_no_room_for_tallow_brought_in() {
     };
     assert_eq!([true, false].map(|pan| found(pan, "tallow")), [0, 0]);
     assert_eq!([true, false].map(|pan| found(pan, "barley")), [5, 0]);
-}
-
-#[test]
-fn ck802_bone_from_elsewhere_makes_up_the_handle_that_a_smithy_lacks() {
-    let rules = rules();
-    let bone = good(&rules, "bone");
-    let mut home = place(&rules, "home", 6, 4);
-    home.supply_year = 769;
-    let smithy = ck_economy_consumption::fixtures::full_smithy(&rules, &mut home, 0);
-    crate::fixtures::handles_short(&rules, &mut home, smithy, 1);
-    let held = home.buildings[smithy].stock[bone];
-    let mut state = state(vec![home, place(&rules, "maker", 6, 4)]);
-    let handoff = handoff(&rules, &state, &[("maker", "bone", 1000, 2)]);
-    ok(
-        &rules,
-        &mut state,
-        &handoff,
-        &mut Table::new(&[("home", "maker", 0)]),
-    );
-    let home = &state.places[0];
-    assert_eq!(home.buildings[smithy].stock[bone], held + 2);
-    // A market after it asks for no handle more.
-    assert_eq!(crate::fixtures::handles_needed(&rules, home, smithy), 0);
-    let wants = crate::fixtures::building_wants(&rules, home, smithy).wants;
-    assert_eq!((wants[bone], wants[good(&rules, "hardwood")]), (0, 0));
 }
 
 #[test]

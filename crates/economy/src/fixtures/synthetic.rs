@@ -10,7 +10,7 @@ use crate::{
     StorehouseAccounts, SupperState, TradeCounters, WAGE_HISTORY_MONTHS, Waters, WorkersPart,
     births, body, building_condition, cold, conditions, contracts, deaths, default_security_points,
     default_status_points, disease, disease_data, food_energy, food_plan, give, good_categories,
-    good_market, ore_claims, peoples, population, security, stored_feed, supply, upkeep, weight,
+    good_market, ore_claims, peoples, population, security, stored_feed, upkeep, weight,
     workshop_earnings,
 };
 use std::collections::BTreeMap;
@@ -55,7 +55,7 @@ pub fn tiny_rules() -> Rules {
                 )
             })
             .collect(),
-        supply_rules_identity: supply::RulesIdentity::default(),
+        supply_rules_identity: crate::rules_data::RulesIdentity::default(),
         contract_kinds: Vec::new(),
         tide: None,
         crossings: None,
@@ -666,7 +666,7 @@ pub fn daily_accounting_fixture() -> (Rules, EconomyState) {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
-            supply_cache: supply::Cache::default(),
+            supply_cache: crate::state_records::supply::Cache::default(),
             supply_year: 768,
             now: ck_sim::GameTime::from_hours(24),
             id: "daily_fixture".to_owned(),
@@ -904,7 +904,7 @@ pub fn reserve_test_place(pop: PopState, buildings: Vec<BuildingState>) -> Place
         month_food_reference: None,
         market: good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
-        supply_cache: supply::Cache::default(),
+        supply_cache: crate::state_records::supply::Cache::default(),
         supply_year: 768,
         now: ck_sim::GameTime::from_hours(24),
         id: "owner_reserve".to_owned(),

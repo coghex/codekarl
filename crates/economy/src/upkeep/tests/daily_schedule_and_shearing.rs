@@ -103,7 +103,7 @@ fn ck499_daily_tool_choice_and_shares_are_building_wide() {
     place.buildings[farm].local_tools = crate::fixtures::BOTH;
     let original = place.buildings[farm].clone();
     let zero = vec![0; rules.goods.len()];
-    let locks = vec![crate::daily_production::HoldSplit::default(); rules.goods.len()];
+    let locks = vec![crate::state_records::HoldSplit::default(); rules.goods.len()];
     let needs = [250, 750];
     let run = |building: &mut BuildingState, output: i64| {
         let value = ExactRatio::from(output);

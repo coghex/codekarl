@@ -491,7 +491,7 @@ fn transfer_validated(
         let heir = (source.0 == destination.0 && !destination_owns).then_some(destination_slot);
         let worked = &place.trade.worked_days_millionths;
         let homes = (source_slot, heir);
-        crate::workers_part::claims_moved(building, worked, index, homes, claims_moved)
+        crate::ledger_ops::claims_moved(building, worked, index, homes, claims_moved)
             .ok_or_else(fail)?;
     }
     let held = next.places[source.0].pops[source.1]

@@ -4,14 +4,15 @@
 //! they are a part that has already left. So the owners and the workers lose no more by it than they would have.
 
 use super::{daily_loss_with_stack, effective_rate, multiplier};
-use crate::daily_recipe::keeping::is_fresh;
+use crate::method_rules::is_fresh;
 pub use crate::state_records::spoilage::EatenEarly;
 pub(crate) use crate::state_records::spoilage::Opened;
 #[cfg(test)]
 use ck_sim::{Canonical, Reader, encode_length};
 
 /// Whether every row is of a fresh food, with units and no more age than they can have.
-pub(crate) fn valid(eaten: &EatenEarly, goods: &[crate::Good]) -> bool {
+#[must_use]
+pub fn valid(eaten: &EatenEarly, goods: &[crate::Good]) -> bool {
     eaten.0.iter().all(|(&good, opened)| {
         let good = usize::try_from(good).ok().and_then(|good| goods.get(good));
         good.is_some_and(is_fresh) && opened.possible()

@@ -1,7 +1,8 @@
 //! Liquidation of a farm whose worker is away for trade.
 
-use ck_economy::internal::testing::{commit_wage_offers, has_rosters, sample_attendance};
+use ck_economy::internal::testing::has_rosters;
 use ck_economy_consumption::internal::testing::liquidate_insolvent;
+use ck_economy_production::internal::testing::{commit_wage_offers, sample_attendance};
 
 use crate::common::tick;
 use crate::fixtures::sync_levels;

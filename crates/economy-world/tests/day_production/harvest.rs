@@ -2,8 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use ck_economy::internal::testing::{check_production_carries, fraction_value};
+use ck_economy::internal::testing::fraction_value;
 use ck_economy_hiring::internal::testing::validate_carries_across_levels;
+use ck_economy_production::internal::testing::check_production_carries;
 use ck_sim::exact_ratio::ExactRatio;
 
 use super::*;

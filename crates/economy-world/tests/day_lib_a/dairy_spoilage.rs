@@ -3,7 +3,7 @@
 use ck_economy_consumption::fixtures::home_place;
 use std::collections::BTreeMap;
 
-use ck_economy::internal::spoilage::spoil_place;
+use ck_economy_production::internal::spoilage::spoil_place;
 
 use super::*;
 

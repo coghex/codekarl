@@ -18,33 +18,42 @@ use ck_economy::*;
     )
 )]
 use ck_economy_consumption::internal::opening_replay::*;
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "the modules keep the names that they had below, through the root of the crate"
+    )
+)]
+use ck_economy_production::*;
 
-use ck_economy::internal::stores::LiveCaps;
 use ck_economy_consumption::{boat_wear, clothing, diet_classes, food_plan, fuel};
+use ck_economy_production::internal::stores::LiveCaps;
 use ck_sim::Date;
 
 #[cfg(test)]
 use ck_economy::internal::replay_testing::volume_used;
-#[cfg(test)]
-use ck_economy_test_support as fixtures;
 
 #[doc(hidden)]
 pub mod internal;
 
+#[cfg(any(test, feature = "test-fixtures"))]
+#[doc(hidden)]
+pub mod fixtures;
+
 #[cfg(test)]
 mod church_light {
-    pub(crate) use ck_economy::internal::opening_replay::church_light::*;
-    pub(crate) use ck_economy::internal::replay_testing::church_light::*;
+    pub(crate) use ck_economy_production::internal::opening_replay::church_light::*;
 }
 mod daily_recipe {
-    pub(crate) use ck_economy::daily_recipe::*;
+    pub(crate) use ck_economy_production::daily_recipe::*;
     #[cfg(not(test))]
-    pub(crate) use ck_economy::internal::opening_replay::daily_recipe::keeping;
+    pub(crate) use ck_economy_production::internal::opening_replay::daily_recipe::keeping;
 
     #[cfg(test)]
     pub(crate) mod keeping {
-        pub(crate) use ck_economy::internal::opening_replay::daily_recipe::keeping::*;
-        pub(crate) use ck_economy::internal::replay_testing::keeping::*;
+        pub(crate) use ck_economy_production::internal::opening_replay::daily_recipe::keeping::*;
+        pub(crate) use ck_economy_production::internal::replay_testing::keeping::*;
     }
 }
 mod food_energy {
@@ -52,8 +61,8 @@ mod food_energy {
     pub(crate) use ck_economy_consumption::internal::opening_replay::food_energy::*;
 }
 mod spoilage {
-    pub(crate) use ck_economy::internal::opening_replay::spoilage::*;
     pub(crate) use ck_economy::spoilage::*;
+    pub(crate) use ck_economy_production::internal::opening_replay::spoilage::*;
 }
 mod stored_feed {
     #[cfg(test)]
@@ -61,8 +70,8 @@ mod stored_feed {
     pub(crate) use ck_economy_consumption::internal::opening_replay::stored_feed::*;
 }
 mod supply {
-    pub(crate) use ck_economy::internal::opening_replay::supply::*;
-    pub(crate) use ck_economy::supply::*;
+    pub(crate) use ck_economy_production::internal::opening_replay::supply::*;
+    pub(crate) use ck_economy_production::supply::*;
 }
 
 #[cfg_attr(

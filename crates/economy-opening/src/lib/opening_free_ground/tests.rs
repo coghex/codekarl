@@ -1,95 +1,18 @@
 //! Camps by need and turf on free bog at the start (CK-735). A level of woodcutting credits 12,000,000 on own forest
 //! and 9,996,000 wholly at 2,000 metres; a level of turf 11,200,000 on own bog and 9,329,600 wholly at 2,000 metres.
 
+use crate::fixtures::coast_starts::all_adults;
+use crate::fixtures::coast_starts::begin;
+use crate::fixtures::coast_starts::begin_with;
+use crate::fixtures::coast_starts::land;
+use crate::fixtures::coast_starts::people;
+use ck_economy_production::fixtures::opening_hands::rules;
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use super::*;
 use crate::fixtures::nobles::{pasture, start_data};
-use crate::ore_claims::free_ground::CutMap;
-use crate::ore_claims::{OreGrid, OreHolders, OreReach, OreSite};
 use crate::*;
 use ck_sim::{Canonical, Reader};
-
-/// The shipped rules with `milli` thousandths of a fuel unit for each person and day.
-fn rules(milli: u64) -> Rules {
-    let mut rules = fixtures::shipped_rules();
-    fixtures::flatten_pasture(&mut rules);
-    for kind in &mut rules.pop_types {
-        kind.fuel_need_milli_day = milli;
-    }
-    rules
-}
-
-/// The same rules where every head of a peasant pop is an adult, so that a place has people for all its levels (CK-815).
-fn all_adults(mut rules: Rules) -> Rules {
-    for kind in &mut rules.pop_types {
-        kind.dependent_pm = 0;
-    }
-    rules
-}
-
-/// A map of one metre a cell with a place at its corner, and so many free cells of a kind at each distance.
-fn around(free: &[(u32, CutGround, u32)]) -> OreReach {
-    const COLUMNS: u32 = 3_010;
-    let rows = free.iter().map(|(_, _, cells)| cells).sum::<u32>().max(1);
-    let mut ground = vec![None; (COLUMNS * rows) as usize];
-    let mut row = 0;
-    for &(metres, kind, cells) in free {
-        // A cell is 0.99857 metres wide here, so the next column lies just past the metre.
-        let column = (u64::from(metres) * 65_536).div_ceil(839 * 78);
-        for _ in 0..cells {
-            ground[usize::try_from(u64::from(row * COLUMNS) + column).unwrap()] = Some(kind);
-            row += 1;
-        }
-    }
-    let count = ground.len();
-    let mut unowned_land = vec![true; count];
-    unowned_land[0] = false;
-    OreReach {
-        grid: Arc::new(OreGrid {
-            width: COLUMNS,
-            height: rows,
-            ore_pm: vec![0; count],
-            unowned_land,
-            cut: CutMap {
-                ground,
-                pieces: vec![1; count],
-            },
-        }),
-        site: OreSite {
-            x: 0,
-            y: 0,
-            row_scale: 78,
-            catchment_metres: 0,
-        },
-        piece: Some(1),
-        across: None,
-        place: 0,
-        holders: Arc::new(OreHolders::default()),
-    }
-}
-
-/// Pasture for fields and herds, own forest and bog, and free ground beyond.
-fn land(own_forest: u32, own_bog: u32, free: &[(u32, CutGround, u32)]) -> LandCounts {
-    let mut land = pasture(400, 1000);
-    land.land_cells.insert("forest".into(), own_forest);
-    land.land_cells.insert("bog".into(), own_bog);
-    land.ore_reach = Some(around(free));
-    land
-}
-
-fn people(peasants: u64, clergy: u64, labourers: u64) -> StartOverride {
-    StartOverride {
-        culture: Some("ulaid".to_owned()),
-        religion: Some("christianity".to_owned()),
-        clergy_religion: Some("christianity".to_owned()),
-        peasants: Some(peasants),
-        clergy: Some(clergy),
-        labourers: Some(labourers),
-        ..StartOverride::default()
-    }
-}
 
 fn listed(levels: u32) -> StartOverride {
     StartOverride {
@@ -108,52 +31,6 @@ fn without_crafts(mut rules: Rules) -> Rules {
             .retain(|method| !["weaving", "tanning"].contains(&&*method.id));
     }
     rules
-}
-
-/// The start of these places, in this order, each with a farm of so many levels.
-fn begin(
-    rules: &Rules,
-    farm_levels: u32,
-    places: &[(&str, StartOverride, &LandCounts)],
-) -> (EconomyState, Vec<String>) {
-    begin_with(rules, start_data(None, 0, 0, farm_levels), places, None)
-}
-
-/// The start of these places from `data`, with the routes between them where they are given.
-fn begin_with(
-    rules: &Rules,
-    mut data: ScenarioEconomy,
-    places: &[(&str, StartOverride, &LandCounts)],
-    ways: Option<&mut dyn Ways>,
-) -> (EconomyState, Vec<String>) {
-    data.places = places
-        .iter()
-        .map(|(id, people, _)| ((*id).to_owned(), people.clone()))
-        .collect();
-    let locations = places
-        .iter()
-        .map(|(id, _, land)| StartLocation {
-            id: (*id).to_owned(),
-            kind: "ringfort".to_owned(),
-            size: 1,
-            latitude_e4: 530_000,
-            land: (*land).clone(),
-        })
-        .collect::<Vec<_>>();
-    let first = Date {
-        year: 768,
-        month: 10,
-        day: 9,
-        hour: 0,
-    };
-    let climate = BTreeMap::new();
-    match ways {
-        Some(ways) => {
-            build_structural_state_with_ways(rules, &data, &locations, first, 0, &climate, ways)
-        }
-        None => build_structural_state(rules, &data, &locations, first, 0, &climate),
-    }
-    .unwrap()
 }
 
 /// The free cells and the factor of each level that cuts, for the camps and for turf.

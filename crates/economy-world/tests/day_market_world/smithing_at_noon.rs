@@ -109,7 +109,8 @@ fn charcoal_bought_at_noon_is_worked_that_day_with_unused_smith_work() {
         "the noon exchange buys four sacks for the smithy"
     );
     let definition = rules.buildings.iter().find(|b| b.id == "smithy").unwrap();
-    let rates = ck_economy::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
+    let rates =
+        ck_economy_production::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
     let ledger = morning[0]
         .process_reserved(
             &rules,
@@ -190,7 +191,8 @@ fn ck802_two_pounds_of_bone_bought_at_noon_make_one_tool_that_day() {
     assert_eq!((stock[bone], stock[wood]), (2, 0));
     let held = (stock[iron], stock[charcoal], stock[tools]);
     let definition = rules.buildings.iter().find(|b| b.id == "smithy").unwrap();
-    let rates = ck_economy::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
+    let rates =
+        ck_economy_production::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
     let factors = &raw.level_factors_pm[0];
     let ledger = morning[0]
         .process_reserved(&rules, &mut place, 0, &prices, 4, factors, &rates)

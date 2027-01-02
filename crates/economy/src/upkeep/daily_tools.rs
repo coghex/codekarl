@@ -184,7 +184,7 @@ pub fn production_tool_inventory(
     building: &BuildingState,
     reserved: &[u64],
     reserved_pantry_milli: &[u64],
-    locks: &[crate::daily_production::HoldSplit],
+    locks: &[crate::state_records::HoldSplit],
 ) -> Result<Vec<u64>, DataError> {
     production_tool_snapshot(rules, building, reserved, reserved_pantry_milli, locks)
         .map(|(available, _)| available)
@@ -301,7 +301,7 @@ pub struct ProductionToolRequest<'a> {
     /// Recipe-reserved pantry milliunits, in rules good order.
     pub reserved_pantry: &'a [u64],
     /// Estate and repair whole-stock holds, in rules good order.
-    pub locks: &'a [crate::daily_production::HoldSplit],
+    pub locks: &'a [crate::state_records::HoldSplit],
     /// Today's scheduled milliunits, in level-record order.
     pub needs_milli: &'a [u64],
     /// Full nominal morning output at opening prices, in milli-value.
@@ -523,8 +523,8 @@ fn production_tool_snapshot(
     building: &BuildingState,
     reserved: &[u64],
     reserved_pantry_milli: &[u64],
-    locks: &[crate::daily_production::HoldSplit],
-) -> Result<(Vec<u64>, Vec<crate::daily_production::HoldSplit>), DataError> {
+    locks: &[crate::state_records::HoldSplit],
+) -> Result<(Vec<u64>, Vec<crate::state_records::HoldSplit>), DataError> {
     let fail = || missing_data("upkeep.daily".into(), "invalid building inventory");
     let count = rules.goods.len();
     let physical = building
@@ -544,7 +544,7 @@ fn production_tool_snapshot(
     for (good, item) in rules.goods.iter().enumerate() {
         let id = u32::try_from(good).map_err(|_| fail())?;
         let made = building.monthly_make.get(&id).copied().unwrap_or(0);
-        let reservation = crate::daily_production::split_hold(
+        let reservation = crate::state_records::split_hold(
             physical[good],
             made,
             locks[good].old,
@@ -552,7 +552,7 @@ fn production_tool_snapshot(
             reserved[good],
         )
         .ok_or_else(fail)?;
-        let effective = crate::daily_production::HoldSplit {
+        let effective = crate::state_records::HoldSplit {
             old: locks[good]
                 .old
                 .checked_add(reservation.old)
@@ -598,7 +598,7 @@ pub fn allocate_building_daily(
     building: &mut BuildingState,
     reserved: &[u64],
     reserved_pantry_milli: &[u64],
-    locks: &[crate::daily_production::HoldSplit],
+    locks: &[crate::state_records::HoldSplit],
     needs: &[DailyNeed],
 ) -> Result<(Vec<DailyAllocation>, Vec<u64>), DataError> {
     let fail = || missing_data("upkeep.daily".into(), "invalid building inventory");
@@ -640,7 +640,7 @@ pub fn commit_production_tool_draws(
     building: &mut BuildingState,
     reserved: &[u64],
     reserved_pantry_milli: &[u64],
-    locks: &[crate::daily_production::HoldSplit],
+    locks: &[crate::state_records::HoldSplit],
     used: &[u64],
 ) -> Result<Vec<u64>, DataError> {
     let (available, effective_locks) =

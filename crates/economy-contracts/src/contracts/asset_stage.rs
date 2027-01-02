@@ -467,7 +467,7 @@ pub(super) fn receive_good_with_age(
     let mut goods = crate::LiveSurplus::new(
         rules,
         &alms,
-        &ck_economy::internal::stores::LiveCaps,
+        &ck_economy_production::internal::stores::LiveCaps,
         &mut next.pops,
         &mut next.buildings,
         good,
@@ -489,7 +489,7 @@ pub(super) fn receive_good_with_age(
                 crate::Reach::OwnStores
             },
         },
-        &ck_economy::internal::stores::LiveCaps,
+        &ck_economy_production::internal::stores::LiveCaps,
     )
     .ok()?;
     if record_food {

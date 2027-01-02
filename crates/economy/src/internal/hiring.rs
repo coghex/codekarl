@@ -133,21 +133,11 @@ pub mod economy_state {
     pub use crate::economy_state::set_clock;
 }
 
-/// Forecasts.
-pub mod forecast {
-
-    /// The forecast of a month.
-    pub mod monthly_forecasts {
-        pub use crate::forecast::monthly_forecasts::monthly_level_profit;
-    }
-}
-
 /// Fuel.
 pub mod fuel {
-
     /// The fuel that homes leave to work.
     pub mod after_homes {
-        pub use crate::fuel::after_homes::{set_weighed, weighed};
+        pub use crate::ledger_ops::set_weighed;
         pub use crate::ledger_ops::works_on_spare;
     }
 }
@@ -224,11 +214,6 @@ pub mod place_disease {
     pub use crate::place_disease::WorldInputs;
 }
 
-/// Recipes.
-pub mod recipe {
-    pub use crate::recipe::monthly_projection::monthly_recipe_values;
-}
-
 /// The staffing of job pools.
 pub mod staffed_production {
     pub use crate::staffed_production::definition;
@@ -264,7 +249,6 @@ pub mod staged_assets {
 
 /// The saved records of a place.
 pub mod state_records {
-
     /// Deaths.
     pub mod deaths {
         pub use crate::state_records::deaths::{CausePool, LapsedWork, fail};
@@ -273,7 +257,7 @@ pub mod state_records {
 
 /// Work to order.
 pub mod to_order {
-    pub use crate::to_order::{judging, judging_type};
+    pub use crate::method_rules::judging;
 }
 
 /// The data of trade.

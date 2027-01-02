@@ -70,7 +70,7 @@ pub fn settle_overflow(
     clippy::too_many_arguments,
     reason = "Production receipts are recorded during the same overflow routing."
 )]
-pub(super) fn settle_overflow_tracked(
+pub(crate) fn settle_overflow_tracked(
     rules: &Rules,
     alms: &AlmsDay,
     caps: &impl ReceiptCaps,

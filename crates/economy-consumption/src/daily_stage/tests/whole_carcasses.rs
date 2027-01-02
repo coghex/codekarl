@@ -38,7 +38,7 @@ fn slowed(
     place: &mut crate::PlaceState,
     speeds: &[&Fraction],
 ) -> (PlaceMorning, Vec<bool>) {
-    let today = ck_economy::internal::testing::sample_attendance(place, false).unwrap();
+    let today = ck_economy_production::internal::testing::sample_attendance(place, false).unwrap();
     let book = ck_economy::contracts::ContractBook::default();
     let prices = place.prices_milli.clone();
     let crews = ck_economy::internal::consumption::daily_production::PresentCrews::new();

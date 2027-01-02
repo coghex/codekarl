@@ -1,0 +1,27 @@
+[package]
+name = "ck-economy-production"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+test-fixtures = ["ck-economy/test-fixtures"]
+# The old hunger values that one fixture sets. It adds fields that the application's digest would count, so `test-fixtures` does not enable it.
+legacy-hunger = ["ck-economy/legacy-hunger"]
+# Lets a unit test call parts of a forecast with the rules it has. Only the [dev-dependencies] of `ck-economy-switching` may enable it.
+lenient-forecasts = []
+
+[dependencies]
+ck-economy = { path = "../economy" }
+ck-sim = { path = "../sim" }
+num-bigint = "0.4"
+num-integer = "0.1"
+rayon = "1"
+
+[dev-dependencies]
+ck-economy = { path = "../economy", features = ["legacy-hunger", "test-fixtures"] }
+ck-economy-test-support = { path = "../economy-test-support" }
+
+[lints]
+workspace = true

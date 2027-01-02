@@ -506,7 +506,7 @@ pub(crate) fn production_factors(
     place: &crate::PlaceState,
     building_index: usize,
     pools: &[crate::JobPool],
-    crews: &crate::daily_production::PresentCrews,
+    crews: &crate::ledger_ops::PresentCrews,
 ) -> Option<Vec<ck_sim::exact_ratio::ExactRatio>> {
     production_factors_for(
         rules,
@@ -526,7 +526,7 @@ pub fn production_factors_for(
     pops: &[crate::PopState],
     building: &crate::BuildingState,
     pools: &[crate::JobPool],
-    present: Option<(u32, &crate::daily_production::PresentCrews)>,
+    present: Option<(u32, &crate::ledger_ops::PresentCrews)>,
 ) -> Option<Vec<ck_sim::exact_ratio::ExactRatio>> {
     use ck_sim::exact_ratio::ExactRatio;
     let body = &rules.body;

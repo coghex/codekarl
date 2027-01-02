@@ -4,7 +4,7 @@ use ck_economy::Rules;
 use ck_economy::contracts::PlaceEstateLocks;
 use ck_economy::fixtures::church_light::{choir, even_rules, on};
 use ck_economy::fixtures::good_at;
-use ck_economy::internal::market::church_light;
+use ck_economy_production::internal::market::church_light;
 use ck_economy_world::fixtures::meals::daily_consumption::run_daily_consumption_with_ledger;
 
 /// A noon on 1 April with this heat at home, in thousandths of the near need, this light at home and three of tallow in the church. Returns

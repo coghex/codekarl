@@ -4,8 +4,8 @@ pub use crate::building_orders::building_supply_protection;
 pub use crate::culture_targets::record_trial_contacts;
 pub use crate::food_targets::tier_target_units;
 pub use crate::rent_collection::rent_basket_milli;
-pub use ck_economy::internal::market_tests::*;
 use ck_economy::{DataError, PlaceState, Rules};
+pub use ck_economy_production::internal::market_tests::*;
 
 /// The food that a home means to hold, in calories, and the days that it is for.
 ///

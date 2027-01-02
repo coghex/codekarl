@@ -1,13 +1,13 @@
 //! Places and rules that the tests of more than one crate share (from `recruitment.rs`).
 
+use crate::building_records::WAGE_HISTORY_MONTHS;
 use crate::fixtures::tiny_rules;
-use crate::wage_payments::WAGE_HISTORY_MONTHS;
 use crate::{
     BuildingForm, BuildingState, BuildingType, CounterBuckets, Digging, Employment, LevelRecords,
     LocalTools, LookCadence, PlaceState, PlaceTrade, PlaceWaters, PopConsumption, PopGenetics,
     PopState, ProductionJob, RecipeState, Rules, SpoilageModifiers, WorkersPart, births,
     building_condition, cold, deaths, disease, food_plan, good_market, population, security,
-    supply, weight, workshop_earnings,
+    weight, workshop_earnings,
 };
 use std::collections::BTreeMap;
 
@@ -166,7 +166,7 @@ pub fn monastery_movement_fixture() -> (Rules, PlaceState) {
         month_food_reference: None,
         market: good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
-        supply_cache: supply::Cache::default(),
+        supply_cache: crate::state_records::supply::Cache::default(),
         supply_year: 768,
         now: ck_sim::GameTime::from_hours(24),
         id: "monastery-fixture".to_owned(),

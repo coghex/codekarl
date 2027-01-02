@@ -2,9 +2,9 @@
 
 use super::super::pantry::Bucket;
 use super::calendar_production::{method_mut, only_output};
-use super::local_materials::staffed;
 use super::recipes::stock;
 use super::*;
+use crate::fixtures::material_makers::staffed;
 use crate::{ReceiptCaps, building_records::unclaimed, fixtures::home_fuel::flat_rules};
 
 /// What a farm with one salt level makes of salt in the year before, and what the homes then hold of it.

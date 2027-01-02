@@ -1,0 +1,721 @@
+//! Ordered annual assignment of building stock to input purposes.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use ck_sim::exact_ratio::ExactRatio;
+
+use num_bigint::BigInt;
+
+use crate::{
+    DataError, Rules,
+    daily_recipe::keeping::{has_keeping, is_fresh, is_keeping},
+    fuel, missing_data, recipe,
+};
+
+pub(crate) mod group;
+pub use crate::rules_data::RulesIdentity;
+pub use crate::state_records::supply::Alternative;
+use crate::state_records::supply::BuildingTargets;
+pub use crate::state_records::supply::Cache;
+use crate::state_records::supply::CacheState;
+use crate::state_records::supply::CachedBuilding;
+pub use crate::state_records::supply::Choice;
+pub use crate::state_records::supply::Input;
+use crate::state_records::supply::MilkFoodKey;
+use crate::state_records::supply::PlanKey;
+pub use crate::state_records::supply::Purpose;
+pub use crate::state_records::supply::RecipeLot;
+pub use crate::state_records::supply::StockPlan;
+use crate::state_records::supply::TargetsKey;
+use crate::state_records::supply::WithoutKeeping;
+
+/// Look up the same planner result for the exact building view at this read.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn cached_plan(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    index: usize,
+    prices: &[u64],
+    missing_entry: &str,
+) -> Result<StockPlan, DataError> {
+    cached_plan_arc(rules, place, index, prices, missing_entry).map(|plan| (*plan).clone())
+}
+
+/// Shared reference to the cached planner result (zero-allocation hit path).
+pub(crate) fn cached_plan_arc(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    index: usize,
+    prices: &[u64],
+    missing_entry: &str,
+) -> Result<std::sync::Arc<StockPlan>, DataError> {
+    cached_plan_arc_for_building(
+        rules,
+        place,
+        &place.buildings[index],
+        index,
+        prices,
+        missing_entry,
+    )
+}
+
+/// Shared reference to the cached planner result for an explicit building view (e.g. a single
+/// lock-masked [`crate::BuildingState`] without cloning the whole [`crate::PlaceState`]).
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn cached_plan_arc_for_building(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    building: &crate::BuildingState,
+    index: usize,
+    prices: &[u64],
+    missing_entry: &str,
+) -> Result<std::sync::Arc<StockPlan>, DataError> {
+    let mut cache = place
+        .supply_cache
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    #[cfg(any(test, feature = "test-fixtures"))]
+    if cache.disabled {
+        let cold = building_targets_for_building(
+            rules,
+            building,
+            place.supply_year,
+            prices,
+            missing_entry,
+        )?;
+        return plan_of_targets(&cold, rules, building, prices).map(std::sync::Arc::new);
+    }
+    let entry = cached_building_for(
+        &mut cache,
+        rules,
+        building,
+        place.supply_year,
+        index,
+        prices,
+        missing_entry,
+    )?;
+    if let Some((cached_view, plan)) = &entry.plan
+        && cached_view.matches(building)
+    {
+        return Ok(std::sync::Arc::clone(plan));
+    }
+    let plan = std::sync::Arc::new(plan_of_targets(&entry.targets, rules, building, prices)?);
+    entry.plan = Some((
+        PlanKey::from_building(building),
+        std::sync::Arc::clone(&plan),
+    ));
+    #[cfg(any(test, feature = "test-fixtures"))]
+    {
+        cache.plan_computations += 1;
+    }
+    Ok(plan)
+}
+
+/// Every good that a recipe of the building's standing levels takes, containers left out (CK-687).
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn workshop_materials(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    index: usize,
+    prices: &[u64],
+) -> Result<std::sync::Arc<BTreeSet<usize>>, DataError> {
+    let mut cache = place
+        .supply_cache
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    #[cfg(any(test, feature = "test-fixtures"))]
+    if cache.disabled {
+        let cold = building_targets(rules, place, index, prices, "supply.materials")?;
+        return materials_of(&cold, rules, prices).map(std::sync::Arc::new);
+    }
+    let entry = cached_building(&mut cache, rules, place, index, prices, "supply.materials")?;
+    if let Some(materials) = &entry.materials {
+        return Ok(std::sync::Arc::clone(materials));
+    }
+    let materials = std::sync::Arc::new(materials_of(&entry.targets, rules, prices)?);
+    entry.materials = Some(std::sync::Arc::clone(&materials));
+    Ok(materials)
+}
+
+/// Every good that a recipe of the building's standing levels takes or is packed in (CK-782).
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn recipe_supplies(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    index: usize,
+    prices: &[u64],
+) -> Result<std::sync::Arc<BTreeSet<usize>>, DataError> {
+    let mut cache = place
+        .supply_cache
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    #[cfg(any(test, feature = "test-fixtures"))]
+    if cache.disabled {
+        let cold = building_targets(rules, place, index, prices, "supply.supplies")?;
+        return supplies_of(&cold, rules, prices).map(std::sync::Arc::new);
+    }
+    let entry = cached_building(&mut cache, rules, place, index, prices, "supply.supplies")?;
+    if let Some(supplies) = &entry.supplies {
+        return Ok(std::sync::Arc::clone(supplies));
+    }
+    let supplies = std::sync::Arc::new(supplies_of(&entry.targets, rules, prices)?);
+    entry.supplies = Some(std::sync::Arc::clone(&supplies));
+    Ok(supplies)
+}
+
+/// The building's plan if its keeping recipes asked for nothing (CK-793), or none if its levels have no such recipe.
+pub(crate) fn plan_without_keeping(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    building: &crate::BuildingState,
+    index: usize,
+    prices: &[u64],
+) -> Result<Option<StockPlan>, DataError> {
+    let entry_name = "supply.keeping";
+    let year = place.supply_year;
+    let mut cache = place
+        .supply_cache
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let targets =
+        &mut cached_building_for(&mut cache, rules, building, year, index, prices, entry_name)?
+            .without_keeping;
+    if matches!(targets, WithoutKeeping::NotReckoned) {
+        *targets = targets_without_keeping(rules, year, building, prices, entry_name)?;
+    }
+    match targets {
+        WithoutKeeping::Targets(targets) => {
+            plan_of_targets(targets, rules, building, prices).map(Some)
+        }
+        WithoutKeeping::NotReckoned | WithoutKeeping::NoKeeper => Ok(None),
+    }
+}
+
+/// Whether there is any food that keeps among these units.
+#[must_use]
+pub fn holds_lasting_food(rules: &Rules, units: &[u64]) -> bool {
+    let mut held = rules.goods.iter().zip(units);
+    held.any(|(good, &units)| units > 0 && is_lasting_food(good))
+}
+
+fn is_lasting_food(good: &crate::Good) -> bool {
+    good.kcal > 0 && !is_fresh(good)
+}
+
+/// The whole units of food that keeps which the building's plan for the year gives to its recipes, before anything goes to its upkeep
+/// (CK-795). `building` is the place's, as it stands or without what is held in it.
+///
+/// # Errors
+/// Returns an error when the building's plan for the year cannot be made.
+pub fn recipe_food(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    building: &crate::BuildingState,
+    index: usize,
+    prices: &[u64],
+) -> Result<Vec<u64>, DataError> {
+    let mut cache = place
+        .supply_cache
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let year = place.supply_year;
+    let targets = &cached_building_for(
+        &mut cache,
+        rules,
+        building,
+        year,
+        index,
+        prices,
+        "supply.recipe_food",
+    )?
+    .targets;
+    let mut units = plan_of_recipes(targets, rules, building, prices)?.protected;
+    for (units, good) in units.iter_mut().zip(&rules.goods) {
+        if !is_lasting_food(good) {
+            *units = 0;
+        }
+    }
+    Ok(units)
+}
+
+fn targets_without_keeping(
+    rules: &Rules,
+    supply_year: u16,
+    building: &crate::BuildingState,
+    prices: &[u64],
+    missing_entry: &str,
+) -> Result<WithoutKeeping, DataError> {
+    let definition = definition_of(rules, building, missing_entry)?;
+    let keeps = building.level_records.iter().any(|level| {
+        let method = definition.methods.get(level.method as usize);
+        method.is_some_and(|method| has_keeping(rules, method))
+    });
+    if !keeps {
+        return Ok(WithoutKeeping::NoKeeper);
+    }
+    let mut definition = definition.clone();
+    for method in &mut definition.methods {
+        method.recipes.retain(|recipe| !is_keeping(rules, recipe));
+    }
+    targets_by(rules, supply_year, building, &definition, prices).map(WithoutKeeping::Targets)
+}
+
+/// Memoized `recipe::projected_milk_food` stored in `place.supply_cache`.
+///
+/// # Errors
+/// Returns an error when saved building or rule dimensions are inconsistent.
+pub(crate) fn cached_projected_milk_food(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    index: usize,
+    year: u16,
+    month: u8,
+) -> Result<u64, DataError> {
+    let building = place
+        .buildings
+        .get(index)
+        .ok_or_else(|| missing_data("recipe.projection".into(), "unknown building index"))?;
+    // The milk is forecast by the rules for forecasts, and so is what its entry rests on. The cache itself belongs to the real ones (CK-877).
+    let definition = crate::to_order::judging(rules)
+        .buildings
+        .iter()
+        .find(|item| item.id == building.kind)
+        .ok_or_else(|| missing_data("recipe.projection".into(), "unknown building"))?;
+    let mut has_milk = false;
+    let mut uses_stock = false;
+    for record in &building.level_records {
+        if let Some(method) = definition.methods.get(record.method as usize) {
+            for r in &method.recipes {
+                if matches!(r.input, crate::RecipeInput::Milk(_)) {
+                    has_milk = true;
+                }
+                if matches!(
+                    r.input,
+                    crate::RecipeInput::Good(_) | crate::RecipeInput::Class(_)
+                ) || !r.extra_inputs.is_empty()
+                {
+                    uses_stock = true;
+                }
+            }
+        }
+    }
+    if !has_milk {
+        return Ok(0);
+    }
+    let mut cache = place
+        .supply_cache
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    #[cfg(any(test, feature = "test-fixtures"))]
+    if cache.disabled {
+        return recipe::projected_milk_food(rules, building, year, month);
+    }
+    if cache
+        .rules
+        .as_ref()
+        .is_none_or(|previous| !std::sync::Arc::ptr_eq(previous, &rules.supply_rules_identity.0))
+    {
+        cache.buildings.clear();
+        cache.base_targets.clear();
+        cache.milk_food.clear();
+        cache.rules = Some(std::sync::Arc::clone(&rules.supply_rules_identity.0));
+    }
+    if cache.milk_food.len() <= index {
+        cache.milk_food.resize_with(index + 1, || None);
+    }
+    if let Some((key, value)) = &cache.milk_food[index]
+        && key.matches(building, year, month)
+    {
+        return Ok(*value);
+    }
+    let (value, added_stock) =
+        recipe::projected_milk_food_with_added(rules, building, year, month)?;
+    cache.milk_food[index] = Some((
+        MilkFoodKey::from_building(
+            building,
+            year,
+            month,
+            recipe::milk_stands_alone(definition, building),
+            uses_stock,
+            added_stock,
+        ),
+        value,
+    ));
+    Ok(value)
+}
+
+/// Memoized year-768 base-price annual targets for `building_target_cap` in `place.supply_cache`.
+pub(crate) fn cached_base_annual_targets(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    index: usize,
+    definition: &crate::BuildingType,
+    base_prices: &[u64],
+) -> Result<std::sync::Arc<Vec<Purpose>>, DataError> {
+    let building = &place.buildings[index];
+    let mut cache = place
+        .supply_cache
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    #[cfg(any(test, feature = "test-fixtures"))]
+    if cache.disabled {
+        return annual_targets(rules, definition, building, 768, base_prices)
+            .map(std::sync::Arc::new);
+    }
+    if cache
+        .rules
+        .as_ref()
+        .is_none_or(|previous| !std::sync::Arc::ptr_eq(previous, &rules.supply_rules_identity.0))
+    {
+        cache.buildings.clear();
+        cache.base_targets.clear();
+        cache.milk_food.clear();
+        cache.rules = Some(std::sync::Arc::clone(&rules.supply_rules_identity.0));
+    }
+    if cache.base_targets.len() <= index {
+        cache.base_targets.resize_with(index + 1, || None);
+    }
+    if let Some((key, targets)) = &cache.base_targets[index]
+        && key.matches(building, 768, base_prices)
+    {
+        return Ok(std::sync::Arc::clone(targets));
+    }
+    let targets = std::sync::Arc::new(annual_targets(
+        rules,
+        definition,
+        building,
+        768,
+        base_prices,
+    )?);
+    cache.base_targets[index] = Some((
+        TargetsKey::from_building(building, 768, base_prices),
+        std::sync::Arc::clone(&targets),
+    ));
+    Ok(targets)
+}
+
+/// The building's entry, made anew if anything its year of work depends on has changed.
+fn cached_building<'a>(
+    cache: &'a mut CacheState,
+    rules: &Rules,
+    place: &crate::PlaceState,
+    index: usize,
+    prices: &[u64],
+    missing_entry: &str,
+) -> Result<&'a mut CachedBuilding, DataError> {
+    cached_building_for(
+        cache,
+        rules,
+        &place.buildings[index],
+        place.supply_year,
+        index,
+        prices,
+        missing_entry,
+    )
+}
+
+fn cached_building_for<'a>(
+    cache: &'a mut CacheState,
+    rules: &Rules,
+    building: &crate::BuildingState,
+    supply_year: u16,
+    index: usize,
+    prices: &[u64],
+    missing_entry: &str,
+) -> Result<&'a mut CachedBuilding, DataError> {
+    if cache
+        .rules
+        .as_ref()
+        .is_none_or(|previous| !std::sync::Arc::ptr_eq(previous, &rules.supply_rules_identity.0))
+    {
+        cache.buildings.clear();
+        cache.base_targets.clear();
+        cache.milk_food.clear();
+        cache.rules = Some(std::sync::Arc::clone(&rules.supply_rules_identity.0));
+    }
+    if cache.buildings.len() <= index {
+        cache.buildings.resize_with(index + 1, || [None, None]);
+    }
+    let slots = &mut cache.buildings[index];
+    if slots[0]
+        .as_ref()
+        .is_some_and(|entry| entry.key.matches(building, supply_year, prices))
+    {
+        return Ok(slots[0].as_mut().expect("slot 0 matched"));
+    }
+    if slots[1]
+        .as_ref()
+        .is_some_and(|entry| entry.key.matches(building, supply_year, prices))
+    {
+        slots.swap(0, 1);
+        return Ok(slots[0].as_mut().expect("slot 1 matched"));
+    }
+    let fresh = CachedBuilding {
+        key: TargetsKey::from_building(building, supply_year, prices),
+        targets: building_targets_for_building(
+            rules,
+            building,
+            supply_year,
+            prices,
+            missing_entry,
+        )?,
+        plan: None,
+        materials: None,
+        supplies: None,
+        without_keeping: WithoutKeeping::NotReckoned,
+    };
+    slots[1] = slots[0].take();
+    slots[0] = Some(fresh);
+    #[cfg(any(test, feature = "test-fixtures"))]
+    {
+        cache.target_computations += 1;
+    }
+    Ok(slots[0].as_mut().expect("entry installed above"))
+}
+
+#[cfg(any(test, feature = "test-fixtures"))]
+pub(crate) fn building_targets(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    index: usize,
+    prices: &[u64],
+    missing_entry: &str,
+) -> Result<BuildingTargets, DataError> {
+    let building = &place.buildings[index];
+    building_targets_for_building(rules, building, place.supply_year, prices, missing_entry)
+}
+
+fn building_targets_for_building(
+    rules: &Rules,
+    building: &crate::BuildingState,
+    supply_year: u16,
+    prices: &[u64],
+    missing_entry: &str,
+) -> Result<BuildingTargets, DataError> {
+    let definition = definition_of(rules, building, missing_entry)?;
+    targets_by(rules, supply_year, building, definition, prices)
+}
+
+fn definition_of<'a>(
+    rules: &'a Rules,
+    building: &crate::BuildingState,
+    missing_entry: &str,
+) -> Result<&'a crate::BuildingType, DataError> {
+    rules
+        .building_def(&building.kind)
+        .ok_or_else(|| missing_data(missing_entry.into(), "unknown building"))
+}
+
+fn targets_by(
+    rules: &Rules,
+    supply_year: u16,
+    building: &crate::BuildingState,
+    definition: &crate::BuildingType,
+    prices: &[u64],
+) -> Result<BuildingTargets, DataError> {
+    let (mut purposes, upkeep) =
+        annual_targets_parts(rules, definition, building, supply_year, prices)?;
+    let recipe_count = purposes.len();
+    purposes.extend(upkeep);
+    purposes.extend(boat_purposes(rules, building)?);
+    Ok(BuildingTargets {
+        purposes,
+        groups: group::groups(rules, definition, building, supply_year, prices)?,
+        recipe_count,
+    })
+}
+
+fn plan_of_targets(
+    targets: &BuildingTargets,
+    rules: &Rules,
+    building: &crate::BuildingState,
+    prices: &[u64],
+) -> Result<StockPlan, DataError> {
+    grouped_plan(
+        rules,
+        building,
+        prices,
+        &targets.purposes,
+        &targets.groups,
+        targets.recipe_count,
+    )
+}
+
+/// The plan of the recipes alone. They are planned first, so they get here what they get of the whole plan.
+fn plan_of_recipes(
+    targets: &BuildingTargets,
+    rules: &Rules,
+    building: &crate::BuildingState,
+    prices: &[u64],
+) -> Result<StockPlan, DataError> {
+    grouped_plan(
+        rules,
+        building,
+        prices,
+        &targets.purposes[..targets.recipe_count],
+        &targets.groups,
+        targets.recipe_count,
+    )
+}
+
+fn materials_of(
+    targets: &BuildingTargets,
+    rules: &Rules,
+    prices: &[u64],
+) -> Result<BTreeSet<usize>, DataError> {
+    reserve::materials(rules, prices, &targets.purposes[..targets.recipe_count])
+}
+
+fn supplies_of(
+    targets: &BuildingTargets,
+    rules: &Rules,
+    prices: &[u64],
+) -> Result<BTreeSet<usize>, DataError> {
+    let mut supplies = materials_of(targets, rules, prices)?;
+    // The only containers a building's purposes ask for are its recipes'.
+    for purpose in &targets.purposes {
+        if reserve::is_container(&purpose.input) {
+            let members = group::members(rules, prices, &purpose.input)?;
+            supplies.extend(members.into_iter().map(|(good, _)| good));
+        }
+    }
+    Ok(supplies)
+}
+
+/// Whether nothing but fresh food serves this input: a good that is fresh food, or a class of which every member is.
+pub(crate) fn is_fresh_food(input: &Input, rules: &Rules) -> bool {
+    match input {
+        Input::Good(index) => rules.goods.get(*index).is_some_and(is_fresh),
+        Input::Class { id, .. } => {
+            let mut members = rules
+                .goods
+                .iter()
+                .filter(|good| good.category_supplied(id, 1) > 0)
+                .peekable();
+            members.peek().is_some() && members.all(is_fresh)
+        }
+        Input::BuildingClass(_) => false,
+    }
+}
+
+/// Whole goods and opened pantry balances assigned to one purpose.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Assignment {
+    /// Whole units assigned, indexed by good.
+    pub stock: Vec<u64>,
+    /// Open pantry balances assigned, indexed by good.
+    pub pantry: Vec<ExactRatio>,
+    /// Unfilled target, in the purpose's own units.
+    pub shortfall: ExactRatio,
+}
+
+mod allocation;
+mod fill;
+pub(crate) mod planning;
+pub(crate) mod recipe_month;
+pub(crate) mod reserve;
+pub(crate) mod targets;
+mod walk;
+
+use planning::building_members;
+pub(crate) use planning::credit_repair_reserve;
+use planning::grouped_plan;
+use planning::order_lots;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub(crate) use planning::plan_order_view_with_reserve;
+pub use planning::plan_stock;
+use planning::repair_daily_use;
+#[cfg(test)]
+pub(crate) use planning::repairs_first;
+use planning::units_alone;
+
+pub(crate) use walk::Claims;
+pub use walk::Walked;
+pub(crate) use walk::claimed_stock;
+pub use walk::walk_purposes;
+
+pub use targets::annual_targets;
+use targets::annual_targets_parts;
+use targets::annual_work_tools;
+use targets::boat_purposes;
+pub(crate) use targets::monthly_batches;
+
+pub use fill::{Filled, fill};
+
+pub use allocation::assign;
+pub use allocation::choose_payer;
+pub use allocation::forecast_draw;
+pub use allocation::order;
+pub use allocation::target_cap;
+pub(crate) use allocation::target_cap_bounded;
+
+/// What a building sets aside and wants to buy, before anyone's budget or its own room limits it, or nothing for one that does not
+/// stand.
+/// The building's `view` is left as the stock those wants were planned from.
+///
+/// # Errors
+/// Returns an error for a building or a stock that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn building_plan(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    view: &mut crate::PlaceState,
+    index: usize,
+    prices: &[u64],
+) -> Result<Option<StockPlan>, DataError> {
+    let building = &place.buildings[index];
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == building.kind)
+        .ok_or_else(|| missing_data("supply.orders".into(), "unknown building"))?;
+    if crate::building_condition::standing_units(definition, building)
+        .map_err(|problem| missing_data("supply.orders".into(), problem))?
+        == 0
+    {
+        return Ok(None);
+    }
+    if let Some(communal) = view.buildings[index]
+        .storehouse_accounts
+        .as_ref()
+        .map(|accounts| accounts.communal.clone())
+    {
+        view.buildings[index].stock = communal;
+    }
+    credit_repair_reserve(rules, &mut view.buildings[index], building)?;
+    let plan = if building
+        .condition
+        .repair_reserve
+        .contains_key(&crate::building_condition::RepairSource::Building)
+    {
+        plan_order_view_with_reserve(
+            rules,
+            &view.buildings[index],
+            building,
+            view.supply_year,
+            prices,
+        )?
+    } else {
+        cached_plan(rules, view, index, prices, "supply.orders")?
+    };
+    Ok(Some(plan))
+}
+
+#[cfg(any(test, feature = "test-fixtures"))]
+mod tests;

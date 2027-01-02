@@ -1,9 +1,9 @@
 //! Whole days: fuel balances.
 
 use super::*;
-use ck_economy::internal::opening::starting_method_output;
 use ck_economy_opening::internal::StartDemand;
 use ck_economy_opening::internal::testing::assign_building_levels;
+use ck_economy_production::internal::opening::starting_method_output;
 
 #[test]
 fn fuel_output_and_estimates_ignore_field_quality() {

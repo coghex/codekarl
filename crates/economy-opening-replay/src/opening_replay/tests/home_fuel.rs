@@ -1,7 +1,8 @@
 //! CK-757: surplus fuel covers the homes' need in the replayed year too.
 
 use super::*;
-use crate::fixtures::home_fuel::{flat_rules, four_homes};
+use crate::fixtures::home_fuel::flat_rules;
+use ck_economy_production::fixtures::home_fuel::four_homes;
 
 fn home_day(rules: &Rules, place: &PlaceState, day: Date) -> HomeDay {
     HomeDay::new(rules, place, &land(1000), day, date(770, 10, 9, 12)).unwrap()

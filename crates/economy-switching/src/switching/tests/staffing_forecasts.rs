@@ -280,60 +280,6 @@ fn ck459_a_standing_strong_crew_raises_the_standing_forecast_and_the_wage_offer(
     );
 }
 
-#[test]
-fn look_month_output_follows_exact_projected_staffing() {
-    let (mut rules, place) = fixture(100, "oats");
-    let farm = rules
-        .buildings
-        .iter_mut()
-        .find(|building| building.id == "farm")
-        .unwrap();
-    farm.methods[0].annual_output = BTreeMap::from([("oats".into(), 1000)]);
-    farm.methods[0].resource = "none".into();
-    farm.methods[0].suitability = "none".into();
-    farm.methods[0].made_by.clear();
-    rules
-        .seasons
-        .insert("grain".into(), vec![1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    let def = rules
-        .buildings
-        .iter()
-        .find(|building| building.id == "farm")
-        .unwrap();
-    let building = &place.buildings[0];
-    let pools = level_job_pools(def, &crate::working_method_levels(building).unwrap()).unwrap();
-    let full = pools
-        .iter()
-        .map(|pool| ExactRatio::from(pool.places))
-        .collect::<Vec<_>>();
-    let half = full
-        .iter()
-        .map(|amount| amount / BigInt::from(2))
-        .collect::<Vec<_>>();
-    let oats = rules
-        .goods
-        .iter()
-        .position(|good| good.id == "oats")
-        .unwrap();
-    let evaluate = |staff| {
-        look_month_output(
-            &rules,
-            &place,
-            def,
-            &building.level_records[0],
-            &pools,
-            staff,
-            1000,
-            1,
-            &crate::FarmlandQuality::uniform(1000),
-            13,
-        )
-        .unwrap()
-    };
-    assert_eq!(evaluate(&full)[oats], Fraction::integer(1000));
-    assert_eq!(evaluate(&half)[oats], Fraction::integer(500));
-}
-
 /// CK-459 review 3 (P1b): the look primes a projected recipe's raw inputs from its own production pool and its active levels,
 /// not from a full pool with every level standing: a monastery with one strong field hand in a crew of five primes barley from
 /// 1.1 hands, and from none when the crop level is paused; the monthly wage and pause projection keeps the full pool.

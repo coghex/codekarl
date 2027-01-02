@@ -385,7 +385,7 @@ fn ck459_a_strong_crew_on_a_repair_day_keeps_raw_and_recipe_on_one_pool() {
         .iter()
         .map(|pool| pool.places * 1_000_000 - 1)
         .collect::<Vec<_>>();
-    let raw_share = ck_economy::daily_production::remaining_raw_work_share(
+    let raw_share = ck_economy_production::daily_production::remaining_raw_work_share(
         &definition.methods[mixed],
         "oats",
         &pools,

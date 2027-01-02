@@ -7,10 +7,8 @@ use ck_sim::{Canonical, CanonicalError, Reader};
 use num_bigint::{BigInt, Sign};
 
 use crate::{
-    BuildingState, BuildingType, DataError, JobPool, Rules, attributed_job_days_exact,
-    missing_data, recipe,
+    BuildingState, BuildingType, DataError, JobPool, Rules, attributed_job_days_exact, missing_data,
 };
-
 #[cfg(test)]
 mod tests;
 
@@ -63,9 +61,11 @@ pub use level_needs::schedule_levels_exact;
 pub use level_needs::tools_for_days;
 pub(crate) use level_needs::tools_goods;
 
-pub(crate) use monthly_forecast::ForecastMonthUpkeep;
+#[cfg(test)]
 pub(crate) use monthly_forecast::forecast_month_upkeep;
+#[cfg(test)]
 pub(crate) use monthly_forecast::forecast_month_upkeep_disposable;
+#[cfg(test)]
 pub(crate) use monthly_forecast::protect_forecast_reserves;
 
 pub use tool_use::ToolUse;

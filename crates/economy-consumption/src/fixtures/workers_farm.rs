@@ -2,14 +2,17 @@
 
 use crate::{PlaceState, Rules};
 use ck_economy::contracts::{ContractBook, PlaceEstateLocks};
-use ck_economy::daily_production;
 use ck_economy::fixtures::workers_farm::{FOODS, HANDS, MORE_HANDS, OATS, OWNERS, at, method};
 use ck_economy::fixtures::{
     add_building, enrich, flatten_pasture, good, own, place, prepare_test_people, shipped,
     sync_levels,
 };
-use ck_economy::internal::consumption::workers_part::{PartDay, raw_growth};
 use ck_economy::internal::consumption_tests::building_rows;
+use ck_economy_production::daily_production;
+use ck_economy_production::internal::consumption::workers_part::Crew;
+use ck_economy_production::internal::consumption::workers_part::{PartDay, raw_growth};
+use ck_economy_production::internal::consumption_tests::stock_receipts;
+use ck_economy_production::internal::workers_part::begin_day;
 
 /// A farm that a home of ten peasants owns, and where a home of ten labourers works for wages. 400 thousandths of its food are the
 /// labourers'. Every good costs 1, every nutrient is in the oats, and the homes have room for any amount of these foods.
@@ -72,6 +75,37 @@ impl Farm {
             place,
             book: ContractBook::default(),
         }
+    }
+
+    /// The store has room for this many units of a food and for the other foods besides.
+    pub fn room(&mut self, id: &str, units: u64) {
+        let good = self.good(id);
+        let farm = &self.place.buildings[0];
+        let capacity = ck_economy::receipt_capacity_ml(&self.rules, farm).unwrap();
+        let volume = u64::try_from(capacity).unwrap() / (units + 1) + 1;
+        self.rules.goods[good].volume_ml = volume;
+        let room = stock_receipts::own_make_accepts(&self.rules, farm, &farm.stock, good, 1_000);
+        assert_eq!(room.unwrap(), units);
+    }
+
+    /// The next reckoning, as the day begins.
+    pub fn reckon(&mut self) {
+        let prices = self.place.prices_milli.clone();
+        let day = at(6, 7, 12);
+        begin_day(&self.rules, &mut self.place, &self.book, &prices, day).unwrap();
+    }
+
+    pub fn drawn(&self, pop: usize) -> u64 {
+        let drawn = &self.place.buildings[0].workers_part.drawn;
+        drawn
+            .get(&u32::try_from(pop).unwrap())
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub fn balance(&self, pop: usize) -> u64 {
+        let crew = Crew::of(&self.place, 0, at(6, 6, 18)).unwrap();
+        crew.map_or(0, |crew| crew.balances[pop])
     }
 
     pub fn good(&self, id: &str) -> usize {
@@ -151,5 +185,20 @@ pub fn made(id: &str) -> Farm {
     farm.owes(HANDS, 40);
     farm.makes(id, 100);
     assert_eq!((farm.store(id), farm.part(id)), (100, 40));
+    farm
+}
+
+/// The spec's two receipts of one day: ten oats and ten of forty fish count 2 and 8 against a balance of 10.
+pub fn two_receipts() -> Farm {
+    let mut farm = Farm::new(&[("oats", 500), ("fish", 500)], &["mixed_farming"], &[]);
+    farm.room("oats", 10);
+    farm.owes(HANDS, 25);
+    assert_eq!(farm.makes("oats", 100), 85);
+    assert_eq!((farm.store("oats"), farm.part("oats")), (10, 10));
+    assert_eq!((farm.home(HANDS, "oats"), farm.drawn(HANDS)), (15, 15));
+    assert_eq!(farm.balance(HANDS), 10);
+    assert_eq!(farm.makes("white_fish", 100), 100);
+    assert_eq!((farm.part("oats"), farm.part("white_fish")), (2, 8));
+    assert_eq!((farm.home(HANDS, "oats"), farm.drawn(HANDS)), (15, 15));
     farm
 }

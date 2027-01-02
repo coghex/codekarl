@@ -137,14 +137,14 @@ pub(crate) fn commit_repair_building(
                         debit.pantry_milli,
                     )
                     .ok_or_else(fail)?;
-                    crate::daily_production::debit_building(
+                    crate::ledger_ops::debit_building(
                         building,
                         index,
                         debit.opened_units,
                         locks
                             .building_good_split(building_index, good)
                             .ok_or_else(fail)?,
-                        crate::daily_production::DrawSource::Ordinary,
+                        crate::ledger_ops::DrawSource::Ordinary,
                     )
                     .ok_or_else(fail)?;
                     crate::spoilage::commit_building_pantry_transition(
@@ -194,10 +194,8 @@ pub(crate) fn commit_repair_building(
 }
 
 /// The portion of this building's opened pantry held for repair.
-pub(crate) fn reserved_building_pantry(
-    building: &crate::BuildingState,
-    good: usize,
-) -> Option<u64> {
+#[must_use]
+pub fn reserved_building_pantry(building: &crate::BuildingState, good: usize) -> Option<u64> {
     let good = u32::try_from(good).ok()?;
     Some(
         building

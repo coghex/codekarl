@@ -1,7 +1,9 @@
 //! CK-584 historical household consumption, upkeep and feedback witnesses.
 use super::super::consumption::{self as historical, Households, draw::DayDraw};
 use super::*;
-use crate::{StorageIdentity, population::Population};
+use ck_economy_test_support::churches::homes as fixture;
+use ck_economy_test_support::churches::owned;
+use ck_economy_test_support::churches::people;
 use ck_sim::exact_ratio::ExactRatio as Q;
 
 mod comfort;
@@ -16,29 +18,7 @@ mod upkeep;
 fn q(n: u64, d: u64) -> Q {
     Q::from_unsigned(n.into(), d.into())
 }
-fn people(place: &mut PlaceState, pop: usize, workers: u64, dependents: u64) {
-    let local = &mut place.pops[pop];
-    local.workers = workers;
-    local.dependents = dependents;
-    local.cells = Population::default();
-}
-fn fixture(rules: &Rules, count: usize) -> PlaceState {
-    let mut place = place(rules, count);
-    for p in 0..count {
-        people(&mut place, p, 1, 0);
-    }
-    place
-}
-fn owned(rules: &Rules, place: &mut PlaceState, kind: &str, pop: usize) -> usize {
-    let b = add_building(rules, place, kind, 1);
-    place.buildings[b].heir = Some(u32::try_from(pop).unwrap());
-    if matches!(kind, "barn" | "granary") {
-        place.buildings[b].storage = Some(StorageIdentity {
-            owner_type: "peasant".into(),
-        });
-    }
-    b
-}
+
 fn communal(place: &mut PlaceState, b: usize, g: usize, units: u64) {
     place.buildings[b]
         .storehouse_accounts

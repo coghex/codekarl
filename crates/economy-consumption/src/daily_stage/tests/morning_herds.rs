@@ -76,7 +76,8 @@ fn ck519_morning_stage_commits_and_records_slaughter() {
         Some("connachta")
     );
     assert_eq!(morning[farm].slaughtered[cattle], 1);
-    let rates = ck_economy::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
+    let rates =
+        ck_economy_production::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
     let ledger = morning[farm]
         .process_morning_herd_with_exact_tools(
             &rules,

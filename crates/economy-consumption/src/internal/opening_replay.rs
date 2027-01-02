@@ -5,7 +5,7 @@ pub use crate::building_orders::keep_no_fresh_food_for_keeping;
 pub use crate::owner_turn::FreshRights;
 pub use crate::owner_turn::OwnerTurn;
 pub use crate::owner_turn::TurnPool;
-pub use ck_economy::internal::opening_replay::*;
+pub use ck_economy_production::internal::opening_replay::*;
 
 /// Parts of `food_energy`.
 pub mod food_energy {

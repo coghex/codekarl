@@ -1,7 +1,6 @@
 //! The keeping work that is left for the evening, as it is saved.
 
 use crate::building_records::{BuildingState, LevelRecord, RecipeFraction};
-use crate::daily_recipe;
 use crate::economy_state::PlaceState;
 use crate::fractions::Fraction;
 use crate::rules_data::Rules;
@@ -33,12 +32,12 @@ impl SavedAmount {
     /// The amount as it is saved. None if it does not fit.
     #[must_use]
     pub fn new(value: &Fraction) -> Option<Self> {
-        let (whole, part) = daily_recipe::split_saved(value)?;
+        let (whole, part) = crate::state_records::work::split_saved(value)?;
         Some(Self { whole, part })
     }
 
     pub(crate) fn value(&self) -> Option<Fraction> {
-        daily_recipe::saved_quantity(self.whole, self.part.as_ref())
+        crate::state_records::work::saved_quantity(self.whole, self.part.as_ref())
     }
 }
 
@@ -106,7 +105,7 @@ pub fn keeps(rules: &Rules, building: &BuildingState, record: &LevelRecord) -> O
     let method = definition
         .methods
         .get(usize::try_from(record.method).ok()?)?;
-    Some(!building.abandoned && !record.paused && daily_recipe::keeping::has_keeping(rules, method))
+    Some(!building.abandoned && !record.paused && crate::method_rules::has_keeping(rules, method))
 }
 
 /// Whether carried rows fit the place.

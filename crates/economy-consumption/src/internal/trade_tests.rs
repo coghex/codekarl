@@ -3,7 +3,7 @@
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use crate::food_draw::butcher_emergency;
 pub use crate::food_targets::live_pop_target_units;
-pub use ck_economy::internal::trade_tests::*;
+pub use ck_economy_production::internal::trade_tests::*;
 
 /// What a home keeps to eat.
 pub mod food_plan {

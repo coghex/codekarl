@@ -4,6 +4,7 @@ use super::*;
 use crate::fixtures::islands::strip;
 use crate::fixtures::level_farms::staffed_farm as farm;
 use crate::ore_claims::SavedOreClaim;
+use ck_economy_production::fixtures::camps::{claim, made_in_a_year};
 
 /// Bog at 2,000 metres on both sides, one cell each, and forest nowhere.
 const FAR_BOG: &str = "b...................P...................b";
@@ -30,13 +31,6 @@ fn land(row: &str, forest: u32, bog: u32) -> LandCounts {
         fertility_pm: BTreeMap::from([("pasture".into(), 10_000)]),
         ore_reach: Some(strip(row)),
         ..LandCounts::default()
-    }
-}
-
-fn claim(own: u64, cells: &[u32]) -> SavedOreClaim {
-    SavedOreClaim {
-        local_pm: own,
-        cells: cells.to_vec(),
     }
 }
 
@@ -161,104 +155,6 @@ fn a_camp_level_takes_its_own_cell_and_the_three_nearest_free_ones() {
             assert!(cutting_reach(&rules, &ground, method).is_none());
         }
     }
-}
-
-/// What a level makes of a good in a whole year at full staffing, from the day's production.
-fn made_in_a_year(rules: &Rules, building: &BuildingState, method: usize, id: &str) -> u64 {
-    let def = definition(rules, building).unwrap();
-    let good = crate::tests::good_at(rules, id);
-    let (annual, fixed) = def.methods[method].annual_output.get(id).map_or_else(
-        || (def.methods[method].byproducts[id], true),
-        |annual| (*annual, false),
-    );
-    let days = level_job_pools(def, &building.method_levels)
-        .unwrap()
-        .iter()
-        .map(|pool| ((0, 0, pool.job.id.clone()), pool.places * 1_000_000))
-        .collect();
-    let mut building = building.clone();
-    let full = vec![1000; building.level_records.len()];
-    let mut made = 0;
-    let mut dates = 0_u128;
-    for month in 1..=12 {
-        for day in 1..=ck_sim::days_in_month(769, month).unwrap() {
-            dates += 1;
-            made += crate::daily_production::accrue_raw_good(
-                rules,
-                def,
-                &mut building,
-                0,
-                method,
-                good,
-                annual,
-                fixed,
-                &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
-                Date {
-                    year: 769,
-                    month,
-                    day,
-                    hour: 0,
-                },
-                &days,
-                &full,
-                0,
-            )
-            .unwrap();
-        }
-    }
-    // Each day floors less than one tick.
-    let carry = building.production_carries[method][good] + dates;
-    made + u64::from(carry >= crate::daily_production::TICKS_PER_UNIT)
-}
-
-#[test]
-fn a_camp_level_on_free_forest_makes_and_uses_its_factor_and_pays_whole_wages() {
-    let (rules, mut place) = farm(5);
-    let index = crate::swap_tests::add_building(&rules, &mut place, "lumber_camp", 1);
-    let camp = &mut place.buildings[index];
-    camp.units = 5;
-    camp.method_levels = vec![1];
-    camp.level_records = vec![crate::tests::level(0, 0, Some("forest"), 13)].into();
-    let own = camp.clone();
-    camp.level_records[0].ore_claim = Some(claim(1000, &[0, 6, 11]));
-    camp.level_records[0].ore_factor_pm = 966;
-    let far = camp.clone();
-    let mut both = far.clone();
-    both.units = 10;
-    both.levels = 2;
-    both.method_levels = vec![2];
-    both.level_records
-        .push(crate::tests::level(1, 0, Some("forest"), 13));
-    for (id, whole, part) in [("hardwood", 12_000, 11_592), ("brushwood", 3_000, 2_898)] {
-        assert_eq!(made_in_a_year(&rules, &own, 0, id), whole);
-        assert_eq!(made_in_a_year(&rules, &far, 0, id), part);
-        assert_eq!(made_in_a_year(&rules, &both, 0, id), whole + part, "{id}");
-    }
-
-    let def = definition(&rules, &own).unwrap();
-    let pools = level_job_pools(def, &own.method_levels).unwrap();
-    let tools = |building: &BuildingState| {
-        crate::upkeep::level_tool_needs(def, building, &pools, &[10], 1, 31, 365)
-            .unwrap()
-            .into_iter()
-            .map(|need| need.amount)
-            .collect::<Vec<_>>()
-    };
-    let expected: Vec<_> = tools(&own)
-        .into_iter()
-        .map(|need| need * ExactRatio::from_signed(966, 1000))
-        .collect();
-    assert!(!expected.is_empty());
-    assert_eq!(tools(&far), expected);
-
-    let pay = |camp: &BuildingState| {
-        level_job_pools(def, &camp.method_levels)
-            .unwrap()
-            .iter()
-            .map(|pool| (pool.job.id.clone(), pool.places, pool.job.wage_weight_pm))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(pay(&own), pay(&far));
 }
 
 #[test]

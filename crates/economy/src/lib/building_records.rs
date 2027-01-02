@@ -2,9 +2,8 @@
 
 use super::{
     BTreeMap, BuildingForm, Canonical, CanonicalError, DataError, Employment, Good, PlannedMove,
-    Reader, Rules, WAGE_HISTORY_MONTHS, bigint, building_condition, daily_rounding,
-    derive_level_sums, encode_length, is_craft_workshop, missing_data, ore_claims, population,
-    spoilage, upkeep, workshop_earnings,
+    Reader, Rules, bigint, building_condition, daily_rounding, derive_level_sums, encode_length,
+    is_craft_workshop, missing_data, ore_claims, population, spoilage, upkeep, workshop_earnings,
 };
 
 /// Completed paydays at which a level is mature: it earns its seasonal goods in full.
@@ -62,6 +61,7 @@ pub struct LevelRecord {
 impl LevelRecord {
     /// Whether the level's boat carries less in a year than its cells would give (CK-740).
     #[must_use]
+    #[inline]
     pub fn held_by_boat(&self) -> bool {
         self.boat.is_some() && self.ore_factor_pm < self.weight_pm
     }
@@ -69,6 +69,7 @@ impl LevelRecord {
     /// The places this level has of a job of its method with `places`: no more than its boat can keep busy (CK-740).
     /// Every count of a standing level's places is made here.
     #[must_use]
+    #[inline]
     pub fn places_of(&self, places: u16) -> u64 {
         if self.held_by_boat() {
             (u64::from(places) * u64::from(self.ore_factor_pm)).div_ceil(u64::from(self.weight_pm))
@@ -156,7 +157,7 @@ pub struct RecipeState {
     /// Opened goods, in thousandths of a unit.
     pub pantry_milli: BTreeMap<String, u64>,
     /// Saved per-good spoilage age of opened input milli-units.
-    pub(crate) pantry_spoilage: spoilage::Ages,
+    pub pantry_spoilage: spoilage::Ages,
     /// Saved age of an ordinary building's whole stock.
     pub stock_spoilage: spoilage::Ages,
     /// Saved age of a storehouse's communal account.
@@ -511,7 +512,7 @@ pub struct StorehouseAccounts {
     pub communal: Vec<u64>,
 }
 
-pub(super) fn encode_level_records(
+pub(crate) fn encode_level_records(
     records: &[LevelRecord],
     out: &mut Vec<u8>,
 ) -> Result<(), CanonicalError> {
@@ -561,7 +562,7 @@ pub(super) fn encode_level_records(
     Ok(())
 }
 
-pub(super) fn decode_level_records(
+pub(crate) fn decode_level_records(
     input: &mut Reader<'_>,
 ) -> Result<Vec<LevelRecord>, CanonicalError> {
     let count = input.length()?;
@@ -610,6 +611,7 @@ pub(super) fn decode_level_records(
 /// Whether a pan has no claim on a good: any that gives heat. Of these it burns the fuel of the homes, above the floor of the store, and
 /// nothing else, for tallow is their light.
 #[must_use]
+#[inline]
 pub fn unclaimed(good: &Good) -> bool {
     good.category_supplied("fuel", 1) > 0
 }
@@ -749,3 +751,6 @@ pub fn recipe_state_at_start(
         ..RecipeState::default()
     }
 }
+
+/// The calendar months of wages offered, wages paid and years that a building keeps.
+pub const WAGE_HISTORY_MONTHS: usize = 12;

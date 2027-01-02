@@ -251,7 +251,7 @@ fn a_curer_works_on_where_nobody_wants_salted_meat() {
 fn the_smaller_of_what_is_wanted_and_what_finds_room_is_made() {
     use crate::dated_alms::StandingRooms;
     use ck_economy::internal::consumption::overflow_routes::Rooms;
-    use ck_economy::internal::consumption_tests::stock_receipts::own_store_room;
+    use ck_economy_production::internal::consumption_tests::stock_receipts::own_store_room;
     let mut rules = fixtures::evening_keeping::room::rules("oats", 0);
     let pork = fixtures::good(&rules, "pork");
     rules.goods[pork].stacked_outside = true;

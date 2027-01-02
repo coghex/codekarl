@@ -1,28 +1,18 @@
 //! What only the tests of the crates above this one need of its private parts. It is in no production build.
 
-pub use crate::daily_production::HoldSplit;
-pub use crate::daily_production::holds_debits_and_attendance::sample_attendance;
-pub use crate::daily_recipe::plan_morning;
 pub use crate::local_employment::assign_job;
 pub use crate::method_rules::ordinary_places_per_level;
+pub use crate::state_records::HoldSplit;
 pub use crate::state_records::food::Kept;
 pub use crate::supper_state::{
     has_pending_supper as supper_has_pending, set_supper_last_completed, supper_pending_keeping,
     supper_pending_prices,
 };
-pub use crate::supply::{
-    annual_targets as supply_annual_targets, building_plan, cached_plan,
-    plan_stock as supply_plan_stock,
-};
 pub use crate::trade_data::expedition::ratio;
-pub use crate::wage_offers::commit_wage_offers;
-pub use crate::wage_payments::pay_committed_wages;
-pub use crate::workers_part::TestTheirs;
 
 use std::collections::BTreeMap;
 
 use crate::BuildingState;
-use crate::BuildingType;
 use crate::CounterBuckets;
 use crate::DataError;
 use crate::Date;
@@ -86,7 +76,7 @@ pub fn pop_wage_per_head(
     place: &PlaceState,
     pop_index: usize,
 ) -> Result<u64, DataError> {
-    crate::wage_payments::pop_wage_per_head(rules, place, pop_index)
+    crate::recruitment::pop_wage_per_head(rules, place, pop_index)
 }
 
 /// What all places hold of each good.
@@ -132,35 +122,10 @@ pub const fn schedule_paid(schedule: &crate::contracts::Schedule) -> u32 {
     schedule.test_paid()
 }
 
-/// Checks the fractions of output that a building carries over.
-///
-/// # Errors
-/// Returns what is wrong with them.
-pub fn check_production_carries(
-    rules: &Rules,
-    definition: &BuildingType,
-    building: &BuildingState,
-    name: &str,
-) -> Result<(), String> {
-    crate::production_validation::check_production_carries(rules, definition, building, name)
-}
-
 /// The goods of a method's yearly output that serve as tools.
 #[must_use]
 pub fn tools_goods(rules: &Rules, method: &Method) -> Vec<usize> {
     crate::upkeep::tools_goods(rules, method)
-}
-
-/// The units of its own good that an ordinary building's store would take now.
-///
-/// # Errors
-/// Returns an error for a store that does not fit the rules.
-pub fn own_make_room(
-    rules: &Rules,
-    building: &BuildingState,
-    good: usize,
-) -> Result<u64, DataError> {
-    crate::stock_receipts::own_make_room(rules, building, good)
 }
 
 /// The ordinary jobs, or else the managers' ones, that so many of a pop's hands are counted in, by building.
@@ -172,20 +137,6 @@ pub fn hand_buildings(
     count: u64,
 ) -> Vec<(u32, u64)> {
     crate::trade_data::hand_buildings(rules, place, pop, count)
-}
-
-/// What a building keeps of each good for its next month when its owners are paid.
-///
-/// # Errors
-/// Returns an error for invalid rules, records, prices or dimensions.
-pub fn month_at_payday(
-    rules: &Rules,
-    building: &BuildingState,
-    year: u16,
-    prices: &[u64],
-    stock: &[u64],
-) -> Result<Vec<u64>, DataError> {
-    crate::supply::reserve::month_at_payday(rules, building, year, prices, stock)
 }
 
 /// Whether people who are away are still set apart for a step that did not end.
@@ -275,7 +226,6 @@ pub use crate::state_records::evening::EveningWork;
 
 /// Shared unit-level food-energy subchecks called by `ledger_holds_and_noon`.
 pub mod food_energy_checks {
-
     /// Runs the shared expired-bucket history replacement and roundtrip check.
     pub fn history_replaces_one_expired_bucket_and_roundtrips() {
         crate::food_energy::test_checks::history_replaces_one_expired_bucket_and_roundtrips();
@@ -287,48 +237,6 @@ pub mod food_energy_checks {
     }
 }
 
-/// Plans one grouped recipe against mutable `stock` and `pantry` balances.
-///
-/// # Errors
-/// Returns an error if the building or group balances overflow.
-pub fn supply_group_plan(
-    rules: &Rules,
-    building: &BuildingState,
-    prices: &[u64],
-    stock: &mut [u64],
-    pantry: &mut [ck_sim::exact_ratio::ExactRatio],
-    group: &crate::supply::group::Group,
-) -> Result<(), DataError> {
-    crate::supply::group::test_plan(rules, building, prices, stock, pantry, group)
-}
-
-/// Asks `fuel::after_homes::answer` for spare home fuels and tallow for `place.buildings[index]`.
-///
-/// # Errors
-/// Returns an error if the building, estate locks, or fuel state are invalid.
-pub fn after_homes_answer(
-    rules: &Rules,
-    place: &PlaceState,
-    index: usize,
-    locks: &PlaceEstateLocks,
-    year: u16,
-    prices: &[u64],
-) -> Result<Option<crate::fuel::after_homes::MorningSpare>, DataError> {
-    crate::fuel::after_homes::answer(rules, place, index, locks, year, prices)
-}
-
-/// The part of a good made to order that is begun and not whole yet.
-///
-/// # Errors
-/// Returns an error for an invalid saved fraction.
-pub fn begun(
-    work: &crate::to_order::ToOrder,
-    good: u32,
-    recipient: Option<u32>,
-) -> Result<ck_sim::exact_ratio::ExactRatio, DataError> {
-    crate::to_order::begun(work, good, recipient)
-}
-
 /// Decodes a saved `RecipeFraction` into an exact ratio.
 ///
 /// # Errors
@@ -336,7 +244,7 @@ pub fn begun(
 pub fn fraction_value(
     value: Option<&crate::RecipeFraction>,
 ) -> Result<ck_sim::exact_ratio::ExactRatio, DataError> {
-    crate::recipe::fraction_value(value)
+    crate::ledger_ops::fraction_value(value)
 }
 
 /// Mutates the `building` field of a pending `EveningWork` row for invalid-save tests.
@@ -369,47 +277,6 @@ pub fn fraction_ratio(numerator: u128, denominator: u128) -> crate::fractions::F
     crate::fractions::Fraction::ratio(numerator, denominator)
 }
 
-/// Returns the workers'-part remaining wage balances of a building, if any home holds a claim there.
-///
-/// # Errors
-/// Returns an error if the building ownership state is invalid.
-pub fn workers_part_crew_balances(
-    place: &PlaceState,
-    index: usize,
-    date: Date,
-) -> Result<Option<Vec<u64>>, DataError> {
-    Ok(crate::workers_part::Crew::of(place, index, date)?.map(|crew| crew.balances))
-}
-
-/// Forwards `crate::daily_recipe::MorningPlan::consume_shared` for tests.
-///
-/// # Errors
-/// Returns an error if recipe debits or splits overflow.
-pub fn morning_plan_consume_shared(
-    plan: &crate::daily_recipe::MorningPlan,
-    rules: &Rules,
-    definition: &BuildingType,
-    building: &mut BuildingState,
-    splits: &[HoldSplit],
-    estate: &[HoldSplit],
-) -> Result<(Vec<u64>, TestTheirs), DataError> {
-    let (opened, theirs) = plan.consume_shared(rules, definition, building, splits, estate)?;
-    Ok((opened, TestTheirs(theirs)))
-}
-
-/// Forwards `crate::workers_part::growth` for tests.
-///
-/// # Errors
-/// Returns an error if growth calculation overflows.
-pub fn workers_part_growth(
-    rules: &Rules,
-    definition: &BuildingType,
-    made_milli: &[u64],
-    theirs: &TestTheirs,
-) -> Result<BTreeMap<u32, u64>, DataError> {
-    crate::workers_part::growth(rules, definition, made_milli, &theirs.0)
-}
-
 /// Takes and clears `building.recipe_state.to_order.finished` for tests.
 pub fn take_to_order_finished(building: &mut BuildingState) -> BTreeMap<u32, u64> {
     building.recipe_state.to_order.test_take_finished()
@@ -422,7 +289,7 @@ pub fn water_spreads(method: &str) -> Option<(u16, u16)> {
 }
 
 /// Resets and disables a place's supply plan cache for cold-oracle comparison tests.
-pub fn disable_supply_cache(cache: &mut crate::supply::Cache) {
+pub fn disable_supply_cache(cache: &mut crate::state_records::supply::Cache) {
     cache.test_reset_disabled();
 }
 
@@ -442,30 +309,12 @@ pub fn debit_storehouse(
 /// Whether `building`'s stored `look_fuel` state is `NotAsked`.
 #[must_use]
 pub fn look_fuel_is_not_asked(building: &BuildingState) -> bool {
-    building.recipe_state.look_fuel == crate::fuel::after_homes::LookFuel::NotAsked
+    building.recipe_state.look_fuel == crate::state_records::fuel::LookFuel::NotAsked
 }
 
 /// Sets `building.recipe_state.church_light` for two-pass soap tests.
 pub fn set_recipe_church_light(building: &mut BuildingState, value: u64) {
     building.recipe_state.church_light = value;
-}
-
-/// Returns the remaining tallow allowance left on a morning plan, if any.
-#[must_use]
-pub fn morning_plan_spare_tallow_left(plan: &crate::daily_recipe::MorningPlan) -> Option<u64> {
-    plan.spare_tallow.map(|allowance| allowance.left)
-}
-
-/// Copies the remaining `spare_fuel` and `spare_tallow` allowances from a morning plan onto `building`.
-pub fn carry_spares_from_morning_plan(
-    building: &mut BuildingState,
-    plan: &crate::daily_recipe::MorningPlan,
-) {
-    building
-        .recipe_state
-        .spare_fuel
-        .clone_from(&plan.spare_fuel);
-    building.recipe_state.spare_tallow = plan.spare_tallow;
 }
 
 /// Whether `building.recipe_state.spare_tallow` is `Some`.
@@ -474,29 +323,15 @@ pub fn has_spare_tallow(building: &BuildingState) -> bool {
     building.recipe_state.spare_tallow.is_some()
 }
 
-/// Computes remaining salting room in pounds as an exact ratio, if salted meat is in `rules`.
-///
-/// # Errors
-/// Returns an error if the stored holds do not fit the rules.
-pub fn salting_room(
-    rules: &Rules,
-    place: &PlaceState,
-    orders: u128,
-    locks: &PlaceEstateLocks,
-    on_plates: u128,
-) -> Result<Option<ck_sim::exact_ratio::ExactRatio>, DataError> {
-    crate::salting::room(rules, place, orders, locks, on_plates)
-}
-
 /// Whether the preferred recipe of a supply `Group` has one `Input::Good(good)` requirement.
 #[must_use]
 pub fn supply_group_preferred_is_single_good(
-    group: &crate::supply::group::Group,
+    group: &crate::state_records::supply_groups::Group,
     good: usize,
 ) -> bool {
     matches!(
         group.recipes[group.preferred].requirements.as_slice(),
-        [only] if matches!(only.input, crate::supply::Input::Good(index) if index == good)
+        [only] if matches!(only.input, crate::state_records::supply::Input::Good(index) if index == good)
     )
 }
 
@@ -529,15 +364,15 @@ pub fn level_all_places(record: &crate::LevelRecord, method: &Method) -> Option<
 
 /// Whether `to_order.finished` is empty.
 #[must_use]
-pub fn to_order_finished_is_empty(to_order: &crate::to_order::ToOrder) -> bool {
+pub fn to_order_finished_is_empty(to_order: &crate::state_records::work::ToOrder) -> bool {
     to_order.finished.is_empty()
 }
 
 /// Whether two `ToOrder` records have equal `unfinished` maps.
 #[must_use]
 pub fn to_order_unfinished_eq(
-    left: &crate::to_order::ToOrder,
-    right: &crate::to_order::ToOrder,
+    left: &crate::state_records::work::ToOrder,
+    right: &crate::state_records::work::ToOrder,
 ) -> bool {
     left.unfinished == right.unfinished
 }

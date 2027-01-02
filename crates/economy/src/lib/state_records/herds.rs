@@ -353,7 +353,8 @@ impl Drying {
     }
 
     /// Whether a loaded record is one that a day can leave behind.
-    pub(crate) fn valid(&self) -> bool {
+    #[must_use]
+    pub fn valid(&self) -> bool {
         self.is_empty()
             || (self.due.len() == DRYING_DAYS
                 && self.carry < BUNDLE
@@ -565,7 +566,10 @@ impl OpenFeed {
     }
 
     /// The room that it takes, in whole millilitres, rounded up for each good. What stands outside takes none.
-    pub(crate) fn volume_ml(&self, rules: &Rules) -> Result<u128, DataError> {
+    ///
+    /// # Errors
+    /// Returns an error for feed that does not fit the rules.
+    pub fn volume_ml(&self, rules: &Rules) -> Result<u128, DataError> {
         self.ticks.iter().try_fold(0_u128, |sum, (&good, &ticks)| {
             let item = rules.goods.get(good as usize).ok_or_else(fail)?;
             if item.stacked_outside {

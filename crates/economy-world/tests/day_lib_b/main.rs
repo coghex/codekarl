@@ -12,14 +12,16 @@
 
 use std::collections::BTreeMap;
 
+use ck_economy::internal::opening::fill_monthly_hiring;
 use ck_economy::internal::{
-    WAGE_HISTORY_MONTHS, daily_production, missing_data, opening::fill_monthly_hiring,
-    roll_counter_month, testing::*, total_stored_goods, wage_offers,
+    WAGE_HISTORY_MONTHS, missing_data, roll_counter_month, total_stored_goods,
 };
 use ck_economy_market::internal::market_prices::update_daily_prices_at;
 use ck_economy_market::internal::testing::{
     apply_daily_price_step, daily_market_orders_with_pop_orders,
 };
+use ck_economy_production::internal::testing::*;
+use ck_economy_production::internal::{daily_production, wage_offers};
 use ck_economy_switching::internal as switching;
 use ck_economy_trade::internal::trade;
 use ck_economy_world::fixtures as swap_tests;

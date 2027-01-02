@@ -137,10 +137,12 @@ impl Rules {
         rules.validate(&file)?;
         for building in &rules.buildings {
             for method in &building.methods {
-                crate::to_order::check_amounts(&rules, method).map_err(|problem| DataError {
-                    file: file.clone(),
-                    entry: format!("buildings.{}.methods.{}.recipes", building.id, method.id),
-                    problem,
+                crate::method_rules::check_amounts(&rules, method).map_err(|problem| {
+                    DataError {
+                        file: file.clone(),
+                        entry: format!("buildings.{}.methods.{}.recipes", building.id, method.id),
+                        problem,
+                    }
                 })?;
             }
         }
@@ -1226,7 +1228,7 @@ impl Rules {
                         ));
                     }
                 }
-                crate::to_order::check_method(self, building, method).map_err(|problem| {
+                crate::method_rules::check_method(self, building, method).map_err(|problem| {
                     refuse(
                         format!("buildings[{index}].methods.{}.made_to_order", method.id),
                         problem,

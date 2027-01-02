@@ -1,14 +1,16 @@
 //! In the year before the start, too, keeping work makes only what finds room (CK-822).
 
 use super::*;
-use crate::daily_recipe::keeping::{keeping_main_good, planned_again};
+use crate::daily_recipe::keeping::planned_again;
 use crate::fixtures;
 use crate::fixtures::evening_keeping::room::{
-    CATCH, CURER, FIVE_PLANS, FULL_STORES, add_store, building_leaves, farm as farm_with,
-    indoor_rules, rules as oat_rules,
+    CATCH, CURER, FIVE_PLANS, FULL_STORES, farm as farm_with, rules as oat_rules,
 };
 use ck_economy_consumption::fixtures::evening_keeping::room::{
     a_little_less_each_time, add_home, curer, full_of_fish, home_leaves, nearly_fed,
+};
+use ck_economy_production::fixtures::evening_keeping::room::{
+    add_store, building_leaves, indoor_rules,
 };
 
 fn work(rules: &Rules, case: &mut Case, farm: usize, id: &str, thousandths: u64) {
@@ -231,26 +233,4 @@ fn the_reckoned_room_is_what_the_days_route_places() {
         some_left |= room < units;
     }
     assert!(some_left);
-}
-
-#[test]
-fn a_by_product_is_never_the_main_good() {
-    let rules = shipped();
-    let farm = rules
-        .buildings
-        .iter()
-        .find(|kind| kind.id == "farm")
-        .unwrap();
-    for (id, kept) in [
-        ("butter_making", "butter"),
-        ("cheese_making", "cow_cheese"),
-        ("fish_curing", "cured_fish"),
-        ("meat_salting", "salted_meat"),
-    ] {
-        let recipe = &farm.methods[method(&rules, id)].recipes[0];
-        assert_eq!(
-            keeping_main_good(&rules, recipe),
-            Some((good(&rules, kept), 1000))
-        );
-    }
 }

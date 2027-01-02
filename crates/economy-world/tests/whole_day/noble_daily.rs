@@ -1,9 +1,10 @@
 //! Whole days: a noble house, its demesne and its rent (CK-359).
 
 use super::*;
-use ck_economy::internal::opening::{building_good_cap, receive_pop, standing_places};
+use ck_economy::internal::opening::{receive_pop, standing_places};
 use ck_economy::internal::{manager_factor, total_stored_goods};
 use ck_economy_consumption::fixtures::nobles::pay_rent;
+use ck_economy_production::internal::opening::building_good_cap;
 use ck_economy_world::fixtures::nobles::{
     Tenant, building, building_index, give_food, house, kind_index, paid_and_short, pasture,
     place_of, rent_rules, rules, start_data,

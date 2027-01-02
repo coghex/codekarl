@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::{Date, Method, RecipeInput};
-use ck_economy::internal::opening::{groups, owner_shares_readonly};
+use ck_economy::internal::opening::owner_shares_readonly;
 use ck_economy_opening::internal::fill_starting_employment;
+use ck_economy_production::internal::opening::groups;
 
 /// No place is in reach of another.
 struct NoWays;

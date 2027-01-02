@@ -608,7 +608,8 @@ fn ck894_a_unit_that_is_opened_into_an_old_pantry_shares_its_age() {
     home.consumption.pantry_kcal[case.meal] = 4 * third - case.burn;
     home.consumption.pantry_spoilage.set(key, left);
     let mut book = ContractBook::default();
-    ck_economy::internal::spoilage::spoil_place(&case.rules, &mut case.place, &mut book).unwrap();
+    ck_economy_production::internal::spoilage::spoil_place(&case.rules, &mut case.place, &mut book)
+        .unwrap();
     let left = case.place.pops[0].consumption.pantry_kcal[case.meal];
     assert!(left < case.burn, "{left} of {}", case.burn);
 }

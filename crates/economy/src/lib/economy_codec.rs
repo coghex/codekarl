@@ -8,7 +8,7 @@ use crate::{
     conditions, contracts, deaths, decode_counters, decode_employment, decode_level_records,
     decode_place_counters, decode_pop_consumption, disease, encode_counters, encode_employment,
     encode_length, encode_level_records, encode_place_counters, encode_pop_consumption,
-    is_craft_workshop, market_data, population, security, supply, weight,
+    is_craft_workshop, market_data, population, security, weight,
 };
 
 // CK-882 adds the living team of a vehicle and what the vehicle is made of, by line. The explicit marker prevents an older economy from
@@ -320,7 +320,7 @@ impl Canonical for EconomyState {
                 month_food_reference,
                 market: market_data::Market::decode(input)?,
                 month_opening_prices_milli: Vec::new(),
-                supply_cache: supply::Cache::default(),
+                supply_cache: crate::state_records::supply::Cache::default(),
                 supply_year: u16::decode(input)?,
                 now: ck_sim::GameTime::decode(input)?,
                 id,

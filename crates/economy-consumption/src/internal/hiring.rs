@@ -3,7 +3,7 @@
 pub use crate::left_assets::transfer_movement_assets;
 pub use crate::rent_collection::collect_monthly_rent_traced;
 pub use crate::storehouse_payments::charge_storehouse_fees_traced;
-pub use ck_economy::internal::hiring::*;
+pub use ck_economy_production::internal::hiring::*;
 
 /// What a home keeps to eat.
 pub mod food_plan {
@@ -17,7 +17,7 @@ pub mod food_plan {
 
 /// Fuel.
 pub mod fuel {
-    pub use ck_economy::internal::hiring::fuel::*;
+    pub use ck_economy_production::internal::hiring::fuel::*;
 
     pub use crate::fuel::initial_cold_coverage;
 }

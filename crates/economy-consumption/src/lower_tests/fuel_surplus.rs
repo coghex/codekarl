@@ -2,8 +2,9 @@
 
 use crate::{PlaceState, Rules};
 use ck_economy::fixtures::fuel_surplus::ledger;
-use ck_economy::fixtures::home_fuel::{flat_rules, four_homes};
+use ck_economy::fixtures::home_fuel::flat_rules;
 use ck_economy::fixtures::{good, noon as date};
+use ck_economy_production::fixtures::home_fuel::four_homes;
 use ck_sim::Date;
 
 fn holdings(place: &PlaceState, good: usize) -> Vec<u64> {

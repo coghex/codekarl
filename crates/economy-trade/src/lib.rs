@@ -27,8 +27,8 @@ use ck_economy::internal::trade_tests::total_stored_goods;
 use ck_economy::*;
 use ck_economy::{
     Assigned, BuildingState, DataError, EconomyState, FarmlandQuality, Good, HerdSpecies,
-    PlaceState, Rules, SupperState, VehicleKind, away, daily_production, deaths, disease,
-    population, rehydrate_market_prices, resolve_owner_shares,
+    PlaceState, Rules, SupperState, VehicleKind, away, deaths, disease, population,
+    rehydrate_market_prices, resolve_owner_shares,
 };
 #[cfg(test)]
 use ck_economy::{
@@ -46,6 +46,7 @@ use ck_economy_hiring::internal::worker_settlement;
 use ck_economy_market::internal::budget;
 #[cfg(test)]
 use ck_economy_market::internal::testing::daily_market_orders;
+use ck_economy_production::daily_production;
 #[cfg(test)]
 use ck_economy_test_support as fixtures;
 

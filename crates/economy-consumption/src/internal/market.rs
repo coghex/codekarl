@@ -5,7 +5,7 @@ pub use crate::building_orders::building_market_sells_with_status;
 pub use crate::food_targets::live_food_targets;
 pub use crate::food_targets::live_pop_target_units;
 pub use crate::food_targets::pop_target_from_food;
-pub use ck_economy::internal::market::*;
+pub use ck_economy_production::internal::market::*;
 
 /// The comforts that a class of goods may fill.
 pub mod comfort_groups {

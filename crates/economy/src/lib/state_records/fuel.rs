@@ -24,16 +24,16 @@ pub struct Reckoning {
     /// The opened stock that the method opened, not paid for yet.
     unpaid: u64,
     /// What is to be paid by use.
-    pub(crate) charged: u64,
+    pub charged: u64,
     /// What the method opened, in whole units, which is not to be paid as opened.
-    pub(crate) opened: u64,
+    pub opened: u64,
     /// What the method burnt.
-    pub(crate) burnt: u64,
+    pub burnt: u64,
 }
 
 /// What one piece of work takes of a fuel in a look ahead.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Taken {
+pub struct Taken {
     /// The opened stock before it, in thousandths.
     pub opened: u64,
     /// What it takes, in thousandths.

@@ -10,7 +10,7 @@ pub(crate) mod raw_place;
 mod recipe_output;
 pub(crate) mod work_to_order;
 
-pub use ck_economy::daily_stage::*;
+pub use ck_economy_production::daily_stage::*;
 
 pub use morning_planning::BuildingMorning;
 use morning_planning::exact_recipe_work;

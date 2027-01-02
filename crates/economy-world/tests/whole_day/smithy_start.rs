@@ -135,7 +135,8 @@ fn opening_smithy_keeps_its_first_days_tools_with_two_smiths() {
     let raw = stage.settle(&mut place).unwrap();
     assert_eq!(raw.level_factors_pm[index], [1000]);
     let definition = rules.buildings.iter().find(|b| b.id == "smithy").unwrap();
-    let rates = ck_economy::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
+    let rates =
+        ck_economy_production::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
     let result = morning[index]
         .process_reserved(
             &rules,

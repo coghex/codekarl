@@ -4,9 +4,10 @@ use ck_economy::fixtures::tiny_rules;
 use ck_economy::{
     CounterBuckets, EconomyState, Good, OpeningPeasantReservations, PlaceState, PlaceTrade,
     PlaceWaters, PopConsumption, PopGenetics, PopState, SupperState, TradeCounters, Waters, births,
-    cold, contracts, deaths, disease, food_plan, good_market, population, security, supply, weight,
+    cold, contracts, deaths, disease, food_plan, good_market, population, security, weight,
 };
 use ck_economy_consumption::{clothing, culture_goods};
+use ck_economy_production::supply;
 use ck_economy_world::run_daily_consumption;
 use ck_sim::Date;
 use std::collections::BTreeMap;

@@ -2,6 +2,9 @@
 
 use super::*;
 use crate::{StorageIdentity, receipt_capacity_ml, spoilage::Ages};
+pub(super) use ck_economy_production::fixtures::payday_levels::{
+    fixture, staffed, working_building,
+};
 use ck_sim::exact_ratio::ExactRatio;
 
 pub(super) fn def_mut<'a>(rules: &'a mut Rules, kind: &str) -> &'a mut crate::BuildingType {
@@ -10,45 +13,6 @@ pub(super) fn def_mut<'a>(rules: &'a mut Rules, kind: &str) -> &'a mut crate::Bu
         .iter_mut()
         .find(|def| def.id == kind)
         .unwrap()
-}
-
-pub(super) fn staffed(place: &mut PlaceState, b: usize, p: usize, job: &str, workers: u64) {
-    let entry = Employment {
-        workers,
-        jobs: BTreeMap::from([(job.into(), workers)]),
-        ..Employment::default()
-    };
-    place.buildings[b].employment[p] = entry.clone();
-    place.pops[p].employment[b] = entry;
-}
-
-pub(super) fn working_building(
-    rules: &Rules,
-    place: &mut PlaceState,
-    kind: &str,
-    method: usize,
-    levels: u32,
-) -> usize {
-    let b = add_building(rules, place, kind, levels);
-    place.buildings[b].method_levels[method] = levels;
-    sync_levels(rules, &mut place.buildings[b]);
-    b
-}
-
-pub(super) fn fixture(rules: &Rules, kind: &str, method: usize, count: usize) -> PlaceState {
-    let mut place = place(rules, count.min(3));
-    if count > 3 {
-        place.pops.resize(count, place.pops[2].clone());
-    }
-    for pop in &mut place.pops {
-        pop.cells = crate::population::Population::default();
-    }
-    let b = working_building(rules, &mut place, kind, method, 1);
-    place.buildings[b].heir = Some(u32::try_from(count - 1).unwrap());
-    let def = rules.buildings.iter().find(|def| def.id == kind).unwrap();
-    let job = &def.methods[method].jobs[0].id;
-    staffed(&mut place, b, 0, job, 1);
-    place
 }
 
 fn pay(

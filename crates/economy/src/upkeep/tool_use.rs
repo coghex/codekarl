@@ -62,7 +62,7 @@ impl ToolUse {
     ///
     /// # Errors
     /// Rejects staffing that does not fit the building.
-    pub(crate) fn forecast(
+    pub fn forecast(
         rules: &Rules,
         definition: &BuildingType,
         building: &BuildingState,
@@ -70,7 +70,7 @@ impl ToolUse {
         staffed: &[ExactRatio],
     ) -> Result<Self, DataError> {
         Ok(Self {
-            cutters: crate::recipe::cutters(definition, building, pools, staffed)?,
+            cutters: crate::ledger_ops::cutters(definition, building, pools, staffed)?,
             ..Self::of(rules, definition, building, pools, staffed)
         })
     }

@@ -28,7 +28,7 @@ pub struct BuildingMaintenanceIngredient<'a> {
     /// Pantry part available after other reservations.
     pub free_pantry_milli: u64,
     /// Estate, recipe and repair holds on whole stock.
-    pub locks: crate::daily_production::HoldSplit,
+    pub locks: crate::state_records::HoldSplit,
 }
 
 /// Draw a building-stock ingredient, opening whole units only as needed.
@@ -82,12 +82,12 @@ pub fn draw_building_maintenance(
         next_pantry,
     )
     .ok_or("invalid building spoilage age")?;
-    crate::daily_production::debit_building(
+    crate::ledger_ops::debit_building(
         building,
         item.good_index,
         opened,
         item.locks,
-        crate::daily_production::DrawSource::Ordinary,
+        crate::ledger_ops::DrawSource::Ordinary,
     )
     .ok_or("invalid building stock")?;
     crate::spoilage::commit_building_pantry_transition(building, stock_age, pantry_age);
@@ -180,7 +180,7 @@ pub fn draw_building_structural_class(
     class: &str,
     need: &ck_sim::exact_ratio::ExactRatio,
     pantry_holds: &[u64],
-    locks: &[crate::daily_production::HoldSplit],
+    locks: &[crate::state_records::HoldSplit],
 ) -> Result<StructuralClassDraw, crate::DataError> {
     use ck_sim::exact_ratio::ExactRatio as R;
     let fail = || crate::missing_data("building.upkeep".into(), "invalid material draw");
@@ -266,7 +266,7 @@ pub fn draw_building_structural_materials(
     building: &mut crate::BuildingState,
     needs: &[(String, ck_sim::exact_ratio::ExactRatio)],
     pantry_holds: &[u64],
-    locks: &[crate::daily_production::HoldSplit],
+    locks: &[crate::state_records::HoldSplit],
 ) -> Result<StructuralMaterials, crate::DataError> {
     use ck_sim::exact_ratio::ExactRatio as R;
     let fail = || crate::missing_data("building.upkeep".into(), "invalid material valuation");

@@ -2,12 +2,12 @@
 //!
 //! Each function here makes one call of the function that it is named after, with the same arguments, or reads or sets one field.
 
+pub use crate::building_records::WAGE_HISTORY_MONTHS;
 pub use crate::herd_capacity::herd_standard_level;
 pub use crate::stock_receipts::pop_store_accepts;
 pub use crate::storage_capacity::{
     empty_storehouse_accounts, storehouse_group, storehouse_physical_stock,
 };
-pub use crate::wage_payments::WAGE_HISTORY_MONTHS;
 
 use crate::BuildingState;
 use crate::PlaceState;
@@ -156,13 +156,5 @@ pub mod status {
             holdings,
             luxuries_pm,
         )
-    }
-}
-
-/// Fuel for homes.
-pub mod fuel {
-    /// What a noon leaves for the looks after it.
-    pub mod after_homes {
-        pub use crate::fuel::after_homes::forget;
     }
 }

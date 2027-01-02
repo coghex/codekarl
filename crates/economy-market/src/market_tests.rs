@@ -27,7 +27,6 @@ use super::swap_tests::{
 };
 use super::*;
 
-mod caravans_and_upkeep;
 mod neighbours_and_save_reload;
 mod prices_and_baskets;
 mod settlement_and_pools;

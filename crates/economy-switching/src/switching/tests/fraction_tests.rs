@@ -39,12 +39,8 @@ mod given_up_food;
 mod held_levels;
 #[path = "herd_capacity.rs"]
 mod herd_capacity;
-#[path = "joint_upkeep_transaction.rs"]
-mod joint_upkeep_transaction;
 #[path = "level_distance.rs"]
 mod level_distance;
-#[path = "level_output_cache.rs"]
-mod level_output_cache;
 #[path = "look_support.rs"]
 mod look_support;
 #[path = "lots.rs"]
@@ -67,8 +63,6 @@ mod parallel_settlement;
 mod pause_transitions;
 #[path = "place_food.rs"]
 mod place_food;
-#[path = "raw_priming_reuse.rs"]
-mod raw_priming_reuse;
 #[path = "salting.rs"]
 mod salting;
 #[path = "settlement_staffing.rs"]
@@ -83,8 +77,6 @@ mod spare;
 mod split_capacity;
 #[path = "staffing_forecasts.rs"]
 mod staffing_forecasts;
-#[path = "upkeep_forecasts.rs"]
-mod upkeep_forecasts;
 #[path = "work_given_up.rs"]
 mod work_given_up;
 #[path = "work_wants.rs"]

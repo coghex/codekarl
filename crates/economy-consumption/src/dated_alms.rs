@@ -75,6 +75,12 @@ impl Rooms for StandingRooms<'_> {
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// How often this thread has looked for the room past a building's store.
+    pub(crate) static ROOM_PAST_STORE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// How much of `units` of a building's own make past its store would find room now, as [`super::settle_own_output`] sends it (CK-822).
 /// Nothing is changed or booked.
 pub(crate) fn room_past_store(
@@ -84,6 +90,8 @@ pub(crate) fn room_past_store(
     good: usize,
     units: u64,
 ) -> Result<u64, DataError> {
+    #[cfg(test)]
+    ROOM_PAST_STORE_READS.with(|reads| reads.set(reads.get() + 1));
     let shares = (0..place.buildings.len())
         .map(|index| resolved_owner_shares_readonly(place, index).map(|(shares, _)| shares))
         .collect::<Result<Vec<_>, _>>()?;

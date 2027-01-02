@@ -22,7 +22,6 @@ pub mod food_expedition {
 /// Fuel for homes.
 /// The grass of the day.
 pub mod grazing {
-
     /// Give out the day's grass at a place, from the animals as the morning finds them. The teams of vehicles at home and the animals held to
     /// pull one graze the ground of their owner's buildings first, up to the owner's part of it. Then a herd grazes what is left of the
     /// ground that its building claims, and other animals held for a job graze what the herds leave, again up to the owner's part.
@@ -71,12 +70,6 @@ pub mod trade_data {
 /// Spoilage.
 pub mod spoilage {
     pub use crate::spoilage::losses::spoil_expedition;
-}
-
-/// The workers present in the morning.
-pub mod daily_production {
-    #[cfg(any(test, feature = "test-fixtures"))]
-    pub use crate::daily_production::holds_debits_and_attendance::sample_attendance;
 }
 
 /// The ageing of homes.
