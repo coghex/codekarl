@@ -108,7 +108,8 @@ fn match_in_private_world<P: MatchPolicy>(
             };
             let minimum =
                 u16::try_from(kind.minimum_credit_pm).map_err(|_| "invalid minimum credit")?;
-            book.match_offers(
+            crate::contracts::match_offers(
+                book,
                 world,
                 seeker,
                 &kind.id,

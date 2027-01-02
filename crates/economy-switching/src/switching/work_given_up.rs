@@ -91,7 +91,7 @@ pub(super) fn keep_heads(
         let old = building.herds[index];
         let new = heads.get(index).copied().unwrap_or(0);
         if old > new {
-            building.take_heads(rules, index, old - new)?;
+            crate::herd_condition::take_heads(building, rules, index, old - new)?;
         }
     }
     building.herds = heads.to_vec();

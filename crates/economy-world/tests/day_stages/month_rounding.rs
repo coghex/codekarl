@@ -42,9 +42,13 @@ fn ck519_payday_resets_monthly_rounding_and_shearing_basis() {
         .add_day(10, 8000)
         .unwrap();
     assert_eq!(
-        building
-            .recipe_state
-            .post_daily_output(level_number, good_index, 1, 2),
+        crate::daily_rounding::post_daily_output(
+            &mut building.recipe_state,
+            level_number,
+            good_index,
+            1,
+            2
+        ),
         Some(0)
     );
     crate::run_closing_payday(

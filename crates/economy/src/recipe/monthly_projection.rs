@@ -1290,7 +1290,10 @@ mod prime_milk_tests {
     #[test]
     fn a_standing_mill_primes_no_milk() {
         let (rules, def, mut building, prices) = milk_and_cheese_fixture();
-        let (rules, def) = (rules.judging(), crate::to_order::judging_type(&rules, &def));
+        let (rules, def) = (
+            crate::to_order::judging(&rules),
+            crate::to_order::judging_type(&rules, &def),
+        );
         let pools = crate::building_job_pools(def, &building).unwrap();
         let staffed: Vec<_> = pools.iter().map(|p| ExactRatio::from(p.places)).collect();
         let limits = vec![None; rules.herd_species.len()];

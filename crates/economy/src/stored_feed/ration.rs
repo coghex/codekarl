@@ -3,15 +3,11 @@
 //! Needs, limits and what has been eaten stay exact. Only the feed itself is counted in whole ticks. What a group is given never
 //! exceeds what is there, and what it eats never exceeds what it lacks.
 
+#[cfg(any(test, feature = "test-fixtures"))]
+pub(crate) use crate::state_records::herds::TICKS_PER_G;
+pub(crate) use crate::state_records::herds::TICKS_PER_KG;
 use ck_sim::exact_ratio::ExactRatio;
 use serde::Deserialize;
-
-/// The parts that a kilogram of feed is counted in. Any share of a day's feed that the seasons, the weather and the shipped weights can
-/// ask for of a gram is whole in them, or is rounded up to the next by less than a grain of dust.
-pub(crate) const TICKS_PER_KG: u128 = 8_190_000;
-
-/// The same for a gram.
-pub(crate) const TICKS_PER_G: u128 = TICKS_PER_KG / 1000;
 
 /// What one good is to one species.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]

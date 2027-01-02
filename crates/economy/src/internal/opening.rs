@@ -110,8 +110,26 @@ pub mod clientship {
 pub mod contracts {
     pub use crate::contracts::ContractBook;
     pub use crate::contracts::PlaceEstateLocks;
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub use crate::contracts::asset_stage::draw_good;
     pub use crate::contracts::month_food_reference;
     pub use crate::contracts::opening_credit;
+
+    /// Receive into personal stock, then into the pop's other own stores in the owner's order, then optionally overflow.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub fn receive_good(
+        stage: &crate::contracts::PlaceAssetStage,
+        rules: &crate::Rules,
+        place: &mut crate::PlaceState,
+        pop: usize,
+        good: usize,
+        offered: u64,
+        overflow: bool,
+    ) -> Option<crate::contracts::Receipt> {
+        crate::contracts::asset_stage::receive_good(
+            stage, rules, place, pop, good, offered, overflow,
+        )
+    }
 }
 
 /// Parts of `daily_recipe`.

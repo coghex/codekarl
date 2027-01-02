@@ -5,48 +5,10 @@ use super::{
     building_class_supply, clip_repair_to_stock, repair_progress, repair_requirements,
     repair_reserve_milli, repair_work_take, standing_units,
 };
-
-/// An exact non-negative amount used by a saved repair plan.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RepairAmount(pub ck_sim::exact_ratio::ExactRatio);
-
-impl ck_sim::Canonical for RepairAmount {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), ck_sim::CanonicalError> {
-        if self.0 < ck_sim::exact_ratio::ExactRatio::ZERO {
-            return Err(ck_sim::CanonicalError::BadTag {
-                ty: "repair amount",
-                tag: 0,
-            });
-        }
-        crate::trade_data::expedition::encode_ratio(&self.0, out)
-    }
-
-    fn decode(input: &mut ck_sim::Reader<'_>) -> Result<Self, ck_sim::CanonicalError> {
-        let value = crate::trade_data::expedition::decode_ratio(input)?;
-        if value < ck_sim::exact_ratio::ExactRatio::ZERO {
-            return Err(ck_sim::CanonicalError::BadTag {
-                ty: "repair amount",
-                tag: 0,
-            });
-        }
-        Ok(Self(value))
-    }
-}
-
-/// Saved monthly repair plan; needs are exact physical units, by good.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RepairPlan {
-    /// Planned condition units to restore.
-    pub progress: RepairAmount,
-    /// Planned work-days and days actually attended so far.
-    pub work_days: RepairAmount,
-    /// Work already taken, which survives a reload.
-    pub attended: RepairAmount,
-    /// Combined material and tool needs before milli-unit reservation.
-    pub needs: std::collections::BTreeMap<u32, RepairAmount>,
-    /// Sources in the order they reserved their shares.
-    pub source_order: Vec<RepairSource>,
-}
+pub use crate::state_records::condition::RepairAmount;
+pub use crate::state_records::condition::RepairIntent;
+pub use crate::state_records::condition::RepairPlan;
+pub use crate::state_records::condition::RepairSource;
 
 /// The progress and physical debits determined at a monthly commitment.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,108 +19,67 @@ pub struct RepairCommitment {
     pub debit_milli: std::collections::BTreeMap<u32, u64>,
 }
 
-impl RepairPlan {
-    /// Compute commitment against the backing still held, without changing it.
-    ///
-    /// # Errors
-    /// Rejects an invalid plan or a debit that cannot fit in the saved quantity.
-    pub fn commitment(
-        &self,
-        held_milli: &std::collections::BTreeMap<u32, u64>,
-    ) -> Result<RepairCommitment, &'static str> {
-        use ck_sim::exact_ratio::ExactRatio as R;
-        self.validate().map_err(|_| "invalid repair plan")?;
-        let zero = R::ZERO;
-        let mut share = &self.attended.0 / &self.work_days.0;
-        for (&good, need) in &self.needs {
-            if need.0 > zero {
-                let held = R::new(
-                    held_milli.get(&good).copied().unwrap_or(0).into(),
-                    1000.into(),
-                );
-                share = share.min(held / &need.0);
-            }
+/// Compute commitment against the backing still held, without changing it.
+///
+/// # Errors
+/// Rejects an invalid plan or a debit that cannot fit in the saved quantity.
+pub(crate) fn commitment(
+    plan: &RepairPlan,
+    held_milli: &std::collections::BTreeMap<u32, u64>,
+) -> Result<RepairCommitment, &'static str> {
+    use ck_sim::exact_ratio::ExactRatio as R;
+    plan.validate().map_err(|_| "invalid repair plan")?;
+    let zero = R::ZERO;
+    let mut share = &plan.attended.0 / &plan.work_days.0;
+    for (&good, need) in &plan.needs {
+        if need.0 > zero {
+            let held = R::new(
+                held_milli.get(&good).copied().unwrap_or(0).into(),
+                1000.into(),
+            );
+            share = share.min(held / &need.0);
         }
-        let mut debit_milli = std::collections::BTreeMap::new();
-        for (&good, need) in &self.needs {
-            let debit = repair_reserve_milli(&(&need.0 * &share))?;
-            if debit > held_milli.get(&good).copied().unwrap_or(0) {
-                return Err("repair debit exceeds backing");
-            }
-            if debit != 0 {
-                debit_milli.insert(good, debit);
-            }
-        }
-        Ok(RepairCommitment {
-            progress: &self.progress.0 * share,
-            debit_milli,
-        })
     }
-
-    /// Take the day's proportional share from the available producer pools.
-    /// A shortage is not made up on a later day.
-    ///
-    /// # Errors
-    /// Rejects an invalid plan, calendar length or negative pool.
-    pub fn take_day(
-        &mut self,
-        days_in_month: u8,
-        pools: &[ck_sim::exact_ratio::ExactRatio],
-    ) -> Result<Vec<ck_sim::exact_ratio::ExactRatio>, &'static str> {
-        self.validate().map_err(|_| "invalid repair plan")?;
-        if !(28..=31).contains(&days_in_month) {
-            return Err("invalid repair month");
+    let mut debit_milli = std::collections::BTreeMap::new();
+    for (&good, need) in &plan.needs {
+        let debit = repair_reserve_milli(&(&need.0 * &share))?;
+        if debit > held_milli.get(&good).copied().unwrap_or(0) {
+            return Err("repair debit exceeds backing");
         }
-        let quota = (&self.work_days.0 / num_bigint::BigInt::from(days_in_month))
-            .min(&self.work_days.0 - &self.attended.0);
-        let taken = repair_work_take(&quota, pools)?;
-        self.attended.0 += taken
-            .iter()
-            .cloned()
-            .fold(ck_sim::exact_ratio::ExactRatio::ZERO, |sum, amount| {
-                sum + amount
-            });
-        Ok(taken)
-    }
-
-    fn validate(&self) -> Result<(), ck_sim::CanonicalError> {
-        let zero = ck_sim::exact_ratio::ExactRatio::ZERO;
-        if self.progress.0 <= zero
-            || self.work_days.0 <= zero
-            || self.attended.0 < zero
-            || self.attended.0 > self.work_days.0
-            || self.needs.values().any(|x| x.0 < zero)
-            || self.source_order.iter().collect::<BTreeSet<_>>().len() != self.source_order.len()
-        {
-            return Err(ck_sim::CanonicalError::BadTag {
-                ty: "repair plan",
-                tag: 0,
-            });
+        if debit != 0 {
+            debit_milli.insert(good, debit);
         }
-        Ok(())
     }
+    Ok(RepairCommitment {
+        progress: &plan.progress.0 * share,
+        debit_milli,
+    })
 }
 
-impl ck_sim::Canonical for RepairPlan {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), ck_sim::CanonicalError> {
-        self.validate()?;
-        self.progress.encode(out)?;
-        self.work_days.encode(out)?;
-        self.attended.encode(out)?;
-        self.needs.encode(out)?;
-        self.source_order.encode(out)
+/// Take the day's proportional share from the available producer pools.
+/// A shortage is not made up on a later day.
+///
+/// # Errors
+/// Rejects an invalid plan, calendar length or negative pool.
+pub(crate) fn take_day(
+    plan: &mut RepairPlan,
+    days_in_month: u8,
+    pools: &[ck_sim::exact_ratio::ExactRatio],
+) -> Result<Vec<ck_sim::exact_ratio::ExactRatio>, &'static str> {
+    plan.validate().map_err(|_| "invalid repair plan")?;
+    if !(28..=31).contains(&days_in_month) {
+        return Err("invalid repair month");
     }
-    fn decode(input: &mut ck_sim::Reader<'_>) -> Result<Self, ck_sim::CanonicalError> {
-        let plan = Self {
-            progress: RepairAmount::decode(input)?,
-            work_days: RepairAmount::decode(input)?,
-            attended: RepairAmount::decode(input)?,
-            needs: std::collections::BTreeMap::decode(input)?,
-            source_order: Vec::<RepairSource>::decode(input)?,
-        };
-        plan.validate()?;
-        Ok(plan)
-    }
+    let quota = (&plan.work_days.0 / num_bigint::BigInt::from(days_in_month))
+        .min(&plan.work_days.0 - &plan.attended.0);
+    let taken = repair_work_take(&quota, pools)?;
+    plan.attended.0 += taken
+        .iter()
+        .cloned()
+        .fold(ck_sim::exact_ratio::ExactRatio::ZERO, |sum, amount| {
+            sum + amount
+        });
+    Ok(taken)
 }
 
 /// Exact remaining material classes for the current target and capacity.
@@ -193,69 +114,6 @@ pub fn remaining_repair_materials(
         .into_iter()
         .map(|(class, amount)| (class, RepairAmount(amount)))
         .collect())
-}
-
-/// A building's remaining repair intent, with its optional current-month plan.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RepairIntent {
-    /// Desired whole condition, at most 120,000.
-    pub target: u32,
-    /// Exact remaining material class units, recomputed after condition or capacity changes.
-    pub remaining_materials: std::collections::BTreeMap<String, RepairAmount>,
-    /// The current month's plan, if materials and tools permit work.
-    pub plan: Option<RepairPlan>,
-}
-
-impl ck_sim::Canonical for RepairIntent {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), ck_sim::CanonicalError> {
-        if self.target == 0 || self.target > 120_000 {
-            return Err(ck_sim::CanonicalError::BadTag {
-                ty: "repair target",
-                tag: 0,
-            });
-        }
-        self.target.encode(out)?;
-        self.remaining_materials.encode(out)?;
-        self.plan.encode(out)
-    }
-    fn decode(input: &mut ck_sim::Reader<'_>) -> Result<Self, ck_sim::CanonicalError> {
-        let target = u32::decode(input)?;
-        if target == 0 || target > 120_000 {
-            return Err(ck_sim::CanonicalError::BadTag {
-                ty: "repair target",
-                tag: 0,
-            });
-        }
-        Ok(Self {
-            target,
-            remaining_materials: std::collections::BTreeMap::<String, RepairAmount>::decode(input)?,
-            plan: Option::<RepairPlan>::decode(input)?,
-        })
-    }
-}
-
-/// The holder of goods reserved for a building's repair.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum RepairSource {
-    /// The building's own stock and pantry.
-    Building,
-}
-
-impl ck_sim::Canonical for RepairSource {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), ck_sim::CanonicalError> {
-        match self {
-            Self::Building => 0_u8.encode(out),
-        }
-    }
-    fn decode(input: &mut ck_sim::Reader<'_>) -> Result<Self, ck_sim::CanonicalError> {
-        match u8::decode(input)? {
-            0 => Ok(Self::Building),
-            tag => Err(ck_sim::CanonicalError::BadTag {
-                ty: "repair source",
-                tag,
-            }),
-        }
-    }
 }
 
 /// Free pantry milli-units and whole stock, by good, for one repair source.

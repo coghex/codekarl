@@ -3,64 +3,19 @@
 //! The units are gone from the store. The next pass still reckons the loss of the whole that lay there in the evening, and of that loss
 //! they are a part that has already left. So the owners and the workers lose no more by it than they would have.
 
-use super::{SCALE, daily_loss_with_stack, effective_rate, multiplier};
+use super::{daily_loss_with_stack, effective_rate, multiplier};
 use crate::daily_recipe::keeping::is_fresh;
-use ck_sim::{Canonical, CanonicalError, Reader, encode_length};
-use std::collections::BTreeMap;
+pub use crate::state_records::spoilage::EatenEarly;
+pub(crate) use crate::state_records::spoilage::Opened;
+#[cfg(test)]
+use ck_sim::{Canonical, Reader, encode_length};
 
-/// Units of a good that were opened in the evening, and the spoilage age that went with them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Opened {
-    pub units: u64,
-    pub(crate) age: u128,
-}
-
-/// What was opened of a building's own fresh food since the last pass of spoilage, by good. It is no stock: it has no worth and takes no
-/// room.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct EatenEarly(BTreeMap<u32, Opened>);
-
-impl EatenEarly {
-    /// Whether nothing was opened.
-    #[must_use]
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// What was opened of a good. Nothing if there is no record of it.
-    #[inline]
-    #[must_use]
-    pub fn get(&self, good: u32) -> Opened {
-        self.0.get(&good).copied().unwrap_or_default()
-    }
-
-    /// Add units of a good and their age. None if a sum overflows, which leaves the record as it was.
-    pub fn add(&mut self, good: u32, units: u64, age: u128) -> Option<()> {
-        if units > 0 {
-            let opened = self.get(good);
-            let opened = Opened {
-                units: opened.units.checked_add(units)?,
-                age: opened.age.checked_add(age)?,
-            };
-            self.0.insert(good, opened);
-        }
-        Some(())
-    }
-
-    /// Whether every row is of a fresh food, with units and no more age than they can have.
-    pub(crate) fn valid(&self, goods: &[crate::Good]) -> bool {
-        self.0.iter().all(|(&good, opened)| {
-            let good = usize::try_from(good).ok().and_then(|good| goods.get(good));
-            good.is_some_and(is_fresh) && opened.possible()
-        })
-    }
-}
-
-impl Opened {
-    fn possible(self) -> bool {
-        self.units > 0 && self.age <= (u128::from(self.units) + 1) * SCALE
-    }
+/// Whether every row is of a fresh food, with units and no more age than they can have.
+pub(crate) fn valid(eaten: &EatenEarly, goods: &[crate::Good]) -> bool {
+    eaten.0.iter().all(|(&good, opened)| {
+        let good = usize::try_from(good).ok().and_then(|good| goods.get(good));
+        good.is_some_and(is_fresh) && opened.possible()
+    })
 }
 
 /// One pass of spoilage over a building's own units of a good.
@@ -121,45 +76,6 @@ pub(crate) fn coming_loss(
     )?;
     let pile = crate::open_stack(rules, building, good, early.units, caps).ok()?;
     Some(night_loss(stock, pile, age.get(key), rate, early)?.lost)
-}
-
-impl Canonical for EatenEarly {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        encode_length(self.0.len(), out)?;
-        for (&good, opened) in &self.0 {
-            if !opened.possible() {
-                return Err(bad_row());
-            }
-            good.encode(out)?;
-            opened.units.encode(out)?;
-            opened.age.encode(out)?;
-        }
-        Ok(())
-    }
-
-    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        let mut rows = BTreeMap::new();
-        for _ in 0..input.length()? {
-            let good = u32::decode(input)?;
-            let opened = Opened {
-                units: u64::decode(input)?,
-                age: u128::decode(input)?,
-            };
-            let ordered = rows.last_key_value().is_none_or(|(&last, _)| last < good);
-            if !ordered || !opened.possible() {
-                return Err(bad_row());
-            }
-            rows.insert(good, opened);
-        }
-        Ok(Self(rows))
-    }
-}
-
-fn bad_row() -> CanonicalError {
-    CanonicalError::BadTag {
-        ty: "food eaten early",
-        tag: 0,
-    }
 }
 
 #[cfg(test)]

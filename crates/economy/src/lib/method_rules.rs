@@ -311,3 +311,25 @@ pub fn ordinary_places_per_level(definition: &BuildingType) -> u64 {
             .sum()
     })
 }
+
+/// The good that living herds give under their yearly rates. It keeps out cold but gives no extra comfort.
+pub const MANURE: &str = "manure";
+
+/// Spread of each water method, or `None` for ordinary production.
+#[must_use]
+pub fn spread(method: &str) -> Option<u16> {
+    match method {
+        "sea_fishing" => Some(800),
+        "river_fishing" => Some(400),
+        "pond_fishing" => Some(200),
+        "shore_gathering" => Some(300),
+        "seabird_fowling" => Some(500),
+        _ => None,
+    }
+}
+
+/// Whether the levels of a method salt meat.
+#[must_use]
+pub fn salts(method: &Method) -> bool {
+    method.id == "meat_salting"
+}

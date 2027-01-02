@@ -511,7 +511,7 @@ impl Table<'_> {
             consumption.pantry_kcal = vec![0; rules.goods.len()];
         }
         let pantry_before = consumption.pantry_kcal.clone();
-        let pantry: Vec<_> = rules.ready_pantry(&pantry_before).collect();
+        let pantry: Vec<_> = crate::food_plan::ready_pantry(rules, &pantry_before).collect();
         if !valid(rules, place, pop) {
             return None;
         }
@@ -722,7 +722,7 @@ impl Table<'_> {
         culture: impl Fn(&str) -> Option<&'c [CultureGood]>,
         ledger: &mut DailyConsumptionLedger,
     ) -> Option<()> {
-        if !self.rules.milling_active() {
+        if !crate::food_plan::milling_active(self.rules) {
             return Some(());
         }
         let had = |meal: &OpenMeal, pop: usize| {

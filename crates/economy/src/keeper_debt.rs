@@ -1,58 +1,8 @@
 //! Saved value and repayment arithmetic for a keeper-wage debt.
 
-use ck_sim::{Canonical, CanonicalError, Reader};
-
-/// A debt's unpaid principal, in thousandths of a value unit, and paid value
-/// for CK-520's completion reward, in billionths of a value unit.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KeeperDebt {
-    /// Value still owed.
-    pub principal_milli: u128,
-    /// Value repaid on this debt at the prices paid.
-    pub given_value: u128,
-}
-
-impl KeeperDebt {
-    /// Add newly unpaid wages, refusing overflow without changing the debt.
-    pub fn add(&mut self, amount_milli: u128) -> Option<()> {
-        self.principal_milli = self.principal_milli.checked_add(amount_milli)?;
-        Some(())
-    }
-
-    /// Record a whole-unit repayment valued at its payment-time price.
-    /// Returns whether the debt is complete; overpayment and overflow fail atomically.
-    pub fn repay(&mut self, amount_milli: u128) -> Option<bool> {
-        let principal = self.principal_milli.checked_sub(amount_milli)?;
-        let paid = amount_milli.checked_mul(1_000_000)?;
-        let given = self.given_value.checked_add(paid)?;
-        self.principal_milli = principal;
-        self.given_value = given;
-        Some(principal == 0)
-    }
-
-    /// Combine a newer debt into this debt without losing either paid-value history.
-    pub fn merge(&mut self, other: &Self) -> Option<()> {
-        let principal = self.principal_milli.checked_add(other.principal_milli)?;
-        let given = self.given_value.checked_add(other.given_value)?;
-        self.principal_milli = principal;
-        self.given_value = given;
-        Some(())
-    }
-}
-
-impl Canonical for KeeperDebt {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        self.principal_milli.encode(out)?;
-        self.given_value.encode(out)
-    }
-
-    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        Ok(Self {
-            principal_milli: u128::decode(input)?,
-            given_value: u128::decode(input)?,
-        })
-    }
-}
+pub use crate::contract_data::book::KeeperDebt;
+#[cfg(test)]
+use ck_sim::{Canonical, Reader};
 
 #[cfg(test)]
 mod tests {

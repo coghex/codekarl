@@ -431,7 +431,7 @@ impl Beside {
         let pantry: Vec<_> = (0..rules.goods.len())
             .map(|good| u128::from(opened(good)))
             .collect();
-        let barn = lots.kcal(rules, pop_index)?;
+        let barn = crate::food_lots::lots_kcal(lots, rules, pop_index)?;
         let all = barn.iter().zip(&pantry);
         let all = all
             .map(|(barn, pantry)| barn.checked_add(*pantry))
@@ -636,7 +636,7 @@ pub fn live_food_targets(
     place: &PlaceState,
     pop_index: usize,
 ) -> Result<Vec<u128>, DataError> {
-    let lots = FoodLots::divide(rules, place, &place.prices_milli)?;
+    let lots = crate::food_lots::divide_lots(rules, place, &place.prices_milli)?;
     Ok(home_food(rules, place, pop_index, None, &lots)?.targets)
 }
 
@@ -722,10 +722,14 @@ pub fn live_food_targets_cultured(
     culture: &[culture_goods::CultureGood],
     present: &[bool],
 ) -> Result<Vec<u128>, DataError> {
-    let lots = if rules.milling_active() {
-        place.food_day.lots(rules, place)?
+    let lots = if crate::food_plan::milling_active(rules) {
+        crate::food_plan::work::lots_of(&place.food_day, rules, place)?
     } else {
-        std::sync::Arc::new(FoodLots::divide(rules, place, &place.prices_milli)?)
+        std::sync::Arc::new(crate::food_lots::divide_lots(
+            rules,
+            place,
+            &place.prices_milli,
+        )?)
     };
     let (kcal, daily) = food_total_after(rules, place, pop_index, &lots, None)?;
     let first = vec![0; rules.goods.len()];
@@ -830,7 +834,7 @@ fn apply_mends_to_diet(
             .ok_or_else(overflow)?;
     }
     let mut home = diet_home_food(rules, place, pop_index, known, lots, &room, deductions)?;
-    let lots = lots.kcal(rules, pop_index).ok_or_else(overflow)?;
+    let lots = crate::food_lots::lots_kcal(lots, rules, pop_index).ok_or_else(overflow)?;
     for mend in &mends {
         // On top of what it holds, of which it sells none, from its part of the buildings neither.
         let held = holding_after_deductions(place, pop_index, mend.good, deductions)?;

@@ -38,7 +38,7 @@ fn add_commons(
         .zip(&*counts)
         .filter_map(|(location, count)| Some((location.id.as_str(), count.ore_reach.as_ref()?)))
         .collect::<Vec<_>>();
-    let commons = ck_economy::common_grazing::Commons::new(rules, &forage, &sites)
+    let commons = ck_economy::common_grazing::commons_around(rules, &forage, &sites)
         .map_err(|error| error.to_string())?;
     let commons = std::sync::Arc::new(commons);
     for count in counts.iter_mut().filter(|count| count.ore_reach.is_some()) {

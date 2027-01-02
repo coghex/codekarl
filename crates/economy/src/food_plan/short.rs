@@ -89,7 +89,9 @@ fn food_held_with_deductions(
 ) -> Result<u128, DataError> {
     let overflow = || missing_data("swap.food".into(), "food total overflow");
     let opened = &place.pops[pop].consumption.pantry_kcal;
-    let mut food = rules.ready_pantry(opened).map(u128::from).sum::<u128>();
+    let mut food = crate::food_plan::ready_pantry(rules, opened)
+        .map(u128::from)
+        .sum::<u128>();
     for (index, good) in rules.goods.iter().enumerate() {
         if good.kcal > 0 {
             let mut held = pop_market_holding(supply, pop, index)?;

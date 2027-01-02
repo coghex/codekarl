@@ -24,7 +24,7 @@ pub const fn allowance(burn: u64, eaten: u64) -> u64 {
 /// milled, as it is for the last resort, or a home would kill an animal for the one calorie that this leaves. Elsewhere it is rounded up.
 #[must_use]
 pub fn emergency_half(rules: &Rules, burn: u64) -> u64 {
-    if rules.milling_active() {
+    if food_plan::milling_active(rules) {
         burn / 2
     } else {
         burn.div_ceil(2)

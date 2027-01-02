@@ -383,7 +383,7 @@ pub(super) fn grouped_plan(
             for lot in &result.lots {
                 ordered.want(lot.good, lot.units)?;
             }
-            if let Some(found) = group.choice(&result)
+            if let Some(found) = group::choice_of(group, &result)
                 && all_keep(rules, building, &found)?
             {
                 of_groups.push((ordered.choices.len(), result.lots));

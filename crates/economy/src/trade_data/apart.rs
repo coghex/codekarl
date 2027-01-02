@@ -242,7 +242,7 @@ pub fn let_go(
         given_up: Some(now),
     };
     for (species, animals) in left.into_iter().enumerate() {
-        let starved = job.herd(rules, species).put(animals)?;
+        let starved = herd_condition::herd_of_job(&mut job, rules, species).put(animals)?;
         herd_condition::record_starved(rules, place, Some(pop), species, starved)?;
     }
     place.trade.unnumbered.push(job);

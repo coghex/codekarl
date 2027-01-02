@@ -8,57 +8,22 @@ use std::collections::BTreeMap;
 use ck_sim::Date;
 use ck_sim::exact_ratio::ExactRatio;
 
+pub use crate::state_records::work::BoatWay;
+pub use crate::state_records::work::BoatWear;
 use crate::{
     BuildingState, DataError, EconomyState, LandCounts, LevelRecord, Method, PlaceState, Rules,
     missing_data,
 };
 
-/// The longest round trip that a level's boat makes, in thousandths of an hour.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct BoatWay {
-    /// On the water, out empty and back full.
-    pub under_way: u64,
-    /// From one start to the next: under way, loading, landing and the rest at home.
-    pub cycle: u64,
-}
-
-/// What a level's record keeps of its boat's wear.
-#[derive(Clone, Debug)]
-pub struct BoatWear {
-    /// Staffed days since the boat's wear was last paid.
-    pub(crate) days: ExactRatio,
-    /// The boat's way. It is worked out from the level's cells, is not saved and does not participate in state equality.
-    pub(crate) way: Option<BoatWay>,
-}
-
-impl PartialEq for BoatWear {
-    fn eq(&self, other: &Self) -> bool {
-        self.days == other.days
+/// Adds a day's staffed days to its boat's balance in whole millionths, rounded down. Exact, a balance that is never cleared would gather the
+/// fractions of every day of repair for years, until no save could hold it.
+/// A level without a boat keeps none, nor does one whose boat goes no metres, or whose land the caller never gave.
+pub(crate) fn add_boat_day(record: &mut LevelRecord, staffed: &ExactRatio) {
+    if record.boat.is_none() || record.boat_wear.way.is_none_or(|way| way.under_way == 0) {
+        return;
     }
-}
-
-impl Eq for BoatWear {}
-
-impl Default for BoatWear {
-    fn default() -> Self {
-        Self {
-            days: ExactRatio::ZERO,
-            way: None,
-        }
-    }
-}
-
-impl LevelRecord {
-    /// Adds a day's staffed days to its boat's balance in whole millionths, rounded down. Exact, a balance that is never cleared would gather the
-    /// fractions of every day of repair for years, until no save could hold it.
-    /// A level without a boat keeps none, nor does one whose boat goes no metres, or whose land the caller never gave.
-    pub(crate) fn add_boat_day(&mut self, staffed: &ExactRatio) {
-        if self.boat.is_none() || self.boat_wear.way.is_none_or(|way| way.under_way == 0) {
-            return;
-        }
-        let micro = (staffed * ExactRatio::from(MICRO)).floor();
-        self.boat_wear.days += micro / ExactRatio::from(MICRO);
-    }
+    let micro = (staffed * ExactRatio::from(MICRO)).floor();
+    record.boat_wear.days += micro / ExactRatio::from(MICRO);
 }
 
 /// The parts of a staffed day that a balance counts.

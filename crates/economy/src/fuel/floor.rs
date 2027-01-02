@@ -84,7 +84,7 @@ pub fn floors(
     let (mut year, mut month) = (date.year, date.month);
     // The day's own make is settled before the noon.
     let mut settled = 1;
-    for run in day.runs(DAYS)? {
+    for run in crate::fuel::surplus::runs_of(&day, DAYS)? {
         add_needs(rules, &place.pops, run, &mut needs)?;
         let days = (run.0 - settled, month_days(year, month)?);
         for (home, comes) in comes.iter_mut().enumerate() {

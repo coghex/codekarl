@@ -66,7 +66,7 @@ pub mod food_energy {
 /// The food of a place by home.
 pub mod food_lots {
     pub use crate::food_lots::{
-        FoodLots, FoodThen, HomeFood, KeptAgain, PlaceFood, is_market_food,
+        FoodLots, FoodThen, HomeFood, KeptAgain, PlaceFood, divide_lots, is_market_food,
     };
 }
 
@@ -77,7 +77,14 @@ pub mod food_plan {
         FOOD_DAYS_KEPT, food_and_line, short_of_food, short_of_food_with,
     };
     pub use crate::food_plan::work::tell;
-    pub use crate::food_plan::{GrainPlace, HomePlan};
+    pub use crate::food_plan::{GrainPlace, HomePlan, milling_active, ready_pantry};
+
+    /// The plan of one home.
+    pub mod home {
+        #[cfg(any(test, feature = "test-fixtures"))]
+        pub use crate::food_plan::home::gaps_in;
+        pub use crate::food_plan::home::{feeds_home, most_to_give, plan_of, plan_of_burning};
+    }
 }
 
 /// How much food a home wants to hold.

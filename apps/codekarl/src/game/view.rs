@@ -2503,7 +2503,8 @@ fn building_view(
             && building.level_records.iter().all(|record| record.paused),
         herds,
         store_used_ml: volume_ml(rules, &building.stock).saturating_add(
-            u64::try_from(building.open_feed_ml(rules).unwrap_or(0)).unwrap_or(u64::MAX),
+            u64::try_from(ck_economy::open_feed_ml(building, rules).unwrap_or(0))
+                .unwrap_or(u64::MAX),
         ),
         open_feed: open_feed(rules, building),
         store_capacity_ml: building_capacity_ml(rules, building),

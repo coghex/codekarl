@@ -1,7 +1,8 @@
 //! Saved clothing balance and condition.
 
-use ck_sim::exact_ratio::ExactRatio;
-use ck_sim::{Canonical, CanonicalError, Reader};
+pub use crate::state_records::body::ClothingState;
+#[cfg(test)]
+use ck_sim::{Canonical, Reader};
 
 /// One available clothing good, in stable rules order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -12,110 +13,6 @@ pub struct ClothingGood {
     pub price_milli: u64,
     /// Person-days provided by one unit.
     pub person_days: u64,
-}
-
-/// Saved clothing balance in tenths of person-days and its exact condition carry.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ClothingState {
-    /// Opened person-days, in tenths.
-    pub balance_tenths: u64,
-    /// Clothing condition in per-mille.
-    pub condition_pm: u16,
-    carry: ExactRatio,
-}
-
-impl Default for ClothingState {
-    fn default() -> Self {
-        Self {
-            balance_tenths: 0,
-            condition_pm: 1000,
-            carry: ExactRatio::ZERO,
-        }
-    }
-}
-
-impl ClothingState {
-    /// Consume a day's need, opening the cheapest whole units first.
-    /// Returns the met share and units opened, or none without mutation on overflow or invalid data.
-    pub fn day(&mut self, need_tenths: u64, goods: &mut [ClothingGood]) -> Option<(u16, Vec<u64>)> {
-        if self.condition_pm > 1000 || goods.iter().any(|good| good.person_days == 0) {
-            return None;
-        }
-        let mut next = self.clone();
-        let mut stocks = goods.to_vec();
-        let mut opened = vec![0_u64; stocks.len()];
-        let mut order = (0..stocks.len()).collect::<Vec<_>>();
-        order.sort_by(|&a, &b| {
-            (u128::from(stocks[a].price_milli) * u128::from(stocks[b].person_days))
-                .cmp(&(u128::from(stocks[b].price_milli) * u128::from(stocks[a].person_days)))
-                .then_with(|| a.cmp(&b))
-        });
-        for index in order {
-            if next.balance_tenths >= need_tenths {
-                break;
-            }
-            let supply = stocks[index].person_days.checked_mul(10)?;
-            let units = (need_tenths - next.balance_tenths)
-                .div_ceil(supply)
-                .min(stocks[index].units);
-            stocks[index].units -= units;
-            opened[index] = units;
-            next.balance_tenths = next
-                .balance_tenths
-                .checked_add(units.checked_mul(supply)?)?;
-        }
-        let taken = next.balance_tenths.min(need_tenths);
-        next.balance_tenths -= taken;
-        let met = if need_tenths == 0 {
-            1000
-        } else {
-            u16::try_from(u128::from(taken) * 1000 / u128::from(need_tenths)).ok()?
-        };
-        let delta = if met == 1000 {
-            ExactRatio::from_signed(i128::from(1000 - next.condition_pm), 30)
-        } else {
-            -ExactRatio::from_signed(i128::from(1000 - met), 180)
-        };
-        next.carry += delta;
-        let whole = next.carry.to_integer();
-        let change = i64::try_from(whole.clone()).ok()?;
-        let condition = i64::from(next.condition_pm)
-            .checked_add(change)?
-            .clamp(0, 1000);
-        next.carry -= ExactRatio::from_integer(whole);
-        let zero = ExactRatio::ZERO;
-        if (condition == 0 && next.carry < zero) || (condition == 1000 && next.carry > zero) {
-            next.carry = zero;
-        }
-        next.condition_pm = u16::try_from(condition).ok()?;
-        *self = next;
-        goods.clone_from_slice(&stocks);
-        Some((met, opened))
-    }
-}
-
-impl Canonical for ClothingState {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        self.balance_tenths.encode(out)?;
-        self.condition_pm.encode(out)?;
-        crate::population::encode_signed(&self.carry, out)
-    }
-    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        let balance_tenths = u64::decode(input)?;
-        let condition_pm = u16::decode(input)?;
-        let carry = crate::population::decode_signed(input)?;
-        if condition_pm > 1000 || carry <= ExactRatio::from(-1) || carry >= ExactRatio::ONE {
-            return Err(CanonicalError::BadTag {
-                ty: "clothing condition",
-                tag: 0,
-            });
-        }
-        Ok(Self {
-            balance_tenths,
-            condition_pm,
-            carry,
-        })
-    }
 }
 
 /// Clothing need in tenths of a person-day, including both sexes.

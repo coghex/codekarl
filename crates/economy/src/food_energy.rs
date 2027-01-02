@@ -3,7 +3,6 @@
 //! Values remain rational until the caller commits them with its saved carry.
 use ck_sim::Canonical;
 use ck_sim::exact_ratio::ExactRatio;
-use num_bigint::BigInt;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -113,6 +112,4 @@ pub use rules_and_ledgers::FoodEnergyRules;
 pub use rules_and_ledgers::FoodHistory;
 pub use rules_and_ledgers::NutrientStatus;
 pub use rules_and_ledgers::YearFood;
-pub(crate) use rules_and_ledgers::decode_saved_millionths;
-pub(crate) use rules_and_ledgers::encode_saved_millionths;
 pub(crate) use rules_and_ledgers::saved_millionths;

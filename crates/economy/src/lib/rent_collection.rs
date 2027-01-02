@@ -105,13 +105,13 @@ fn grain_view(
     place: &PlaceState,
     locks: &crate::contracts::PlaceEstateLocks,
 ) -> Result<Option<(PlaceState, FoodLots)>, DataError> {
-    if !rules.milling_active() {
+    if !crate::food_plan::milling_active(rules) {
         return Ok(None);
     }
     let view = locks
         .supply_view(place, rules)
         .ok_or_else(|| missing_data("rent.estate".into(), "invalid estate locks"))?;
-    let lots = FoodLots::divide(rules, &view, &view.prices_milli)?;
+    let lots = crate::food_lots::divide_lots(rules, &view, &view.prices_milli)?;
     Ok(Some((view, lots)))
 }
 
@@ -311,7 +311,7 @@ pub(super) fn collect_monthly_rent_traced(
                     .ok_or_else(|| missing_data("ledger.rent".into(), "rent total overflow"))?;
             }
         }
-        let alms = crate::food_plan::AlmsDay::of(rules, place)?;
+        let alms = crate::food_plan::alms::alms_day_of(rules, place)?;
         // 3. Receipt: deliver the debited goods through the overhead path, pop by pop.
         for debit in &debits {
             for (good_index, units) in debit.units.iter().copied().enumerate() {

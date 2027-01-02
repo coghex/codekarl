@@ -499,7 +499,7 @@ pub(super) fn charge_storehouse_fees_traced(
                 {
                     let (paid, received) = pay_storehouse_fee_traced(
                         rules,
-                        &AlmsDay::of(rules, place)?,
+                        &crate::food_plan::alms::alms_day_of(rules, place)?,
                         &place.id,
                         &place.prices_milli,
                         month_index,

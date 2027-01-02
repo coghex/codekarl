@@ -71,7 +71,8 @@ pub fn place_head(
     for job in &mut place.trade.jobs {
         let take = job.animal_lack(species).min(arriving.heads);
         if job.pop as usize == pop && take > 0 {
-            starved += job.herd(rules, species).put(arriving.split(take)?)?;
+            starved += crate::herd_condition::herd_of_job(job, rules, species)
+                .put(arriving.split(take)?)?;
         }
     }
     let ownership = (0..place.buildings.len())
@@ -102,7 +103,7 @@ pub fn place_head(
     }
     for (building, coming) in place.buildings.iter_mut().zip(coming) {
         if coming.heads > 0 {
-            starved += building.put_heads(rules, species, coming)?;
+            starved += crate::herd_condition::put_heads(building, rules, species, coming)?;
         }
     }
     crate::herd_condition::record_starved(rules, place, Some(pop), species, starved)?;
@@ -170,9 +171,10 @@ pub fn place_held_animals(
         if held == 0 {
             continue;
         }
-        let arriving = job.herd(rules, species).take(held)?;
+        let arriving = crate::herd_condition::herd_of_job(job, rules, species).take(held)?;
         let left = place_head(rules, place, pop, species, arriving)?;
-        place.trade.jobs[index].herd(rules, species).put(left)?;
+        crate::herd_condition::herd_of_job(&mut place.trade.jobs[index], rules, species)
+            .put(left)?;
     }
     Ok(())
 }
@@ -311,7 +313,7 @@ pub fn slaughter_held(
     let job = &mut place.trade.jobs[index];
     for species in 0..rules.herd_species.len() {
         let heads = job.animals[species];
-        let animals = job.herd(rules, species).take(heads)?;
+        let animals = crate::herd_condition::herd_of_job(job, rules, species).take(heads)?;
         for (good, units) in crate::herd_condition::carcasses(rules, species, &animals)? {
             job.stock[good] = job.stock[good]
                 .checked_add(units)

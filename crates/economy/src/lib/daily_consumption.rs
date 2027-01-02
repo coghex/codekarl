@@ -159,7 +159,7 @@ pub(super) fn shed_pop_surplus(
     for (good, amount, mut age) in shed {
         let lost = route_pop_surplus_aged(
             rules,
-            &crate::food_plan::AlmsDay::of(rules, place)?,
+            &crate::food_plan::alms::alms_day_of(rules, place)?,
             &mut place.pops,
             &mut place.buildings,
             giver,

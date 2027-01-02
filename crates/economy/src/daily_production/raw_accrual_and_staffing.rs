@@ -1,6 +1,9 @@
 //! Weighted raw suitability, pooled accrual, effective staffing days, manager factor, and herd limits.
 
 use super::RawYield;
+pub(crate) use crate::ledger_ops::JobDays;
+pub(crate) use crate::ledger_ops::PresentCrews;
+pub use crate::ledger_ops::level_staffed_exact;
 
 /// How the levels' carrying factors enter an exact yield: each level's weight and the one scale they are divided by.
 /// While every level makes the whole both are 1, and the yield is reckoned in the smaller numbers.
@@ -534,14 +537,6 @@ pub fn accrue_raw_pooled_exact(
     Ok(units)
 }
 
-/// Effective millionth-days, keyed by building, pop and job.
-pub(crate) type JobDays = std::collections::BTreeMap<(u32, u32, String), u64>;
-
-/// The men and women of each (building, pop, job) at work this morning: the held crew less the hands away and the labour
-/// shifts that are not serving today (CK-459 §2.4: the factor reads the cells of the workers present in the snapshot). A job
-/// with no entry is read at its held crew.
-pub(crate) type PresentCrews = std::collections::BTreeMap<(u32, u32, String), [u64; 2]>;
-
 /// Pool one building's present effective millionth-days by active job.
 /// A held job that no active method pools contributes no production.
 #[must_use]
@@ -761,68 +756,6 @@ pub fn level_staffed_micro(
             }
         }
         result.push(floor_fraction_sum(&parts).ok_or_else(fail)?);
-    }
-    if totals
-        .iter()
-        .zip(pools)
-        .any(|(total, pool)| *total != pool.places)
-    {
-        return Err(fail());
-    }
-    Ok(result)
-}
-
-/// Attribute exact remaining pooled days to each level after repair takes work.
-///
-/// # Errors
-/// Rejects inconsistent levels, pools, negative staffing or overfilled pools.
-pub fn level_staffed_exact(
-    definition: &crate::BuildingType,
-    building: &crate::BuildingState,
-    pools: &[crate::JobPool],
-    staffed: &[ck_sim::exact_ratio::ExactRatio],
-) -> Result<Vec<ck_sim::exact_ratio::ExactRatio>, crate::DataError> {
-    use ck_sim::exact_ratio::ExactRatio as R;
-    let fail = || {
-        crate::missing_data(
-            "production.attendance".into(),
-            "invalid exact level attribution",
-        )
-    };
-    let zero = R::ZERO;
-    if pools.len() != staffed.len() {
-        return Err(fail());
-    }
-    for (pool, days) in pools.iter().zip(staffed) {
-        if days < &zero || days > &R::from(pool.places) {
-            return Err(fail());
-        }
-    }
-    let mut totals = vec![0_u64; pools.len()];
-    let mut result = Vec::with_capacity(building.level_records.len());
-    for record in &building.level_records {
-        let method = definition
-            .methods
-            .get(record.method as usize)
-            .ok_or_else(fail)?;
-        let mut attributed = zero.clone();
-        if !record.paused {
-            for job in &method.jobs {
-                let index = pools
-                    .iter()
-                    .position(|pool| pool.job.id == job.id)
-                    .ok_or_else(fail)?;
-                let places = record.places_of(job.places);
-                totals[index] = totals[index].checked_add(places).ok_or_else(fail)?;
-                if pools[index].places != 0 {
-                    attributed +=
-                        &staffed[index] * R::new(places.into(), pools[index].places.into());
-                } else if places != 0 || staffed[index] != zero {
-                    return Err(fail());
-                }
-            }
-        }
-        result.push(attributed);
     }
     if totals
         .iter()

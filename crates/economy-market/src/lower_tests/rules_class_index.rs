@@ -33,7 +33,7 @@ fn market_foods_tracks_live_fuel_toggle_in_both_directions_for_lots_and_parts() 
     let prices: Vec<u64> = rules.goods.iter().map(|g| g.base_price * 1000).collect();
     place.prices_milli.clone_from(&prices);
     place.buildings[0].stock[oats] = 20;
-    let lots_food = crate::food_lots::FoodLots::divide(&rules, &place, &prices).unwrap();
+    let lots_food = crate::food_lots::divide_lots(&rules, &place, &prices).unwrap();
     assert_eq!(lots_food.of(0, 0, oats), 20);
     let food_as_food = crate::food_lots::PlaceFood::now(&rules, &place, &prices, None).unwrap();
     let parts_as_food = crate::swap::BuildingParts::whole(
@@ -56,7 +56,7 @@ fn market_foods_tracks_live_fuel_toggle_in_both_directions_for_lots_and_parts() 
     rules.goods[oats].supplies.insert("fuel".into(), 1000);
     assert!(!crate::food_lots::is_market_food(&rules, &live, oats));
     assert!(!rules.market_foods().contains(&oats));
-    let lots_fuel = crate::food_lots::FoodLots::divide(&rules, &place, &prices).unwrap();
+    let lots_fuel = crate::food_lots::divide_lots(&rules, &place, &prices).unwrap();
     assert_eq!(lots_fuel.of(0, 0, oats), 0);
     let food_as_fuel = crate::food_lots::PlaceFood::now(&rules, &place, &prices, None).unwrap();
     let parts_as_fuel = crate::swap::BuildingParts::whole(

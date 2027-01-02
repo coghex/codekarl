@@ -13,8 +13,8 @@ use crate::{
     food_energy::FoodHistory,
     food_lots::{FoodLots, PlaceFood},
     food_plan::{
-        AlmsDay, Delivery, GrainPlace, GrainSource, GrainUse, HomePlan, MilledBefore,
-        home::kept_at, line, tell, work::accept,
+        Delivery, GrainPlace, GrainSource, GrainUse, MilledBefore, home::kept_at, line, tell,
+        work::accept,
     },
     trade_data::{Job, JobKind},
 };
@@ -136,8 +136,9 @@ impl Case {
     pub fn readers(&self) -> [u128; 5] {
         let Self { rules, place, .. } = self;
         let burn = u128::from(self.burn);
-        let alms = AlmsDay::of(rules, place).unwrap();
-        let fed = (0..=60).find(|&days| !alms.in_need(0, days * burn, burn).unwrap());
+        let alms = crate::food_plan::alms::alms_day_of(rules, place).unwrap();
+        let fed = (0..=60)
+            .find(|&days| !crate::food_plan::alms::in_need(&alms, 0, days * burn, burn).unwrap());
         let locks = PlaceEstateLocks::default();
         let food = PlaceFood::now(rules, place, &place.prices_milli, None).unwrap();
         [
@@ -162,8 +163,9 @@ impl Case {
 
     /// The days of the next ten that lack food.
     pub fn hungry(&self) -> Vec<u32> {
-        let plan = HomePlan::of(&self.rules, &self.place, 0, None, None).unwrap();
-        let gaps = plan.unwrap().gaps(10).unwrap();
+        let plan =
+            crate::food_plan::home::plan_of(&self.rules, &self.place, 0, None, None).unwrap();
+        let gaps = crate::food_plan::home::gaps_in(&plan.unwrap(), 10).unwrap();
         gaps.iter()
             .flat_map(|gap| gap.from..gap.from + gap.days)
             .collect()
@@ -271,13 +273,15 @@ pub fn farm_of(shares: [u16; 2], bushels: u64) -> (Case, usize) {
 }
 
 pub fn lots(case: &Case) -> FoodLots {
-    FoodLots::divide(&case.rules, &case.place, &case.place.prices_milli).unwrap()
+    crate::food_lots::divide_lots(&case.rules, &case.place, &case.place.prices_milli).unwrap()
 }
 
 /// What the second home's own plan keeps in the farm.
 pub fn needs(case: &Case, farm: usize) -> u64 {
-    let plan = HomePlan::of(&case.rules, &case.place, 1, Some(&lots(case)), None).unwrap();
-    let rows = plan.unwrap().grain().unwrap();
+    let plan =
+        crate::food_plan::home::plan_of(&case.rules, &case.place, 1, Some(&lots(case)), None)
+            .unwrap();
+    let rows = crate::food_plan::home::grain_of(&plan.unwrap()).unwrap();
     let at = |row: &&crate::food_plan::UsableGrain| row.source.at == GrainPlace::Share(farm);
     rows.iter().find(at).map_or(0, |row| row.own_food_only)
 }

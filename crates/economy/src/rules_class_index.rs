@@ -1198,7 +1198,7 @@ mod tests {
         place.prices_milli.clone_from(&prices);
         place.buildings[0].stock[oats] = 10;
         place.buildings[0].stock[orig_idx] = 10;
-        let lots_mutated = crate::food_lots::FoodLots::divide(&rules, &place, &prices).unwrap();
+        let lots_mutated = crate::food_lots::divide_lots(&rules, &place, &prices).unwrap();
         assert_eq!(lots_mutated.of(0, 0, oats), 0);
         assert_eq!(lots_mutated.of(0, 0, orig_idx), 10);
 
@@ -1206,7 +1206,7 @@ mod tests {
         rules.herd_species[0].animal = orig_animal;
         assert!(rules.market_foods().contains(&oats));
         assert!(!rules.market_foods().contains(&orig_idx));
-        let lots_restored = crate::food_lots::FoodLots::divide(&rules, &place, &prices).unwrap();
+        let lots_restored = crate::food_lots::divide_lots(&rules, &place, &prices).unwrap();
         assert_eq!(lots_restored.of(0, 0, oats), 10);
         assert_eq!(lots_restored.of(0, 0, orig_idx), 0);
     }

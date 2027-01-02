@@ -60,7 +60,7 @@ pub(crate) fn projected_milk_food_with_added(
     year: u16,
     month: u8,
 ) -> Result<(u64, Vec<u64>), DataError> {
-    let rules = rules.judging();
+    let rules = crate::to_order::judging(rules);
     let definition = rules
         .buildings
         .iter()
@@ -108,7 +108,7 @@ pub(crate) fn milk_food_of_the_whole_year(
     year: u16,
     month: u8,
 ) -> Result<u64, DataError> {
-    let rules = rules.judging();
+    let rules = crate::to_order::judging(rules);
     let mut kinds = rules.buildings.iter();
     let definition = kinds.find(|item| item.id == building.kind).unwrap();
     let mut added = vec![0_u64; rules.goods.len()];

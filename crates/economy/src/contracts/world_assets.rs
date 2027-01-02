@@ -82,11 +82,11 @@ impl<'a> WorldAssets<'a> {
         let mut told = Vec::with_capacity(state.places.len());
         for place in &state.places {
             let held = PlaceEstateLocks::snapshot(place, book)?;
-            told.extend(rules.milling_active().then(|| held.clone()));
-            lots.push(if rules.milling_active() {
+            told.extend(crate::food_plan::milling_active(rules).then(|| held.clone()));
+            lots.push(if crate::food_plan::milling_active(rules) {
                 let view = held.supply_view(place, rules)?;
                 let prices = &place.prices_milli;
-                let divided = crate::food_lots::FoodLots::divide(rules, &view, prices).ok()?;
+                let divided = crate::food_lots::divide_lots(rules, &view, prices).ok()?;
                 Some(std::sync::Arc::new(divided))
             } else {
                 None
@@ -220,17 +220,17 @@ impl<'a> WorldAssets<'a> {
         let caps = self
             .fief_caps(book, lord, species)
             .ok_or("invalid fief caps")?;
-        let taken = self.stages[source]
-            .draw_herd_capped(
-                self.rules,
-                &mut self.state.places[source],
-                pop,
-                species,
-                heads,
-                &self.locks[source],
-                Some(&caps),
-            )
-            .ok_or("contract fief draw failed")?;
+        let taken = crate::contracts::asset_stage::draw_herd_capped(
+            &mut self.stages[source],
+            self.rules,
+            &mut self.state.places[source],
+            pop,
+            species,
+            heads,
+            &self.locks[source],
+            Some(&caps),
+        )
+        .ok_or("contract fief draw failed")?;
         let lots = taken.lots();
         if crate::animal_lots::heads(&lots) == u128::from(heads) {
             self.receive_herd_payment(client, species, taken)?;
@@ -257,16 +257,16 @@ impl<'a> WorldAssets<'a> {
         } else {
             requested
         };
-        let taken = self.stages[source]
-            .draw_herd(
-                self.rules,
-                &mut self.state.places[source],
-                pop,
-                species,
-                requested,
-                &self.locks[source],
-            )
-            .ok_or("contract herd draw failed")?;
+        let taken = crate::contracts::asset_stage::draw_herd(
+            &mut self.stages[source],
+            self.rules,
+            &mut self.state.places[source],
+            pop,
+            species,
+            requested,
+            &self.locks[source],
+        )
+        .ok_or("contract herd draw failed")?;
         let heads = taken.heads().map_err(|_| "contract herd overflow")?;
         self.receive_herd_payment(receiver, species, taken)?;
         Ok(heads)
@@ -285,16 +285,16 @@ impl<'a> WorldAssets<'a> {
         }
         let (source, pop) = self.location(payer).ok_or("contract payer missing")?;
         let species = usize::try_from(index).map_err(|_| "invalid contract herd")?;
-        let taken = self.stages[source]
-            .draw_herd_lots(
-                self.rules,
-                &mut self.state.places[source],
-                pop,
-                species,
-                lots,
-                &self.locks[source],
-            )
-            .ok_or("contract herds have changed")?;
+        let taken = crate::contracts::asset_stage::draw_herd_lots(
+            &mut self.stages[source],
+            self.rules,
+            &mut self.state.places[source],
+            pop,
+            species,
+            lots,
+            &self.locks[source],
+        )
+        .ok_or("contract herds have changed")?;
         self.receive_herd_payment(receiver, species, taken)
     }
 
@@ -303,8 +303,15 @@ impl<'a> WorldAssets<'a> {
     pub fn can_receive_good(&self, pop: u64, good: usize, units: u64) -> Option<bool> {
         let (place, slot) = self.location(pop)?;
         let mut copy = self.state.places[place].clone();
-        let receipt =
-            self.stages[place].receive_good(self.rules, &mut copy, slot, good, units, false)?;
+        let receipt = crate::contracts::asset_stage::receive_good(
+            &self.stages[place],
+            self.rules,
+            &mut copy,
+            slot,
+            good,
+            units,
+            false,
+        )?;
         Some(receipt.unplaced == 0)
     }
 
@@ -325,7 +332,8 @@ impl<'a> WorldAssets<'a> {
     pub(crate) fn herd_room(&self, pop: u64, species: usize, heads: u64) -> Option<u64> {
         let (place, slot) = self.location(pop)?;
         let mut copy = self.state.places[place].clone();
-        let receipt = self.stages[place].receive_herd(
+        let receipt = crate::contracts::asset_stage::receive_herd(
+            &self.stages[place],
             self.rules,
             &mut copy,
             slot,
@@ -400,17 +408,17 @@ impl<'a> WorldAssets<'a> {
             return Err("estate requires estate settlement");
         }
         let (place, pop) = self.location(receiver).ok_or("contract receiver missing")?;
-        let receipt = self.stages[place]
-            .receive_good_with_age(
-                self.rules,
-                &mut self.state.places[place],
-                pop,
-                good,
-                units,
-                true,
-                age,
-            )
-            .ok_or("contract good receipt failed")?;
+        let receipt = crate::contracts::asset_stage::receive_good_with_age(
+            &self.stages[place],
+            self.rules,
+            &mut self.state.places[place],
+            pop,
+            good,
+            units,
+            true,
+            age,
+        )
+        .ok_or("contract good receipt failed")?;
         let credited = receipt
             .held
             .checked_add(receipt.overflowed)
@@ -459,15 +467,15 @@ impl<'a> WorldAssets<'a> {
             .iter()
             .position(|good| good.id == animal.animal)
             .ok_or("herd good missing")?;
-        let receipt = self.stages[place]
-            .receive_herd(
-                self.rules,
-                &mut self.state.places[place],
-                pop,
-                species,
-                taken,
-            )
-            .ok_or("contract herd receipt failed")?;
+        let receipt = crate::contracts::asset_stage::receive_herd(
+            &self.stages[place],
+            self.rules,
+            &mut self.state.places[place],
+            pop,
+            species,
+            taken,
+        )
+        .ok_or("contract herd receipt failed")?;
         let held_starved = self
             .hold_unplaced_herd(place, pop, species, receipt.unplaced)
             .ok_or("contract held-herd overflow")?;
@@ -507,7 +515,9 @@ impl<'a> WorldAssets<'a> {
             hands: None,
             given_up: Some(self.now),
         };
-        let starved = job.herd(self.rules, species).put(held).ok()?;
+        let starved = crate::herd_condition::herd_of_job(&mut job, self.rules, species)
+            .put(held)
+            .ok()?;
         self.state.places.get_mut(place)?.trade.jobs.push(job);
         self.state.trade.jobs = number;
         Some(starved)

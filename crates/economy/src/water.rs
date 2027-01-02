@@ -1,5 +1,6 @@
 //! Reproducible fixed-point water draws. All factors use billionths.
 
+pub use crate::method_rules::spread;
 const Q: i128 = 1_000_000_000;
 const LN_2: i128 = 693_147_181;
 const PI: i128 = 3_141_592_654;
@@ -106,19 +107,6 @@ pub fn abundance(seed: u64, keys: &[&str], current: u16) -> u16 {
     let moved = i128::from(current) * exponential(step(seed, keys, 30));
     let pulled = (moved * 99 + 1000 * Q + 50 * Q) / (100 * Q);
     u16::try_from(pulled.clamp(50, 2000)).expect("bounded")
-}
-
-/// Spread of each water method, or `None` for ordinary production.
-#[must_use]
-pub fn spread(method: &str) -> Option<u16> {
-    match method {
-        "sea_fishing" => Some(800),
-        "river_fishing" => Some(400),
-        "pond_fishing" => Some(200),
-        "shore_gathering" => Some(300),
-        "seabird_fowling" => Some(500),
-        _ => None,
-    }
 }
 
 /// The level spread and the per-good spread of a water method's draw, or `None` for ordinary production.

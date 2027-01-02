@@ -1,5 +1,6 @@
 //! Saved ruins, expiry and away-hand references.
 
+pub use crate::state_records::condition::Ruin;
 /// Whether a ruin has decayed after the given number of calendar months.
 #[must_use]
 pub const fn ruin_expired(form: crate::BuildingForm, age_months: u32) -> bool {
@@ -7,55 +8,6 @@ pub const fn ruin_expired(form: crate::BuildingForm, age_months: u32) -> bool {
         form,
         crate::BuildingForm::WattleClay | crate::BuildingForm::Timber
     ) && age_months >= 60
-}
-
-/// One collapsed piece of a building, retained with its original form and date.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Ruin {
-    /// Structural form at the time of collapse.
-    pub form: crate::BuildingForm,
-    /// Capacity units lost, from one to five.
-    pub units: u8,
-    /// Calendar year and month of collapse.
-    pub year: u16,
-    /// Calendar month of collapse.
-    pub month: u8,
-}
-
-impl Ruin {
-    fn valid(&self) -> bool {
-        (1..=5).contains(&self.units) && self.year != 0 && (1..=12).contains(&self.month)
-    }
-}
-
-impl ck_sim::Canonical for Ruin {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), ck_sim::CanonicalError> {
-        if !self.valid() {
-            return Err(ck_sim::CanonicalError::BadTag {
-                ty: "building ruin",
-                tag: 0,
-            });
-        }
-        self.form.encode(out)?;
-        self.units.encode(out)?;
-        self.year.encode(out)?;
-        self.month.encode(out)
-    }
-    fn decode(input: &mut ck_sim::Reader<'_>) -> Result<Self, ck_sim::CanonicalError> {
-        let ruin = Self {
-            form: crate::BuildingForm::decode(input)?,
-            units: u8::decode(input)?,
-            year: u16::decode(input)?,
-            month: u8::decode(input)?,
-        };
-        if !ruin.valid() {
-            return Err(ck_sim::CanonicalError::BadTag {
-                ty: "building ruin",
-                tag: 0,
-            });
-        }
-        Ok(ruin)
-    }
 }
 
 /// Remove timber and wattle ruins after sixty calendar months.

@@ -31,10 +31,11 @@ impl Floors {
         pop: usize,
         lots: Option<&FoodLots>,
     ) -> Result<Option<std::sync::Arc<HomePlan>>, DataError> {
-        if !rules.milling_active() {
+        if !crate::food_plan::milling_active(rules) {
             return Ok(None);
         }
-        HomePlan::burning(rules, place, pop, lots, None, self.food.1).map(Some)
+        crate::food_plan::home::plan_of_burning(rules, place, pop, lots, None, self.food.1)
+            .map(Some)
     }
 
     /// Whether the payer can give all of this basket and still eats on all the days for which it keeps food. One that is short already gives
@@ -47,7 +48,7 @@ impl Floors {
         basket: &[(usize, u64)],
         lots: Option<&FoodLots>,
     ) -> Result<bool, DataError> {
-        if !rules.milling_active() {
+        if !crate::food_plan::milling_active(rules) {
             return Ok(true);
         }
         let food = basket.iter().filter(|row| rules.goods[row.0].kcal > 0);
@@ -56,7 +57,9 @@ impl Floors {
             return Ok(true);
         }
         let plan = self.plan(rules, place, pop, lots)?;
-        plan.map_or(Ok(true), |plan| plan.feeds(self.food.0, &food))
+        plan.map_or(Ok(true), |plan| {
+            crate::food_plan::home::feeds_home(&plan, self.food.0, &food)
+        })
     }
 
     pub(crate) fn new(rules: &Rules, place: &PlaceState, pop: usize) -> Result<Self, DataError> {
@@ -143,7 +146,7 @@ impl Purse {
         let household = &place.pops[pop];
         let state = &household.consumption;
         let kcal = |good: usize| u128::from(rules.goods[good].kcal);
-        let opened = rules.ready_pantry(&state.pantry_kcal).map(u128::from);
+        let opened = crate::food_plan::ready_pantry(rules, &state.pantry_kcal).map(u128::from);
         let mut food = opened.sum::<u128>();
         for (good, &units) in own.iter().enumerate() {
             food = units
@@ -157,7 +160,7 @@ impl Purse {
         let clothing = crate::clothing::holding(rules, &stock, worn)?;
         let plan = floors.plan(rules, place, pop, Some(parts.food.left()))?;
         let hungry = match &plan {
-            Some(plan) => !plan.feeds(floors.food.0, &[])?,
+            Some(plan) => !crate::food_plan::home::feeds_home(plan, floors.food.0, &[])?,
             None => food < floors.food_kcal,
         };
         if (hungry && floors.tool.is_none())
@@ -189,7 +192,8 @@ impl Purse {
                 let units = parts.sum::<u128>().checked_add(own[good]);
                 let units = if hungry { Some(0) } else { units };
                 let units = u64::try_from(units.ok_or_else(overflow)?).unwrap_or(u64::MAX);
-                let units = plan.most(floors.food.0, &given, good, units)?;
+                let units =
+                    crate::food_plan::home::most_to_give(plan, floors.food.0, &given, good, units)?;
                 most[good] = units.into();
                 own[good] = own[good].min(most[good]);
                 given.push((good, units));
@@ -257,7 +261,7 @@ impl Purse {
                 Ok((good, units?))
             });
             let list = list.collect::<Result<Vec<_>, DataError>>()?;
-            if plan.feeds(days, &list)? {
+            if crate::food_plan::home::feeds_home(plan, days, &list)? {
                 break;
             }
             if let Some(good) = foods.pop() {

@@ -145,7 +145,7 @@ fn credit(book: &ContractBook) -> u16 {
 fn the_most_plentiful_food_makes_up_what_lacks_and_the_rest_is_used_first_next_month() {
     let mut book = render(6);
     let mut larders = Larders::of(&[(OATS, 50), (MILK, 20)]);
-    book.pay_due(&mut larders, date(768, 11, 1)).unwrap();
+    settlement_book::pay_due(&mut book, &mut larders, date(768, 11, 1)).unwrap();
     assert_eq!(larders.units(RECEIVER, OATS), 3);
     assert_eq!(larders.units(RECEIVER, MILK), 0);
     assert_eq!((arrears(&book), ahead(&book)), (vec![0, 0], 52));
@@ -156,7 +156,7 @@ fn the_most_plentiful_food_makes_up_what_lacks_and_the_rest_is_used_first_next_m
     let saved = book.to_bytes().unwrap();
     let mut book = ContractBook::from_bytes(&saved).unwrap();
     assert_eq!(ahead(&book), 52);
-    book.pay_due(&mut larders, date(768, 12, 1)).unwrap();
+    settlement_book::pay_due(&mut book, &mut larders, date(768, 12, 1)).unwrap();
     assert_eq!(larders.units(RECEIVER, OATS), 5);
     assert_eq!((arrears(&book), ahead(&book)), (vec![0, 0], 4));
     assert_eq!((credit(&book), given(&book)), (500, 500));
@@ -166,7 +166,7 @@ fn the_most_plentiful_food_makes_up_what_lacks_and_the_rest_is_used_first_next_m
 fn where_the_food_runs_out_it_pays_for_whole_named_units() {
     let mut book = render(6);
     let mut larders = Larders::of(&[(OATS, 1), (MILK, 1)]);
-    book.pay_due(&mut larders, date(768, 11, 1)).unwrap();
+    settlement_book::pay_due(&mut book, &mut larders, date(768, 11, 1)).unwrap();
     assert_eq!(larders.units(PAYER, OATS), 0);
     assert_eq!(larders.units(PAYER, MILK), 0);
     assert_eq!((arrears(&book), ahead(&book)), (vec![0, 13], 3));
@@ -175,12 +175,12 @@ fn where_the_food_runs_out_it_pays_for_whole_named_units() {
 
     // The named goods come back: they go in themselves and the 3 stays ahead.
     larders.hold(&[(BEEF, 15), (PORK, 27)]);
-    book.pay_due(&mut larders, date(768, 12, 1)).unwrap();
+    settlement_book::pay_due(&mut book, &mut larders, date(768, 12, 1)).unwrap();
     assert_eq!((arrears(&book), ahead(&book)), (vec![0, 0], 3));
     assert_eq!(credit(&book), 483);
     // One pork lacks: the 3 is used, and a gallon of milk goes for the other 4.
     larders.hold(&[(BEEF, 15), (PORK, 13), (MILK, 1)]);
-    book.pay_due(&mut larders, date(769, 1, 1)).unwrap();
+    settlement_book::pay_due(&mut book, &mut larders, date(769, 1, 1)).unwrap();
     assert_eq!(larders.units(PAYER, MILK), 0);
     assert_eq!((arrears(&book), ahead(&book)), (vec![0, 0], 56));
     assert_eq!(credit(&book), 483);
@@ -190,14 +190,14 @@ fn where_the_food_runs_out_it_pays_for_whole_named_units() {
 fn a_named_good_goes_as_itself_first_and_then_stands_in() {
     let mut book = render(6);
     let mut larders = Larders::of(&[(BEEF, 10), (OATS, 50), (MILK, 20)]);
-    book.pay_due(&mut larders, date(768, 11, 1)).unwrap();
+    settlement_book::pay_due(&mut book, &mut larders, date(768, 11, 1)).unwrap();
     assert_eq!(larders.units(RECEIVER, BEEF), 10);
     assert_eq!(larders.units(RECEIVER, OATS), 2);
     assert_eq!((arrears(&book), ahead(&book)), (vec![0, 0], 52));
 
     let mut book = self::book("fixture", 6, &[(BEEF, 15), (PORK, 14), (BARLEY, 1)]);
     let mut larders = Larders::of(&[(BARLEY, 40)]);
-    book.pay_due(&mut larders, date(768, 11, 1)).unwrap();
+    settlement_book::pay_due(&mut book, &mut larders, date(768, 11, 1)).unwrap();
     assert_eq!(larders.units(RECEIVER, BARLEY), 4);
     assert_eq!((arrears(&book), ahead(&book)), (vec![0, 0, 0], 112));
     assert_eq!(credit(&book), 500);
@@ -208,13 +208,13 @@ fn a_loans_head_of_cattle_is_paid_whole_in_oats_or_not_at_all() {
     let mut book = book("loan", 6, &[(CATTLE, 1)]);
     let mut short = book.clone();
     let mut larders = Larders::of(&[(OATS, 24)]);
-    book.pay_due(&mut larders, date(768, 11, 1)).unwrap();
+    settlement_book::pay_due(&mut book, &mut larders, date(768, 11, 1)).unwrap();
     assert_eq!(larders.units(RECEIVER, OATS), 24);
     assert_eq!((arrears(&book), ahead(&book)), (vec![0], 0));
     assert_eq!(credit(&book), 500);
 
     let mut larders = Larders::of(&[(OATS, 23)]);
-    short.pay_due(&mut larders, date(768, 11, 1)).unwrap();
+    settlement_book::pay_due(&mut short, &mut larders, date(768, 11, 1)).unwrap();
     assert_eq!(larders.units(PAYER, OATS), 23);
     assert_eq!((arrears(&short), ahead(&short)), (vec![1], 0));
     assert_eq!(credit(&short), 450);
@@ -224,7 +224,7 @@ fn a_loans_head_of_cattle_is_paid_whole_in_oats_or_not_at_all() {
 fn the_value_ahead_lapses_when_the_contract_ends() {
     let mut book = render(1);
     let mut larders = Larders::of(&[(OATS, 1), (MILK, 1)]);
-    let closing = book.pay_due(&mut larders, date(768, 11, 1)).unwrap();
+    let closing = settlement_book::pay_due(&mut book, &mut larders, date(768, 11, 1)).unwrap();
     assert_eq!(closing, vec![1]);
     assert_eq!((arrears(&book), ahead(&book)), (vec![0, 13], 3));
     // The payer has a little pork again, so the close pays, books a loan for the rest and takes credit.
@@ -233,11 +233,9 @@ fn the_value_ahead_lapses_when_the_contract_ends() {
     as_built.records.get_mut(&1).unwrap().directions[0].value_ahead = 0;
     let mut built_larders = larders.clone();
     let today = date(768, 11, 1);
-    as_built
-        .close_records(&mut built_larders, today, &closing, 10, 12)
+    settlement_book::close_records(&mut as_built, &mut built_larders, today, &closing, 10, 12)
         .unwrap();
-    book.close_records(&mut larders, today, &closing, 10, 12)
-        .unwrap();
+    settlement_book::close_records(&mut book, &mut larders, today, &closing, 10, 12).unwrap();
     assert_eq!(larders, built_larders);
     assert_eq!(book, as_built);
     assert!(credit(&book) < 483, "the 13 pork were claimed");
@@ -274,7 +272,7 @@ fn no_animal_and_nothing_but_food_makes_up_a_payment() {
     let mut world = WorldAssets::new(&rules, &state, &book, 0).unwrap();
     assert!(world.available(PAYER, CATTLE).unwrap() > 0);
     assert_eq!(world.foods(PAYER).unwrap(), Vec::new());
-    book.pay_due(&mut world, date(768, 11, 1)).unwrap();
+    settlement_book::pay_due(&mut book, &mut world, date(768, 11, 1)).unwrap();
     assert_eq!((arrears(&book), ahead(&book)), (vec![15], 0));
     assert_eq!(credit(&book), 450);
     assert_eq!(world.state.places[0].pops[0].stock[good("hardwood")], 40);
@@ -302,7 +300,7 @@ fn food_comes_from_every_store_a_payment_may_draw_from() {
     let mut world = WorldAssets::new(&rules, &state, &book, 0).unwrap();
     assert_eq!(world.foods(PAYER).unwrap(), vec![(food, 12)]);
     assert_eq!(world.available(PAYER, food).unwrap(), 12);
-    book.pay_due(&mut world, date(768, 11, 1)).unwrap();
+    settlement_book::pay_due(&mut book, &mut world, date(768, 11, 1)).unwrap();
     assert_eq!((arrears(&book), ahead(&book)), (vec![0], 50));
     assert_eq!(world.foods(PAYER).unwrap(), vec![(food, 2)]);
     assert_eq!(world.state.places[0].pops[1].stock[oats], 10);

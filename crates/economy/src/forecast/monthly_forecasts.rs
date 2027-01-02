@@ -512,7 +512,7 @@ pub fn monthly_forecast_values(
     quality: &crate::FarmlandQuality,
 ) -> Result<Vec<ExactRatio>, DataError> {
     let def = crate::to_order::judging_type(rules, def);
-    let rules = rules.judging();
+    let rules = crate::to_order::judging(rules);
     let zero_reserve = vec![0; rules.goods.len()];
     let forecasts = monthly_level_forecasts(
         rules,

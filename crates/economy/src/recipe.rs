@@ -6,11 +6,13 @@
 use std::collections::BTreeMap;
 
 use ck_sim::exact_ratio::ExactRatio;
-use num_bigint::{BigInt, Sign};
+use num_bigint::BigInt;
 
+#[cfg(test)]
+use crate::RecipeFraction;
 use crate::{
-    BuildingState, BuildingType, DataError, JobPool, RecipeFraction, RecipeInput, RecipeState,
-    Rules, WorkInHand, herd_maximums, herd_standard_level, missing_data,
+    BuildingState, BuildingType, DataError, JobPool, RecipeInput, RecipeState, Rules, WorkInHand,
+    herd_maximums, herd_standard_level, missing_data,
 };
 
 #[cfg(test)]

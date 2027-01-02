@@ -88,8 +88,7 @@ pub fn alms_order(
                 )
                 .ok_or_else(|| missing_data("alms.food".to_owned(), "food total overflow"))?;
         }
-        let pantry = rules
-            .ready_pantry(&pop.consumption.pantry_kcal)
+        let pantry = crate::food_plan::ready_pantry(rules, &pop.consumption.pantry_kcal)
             .map(u128::from)
             .sum::<u128>();
         food = food
@@ -101,7 +100,7 @@ pub fn alms_order(
         } else {
             AlmsRatio(food, u128::from(people) * 2400)
         };
-        if alms.in_need(index, ratio.0, ratio.1)? {
+        if crate::food_plan::alms::in_need(alms, index, ratio.0, ratio.1)? {
             hungry.push((ratio, index));
         }
     }
@@ -866,7 +865,7 @@ impl Rooms for StandingRooms<'_> {
         accounts.push(given);
         alms_order(
             self.rules,
-            &AlmsDay::of(self.rules, self.place)?,
+            &crate::food_plan::alms::alms_day_of(self.rules, self.place)?,
             &self.place.pops,
             &accounts,
         )
@@ -1048,7 +1047,7 @@ pub fn route_daily_raw(
         degree_hours: &place.dh_months,
         days: &place.dh_month_days,
     };
-    let alms = AlmsDay::of(rules, place)?;
+    let alms = crate::food_plan::alms::alms_day_of(rules, place)?;
     for (good, &units) in output.iter().enumerate() {
         if units == 0 {
             continue;
@@ -1111,7 +1110,7 @@ pub fn route_daily_recipe(
         degree_hours: &place.dh_months,
         days: &place.dh_month_days,
     };
-    let alms = AlmsDay::of(rules, place)?;
+    let alms = crate::food_plan::alms::alms_day_of(rules, place)?;
     for (good, &units) in output.iter().enumerate() {
         if units == 0 {
             continue;
@@ -1172,4 +1171,92 @@ pub fn needs_draw_order(buildings: &[BuildingState]) -> Vec<usize> {
         (tier, index)
     });
     order
+}
+
+/// The living peasant and labourer pops of a place, in alms order.
+pub(crate) fn alms_receivers(
+    rules: &Rules,
+    place: &PlaceState,
+) -> Result<Vec<usize>, &'static str> {
+    let mut order = alms_order(
+        rules,
+        &crate::food_plan::alms::alms_day_of(rules, place)
+            .map_err(|_| "estate alms day invalid")?,
+        &place.pops,
+        &storehouse_accounts(&place.buildings),
+    )
+    .map_err(|_| "estate alms order invalid")?;
+    order.retain(|&index| {
+        let pop = &place.pops[index];
+        matches!(pop.kind.as_str(), "peasant" | "labourer")
+            && (pop.workers > 0 || pop.dependents > 0)
+    });
+    Ok(order)
+}
+
+/// Pass the free vehicles of a released estate, or of any pop with nobody left, to the largest living owner of the place's first
+/// owned church, else to the first pop that alms reach. With neither they stay with the dead pop's slot, as does a vehicle that the
+/// plan of a job it still holds names: a saved plan's vehicles are its trader's.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn release_vehicles(
+    rules: &Rules,
+    place: &mut PlaceState,
+    dead: usize,
+) -> Result<(), &'static str> {
+    let slot = u32::try_from(dead).map_err(|_| "estate pop invalid")?;
+    let mut passed: std::collections::BTreeSet<_> = place
+        .trade
+        .vehicles
+        .iter()
+        .filter(|vehicle| vehicle.pop == slot && vehicle.free)
+        .map(|vehicle| vehicle.number)
+        .collect();
+    for job in place.trade.jobs.iter().filter(|job| job.pop == slot) {
+        if let crate::trade_data::JobKind::Trade { plan } = &job.kind {
+            passed.retain(|number| !plan.vehicles.contains(number));
+        }
+    }
+    if passed.is_empty() {
+        return Ok(());
+    }
+    // Reading the owners settles the buildings' records, so it is done on a copy.
+    let mut buildings = place.buildings.clone();
+    let mut receiver = None;
+    for index in 0..buildings.len() {
+        if !is_church(rules, &buildings[index]) {
+            continue;
+        }
+        let shares = resolve_owner_shares_for(&place.pops, &mut buildings, index)
+            .map_err(|_| "estate church owners invalid")?;
+        receiver = (0..shares.len())
+            .filter(|&pop| {
+                shares[pop] > 0 && (place.pops[pop].workers > 0 || place.pops[pop].dependents > 0)
+            })
+            .max_by_key(|&pop| (shares[pop], std::cmp::Reverse(pop)));
+        if receiver.is_some() {
+            break;
+        }
+    }
+    if receiver.is_none() {
+        receiver = alms_receivers(rules, place)?.first().copied();
+    }
+    let Some(receiver) = receiver else {
+        return Ok(());
+    };
+    let receiver = u32::try_from(receiver).map_err(|_| "estate pop invalid")?;
+    for vehicle in &mut place.trade.vehicles {
+        if passed.contains(&vehicle.number) {
+            vehicle.pop = receiver;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn is_church(rules: &Rules, building: &BuildingState) -> bool {
+    rules
+        .buildings
+        .iter()
+        .any(|kind| kind.id == building.kind && kind.church)
 }

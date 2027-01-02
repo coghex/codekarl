@@ -75,7 +75,8 @@ impl Plan {
                 .physical
                 .iter()
                 .fold(Fraction::integer(0), |sum, row| sum.add(&row[good]));
-            debits.push(next.post_daily_fraction(
+            debits.push(crate::daily_rounding::post_daily_fraction(
+                &mut next,
                 method,
                 u32::try_from(good).ok()?,
                 &exact.mul(&Fraction::integer(1000)),
@@ -99,7 +100,8 @@ impl Plan {
                     .physical
                     .iter()
                     .fold(Fraction::integer(0), |sum, row| sum.add(&row[good]));
-                state.preview_daily_fraction(
+                crate::daily_rounding::preview_daily_fraction(
+                    state,
                     method,
                     u32::try_from(good).ok()?,
                     &exact.mul(&Fraction::integer(1000)),
@@ -218,8 +220,12 @@ pub fn round_level_outputs(
             let adjusted = amount
                 .mul(&Fraction::ratio(u128::from(factor), 1000))
                 .mul(&Fraction::ratio(u128::from(condition.min(60_000)), 60_000));
-            let posted =
-                next.post_daily_output_fraction(*level, u32::try_from(good).ok()?, &adjusted)?;
+            let posted = crate::daily_rounding::post_daily_output_fraction(
+                &mut next,
+                *level,
+                u32::try_from(good).ok()?,
+                &adjusted,
+            )?;
             totals[good] = totals[good].checked_add(posted)?;
         }
     }
@@ -253,8 +259,12 @@ pub fn round_level_outputs_exact(
             let adjusted = amount
                 .mul(factor)
                 .mul(&Fraction::ratio(u128::from(condition.min(60_000)), 60_000));
-            let posted =
-                next.post_daily_output_fraction(*level, u32::try_from(good).ok()?, &adjusted)?;
+            let posted = crate::daily_rounding::post_daily_output_fraction(
+                &mut next,
+                *level,
+                u32::try_from(good).ok()?,
+                &adjusted,
+            )?;
             totals[good] = totals[good].checked_add(posted)?;
         }
     }
@@ -362,8 +372,12 @@ pub fn round_container_needs(
                 u128::from(coefficient.denominator),
             );
             let needed = amount.mul(&ratio);
-            let posted =
-                next.post_daily_container_fraction(*level, u32::try_from(good).ok()?, &needed)?;
+            let posted = crate::daily_rounding::post_daily_container_fraction(
+                &mut next,
+                *level,
+                u32::try_from(good).ok()?,
+                &needed,
+            )?;
             total = total.checked_add(posted)?;
         }
         if total != 0 {

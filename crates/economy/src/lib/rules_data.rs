@@ -1,32 +1,16 @@
 //! Rules data.
 
 use super::{
-    BTreeMap, BuildingCost, BuildingType, Deserialize, Error, EventRules, ExpeditionRules,
-    Genetics, Good, GoodsClass, HerdSpecies, LifeCycle, Path, Peoples, Personality, PopType,
-    VehicleKind, births, body, cold, contracts, culture_goods, deaths, default_clothing_near_pm,
-    default_hire_pm, default_leave_pm, default_near_pm, default_security_points,
-    default_status_points, disease_data, fmt, food_energy, fs, good_categories, status, supply,
-    weight,
+    BTreeMap, BuildingCost, BuildingType, Deserialize, EventRules, ExpeditionRules, Genetics, Good,
+    GoodsClass, HerdSpecies, LifeCycle, Path, Peoples, Personality, PopType, VehicleKind, births,
+    body, cold, contracts, culture_goods, deaths, default_clothing_near_pm, default_hire_pm,
+    default_leave_pm, default_near_pm, default_security_points, default_status_points,
+    disease_data, food_energy, fs, good_categories, status, weight,
 };
-
-/// A fully qualified data error: its source file, entry and problem.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DataError {
-    /// Source file or logical source name.
-    pub file: String,
-    /// Entry path within the file.
-    pub entry: String,
-    /// Description of the invalid value.
-    pub problem: String,
-}
-
-impl fmt::Display for DataError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}: {}", self.file, self.entry, self.problem)
-    }
-}
-
-impl Error for DataError {}
+use crate::core_errors::DataError;
+use crate::method_rules::{Method, RecipeInput, spread};
+use crate::state_records::supply::Input;
+use num_bigint::BigUint;
 
 /// An authored economy rules file.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -34,7 +18,7 @@ impl Error for DataError {}
 pub struct Rules {
     /// Identity of this immutable rules instance for derived supply plans.
     #[serde(skip)]
-    pub supply_rules_identity: supply::RulesIdentity,
+    pub supply_rules_identity: RulesIdentity,
     /// Construction costs by building type and structural form.
     #[serde(default)]
     pub building_costs: BTreeMap<String, BTreeMap<String, BuildingCost>>,
@@ -411,4 +395,251 @@ pub fn missing_data(entry: String, problem: &str) -> DataError {
         entry,
         problem: problem.to_owned(),
     }
+}
+
+/// Runtime identity for one immutable set of rules; never serialized.
+#[derive(Debug, Default)]
+pub struct RulesIdentity(pub(crate) std::sync::Arc<RulesIdentityInner>);
+
+#[derive(Debug, Default)]
+pub(crate) struct RulesIdentityInner {
+    class_index: std::sync::OnceLock<crate::rules_class_index::RulesClassIndex>,
+    /// The rules for forecasts, where they differ from these (CK-877).
+    pub(crate) judging: std::sync::OnceLock<Option<Box<Rules>>>,
+}
+
+impl RulesIdentity {
+    #[inline]
+    pub(crate) fn class_index(&self, rules: &Rules) -> &crate::rules_class_index::RulesClassIndex {
+        self.0
+            .class_index
+            .get_or_init(|| crate::rules_class_index::RulesClassIndex::build(rules))
+    }
+}
+
+impl Clone for RulesIdentity {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for RulesIdentity {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for RulesIdentity {}
+
+/// What the work makes.
+pub const GOOD: &str = "salted_meat";
+
+/// The place of salted meat among the goods, if the rules have it.
+#[must_use]
+pub fn good(rules: &Rules) -> Option<usize> {
+    rules.goods.iter().position(|good| good.id == GOOD)
+}
+
+/// Whether the homes burn a good for its heat and it is kept for nothing else: wood, turf and dried manure, but not tallow.
+#[inline]
+#[must_use]
+pub fn is_home_fuel(good: &Good) -> bool {
+    good.category == "fuel" && good.category_supplied("fuel", 1) > 0
+}
+
+pub(crate) fn is_comfort_good(rules: &Rules, good: &Good) -> bool {
+    rules
+        .comfort_profiles
+        .values()
+        .flat_map(|tiers| tiers.values())
+        .flat_map(|classes| classes.iter())
+        .any(|(class, &share)| share > 0 && good.category_supplied(class, 1) > 0)
+}
+
+/// Whether `input` takes zero annual procurement or storage capacity: fuel or comfort goods on a `fuel_after_homes` method, and anything on
+/// a method that works to order, as nobody knows a year ahead what will be ordered (CK-877).
+#[must_use]
+pub fn is_zero_procurement_input(rules: &Rules, method: &Method, input: &Input) -> bool {
+    if method.made_to_order.is_some() {
+        return true;
+    }
+    if !method.fuel_after_homes {
+        return false;
+    }
+    match input {
+        Input::Class { id, .. } => id == "fuel",
+        Input::Good(index) => rules
+            .goods
+            .get(*index)
+            .is_some_and(|good| is_comfort_good(rules, good)),
+        Input::BuildingClass(_) => false,
+    }
+}
+
+/// Recipe-AST sibling of [`is_zero_procurement_input`].
+pub(crate) fn is_zero_procurement_recipe_input(
+    rules: &Rules,
+    method: &Method,
+    input: &RecipeInput,
+) -> bool {
+    if method.made_to_order.is_some() {
+        return true;
+    }
+    if !method.fuel_after_homes {
+        return false;
+    }
+    match input {
+        RecipeInput::Class(id) => id == "fuel",
+        RecipeInput::Good(id) => rules
+            .goods
+            .iter()
+            .find(|good| &good.id == id)
+            .is_some_and(|good| is_comfort_good(rules, good)),
+        _ => false,
+    }
+}
+
+/// Compares two goods by price for what each supplies, the cheaper first. Each is given by its index and its supply.
+#[inline]
+#[must_use]
+pub fn compare_effective_rate(
+    prices: &[u64],
+    a: (usize, u128),
+    b: (usize, u128),
+) -> std::cmp::Ordering {
+    let left = u128::from(prices[a.0]).checked_mul(b.1);
+    let right = u128::from(prices[b.0]).checked_mul(a.1);
+    match (left, right) {
+        (Some(left), Some(right)) => left.cmp(&right),
+        _ => (BigUint::from(prices[a.0]) * BigUint::from(b.1))
+            .cmp(&(BigUint::from(prices[b.0]) * BigUint::from(a.1))),
+    }
+}
+
+/// Rank class members with their effective `supply * quality_pm` by price per effective class unit,
+/// preserving good order on ties.
+pub(crate) fn class_ranking_with_effective(
+    rules: &Rules,
+    prices: &[u64],
+    class: &str,
+    quality: &BTreeMap<String, u64>,
+    dearest_first: bool,
+) -> Result<Vec<(usize, u128)>, DataError> {
+    if prices.len() != rules.goods.len() {
+        return Err(missing_data(
+            "class.prices".to_owned(),
+            "price dimensions do not match goods",
+        ));
+    }
+    let mut members = Vec::new();
+    rules.for_each_category_member(class, |index, supplied| {
+        let quality_pm = if quality.is_empty() {
+            1000
+        } else {
+            quality.get(&rules.goods[index].id).copied().unwrap_or(1000)
+        };
+        if quality_pm == 0 {
+            return Err(missing_data(
+                "class.quality".to_owned(),
+                "quality must be positive",
+            ));
+        }
+        members.push((index, supplied * u128::from(quality_pm)));
+        Ok(())
+    })?;
+    members.sort_by(|&a, &b| {
+        let order = compare_effective_rate(prices, a, b);
+        if dearest_first {
+            order.reverse()
+        } else {
+            order
+        }
+    });
+    Ok(members)
+}
+
+/// Cheapest class member `(good_index, supplied * quality_pm)`, matching
+/// `class_ranking(..., false).first()` without allocating or sorting.
+pub(crate) fn cheapest_class_member(
+    rules: &Rules,
+    prices: &[u64],
+    class: &str,
+    quality: &BTreeMap<String, u64>,
+) -> Result<Option<(usize, u128)>, DataError> {
+    if prices.len() != rules.goods.len() {
+        return Err(missing_data(
+            "class.prices".to_owned(),
+            "price dimensions do not match goods",
+        ));
+    }
+    let mut best: Option<(usize, u128)> = None;
+    rules.for_each_category_member(class, |index, supplied| {
+        let quality_pm = if quality.is_empty() {
+            1000
+        } else {
+            quality.get(&rules.goods[index].id).copied().unwrap_or(1000)
+        };
+        if quality_pm == 0 {
+            return Err(missing_data(
+                "class.quality".to_owned(),
+                "quality must be positive",
+            ));
+        }
+        let candidate = (index, supplied * u128::from(quality_pm));
+        if best.is_none_or(|cur| compare_effective_rate(prices, candidate, cur).is_lt()) {
+            best = Some(candidate);
+        }
+        Ok(())
+    })?;
+    Ok(best)
+}
+
+/// Rank class members by price per effective class unit, preserving good order on ties.
+///
+/// # Errors
+/// Returns an error if the class has no member with a price, or a total overflows.
+pub fn class_ranking(
+    rules: &Rules,
+    prices: &[u64],
+    class: &str,
+    quality: &BTreeMap<String, u64>,
+    dearest_first: bool,
+) -> Result<Vec<usize>, DataError> {
+    Ok(
+        class_ranking_with_effective(rules, prices, class, quality, dearest_first)?
+            .into_iter()
+            .map(|(index, _)| index)
+            .collect(),
+    )
+}
+
+/// Effective class supply for building maintenance, in per-mille per good.
+/// Other economy consumers continue to use the good's ordinary supply.
+#[must_use]
+pub fn building_class_supply(rules: &Rules, good: &Good, class: &str) -> u128 {
+    rules
+        .building_class_values
+        .get(class)
+        .and_then(|values| values.get(&good.id))
+        .map_or_else(
+            || good.category_supplied(class, 1),
+            |&value| u128::from(value),
+        )
+}
+
+/// The goods a method's annual output makes that supply the `tools` class (CK-454, CK-498), in the rules' good order: its levels meet
+/// their tools need from that nominal output first, counted once in forecasts, drawing the goods one after another in this order.
+/// By-products do not count, and neither does a water method's catch, which is not debited from a nominal output.
+pub(crate) fn tools_goods(rules: &Rules, method: &Method) -> Vec<usize> {
+    rules
+        .goods
+        .iter()
+        .enumerate()
+        .filter(|(_, good)| {
+            method.annual_output.contains_key(&good.id)
+                && good.category_supplied("tools", 1) > 0
+                && spread(&method.id).is_none()
+        })
+        .map(|(index, _)| index)
+        .collect()
 }

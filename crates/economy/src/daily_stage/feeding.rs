@@ -210,6 +210,6 @@ pub(super) fn settle_herds(building: &mut crate::BuildingState, plan: &crate::Bu
     state.fleece.clone_from(&planned.fleece);
     state.conditions.clone_from(&planned.conditions);
     for species in 0..building.herds.len() {
-        building.clear_empty_herd(species);
+        herd_condition::clear_empty_herd(building, species);
     }
 }

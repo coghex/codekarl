@@ -40,8 +40,7 @@ pub fn take_daily_repair_work(
     else {
         return Ok(remaining);
     };
-    let taken = plan
-        .take_day(days_in_month, &selected_days)
+    let taken = crate::building_condition::take_day(plan, days_in_month, &selected_days)
         .map_err(|_| fail())?;
     for (index, amount) in selected.into_iter().zip(taken) {
         remaining[index] -= amount;

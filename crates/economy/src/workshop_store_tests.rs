@@ -263,14 +263,13 @@ fn two_levels_hold_room_for_what_they_deliver() {
     // Each level has half a thousandth saved, and today makes half a thousandth less than ten beams. Together that is 19.999
     // beams, but each level's own rounding delivers ten.
     for record in building.level_records.iter().cloned() {
-        building
-            .recipe_state
-            .post_daily_output_fraction(
-                record.number,
-                u32::try_from(good).unwrap(),
-                &Fraction::ratio(10_001, 2),
-            )
-            .unwrap();
+        crate::daily_rounding::post_daily_output_fraction(
+            &mut building.recipe_state,
+            record.number,
+            u32::try_from(good).unwrap(),
+            &Fraction::ratio(10_001, 2),
+        )
+        .unwrap();
     }
     let mut day = Day::begin(rules, place, &Fraction::ratio(19_999, 20_000));
     assert_eq!(day.refused(beams, 2).unwrap(), 1);
@@ -300,7 +299,7 @@ fn filling_a_store_is_not_a_loss() {
         rules, mut place, ..
     } = wright(25, 3, &whole);
     place.buildings[0].recipe_state.held_room.clear();
-    let begun = workshop_earnings::WorkshopEarnings::begin(&rules, &place.buildings[0]).unwrap();
+    let begun = workshop_earnings::begin(&rules, &place.buildings[0]).unwrap();
     assert_eq!(begun.figures(), (0, [0; 4], 0, 607));
     quarter_day(&rules, &mut place, 1);
     assert_eq!(figures(&place), (0, [0; 4], 0, 607));

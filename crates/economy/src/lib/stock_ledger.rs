@@ -5,6 +5,7 @@ use super::{
     IntoParallelRefMutIterator, ParallelIterator, PlaceProductionLedger, PlaceState,
     ProductionLedger, Rules, missing_data,
 };
+pub(super) use crate::state_records::ledgers::add_daily_good;
 
 /// Per-place quantities entering and leaving storage.
 pub(crate) type GoodsMovements = Vec<(Vec<u64>, Vec<u64>)>;
@@ -64,21 +65,6 @@ pub(super) fn total_state_herds(
         }
     }
     Ok(totals)
-}
-
-pub(super) fn add_daily_good(
-    values: &mut [u64],
-    index: usize,
-    amount: u64,
-    entry: &str,
-) -> Result<(), DataError> {
-    let value = values
-        .get_mut(index)
-        .ok_or_else(|| missing_data(entry.to_owned(), "ledger index is missing"))?;
-    *value = value
-        .checked_add(amount)
-        .ok_or_else(|| missing_data(entry.to_owned(), "daily goods total overflow"))?;
-    Ok(())
 }
 
 /// The animals of each species in all buildings of a place.

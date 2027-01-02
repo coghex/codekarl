@@ -1,6 +1,8 @@
 //! Contract timing and the whole-unit part of recurring payments.
 
-use ck_sim::{Canonical, CanonicalError, Date, GameTime, Reader};
+#[cfg(test)]
+use ck_sim::{Canonical, Reader};
+use ck_sim::{Date, GameTime};
 
 #[cfg(test)]
 mod tests;
@@ -62,7 +64,6 @@ pub use contract_records::TermItem;
 pub use credit_and_rewards::CleanYear;
 pub use credit_and_rewards::Credit;
 pub use credit_and_rewards::FoodReference;
-use credit_and_rewards::RangeCheck;
 pub use credit_and_rewards::completion_reward;
 pub use credit_and_rewards::month_food_reference;
 pub use credit_and_rewards::opening_credit;
@@ -110,6 +111,12 @@ pub use schedules::next_monthly_due;
 
 pub use world_assets::WorldAssets;
 
+#[cfg(test)]
+pub(crate) use contract_book::commit_initial;
+pub(crate) use contract_book::match_offers;
+pub(crate) use contract_book::pending_forced_ends;
+pub(crate) use contract_book::reconcile_good_locks;
+pub use contract_book::reconcile_herd_step;
 pub use world_settlement::InitialPaymentHost;
 pub use world_settlement::SettlementHost;
 pub use world_settlement::run_due_and_close_stage;

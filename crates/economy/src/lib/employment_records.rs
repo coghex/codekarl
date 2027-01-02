@@ -1,6 +1,8 @@
 //! Employment records.
 
-use super::{BTreeMap, Canonical, CanonicalError, Reader, clientship, encode_length, population};
+use super::{BTreeMap, Canonical, CanonicalError, Reader, clientship, encode_length};
+use crate::economy_state::PlaceState;
+use crate::population::Sex;
 
 /// Numbers of women and men employed in a job.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -14,10 +16,10 @@ pub struct SexCounts {
 impl SexCounts {
     /// The people of one sex.
     #[must_use]
-    pub fn of(&self, sex: population::Sex) -> u64 {
+    pub fn of(&self, sex: Sex) -> u64 {
         match sex {
-            population::Sex::Woman => self.women,
-            population::Sex::Man => self.men,
+            Sex::Woman => self.women,
+            Sex::Man => self.men,
         }
     }
 }
@@ -68,7 +70,7 @@ impl Employment {
             };
             total = next;
         }
-        total == self.workers && clientship::employment_labour_valid(self)
+        total == self.workers && employment_labour_valid(self)
     }
 
     /// Labour workers of each sex in one job.
@@ -78,8 +80,8 @@ impl Employment {
         if let Some(shifts) = self.labour.get(id) {
             for shift in shifts {
                 match shift.sex {
-                    population::Sex::Man => counts.men = counts.men.saturating_add(shift.count),
-                    population::Sex::Woman => {
+                    Sex::Man => counts.men = counts.men.saturating_add(shift.count),
+                    Sex::Woman => {
                         counts.women = counts.women.saturating_add(shift.count);
                     }
                 }
@@ -97,11 +99,11 @@ impl Employment {
 
     /// Labour workers of one sex in one job.
     #[must_use]
-    pub fn labour_count(&self, id: &str, sex: population::Sex) -> u64 {
+    pub fn labour_count(&self, id: &str, sex: Sex) -> u64 {
         let counts = self.labour_counts(id);
         match sex {
-            population::Sex::Man => counts.men,
-            population::Sex::Woman => counts.women,
+            Sex::Man => counts.men,
+            Sex::Woman => counts.women,
         }
     }
 
@@ -112,8 +114,8 @@ impl Employment {
         for shifts in self.labour.values() {
             for shift in shifts {
                 match shift.sex {
-                    population::Sex::Man => total.men = total.men.saturating_add(shift.count),
-                    population::Sex::Woman => total.women = total.women.saturating_add(shift.count),
+                    Sex::Man => total.men = total.men.saturating_add(shift.count),
+                    Sex::Woman => total.women = total.women.saturating_add(shift.count),
                 }
             }
         }
@@ -125,7 +127,7 @@ impl Employment {
         &mut self,
         id: &str,
         contract: u64,
-        sex: population::Sex,
+        sex: Sex,
         remaining_days: u8,
         count: u64,
     ) -> bool {
@@ -152,20 +154,14 @@ impl Employment {
                 remaining_days,
                 count,
             });
-            shifts.sort_by_key(|s| {
-                (
-                    s.contract,
-                    s.remaining_days,
-                    u8::from(s.sex == population::Sex::Woman),
-                )
-            });
+            shifts.sort_by_key(|s| (s.contract, s.remaining_days, u8::from(s.sex == Sex::Woman)));
         }
         *self = next;
         true
     }
 
     /// Add workers of one sex to a job atomically.
-    pub fn add_sex_job(&mut self, id: &str, sex: population::Sex, count: u64) -> bool {
+    pub fn add_sex_job(&mut self, id: &str, sex: Sex, count: u64) -> bool {
         if count == 0 {
             return true;
         }
@@ -177,8 +173,8 @@ impl Employment {
         };
         let mut counts = self.sex_jobs.get(id).cloned().unwrap_or_default();
         let current = match sex {
-            population::Sex::Woman => &mut counts.women,
-            population::Sex::Man => &mut counts.men,
+            Sex::Woman => &mut counts.women,
+            Sex::Man => &mut counts.men,
         };
         let Some(value) = current.checked_add(count) else {
             return false;
@@ -195,7 +191,7 @@ impl Employment {
     pub fn remove_sex_job_returning_labour(
         &mut self,
         id: &str,
-        sex: population::Sex,
+        sex: Sex,
         count: u64,
     ) -> Option<u64> {
         if count == 0 {
@@ -203,8 +199,8 @@ impl Employment {
         }
         let mut counts = self.sex_jobs.get(id).cloned()?;
         let current = match sex {
-            population::Sex::Woman => &mut counts.women,
-            population::Sex::Man => &mut counts.men,
+            Sex::Woman => &mut counts.women,
+            Sex::Man => &mut counts.men,
         };
         let remaining_sex = current.checked_sub(count)?;
         let workers = self.workers.checked_sub(count)?;
@@ -249,7 +245,7 @@ impl Employment {
     }
 
     /// Remove workers of one sex from a job atomically.
-    pub fn remove_sex_job(&mut self, id: &str, sex: population::Sex, count: u64) -> bool {
+    pub fn remove_sex_job(&mut self, id: &str, sex: Sex, count: u64) -> bool {
         self.remove_sex_job_returning_labour(id, sex, count)
             .is_some()
     }
@@ -271,10 +267,10 @@ impl Employment {
             shifts.retain(|shift| {
                 if predicate(shift) {
                     match shift.sex {
-                        population::Sex::Man => {
+                        Sex::Man => {
                             removed_men = removed_men.saturating_add(shift.count);
                         }
-                        population::Sex::Woman => {
+                        Sex::Woman => {
                             removed_women = removed_women.saturating_add(shift.count);
                         }
                     }
@@ -286,17 +282,14 @@ impl Employment {
             if shifts.is_empty() {
                 next.labour.remove(&id);
             }
-            for (sex, count) in [
-                (population::Sex::Man, removed_men),
-                (population::Sex::Woman, removed_women),
-            ] {
+            for (sex, count) in [(Sex::Man, removed_men), (Sex::Woman, removed_women)] {
                 if count == 0 {
                     continue;
                 }
                 let mut counts = next.sex_jobs.get(&id).cloned()?;
                 let current = match sex {
-                    population::Sex::Woman => &mut counts.women,
-                    population::Sex::Man => &mut counts.men,
+                    Sex::Woman => &mut counts.women,
+                    Sex::Man => &mut counts.men,
                 };
                 *current = current.checked_sub(count)?;
                 next.workers = next.workers.checked_sub(count)?;
@@ -340,7 +333,7 @@ pub(super) fn decode_employment(input: &mut Reader<'_>) -> Result<Vec<Employment
             sex_jobs: BTreeMap::decode(input)?,
             labour: BTreeMap::decode(input)?,
         };
-        if !entry.labour.is_empty() && !clientship::employment_labour_valid(&entry) {
+        if !entry.labour.is_empty() && !employment_labour_valid(&entry) {
             return Err(CanonicalError::BadTag {
                 ty: "employment labour",
                 tag: 0,
@@ -349,4 +342,57 @@ pub(super) fn decode_employment(input: &mut Reader<'_>) -> Result<Vec<Employment
         result.push(entry);
     }
     Ok(result)
+}
+
+/// Sum labour workers of `pop` across every building and job at `place` (excluding away hands).
+#[must_use]
+pub(crate) fn pop_labour_counts(place: &PlaceState, pop: usize) -> SexCounts {
+    let mut total = SexCounts::default();
+    for building in &place.buildings {
+        if let Some(entry) = building.employment.get(pop) {
+            let counts = entry.total_labour_counts();
+            total.men = total.men.saturating_add(counts.men);
+            total.women = total.women.saturating_add(counts.women);
+        }
+    }
+    total
+}
+
+/// Total labour workers of `pop` across every building at `place`.
+#[must_use]
+pub(crate) fn pop_labour_total(place: &PlaceState, pop: usize) -> u64 {
+    let counts = pop_labour_counts(place, pop);
+    counts.men.saturating_add(counts.women)
+}
+
+/// Validate a single `Employment` record's labour invariants.
+#[must_use]
+pub(crate) fn employment_labour_valid(entry: &Employment) -> bool {
+    for (job, shifts) in &entry.labour {
+        if shifts.is_empty() {
+            return false;
+        }
+        let Some(split) = entry.sex_jobs.get(job) else {
+            return false;
+        };
+        let mut men = 0_u64;
+        let mut women = 0_u64;
+        for shift in shifts {
+            if shift.contract == 0 || shift.count == 0 {
+                return false;
+            }
+            let target = match shift.sex {
+                Sex::Man => &mut men,
+                Sex::Woman => &mut women,
+            };
+            let Some(next) = target.checked_add(shift.count) else {
+                return false;
+            };
+            *target = next;
+        }
+        if men > split.men || women > split.women {
+            return false;
+        }
+    }
+    true
 }

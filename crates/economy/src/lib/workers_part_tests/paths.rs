@@ -49,7 +49,13 @@ fn owners_pay_a_contract_only_past_the_part() {
         let locks = PlaceEstateLocks::snapshot(&farm.place, &farm.book).unwrap();
         // This is also what an owner has for the lords' winter meal.
         let stage = PlaceAssetStage::snapshot(&farm.place).unwrap();
-        let assets = stage.available_good_assets(&farm.place, OWNERS, oats, &locks);
+        let assets = contracts::asset_stage::available_good_assets(
+            &stage,
+            &farm.place,
+            OWNERS,
+            oats,
+            &locks,
+        );
         assert_eq!(assets, Some(owners_side));
 
         let resource = Resource::Good(key);

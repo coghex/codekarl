@@ -2,92 +2,10 @@
 
 use super::{
     BTreeMap, BuildingState, DataError, EconomyState, Method, PlaceState, Rules, missing_data,
-    ore_claims,
 };
-
-/// Plain, derived cell counts supplied by the map adapter.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LandCounts {
-    /// All owned land cells by terrain key, excluding glaciers.
-    pub land_cells: BTreeMap<String, u32>,
-    /// Sum of fertility per-mille by terrain key, excluding glaciers.
-    pub fertility_pm: BTreeMap<String, u64>,
-    /// Independent material-layer amounts in thousandths of a cell.
-    pub material_pm: BTreeMap<String, u64>,
-    /// The shared map and this place's reach for outside bog ore, when a layer exists.
-    pub ore_reach: Option<ore_claims::OreReach>,
-    /// The free land that the animals of this and other places graze by day, held once for all of them (CK-880).
-    pub commons: Option<std::sync::Arc<crate::common_grazing::Commons>>,
-    /// Owned land cells whose fertility is above zero, excluding glaciers.
-    pub fertile_cells: u32,
-    /// Owned land cells whose fertility is above zero, by terrain.
-    pub fertile_cells_by_terrain: BTreeMap<String, u32>,
-    /// Sea cells in the catchment.
-    pub sea: u32,
-    /// Lake cells in the catchment.
-    pub lake: u32,
-    /// Sea cells adjacent to land.
-    pub shore: u32,
-    /// Shore cells adjacent to mountain.
-    pub cliff: u32,
-    /// A river segment crosses this catchment.
-    pub river: bool,
-    /// The centre lies on a small landmass touching the sea.
-    pub marine_island: bool,
-}
-
-/// The fertility of a place's farm land: the mean of each kind of ground, and of all of them together.
-///
-/// These are figures of the map. They are made from the map's counts, never from a copy with the room of other levels taken off.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FarmlandQuality {
-    mean_pm: u16,
-    by_ground: BTreeMap<String, u16>,
-}
-
-impl FarmlandQuality {
-    /// The figures of a place's land, each floored once in per-mille.
-    ///
-    /// # Errors
-    /// Refuses when a fertility sum exceeds `u64` or a mean exceeds `u16`.
-    pub fn of(land: &LandCounts) -> Result<Self, DataError> {
-        let mut by_ground = BTreeMap::new();
-        for (ground, &cells) in &land.fertile_cells_by_terrain {
-            if cells > 0 {
-                let total = land.fertility_pm.get(ground).copied().unwrap_or(0);
-                by_ground.insert(ground.clone(), mean_pm(total, cells)?);
-            }
-        }
-        Ok(Self {
-            mean_pm: mean_fertility(land)?,
-            by_ground,
-        })
-    }
-
-    /// The same figure on every ground, for a place without land data.
-    #[must_use]
-    pub const fn uniform(mean_pm: u16) -> Self {
-        Self {
-            mean_pm,
-            by_ground: BTreeMap::new(),
-        }
-    }
-
-    /// The quality of a level's own ground, in per-mille. A level without a ground, and a ground whose fertile cells are not
-    /// counted, take the place's mean.
-    #[must_use]
-    pub fn on(&self, ground: Option<&str>) -> u16 {
-        ground
-            .and_then(|ground| self.by_ground.get(ground))
-            .copied()
-            .unwrap_or(self.mean_pm)
-    }
-}
-
-fn mean_pm(total: u64, cells: u32) -> Result<u16, DataError> {
-    u16::try_from(total / u64::from(cells))
-        .map_err(|_| missing_data("map fertility".to_owned(), "mean fertility exceeds u16"))
-}
+pub use crate::state_records::land::FarmlandQuality;
+pub use crate::state_records::land::LandCounts;
+pub use crate::state_records::land::mean_fertility;
 
 /// Whether a water method may exist at this place. Water is never allocated.
 #[must_use]
@@ -164,22 +82,6 @@ pub fn natural_shelter(rules: &Rules, land: &LandCounts) -> Result<u64, DataErro
         })?;
     u64::try_from(weighted / 1000)
         .map_err(|_| missing_data("housing.shelter".to_owned(), "shelter exceeds u64"))
-}
-
-/// Mean fertility of the land cells that can produce farm room, floored in ‰.
-///
-/// # Errors
-/// Refuses when the fertility sum exceeds `u64` or the mean exceeds `u16`.
-pub fn mean_fertility(land: &LandCounts) -> Result<u16, DataError> {
-    if land.fertile_cells == 0 {
-        return Ok(0);
-    }
-    let total = land
-        .fertility_pm
-        .values()
-        .try_fold(0_u64, |sum, value| sum.checked_add(*value))
-        .ok_or_else(|| missing_data("map fertility".to_owned(), "fertility sum overflow"))?;
-    mean_pm(total, land.fertile_cells)
 }
 
 /// Derive maximum buildable area from the current map and development.

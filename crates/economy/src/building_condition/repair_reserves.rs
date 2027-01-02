@@ -1,110 +1,9 @@
 //! Repair backing, stock debits, commitment, and estate capture.
 
 use super::{BTreeSet, RepairSource, remaining_repair_materials};
-
-/// One source's backed reservation of one repair good.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RepairReserveLot {
-    /// Milli-units reserved from an already-open pantry.
-    pub pantry_milli: u64,
-    /// Whole stock units earmarked but not yet opened.
-    pub earmarked_units: u64,
-    /// Total milli-units still reserved, including the pantry part.
-    pub reserved_milli: u64,
-}
-
-impl RepairReserveLot {
-    /// Debit a committed part of this lot; unopened earmarks remain whole.
-    /// The returned balances belong to the same source as the reserve.
-    ///
-    /// # Errors
-    /// Rejects inconsistent backing or a debit larger than the reservation.
-    pub fn committed_balances(
-        &self,
-        debit_milli: u64,
-        pantry_milli: u64,
-        whole_units: u64,
-    ) -> Result<RepairDebit, &'static str> {
-        self.validate().map_err(|_| "invalid repair lot")?;
-        if debit_milli > self.reserved_milli
-            || self.pantry_milli > pantry_milli
-            || self.earmarked_units > whole_units
-        {
-            return Err("repair lot is not backed");
-        }
-        let from_pantry = debit_milli.min(self.pantry_milli);
-        let left = debit_milli - from_pantry;
-        let opened = left.div_ceil(1000);
-        if opened > self.earmarked_units {
-            return Err("repair exceeds earmarked units");
-        }
-        let remainder =
-            u128::from(pantry_milli - from_pantry) + u128::from(opened) * 1000 - u128::from(left);
-        Ok(RepairDebit {
-            pantry_milli: u64::try_from(remainder).map_err(|_| "repair pantry overflow")?,
-            whole_units: whole_units - opened,
-            opened_units: opened,
-        })
-    }
-
-    /// Reserve an exact milli-unit need from an eligible pantry and whole stock.
-    ///
-    /// # Errors
-    /// Rejects a need larger than the available backing or overflowing units.
-    pub fn new(need: u64, pantry: u64, whole: u64) -> Result<Self, &'static str> {
-        let pantry_milli = pantry.min(need);
-        let earmarked_units = (need - pantry_milli).div_ceil(1000);
-        if earmarked_units > whole {
-            return Err("insufficient repair reserve backing");
-        }
-        Ok(Self {
-            pantry_milli,
-            earmarked_units,
-            reserved_milli: need,
-        })
-    }
-
-    /// Apply a new estate lock against currently eligible whole stock.
-    /// Unreserved units lock first; earmarks displaced by the rest no longer
-    /// back the reserve. Already-open pantry balance is never locked.
-    ///
-    /// # Errors
-    /// Rejects inconsistent stock, lock or reserve backing.
-    pub fn lock(&mut self, whole_stock: u64, lock_units: u64) -> Result<(), &'static str> {
-        if self.earmarked_units > whole_stock || lock_units > whole_stock {
-            return Err("invalid repair reserve lock");
-        }
-        let backing = self
-            .earmarked_units
-            .checked_mul(1000)
-            .and_then(|n| n.checked_add(self.pantry_milli))
-            .ok_or("repair reserve overflow")?;
-        if self.reserved_milli < self.pantry_milli || self.reserved_milli > backing {
-            return Err("invalid repair reserve backing");
-        }
-        let unreserved = whole_stock - self.earmarked_units;
-        let displaced = lock_units.saturating_sub(unreserved);
-        self.earmarked_units -= displaced;
-        let remaining = self
-            .earmarked_units
-            .checked_mul(1000)
-            .and_then(|n| n.checked_add(self.pantry_milli))
-            .ok_or("repair reserve overflow")?;
-        self.reserved_milli = self.reserved_milli.min(remaining);
-        Ok(())
-    }
-}
-
-/// Source balances after a repair debit, including opened-unit accounting.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RepairDebit {
-    /// Opened pantry balance left at the source.
-    pub pantry_milli: u64,
-    /// Whole stock left at the source.
-    pub whole_units: u64,
-    /// Whole units opened by this debit.
-    pub opened_units: u64,
-}
+pub(crate) use crate::contract_data::locks::apply_estate_capture;
+pub use crate::state_records::condition::RepairDebit;
+pub use crate::state_records::condition::RepairReserveLot;
 
 /// Divide each committed good over the sources in the order they were reserved.
 ///
@@ -197,7 +96,7 @@ pub(crate) fn commit_repair_building(
             *entry = entry.checked_add(lot.reserved_milli).ok_or_else(fail)?;
         }
     }
-    let committed = plan.commitment(&held).map_err(|_| fail())?;
+    let committed = crate::building_condition::commitment(&plan, &held).map_err(|_| fail())?;
     let parts = split_repair_debits(&reserve, &committed.debit_milli, &plan.source_order)
         .map_err(|_| fail())?;
     let locks = crate::contracts::PlaceEstateLocks::snapshot(&staged, book).ok_or_else(fail)?;
@@ -268,8 +167,7 @@ pub(crate) fn commit_repair_building(
         }
     }
     let condition = &mut staged.buildings[building_index].condition;
-    condition
-        .book_repair(intent.target, &committed.progress)
+    crate::building_condition::book_repair(condition, intent.target, &committed.progress)
         .map_err(|_| fail())?;
     if condition.value == intent.target {
         condition.repair_intent = None;
@@ -293,141 +191,6 @@ pub(crate) fn commit_repair_building(
     }
     *place = staged;
     Ok(opened)
-}
-
-impl ck_sim::Canonical for RepairReserveLot {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), ck_sim::CanonicalError> {
-        self.validate()?;
-        self.pantry_milli.encode(out)?;
-        self.earmarked_units.encode(out)?;
-        self.reserved_milli.encode(out)
-    }
-    fn decode(input: &mut ck_sim::Reader<'_>) -> Result<Self, ck_sim::CanonicalError> {
-        let lot = Self {
-            pantry_milli: u64::decode(input)?,
-            earmarked_units: u64::decode(input)?,
-            reserved_milli: u64::decode(input)?,
-        };
-        lot.validate()?;
-        Ok(lot)
-    }
-}
-
-impl RepairReserveLot {
-    fn validate(&self) -> Result<(), ck_sim::CanonicalError> {
-        let backing = u128::from(self.earmarked_units) * 1000 + u128::from(self.pantry_milli);
-        if self.reserved_milli < self.pantry_milli || u128::from(self.reserved_milli) > backing {
-            return Err(ck_sim::CanonicalError::BadTag {
-                ty: "repair reserve backing",
-                tag: 0,
-            });
-        }
-        Ok(())
-    }
-}
-
-/// Apply a newly captured estate to repair backing on the staged place.
-/// The caller has already captured the estate and commits the staged place
-/// and book together, so any error leaves the live state unchanged.
-pub(crate) fn apply_estate_capture(
-    place: &mut crate::PlaceState,
-    book: &crate::contracts::ContractBook,
-    dead: u64,
-) -> Result<(), &'static str> {
-    use crate::contracts::Resource;
-    let hold = book.estates.get(&dead).ok_or("repair estate missing")?;
-    if hold.place != place.id {
-        return Err("repair estate place mismatch");
-    }
-    for (&building_index, resources) in &hold.buildings {
-        let building = place
-            .buildings
-            .get_mut(building_index as usize)
-            .ok_or("repair estate building missing")?;
-        for (&resource, &new_lock) in resources {
-            let Resource::Good(good_index) = resource else {
-                continue;
-            };
-            let previous = book
-                .estates
-                .iter()
-                .filter(|(id, other)| **id != dead && other.place == place.id)
-                .try_fold(0_u64, |sum, (_, other)| {
-                    sum.checked_add(
-                        other
-                            .buildings
-                            .get(&building_index)
-                            .and_then(|goods| goods.get(&resource))
-                            .copied()
-                            .unwrap_or(0),
-                    )
-                })
-                .ok_or("repair estate lock overflow")?;
-            let previous_made = book
-                .estates
-                .iter()
-                .filter(|(id, other)| **id != dead && other.place == place.id)
-                .try_fold(0_u64, |sum, (_, other)| {
-                    sum.checked_add(
-                        other
-                            .building_made
-                            .get(&building_index)
-                            .and_then(|goods| goods.get(&good_index))
-                            .copied()
-                            .unwrap_or(0),
-                    )
-                })
-                .ok_or("repair estate make lock overflow")?;
-            let stock = building
-                .storehouse_accounts
-                .as_ref()
-                .map_or(&building.stock, |accounts| &accounts.communal)
-                .get(good_index as usize)
-                .copied()
-                .ok_or("repair estate stock missing")?;
-            let eligible = stock
-                .checked_sub(previous)
-                .ok_or("repair estate locks exceed stock")?;
-            if let Some(lot) = building
-                .condition
-                .repair_reserve
-                .get_mut(&RepairSource::Building)
-                .and_then(|goods| goods.get_mut(&good_index))
-            {
-                let made = building.monthly_make.get(&good_index).copied().unwrap_or(0);
-                let eligible_made = made
-                    .checked_sub(previous_made)
-                    .ok_or("invalid prior make lock")?;
-                let eligible_old = eligible
-                    .checked_sub(eligible_made)
-                    .ok_or("invalid old stock")?;
-                let earmarked_old = lot.earmarked_units.min(eligible_old);
-                let earmarked_made = lot
-                    .earmarked_units
-                    .checked_sub(earmarked_old)
-                    .ok_or("invalid earmark")?;
-                let new_made = hold
-                    .building_made
-                    .get(&building_index)
-                    .and_then(|goods| goods.get(&good_index))
-                    .copied()
-                    .unwrap_or(0);
-                let new_old = new_lock.checked_sub(new_made).ok_or("invalid make lock")?;
-                let displaced = new_old
-                    .saturating_sub(eligible_old - earmarked_old)
-                    .checked_add(
-                        new_made.saturating_sub(
-                            eligible_made
-                                .checked_sub(earmarked_made)
-                                .ok_or("invalid make earmark")?,
-                        ),
-                    )
-                    .ok_or("repair displacement overflow")?;
-                lot.lock(lot.earmarked_units, displaced)?;
-            }
-        }
-    }
-    Ok(())
 }
 
 /// The portion of this building's opened pantry held for repair.

@@ -1,11 +1,13 @@
 //! Hourly cold exposure and the saved noon-to-noon disease pressure.
 
 use ck_sim::exact_ratio::ExactRatio;
-use ck_sim::{Canonical, CanonicalError, Reader};
+#[cfg(test)]
+use ck_sim::{Canonical, Reader};
 use num_bigint::BigInt;
 use serde::Deserialize;
 
 use crate::population::Stage;
+pub use crate::state_records::body::ColdState;
 
 /// Authored cold rates, temperature exposure and hearth capacity.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -93,14 +95,6 @@ fn small_exposure(low: [i64; 2], high: [i64; 2], temperature: i64) -> Option<Exa
     Some(ExactRatio::from_unsigned(numerator, denominator))
 }
 
-fn protected_pressure(exposure: &ExactRatio, cover_pm: u16) -> Option<ExactRatio> {
-    if cover_pm > 1000 {
-        return None;
-    }
-    let protected = 1_000_000_u64 - 980 * u64::from(cover_pm);
-    Some(exposure * ExactRatio::from_unsigned(u128::from(protected), 1_000_000))
-}
-
 /// Calculate noon's protected share, in per-mille, from survival heat and capacity.
 #[must_use]
 pub fn coverage_pm(need: u64, burned: u64, people: u64, capacity: u64) -> Option<u16> {
@@ -119,106 +113,6 @@ pub fn coverage_pm(need: u64, burned: u64, people: u64, capacity: u64) -> Option
         total_capacity * 1000 / need
     };
     u16::try_from(heat * capacity_share / 1000).ok()
-}
-
-/// Saved noon coverage and accumulated disease cold pressure.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ColdState {
-    /// Noon coverage in per-mille, fixed until the next noon.
-    pub cover_pm: u16,
-    /// The sum of hourly protected exposures divided by 24.
-    pub cold_day: ExactRatio,
-    /// Running clothing-adjusted and unheated exposure sums.
-    pub icon_running: [ExactRatio; 2],
-    /// Last complete noon-to-noon pair, absent until a full day completes.
-    pub icon_completed: Option<[ExactRatio; 2]>,
-    /// Hours accumulated in the current noon-to-noon window.
-    pub icon_hours: u8,
-}
-
-impl Default for ColdState {
-    fn default() -> Self {
-        Self {
-            cover_pm: 0,
-            cold_day: ExactRatio::ZERO,
-            icon_running: std::array::from_fn(|_| ExactRatio::ZERO),
-            icon_completed: None,
-            icon_hours: 0,
-        }
-    }
-}
-
-impl ColdState {
-    /// Accrue one hour's protected exposure once for the pop.
-    pub fn hour(
-        &mut self,
-        rules: &ColdRules,
-        temperature_tenths: i64,
-        clothing_pm: u16,
-    ) -> Option<ExactRatio> {
-        if self.cover_pm > 1000 || clothing_pm > 1000 {
-            return None;
-        }
-        let exposure = rules.exposure_at(temperature_tenths)?;
-        self.hour_with_exposure(&exposure, clothing_pm)
-    }
-
-    /// Calculate the hour's protected pressure without changing the stored daily accumulator.
-    #[must_use]
-    pub fn pressure(&self, rules: &ColdRules, temperature_tenths: i64) -> Option<ExactRatio> {
-        if self.cover_pm > 1000 {
-            return None;
-        }
-        protected_pressure(&rules.exposure_at(temperature_tenths)?, self.cover_pm)
-    }
-
-    // A place has one temperature per hour, so its already-validated exposure can be reused.
-    pub(crate) fn hour_with_exposure(
-        &mut self,
-        exposure: &ExactRatio,
-        clothing_pm: u16,
-    ) -> Option<ExactRatio> {
-        if clothing_pm > 1000 || self.cover_pm > 1000 {
-            return None;
-        }
-        if exposure.is_zero() {
-            if !self.icon_running[0].is_zero() {
-                self.icon_running[0] = crate::food_energy::saved_millionths(&self.icon_running[0])?;
-            }
-            if !self.icon_running[1].is_zero() {
-                self.icon_running[1] = crate::food_energy::saved_millionths(&self.icon_running[1])?;
-            }
-            self.icon_hours = self.icon_hours.saturating_add(1).min(24);
-            return Some(ExactRatio::ZERO);
-        }
-        let pressure = protected_pressure(exposure, self.cover_pm)?;
-        if pressure.is_zero() {
-            if !self.icon_running[0].is_zero() {
-                self.icon_running[0] = crate::food_energy::saved_millionths(&self.icon_running[0])?;
-            }
-            self.icon_running[1] =
-                crate::food_energy::saved_millionths(&(&self.icon_running[1] + exposure))?;
-            self.icon_hours = self.icon_hours.saturating_add(1).min(24);
-            return Some(pressure);
-        }
-        let clothing =
-            ExactRatio::from_signed(i128::from(1000 + 2 * u64::from(1000 - clothing_pm)), 1000);
-        self.icon_running[0] =
-            crate::food_energy::saved_millionths(&(&self.icon_running[0] + &pressure * clothing))?;
-        self.icon_running[1] =
-            crate::food_energy::saved_millionths(&(&self.icon_running[1] + exposure))?;
-        self.icon_hours = self.icon_hours.saturating_add(1).min(24);
-        self.cold_day += &pressure / ExactRatio::from(24);
-        Some(pressure)
-    }
-
-    /// Read and reset the accumulated disease pressure at the daily step.
-    pub fn take_day(&mut self) -> ExactRatio {
-        self.icon_completed = (self.icon_hours == 24).then(|| self.icon_running.clone());
-        self.icon_running = std::array::from_fn(|_| ExactRatio::ZERO);
-        self.icon_hours = 0;
-        std::mem::replace(&mut self.cold_day, ExactRatio::ZERO)
-    }
 }
 
 /// Expected deaths in one cell from an already-accrued hourly pressure.
@@ -325,53 +219,6 @@ fn small_expected_deaths(
         .checked_mul(u128::from(scale))?;
     let denominator = d.checked_mul(1000_u128 * 8760 * 1000)?;
     Some(ExactRatio::from_unsigned(numerator, denominator))
-}
-
-impl Canonical for ColdState {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        self.cover_pm.encode(out)?;
-        crate::trade_data::expedition::encode_ratio(&self.cold_day, out)?;
-        for value in &self.icon_running {
-            crate::food_energy::encode_saved_millionths(value, out)?;
-        }
-        self.icon_completed.is_some().encode(out)?;
-        if let Some(values) = &self.icon_completed {
-            for value in values {
-                crate::food_energy::encode_saved_millionths(value, out)?;
-            }
-        }
-        self.icon_hours.encode(out)
-    }
-    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        let cover_pm = u16::decode(input)?;
-        let cold_day = crate::trade_data::expedition::decode_ratio(input)?;
-        let icon_running = [
-            crate::food_energy::decode_saved_millionths(input)?,
-            crate::food_energy::decode_saved_millionths(input)?,
-        ];
-        let icon_completed = if bool::decode(input)? {
-            Some([
-                crate::food_energy::decode_saved_millionths(input)?,
-                crate::food_energy::decode_saved_millionths(input)?,
-            ])
-        } else {
-            None
-        };
-        let icon_hours = u8::decode(input)?;
-        if cover_pm > 1000 || icon_hours > 24 {
-            return Err(CanonicalError::BadTag {
-                ty: "cold coverage",
-                tag: 0,
-            });
-        }
-        Ok(Self {
-            cover_pm,
-            cold_day,
-            icon_running,
-            icon_completed,
-            icon_hours,
-        })
-    }
 }
 
 #[cfg(test)]

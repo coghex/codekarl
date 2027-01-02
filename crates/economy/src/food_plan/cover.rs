@@ -15,44 +15,8 @@
 
 use super::hold::Lack;
 use crate::spoilage::SCALE;
-
-/// Food of one good that lies in one place, or that comes to a home at one time. Losses are in millionths of a kcal.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Part {
-    pub(crate) kcal: u128,
-    /// The losses that the place has begun. They may take food from the first noon on.
-    pub(crate) begun: u128,
-    /// The most that it loses at a noon, in millionths.
-    pub(crate) rate: u32,
-    /// The kcal that lie with it and are not for the home.
-    pub(crate) beside: u128,
-    /// The first day whose meals can use it, counted from today as 0.
-    pub(crate) from: u64,
-    /// Whether a noon comes before the meals of that day.
-    pub(crate) early: bool,
-    /// Whether nothing more is laid in there. All that it loses is then no more than what the home has there.
-    pub(crate) closed: bool,
-}
-
-/// All the food of one good that a home has or gets.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Food {
-    pub(crate) good: usize,
-    /// The kcal of a unit.
-    pub(crate) unit: u64,
-    /// What the good loses a day at home, in millionths.
-    pub(crate) rate: u32,
-    /// Its parts by the day on which they come.
-    pub(crate) parts: Vec<Part>,
-}
-
-impl Food {
-    /// What is there today, in kcal.
-    fn today(&self) -> Option<u128> {
-        let parts = self.parts.iter().filter(|part| part.from == 0);
-        parts.map(|part| part.kcal).try_fold(0, u128::checked_add)
-    }
-}
+pub(crate) use crate::state_records::food::Food;
+pub(crate) use crate::state_records::food::Part;
 
 /// What the food of others in one place costs the home, with what the place had begun to lose.
 #[derive(Clone, Copy, Debug)]

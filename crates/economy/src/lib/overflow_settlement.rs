@@ -392,7 +392,14 @@ impl Settlement<'_> {
             owners: &self.shares[self.source],
         };
         let source = &self.buildings[self.source];
-        let needs = day.shares(self.rules, source, homes, (self.good, lot.units), None)?;
+        let needs = crate::fuel::surplus::surplus_shares(
+            day,
+            self.rules,
+            source,
+            homes,
+            (self.good, lot.units),
+            None,
+        )?;
         self.send(lot, |goods, _| {
             for (pop, units) in needs.into_iter().enumerate() {
                 goods.give_home(pop, units)?;
@@ -527,7 +534,7 @@ pub fn receive_goods(
     left = if nobody_left(&place.pops[pop]) {
         route_past_account(
             rules,
-            &AlmsDay::of(rules, place)?,
+            &crate::food_plan::alms::alms_day_of(rules, place)?,
             &mut place.pops,
             &mut place.buildings,
             pop,
@@ -538,7 +545,7 @@ pub fn receive_goods(
     } else {
         route_pop_surplus_aged(
             rules,
-            &AlmsDay::of(rules, place)?,
+            &crate::food_plan::alms::alms_day_of(rules, place)?,
             &mut place.pops,
             &mut place.buildings,
             pop,

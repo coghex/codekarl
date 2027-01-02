@@ -8,10 +8,7 @@ use super::{
     payday_plan::{Payment, Source},
     receive_pop, resolve_owner_shares_for, spoilage, workshop_earnings,
 };
-
-/// What one payday-style split of a building's output left to settle: the wages' worth, and for each good the amounts that did
-/// not fit where they were sent (a store the receiver had no room in, or the building's overhead), by building and good.
-pub type PendingOverflow = Vec<(usize, usize, Vec<(Option<usize>, food_credit::CreditLot)>)>;
+pub use crate::state_records::moves::PendingOverflow;
 
 pub(super) fn record_food_receipt(
     rules: &Rules,

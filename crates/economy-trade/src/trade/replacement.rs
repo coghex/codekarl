@@ -71,7 +71,7 @@ pub(super) fn put_to(
     let mut starved = vec![0; missing.len()];
     for (species, starved) in starved.iter_mut().enumerate() {
         let heads = job.animals[species];
-        let arriving = job.herd(rules, species).take(heads)?;
+        let arriving = crate::herd_condition::herd_of_job(&mut job, rules, species).take(heads)?;
         *starved = vehicle.herd(rules, species).put(arriving)?;
     }
     for (species, dead) in starved.into_iter().enumerate() {

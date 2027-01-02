@@ -292,7 +292,9 @@ fn take_part(
             if moved == 0 {
                 continue;
             }
-            herds[species].join(building.take_heads(rules, species, moved)?)?;
+            herds[species].join(crate::herd_condition::take_heads(
+                building, rules, species, moved,
+            )?)?;
             head[species] += moved;
             harnessed[species][pop] = harnessed[species][pop].saturating_add(moved);
         }
@@ -1067,7 +1069,9 @@ pub(crate) fn fill_job_with_locks(
         .herds
         .into_iter()
         .enumerate()
-        .map(|(species, arriving)| job.herd(rules, species).put(arriving))
+        .map(|(species, arriving)| {
+            crate::herd_condition::herd_of_job(job, rules, species).put(arriving)
+        })
         .collect::<Result<Vec<_>, _>>()?;
     for (species, dead) in starved.into_iter().enumerate() {
         crate::herd_condition::record_starved(rules, place, Some(pop), species, dead)?;

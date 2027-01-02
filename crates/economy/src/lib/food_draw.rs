@@ -1,10 +1,11 @@
 //! Food draw.
 
 use super::{
-    BuildingState, DailyConsumptionLedger, DataError, OwnerTurn, PlaceState, PopState, Rules,
-    TurnPool, add_counter_units, add_daily_good, contracts, food_energy, herd_condition,
-    largest_remainder, missing_data, receive_pop, resolve_owner_shares, route_pop_surplus,
+    DailyConsumptionLedger, DataError, OwnerTurn, PlaceState, PopState, Rules, TurnPool,
+    add_counter_units, add_daily_good, contracts, food_energy, herd_condition, largest_remainder,
+    missing_data, receive_pop, resolve_owner_shares, route_pop_surplus,
 };
+pub use crate::state_records::debit_storehouse;
 
 #[cfg(test)]
 pub(super) fn held_hunger(rules: &Rules, pop: &PopState) -> Result<u128, DataError> {
@@ -60,59 +61,6 @@ fn pull_into_pop(
         .checked_add(u128::from(moved) * u128::from(good.hunger_centi))
         .ok_or_else(|| missing_data("drawing.food".to_owned(), "drawn food overflow"))?;
     Ok(moved)
-}
-
-/// Take goods from the account of a pop at a storehouse, or from the common one.
-///
-/// # Errors
-/// Returns an error when the building has no such account or the account holds less.
-pub fn debit_storehouse(
-    building: &mut BuildingState,
-    pop_index: Option<usize>,
-    good_index: usize,
-    amount: u64,
-) -> Result<(), DataError> {
-    let accounts = building.storehouse_accounts.as_mut().ok_or_else(|| {
-        missing_data("storehouse.accounts".to_owned(), "account table is missing")
-    })?;
-    let account = if let Some(pop_index) = pop_index {
-        accounts
-            .pops
-            .get_mut(pop_index)
-            .and_then(|values| values.get_mut(good_index))
-    } else {
-        accounts.communal.get_mut(good_index)
-    }
-    .ok_or_else(|| {
-        missing_data(
-            "storehouse.accounts".to_owned(),
-            "account dimensions do not match goods",
-        )
-    })?;
-    *account = account.checked_sub(amount).ok_or_else(|| {
-        missing_data(
-            "storehouse.accounts".to_owned(),
-            "draw exceeds account balance",
-        )
-    })?;
-    if pop_index.is_none() {
-        let good = u32::try_from(good_index)
-            .map_err(|_| missing_data("storehouse.accounts".to_owned(), "good index overflow"))?;
-        building.workers_part.clip(good, *account);
-    }
-    let stock = building.stock.get_mut(good_index).ok_or_else(|| {
-        missing_data(
-            "storehouse.stock".to_owned(),
-            "stock dimensions do not match goods",
-        )
-    })?;
-    *stock = stock.checked_sub(amount).ok_or_else(|| {
-        missing_data(
-            "storehouse.stock".to_owned(),
-            "account total exceeds physical stock",
-        )
-    })?;
-    Ok(())
 }
 
 type OwnershipAndAllowances = (Vec<Vec<u64>>, Vec<Vec<u64>>);
@@ -424,7 +372,12 @@ pub(super) fn butcher_emergency_with_locks(
                     break;
                 }
                 let before = drawable(rules, &place.pops[pop_index])?;
-                let animal = place.buildings[building_index].take_heads(rules, species, 1)?;
+                let animal = herd_condition::take_heads(
+                    &mut place.buildings[building_index],
+                    rules,
+                    species,
+                    1,
+                )?;
                 turn.took(building_index, pool, 1);
                 add_daily_good(
                     &mut ledger.herd_slaughter,
@@ -513,7 +466,7 @@ fn take_carcass(
         }
         let lost = route_pop_surplus(
             rules,
-            &crate::food_plan::AlmsDay::of(rules, place)?,
+            &crate::food_plan::alms::alms_day_of(rules, place)?,
             &mut place.pops,
             &mut place.buildings,
             pop_index,
@@ -585,7 +538,7 @@ fn eat_other_animals(
             for &species in &species_order {
                 while missing > 0 && place.trade.jobs[job].animals[species] > 0 {
                     let held = &mut place.trade.jobs[job];
-                    let animal = held.herd(rules, species).take(1)?;
+                    let animal = herd_condition::herd_of_job(held, rules, species).take(1)?;
                     take_carcass(
                         rules, place, pop, species, &animal, threshold, ledger, locks,
                     )?;

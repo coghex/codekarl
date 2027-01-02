@@ -485,9 +485,14 @@ fn ck894_an_owner_sends_its_workshops_no_food_of_its_twenty_days() {
                 .all(|&at| room(&rules, &place, at, barley) > 10)
         );
         let days = |place: &PlaceState| {
-            let plan = crate::food_plan::HomePlan::of(&rules, place, PEASANT, None, None);
+            let plan = crate::food_plan::home::plan_of(&rules, place, PEASANT, None, None);
             let plan = plan.unwrap().unwrap();
-            assert!(plan.gaps(20).unwrap().is_empty(), "{units:?}");
+            assert!(
+                crate::food_plan::home::gaps_in(&plan, 20)
+                    .unwrap()
+                    .is_empty(),
+                "{units:?}"
+            );
             plan
         };
         let before = days(&place);
@@ -495,7 +500,7 @@ fn ck894_an_owner_sends_its_workshops_no_food_of_its_twenty_days() {
         let sent: u64 = brewers.iter().map(|&at| held(&place, at, barley)).sum();
         let left = place.pops[PEASANT].stock[barley] + held(&place, store, barley);
         assert_eq!(left + sent, units[0] + units[1]);
-        assert!(before.feeds(20, &[(barley, sent)]).unwrap());
+        assert!(crate::food_plan::home::feeds_home(&before, 20, &[(barley, sent)]).unwrap());
         if spoil == 0 {
             assert!(left >= 20, "{units:?}");
         }
@@ -514,10 +519,10 @@ fn ck894_a_home_tries_the_very_number_that_moves() {
     case.place.pops[0].stock[case.oats] = 70;
     let bags = case.bags(1, &[(GrainPlace::Store, 349)]);
     assert_eq!(case.accept(&[bags], &[]).unwrap()[0].bags, 349);
-    let plan = crate::food_plan::HomePlan::of(&case.rules, &case.place, 0, None, None).unwrap();
+    let plan = crate::food_plan::home::plan_of(&case.rules, &case.place, 0, None, None).unwrap();
     let may = |units| {
         let plan = plan.as_ref().unwrap();
-        plan.feeds(20, &[(case.meal, units)]).unwrap()
+        crate::food_plan::home::feeds_home(plan, 20, &[(case.meal, units)]).unwrap()
     };
     assert_eq!([3, 4, 5].map(may), [false, true, false]);
     let mut home = Home {

@@ -12,7 +12,7 @@ fn refused(rules: &Rules) -> String {
 #[test]
 fn ck894_no_shipped_grain_is_marked_and_a_marked_one_is_no_meal() {
     let rules = shipped();
-    assert!(!rules.milling_active());
+    assert!(!milling_active(&rules));
     let value: Vec<u64> = rules.goods.iter().map(Good::food_value).collect();
     assert!(
         rules
@@ -22,7 +22,7 @@ fn ck894_no_shipped_grain_is_marked_and_a_marked_one_is_no_meal() {
     );
     let rules = marked();
     rules.validate("economy.toml").unwrap();
-    assert!(rules.milling_active());
+    assert!(milling_active(&rules));
     for (good, value) in rules.goods.iter().zip(value) {
         let grain = GRAINS.contains(&good.id.as_str());
         assert_eq!(good.is_unmilled(), grain, "{}", good.id);

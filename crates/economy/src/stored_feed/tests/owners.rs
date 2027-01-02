@@ -3,7 +3,6 @@
 use super::*;
 use crate::{
     contracts::{ContractBook, PlaceAssetStage, PlaceEstateLocks, Resource},
-    food_lots::FoodLots,
     food_plan::{Delivery, GrainSource, GrainUse, accept},
 };
 use ck_sim::Canonical;
@@ -39,7 +38,7 @@ fn ck887_the_grain_that_one_owners_animals_eat_comes_off_that_owners_part_alone(
     place.buildings[farm].stock[oats] = 2_000_000;
     let prices = place.prices_milli.clone();
     let lots = |place: &PlaceState| {
-        let lots = FoodLots::divide(&rules, place, &prices).unwrap();
+        let lots = crate::food_lots::divide_lots(&rules, place, &prices).unwrap();
         [0, 1].map(|pop| lots.of(farm, pop, oats))
     };
     let may_give = |place: &PlaceState| {
@@ -108,9 +107,9 @@ fn ck887_no_animal_opens_the_grain_that_backs_another_owners_bread_of_tomorrow()
             accept(&rules, &mut place, &locks, &[bread], &[]).unwrap();
         }
         let kept = |place: &PlaceState| {
-            let lots = FoodLots::divide(&rules, place, &prices).unwrap();
-            let kept = crate::food_plan::HomePlan::of(&rules, place, 1, Some(&lots), None);
-            let rows = kept.unwrap().unwrap().grain().unwrap();
+            let lots = crate::food_lots::divide_lots(&rules, place, &prices).unwrap();
+            let kept = crate::food_plan::home::plan_of(&rules, place, 1, Some(&lots), None);
+            let rows = crate::food_plan::home::grain_of(&kept.unwrap().unwrap()).unwrap();
             rows.iter().map(|row| row.own_food_only).sum::<u64>()
         };
         let before = kept(&place);

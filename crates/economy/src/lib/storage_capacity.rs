@@ -138,15 +138,13 @@ pub fn store_capacity_ml(rules: &Rules, building: &BuildingState) -> Result<u128
         .ok_or_else(|| missing_data("storage.capacity".to_owned(), "building capacity overflow"))
 }
 
-impl BuildingState {
-    /// The room that the opened feed in it takes, whoever it belongs to (CK-887).
-    ///
-    /// # Errors
-    /// Returns an error for feed that is outside the rules.
-    pub fn open_feed_ml(&self, rules: &Rules) -> Result<u128, DataError> {
-        let open = self.recipe_state.open_feed.values();
-        open.map(|feed| feed.volume_ml(rules)).sum()
-    }
+/// The room that the opened feed in it takes, whoever it belongs to (CK-887).
+///
+/// # Errors
+/// Returns an error for feed that is outside the rules.
+pub fn open_feed_ml(building: &BuildingState, rules: &Rules) -> Result<u128, DataError> {
+    let open = building.recipe_state.open_feed.values();
+    open.map(|feed| feed.volume_ml(rules)).sum()
 }
 
 /// The capacity open to new receipts, which depends on storage keepers, without the room of feed that lies open (CK-887).
@@ -156,7 +154,7 @@ impl BuildingState {
 #[inline]
 pub fn receipt_capacity_ml(rules: &Rules, building: &BuildingState) -> Result<u128, DataError> {
     let capacity = kept_capacity_ml(rules, building)?;
-    Ok(capacity.saturating_sub(building.open_feed_ml(rules)?))
+    Ok(capacity.saturating_sub(open_feed_ml(building, rules)?))
 }
 
 /// The same with the room that opened feed takes today. Only this part of it may be remembered for another day.
@@ -251,7 +249,7 @@ pub fn replayed_target_cap(
     good: usize,
 ) -> Result<u64, DataError> {
     target_cap(rules, building, good, |purpose| {
-        !purpose.input.is_fresh_food(rules)
+        !supply::is_fresh_food(&purpose.input, rules)
     })
 }
 

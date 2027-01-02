@@ -78,7 +78,7 @@ fn a_lot_covers_every_home_month_by_month() {
     };
     let mut left = 600;
     let mut seen = Vec::new();
-    for needs in day.rounds(&rules, &place.pops, 335).unwrap() {
+    for needs in rounds_of(&day, &rules, &place.pops, 335).unwrap() {
         let taken = share_round(&rules, &mut homes, &needs, (wood, left), None).unwrap();
         left -= taken.iter().sum::<u64>();
         let held = [0, 1, 2, 3].map(|home: usize| homes.stocks[home][wood]);
@@ -121,15 +121,14 @@ fn owners_share_a_round_by_their_shares_up_to_what_each_lacks() {
             degree_hours: &[0; 12],
             days: &[31; 12],
         };
-        assert_eq!(day.rounds(&rules, &place.pops, 1).unwrap().len(), 1);
+        assert_eq!(rounds_of(&day, &rules, &place.pops, 1).unwrap().len(), 1);
         let homes = Homes {
             pops: &place.pops,
             stocks: vec![vec![0; rules.goods.len()]; 3],
             owners: &owners,
         };
         let building = &place.buildings[camp];
-        day.shares(&rules, building, homes, (wood, units), None)
-            .unwrap()
+        surplus_shares(&day, &rules, building, homes, (wood, units), None).unwrap()
     };
     // A person burns a fiftieth of a load, and a part of a load that is lacked is a whole load: 1, 10 and 10.
     assert_eq!(share([10, 500, 500], [50, 30, 20], 10), [1, 5, 4]);
@@ -158,7 +157,7 @@ fn each_round_serves_the_home_with_the_least_of_that_rounds_need() {
         owners: &[0, 0],
     };
     let lot = (good(&rules, "hardwood"), 3);
-    let taken = day.shares(&rules, &place.buildings[camp], homes, lot, None);
+    let taken = surplus_shares(&day, &rules, &place.buildings[camp], homes, lot, None);
     // Today each takes one. To the next evening they then hold 1 of 1.2 and 1 of 2.
     assert_eq!(taken.unwrap(), [1, 2]);
 }
@@ -277,14 +276,16 @@ fn a_need_reads_the_completed_record_of_each_month() {
         let (mut heat, mut days) = (heat, days);
         heat.rotate_left(usize::from(anchor) - 1);
         days.rotate_left(usize::from(anchor) - 1);
-        SurplusDay {
-            origin: Origin::Raw,
-            date,
-            anchor,
-            degree_hours: &heat,
-            days: &days,
-        }
-        .runs(left)
+        runs_of(
+            &SurplusDay {
+                origin: Origin::Raw,
+                date,
+                anchor,
+                degree_hours: &heat,
+                days: &days,
+            },
+            left,
+        )
         .unwrap()
     };
     let year = runs(date(769, 10, 9), 10, 365);

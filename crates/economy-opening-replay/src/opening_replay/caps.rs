@@ -235,6 +235,6 @@ impl ReceiptCaps for BuildingCapSource<'_> {
             return receipt_capacity_ml(rules, building);
         }
         let capacity = self.bare_room(rules, building, good)?.1;
-        Ok(capacity.saturating_sub(building.open_feed_ml(rules)?))
+        Ok(capacity.saturating_sub(crate::open_feed_ml(building, rules)?))
     }
 }

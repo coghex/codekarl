@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::BigInt;
 
+pub(crate) use crate::state_records::moves::CreditLot;
 use crate::{DataError, Method, Recipe, RecipeInput, Rules, missing_data};
 
 fn zero() -> ExactRatio {
@@ -203,69 +204,6 @@ pub fn building_recipe_rates(
         }
     }
     Ok(rates)
-}
-
-/// A contiguous run of units with the step's whole-kcal credit divided by largest remainder.
-#[derive(Clone, Debug)]
-pub struct CreditLot {
-    pub(crate) units: u64,
-    pub(crate) per_unit: u64,
-    pub(crate) extra: u64,
-    /// Spoilage remainder carried by this lot, in millionths of a whole unit.
-    pub(crate) spoilage_age: u128,
-    /// An owner's wage from its building's saved make, still being routed.
-    /// Holds the good's price that day (CK-655).
-    pub(crate) owner_move: Option<u64>,
-    /// A daily output lot becomes make only if its source building retains it.
-    pub(crate) own_make: bool,
-}
-
-impl CreditLot {
-    pub(crate) fn new(units: u64, kcal: u64) -> Option<Self> {
-        if units == 0 {
-            return (kcal == 0).then_some(Self {
-                units: 0,
-                per_unit: 0,
-                extra: 0,
-                spoilage_age: 0,
-                owner_move: None,
-                own_make: false,
-            });
-        }
-        Some(Self {
-            units,
-            per_unit: kcal / units,
-            extra: kcal % units,
-            spoilage_age: 0,
-            owner_move: None,
-            own_make: false,
-        })
-    }
-
-    pub(crate) fn take(&mut self, units: u64) -> Option<Self> {
-        if units > self.units {
-            return None;
-        }
-        let extra = units.min(self.extra);
-        let age = crate::spoilage::moved_remainder(self.units, self.spoilage_age, units)?;
-        self.spoilage_age = self.spoilage_age.checked_sub(age)?;
-        self.units -= units;
-        self.extra -= extra;
-        Some(Self {
-            units,
-            per_unit: self.per_unit,
-            extra,
-            spoilage_age: age,
-            owner_move: self.owner_move,
-            own_make: self.own_make,
-        })
-    }
-
-    pub(crate) fn kcal(&self) -> Option<u64> {
-        self.units
-            .checked_mul(self.per_unit)?
-            .checked_add(self.extra)
-    }
 }
 
 /// Build per-good credit lots for the whole emitted recipe and raw units.

@@ -123,7 +123,7 @@ fn two_due_contracts_share_one_coowned_building_allowance() {
         .unwrap();
     }
     let mut world = WorldAssets::new(&rules, &state, &book, 0).unwrap();
-    book.pay_due(&mut world, date(768, 2, 1)).unwrap();
+    settlement_book::pay_due(&mut book, &mut world, date(768, 2, 1)).unwrap();
     assert_eq!(world.state.places[0].buildings[farm].stock[oats], 6);
     assert_eq!(book.records[&1].directions[0].term[&resource].arrears, 0);
     assert_eq!(book.records[&2].directions[0].term[&resource].arrears, 4);
@@ -142,7 +142,8 @@ fn place_draws_personal_then_owned_share_then_private_account() {
     place.buildings[farm].stock[oats] = 12;
     let mut stage = PlaceAssetStage::snapshot(&place).unwrap();
     assert_eq!(
-        stage.draw_good(
+        asset_stage::draw_good(
+            &mut stage,
             &mut place,
             0,
             oats,
@@ -152,7 +153,8 @@ fn place_draws_personal_then_owned_share_then_private_account() {
         Some(5)
     );
     assert_eq!(
-        stage.draw_good(
+        asset_stage::draw_good(
+            &mut stage,
             &mut place,
             0,
             oats,
@@ -175,7 +177,8 @@ fn place_draws_personal_then_owned_share_then_private_account() {
     crate::swap_tests::account(&mut place, house, 1, oats, 9);
     let mut stage = PlaceAssetStage::snapshot(&place).unwrap();
     assert_eq!(
-        stage.draw_good(
+        asset_stage::draw_good(
+            &mut stage,
             &mut place,
             0,
             oats,
@@ -217,9 +220,8 @@ fn ck517_contract_receipt_in_shared_building_splits_kcal_not_units() {
     crate::swap_tests::own(&mut place, farm, 0, 2);
     crate::swap_tests::own(&mut place, farm, 1, 1);
     let stage = PlaceAssetStage::snapshot(&place).unwrap();
-    let receipt = stage
-        .receive_good(&rules, &mut place, 0, barley, 3, false)
-        .unwrap();
+    let receipt =
+        asset_stage::receive_good(&stage, &rules, &mut place, 0, barley, 3, false).unwrap();
     assert_eq!((receipt.held, receipt.unplaced), (3, 0));
     assert_eq!(place.buildings[farm].stock[barley], 3);
     assert_eq!(
@@ -282,12 +284,18 @@ fn contract_storehouse_debit_and_receipt_keep_accounts_equal_to_stock() {
     crate::swap_tests::account(&mut place, house, 1, oats, 3);
     let mut stage = PlaceAssetStage::snapshot(&place).unwrap();
     assert_eq!(
-        stage.draw_good(&mut place, 0, oats, 6, &std::collections::BTreeMap::new()),
+        asset_stage::draw_good(
+            &mut stage,
+            &mut place,
+            0,
+            oats,
+            6,
+            &std::collections::BTreeMap::new()
+        ),
         Some(6)
     );
-    let received = stage
-        .receive_good(&rules, &mut place, 1, oats, 6, false)
-        .unwrap();
+    let received =
+        asset_stage::receive_good(&stage, &rules, &mut place, 1, oats, 6, false).unwrap();
     assert_eq!((received.held, received.unplaced), (6, 0));
     let accounts = place.buildings[house].storehouse_accounts.as_ref().unwrap();
     assert_eq!(
@@ -400,9 +408,8 @@ fn contract_receipts_split_by_shares_and_a_voucher_or_alms_is_not_own_room() {
     let mut place = full_pops(&rules, &["peasant", "labourer"]);
     let farms = [(); 2].map(|()| owned(&rules, &mut place, "farm", 0, 60));
     let stage = PlaceAssetStage::snapshot(&place).unwrap();
-    let receipt = stage
-        .receive_good(&rules, &mut place, 0, oats, 60, false)
-        .unwrap();
+    let receipt =
+        asset_stage::receive_good(&stage, &rules, &mut place, 0, oats, 60, false).unwrap();
     assert_eq!(
         (receipt.held, receipt.overflowed, receipt.unplaced),
         (60, 0, 0)
@@ -422,9 +429,7 @@ fn contract_receipts_split_by_shares_and_a_voucher_or_alms_is_not_own_room() {
     let assets = WorldAssets::new(&rules, &world, &ContractBook::default(), 0).unwrap();
     assert_eq!(assets.can_receive_good(1, oats, 5), Some(false));
     let stage = PlaceAssetStage::snapshot(&place).unwrap();
-    let receipt = stage
-        .receive_good(&rules, &mut place, 0, oats, 5, true)
-        .unwrap();
+    let receipt = asset_stage::receive_good(&stage, &rules, &mut place, 0, oats, 5, true).unwrap();
     assert_eq!(
         (receipt.held, receipt.overflowed, receipt.unplaced),
         (0, 5, 0)

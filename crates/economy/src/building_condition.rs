@@ -26,6 +26,8 @@ pub use collapse::prepare_downsize_geometry;
 
 pub use condition_state::ConditionUpdate;
 pub use condition_state::StructuralCondition;
+pub(crate) use condition_state::apply_month;
+pub(crate) use condition_state::book_repair;
 pub use condition_state::condition_factor;
 pub use condition_state::update_condition;
 
@@ -56,6 +58,7 @@ pub use repair_planning::RepairInventory;
 pub use repair_planning::RepairPlan;
 pub use repair_planning::RepairSource;
 pub use repair_planning::RepairSources;
+pub(crate) use repair_planning::commitment;
 pub use repair_planning::eligible_repair_sources;
 pub use repair_planning::install_repair_plan;
 pub use repair_planning::plan_repair_from_classes;
@@ -63,6 +66,7 @@ pub use repair_planning::plan_repair_from_selected_goods;
 pub use repair_planning::remaining_repair_materials;
 pub use repair_planning::reserve_repair_good;
 pub use repair_planning::reserve_repair_needs;
+pub(crate) use repair_planning::take_day;
 
 pub use repair_progress::RepairProgress;
 pub use repair_progress::RepairRequirements;

@@ -324,10 +324,15 @@ impl Exchange<'_> {
     ) -> Result<(), DataError> {
         for ((herd, index, species), coming) in coming {
             let starved = if herd {
-                place.buildings[index].put_heads(self.rules, species, coming)?
+                crate::herd_condition::put_heads(
+                    &mut place.buildings[index],
+                    self.rules,
+                    species,
+                    coming,
+                )?
             } else {
                 let job = &mut place.trade.jobs[index];
-                job.herd(self.rules, species).put(coming)?
+                crate::herd_condition::herd_of_job(job, self.rules, species).put(coming)?
             };
             crate::herd_condition::record_starved(self.rules, place, Some(pop), species, starved)?;
         }
@@ -420,7 +425,7 @@ impl Exchange<'_> {
                 if job.conditions.points(species) != lot.points {
                     return Err(changed());
                 }
-                job.herd(self.rules, species).take(lot.heads)
+                crate::herd_condition::herd_of_job(job, self.rules, species).take(lot.heads)
             }
             Stand::Building(index) => {
                 // The herd keeps the head count, which only a building holds.
@@ -450,7 +455,7 @@ impl Exchange<'_> {
                         "held herd cannot be spent",
                     ));
                 }
-                building.take_heads(self.rules, species, lot.heads)
+                crate::herd_condition::take_heads(building, self.rules, species, lot.heads)
             }
         }
     }
@@ -640,7 +645,8 @@ impl Exchange<'_> {
         for job in &mut place.trade.jobs {
             let taken = job.animal_lack(species).min(arriving.heads);
             if job.pop as usize == pop && taken > 0 {
-                starved += job.herd(rules, species).put(arriving.split(taken)?)?;
+                starved += crate::herd_condition::herd_of_job(job, rules, species)
+                    .put(arriving.split(taken)?)?;
             }
         }
         for (building, wants) in place.buildings.iter_mut().zip(herds.iter_mut()) {
@@ -651,7 +657,8 @@ impl Exchange<'_> {
             if taken == 0 {
                 continue;
             }
-            starved += building.put_heads(rules, species, arriving.split(taken)?)?;
+            starved +=
+                crate::herd_condition::put_heads(building, rules, species, arriving.split(taken)?)?;
             wants[pop][species] -= taken;
         }
         if arriving.heads != 0 {

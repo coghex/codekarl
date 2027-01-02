@@ -132,7 +132,7 @@ pub mod common_grazing {
 pub mod contracts {
     pub use crate::contracts::keeper_payments::{pay_keeper_debts_traced, pay_keeper_wages_traced};
     pub use crate::contracts::noon_stage::run_noon_stage_owned;
-    pub use crate::contracts::{PlaceEstateLocks, month_food_reference};
+    pub use crate::contracts::{PlaceEstateLocks, month_food_reference, reconcile_herd_step};
 }
 
 /// The day's stock movements.
@@ -207,7 +207,7 @@ pub mod food_lots {
 
 /// The food plans of homes.
 pub mod food_plan {
-    pub use crate::food_plan::alms::AlmsDay;
+    pub use crate::food_plan::alms::{AlmsDay, alms_day_of};
     pub use crate::food_plan::work::{renew, tell};
 }
 
@@ -347,7 +347,7 @@ pub mod stored_feed {
 pub mod to_order {
     pub use crate::to_order::close_month;
     pub use crate::to_order::room::{hold_planned, note_rooms};
-    pub use crate::to_order::{judged, judges, judging_type, levels, refuse_real};
+    pub use crate::to_order::{judged, judges, judging, judging_type, levels, refuse_real};
 }
 
 /// The data of trade.

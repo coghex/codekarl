@@ -207,7 +207,7 @@ pub fn commit_carcass(
         return Ok(false);
     }
     // The carcass keeps what the animal gives in the condition it has now, however long the cutting takes.
-    let taken = building.take_heads(rules, species, 1)?;
+    let taken = crate::herd_condition::take_heads(building, rules, species, 1)?;
     let mut work = crate::WorkInHand {
         species: animal.clone(),
         work_milli: recipe.work_milli,

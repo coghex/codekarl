@@ -86,7 +86,13 @@ impl Home {
             return Ok(units);
         };
         let limit = u64::try_from(units).unwrap_or(u64::MAX);
-        let most = plan.most(crate::food_plan::FOOD_DAYS_KEPT, &self.sent, good, limit)?;
+        let most = crate::food_plan::home::most_to_give(
+            plan,
+            crate::food_plan::FOOD_DAYS_KEPT,
+            &self.sent,
+            good,
+            limit,
+        )?;
         Ok(most.into())
     }
 }
@@ -112,7 +118,7 @@ impl<'a> OwnSupply<'a> {
         let supply_ref = locked_view.as_ref().unwrap_or(place);
         let lots = match lots {
             Some(lots) => lots,
-            None => FoodLots::divide(rules, supply_ref, prices)?,
+            None => crate::food_lots::divide_lots(rules, supply_ref, prices)?,
         };
         let food = PlaceFood::of_for_exchange(rules, supply_ref, taste, &lots)?;
         let then = FoodThen::of(rules, supply_ref)?;
@@ -252,7 +258,7 @@ impl<'a> OwnSupply<'a> {
         Ok(Home {
             hungry: food < line,
             food: food.saturating_sub(line),
-            plan: crate::food_plan::HomePlan::of(
+            plan: crate::food_plan::home::plan_of(
                 self.rules,
                 supply_ref,
                 pop,

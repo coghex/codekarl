@@ -2,10 +2,11 @@
 //! animal gives. Salting meat is slowed in the same way (CK-835).
 
 use super::{
-    BTreeMap, BigInt, BuildingState, BuildingType, DataError, ExactRatio, JobPool,
-    OutputAttribution, RecipeInput, RecipeState, Rules, WorkInHand, fraction_value,
-    spend_carcass_exact, zero,
+    BTreeMap, BigInt, DataError, ExactRatio, OutputAttribution, RecipeState, Rules, WorkInHand,
+    fraction_value, spend_carcass_exact, zero,
 };
+pub(crate) use crate::ledger_ops::cuts_carcasses;
+pub(crate) use crate::ledger_ops::cutters;
 
 /// How the levels cut and salt in a month that is settled, and what they make by it.
 pub(crate) struct Cutting<'a> {
@@ -15,46 +16,6 @@ pub(crate) struct Cutting<'a> {
     pub(crate) made: &'a mut [BTreeMap<String, ExactRatio>],
     /// The room that the forecast has for salted meat. `None` where salting goes by no orders.
     pub(crate) salting: Option<&'a mut crate::salting::Forecast>,
-}
-
-/// The working levels that cut carcasses or salt meat and wear tools, in record order. Empty if the building has none.
-///
-/// # Errors
-/// Rejects staffing that does not fit the building.
-pub(crate) fn cutters(
-    definition: &BuildingType,
-    building: &BuildingState,
-    pools: &[JobPool],
-    staffed: &[ExactRatio],
-) -> Result<Vec<bool>, DataError> {
-    let mut cutters = Vec::new();
-    for (index, record) in building.level_records.iter().enumerate() {
-        let Some(method) = definition.methods.get(record.method as usize) else {
-            continue;
-        };
-        let Some(producer) = method.producer.as_deref().filter(|_| !record.paused) else {
-            continue;
-        };
-        let slowed = cuts_carcasses(method) || crate::salting::salts(method);
-        if !slowed || !crate::upkeep::wears_tools(method, record) {
-            continue;
-        }
-        let days =
-            crate::attributed_job_days_exact(definition, building, pools, staffed, producer)?;
-        if days[index] > zero() {
-            cutters.resize(building.level_records.len(), false);
-            cutters[index] = true;
-        }
-    }
-    Ok(cutters)
-}
-
-/// Whether a method cuts up carcasses.
-pub(crate) fn cuts_carcasses(method: &crate::Method) -> bool {
-    method
-        .recipes
-        .iter()
-        .any(|recipe| matches!(recipe.input, RecipeInput::Butcher(_)))
 }
 
 /// Cut a carcass as far as the time of its method goes, each level at its own speed. It takes the time spent off `capacity` and

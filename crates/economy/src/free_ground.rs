@@ -71,7 +71,9 @@ pub fn own_ground_across(rules: &Rules, land: &LandCounts, method: &Method) -> b
         .outside_ground
         .reach_of(method)
         .zip(land.ore_reach.as_ref())
-        .is_some_and(|((ground, _), place)| place.own_across(ground))
+        .is_some_and(|((ground, _), place)| {
+            crate::ore_claims::across_water::own_across(place, ground)
+        })
 }
 
 /// The cells that the sources of a move give back.
@@ -96,7 +98,7 @@ pub(crate) fn planned_cuts(
     let (place, ground, reach) = cutting_reach(rules, land, target)?;
     let released = released_cells(sources);
     let joint = joint_budget(rules);
-    let across = place.own_across(ground);
+    let across = crate::ore_claims::across_water::own_across(place, ground);
     let nearest = std::iter::once_with(|| usage.free_cells(place, ground, reach))
         .flatten()
         .copied()

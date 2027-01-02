@@ -106,14 +106,13 @@ fn fully_paid_loan_credits_only_the_borrower_and_low_credit_can_renew() {
     let mut wallet = Wallet([0, 11]);
     for month in 1..=12 {
         let today = date(768, month, 1);
-        let closing = book.pay_due(&mut wallet, today).unwrap();
+        let closing = settlement_book::pay_due(&mut book, &mut wallet, today).unwrap();
         if month == 10 {
             assert_eq!(book.records[&1].directions[0].given_value, 1_000_000_000);
             book = ContractBook::from_bytes(&book.to_bytes().unwrap()).unwrap();
             assert_eq!(book.records[&1].directions[0].given_value, 1_000_000_000);
         }
-        book.close_records(&mut wallet, today, &closing, 10, 12)
-            .unwrap();
+        settlement_book::close_records(&mut book, &mut wallet, today, &closing, 10, 12).unwrap();
     }
     assert_eq!(wallet.0, [11, 0]);
     assert_eq!(book.credit[&1].value(), 500);
@@ -126,8 +125,8 @@ fn fully_paid_loan_credits_only_the_borrower_and_low_credit_can_renew() {
     book.insert(successor_loan(1, 2, date(768, 1, 1), principal, 0, 1).unwrap())
         .unwrap();
     let mut empty = Wallet([0, 0]);
-    let closing = book.pay_due(&mut empty, date(768, 2, 1)).unwrap();
-    book.close_records(&mut empty, date(768, 2, 1), &closing, 10, 12)
+    let closing = settlement_book::pay_due(&mut book, &mut empty, date(768, 2, 1)).unwrap();
+    settlement_book::close_records(&mut book, &mut empty, date(768, 2, 1), &closing, 10, 12)
         .unwrap();
     assert_eq!(book.credit[&2].value(), 50);
     assert_eq!(book.records.len(), 1);
@@ -239,7 +238,7 @@ fn delayed_fractional_instalment_falls_short_on_the_actual_due_day() {
     .unwrap();
     let mut wallet = Wallet(1);
     for month in 4..=6 {
-        book.pay_due(&mut wallet, date(768, month, 1)).unwrap();
+        settlement_book::pay_due(&mut book, &mut wallet, date(768, month, 1)).unwrap();
     }
     assert_eq!(wallet.0, 1);
     assert_eq!(
@@ -250,7 +249,7 @@ fn delayed_fractional_instalment_falls_short_on_the_actual_due_day() {
     );
     book = ContractBook::from_bytes(&book.to_bytes().unwrap()).unwrap();
     wallet.0 = 0;
-    book.pay_due(&mut wallet, date(768, 7, 1)).unwrap();
+    settlement_book::pay_due(&mut book, &mut wallet, date(768, 7, 1)).unwrap();
     assert_eq!(book.records[&1].directions[0].term[&resource].arrears, 1);
     assert_eq!(book.credit[&1].value(), 450);
 }

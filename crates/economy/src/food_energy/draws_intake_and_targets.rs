@@ -1070,7 +1070,8 @@ pub(crate) fn eat_kcal_with_diet(
     let intake = u128::from(requested).min(available);
     let eaten = if let Some(diet) = diet {
         let units = &next.stock;
-        let pantry: Vec<_> = rules.ready_pantry(&next.consumption.pantry_kcal).collect();
+        let pantry: Vec<_> =
+            crate::food_plan::ready_pantry(rules, &next.consumption.pantry_kcal).collect();
         diet.mix(rules, intake, units, &pantry, &diet.prepared.entries)?
     } else {
         crate::apportion_food(intake, &held).ok()?
@@ -1208,7 +1209,7 @@ impl PlaceFoodContext {
                 buildings,
                 pops: locks.free_personal_stocks(place)?,
             }),
-            locks: rules.milling_active().then(|| locks.clone()),
+            locks: crate::food_plan::milling_active(rules).then(|| locks.clone()),
         })
     }
 
@@ -1285,7 +1286,11 @@ pub fn year_projection(
         }
         (live_burn, live_burn)
     };
-    let context = match place.food_day.holds().filter(|_| rules.milling_active()) {
+    let context = match place
+        .food_day
+        .holds()
+        .filter(|_| crate::food_plan::milling_active(rules))
+    {
         Some(locks) => PlaceFoodContext::with_locks(rules, place, locks)?,
         None => PlaceFoodContext::new(rules, place)?,
     };

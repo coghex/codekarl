@@ -126,7 +126,7 @@ pub mod herd {
 
 /// The condition of animals.
 pub mod herd_condition {
-    pub use crate::herd_condition::Group;
+    pub use crate::herd_condition::{Group, herd_of_job, take_heads};
 
     /// What these animals give when they are cut up at once, by good, in whole units: the yields of their kind in their condition, and the
     /// wool that has grown on them, whatever their condition (CK-886).

@@ -2432,7 +2432,8 @@ impl<'a> GroupMarket<'a> {
         self.credit_workshops(&plan)?;
         let mut goods = plan.payments.iter().map(|leg| leg.ware.good).chain([good]);
         let food = goods.any(|good| self.rules.goods[good].food_value() > 0);
-        let food_out = (food && self.rules.milling_active()).then(|| self.food_out(&plan));
+        let food_out =
+            (food && crate::food_plan::milling_active(self.rules)).then(|| self.food_out(&plan));
 
         // 1. Debit seller for `q` units of `good`.
         let (seller_animals, seller_age) =

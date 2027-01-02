@@ -1,83 +1,14 @@
 //! Manure that herders gather from living herds, and its drying at the building (CK-739).
 
+pub use crate::method_rules::MANURE;
+use crate::state_records::herds::BUNDLE;
+#[cfg(test)]
+use crate::state_records::herds::DRYING_DAYS;
+pub use crate::state_records::herds::Drying;
 use crate::{BuildingState, BuildingType, DataError, JobPool, Rules, missing_data};
+#[cfg(test)]
+use ck_sim::Canonical;
 use ck_sim::exact_ratio::ExactRatio;
-use ck_sim::{Canonical, CanonicalError, Reader};
-
-/// The good that living herds give under their yearly rates. It keeps out cold but gives no extra comfort.
-pub const MANURE: &str = "manure";
-
-/// The parts of one bundle: a year's bundle gathered over 365 or 366 days, in thousandths of full care.
-const BUNDLE: u64 = 365 * 366 * 1000;
-
-/// Days between gathering and burning.
-const DRYING_DAYS: usize = 14;
-
-/// Manure drying at one building, in parts of a bundle.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Drying {
-    /// What each of the last fourteen days gathered, the next to be dry first. Empty when nothing dries and nothing is left over.
-    due: Vec<u64>,
-    /// Dry parts that do not yet make a bundle.
-    carry: u64,
-}
-
-impl Drying {
-    /// Whether nothing dries.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.due.is_empty() && self.carry == 0
-    }
-
-    /// One day: what was gathered fourteen days ago is dry, today's gathering starts to dry, and whole dry bundles are given out.
-    ///
-    /// # Errors
-    /// Returns an error when the dry manure overflows.
-    pub fn advance(&mut self, gathered: u64) -> Result<u64, DataError> {
-        if gathered == 0 && self.is_empty() {
-            return Ok(0);
-        }
-        self.due.resize(DRYING_DAYS, 0);
-        let ready = self
-            .carry
-            .checked_add(self.due[0])
-            .ok_or_else(|| missing_data("manure.dry".into(), "dry manure overflow"))?;
-        self.due.rotate_left(1);
-        self.due[DRYING_DAYS - 1] = gathered;
-        self.carry = ready % BUNDLE;
-        if self.carry == 0 && self.due.iter().all(|&parts| parts == 0) {
-            self.due.clear();
-        }
-        Ok(ready / BUNDLE)
-    }
-
-    /// Whether a loaded record is one that a day can leave behind.
-    pub(crate) fn valid(&self) -> bool {
-        self.is_empty()
-            || (self.due.len() == DRYING_DAYS
-                && self.carry < BUNDLE
-                && (self.carry != 0 || self.due.iter().any(|&parts| parts != 0))
-                && self
-                    .due
-                    .iter()
-                    .try_fold(self.carry, |sum, &parts| sum.checked_add(parts))
-                    .is_some())
-    }
-}
-
-impl Canonical for Drying {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        self.due.encode(out)?;
-        self.carry.encode(out)
-    }
-
-    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        Ok(Self {
-            due: Vec::<u64>::decode(input)?,
-            carry: u64::decode(input)?,
-        })
-    }
-}
 
 /// The good's index, or none where the rules have no manure.
 #[must_use]

@@ -392,7 +392,7 @@ pub(super) fn pass_on_left_assets(
         .map_err(|problem| missing_data("last_person.vehicles".into(), problem))?;
     // Who moved has taken the opened trusses and sacks along. Nobody looks after what the dead leave.
     stored_feed::throw_away(place, slot);
-    let alms = crate::food_plan::AlmsDay::of(rules, place)?;
+    let alms = crate::food_plan::alms::alms_day_of(rules, place)?;
     let mut lost = vec![0; rules.goods.len()];
     for (good, lost) in lost.iter_mut().enumerate() {
         let units = held(place, slot, good)?;

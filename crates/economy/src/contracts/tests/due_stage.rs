@@ -58,7 +58,7 @@ fn older_due_contract_takes_stock_first_and_the_newer_records_arrears() {
     assert_eq!(book.insert(contract(3)), Some(2));
     let mut wallets = Wallets(BTreeMap::from([(1, 12)]));
     assert!(
-        book.pay_due(&mut wallets, date(768, 11, 1))
+        settlement_book::pay_due(&mut book, &mut wallets, date(768, 11, 1))
             .unwrap()
             .is_empty()
     );
@@ -73,7 +73,7 @@ fn older_due_contract_takes_stock_first_and_the_newer_records_arrears() {
         }
     );
     assert!(
-        book.pay_due(&mut wallets, date(768, 11, 1))
+        settlement_book::pay_due(&mut book, &mut wallets, date(768, 11, 1))
             .unwrap()
             .is_empty()
     );
@@ -174,7 +174,7 @@ fn live_world_due_transfer_admits_a_good_without_changing_culture_ledgers() {
         .food_history
         .expected_kcal();
     assert!(
-        book.pay_due(&mut assets, date(768, 11, 1))
+        settlement_book::pay_due(&mut book, &mut assets, date(768, 11, 1))
             .unwrap()
             .is_empty()
     );

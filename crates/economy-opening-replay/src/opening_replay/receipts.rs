@@ -797,7 +797,9 @@ impl Receipts {
         let lot = (good, units);
         let shares = match cover {
             Cover::Schedule => homes.schedule.shares(rules, &day, building, takers, lot)?,
-            Cover::Need(rounds) => day.shares_in(rounds, rules, building, takers, lot, None)?,
+            Cover::Need(rounds) => {
+                crate::fuel::surplus_shares_in(&day, rounds, rules, building, takers, lot, None)?
+            }
         };
         let mut left = units;
         for (waiting, share) in self.pop_other.iter_mut().zip(shares) {
