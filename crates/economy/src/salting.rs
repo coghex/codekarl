@@ -40,7 +40,8 @@ pub fn batches_for(recipe: &Recipe, room: &Q) -> Option<Q> {
 }
 
 /// What is left of a `room` once some batches are made.
-pub(crate) fn less_batches(recipe: &Recipe, room: &Q, batches: &Q) -> Q {
+#[must_use]
+pub fn less_batches(recipe: &Recipe, room: &Q, batches: &Q) -> Q {
     pounds_a_batch(recipe).map_or_else(
         || room.clone(),
         |pounds| (room - batches * pounds).max(Q::ZERO),
@@ -152,7 +153,7 @@ impl Forecast {
 ///
 /// # Errors
 /// Refuses holds that are larger than what they hold.
-pub(crate) fn stored(
+pub fn stored(
     place: &PlaceState,
     good: usize,
     locks: &PlaceEstateLocks,
@@ -184,7 +185,8 @@ pub(crate) fn stored(
 }
 
 /// The pounds of salted meat in its open calories.
-pub(crate) fn pounds_open(rules: &Rules, good: usize, kcal: u128) -> Q {
+#[must_use]
+pub fn pounds_open(rules: &Rules, good: usize, kcal: u128) -> Q {
     match rules.goods[good].kcal {
         0 => Q::ZERO,
         of_unit => Q::from_unsigned(kcal, of_unit.into()),
@@ -225,7 +227,8 @@ pub fn room(
 }
 
 /// What is left of a place's `orders` beside the pounds that are there.
-pub(crate) fn left_of(orders: u128, there: &Q) -> Q {
+#[must_use]
+pub fn left_of(orders: u128, there: &Q) -> Q {
     (Q::from(orders) - there).max(Q::ZERO)
 }
 

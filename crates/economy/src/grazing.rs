@@ -77,7 +77,7 @@ impl GrazingAccess {
 }
 
 /// What the season and the weather leave of the ground on one day at one place.
-pub(crate) struct Pasture<'a> {
+pub struct Pasture<'a> {
     rules: &'a Rules,
     season_pm: u16,
     access: &'a GrazingAccess,
@@ -176,7 +176,11 @@ fn need(
 }
 
 impl<'a> Pasture<'a> {
-    pub(crate) fn new(
+    /// The pasture of a place in a month.
+    ///
+    /// # Errors
+    /// Returns an error for a month outside the year.
+    pub fn new(
         rules: &'a Rules,
         month: u8,
         access: &'a GrazingAccess,
@@ -287,7 +291,10 @@ impl<'a> Pasture<'a> {
     }
 
     /// What each species of `heads` animals at a building finds on the building's own ground, in days of one head.
-    pub(crate) fn at_home(
+    ///
+    /// # Errors
+    /// Returns an error for an unknown building or ground that cannot be read.
+    pub fn at_home(
         &self,
         building: &BuildingState,
         heads: &[u64],

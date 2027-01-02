@@ -1,5 +1,5 @@
 [workspace]
-members = ["apps/codekarl", "crates/economy", "crates/economy-opening", "crates/economy-switching", "crates/economy-test-support", "crates/economy-trade", "crates/economy-world", "crates/characters", "crates/gpu-metal", "crates/gpu-vulkan", "crates/input", "crates/log", "crates/lua", "crates/map", "crates/render-2d", "crates/resources", "crates/runtime", "crates/sim", "crates/window", "crates/window-cocoa", "crates/window-glfw"]
+members = ["apps/codekarl", "crates/economy", "crates/economy-opening", "crates/economy-opening-replay", "crates/economy-switching", "crates/economy-test-support", "crates/economy-trade", "crates/economy-world", "crates/characters", "crates/gpu-metal", "crates/gpu-vulkan", "crates/input", "crates/log", "crates/lua", "crates/map", "crates/render-2d", "crates/resources", "crates/runtime", "crates/sim", "crates/window", "crates/window-cocoa", "crates/window-glfw"]
 default-members = ["apps/codekarl"]
 resolver = "3"
 
@@ -45,6 +45,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.ck-economy-opening]
+opt-level = 3
+
+[profile.dev.package.ck-economy-opening-replay]
 opt-level = 3
 
 [profile.dev.package.ck-economy-switching]

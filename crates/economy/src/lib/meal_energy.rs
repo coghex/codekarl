@@ -211,7 +211,8 @@ pub(super) fn finish_noon_energy(
 }
 
 /// Whether homes burn a good a little each day: by a row of its own in the table, or by the row of a class it belongs to.
-pub(crate) fn burned_daily(rules: &Rules, good: &Good) -> bool {
+#[must_use]
+pub fn burned_daily(rules: &Rules, good: &Good) -> bool {
     rules
         .ticking_rates_million
         .keys()

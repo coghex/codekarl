@@ -930,11 +930,10 @@ pub(crate) fn line(
 }
 
 /// What a good loses a day in a building, in millionths.
-pub(crate) fn rate_in(
-    rules: &Rules,
-    building: &BuildingState,
-    good: usize,
-) -> Result<u32, DataError> {
+///
+/// # Errors
+/// Returns an error for a building or good without valid rules.
+pub fn rate_in(rules: &Rules, building: &BuildingState, good: usize) -> Result<u32, DataError> {
     let definition = rules.building_def(&building.kind).ok_or_else(fail)?;
     let item = &rules.goods[good];
     let modifier = spoilage::multiplier(&definition.spoil_pm, item).map_err(|_| fail())?;

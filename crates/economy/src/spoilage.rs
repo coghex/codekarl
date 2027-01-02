@@ -9,6 +9,7 @@ pub struct Ages(std::collections::BTreeMap<u32, u128>);
 impl Ages {
     /// Whether no good has an age.
     #[must_use]
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -20,6 +21,7 @@ impl Ages {
 
     /// The age of a good, or 0 when it has none.
     #[must_use]
+    #[inline]
     pub fn get(&self, good: u32) -> u128 {
         self.0.get(&good).copied().unwrap_or(0)
     }
@@ -70,7 +72,8 @@ impl Ages {
 }
 
 /// Move age with stock, converting the stock and its age to the destination units.
-pub(crate) fn transfer_remainders(
+#[must_use]
+pub fn transfer_remainders(
     (stock, source_age): (u64, u128),
     (destination_stock, destination_age): (u64, u128),
     moved: u64,
@@ -228,7 +231,8 @@ pub(crate) fn validate_modifiers(
 }
 
 /// Apply one day's loss, including age carried into a zero-rate holding.
-pub(crate) fn daily_loss(stock: u64, remainder: u128, rate: u32) -> Option<(u64, u128)> {
+#[must_use]
+pub fn daily_loss(stock: u64, remainder: u128, rate: u32) -> Option<(u64, u128)> {
     daily_loss_with_stack(stock, (0, 0), remainder, rate)
 }
 

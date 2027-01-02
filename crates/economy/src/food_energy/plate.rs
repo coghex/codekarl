@@ -25,7 +25,7 @@ const CALCIUM: usize = 5;
 
 /// What the rules say of every food, once for all homes.
 #[derive(Clone, Debug)]
-pub(crate) struct Foods {
+pub struct Foods {
     /// The parts that a thousandth of a nutrient's unit is counted in, so that every food's content for a calorie is whole.
     parts: u128,
     /// The nutrients in one calorie of each good, in those parts.
@@ -38,7 +38,8 @@ pub(crate) struct Foods {
 }
 
 impl Foods {
-    pub(crate) fn new(goods: &[Good]) -> Option<Self> {
+    /// The foods among the goods. None if their common measure overflows.
+    pub fn new(goods: &[Good]) -> Option<Self> {
         let parts = goods
             .iter()
             .filter(|good| good.kcal > 0)
@@ -102,13 +103,14 @@ impl Foods {
         &self.fresh
     }
 
-    pub(crate) fn fresh(&self) -> impl Iterator<Item = usize> + '_ {
+    /// The fresh foods, by their places among the goods.
+    pub fn fresh(&self) -> impl Iterator<Item = usize> + '_ {
         (0..self.fresh.len()).filter(|&good| self.fresh[good])
     }
 
     /// Puts the foods of a diet entry in the order in which they fill it: the one that keeps fewest days first, and those that keep
     /// equally long as they stand.
-    pub(crate) fn order(&self, members: &mut [usize]) {
+    pub fn order(&self, members: &mut [usize]) {
         members.sort_by_key(|&good| self.days[good].unwrap_or(u16::MAX));
     }
 
@@ -120,11 +122,11 @@ impl Foods {
 
 /// A home's needs of one day.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Needs {
+pub struct Needs {
     /// As `household_needs` gives them, in thousandths of each nutrient's unit.
-    pub(crate) amounts: [u64; 6],
+    pub amounts: [u64; 6],
     /// The sun's part of the vitamin D, in millionths.
-    pub(crate) sun: i64,
+    pub sun: i64,
 }
 
 /// The calories of each good that a home eats on one day.
@@ -135,7 +137,8 @@ pub(crate) type Plate = [u64];
 ///
 /// Each share is filled from its own foods as they stand in it, store by store. What a share cannot fill comes from the other food, in
 /// proportion to what there is of each.
-pub(crate) fn usual_plate(kcal: u64, diet: &[DietShare], stores: &[Vec<u64>]) -> Option<Vec<u64>> {
+#[must_use]
+pub fn usual_plate(kcal: u64, diet: &[DietShare], stores: &[Vec<u64>]) -> Option<Vec<u64>> {
     let goods = stores.first()?.len();
     let mut lots = Vec::new();
     for (store, foods) in stores.iter().enumerate() {
@@ -182,9 +185,11 @@ pub(crate) fn usual_plate(kcal: u64, diet: &[DietShare], stores: &[Vec<u64>]) ->
 
 /// An entry of a diet: its part of the plate, and its foods in the order in which they fill it.
 #[derive(Clone, Debug)]
-pub(crate) struct DietShare {
-    pub(crate) weight: u32,
-    pub(crate) foods: Vec<usize>,
+pub struct DietShare {
+    /// Its weight in the diet.
+    pub weight: u32,
+    /// The foods that fill it, in order.
+    pub foods: Vec<usize>,
 }
 
 /// The least that a finished plate must give of each need: all of it, or what the plate at the start gives where that is less.
@@ -200,16 +205,18 @@ struct Floors {
 
 /// A home's plate from the first pass of a meal to the last, and what is remembered of its helpings.
 #[derive(Clone, Debug)]
-pub(crate) struct HomePlate {
+pub struct HomePlate {
     /// The calories of each good.
-    pub(crate) kcal: Vec<u64>,
+    pub kcal: Vec<u64>,
     needs: Needs,
     /// What is left of the home's portion of each food of which it took a hungry helping.
     portions: BTreeMap<usize, u64>,
 }
 
 impl HomePlate {
-    pub(crate) fn new(kcal: Vec<u64>, needs: Needs) -> Self {
+    /// A plate that holds these calories of each good, for a home with these needs.
+    #[must_use]
+    pub fn new(kcal: Vec<u64>, needs: Needs) -> Self {
         Self {
             kcal,
             needs,
@@ -219,7 +226,7 @@ impl HomePlate {
 
     /// Takes the hungry helpings of the first pass. `there` holds the calories of each good that the home has or may still take, what is
     /// on its plate among them. Returns whether the plate changed.
-    pub(crate) fn hungry(&mut self, foods: &Foods, there: &[u64]) -> Option<bool> {
+    pub fn hungry(&mut self, foods: &Foods, there: &[u64]) -> Option<bool> {
         let mut offered = Vec::new();
         for good in foods.fresh() {
             let past = there[good].checked_sub(self.kcal[good])?;
@@ -234,7 +241,7 @@ impl HomePlate {
     }
 
     /// Takes the second helpings of the third pass, of what is there then. Returns whether the plate changed.
-    pub(crate) fn second(&mut self, foods: &Foods, there: &[u64]) -> Option<bool> {
+    pub fn second(&mut self, foods: &Foods, there: &[u64]) -> Option<bool> {
         let mut offered = Vec::new();
         for good in foods.fresh() {
             let past = there[good].checked_sub(self.kcal[good])?;

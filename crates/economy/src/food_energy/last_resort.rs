@@ -15,7 +15,8 @@ use ck_sim::exact_ratio::ExactRatio;
 use std::{cmp::Reverse, collections::BTreeMap};
 
 /// The kcal of unmilled grain that a home may still eat today. `eaten` is all that it has eaten, such grain included.
-pub(crate) const fn allowance(burn: u64, eaten: u64) -> u64 {
+#[must_use]
+pub const fn allowance(burn: u64, eaten: u64) -> u64 {
     (burn / 2).saturating_sub(eaten)
 }
 
@@ -32,27 +33,33 @@ pub fn emergency_half(rules: &Rules, burn: u64) -> u64 {
 
 /// Whole units of a grain that a home may open, and where they lie.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Bushels<S> {
-    pub(crate) from: S,
-    pub(crate) good: usize,
-    pub(crate) units: u64,
+pub struct Bushels<S> {
+    /// Where they lie.
+    pub from: S,
+    /// The good, by its place among the goods.
+    pub good: usize,
+    /// How many there are.
+    pub units: u64,
     /// What they lose a day where they lie, in millionths.
-    pub(crate) rate: u32,
+    pub rate: u32,
     /// Whether they are promised to a mill.
-    pub(crate) claimed: bool,
+    pub claimed: bool,
 }
 
 /// One step of a last resort: units to open, if it eats more than is open, and the kcal that it eats of the good.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Serving<S> {
-    pub(crate) good: usize,
-    pub(crate) open: Option<(S, u64)>,
-    pub(crate) kcal: u64,
+pub struct Serving<S> {
+    /// The good, by its place among the goods.
+    pub good: usize,
+    /// Where units are opened, and how many.
+    pub open: Option<(S, u64)>,
+    /// The kcal eaten.
+    pub kcal: u64,
 }
 
 /// What a home eats for its `allowance`: first of what is open, by good in kcal, and then of its bushels. Of each the good that loses most a
 /// day goes first, and what is equal in the order of the goods and of the list. What is promised to a mill is opened when nothing else is left.
-pub(crate) fn servings<S: Copy>(
+pub fn servings<S: Copy>(
     rules: &Rules,
     mut allowance: u64,
     pantry: impl Fn(usize) -> u64,

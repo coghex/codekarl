@@ -167,7 +167,7 @@ fn a_storehouses_accounts_are_carried_apart_and_counted_once() {
     assert_eq!(begun.pops[0].stock[cattle], 3);
     validate_holdings(&rules, &begun).unwrap();
     assert_eq!(
-        PlaceLedger::new(&rules, &begun).unwrap().start_stock[oats],
+        new_place_ledger(&rules, &begun).unwrap().start_stock[oats],
         12
     );
 }
@@ -294,9 +294,9 @@ fn a_year_that_began_with_other_goods_is_refused() {
     let mut local = place(&rules, 1);
     let oats = good(&rules, "oats");
     local.pops[0].stock[oats] = 5;
-    let ledger = PlaceLedger::new(&rules, &local).unwrap();
+    let ledger = new_place_ledger(&rules, &local).unwrap();
     let mut begun = vec![0; rules.goods.len()];
-    let closes = |begun: &[u64]| ledger.clone().finish_checkpoint(&rules, &local, begun);
+    let closes = |begun: &[u64]| finish_checkpoint(&mut ledger.clone(), &rules, &local, begun);
     assert!(closes(&begun).is_err());
     begun[oats] = 5;
     closes(&begun).unwrap();

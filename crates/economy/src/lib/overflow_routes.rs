@@ -39,7 +39,10 @@ pub(super) fn storehouse_accounts(buildings: &[BuildingState]) -> Vec<&Storehous
 
 /// The pops that take alms, in order: labourers, then the pops short of sixty days of food, the hungriest first.
 /// A pop's food counts its own store, its pantry and its account at every storehouse in `accounts`.
-pub(super) fn alms_order(
+///
+/// # Errors
+/// Returns an error when the people or their food overflow.
+pub fn alms_order(
     rules: &Rules,
     alms: &AlmsDay,
     pops: &[PopState],
@@ -123,26 +126,45 @@ pub(super) enum Landing {
 
 /// Units of one good on their way to a store: in the live place, at the opening's payday, or in the opening's receipts of a day.
 /// The route decides where they go; this decides what fits there and carries their age and records along.
-pub(super) trait Surplus {
+pub trait Surplus {
+    /// The rules of the game.
     fn rules(&self) -> &Rules;
+    /// The buildings of the place.
     fn buildings(&self) -> &[BuildingState];
+    /// The good, by its place among the goods.
     fn good(&self) -> usize;
     /// The units not placed yet.
     fn left(&self) -> u64;
     /// How many of the units left an ordinary building would take.
+    ///
+    /// # Errors
+    /// Returns an error for a building or stock that does not fit the rules.
     fn room(&self, building: usize) -> Result<u64, DataError>;
     /// Offer units to a building that is not a storehouse.
+    ///
+    /// # Errors
+    /// Returns an error for a building or stock that does not fit the rules.
     fn give_building(&mut self, building: usize, offered: u64) -> Result<(), DataError>;
     /// Offer everything left to a pop's account at a storehouse.
+    ///
+    /// # Errors
+    /// Returns an error for an account or stock that does not fit the rules.
     fn give_account(&mut self, building: usize, pop: usize) -> Result<(), DataError>;
     /// Offer everything left to a pop's personal store.
+    ///
+    /// # Errors
+    /// Returns an error for a store that does not fit the rules.
     fn give_pop(&mut self, pop: usize) -> Result<(), DataError>;
+    /// The homes that take alms, in order.
+    ///
+    /// # Errors
+    /// Returns an error when the people or their food overflow.
     fn alms_order(&self) -> Result<Vec<usize>, DataError>;
 }
 
 /// How far along the owner's order a pop's surplus may go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Reach {
+pub enum Reach {
     /// The pop's own stores: its buildings, its granaries and barns, and its accounts at storehouses it owns a share of.
     OwnStores,
     /// Its own stores, then its account at any other local storehouse.
@@ -152,22 +174,24 @@ pub(super) enum Reach {
 }
 
 /// Whose surplus is placed, and what the caller leaves out.
-pub(super) struct Route<'a> {
-    pub(super) giver: usize,
+pub struct Route<'a> {
+    /// The pop whose surplus it is.
+    pub giver: usize,
     /// The ownership shares of every building of the place, by building and pop.
-    pub(super) shares: &'a [Vec<u64>],
+    pub shares: &'a [Vec<u64>],
     /// A building that receives nothing at any step.
-    pub(super) left_out: Option<usize>,
+    pub left_out: Option<usize>,
     /// Pops that receive no alms, besides the giver.
-    pub(super) no_alms: &'a [usize],
+    pub no_alms: &'a [usize],
     /// Whether the giver may keep goods on account at a storehouse. A pop with nobody left may not.
-    pub(super) accounts: bool,
-    pub(super) reach: Reach,
+    pub accounts: bool,
+    /// How far the surplus may go.
+    pub reach: Reach,
 }
 
 /// What a route placed. The rest is still with the surplus.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Placed {
+pub struct Placed {
     /// Units in the pop's own stores.
     pub(super) own: u64,
     /// Units placed after its own stores.
@@ -177,10 +201,10 @@ pub(super) struct Placed {
 /// Place what a pop's personal store cannot hold, in the owner's order (nobles-food r196, CK-661): the ordinary buildings it owns
 /// by its shares, its granaries, its barns, its accounts at its own storehouses, a voucher at another storehouse, its workplaces if
 /// it owns no building, the local religious buildings, then alms.
-pub(super) fn place_surplus(
-    goods: &mut impl Surplus,
-    route: &Route<'_>,
-) -> Result<Placed, DataError> {
+///
+/// # Errors
+/// Returns an error when a store on the way cannot be read or take its part.
+pub fn place_surplus(goods: &mut impl Surplus, route: &Route<'_>) -> Result<Placed, DataError> {
     let offered = goods.left();
     if offered == 0 {
         return Ok(Placed::default());
@@ -263,7 +287,10 @@ fn has_use(rules: &Rules, building: &BuildingState, good: usize) -> Result<bool,
 /// How much of `offered` surplus may enter the building at all, before its caps. What a workshop only uses enters only the room that its
 /// own products do not need: its store without the room for two months of its make (CK-821). Goods outside take no room. `stock` is
 /// what counts as standing in the building.
-pub(crate) fn open_to_surplus(
+///
+/// # Errors
+/// Returns an error for a building or stock that does not fit the rules.
+pub fn open_to_surplus(
     rules: &Rules,
     building: &BuildingState,
     stock: &[u64],
@@ -299,7 +326,10 @@ pub(crate) fn open_to_surplus(
 }
 
 /// The last two steps: the local religious buildings by their levels, then alms.
-pub(super) fn give_away(
+///
+/// # Errors
+/// Returns an error when a store on the way cannot be read or take its part.
+pub fn give_away(
     goods: &mut impl Surplus,
     left_out: Option<usize>,
     giver: Option<usize>,
@@ -605,21 +635,35 @@ impl Surplus for LiveSurplus<'_> {
 }
 
 /// What each store of a place still takes of one good. Reading it changes nothing.
-pub(super) trait Rooms {
+pub trait Rooms {
+    /// The rules of the game.
     fn rules(&self) -> &Rules;
+    /// The buildings of the place.
     fn buildings(&self) -> &[BuildingState];
     /// The room of a home's own store.
+    ///
+    /// # Errors
+    /// Returns an error for a store that does not fit the rules.
     fn home(&self, pop: usize) -> Result<u64, DataError>;
     /// The room of a building that is not a storehouse.
+    ///
+    /// # Errors
+    /// Returns an error for a building that does not fit the rules.
     fn building(&self, index: usize) -> Result<u64, DataError>;
     /// The room of a storehouse for a home's account, or for its common stock.
+    ///
+    /// # Errors
+    /// Returns an error for a storehouse or account that does not fit the rules.
     fn storehouse(&self, index: usize, account: Option<usize>) -> Result<u64, DataError>;
     /// The homes that take alms, in order, each with what it is `given` beside what it has.
+    ///
+    /// # Errors
+    /// Returns an error when the people or their food overflow.
     fn alms_order(&self, given: &StorehouseAccounts) -> Result<Vec<usize>, DataError>;
 }
 
 /// A surplus that is only reckoned (CK-822): it goes the way of a real one, and each store's room is counted down as it is offered.
-pub(super) struct Reckoned<'a, R> {
+pub struct Reckoned<'a, R> {
     rooms: &'a R,
     good: usize,
     left: u64,
@@ -630,7 +674,8 @@ pub(super) struct Reckoned<'a, R> {
 }
 
 impl<'a, R: Rooms> Reckoned<'a, R> {
-    pub(super) fn new(rooms: &'a R, good: usize, units: u64) -> Self {
+    /// These units of a good, with no room used yet.
+    pub fn new(rooms: &'a R, good: usize, units: u64) -> Self {
         Self {
             rooms,
             good,
@@ -654,7 +699,7 @@ impl<'a, R: Rooms> Reckoned<'a, R> {
     }
 
     /// Units that a building's store takes before the owners' order begins.
-    pub(super) fn taken_by(&mut self, building: usize, units: u64) {
+    pub fn taken_by(&mut self, building: usize, units: u64) {
         let units = units.min(self.left);
         *self.stores.entry(building).or_default() += units;
         self.left -= units;
@@ -689,11 +734,10 @@ impl<'a, R: Rooms> Reckoned<'a, R> {
 
     /// Send what is left the way of a building's own output past its store: to its owners by their shares, then to the common steps.
     /// An ownerless building's goes as alms and to the common stock. Returns the units that find no room.
-    pub(super) fn past_store(
-        mut self,
-        source: usize,
-        shares: &[Vec<u64>],
-    ) -> Result<u64, DataError> {
+    ///
+    /// # Errors
+    /// Returns an error for invalid owners or a store on the way that cannot be read.
+    pub fn past_store(mut self, source: usize, shares: &[Vec<u64>]) -> Result<u64, DataError> {
         if shares[source].iter().all(|share| *share == 0) {
             for pop in self.rooms.alms_order(&self.given)? {
                 self.give_pop(pop)?;
@@ -1107,14 +1151,16 @@ pub fn route_daily_recipe(
 }
 
 /// The storehouses of a place, in building order. A home may have an account in each of them.
-pub(super) fn storehouses(buildings: &[BuildingState]) -> impl Iterator<Item = usize> + use<> {
+pub fn storehouses(buildings: &[BuildingState]) -> impl Iterator<Item = usize> + use<> {
     let found: Vec<_> = (0..buildings.len())
         .filter(|&index| buildings[index].storehouse_accounts.is_some())
         .collect();
     found.into_iter()
 }
 
-pub(super) fn needs_draw_order(buildings: &[BuildingState]) -> Vec<usize> {
+/// The buildings of a place in the order in which a home draws from them: ordinary ones, then barns, then granaries.
+#[must_use]
+pub fn needs_draw_order(buildings: &[BuildingState]) -> Vec<usize> {
     let mut order = (0..buildings.len()).collect::<Vec<_>>();
     order.sort_by_key(|&index| {
         let building = &buildings[index];

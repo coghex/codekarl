@@ -133,7 +133,11 @@ pub(super) fn satisfaction_adjusted(
     baseline.clamp(-100, 100)
 }
 
-pub(super) fn apportion_food(total: u128, monastery: &[u128]) -> Result<Vec<u128>, DataError> {
+/// Divide `total` over the amounts held, in proportion to them.
+///
+/// # Errors
+/// Returns an error when `total` is more than is held, or a number overflows.
+pub fn apportion_food(total: u128, monastery: &[u128]) -> Result<Vec<u128>, DataError> {
     let sum = monastery
         .iter()
         .try_fold(0_u128, |sum, amount| sum.checked_add(*amount))

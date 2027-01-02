@@ -596,7 +596,8 @@ pub(crate) fn plan_without_keeping(
 }
 
 /// Whether there is any food that keeps among these units.
-pub(crate) fn holds_lasting_food(rules: &Rules, units: &[u64]) -> bool {
+#[must_use]
+pub fn holds_lasting_food(rules: &Rules, units: &[u64]) -> bool {
     let mut held = rules.goods.iter().zip(units);
     held.any(|(good, &units)| units > 0 && is_lasting_food(good))
 }
@@ -607,7 +608,10 @@ fn is_lasting_food(good: &crate::Good) -> bool {
 
 /// The whole units of food that keeps which the building's plan for the year gives to its recipes, before anything goes to its upkeep
 /// (CK-795). `building` is the place's, as it stands or without what is held in it.
-pub(crate) fn recipe_food(
+///
+/// # Errors
+/// Returns an error when the building's plan for the year cannot be made.
+pub fn recipe_food(
     rules: &Rules,
     place: &crate::PlaceState,
     building: &crate::BuildingState,

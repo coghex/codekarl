@@ -351,13 +351,13 @@ fn hungry<'a>(
 /// What each building's animals may find on common ground on a day of each month in the year before the start, by building and
 /// species. It was shared once among all places by what their opening herds lack in that month, and nobody takes over what
 /// another leaves.
-pub(crate) type Year = Vec<Vec<Vec<ExactRatio>>>;
+pub type Year = Vec<Vec<Vec<ExactRatio>>>;
 
 /// Share the common ground of each month of the year before `start` among the places as the opening has them.
 ///
 /// # Errors
 /// Returns an error for levels, species or owners that do not fit the rules.
-pub(crate) fn year_before(
+pub fn year_before(
     rules: &Rules,
     places: &[PlaceState],
     lands: &BTreeMap<String, LandCounts>,

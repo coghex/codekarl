@@ -5,7 +5,7 @@ use ck_sim::exact_ratio::ExactRatio;
 use ck_sim::{Canonical, CanonicalError, Reader};
 
 /// The good that living herds give under their yearly rates. It keeps out cold but gives no extra comfort.
-pub(crate) const MANURE: &str = "manure";
+pub const MANURE: &str = "manure";
 
 /// The parts of one bundle: a year's bundle gathered over 365 or 366 days, in thousandths of full care.
 const BUNDLE: u64 = 365 * 366 * 1000;
@@ -30,7 +30,10 @@ impl Drying {
     }
 
     /// One day: what was gathered fourteen days ago is dry, today's gathering starts to dry, and whole dry bundles are given out.
-    pub(crate) fn advance(&mut self, gathered: u64) -> Result<u64, DataError> {
+    ///
+    /// # Errors
+    /// Returns an error when the dry manure overflows.
+    pub fn advance(&mut self, gathered: u64) -> Result<u64, DataError> {
         if gathered == 0 && self.is_empty() {
             return Ok(0);
         }
@@ -77,7 +80,8 @@ impl Canonical for Drying {
 }
 
 /// The good's index, or none where the rules have no manure.
-pub(crate) fn good(rules: &Rules) -> Option<usize> {
+#[must_use]
+pub fn good(rules: &Rules) -> Option<usize> {
     rules.goods.iter().position(|good| good.id == MANURE)
 }
 
@@ -86,7 +90,7 @@ pub(crate) fn good(rules: &Rules) -> Option<usize> {
 ///
 /// # Errors
 /// Returns an error for invalid levels, pools or an overflowing amount.
-pub(crate) fn yearly_milli(
+pub fn yearly_milli(
     rules: &Rules,
     definition: &BuildingType,
     building: &BuildingState,
@@ -136,7 +140,8 @@ pub(crate) fn yearly_milli(
 }
 
 /// Whether a building can gather anything today: it stands with an owner and holds animals of a species with a rate.
-pub(crate) fn may_gather(rules: &Rules, building: &BuildingState) -> bool {
+#[must_use]
+pub fn may_gather(rules: &Rules, building: &BuildingState) -> bool {
     !building.abandoned
         && rules
             .herd_species
@@ -146,7 +151,10 @@ pub(crate) fn may_gather(rules: &Rules, building: &BuildingState) -> bool {
 }
 
 /// One day's parts of a yearly amount in thousandths of a bundle.
-pub(crate) fn day_parts(yearly_milli: u64, year_days: u64) -> Result<u64, DataError> {
+///
+/// # Errors
+/// Returns an error for a year without days or an overflow.
+pub fn day_parts(yearly_milli: u64, year_days: u64) -> Result<u64, DataError> {
     if !matches!(year_days, 365 | 366) {
         return Err(missing_data("manure.gathered".into(), "invalid year"));
     }

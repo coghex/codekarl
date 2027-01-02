@@ -20,6 +20,10 @@ use super::{
 };
 
 #[cfg(any(test, feature = "test-fixtures"))]
+pub mod boat_camp;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod evening_keeping;
+#[cfg(any(test, feature = "test-fixtures"))]
 pub mod expeditions;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod fee_state;
@@ -27,6 +31,8 @@ pub mod fee_state;
 mod ground;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use ground::{oats_only, pasture_and_bog, rules_without_farm_upkeep, two_fields};
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod home_fuel;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod islands;
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -37,6 +43,8 @@ pub mod live_day;
 pub mod nobles;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod noon_places;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod owner_order;
 #[cfg(any(test, feature = "test-fixtures"))]
 mod placement;
 #[cfg(any(test, feature = "test-fixtures"))]

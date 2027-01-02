@@ -229,13 +229,9 @@ impl Default for Condition {
 
 /// What a group eats on a day, as shares of its need in thousandths.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[expect(
-    clippy::struct_field_names,
-    reason = "The names are those of the saved condition, in the same unit."
-)]
-pub(crate) struct Meal {
+pub struct Meal {
     /// All that it eats.
-    pub(crate) fed_pm: u16,
+    pub fed_pm: u16,
     /// What of it comes from common ground.
     pub(crate) common_pm: u16,
     /// What of it comes out of the stores.
@@ -245,7 +241,8 @@ pub(crate) struct Meal {
 impl Meal {
     /// The meal of so many heads on grass of their own, on common ground and out of the stores, all in days of one head. They eat their
     /// own grass first, and what is stored last.
-    pub(crate) fn of(
+    #[must_use]
+    pub fn of(
         heads: u64,
         own: &ExactRatio,
         common: Option<&ExactRatio>,
@@ -280,12 +277,10 @@ impl Condition {
     ///
     /// # Errors
     /// Returns an error for a share above the whole or an overflowing count.
-    pub(crate) fn feed(
-        &mut self,
-        heads: u64,
-        meal: impl Into<Meal>,
-        on: u32,
-    ) -> Result<u64, DataError> {
+    ///
+    /// # Panics
+    /// Panics if points held between nothing and full do not fit, which they always do.
+    pub fn feed(&mut self, heads: u64, meal: impl Into<Meal>, on: u32) -> Result<u64, DataError> {
         let Meal {
             fed_pm,
             common_pm,
@@ -400,6 +395,7 @@ impl std::fmt::Debug for Conditions {
 impl Conditions {
     /// How the group of a species stands.
     #[must_use]
+    #[inline]
     pub fn of(&self, species: usize) -> Condition {
         self.0.get(species).copied().unwrap_or_default()
     }
@@ -452,7 +448,9 @@ impl Conditions {
         }
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    /// Whether no group has a record.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
@@ -893,7 +891,8 @@ fn is_day(number: u32) -> bool {
 }
 
 /// A day as one number that grows with time.
-pub(crate) fn day_number(date: ck_sim::Date) -> u32 {
+#[must_use]
+pub fn day_number(date: ck_sim::Date) -> u32 {
     (u32::from(date.year) * 100 + u32::from(date.month)) * 100 + u32::from(date.day)
 }
 

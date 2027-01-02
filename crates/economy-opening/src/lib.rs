@@ -44,6 +44,8 @@ use ck_economy::internal::{
     update_daily_prices_at,
 };
 #[cfg(test)]
+use ck_economy_opening_replay::OPENING_STOCKS_RULE_VERSION;
+#[cfg(test)]
 use ck_economy_test_support as fixtures;
 
 #[doc(hidden)]
@@ -94,8 +96,8 @@ mod good_market {
     pub(crate) use ck_economy::good_market::*;
 }
 mod opening_replay {
-    pub(crate) use ck_economy::internal::opening::opening_replay::*;
-    pub(crate) use ck_economy::opening_replay::*;
+    pub(crate) use ck_economy_opening_replay::internal::*;
+    pub(crate) use ck_economy_opening_replay::*;
 }
 mod place_hiring {
     pub(crate) use ck_economy::internal::opening::place_hiring::*;

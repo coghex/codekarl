@@ -22,7 +22,7 @@ use crate::{
 pub(crate) type Free<'a> = &'a dyn Fn(GrainPlace, usize, usize) -> u64;
 
 /// Feed that is set aside for the hungry animals of a place.
-pub(crate) struct Reserved {
+pub struct Reserved {
     table: Table,
     eaters: Vec<Eater>,
     lots: Vec<Lot>,
@@ -37,11 +37,11 @@ pub(crate) struct Reserved {
 
 /// What the animals of a place have eaten from the stores.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Used {
+pub struct Used {
     /// By home and species, in days of one head.
-    pub(crate) meals: Vec<(Home, usize, ExactRatio)>,
+    pub meals: Vec<(Home, usize, ExactRatio)>,
     /// The whole units opened, by good.
-    pub(crate) opened: Vec<u64>,
+    pub opened: Vec<u64>,
 }
 
 /// What a place has free of each good but grain when `view` is the place without all that is held: what its buildings have past their
@@ -69,7 +69,10 @@ pub(crate) fn live_free(
 }
 
 /// Whether any feed lies in the place, whole or open, that an animal could eat.
-pub(crate) fn any(rules: &Rules, place: &PlaceState) -> Result<bool, DataError> {
+///
+/// # Errors
+/// Returns an error when the rules for feed are invalid.
+pub fn any(rules: &Rules, place: &PlaceState) -> Result<bool, DataError> {
     let table = rules.animal_feed.table(rules)?;
     Ok(table.is_some_and(|table| any_feed(place, &table)))
 }
@@ -97,7 +100,10 @@ fn any_feed(place: &PlaceState, table: &Table) -> bool {
 ///
 /// `place` has nothing that is held for another use. Its `free` units count for every feed but grain. Of grain only what the homes' own
 /// plans leave free is offered, and only if it is `with_grain`.
-pub(crate) fn reserve(
+///
+/// # Errors
+/// Returns an error for invalid rules for feed, owners or stock, or an overflow.
+pub fn reserve(
     rules: &Rules,
     place: &PlaceState,
     eaters: Vec<Eater>,
@@ -357,7 +363,7 @@ impl Reserved {
     /// Let the animals that are there by now eat of what was set aside for them, and take it out of the stores: what is open first, and
     /// then no more whole units than it needs. What they do not eat was never taken. `heads` counts a group, and `take` takes opened
     /// units of a good off the stock of a building that belongs to its owners together.
-    pub(crate) fn eat(
+    pub fn eat(
         self,
         rules: &Rules,
         place: &mut PlaceState,

@@ -13,7 +13,7 @@ use ck_sim::exact_ratio::ExactRatio;
 
 /// The hour of the day at which stock-backed recipes are planned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Hour {
+pub enum Hour {
     /// The morning's plan and the pass after the market: every recipe but the keeping ones.
     Noon,
     /// After supper: the keeping recipes alone.
@@ -21,7 +21,9 @@ pub(crate) enum Hour {
 }
 
 impl Hour {
-    pub(crate) fn works(self, rules: &Rules, recipe: &Recipe) -> bool {
+    /// Whether a recipe belongs to this hour: the keeping of fresh food to the evening, all else to the day.
+    #[must_use]
+    pub fn works(self, rules: &Rules, recipe: &Recipe) -> bool {
         is_keeping(rules, recipe) == (self == Self::Evening)
     }
 }
@@ -48,7 +50,8 @@ pub fn is_keeping(rules: &Rules, recipe: &Recipe) -> bool {
 }
 
 /// The kept food that a keeping recipe makes, worth most in one batch at base prices, and its thousandths a batch.
-pub(crate) fn keeping_main_good(rules: &Rules, recipe: &Recipe) -> Option<(usize, u64)> {
+#[must_use]
+pub fn keeping_main_good(rules: &Rules, recipe: &Recipe) -> Option<(usize, u64)> {
     workshop_store::best_output(rules, recipe, |good| good.kcal > 0 && !is_fresh(good))
 }
 
@@ -58,15 +61,18 @@ const PLANS_AGAIN: usize = 4;
 /// Plans a batch anew until it finds room. `room` tells what it must be cut to, if it does not fit, with or without the room of the fresh
 /// food that it opens.
 ///
-/// A smaller batch opens less, so its room is counted again. One that still does not fit after [`PLANS_AGAIN`] plans is cut to the room that
+/// A smaller batch opens less, so its room is counted again. One that still does not fit after `PLANS_AGAIN` plans is cut to the room that
 /// is free without what it opens. That always fits.
-pub(crate) fn plan_to_fit<P, W>(
+///
+/// # Errors
+/// Returns an error when `room` or `again` does.
+pub fn plan_to_fit<P, W>(
     mut plan: P,
     mut room: impl FnMut(&P, bool) -> Result<Option<W>, DataError>,
     again: impl Fn(&W) -> Result<P, DataError>,
 ) -> Result<P, DataError> {
     let again = |cut: &W| {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-fixtures"))]
         PLANNED_AGAIN.with(|plans| plans.set(plans.get() + 1));
         again(cut)
     };
@@ -84,7 +90,7 @@ pub(crate) fn plan_to_fit<P, W>(
     Ok(plan)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 std::thread_local! {
     /// How often this thread has planned a batch again.
     pub(crate) static PLANNED_AGAIN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -270,7 +276,9 @@ impl<'a> Keeper<'a> {
     }
 }
 
-pub(crate) fn has_keeping(rules: &Rules, method: &Method) -> bool {
+/// Whether a recipe of this method turns fresh food into food that keeps.
+#[must_use]
+pub fn has_keeping(rules: &Rules, method: &Method) -> bool {
     method
         .recipes
         .iter()
@@ -278,7 +286,8 @@ pub(crate) fn has_keeping(rules: &Rules, method: &Method) -> bool {
 }
 
 /// Food that keeps for fewer than thirty days.
-pub(crate) fn is_fresh(good: &Good) -> bool {
+#[must_use]
+pub fn is_fresh(good: &Good) -> bool {
     good.kcal > 0
         && matches!(spoilage::keep_days(good.spoil_ppm), Some(Some(days)) if days < KEEPS_DAYS)
 }

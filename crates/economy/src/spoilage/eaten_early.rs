@@ -10,26 +10,33 @@ use std::collections::BTreeMap;
 
 /// Units of a good that were opened in the evening, and the spoilage age that went with them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Opened {
-    pub(crate) units: u64,
+pub struct Opened {
+    pub units: u64,
     pub(crate) age: u128,
 }
 
 /// What was opened of a building's own fresh food since the last pass of spoilage, by good. It is no stock: it has no worth and takes no
 /// room.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct EatenEarly(BTreeMap<u32, Opened>);
+pub struct EatenEarly(BTreeMap<u32, Opened>);
 
 impl EatenEarly {
-    pub(crate) fn is_empty(&self) -> bool {
+    /// Whether nothing was opened.
+    #[must_use]
+    #[inline]
+    pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
-    pub(crate) fn get(&self, good: u32) -> Opened {
+    /// What was opened of a good. Nothing if there is no record of it.
+    #[inline]
+    #[must_use]
+    pub fn get(&self, good: u32) -> Opened {
         self.0.get(&good).copied().unwrap_or_default()
     }
 
-    pub(crate) fn add(&mut self, good: u32, units: u64, age: u128) -> Option<()> {
+    /// Add units of a good and their age. None if a sum overflows, which leaves the record as it was.
+    pub fn add(&mut self, good: u32, units: u64, age: u128) -> Option<()> {
         if units > 0 {
             let opened = self.get(good);
             let opened = Opened {
@@ -58,18 +65,20 @@ impl Opened {
 
 /// One pass of spoilage over a building's own units of a good.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct NightLoss {
-    /// The units that lay there with those that were eaten early, and the loss that is reckoned on them.
-    pub(crate) whole: u64,
-    pub(crate) reckoned: u64,
+pub struct NightLoss {
+    /// The units that lay there with those that were eaten early.
+    pub whole: u64,
+    /// The loss that is reckoned on them.
+    pub reckoned: u64,
     /// The units that leave the store now.
-    pub(crate) lost: u64,
+    pub lost: u64,
     /// The age of what is left.
-    pub(crate) age: u128,
+    pub age: u128,
 }
 
 /// The loss of `stock` units of this age beside what was eaten early of them. `pile` belongs to both together.
-pub(crate) fn night_loss(
+#[must_use]
+pub fn night_loss(
     stock: u64,
     pile: (u64, u32),
     age: u128,

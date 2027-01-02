@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// The class of goods that lamps burn.
-pub(crate) const LIGHT: &str = "light";
+pub const LIGHT: &str = "light";
 
 /// The people of a choir that one lamp more is lit for.
 const PEOPLE_PER_LAMP: u64 = 25;
@@ -74,7 +74,10 @@ pub fn lamps(rules: &Rules, place: &PlaceState) -> Result<BTreeMap<usize, u64>, 
 }
 
 /// The light that lamps take on a day of the month.
-pub(crate) fn day_need(lamps: u64, month: u8) -> Result<u64, DataError> {
+///
+/// # Errors
+/// Returns an error when the light overflows.
+pub fn day_need(lamps: u64, month: u8) -> Result<u64, DataError> {
     let each = if (4..=9).contains(&month) {
         SUMMER
     } else {
@@ -142,7 +145,10 @@ pub(crate) fn kept(
 
 /// What every church of the place keeps for its month, by building and then by good. `free` gives the units of a good in a building that
 /// nothing else has spoken for.
-pub(crate) fn kept_by_building(
+///
+/// # Errors
+/// Returns an error for lamps or a store that cannot be read.
+pub fn kept_by_building(
     rules: &Rules,
     place: &PlaceState,
     year: u16,
@@ -307,7 +313,10 @@ pub(crate) fn burn(
 
 /// Opens whole units of light in the order they burn until `balance` reaches `need` or nothing is free: the balance then, and the units
 /// opened by good.
-pub(crate) fn open(
+///
+/// # Errors
+/// Returns an error when the light overflows.
+pub fn open(
     rules: &Rules,
     prices: &[u64],
     mut balance: u64,

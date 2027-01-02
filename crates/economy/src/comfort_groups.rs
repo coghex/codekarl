@@ -24,7 +24,7 @@ pub(crate) const TIERS: [Tier; 2] = [
 ];
 
 /// The classes in a tier's list: its keys that are no goods.
-pub(crate) fn classes<'a>(
+pub fn classes<'a>(
     rules: &'a Rules,
     profile: &'a BTreeMap<String, u16>,
 ) -> impl Iterator<Item = (&'a String, u16)> {
@@ -87,7 +87,7 @@ impl ComfortGroup {
     }
 
     /// What the household holds of the class: its home and its own storehouse account, locked units included.
-    pub(crate) fn held(&self, place: &PlaceState, pop: usize) -> Result<u128, DataError> {
+    pub fn held(&self, place: &PlaceState, pop: usize) -> Result<u128, DataError> {
         self.members
             .iter()
             .try_fold(0_u128, |sum, &(good, supply)| {
@@ -99,7 +99,7 @@ impl ComfortGroup {
     }
 
     /// The first `near_pm` thousandths of the store.
-    pub(crate) fn near(&self, near_pm: u16) -> Result<u128, DataError> {
+    pub fn near(&self, near_pm: u16) -> Result<u128, DataError> {
         Ok(self
             .store
             .checked_mul(u128::from(near_pm))

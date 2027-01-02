@@ -82,7 +82,8 @@ pub(crate) fn made_room_ml(rules: &Rules, building: &BuildingState) -> Result<u1
 }
 
 /// The recipe's output worth most in one batch at base prices; a tie goes to the earlier good in the rules.
-pub(crate) fn main_good(rules: &Rules, recipe: &Recipe) -> Option<(usize, u64)> {
+#[must_use]
+pub fn main_good(rules: &Rules, recipe: &Recipe) -> Option<(usize, u64)> {
     best_output(rules, recipe, |_| true)
 }
 

@@ -159,7 +159,10 @@ pub fn receipt_capacity_ml(rules: &Rules, building: &BuildingState) -> Result<u1
 }
 
 /// The same with the room that opened feed takes today. Only this part of it may be remembered for another day.
-pub(super) fn kept_capacity_ml(rules: &Rules, building: &BuildingState) -> Result<u128, DataError> {
+///
+/// # Errors
+/// Returns an error for a building without valid rules or an overflow.
+pub fn kept_capacity_ml(rules: &Rules, building: &BuildingState) -> Result<u128, DataError> {
     let capacity = store_capacity_ml(rules, building)?;
     let places = match building.kind.as_str() {
         "barn" => u64::from(building.levels),
@@ -238,7 +241,10 @@ pub fn building_target_cap(
 }
 
 /// The same cap in the year before the start, where no recipe has a target for fresh food (CK-775).
-pub(crate) fn replayed_target_cap(
+///
+/// # Errors
+/// Returns an error for a building or good without valid rules.
+pub fn replayed_target_cap(
     rules: &Rules,
     building: &BuildingState,
     good: usize,
@@ -555,7 +561,11 @@ pub fn building_good_cap(
     building_good_cap_with_caps(rules, building, good_index, &LiveCaps)
 }
 
-pub(super) fn building_good_cap_with_caps(
+/// The most of a good that a building stores, with its limits read through `caps`.
+///
+/// # Errors
+/// Returns an error when the good or the building does not fit the rules, or a number overflows.
+pub fn building_good_cap_with_caps(
     rules: &Rules,
     building: &BuildingState,
     good_index: usize,
@@ -613,7 +623,10 @@ pub(super) fn building_good_cap_with_caps(
 ///
 /// It is the part above the building's limit of the day, read from the stock whenever it is needed. A good without a rate of its
 /// own has no stack, nor has a building without a standing level that makes the good.
-pub(super) fn open_stack(
+///
+/// # Errors
+/// Returns an error for a building without valid rules or an overflow.
+pub fn open_stack(
     rules: &Rules,
     building: &BuildingState,
     good_index: usize,

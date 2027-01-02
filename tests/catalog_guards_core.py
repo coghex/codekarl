@@ -693,7 +693,14 @@ GUARDS_CORE: tuple[Guard, ...] = (
             "economy.core",
             ("assets/game/economy.toml",),
         )
-        for topic in ("fee_state", "production", "synthetic")
+        for topic in (
+            "boat_camp",
+            "fee_state",
+            "home_fuel",
+            "owner_order",
+            "production",
+            "synthetic",
+        )
     ),
     # CK-914: the opening's own cases of iron and smithies start from the shipped rules and Ireland.
     *(

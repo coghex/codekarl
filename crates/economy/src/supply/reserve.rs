@@ -14,7 +14,7 @@ use super::{
 
 /// The whole units one building keeps back, by the group or purpose that keeps them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Reserve {
+pub struct Reserve {
     /// Units by good for each method whose recipes are reserved for, in method order. A method with one goods or class recipe
     /// is a group of one.
     pub recipes: Vec<(usize, Vec<u64>)>,
@@ -25,7 +25,7 @@ pub(crate) struct Reserve {
 
 impl Reserve {
     /// This reserve with the units of every good that gives heat taken from `other`, a reserve of the same building.
-    pub(crate) fn with_fuels_of(self, rules: &Rules, other: Self) -> Self {
+    pub fn with_fuels_of(self, rules: &Rules, other: Self) -> Self {
         let merge = |mine: Vec<(usize, Vec<u64>)>, others: Vec<(usize, Vec<u64>)>| {
             let mut rows: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
             for (from, fuel) in [(mine, false), (others, true)] {
@@ -50,7 +50,10 @@ impl Reserve {
 
 /// The standing building's annual upkeep and repair purposes, excluding containers.
 /// Uses the planner's ordered upkeep list and treats historical year zero as year one.
-pub(crate) fn upkeep_purposes(
+///
+/// # Errors
+/// Returns an error for an unknown building or a plan that cannot be made.
+pub fn upkeep_purposes(
     rules: &Rules,
     building: &crate::BuildingState,
     year: u16,
@@ -141,7 +144,7 @@ fn taken(before: &[u64], stock: &[u64]) -> Option<Vec<u64>> {
 ///
 /// # Errors
 /// Returns an error for invalid rules, records, prices or dimensions.
-pub(crate) fn thirty_day_reserve(
+pub fn thirty_day_reserve(
     rules: &Rules,
     building: &crate::BuildingState,
     year: u16,
@@ -246,7 +249,7 @@ fn reserve_with(
 
 /// The month of materials a craft workshop keeps for its own work (CK-658).
 #[derive(Clone, Debug, Default)]
-pub(crate) struct WorkshopMonth {
+pub struct WorkshopMonth {
     /// Units of its stock that belong to the month, by good, the cheapest of a class first.
     pub kept: Vec<u64>,
     /// What the month still lacks of each material.
@@ -262,7 +265,7 @@ struct Lack {
 
 impl WorkshopMonth {
     /// The most units of `good` the month still takes. A material that several goods serve is one lack for all of them.
-    pub(crate) fn room(&self, good: usize) -> Result<u64, DataError> {
+    pub fn room(&self, good: usize) -> Result<u64, DataError> {
         units_lacking(&self.lacks, good)
     }
 
@@ -296,7 +299,7 @@ fn units_lacking(lacks: &[Lack], good: usize) -> Result<u64, DataError> {
 
 /// What a craft workshop still takes in the year replayed before the start, from one walk over its stock (CK-684).
 #[derive(Clone, Debug)]
-pub(crate) struct WorkshopLacks {
+pub struct WorkshopLacks {
     /// What its month of work still lacks. Iron ore is counted for the year.
     pub month: WorkshopMonth,
     /// What its other purposes still lack for the year: upkeep, tools, containers and rope.
@@ -305,7 +308,7 @@ pub(crate) struct WorkshopLacks {
 
 impl WorkshopLacks {
     /// The most units of `good` that both parts together still take.
-    pub(crate) fn room(&self, good: usize) -> Result<u64, DataError> {
+    pub fn room(&self, good: usize) -> Result<u64, DataError> {
         self.month
             .room(good)?
             .checked_add(units_lacking(&self.other, good)?)
@@ -315,7 +318,7 @@ impl WorkshopLacks {
 
 /// What a craft workshop needs in a year, whatever it holds: the part of the month's walk that a caller may keep.
 #[derive(Debug)]
-pub(crate) struct YearlyNeeds {
+pub struct YearlyNeeds {
     recipes: Vec<Purpose>,
     groups: Vec<group::Group>,
     upkeep: Vec<Purpose>,
@@ -346,7 +349,7 @@ impl YearlyNeeds {
     ///
     /// # Errors
     /// Returns an error for invalid rules, records or prices.
-    pub(crate) fn with_a_year_of_ore(
+    pub fn with_a_year_of_ore(
         rules: &Rules,
         building: &crate::BuildingState,
         year: u16,
@@ -379,7 +382,7 @@ fn definition<'a>(
 ///
 /// # Errors
 /// Returns an error for invalid rules, records, prices or dimensions.
-pub(crate) fn workshop_month(
+pub fn workshop_month(
     rules: &Rules,
     building: &crate::BuildingState,
     year: u16,
@@ -394,7 +397,7 @@ pub(crate) fn workshop_month(
 ///
 /// # Errors
 /// Returns an error for invalid rules, records, prices or dimensions.
-pub(crate) fn workshop_lacks(
+pub fn workshop_lacks(
     rules: &Rules,
     building: &crate::BuildingState,
     needs: &YearlyNeeds,
@@ -464,7 +467,7 @@ pub(super) fn month_and_containers(
 ///
 /// # Errors
 /// Returns an error for invalid rules, records, prices or dimensions.
-pub(crate) fn craft_lacks(
+pub fn craft_lacks(
     rules: &Rules,
     (building, method): (&crate::BuildingState, usize),
     year: u16,
@@ -496,7 +499,7 @@ pub(crate) fn craft_lacks(
 ///
 /// # Errors
 /// Returns an error for invalid rules, records, prices or dimensions.
-pub(crate) fn boats_and_repairs_lack(
+pub fn boats_and_repairs_lack(
     rules: &Rules,
     building: &crate::BuildingState,
     year: u16,

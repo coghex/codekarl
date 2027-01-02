@@ -35,7 +35,7 @@ fn checkpoint_provenance_limits_imports_to_twenty_or_nothing() {
         ..Household::default()
     };
     for (produced, expected) in [(100, 20), (0, 0)] {
-        let mut ledger = PlaceLedger::new(&rules, &maker).unwrap();
+        let mut ledger = new_place_ledger(&rules, &maker).unwrap();
         ledger.gross_produced[oats] = produced;
         ledger.gross_raw[oats] = produced;
         let mut held = maker.clone();
