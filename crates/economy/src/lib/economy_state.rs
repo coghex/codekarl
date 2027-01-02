@@ -257,3 +257,11 @@ pub fn allocate_pop_id(next: &mut u64) -> Result<u64, DataError> {
         .ok_or_else(|| missing_data("pop.id".to_owned(), "population serial exhausted"))?;
     Ok(ck_sim::pop_id(serial))
 }
+
+/// Set the place's clock. A date outside the calendar has no hour. The day's own steps refuse it.
+#[inline]
+pub fn set_clock(place: &mut PlaceState, date: ck_sim::Date) {
+    if let Ok(now) = ck_sim::GameTime::from_date(date) {
+        place.now = now;
+    }
+}

@@ -29,12 +29,3 @@ pub(crate) fn saved_trade_state() -> (Rules, EconomyState) {
     validate_trade_state(&rules, &state).unwrap();
     (rules, state)
 }
-
-/// How many of each household work in a job.
-pub(crate) fn workers(place: &PlaceState, building: usize, job: &str) -> Vec<u64> {
-    place.buildings[building]
-        .employment
-        .iter()
-        .map(|entry| entry.jobs.get(job).copied().unwrap_or(0))
-        .collect()
-}

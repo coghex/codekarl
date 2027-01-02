@@ -3,7 +3,8 @@
 use ck_economy::internal::{testing::supper_left, total_stored_goods};
 use ck_sim::Canonical;
 
-use crate::fixtures::last_hand::{MAN, month, people};
+use crate::fixtures::last_hand::{MAN, people};
+use crate::fixtures::month;
 use crate::{fixtures::prepare_test_people, *};
 
 /// At 14:00, a count to supper is pending. In `old` a man alone holds more goods than he can carry, in his store and on account, a

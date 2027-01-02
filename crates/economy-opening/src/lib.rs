@@ -104,10 +104,8 @@ mod opening_replay {
     pub(crate) use ck_economy_opening_replay::internal::*;
     pub(crate) use ck_economy_opening_replay::*;
 }
-mod place_hiring {
-    pub(crate) use ck_economy::internal::opening::place_hiring::*;
-    #[cfg(test)]
-    pub(crate) use ck_economy::place_hiring::*;
+mod local_employment {
+    pub(crate) use ck_economy::internal::opening::local_employment::*;
 }
 mod recipe {
     pub(crate) use ck_economy::internal::opening::recipe::*;

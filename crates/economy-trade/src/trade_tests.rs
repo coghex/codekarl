@@ -8,13 +8,12 @@
 use ck_sim::{Canonical, GameTime, Reader};
 
 use super::fixtures::{
-    CLERGY, PEASANT, THIRD, add_building, capacity, cattle_farm, good, head, herd_rules,
-    leave_nobody, own, place, set_price, settle_the_rest, spare, stock, want,
+    CLERGY, PEASANT, THIRD, add_building, capacity, cattle_farm, demography_fixture_rules, good,
+    head, herd_rules, leave_nobody, own, place, set_price, settle_the_rest, spare, stock, want,
 };
 use super::*;
 
 mod ageing_and_delivery;
-mod animal_method_jobs;
 mod completed_build;
 mod crew_attendance;
 mod death_plans;
@@ -23,26 +22,16 @@ mod disease_imports;
 mod disease_onsets;
 mod fuel_stacks;
 mod group_movement;
-mod hiring_transactions;
-mod hourly_world;
-mod household_movement;
 mod job_animals;
-mod mixed_jobs;
-mod monthly_hiring;
-mod movement_recruitment;
 mod noon_hiring;
 mod orders;
 mod own_animals;
-mod owners_back;
 mod population_accounting;
-mod quitter_selection;
 mod save_validation;
-mod support;
 mod teams;
 mod vehicle_builds;
 
 use fixtures::expeditions::{
     activate_farm, at, farm_workers, hours, kind, only_workers, state_of, wood,
 };
-use orders::{saved_trade_state, workers};
-use support::demography_fixture_rules;
+use orders::saved_trade_state;

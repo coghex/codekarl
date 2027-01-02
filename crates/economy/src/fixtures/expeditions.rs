@@ -314,3 +314,12 @@ pub fn left_since_noon<'a>(
         .get(reason)
         .map(Vec::as_slice)
 }
+
+/// How many of each household work in a job.
+pub fn workers(place: &PlaceState, building: usize, job: &str) -> Vec<u64> {
+    place.buildings[building]
+        .employment
+        .iter()
+        .map(|entry| entry.jobs.get(job).copied().unwrap_or(0))
+        .collect()
+}

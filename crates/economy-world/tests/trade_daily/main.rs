@@ -18,7 +18,7 @@ use ck_economy::internal::{
     trade_tests::{live_pop_target_units, ordinary_places_per_level},
 };
 use ck_economy_market::internal::market_prices::update_daily_prices_at;
-use orders::{saved_trade_state, workers};
+use orders::saved_trade_state;
 use table::{Table, fixed, step};
 use trade_data::expedition::ratio;
 
@@ -56,6 +56,7 @@ mod clocks;
 mod crew_attendance;
 mod disease_onsets;
 mod eight_markets;
+mod expedition_leave;
 mod hourly_world;
 mod noon_hiring;
 mod owners_back;

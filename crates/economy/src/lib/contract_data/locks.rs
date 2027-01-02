@@ -850,7 +850,10 @@ impl Canonical for EstateHold {
 /// Apply a newly captured estate to repair backing on the staged place.
 /// The caller has already captured the estate and commits the staged place
 /// and book together, so any error leaves the live state unchanged.
-pub(crate) fn apply_estate_capture(
+///
+/// # Errors
+/// Returns an error if the estate is missing, or does not fit the place.
+pub fn apply_estate_capture(
     place: &mut crate::PlaceState,
     book: &ContractBook,
     dead: u64,

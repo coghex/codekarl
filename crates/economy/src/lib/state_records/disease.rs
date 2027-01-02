@@ -132,6 +132,7 @@ impl DiseaseStates {
     /// Move one anonymous person's independent disease memberships between cells.
     /// Allocation carries belong to the source cell and are committed only if
     /// every condition and the destination can accept the person.
+    #[inline]
     pub fn move_person(&mut self, from: usize, to: usize) -> bool {
         self.move_person_fixed(from, to, None)
     }

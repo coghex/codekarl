@@ -108,8 +108,3 @@ pub mod place_ageing {
         crate::place_ageing::rosters(rules, place, pop)
     }
 }
-
-/// The way back to work.
-pub mod worker_settlement {
-    pub use crate::worker_settlement::InternalMove;
-}

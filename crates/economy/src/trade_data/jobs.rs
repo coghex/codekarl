@@ -235,7 +235,10 @@ pub fn return_goods(
 /// Ends the jobs of a pop that have not started, when its last person dies (before its estate is captured) or leaves: they are given up, the
 /// animals no herd takes are slaughtered at once, and all their goods join the pop's store. Returns the goods that joined it, or none
 /// if there was no such job. An error can leave the place half changed, so the caller passes a staged one.
-pub(crate) fn end_unstarted_jobs(
+///
+/// # Errors
+/// Returns an error for a place that does not fit the rules.
+pub fn end_unstarted_jobs(
     rules: &Rules,
     place: &mut PlaceState,
     pop: usize,

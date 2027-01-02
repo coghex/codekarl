@@ -103,11 +103,6 @@ pub mod fuel {
     pub use crate::fuel::debit_comfort_first;
 }
 
-/// The work that clients owe at harvest.
-pub mod harvest_labour {
-    pub use crate::harvest_labour::release_ended_contract_labour;
-}
-
 /// The condition of animals.
 pub mod herd_condition {
     pub use crate::herd_condition::{

@@ -113,7 +113,7 @@ pub fn resolve_owner_shares(
 ///
 /// # Errors
 /// Returns the first building's error, with the buildings before it already resolved.
-pub(super) fn resolve_place_ownership(place: &mut PlaceState) -> Result<(), DataError> {
+pub fn resolve_place_ownership(place: &mut PlaceState) -> Result<(), DataError> {
     for index in 0..place.buildings.len() {
         resolve_owner_shares(place, index)?;
     }
@@ -121,10 +121,10 @@ pub(super) fn resolve_place_ownership(place: &mut PlaceState) -> Result<(), Data
 }
 
 /// [`resolve_place_ownership`] after people left a pop, if nobody is left in it.
-pub(super) fn resolve_emptied_pop(
-    place: &mut PlaceState,
-    pop_index: usize,
-) -> Result<(), DataError> {
+///
+/// # Errors
+/// Returns the error of [`resolve_place_ownership`].
+pub fn resolve_emptied_pop(place: &mut PlaceState, pop_index: usize) -> Result<(), DataError> {
     if place.pops[pop_index].workers == 0 && place.pops[pop_index].dependents == 0 {
         resolve_place_ownership(place)?;
     }
@@ -200,7 +200,7 @@ pub fn record_workshop_owners(place: &mut PlaceState) -> Result<(), DataError> {
 
 /// What the buildings of a place recorded of a pop that has no people left, kept so that a staged removal can put it back.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct ForgottenOwner {
+pub struct ForgottenOwner {
     /// Buildings the pop had inherited.
     heirs: Vec<usize>,
     /// Workshops it opened that nobody was hired to.
@@ -234,7 +234,7 @@ impl ForgottenOwner {
     /// too), and scale the other recorded owners back to 1000 (CK-675). A pop that still has people keeps its records. Every
     /// step that can take a pop's last person calls this at once: a save must not name an owner with no people, and a later
     /// pop of the slot must not own what the old one did.
-    pub(super) fn clear(place: &mut PlaceState, pop_index: usize) -> Self {
+    pub fn clear(place: &mut PlaceState, pop_index: usize) -> Self {
         let mut forgotten = Self::default();
         let empty = place
             .pops
@@ -336,7 +336,11 @@ fn owner_type_weights(
         .collect())
 }
 
-pub(super) fn storage_keeper_pool(
+/// For each pop, whether it may keep a store: the owners, and for an abandoned store the pops of its original owners or, without those, every pop with people.
+///
+/// # Errors
+/// Returns an error for a store whose owners cannot be worked out.
+pub fn storage_keeper_pool(
     place: &mut PlaceState,
     building: usize,
 ) -> Result<Vec<bool>, DataError> {
@@ -758,7 +762,10 @@ pub fn owner_shares_readonly_cached<'a>(
 
 /// Which households own a building, by [`owner_shares_readonly`]: those with a share above 0. A step that takes workers out of a
 /// building reads this before it does, because shares follow who works there (CK-700).
-pub(crate) fn building_owners(
+///
+/// # Errors
+/// Returns an error if the owners cannot be worked out.
+pub fn building_owners(
     pops: &[PopState],
     buildings: &[BuildingState],
     building_index: usize,

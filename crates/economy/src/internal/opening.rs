@@ -66,7 +66,6 @@ pub use crate::manure::Drying;
 pub use crate::named_population::select_provisional_release;
 pub use crate::opening_recipes::project_herds;
 pub use crate::overflow_routes::route_pop_surplus;
-pub use crate::place_deaths::remove_with_estates;
 pub use crate::recipe::monthly_projection::MonthlyRecipeProjection;
 pub use crate::recipe::monthly_projection::monthly_recipe_projection;
 pub use crate::rent_collection::rent_basket_milli;
@@ -192,10 +191,9 @@ pub mod ownership_shares {
     pub use crate::ownership_shares::owner_kind;
 }
 
-/// Parts of `place_hiring`.
-pub mod place_hiring {
-    pub use crate::place_hiring::Idle;
-    pub use crate::place_hiring::most_idle;
+/// Parts of `local_employment`.
+pub mod local_employment {
+    pub use crate::local_employment::{Idle, most_idle};
 }
 
 /// Parts of `population_moves`.

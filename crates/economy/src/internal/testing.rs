@@ -449,22 +449,6 @@ pub fn fraction_value(
     crate::recipe::fraction_value(value)
 }
 
-/// Validates carried production fractions when method levels change.
-///
-/// # Errors
-/// Returns an error if level dimensions or pools do not fit the rules.
-pub fn validate_carries_across_levels(
-    rules: &Rules,
-    building: &mut BuildingState,
-    definition: &BuildingType,
-    old_levels: &[u32],
-    levels: &[u32],
-) -> Result<(), DataError> {
-    crate::structural_losses::validate_carries_across_levels(
-        rules, building, definition, old_levels, levels,
-    )
-}
-
 /// Mutates the `building` field of a pending `EveningWork` row for invalid-save tests.
 pub fn evening_work_set_building(row: &mut EveningWork, building: u32) {
     row.test_set_building(building);

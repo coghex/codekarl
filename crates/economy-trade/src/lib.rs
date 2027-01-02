@@ -13,11 +13,11 @@ use ck_economy::internal::trade::{
     herd_draw, herd_levels, home_goods, is_craft_workshop, last_person_assets, live_food_targets,
     live_species, missing_data, ownership_shares, pop_market_holding, pop_occupied_stock,
     pop_store_accepts, pop_target_from_food, receive_goods, receive_pop, stored_feed,
-    worker_settlement, workshop_earnings,
+    workshop_earnings,
 };
 #[cfg(test)]
 use ck_economy::internal::trade_tests::{
-    butcher_emergency, empty_storehouse_accounts, ensure_pop, fill_monthly_hiring, leave_allowance,
+    butcher_emergency, empty_storehouse_accounts, fill_monthly_hiring, leave_allowance,
     owner_shares_readonly, pop_store_limits, select_provisional_release, total_stored_goods,
 };
 #[cfg(test)]
@@ -32,6 +32,7 @@ use ck_economy::{
     Employment, Job, JobKind, PlaceTrade, TradeCounters, Vehicle, clothing, fractions, good_market,
     initialize_supper,
 };
+use ck_economy_hiring::internal::worker_settlement;
 use ck_economy_market::internal::budget;
 #[cfg(test)]
 use ck_economy_market::internal::testing::daily_market_orders;

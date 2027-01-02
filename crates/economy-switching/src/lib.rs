@@ -10,6 +10,9 @@
     )
 )]
 use ck_economy::{internal::*, *};
+use ck_economy_hiring::internal::{
+    job_ranking, structural_losses, vacated_jobs, worker_settlement,
+};
 use ck_economy_market::internal::look_days;
 use ck_sim::Date;
 
@@ -33,8 +36,7 @@ pub mod internal {
 use ck_economy::internal::{
     food_targets::projected_pop_orders,
     production_validation::{check_level_records, check_production_carries},
-    stock_receipts::{receive_building, receive_storehouse},
-    storage_capacity::{store_capacity_ml, volume_used},
+    stock_receipts::receive_building,
 };
 #[cfg(test)]
 use ck_economy_market::internal::testing::daily_market_orders;
@@ -98,11 +100,6 @@ mod ore_claims {
 }
 
 #[cfg(test)]
-mod place_hiring {
-    pub(crate) use ck_economy::internal::place_hiring::*;
-}
-
-#[cfg(test)]
 mod pop_diets {
     pub(crate) use ck_economy::internal::pop_diets::*;
 }
@@ -114,10 +111,6 @@ mod recipe {
 
 mod spoilage {
     pub(crate) use ck_economy::internal::spoilage::*;
-}
-
-mod structural_losses {
-    pub(crate) use ck_economy::internal::structural_losses::*;
 }
 
 mod supply {

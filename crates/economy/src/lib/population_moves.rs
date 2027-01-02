@@ -31,7 +31,11 @@ pub fn ensure_pop(
     )
 }
 
-pub(super) fn ensure_pop_with_estates(
+/// The slot of a pop of this kind in a place. A new slot is made, or an empty one is taken, if there is none.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules.
+pub fn ensure_pop_with_estates(
     place: &mut PlaceState,
     kind: &str,
     culture: &str,

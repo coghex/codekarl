@@ -198,10 +198,14 @@ GUARDS_APP: tuple[Guard, ...] = (
         "economy.core",
         ("assets/game/diseases.toml",),
     ),
-    Guard(
-        "crates/economy-trade/src/trade_tests/hourly_world.rs",
-        "economy.core",
-        ("assets/game/causes.toml",),
+    # CK-921: the trade tests that run hiring alone are with hiring, and read the same causes of death.
+    *(
+        Guard(
+            f"crates/economy-hiring/src/movement_tests/{topic}.rs",
+            "economy.core",
+            ("assets/game/causes.toml",),
+        )
+        for topic in ("death_plans", "hourly_world")
     ),
     # CK-917: the trade cases that run whole days, with the rigs that they share with `ck-economy-trade` by path.
     *(
@@ -213,6 +217,7 @@ GUARDS_APP: tuple[Guard, ...] = (
         for topic, read in (
             ("crew_attendance", "assets/game/economy.toml"),
             ("eight_markets", "crates/economy-trade/src/choose/tests/market_rig.rs"),
+            ("expedition_leave", "crates/economy-trade/src/expedition_tests/clock.rs"),
             ("hourly_world", "assets/game/causes.toml"),
             ("save_validation", "assets/game/economy.toml"),
         )

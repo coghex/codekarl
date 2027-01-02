@@ -17,9 +17,9 @@ use crate::{
     missing_data,
 };
 pub use ck_economy::clientship::{
-    LabourShift, hospitality_clients, hospitality_groups, is_harvest_labour_month,
-    is_hospitality_day,
+    LabourShift, hospitality_clients, hospitality_groups, is_hospitality_day,
 };
+pub use ck_economy_hiring::internal::harvest_labour::is_harvest_labour_month;
 
 /// Whether `kind` is available to a seeker of `pop_culture` under CK-462's culture inheritance.
 #[must_use]
@@ -749,5 +749,5 @@ pub fn record_opening_contracts(
     opening_fiefs::record_kept_fiefs(rules, state, start, &clients)
 }
 
-pub(crate) use crate::harvest_labour::release_ended_contract_labour;
+pub(crate) use ck_economy_hiring::internal::harvest_labour::release_ended_contract_labour;
 mod opening_fiefs;

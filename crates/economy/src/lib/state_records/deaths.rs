@@ -52,6 +52,7 @@ pub struct DemographyCounters {
 
 impl DemographyCounters {
     /// Open the calendar month before any events in it, rolling at most once.
+    #[inline]
     pub fn prepare_month(&mut self, year: u16, month: u8) {
         let next = u64::from(year) * 12 + u64::from(month);
         if self.open_month.is_some_and(|current| current != next) {
@@ -304,7 +305,7 @@ impl DayPlan {
 
     /// Computes the scalar updates of a quiet [`Self::hour`] without cloning `expected`,
     /// `hourly_totals`, or the remaining cause credits.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     #[must_use]
     pub(crate) fn preview_hour(
         &self,
@@ -321,7 +322,7 @@ impl DayPlan {
     /// Computes the scalar updates of a quiet [`Self::hour`] when the caller has already verified
     /// that `cold_index < causes_len` names `"cold"`.
     #[must_use]
-    pub(crate) fn preview_hour_validated(
+    pub fn preview_hour_validated(
         &self,
         causes_len: usize,
         cold_index: usize,
@@ -350,8 +351,9 @@ impl DayPlan {
         Some((carry, cold_credit, self.0.next_hour + 1))
     }
 
-    /// Applies the scalar updates produced by [`Self::preview_hour`].
-    pub(crate) fn apply_preview(
+    /// Applies the scalar updates produced by `preview_hour`.
+    #[inline]
+    pub fn apply_preview(
         &mut self,
         cold_index: usize,
         carry: ExactRatio,
@@ -602,7 +604,9 @@ impl Ledger {
     }
 }
 
-pub(crate) fn fail() -> DataError {
+/// The error of a record of deaths that does not fit the place.
+#[must_use]
+pub fn fail() -> DataError {
     missing_data(
         "death.remove".into(),
         "inconsistent home census or selected membership",
@@ -611,7 +615,7 @@ pub(crate) fn fail() -> DataError {
 
 /// What a pop was owed for work when it died out, kept so that a staged death can put it back.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct LapsedWork {
+pub struct LapsedWork {
     /// Building index with the arrears, the current claim and the worth drawn that it held.
     claims: Vec<(usize, [Option<u64>; 3])>,
     /// Worked-day rows, by building, pop slot and job.
@@ -632,7 +636,7 @@ pub(crate) fn claims_of(building: &mut crate::BuildingState) -> [&mut BTreeMap<u
 impl LapsedWork {
     /// Remove everything a place owes for work to a pop that has died out. A claim or worked day left behind would make the next
     /// payday pay a pop with no people; the employers keep the goods instead.
-    pub(crate) fn clear(place: &mut PlaceState, pop_index: usize) -> Self {
+    pub fn clear(place: &mut PlaceState, pop_index: usize) -> Self {
         let mut lapsed = Self::default();
         if let Some(pop) = place.pops.get_mut(pop_index) {
             lapsed.night_soil_kcal = std::mem::take(&mut pop.consumption.night_soil_kcal);

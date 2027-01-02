@@ -19,9 +19,9 @@ pub struct JobPool {
 
 /// Borrowed counterpart of [`JobPool`] for read-only inspection without cloning job definitions.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct BorrowedJobPool<'a> {
+pub struct BorrowedJobPool<'a> {
     /// Definition shared by the contributing methods.
-    pub(crate) job: &'a ProductionJob,
+    pub job: &'a ProductionJob,
     /// Total places across all levels.
     pub(crate) places: u64,
 }
@@ -31,7 +31,7 @@ pub(crate) struct BorrowedJobPool<'a> {
 ///
 /// # Errors
 /// As [`building_job_pools`].
-pub(crate) fn borrowed_building_job_pools_into<'a>(
+pub fn borrowed_building_job_pools_into<'a>(
     definition: &'a BuildingType,
     building: &BuildingState,
     out: &mut Vec<BorrowedJobPool<'a>>,
@@ -143,7 +143,7 @@ pub fn building_job_pools(
 ///
 /// # Errors
 /// As [`building_job_pools`].
-pub(super) fn standing_job_pools(
+pub fn standing_job_pools(
     definition: &BuildingType,
     building: &BuildingState,
 ) -> Result<Vec<JobPool>, DataError> {
@@ -531,6 +531,7 @@ pub fn manager_factor(
 ///
 /// # Errors
 /// Returns an error if the rules do not have it.
+#[inline]
 pub fn definition<'a>(
     rules: &'a Rules,
     building: &BuildingState,

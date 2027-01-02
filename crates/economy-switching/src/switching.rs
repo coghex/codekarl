@@ -90,8 +90,6 @@ use herd_switches::switching_heads;
 
 #[cfg(test)]
 use crate::job_ranking::ranked_jobs;
-#[cfg(test)]
-use crate::job_ranking::trim_and_rank_jobs;
 use crate::job_ranking::trim_and_rank_jobs_for_days;
 #[cfg(test)]
 use crate::job_ranking::trim_jobs;
@@ -233,16 +231,8 @@ use crate::forecast::allocations::Allocations;
 use spare::to_spare;
 use spare::with_lots;
 
-#[cfg(test)]
-use crate::building_condition::StructuralUpkeepOutcome;
 use crate::structural_losses::HerdSwitch;
-#[cfg(test)]
-use crate::structural_losses::settle_collapse;
 use crate::structural_losses::settle_lost_units;
-#[cfg(test)]
-use crate::structural_losses::settle_place_structural_upkeep;
-#[cfg(test)]
-use crate::structural_losses::settle_structural_upkeep;
 
 #[cfg(test)]
 use crate::wage_offers::business_value;
@@ -265,12 +255,8 @@ use work_given_up::vacant_year;
 use work_made::goods_made;
 use work_made::makes_more;
 
-#[cfg(test)]
-use crate::lost_jobs::LostJobs;
 use crate::vacated_jobs::Day;
 use crate::vacated_jobs::fill_emptied;
-#[cfg(test)]
-use crate::vacated_jobs::fill_vacated_jobs;
 use work_wants::SaltingWants;
 use work_wants::WorkWants;
 use work_wants::goods_at_hand;
@@ -278,12 +264,4 @@ use work_wants::has_some;
 use work_wants::held_free;
 use work_wants::work_wants;
 
-#[cfg(test)]
-use crate::worker_settlement::Freed;
-#[cfg(test)]
-use crate::worker_settlement::offer_flagged_returns;
-#[cfg(test)]
-use crate::worker_settlement::offer_released;
-#[cfg(test)]
-use crate::worker_settlement::place_internal;
 use crate::worker_settlement::settle_sex_jobs;

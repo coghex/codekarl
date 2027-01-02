@@ -23,9 +23,10 @@ pub(crate) use apart::to_take_apart;
 pub use apart::{Need, let_go, number_held, take_apart, valid_taken_apart};
 #[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) use hands::hand_buildings;
+pub use hands::held_job_counts;
+pub(crate) use hands::plan_reserve_hands;
 pub use hands::{free_hand_count, pop_wage, reserve_hands};
-pub(crate) use hands::{held_job_counts, plan_reserve_hands};
-pub(crate) use jobs::end_unstarted_jobs;
+pub use jobs::end_unstarted_jobs;
 pub use jobs::{
     give_up, in_harness, lacks, place_head, place_held_animals, return_goods, slaughter_held,
 };

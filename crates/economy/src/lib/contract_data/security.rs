@@ -158,6 +158,7 @@ impl ViolenceRecord {
     }
 
     /// Record one homicide death in the currently open month, refusing overflow without mutation.
+    #[inline]
     pub fn record_homicide(&mut self) -> bool {
         let Some(next) = self.current.checked_add(1) else {
             return false;

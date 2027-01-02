@@ -2,49 +2,7 @@
 //! (CK-740). The level across 6,000 metres by currach weighs 475 and makes 402; the slower one weighs 474 and makes 370.
 
 use super::*;
-use crate::population::Sex;
-
-const PLAIN: (u16, u16) = (1000, 1000);
-const HELD: (u16, u16) = (475, 402);
-const SLOWER: (u16, u16) = (474, 370);
-const BARGE: (u16, u16) = (686, 686);
-
-/// A place with a camp of levels of these weights and factors; all but those on the place's own ground have a boat.
-fn camp(levels: &[(u16, u16)]) -> (Rules, PlaceState, usize) {
-    let (rules, mut place) = fixture(300, "oats");
-    place.buildings.truncate(1);
-    for pop in &mut place.pops {
-        pop.employment.truncate(1);
-    }
-    place.prices_milli.fill(1000);
-    place.pops[0].workers = 50;
-    place.pops[0].dependents = 10;
-    let count = u32::try_from(levels.len()).unwrap();
-    let index = crate::swap_tests::add_building(&rules, &mut place, "lumber_camp", count);
-    let camp = &mut place.buildings[index];
-    camp.owner_type = Some("peasant".into());
-    camp.units = 5 * count;
-    camp.method_levels = vec![count];
-    camp.level_records = (0..count)
-        .zip(levels)
-        .map(|(number, &(weight_pm, factor_pm))| {
-            let mut record = crate::tests::level(number, 0, Some("forest"), 13);
-            record.weight_pm = weight_pm;
-            record.ore_factor_pm = factor_pm;
-            record.boat = ((weight_pm, factor_pm) != PLAIN).then_some(0);
-            record
-        })
-        .collect();
-    let def = definition(&rules, camp).unwrap();
-    (camp.method_suitability, camp.herd_grazing_sums) =
-        derive_level_sums(&rules, def, &camp.level_records).unwrap();
-    (rules, place, index)
-}
-
-fn places(rules: &Rules, camp: &BuildingState) -> u64 {
-    let def = definition(rules, camp).unwrap();
-    building_job_pools(def, camp).unwrap()[0].places
-}
+use crate::fixtures::held_camp::{BARGE, HELD, PLAIN, camp, employ};
 
 /// What the camp makes in a year of a good with a crew that does so many thousandths of a day's work, alike with the day's
 /// factors in thousandths and exact.
@@ -116,57 +74,6 @@ fn made(levels: &[(u16, u16)], crew_pm: u64, id: &str) -> u64 {
 }
 
 #[test]
-fn a_level_held_by_its_boat_has_the_places_its_boat_can_use() {
-    for (level, expected) in [
-        (PLAIN, 10),
-        (HELD, 9),
-        (SLOWER, 8),
-        (BARGE, 10),
-        ((568, 527), 10),
-    ] {
-        let (rules, place, index) = camp(&[level]);
-        assert_eq!(
-            places(&rules, &place.buildings[index]),
-            expected,
-            "{level:?}"
-        );
-        let store = crate::store_capacity_ml(&rules, &place.buildings[index]).unwrap();
-        let (_, plain, _) = camp(&[PLAIN]);
-        assert_eq!(
-            store,
-            crate::store_capacity_ml(&rules, &plain.buildings[index]).unwrap()
-        );
-    }
-
-    let (rules, mut place, index) = camp(&[HELD, SLOWER]);
-    let mut both = place.buildings[index].clone();
-    let def = definition(&rules, &both).unwrap();
-    let pools = building_job_pools(def, &both).unwrap();
-    assert_eq!(pools[0].places, 17);
-    let staffed = crate::daily_production::level_staffed_micro(def, &both, &pools, &[17_000_000]);
-    assert_eq!(staffed.unwrap(), [9_000_000, 8_000_000]);
-    both.level_records[0].paused = true;
-    assert_eq!(places(&rules, &both), 8);
-
-    // Paused, the first level releases nine of the seventeen.
-    employ(&mut place, index, 17);
-    test_offers(def, &mut place.buildings[index]);
-    place.buildings[index].level_records[0].paused = true;
-    trim_and_rank_jobs(
-        &rules,
-        &place.prices_milli,
-        &mut place.pops,
-        &mut place.buildings,
-        def,
-        index,
-        10,
-        &crate::FarmlandQuality::uniform(1000),
-    )
-    .unwrap();
-    assert_eq!(place.buildings[index].employment[0].workers, 8);
-}
-
-#[test]
 fn a_strong_crew_brings_no_more_by_a_boat_that_is_full() {
     for (levels, crew_pm, hardwood) in [
         (&[HELD][..], 9_000, 4_824),
@@ -184,14 +91,6 @@ fn a_strong_crew_brings_no_more_by_a_boat_that_is_full() {
         );
     }
     assert_eq!(made(&[HELD], 9_900, "brushwood"), 1_206);
-}
-
-/// Employs so many of the place's peasants as fellers.
-fn employ(place: &mut PlaceState, camp: usize, people: u64) {
-    let entry = &mut place.buildings[camp].employment[0];
-    *entry = crate::Employment::default();
-    assert!(entry.add_sex_job("fellers", Sex::Man, people));
-    place.pops[0].employment[camp] = place.buildings[camp].employment[0].clone();
 }
 
 #[test]
@@ -288,47 +187,6 @@ fn a_look_and_the_1st_forecast_what_the_boat_brings() {
         plain > 0 && (held * 9).abs_diff(plain * 10) < 10,
         "{held} {plain}"
     );
-}
-
-#[test]
-fn a_collapse_leaves_a_held_level_its_boat_weight_and_factor_and_the_camp_its_fuel_hands() {
-    let (rules, mut place, index) = camp(&[HELD, HELD]);
-    let def = definition(&rules, &place.buildings[index]).unwrap().clone();
-    test_offers(&def, &mut place.buildings[index]);
-    let hands = BTreeMap::from([("fellers".to_owned(), 14)]);
-    place.buildings[index].fuel_hands = hands.clone();
-    place.pops[0].cells.men.adults = 50;
-    employ(&mut place, index, 18);
-    place.buildings[index].condition.value = 0;
-    let prices = place.prices_milli.clone();
-    let mut ledger =
-        crate::PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
-    let date = Date {
-        year: 768,
-        month: 4,
-        day: 1,
-        hour: 12,
-    };
-    settle_collapse(
-        &rules,
-        &mut place,
-        index,
-        date,
-        &prices,
-        &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
-        &mut ledger,
-        42,
-        &mut crate::contracts::ContractBook::default(),
-    )
-    .unwrap();
-    let camp = &place.buildings[index];
-    let left = &camp.level_records[..];
-    assert_eq!(left.len(), 1);
-    assert_eq!((left[0].weight_pm, left[0].ore_factor_pm), HELD);
-    assert_eq!(left[0].boat, Some(0));
-    assert_eq!(places(&rules, camp), 9);
-    assert_eq!(camp.employment[0].jobs["fellers"], 9);
-    assert_eq!(camp.fuel_hands, hands);
 }
 
 #[test]

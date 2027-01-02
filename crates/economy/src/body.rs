@@ -456,6 +456,7 @@ pub fn strength_gap_units(
 }
 
 /// Whether a pop's share, in whole millionths of its normal weight, is obese (CK-459 section 3.1).
+#[inline]
 #[must_use]
 pub fn is_obese(rules: &BodyRules, share_millionths: i64) -> bool {
     share_millionths >= rules.obese_pm * 1000

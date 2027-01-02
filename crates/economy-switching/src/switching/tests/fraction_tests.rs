@@ -21,8 +21,6 @@ mod capacity_switches;
 mod chain_support;
 #[path = "chains.rs"]
 mod chains;
-#[path = "collapse_storage.rs"]
-mod collapse_storage;
 #[path = "field_ground.rs"]
 mod field_ground;
 #[path = "fraction_carries.rs"]
@@ -41,8 +39,6 @@ mod given_up_food;
 mod held_levels;
 #[path = "herd_capacity.rs"]
 mod herd_capacity;
-#[path = "job_ranking.rs"]
-mod job_ranking;
 #[path = "joint_upkeep_transaction.rs"]
 mod joint_upkeep_transaction;
 #[path = "level_distance.rs"]
@@ -59,8 +55,6 @@ mod makes_more;
 mod material_moves;
 #[path = "mills.rs"]
 mod mills;
-#[path = "mixed_jobs.rs"]
-mod mixed_jobs;
 #[path = "more_food.rs"]
 mod more_food;
 #[path = "ore_claims.rs"]
@@ -89,16 +83,12 @@ mod spare;
 mod split_capacity;
 #[path = "staffing_forecasts.rs"]
 mod staffing_forecasts;
-#[path = "structural_collapses.rs"]
-mod structural_collapses;
 #[path = "upkeep_forecasts.rs"]
 mod upkeep_forecasts;
 #[path = "work_given_up.rs"]
 mod work_given_up;
 #[path = "work_wants.rs"]
 mod work_wants;
-use crate::fixtures::{
-    ranked_transfer_fixture, storehouse_after_a_peasant_farm, two_producers as fixture,
-};
+use crate::fixtures::two_producers as fixture;
 use fraction_support::{capacity_review_fixture, saved_grounds_fit};
 use look_support::{five_unit_farm, level_group, test_look_in_year, test_make_move, test_offers};

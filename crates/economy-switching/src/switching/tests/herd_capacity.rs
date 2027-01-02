@@ -3,49 +3,6 @@
 use super::*;
 
 #[test]
-fn switch_hard_cap_kills_overflow_without_slaughter_yield() {
-    let (rules, mut place) = fixture(100, "oats");
-    let def = rules
-        .buildings
-        .iter()
-        .find(|item| item.id == "farm")
-        .unwrap();
-    let method = def
-        .methods
-        .iter()
-        .position(|item| item.herding.as_deref() == Some("cattle"))
-        .unwrap();
-    let cattle = rules
-        .herd_species
-        .iter()
-        .position(|item| item.animal == "cattle")
-        .unwrap();
-    let building = &mut place.buildings[0];
-    building.level_records = vec![crate::tests::level(
-        0,
-        u32::try_from(method).unwrap(),
-        Some("pasture"),
-        13,
-    )]
-    .into();
-    building.method_levels.fill(0);
-    building.method_levels[method] = 1;
-    building.herds.fill(0);
-    building.herds[cattle] = 60;
-    let (heads, slaughter, founders, deaths) =
-        switching_heads_for(&rules, building, def, &building.method_levels, true, None).unwrap();
-    assert_eq!(
-        (
-            heads[cattle],
-            slaughter[cattle],
-            founders[cattle],
-            deaths[cattle]
-        ),
-        (50, 0, 0, 10)
-    );
-}
-
-#[test]
 fn room_cut_reconciles_held_herd_immediately() {
     let (mut rules, mut place) = fixture(100, "oats");
     place.buildings.truncate(1);

@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use crate::tests::{farm_with, good_at, level, level_rules, shipped_production_fixture};
 use crate::{
-    BuildingState, BuildingType, DataError, EconomyState, HerdYield, LandCounts, LevelRecord,
-    LookCadence, PlaceState, Rules, derive_level_sums, validate_level_records,
+    DataError, EconomyState, HerdYield, LandCounts, LevelRecord, LookCadence, PlaceState, Rules,
+    derive_level_sums, validate_level_records,
 };
 use ck_economy::bigint::Big;
 use ck_economy::internal::{
@@ -29,10 +29,14 @@ mod downsizing;
 mod joint_payday;
 #[path = "../../../economy-switching/src/switching/tests/look_support.rs"]
 mod look_support;
+#[path = "lost_boats.rs"]
+mod lost_boats;
 #[path = "../../../economy-switching/src/switching/tests/march_support.rs"]
 mod march_support;
 #[path = "pause_transitions.rs"]
 mod pause_transitions;
+#[path = "pause_vacancies.rs"]
+mod pause_vacancies;
 #[path = "roomless_herds.rs"]
 mod roomless_herds;
 #[path = "saved_replay.rs"]

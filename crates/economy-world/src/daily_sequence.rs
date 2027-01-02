@@ -4,10 +4,10 @@ use super::{
     BTreeMap, DataError, Date, EconomyState, IndexedParallelIterator, IntoParallelIterator,
     IntoParallelRefIterator, IntoParallelRefMutIterator, JointDailyInputs, LandCounts, NearbyPlace,
     OrderedProduction, ParallelIterator, PlaceProductionLedger, PlaceState, ProductionLedger,
-    Rules, body, building_condition, building_job_pools, clientship, condition_start, contracts,
-    culture_goods, culture_populations, daily_ledger, daily_production, daily_recipe, daily_stage,
-    days_in_month, diet_rows, evening_keeping, fuel, good_market, missing_data, monthly_production,
-    ore_claims, place_demography, place_hiring, place_hour, population,
+    Rules, body, building_condition, building_job_pools, condition_start, contracts, culture_goods,
+    culture_populations, daily_ledger, daily_production, daily_recipe, daily_stage, days_in_month,
+    diet_rows, evening_keeping, fuel, good_market, harvest_labour, missing_data,
+    monthly_production, ore_claims, place_demography, place_hiring, place_hour, population,
     reconcile_intervening_stock, record_degree_hours, record_trial_contacts,
     record_workshop_owners, rehydrate_market_prices, replay_ordered_production, security, spoilage,
     status, swap, switching, to_order, total_herds, total_stored_goods, trade,
@@ -1207,7 +1207,7 @@ pub(crate) fn run_daily_economy_attempt(
         for result in sick_days {
             result?;
         }
-        clientship::release_finished_labour(&mut next)?;
+        harvest_labour::release_finished_labour(&mut next)?;
         for (index, place) in next.places.iter().enumerate() {
             partial_segments[index].push(
                 daily_ledger::unchanged(
@@ -1289,7 +1289,7 @@ pub(crate) fn run_daily_economy_attempt(
     for result in onsets {
         result?;
     }
-    clientship::release_finished_labour(&mut next)?;
+    harvest_labour::release_finished_labour(&mut next)?;
     for (index, place) in next.places.iter().enumerate() {
         partial_segments[index].push(
             daily_ledger::unchanged(

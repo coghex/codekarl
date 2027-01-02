@@ -475,7 +475,11 @@ pub(super) fn allocate_people(
     Ok(cells)
 }
 
-pub(super) fn give(capacity: u64, demands: &[u64]) -> Result<Vec<u64>, DataError> {
+/// Divide `capacity` among the demands, in whole units and by largest remainder.
+///
+/// # Errors
+/// Returns an error if a total overflows.
+pub fn give(capacity: u64, demands: &[u64]) -> Result<Vec<u64>, DataError> {
     let total = demands.iter().try_fold(0_u64, |sum, value| {
         sum.checked_add(*value)
             .ok_or_else(|| missing_data("housing.demands".to_owned(), "demand total overflow"))

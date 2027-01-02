@@ -365,7 +365,10 @@ fn draw(
 /// After a step moved people out of a pop and settled its place's owners: if nobody is left in the pop, its unstarted trade jobs end and
 /// what the movers could not take passes on. Returns the units of each good that ended jobs put in the place's stores and those that
 /// nothing took, for the step's own account of its stock. An error can leave the place half changed, so the caller passes a staged one.
-pub(super) fn pass_on_after_move(
+///
+/// # Errors
+/// Returns an error for a place that does not fit the rules.
+pub fn pass_on_after_move(
     rules: &Rules,
     place: &mut PlaceState,
     slot: usize,

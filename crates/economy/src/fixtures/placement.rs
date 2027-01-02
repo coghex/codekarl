@@ -172,25 +172,3 @@ pub fn released_man(building: usize, job: &str) -> crate::away::AwayRow {
         plague: [1, 0, 0, 0],
     }
 }
-
-/// An abandoned camp's place before and after a peasant whose place there was released comes back to an offer `below` their minimum.
-pub fn return_to_an_abandoned_camp(below: u64) -> (Rules, PlaceState, PlaceState) {
-    use crate::fixtures::PEASANT;
-    let mut rules = crate::fixtures::shipped();
-    crate::fixtures::hire_kinds(&mut rules, "lumber_camp", &["peasant", "labourer"]);
-    let mut place = crate::fixtures::place(&rules, 3);
-    let camp = add_abandoned_camp(&rules, &mut place, below);
-    let before = place.clone();
-    let rows = [released_man(camp, "fellers")];
-    crate::worker_settlement::offer_flagged_returns(
-        &rules,
-        &mut place,
-        PEASANT,
-        &rows,
-        1,
-        &crate::FarmlandQuality::uniform(1000),
-        0,
-    )
-    .unwrap();
-    (rules, before, place)
-}

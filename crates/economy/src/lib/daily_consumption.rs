@@ -1081,7 +1081,7 @@ impl PlaceConsumptionInputs<'_> {
     ) -> Result<PlaceConsumption, DataError> {
         let rules = self.rules;
         // A meal looks ahead from its own date, also where no earlier step of the day has set the clock.
-        crate::place_hour::set_clock(place, self.date);
+        crate::economy_state::set_clock(place, self.date);
         if self.phase == ConsumptionPhase::Supper {
             let when = ck_sim::GameTime::from_date(self.date)
                 .map_err(|_| missing_data("supper.boundary".into(), "invalid date"))?

@@ -61,11 +61,9 @@ pub mod good_market {
 }
 pub mod grazing;
 mod ground_capacity;
-mod harvest_labour;
 mod herd;
 pub mod herd_condition;
 pub mod internal;
-mod job_ranking;
 pub mod keeper_debt;
 mod land_claims;
 pub mod lifecycle;
@@ -77,18 +75,12 @@ mod opening_recipes;
 pub mod ore_claims;
 pub mod peoples;
 pub mod personality;
-pub mod place_accidents;
 pub mod place_ageing;
 pub mod place_births;
 pub mod place_death_plan;
 pub mod place_deaths;
-pub mod place_deliveries;
-pub mod place_demography;
 pub mod place_disability;
 pub mod place_disease;
-pub mod place_hiring;
-pub mod place_hour;
-pub mod place_movement;
 pub mod place_steady;
 pub mod population;
 pub mod population_transfer;
@@ -103,18 +95,14 @@ pub mod spoilage;
 pub mod staged_assets;
 pub mod status;
 pub mod stored_feed;
-pub mod structural_losses;
-pub mod structural_month;
 pub mod supply;
 mod to_order;
 mod trade_data;
 pub mod upkeep;
-mod vacated_jobs;
 mod wage_offers;
 pub mod wages;
 mod water;
 pub mod weight;
-mod worker_settlement;
 pub mod workshop_earnings;
 mod workshop_store;
 pub use events::{Epithet, EpithetScope, EpithetTrigger, EventRules};
@@ -459,6 +447,7 @@ pub use housing_fill::HousingFill;
 pub use housing_fill::PopHousing;
 #[cfg(test)]
 use housing_fill::allocate_people;
+#[cfg(any(test, feature = "test-fixtures"))]
 use housing_fill::give;
 pub use housing_fill::housing_fill;
 
@@ -492,11 +481,13 @@ use local_employment::assign_job;
 use local_employment::assign_worker;
 #[cfg(test)]
 use local_employment::fill_local_hiring;
+#[cfg(test)]
 use local_employment::fill_monthly_hiring;
 #[cfg(any(test, feature = "test-fixtures"))]
 use local_employment::hire_offer_turn;
 #[cfg(any(test, feature = "test-fixtures"))]
 use local_employment::hire_special_turn;
+#[cfg(any(test, feature = "test-fixtures"))]
 use local_employment::hiring_cap;
 #[cfg(any(test, feature = "test-fixtures"))]
 use local_employment::leave_allowance;
@@ -533,8 +524,8 @@ pub use method_rules::WeightByproduct;
 pub use movement_assets::PlannedLevels;
 pub use movement_assets::PlannedMove;
 pub use movement_assets::PlannedSource;
-pub(crate) use movement_assets::end_worked_days;
 use movement_assets::transfer_last_work;
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) use movement_assets::transfer_movement_assets;
 use movement_assets::transfer_wage_claims;
 
@@ -560,6 +551,7 @@ use overflow_routes::{Landing, LiveSurplus, Reach, Route, Surplus, give_away};
 use overflow_routes::{needs_draw_order, storehouses};
 
 use overflow_settlement::receive_goods;
+#[cfg(test)]
 use overflow_settlement::settle_overflow;
 use overflow_settlement::settle_overflow_credited;
 #[cfg(test)]
@@ -573,8 +565,7 @@ use ownership_shares::is_craft_workshop;
 pub use ownership_shares::is_farm_like;
 #[cfg(test)]
 use ownership_shares::opening_recipe_culture;
-#[cfg(test)]
-use ownership_shares::record_workshop_owners;
+#[cfg(any(test, feature = "test-fixtures"))]
 use ownership_shares::resolve_emptied_pop;
 pub use ownership_shares::resolve_owner_shares;
 use ownership_shares::resolve_owner_shares_for;
@@ -583,9 +574,7 @@ pub use ownership_shares::resolved_owner_shares_readonly;
 use ownership_shares::storage_keeper_pool;
 #[cfg(test)]
 use ownership_shares::update_recipe_culture;
-pub(crate) use ownership_shares::{
-    building_owners, contract_owner_shares, owner_pop_kind, owner_shares_readonly,
-};
+pub(crate) use ownership_shares::{building_owners, contract_owner_shares, owner_shares_readonly};
 
 use payday_credits::PendingOverflow;
 use payday_credits::record_food_kcal;
@@ -600,6 +589,7 @@ use payday_credits::take_food_credit;
 
 #[cfg(test)]
 use population_moves::ensure_pop;
+#[cfg(test)]
 use population_moves::ensure_pop_with_estates;
 #[cfg(test)]
 use population_moves::receive_pantry_share;
@@ -621,6 +611,7 @@ use production_validation::check_unpaid_accounts;
 pub use production_validation::validate_switch_years;
 
 pub use recruitment::NearbyPlace;
+#[cfg(test)]
 use recruitment::accrue_leave;
 #[cfg(test)]
 use recruitment::move_open_positions;
@@ -636,10 +627,12 @@ use recruitment::move_recruits_with_serial;
 use recruitment::recruitable;
 #[cfg(test)]
 use recruitment::source_can_fill;
+#[cfg(test)]
 use recruitment::source_order;
 
 #[cfg(any(test, feature = "test-fixtures"))]
 use rent_collection::collect_monthly_rent;
+#[cfg(test)]
 use rent_collection::collect_monthly_rent_traced;
 #[cfg(test)]
 use rent_collection::rent_basket_milli;
@@ -657,6 +650,7 @@ use satisfaction::credit_benefits;
 use satisfaction::curve_value;
 use satisfaction::curve_value_signed;
 use satisfaction::drift_value;
+#[cfg(test)]
 use satisfaction::satisfaction_adjusted;
 #[cfg(test)]
 use satisfaction::satisfaction_baseline;
@@ -692,9 +686,7 @@ use staffed_production::pool_staffing;
 pub use staffed_production::staffed_job_days;
 use staffed_production::standing_job_pools;
 pub use staffed_production::working_method_levels;
-pub(crate) use staffed_production::{
-    BorrowedJobPool, borrowed_building_job_pools_into, working_method_levels_cow,
-};
+pub(crate) use staffed_production::working_method_levels_cow;
 
 #[cfg(test)]
 use start_formulas::starting_method_output;
@@ -703,6 +695,7 @@ use start_formulas::{fuel_credit, herd_draw, opening_output_for_records};
 pub(crate) use stock_ledger::GoodsMovements;
 use stock_ledger::add_daily_good;
 use stock_ledger::mul_div_floor;
+#[cfg(test)]
 use stock_ledger::reconcile_intervening_stock;
 use stock_ledger::record_stock_change;
 use stock_ledger::sum_world_stock;
@@ -744,7 +737,6 @@ use storage_capacity::{LiveCaps, ReceiptCaps};
 
 #[cfg(test)]
 use storehouse_payments::charge_storehouse_fees;
-use storehouse_payments::charge_storehouse_fees_traced;
 #[cfg(test)]
 use storehouse_payments::pay_storehouse_fee;
 #[cfg(test)]
