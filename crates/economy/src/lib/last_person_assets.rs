@@ -1,7 +1,7 @@
 //! What a named person takes along when they join another pop, and where what a pop leaves behind with its last person goes.
 
 use super::{
-    BuildingState, DataError, EconomyState, PlaceState, PopState, Rules, SupperState, contracts,
+    BuildingState, DataError, EconomyState, PlaceState, PopState, Rules, SupperState,
     debit_storehouse, missing_data, route_past_account, spoilage, staged_assets, stored_feed,
 };
 
@@ -388,7 +388,7 @@ pub(super) fn pass_on_left_assets(
     place: &mut PlaceState,
     slot: usize,
 ) -> Result<Vec<u64>, DataError> {
-    contracts::release_vehicles(rules, place, slot)
+    crate::overflow_routes::release_vehicles(rules, place, slot)
         .map_err(|problem| missing_data("last_person.vehicles".into(), problem))?;
     // Who moved has taken the opened trusses and sacks along. Nobody looks after what the dead leave.
     stored_feed::throw_away(place, slot);

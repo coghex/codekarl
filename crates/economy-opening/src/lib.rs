@@ -56,12 +56,15 @@ mod building_condition {
     pub(crate) use ck_economy::building_condition::*;
 }
 mod clientship {
-    pub(crate) use ck_economy::clientship::*;
+    pub(crate) use ck_economy_contracts::clientship::*;
 }
 mod contracts {
-    pub(crate) use ck_economy::contracts::*;
+    pub(crate) use ck_economy_contracts::contracts::*;
     #[cfg(test)]
-    pub(crate) use ck_economy::internal::opening::contracts::{draw_good, receive_good};
+    pub(crate) use ck_economy_contracts::internal::testing::{draw_good, receive_good};
+}
+mod security {
+    pub(crate) use ck_economy_contracts::security::*;
 }
 mod daily_recipe {
     pub(crate) use ck_economy::daily_recipe::*;

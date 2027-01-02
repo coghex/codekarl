@@ -55,7 +55,7 @@ pub mod clientship {
     #[inline]
     #[must_use]
     pub fn pop_labour_total(place: &crate::PlaceState, pop: usize) -> u64 {
-        crate::clientship::pop_labour_total(place, pop)
+        crate::employment_records::pop_labour_total(place, pop)
     }
 }
 
@@ -66,7 +66,7 @@ pub mod comfort_groups {
 
 /// Contracts, and the goods and animals they hold.
 pub mod contracts {
-    pub use crate::contracts::estate_settlement::release_vehicles;
+    pub use crate::overflow_routes::release_vehicles;
 }
 
 /// The arithmetic of meals.

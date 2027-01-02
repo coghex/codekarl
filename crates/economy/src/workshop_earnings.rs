@@ -222,7 +222,7 @@ pub fn payment(
 }
 
 /// What each workshop holds of a good, taken before a contract payment draws on the place.
-pub(crate) fn holdings(place: &PlaceState, good: usize) -> Vec<(usize, u64)> {
+pub fn holdings(place: &PlaceState, good: usize) -> Vec<(usize, u64)> {
     place
         .buildings
         .iter()
@@ -239,7 +239,10 @@ pub(crate) fn holdings(place: &PlaceState, good: usize) -> Vec<(usize, u64)> {
 }
 
 /// Credit what a contract payment took from each workshop since `before`.
-pub(crate) fn contract_payment(
+///
+/// # Errors
+/// Refuses a workshop that holds more than before, a good without a price, and an overflow.
+pub fn contract_payment(
     rules: &Rules,
     place: &mut PlaceState,
     good: usize,

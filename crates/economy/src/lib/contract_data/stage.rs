@@ -112,9 +112,11 @@ impl StageAllowances {
 /// A place's ownership shares and per-resource draw limits fixed at the start of a contract stage.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaceAssetStage {
-    pub(crate) shares: Vec<Vec<u64>>,
+    /// The share of each pop in each building, by building and then by pop.
+    pub shares: Vec<Vec<u64>>,
     pub(crate) totals: Vec<u64>,
-    pub(crate) allowances: StageAllowances,
+    /// What each pop may still draw from each building during the stage.
+    pub allowances: StageAllowances,
 }
 
 impl PlaceAssetStage {
@@ -166,7 +168,8 @@ impl PlaceAssetStage {
         Self::snapshot_with_estates(place, &std::collections::BTreeMap::new())
     }
 
-    pub(crate) fn snapshot_with_estates(
+    /// The ownership shares of a place as the day's payments begin, and what estates hold back in its buildings.
+    pub fn snapshot_with_estates(
         place: &crate::PlaceState,
         estates: &std::collections::BTreeMap<u64, EstateHold>,
     ) -> Option<Self> {
@@ -277,7 +280,7 @@ impl PlaceAssetStage {
 
     /// Stage-opening ownership share and total weight for `(building, pop)`.
     #[must_use]
-    pub(crate) fn share_ratio(&self, building: usize, pop: usize) -> Option<(u64, u64)> {
+    pub fn share_ratio(&self, building: usize, pop: usize) -> Option<(u64, u64)> {
         let share = *self.shares.get(building)?.get(pop)?;
         let total = *self.totals.get(building)?;
         Some((share, total))
@@ -285,7 +288,7 @@ impl PlaceAssetStage {
 
     /// Remaining stage allowance for `(pop, building, resource)`.
     #[must_use]
-    pub(crate) fn remaining_allowance(
+    pub fn remaining_allowance(
         &self,
         pop: usize,
         building: usize,

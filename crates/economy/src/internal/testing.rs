@@ -1,7 +1,6 @@
 //! What only the tests of the crates above this one need of its private parts. It is in no production build.
 
 pub use crate::clothing::draw;
-pub use crate::contracts::{CloseoutHost, SettlementHost};
 pub use crate::daily_production::HoldSplit;
 pub use crate::daily_production::holds_debits_and_attendance::sample_attendance;
 pub use crate::daily_recipe::plan_morning;
@@ -167,24 +166,6 @@ pub fn run_supper_phase(
         contract_stages,
         parallel,
     )
-}
-
-/// Runs the noon contract stage cleanly by value and returns remaining stage allowances.
-///
-/// # Errors
-/// Returns an error if contract execution or stock state is invalid.
-#[expect(
-    clippy::type_complexity,
-    reason = "Returns tuple of state, segments, and optional stage allowances."
-)]
-pub fn run_noon_stage_owned(
-    rules: &Rules,
-    state: EconomyState,
-    today: Date,
-    nearby: &BTreeMap<String, Vec<crate::NearbyPlace>>,
-    now: u64,
-) -> Result<(EconomyState, Vec<Segment>, Option<Vec<PlaceAssetStage>>), DataError> {
-    crate::contracts::run_noon_stage_owned(rules, state, today, nearby, now)
 }
 
 /// Returns the number of scheduled periods paid on `schedule`.
@@ -781,20 +762,6 @@ pub fn to_order_unfinished_eq(
 #[must_use]
 pub const fn evening_work_level(row: &EveningWork) -> u32 {
     row.test_level()
-}
-
-/// Runs the noon contract stage and returns reconciling flow segments with per-place stage allowances.
-///
-/// # Errors
-/// Returns an error if contract execution fails.
-pub fn run_noon_stage_traced_with_stages(
-    rules: &Rules,
-    state: &mut EconomyState,
-    today: Date,
-    nearby: &BTreeMap<String, Vec<crate::NearbyPlace>>,
-    now: u64,
-) -> Result<(Vec<Segment>, Option<Vec<PlaceAssetStage>>), DataError> {
-    crate::contracts::run_noon_stage_traced_with_stages(rules, state, today, nearby, now)
 }
 
 /// Runs noon consumption into `segments` with optional contract stage allowances.

@@ -3,6 +3,9 @@
 //!
 //! A module here has the name of the module whose items it opens, beside what that one shows to everyone.
 
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod contract_tests;
+pub mod contracts;
 pub mod market;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod market_tests;
@@ -106,7 +109,7 @@ pub mod church_light {
 
 /// Labour owed to lords.
 pub mod clientship {
-    pub use crate::clientship::labour::release_finished_labour;
+    pub use crate::harvest_labour::release_finished_labour;
 }
 
 /// The grass of the day.
@@ -126,13 +129,6 @@ pub mod common_grazing {
     ) -> Result<Vec<crate::grazing::Grass>, crate::DataError> {
         crate::common_grazing::allot(rules, places, lands, date, access)
     }
-}
-
-/// Contracts, and the goods and animals they hold.
-pub mod contracts {
-    pub use crate::contracts::keeper_payments::{pay_keeper_debts_traced, pay_keeper_wages_traced};
-    pub use crate::contracts::noon_stage::run_noon_stage_owned;
-    pub use crate::contracts::{PlaceEstateLocks, month_food_reference, reconcile_herd_step};
 }
 
 /// The day's stock movements.

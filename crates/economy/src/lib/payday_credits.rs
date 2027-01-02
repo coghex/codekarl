@@ -10,7 +10,11 @@ use super::{
 };
 pub use crate::state_records::moves::PendingOverflow;
 
-pub(super) fn record_food_receipt(
+/// Enters goods that a pop receives in its food history, by their kcal.
+///
+/// # Errors
+/// Refuses an unknown good and an overflow.
+pub fn record_food_receipt(
     rules: &Rules,
     pop: &mut PopState,
     good: usize,
@@ -43,7 +47,11 @@ pub(super) fn take_food_credit(
         .ok_or_else(|| missing_data("food.receipt".into(), "invalid credit allocation"))
 }
 
-pub(super) fn record_food_payment(
+/// Enters goods that a pop pays out in the history of food given away, by their kcal.
+///
+/// # Errors
+/// Refuses an unknown good and an overflow.
+pub fn record_food_payment(
     rules: &Rules,
     pop: &mut PopState,
     good: usize,
@@ -60,8 +68,11 @@ pub(super) fn record_food_payment(
     Ok(())
 }
 
-// Split food entering shared stock in whole kcal, not whole goods.
-pub(super) fn record_shared_food_receipt(
+/// Enters food that comes into a building in the food histories of its owners, split in whole kcal, not whole goods.
+///
+/// # Errors
+/// Refuses an unknown good and an overflow.
+pub fn record_shared_food_receipt(
     rules: &Rules,
     pops: &mut [PopState],
     buildings: &mut [BuildingState],

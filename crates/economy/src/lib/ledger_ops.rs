@@ -666,3 +666,35 @@ pub(crate) fn reconcile_good_locks(
         .checked_sub(after)
         .ok_or("estate make allocation invalid")
 }
+
+/// Bring the animals held in a building into line with a month's births and deaths of its herd, and give how many are still held.
+///
+/// # Errors
+/// Returns an error if the held animals do not fit the herd.
+pub fn reconcile_herd_step(
+    contracts: &mut ContractBook,
+    place: &str,
+    building: u32,
+    species: u32,
+    starting: u64,
+    step: &crate::herd::ResultStep,
+) -> Result<u64, &'static str> {
+    let after_natural = starting
+        .checked_sub(step.natural_deaths)
+        .ok_or("natural death overflow")?;
+    if after_natural
+        .checked_add(step.births)
+        .and_then(|heads| heads.checked_sub(step.cap_deaths))
+        != Some(step.heads)
+    {
+        return Err("herd step inconsistent");
+    }
+    if contracts.estates.is_empty() && contracts.estate_order.is_empty() {
+        return Ok(0);
+    }
+    let mut next = contracts.clone();
+    next.reconcile_herd_locks(place, building, species, after_natural)?;
+    let held = next.reconcile_herd_locks(place, building, species, step.heads)?;
+    *contracts = next;
+    Ok(held)
+}

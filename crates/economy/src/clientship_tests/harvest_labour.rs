@@ -72,7 +72,7 @@ fn labour_hiring_counts_days_sex_max_full_or_missing_buildings_and_credit() {
     // 1. Client of 200 owes 20 days -> 2 workers × 10 days.
     let mut state200 = harvest_labour_world(&rules, 100, 100, 2);
     let named = vec![vec![Population::default(); 2]];
-    clientship::hire_harvest_labour(&rules, &mut state200, &named).unwrap();
+    crate::harvest_labour::hire_harvest_labour(&rules, &mut state200, &named).unwrap();
     let emp = &state200.places[0].buildings[0].employment[1];
     assert_eq!(emp.jobs.get("field_hands"), Some(&2));
     assert_eq!(emp.labour_total("field_hands"), 2);
@@ -83,7 +83,7 @@ fn labour_hiring_counts_days_sex_max_full_or_missing_buildings_and_credit() {
 
     // 2. Client of 150 owes 15 days -> 1 worker × 10 days + 1 worker × 5 days.
     let mut state150 = harvest_labour_world(&rules, 75, 75, 2);
-    clientship::hire_harvest_labour(&rules, &mut state150, &named).unwrap();
+    crate::harvest_labour::hire_harvest_labour(&rules, &mut state150, &named).unwrap();
     let emp150 = &state150.places[0].buildings[0].employment[1];
     assert_eq!(emp150.jobs.get("field_hands"), Some(&2));
     let mut days: Vec<u8> = emp150.labour["field_hands"]
@@ -104,7 +104,7 @@ fn labour_hiring_counts_days_sex_max_full_or_missing_buildings_and_credit() {
     ));
     women_only.places[0].pops[0].employment[0] =
         women_only.places[0].buildings[0].employment[0].clone();
-    clientship::hire_harvest_labour(&rules, &mut women_only, &named).unwrap();
+    crate::harvest_labour::hire_harvest_labour(&rules, &mut women_only, &named).unwrap();
     assert_eq!(
         women_only.places[0].buildings[0].employment[1].labour_total("field_hands"),
         0
@@ -117,7 +117,7 @@ fn labour_hiring_counts_days_sex_max_full_or_missing_buildings_and_credit() {
 
     // 4. Lord with no crop building -> owed nothing, 0 credit loss.
     let mut no_crop = harvest_labour_world(&rules, 100, 100, 0);
-    clientship::hire_harvest_labour(&rules, &mut no_crop, &named).unwrap();
+    crate::harvest_labour::hire_harvest_labour(&rules, &mut no_crop, &named).unwrap();
     assert_eq!(no_crop.contracts.credit[&ck_sim::pop_id(2)].value(), 500);
 
     // 5. Lord whose crop places are full -> takes no labour, client loses no credit.
@@ -125,7 +125,7 @@ fn labour_hiring_counts_days_sex_max_full_or_missing_buildings_and_credit() {
     // 1 level of demesne_farming has 4 field_hands places; fill all 4.
     assert!(full.places[0].buildings[0].employment[0].add_sex_job("field_hands", Sex::Man, 4));
     full.places[0].pops[0].employment[0] = full.places[0].buildings[0].employment[0].clone();
-    clientship::hire_harvest_labour(&rules, &mut full, &named).unwrap();
+    crate::harvest_labour::hire_harvest_labour(&rules, &mut full, &named).unwrap();
     assert_eq!(
         full.places[0].buildings[0].employment[1].labour_total("field_hands"),
         0
@@ -142,7 +142,7 @@ fn labour_attendance_output_zero_wages_save_reload_death_switch_and_exclusions()
     let rules = fixtures::shipped();
     let named = vec![vec![Population::default(); 2]];
     let mut state = harvest_labour_world(&rules, 100, 100, 2);
-    clientship::hire_harvest_labour(&rules, &mut state, &named).unwrap();
+    crate::harvest_labour::hire_harvest_labour(&rules, &mut state, &named).unwrap();
 
     // Run 5 morning attendance + daily raw production days (2..=6 September -> grain harvest month,
     // 5 days * 2 workers = 10 labour days).
@@ -353,7 +353,7 @@ fn labour_attendance_output_zero_wages_save_reload_death_switch_and_exclusions()
         crate::daily_production::sample_attendance(&mut state.places[0], false).unwrap();
     }
     assert_eq!(state.places[0].buildings[0].labour_days["field_hands"], 20);
-    clientship::release_finished_labour(&mut state).unwrap();
+    crate::harvest_labour::release_finished_labour(&mut state).unwrap();
     assert_eq!(
         state.places[0].buildings[0].employment[1]
             .jobs
@@ -372,7 +372,7 @@ fn labour_attendance_output_zero_wages_save_reload_death_switch_and_exclusions()
 
     // Exclusion check: client whose ONLY adult is a labour worker has 0 free hands for trade/builds/expeditions!
     let mut only_one = harvest_labour_world(&rules, 1, 0, 1);
-    clientship::hire_harvest_labour(&rules, &mut only_one, &named).unwrap();
+    crate::harvest_labour::hire_harvest_labour(&rules, &mut only_one, &named).unwrap();
     assert_eq!(
         only_one.places[0].buildings[0].employment[1].labour_total("field_hands"),
         1
@@ -388,7 +388,7 @@ fn labour_attendance_output_zero_wages_save_reload_death_switch_and_exclusions()
     );
     // With 1 labour worker + 1 free adult, only the 1 free adult can be reserved (never the labour worker).
     let mut one_plus_one = harvest_labour_world(&rules, 2, 0, 1);
-    clientship::hire_harvest_labour(&rules, &mut one_plus_one, &named).unwrap();
+    crate::harvest_labour::hire_harvest_labour(&rules, &mut one_plus_one, &named).unwrap();
     assert_eq!(
         one_plus_one.places[0].buildings[0].employment[1].labour_total("field_hands"),
         1
@@ -566,7 +566,7 @@ fn harvest_labour_skips_beekeeping_only_demesne() {
     add_building(&mut state.places[0], demesne);
 
     let named = vec![vec![Population::default(); 2]];
-    clientship::hire_harvest_labour(&rules, &mut state, &named).unwrap();
+    crate::harvest_labour::hire_harvest_labour(&rules, &mut state, &named).unwrap();
     assert_eq!(
         state.places[0].buildings[0].employment[1].labour_total("beekeeper"),
         0,
@@ -620,7 +620,7 @@ fn harvest_labour_runs_pass_one_across_all_buildings_before_pass_two_fallback() 
     add_building(&mut state.places[0], farm);
 
     let named = vec![vec![Population::default(); 2]];
-    clientship::hire_harvest_labour(&rules, &mut state, &named).unwrap();
+    crate::harvest_labour::hire_harvest_labour(&rules, &mut state, &named).unwrap();
 
     assert_eq!(
         state.places[0].buildings[0].employment[1].labour_total("field_hands"),
@@ -713,7 +713,7 @@ fn harvest_labour_runs_pass_one_across_competing_clients_before_pass_two_fallbac
         ..EconomyState::default()
     };
     let named = vec![vec![Population::default(); 4]];
-    clientship::hire_harvest_labour(&rules, &mut state, &named).unwrap();
+    crate::harvest_labour::hire_harvest_labour(&rules, &mut state, &named).unwrap();
 
     assert_eq!(
         state.places[0].buildings[0].employment[2].labour_total("field_hands"),

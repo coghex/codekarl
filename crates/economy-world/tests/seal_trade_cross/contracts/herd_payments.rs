@@ -1,6 +1,7 @@
 //! Contract and estate transfers of animals and herd losses.
 
-use ck_economy::internal::testing::{SettlementHost as _, day_number};
+use ck_economy::internal::testing::day_number;
+use ck_economy_contracts::internal::testing::SettlementHost as _;
 use ck_sim::GameTime;
 
 use crate::contracts::{ContractBook, Resource, WorldAssets};

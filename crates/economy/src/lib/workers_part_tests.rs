@@ -10,7 +10,7 @@ use crate::{
     swap_tests, tests as support, total_stored_goods,
 };
 
-use crate::fixtures::workers_farm::{Farm, HANDS, MORE_HANDS, OWNERS, at, method};
+use crate::fixtures::workers_farm::{Farm, HANDS, MORE_HANDS, OATS, OWNERS, at, made, method};
 
 #[path = "workers_part_tests/paths.rs"]
 mod paths;
@@ -34,10 +34,6 @@ impl Farm {
         begin_day(&self.rules, &mut self.place, &self.book, &prices, day).unwrap();
     }
 
-    fn home(&self, pop: usize, id: &str) -> u64 {
-        self.place.pops[pop].stock[self.good(id)]
-    }
-
     fn drawn(&self, pop: usize) -> u64 {
         let drawn = &self.place.buildings[0].workers_part.drawn;
         drawn
@@ -49,16 +45,6 @@ impl Farm {
     fn balance(&self, pop: usize) -> u64 {
         let crew = Crew::of(&self.place, 0, at(6, 6, 18)).unwrap();
         crew.map_or(0, |crew| crew.balances[pop])
-    }
-
-    /// An owner or the market takes units of a food past all holds. None if they are not there.
-    fn sells(&mut self, id: &str, units: u64) -> Option<()> {
-        let (good, key) = (self.good(id), self.key(id));
-        let locks = PlaceEstateLocks::snapshot(&self.place, &self.book).unwrap();
-        let held = locks.building_good_split(0, key).unwrap();
-        let ordinary = daily_production::DrawSource::Ordinary;
-        let farm = &mut self.place.buildings[0];
-        daily_production::debit_building(farm, good, units, held, ordinary)
     }
 
     /// All homes eat, and between the first pass and the third `keeper` works and returns what it put into the store. `seen` looks at
@@ -163,8 +149,6 @@ impl Farm {
         farm.wage_arrears.clone()
     }
 }
-
-const OATS: &[(&str, u16)] = &[("oats", 1000)];
 
 #[test]
 fn the_part_is_cut_to_the_wages_before_anything_goes_home() {

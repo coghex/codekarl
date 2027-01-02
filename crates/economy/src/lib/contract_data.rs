@@ -5,6 +5,8 @@ pub(crate) mod schedules;
 
 #[path = "contract_data/book.rs"]
 pub(crate) mod book;
+#[path = "contract_data/draws.rs"]
+pub(crate) mod draws;
 #[path = "contract_data/kinds.rs"]
 pub(crate) mod kinds;
 #[path = "contract_data/locks.rs"]
@@ -13,6 +15,7 @@ pub(crate) mod locks;
 pub(crate) mod security;
 #[path = "contract_data/stage.rs"]
 pub(crate) mod stage;
+use crate::contract_data::book::FoodReference;
 use crate::population::Sex;
 use ck_sim::{Canonical, CanonicalError, Reader};
 
@@ -58,6 +61,34 @@ pub fn whole_share(stock: u64, weight: u64, total_weight: u64) -> Option<u64> {
         return None;
     }
     u64::try_from(u128::from(stock) * u128::from(weight) / u128::from(total_weight)).ok()
+}
+
+/// Find the least month-opening food price per calorie, breaking ties in good order.
+#[must_use]
+pub fn month_food_reference(rules: &crate::Rules, prices: &[u64]) -> Option<FoodReference> {
+    if prices.len() != rules.goods.len() {
+        return None;
+    }
+    let mut best: Option<FoodReference> = None;
+    for (good, &price_milli) in rules.goods.iter().zip(prices) {
+        if good.kcal == 0 {
+            continue;
+        }
+        if price_milli == 0 {
+            return None;
+        }
+        let candidate = FoodReference {
+            price_milli,
+            kcal: good.kcal,
+        };
+        if best.is_none_or(|old| {
+            u128::from(candidate.price_milli) * u128::from(old.kcal)
+                < u128::from(old.price_milli) * u128::from(candidate.kcal)
+        }) {
+            best = Some(candidate);
+        }
+    }
+    best
 }
 
 /// One saved harvest-labour shift held by a base client pop inside a lord's crop job (CK-475 §4.3).

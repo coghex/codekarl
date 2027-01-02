@@ -391,7 +391,8 @@ impl ScenarioEconomy {
 }
 
 /// Parse an ISO `YYYY-MM-DD` date at noon for opening contracts.
-pub(crate) fn parse_opening_date(text: &str) -> Option<Date> {
+#[must_use]
+pub fn parse_opening_date(text: &str) -> Option<Date> {
     let mut parts = text.split('-');
     let year: u16 = parts.next()?.parse().ok()?;
     let month: u8 = parts.next()?.parse().ok()?;
