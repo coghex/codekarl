@@ -792,7 +792,7 @@ enum Month {
 
 impl Limits {
     /// The limits of a building's paid orders: only a workshop has a month of materials.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(super) fn new(
         rules: &Rules,
         place: &PlaceState,
@@ -911,6 +911,36 @@ impl Limits {
             Month::Recipes(month) => month.fill(good, units - repaired)?,
         }
         Ok(())
+    }
+}
+
+/// Test-fixture wrapper for `Limits` so integration tests can inspect repair and monthly room.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub struct TestLimits(Limits);
+
+#[cfg(any(test, feature = "test-fixtures"))]
+impl TestLimits {
+    /// Forwards `Limits::new` for integration tests.
+    ///
+    /// # Errors
+    /// Returns an error if building limits cannot be computed.
+    pub fn new(
+        rules: &Rules,
+        place: &PlaceState,
+        view: &PlaceState,
+        building: usize,
+        prices: &[u64],
+        wants: &[u64],
+    ) -> Result<Self, DataError> {
+        Limits::new(rules, place, view, building, prices, wants).map(Self)
+    }
+
+    /// Forwards `Limits::room` for integration tests.
+    ///
+    /// # Errors
+    /// Returns an error if room computation overflows.
+    pub fn room(&self, good: usize) -> Result<u64, DataError> {
+        self.0.room(good)
     }
 }
 

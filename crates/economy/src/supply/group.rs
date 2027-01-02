@@ -416,6 +416,22 @@ pub(super) struct GroupPlan {
     pub purposes: Vec<(super::Purpose, super::Assignment)>,
 }
 
+/// Plans one grouped recipe against mutable `stock` and `pantry` balances for tests.
+///
+/// # Errors
+/// Returns an error if the building or group balances overflow.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub(crate) fn test_plan(
+    rules: &Rules,
+    building: &crate::BuildingState,
+    prices: &[u64],
+    stock: &mut [u64],
+    pantry: &mut [ExactRatio],
+    group: &Group,
+) -> Result<(), DataError> {
+    plan(rules, building, prices, stock, pantry, group).map(|_| ())
+}
+
 pub(super) fn plan(
     rules: &Rules,
     building: &crate::BuildingState,

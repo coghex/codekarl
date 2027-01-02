@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 
-use ck_sim::{Canonical, Date, Reader};
+use ck_sim::{Canonical, Reader};
 
 use super::expedition_tests::{at, hours, the_plan, tick, two_places};
 use super::market::{

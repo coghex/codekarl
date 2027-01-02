@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::daily_ledger::Phase;
 use crate::ore_claims::OreReach;
 use crate::ore_claims::across_water::tests::{SHORE, boat, island};
 use crate::ore_claims::across_water::{ByGround, CutReach};
@@ -137,20 +136,6 @@ impl Camp {
             .unwrap();
     }
 
-    fn noon(&mut self, date: Date) -> crate::ProductionLedger {
-        crate::run_daily_economy_with_land(
-            &self.rules,
-            &mut self.state,
-            date,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &self.lands,
-        )
-        .unwrap()
-    }
-
     fn building(&self) -> &BuildingState {
         &self.state.places[0].buildings[0]
     }
@@ -161,13 +146,6 @@ impl Camp {
 
     fn balance(&self, level: usize) -> ExactRatio {
         self.building().level_records[level].boat_wear.days.clone()
-    }
-
-    fn worn_hours(&self) -> ExactRatio {
-        let record = &self.building().level_records[0];
-        let method = &Self::definition(&self.rules).methods[0];
-        let due = due_days(&self.rules, method, record).unwrap().unwrap();
-        self.balance(0) / due * ExactRatio::from(2_880)
     }
 
     fn stock(&mut self, good: &str, units: u64) {
@@ -188,193 +166,6 @@ impl Camp {
         validate(&self.rules, &state, now)?;
         Ok(state)
     }
-}
-
-fn due() -> ExactRatio {
-    part(29_160, 7)
-}
-
-#[test]
-fn a_months_work_and_the_new_year_add_up_to_the_boats_hours() {
-    let mut camp = Camp::new("currach", 1, false);
-    let way = camp.level(0).boat_wear.way.unwrap();
-    assert_eq!((way.under_way, way.cycle), (7_000, 27_000));
-    let method = &Camp::definition(&camp.rules).methods[0];
-    let record = &camp.building().level_records[0];
-    assert_eq!(record.all_places(method), Some(9));
-    assert_eq!(due_days(&camp.rules, method, record).unwrap(), Some(due()));
-    for (people, staffed, hours) in [(9, 270, part(560, 3)), (6, 180, part(1_120, 9))] {
-        camp.level(0).boat_wear.days = ExactRatio::ZERO;
-        for _ in 0..30 {
-            camp.work(people);
-        }
-        assert_eq!(camp.balance(0), days(staffed));
-        assert_eq!(camp.worn_hours(), hours);
-    }
-
-    // Six and two thirds a day: each day's part of a millionth is dropped.
-    camp.level(0).boat_wear.days = ExactRatio::ZERO;
-    for _ in 0..3 {
-        camp.level(0).add_boat_day(&part(20, 3));
-    }
-    assert_eq!(camp.balance(0), part(19_999_998, 1_000_000));
-
-    // The tools' counter starts again on 1 January; the boat's does not.
-    camp.level(0).boat_wear.days = ExactRatio::ZERO;
-    for _ in 0..31 {
-        camp.work(9);
-    }
-    assert_eq!(camp.balance(0), days(279));
-    assert_eq!(camp.worn_hours(), part(1_736, 9));
-    camp.noon(at(769, 1, 1));
-    assert!(camp.balance(0) <= days(288));
-    let worked = &camp.building().level_records[0].upkeep_year["tools"];
-    assert!(worked.worker_days_micro <= 9_000_000);
-    camp.level(0).boat_wear.days = days(288);
-    for _ in 2..=31 {
-        camp.work(9);
-    }
-    assert_eq!(camp.balance(0), days(558));
-}
-
-#[test]
-fn a_hide_is_taken_once_on_the_1st_and_the_level_works_on() {
-    let mut camp = Camp::new("currach", 1, false);
-    camp.level(0).boat_wear.days = days(4_160);
-    camp.work(9);
-    let before = camp.balance(0);
-    assert!(before >= due());
-    camp.stock("hides", 1);
-    let ledger = camp.noon(at(769, 1, 1));
-    let hides = good_at(&camp.rules, "hides");
-    let day = ledger.places[0].daily.as_ref().unwrap();
-    assert!(
-        day.segments
-            .iter()
-            .all(crate::daily_ledger::Segment::reconciles)
-    );
-    let paid: Vec<_> = day
-        .segments
-        .iter()
-        .filter_map(|segment| Some((segment.phase, segment.left.get("boat wear")?[hides])))
-        .collect();
-    assert_eq!(paid, [(Phase::Payday, 1)]);
-    assert_eq!(
-        (ledger.boat_wear[hides], ledger.places[0].boat_wear[hides]),
-        (1, 1)
-    );
-    assert_eq!(camp.held("hides"), 0);
-    let worked = &camp.building().level_records[0].upkeep_year["tools"];
-    let today = part(worked.worker_days_micro.into(), 1_000_000);
-    assert!(today > ExactRatio::ZERO);
-    assert_eq!(camp.balance(0), before - due() + today);
-    assert!(!camp.level(0).paused);
-}
-
-#[test]
-fn without_a_hide_the_boat_stays_home_until_one_is_there_and_its_season_comes() {
-    // A second level stands on own ground and has no boat.
-    let mut camp = Camp::new("currach", 1, true);
-    let record = camp.level(0).clone();
-    camp.level(0).boat_wear.days = due();
-    let wood = good_at(&camp.rules, "hardwood");
-    camp.noon(at(769, 1, 1));
-    let working = |camp: &Camp| -> Vec<bool> {
-        let levels = &camp.building().level_records;
-        levels.iter().map(|record| !record.paused).collect()
-    };
-    assert_eq!(working(&camp), [false, true]);
-    assert_eq!(camp.balance(0), due());
-    let level = camp.level(0).clone();
-    assert_eq!(
-        (
-            level.ore_factor_pm,
-            level.weight_pm,
-            level.boat,
-            &level.ore_claim
-        ),
-        (
-            record.ore_factor_pm,
-            record.weight_pm,
-            record.boat,
-            &record.ore_claim
-        )
-    );
-    let pools = crate::building_job_pools(Camp::definition(&camp.rules), camp.building()).unwrap();
-    assert_eq!(pools.iter().map(|pool| pool.places).sum::<u64>(), 10);
-    assert!(camp.building().employment[0].workers <= 10);
-
-    // Alone, it makes nothing and hires nobody.
-    let mut alone = Camp::new("currach", 1, false);
-    alone.level(0).boat_wear.days = due();
-    for day in 1..=2 {
-        assert_eq!(alone.noon(at(769, 1, day)).produced[wood], 0);
-        assert_eq!(alone.building().employment[0].workers, 0);
-    }
-
-    // Saved and loaded in arrears, it is the same game.
-    {
-        use ck_sim::Canonical;
-        let loaded = camp.loaded(at(769, 1, 2)).unwrap();
-        assert_eq!(loaded.places[0].buildings, camp.state.places[0].buildings);
-        assert_eq!(loaded.to_bytes().unwrap(), camp.state.to_bytes().unwrap());
-    }
-
-    // Without wood a level is worth nothing and offers nothing, so it stays as it is, and paused, it waits for November.
-    camp.level(1).paused = true;
-    let definition = Camp::definition(&camp.rules);
-    let building = &mut camp.state.places[0].buildings[0];
-    (building.method_suitability, building.herd_grazing_sums) =
-        crate::derive_level_sums(&camp.rules, definition, &building.level_records).unwrap();
-    building.employment[0] = crate::Employment::default();
-    camp.state.places[0].pops[0].employment[0] = crate::Employment::default();
-    camp.noon(at(769, 3, 1));
-    assert_eq!(working(&camp), [false, false]);
-    camp.stock("hides", 1);
-    camp.noon(at(769, 4, 1));
-    assert_eq!((camp.held("hides"), camp.balance(0)), (0, ExactRatio::ZERO));
-    assert_eq!(working(&camp), [false, false]);
-    for month in 5..=11 {
-        camp.noon(at(769, month, 1));
-        assert_eq!(working(&camp), [month == 11; 2], "{month}");
-    }
-}
-
-#[test]
-fn an_abandoned_camps_owing_boat_stays_home_for_whoever_comes() {
-    let mut camp = Camp::new("currach", 2, false);
-    let place = &mut camp.state.places[0];
-    place.buildings[0].abandoned = true;
-    place.buildings[0].employment[0] = crate::Employment::default();
-    place.pops[0].employment[0] = crate::Employment::default();
-    camp.level(0).boat_wear.days = due() + days(100);
-    camp.level(1).boat_wear.days = due() - days(1);
-    camp.noon(at(769, 1, 1));
-    assert_eq!((camp.level(0).paused, camp.level(1).paused), (true, false));
-    assert_eq!(camp.balance(0), due() + days(100));
-    // Somebody takes the camp up that afternoon: the save is still one the game has reached.
-    camp.state.places[0].buildings[0].abandoned = false;
-    camp.staff();
-    let afternoon = Date {
-        hour: 13,
-        ..at(769, 1, 1)
-    };
-    assert!(camp.loaded(afternoon).is_ok());
-    assert_eq!(camp.building().employment[0].workers, 9);
-}
-
-#[test]
-fn of_two_levels_due_the_earlier_has_the_one_hide() {
-    let mut camp = Camp::new("currach", 2, false);
-    for level in 0..2 {
-        camp.level(level).boat_wear.days = due();
-    }
-    camp.stock("hides", 1);
-    camp.noon(at(769, 1, 1));
-    assert_eq!(camp.held("hides"), 0);
-    assert_eq!((camp.level(0).paused, camp.level(1).paused), (false, true));
-    assert!(camp.balance(0) <= days(9));
-    assert_eq!(camp.balance(1), due());
 }
 
 #[test]
@@ -421,25 +212,6 @@ fn a_loaded_balance_is_no_more_than_the_months_noons_allow() {
     assert!(camp.loaded(evening(2)).is_ok());
     camp.level(0).boat_wear.days = days(4_445);
     assert!(camp.loaded(evening(2)).is_err());
-}
-
-#[test]
-fn a_noon_that_knows_the_land_works_out_a_missing_way_and_one_that_does_not_counts_nothing() {
-    let mut camp = Camp::new("currach", 1, false);
-    let way = camp.level(0).boat_wear.way.take();
-    let mut elsewhere = camp.state.clone();
-    crate::run_daily_economy(&camp.rules, &mut elsewhere, at(769, 1, 1)).unwrap();
-    let record = &elsewhere.places[0].buildings[0].level_records[0];
-    assert_eq!(record.boat_wear.days, ExactRatio::ZERO);
-    assert!(!record.paused);
-    assert!(validate(&camp.rules, &camp.state, at(769, 1, 1)).is_err());
-    // The way is no part of the state that two games are compared by.
-    let mut known = camp.state.clone();
-    set_ways(&camp.rules, &camp.lands, &mut known).unwrap();
-    assert_eq!(known, camp.state);
-    camp.noon(at(769, 1, 1));
-    assert_eq!(camp.level(0).boat_wear.way, way);
-    assert!(camp.balance(0) > ExactRatio::ZERO);
 }
 
 #[test]

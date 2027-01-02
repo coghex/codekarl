@@ -1,18 +1,33 @@
-//! Straw yield, fractional carry, pauses and staffing tests.
+//! Whole-day straw harvest tests (moved from `ck-economy` in CK-924).
+
+use std::collections::BTreeMap;
+
+use ck_economy::internal::testing::{
+    check_production_carries, fraction_value, validate_carries_across_levels,
+};
+use ck_sim::exact_ratio::ExactRatio;
 
 use super::*;
 
-/// The carry a level holds of a good made of the weight of its grain, exactly, as a numerator and a denominator.
+fn at(month: u8) -> Date {
+    Date {
+        year: 768,
+        month,
+        day: 1,
+        hour: 12,
+    }
+}
+
+/// The exact carry ratio a level holds of a good made of the weight of its grain.
 fn level_carried(
     _rules: &Rules,
     state: &EconomyState,
     building: usize,
     record: usize,
     id: &str,
-) -> (num_bigint::BigInt, num_bigint::BigInt) {
+) -> ExactRatio {
     let record = &state.places[0].buildings[building].level_records[record];
-    let value = recipe::fraction_value(record.byproduct_carries.get(id)).unwrap();
-    (value.numer().clone(), value.denom().clone())
+    fraction_value(record.byproduct_carries.get(id)).unwrap()
 }
 
 /// A September day's exact grain yield makes straw at 1.5 times its weight, with each level retaining its own fractional truss.
@@ -23,13 +38,14 @@ fn a_farms_daily_straw_is_one_and_a_half_times_the_weight_of_its_grain() {
         ("barley", 50, 1, 2, 18, 100),
     ] {
         let mut rules = shipped();
+        flatten_pasture(&mut rules);
         let farm = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
         farm.methods[0].annual_output = BTreeMap::from([(grain.to_owned(), annual)]);
         farm.methods[0].made_by.clear();
         farm.methods[0].score_share_pm = BTreeMap::from([(grain.to_owned(), 1000)]);
         let mut state = production_fixture(&rules);
         let (grain_index, straw_index) = (good_at(&rules, grain), good_at(&rules, "straw"));
-        tests::prepare_test_people(&mut state.places[0]);
+        prepare_test_people(&mut state.places[0]);
         rehydrate_market_prices(&rules, &mut state).unwrap();
         let ledger = run_daily_economy(
             &rules,
@@ -44,8 +60,12 @@ fn a_farms_daily_straw_is_one_and_a_half_times_the_weight_of_its_grain() {
         .unwrap();
         assert_eq!(ledger.produced[grain_index], grain_today, "{grain}");
         assert_eq!(ledger.produced[straw_index], straw_today, "{grain} straw");
-        let (kept, unit) = level_carried(&rules, &state, 0, 0, "straw");
-        assert_eq!(kept * carry_den, unit * carry_num, "{grain} straw carry");
+        let ratio = level_carried(&rules, &state, 0, 0, "straw");
+        assert_eq!(
+            ratio,
+            ExactRatio::from_unsigned(u128::from(carry_num), u128::from(carry_den)),
+            "{grain} straw carry"
+        );
     }
 }
 
@@ -88,7 +108,7 @@ fn a_mixed_harvests_straw_is_made_from_its_exact_kilograms_and_keeps_its_own_car
     state.places[0].buildings[1].level_records[0]
         .unpaid_work
         .insert("barley".into(), bigint::Big::new(1_000_000_000));
-    tests::prepare_test_people(&mut state.places[0]);
+    prepare_test_people(&mut state.places[0]);
     rehydrate_market_prices(&rules, &mut state).unwrap();
     let ledger = run_daily_economy(
         &rules,
@@ -109,10 +129,10 @@ fn a_mixed_harvests_straw_is_made_from_its_exact_kilograms_and_keeps_its_own_car
         ),
         (0, 0, 0)
     );
-    let (kept, unit) = level_carried(&rules, &state, 1, 0, "straw");
+    let ratio = level_carried(&rules, &state, 1, 0, "straw");
     assert_eq!(
-        kept * 12_500,
-        unit * 5_187,
+        ratio,
+        ExactRatio::from_unsigned(5_187, 12_500),
         "0.41496 trusses retained from exact grain"
     );
 }
@@ -175,7 +195,7 @@ fn each_level_keeps_its_own_straw_carry_through_a_reload() {
             .unpaid_work
             .insert("oats".into(), bigint::Big::new(1_000_000_000));
     }
-    tests::prepare_test_people(&mut state.places[0]);
+    prepare_test_people(&mut state.places[0]);
     rehydrate_market_prices(&rules, &mut state).unwrap();
     let first = run_daily_economy(
         &rules,
@@ -192,8 +212,12 @@ fn each_level_keeps_its_own_straw_carry_through_a_reload() {
     let records = state.places[0].buildings[1].level_records.len();
     assert_eq!(records, 2);
     for record in 0..records {
-        let (kept, unit) = level_carried(&rules, &state, 1, record, "straw");
-        assert_eq!(kept * 100, unit * 87, "level {record}: 0.87 of a truss");
+        let ratio = level_carried(&rules, &state, 1, record, "straw");
+        assert_eq!(
+            ratio,
+            ExactRatio::from_unsigned(87, 100),
+            "level {record}: 0.87 of a truss"
+        );
     }
     assert_eq!(state.places[0].buildings[1].production_carries[0][straw], 0);
     let mut reloaded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
@@ -202,8 +226,12 @@ fn each_level_keeps_its_own_straw_carry_through_a_reload() {
         state.places[0].buildings[1].level_records
     );
     for record in 0..records {
-        let (kept, unit) = level_carried(&rules, &reloaded, 1, record, "straw");
-        assert_eq!(kept * 100, unit * 87, "level {record} after a reload");
+        let ratio = level_carried(&rules, &reloaded, 1, record, "straw");
+        assert_eq!(
+            ratio,
+            ExactRatio::from_unsigned(87, 100),
+            "level {record} after a reload"
+        );
     }
     rehydrate_market_prices(&rules, &mut reloaded).unwrap();
     let date = Date {
@@ -221,8 +249,12 @@ fn each_level_keeps_its_own_straw_carry_through_a_reload() {
         state.places[0].buildings[1].level_records
     );
     for record in 0..records {
-        let (kept, unit) = level_carried(&rules, &state, 1, record, "straw");
-        assert_eq!(kept * 100, unit * 74, "level {record}: 0.74 of a truss");
+        let ratio = level_carried(&rules, &state, 1, record, "straw");
+        assert_eq!(
+            ratio,
+            ExactRatio::from_unsigned(74, 100),
+            "level {record}: 0.74 of a truss"
+        );
     }
 }
 
@@ -239,8 +271,7 @@ fn set_paused(rules: &Rules, state: &mut EconomyState, paused: &[bool]) {
         record.paused = *paused;
     }
     let new = working_method_levels(building).unwrap();
-    structural_losses::validate_carries_across_levels(rules, building, definition, &old, &new)
-        .unwrap();
+    validate_carries_across_levels(rules, building, definition, &old, &new).unwrap();
 }
 
 /// Pausing either level preserves its straw carry through an out-of-season daily step and reload; resuming keeps the two carries separate.
@@ -281,7 +312,7 @@ fn a_pause_and_a_resume_keep_each_levels_straw_carry_as_it_was() {
             .unpaid_work
             .insert("oats".into(), bigint::Big::new(1_000_000_000));
     }
-    tests::prepare_test_people(&mut state.places[0]);
+    prepare_test_people(&mut state.places[0]);
     rehydrate_market_prices(&rules, &mut state).unwrap();
     run_daily_economy(
         &rules,
@@ -316,7 +347,11 @@ fn a_pause_and_a_resume_keep_each_levels_straw_carry_as_it_was() {
             .collect::<Vec<_>>()
     };
     let at_first = carries(&state);
-    assert!(at_first.iter().all(|(kept, unit)| kept * 100 == unit * 87));
+    assert!(
+        at_first
+            .iter()
+            .all(|ratio| *ratio == ExactRatio::from_unsigned(87, 100))
+    );
 
     // One level pauses: the job capacity halves, the carries stay what they were, and the working level makes no truss out of season.
     set_paused(&rules, &mut state, &[false, true]);
@@ -350,7 +385,7 @@ fn a_pause_and_a_resume_keep_each_levels_straw_carry_as_it_was() {
             .unpaid_work
             .insert("oats".into(), bigint::Big::new(1_000_000_000));
     }
-    tests::prepare_test_people(&mut state.places[0]);
+    prepare_test_people(&mut state.places[0]);
     let ledger = run_daily_economy(
         &rules,
         &mut state,
@@ -366,7 +401,7 @@ fn a_pause_and_a_resume_keep_each_levels_straw_carry_as_it_was() {
     assert!(
         carries(&state)
             .iter()
-            .all(|(kept, unit)| kept * 100 == unit * 74)
+            .all(|ratio| *ratio == ExactRatio::from_unsigned(74, 100))
     );
 }
 
@@ -378,6 +413,7 @@ fn a_pause_and_a_resume_keep_each_levels_straw_carry_as_it_was() {
 #[test]
 fn a_straw_fraction_is_kept_exactly_when_the_staffing_changes_between_harvests() {
     let mut rules = shipped();
+    flatten_pasture(&mut rules);
     let farm = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
     farm.methods[0].annual_output = BTreeMap::from([("oats".to_owned(), 9000)]);
     farm.methods[0].made_by.clear();
@@ -412,7 +448,7 @@ fn a_straw_fraction_is_kept_exactly_when_the_staffing_changes_between_harvests()
             .insert("oats".into(), bigint::Big::new(1_000_000_000_000));
     }
     staff(&mut state, 30);
-    tests::prepare_test_people(&mut state.places[0]);
+    prepare_test_people(&mut state.places[0]);
     rehydrate_market_prices(&rules, &mut state).unwrap();
     let first = run_daily_economy(
         &rules,
@@ -427,11 +463,11 @@ fn a_straw_fraction_is_kept_exactly_when_the_staffing_changes_between_harvests()
     .unwrap();
     assert_eq!(first.produced[straw], 7 * 111);
     for record in 0..7 {
-        let (kept, unit) = level_carried(&rules, &state, 0, record, "straw");
-        assert_eq!((kept, unit), (6.into(), 7.into()), "level {record}");
+        let ratio = level_carried(&rules, &state, 0, record, "straw");
+        assert_eq!(ratio, ExactRatio::from_unsigned(6, 7), "level {record}");
     }
     staff(&mut state, 40);
-    tests::prepare_test_people(&mut state.places[0]);
+    prepare_test_people(&mut state.places[0]);
     let second = run_daily_economy(
         &rules,
         &mut state,
@@ -445,8 +481,12 @@ fn a_straw_fraction_is_kept_exactly_when_the_staffing_changes_between_harvests()
     .unwrap();
     assert_eq!(first.produced[straw] + second.produced[straw], 7 * 261);
     for record in 0..7 {
-        let (kept, _) = level_carried(&rules, &state, 0, record, "straw");
-        assert_eq!(kept, 0.into(), "level {record} carries nothing");
+        let ratio = level_carried(&rules, &state, 0, record, "straw");
+        assert_eq!(
+            ratio,
+            ExactRatio::from_unsigned(0, 1),
+            "level {record} carries nothing"
+        );
     }
     // A save keeps the fractions exactly as well.
     let bytes = state.to_bytes().unwrap();

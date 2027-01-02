@@ -13,7 +13,7 @@ use crate::population::{EmploymentChoice, PersonCell, Population, Sex, Stage};
 
 use crate::{
     EconomyState, NearbyPlace, Rules, place_death_plan, place_hour, place_movement,
-    run_daily_economy, satisfaction_adjusted, satisfaction_equilibrium,
+    satisfaction_adjusted, satisfaction_equilibrium,
 };
 
 use ck_sim::exact_ratio::ExactRatio;

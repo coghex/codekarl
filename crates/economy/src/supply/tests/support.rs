@@ -2,10 +2,12 @@
 
 use super::*;
 
+#[cfg(test)]
 pub(super) fn q(n: i64, d: i64) -> ExactRatio {
     ExactRatio::from_signed(i128::from(n), i128::from(d))
 }
 
+#[cfg(test)]
 pub(super) fn class(id: &str, target: ExactRatio) -> Purpose {
     Purpose {
         input: Input::Class {
@@ -19,12 +21,17 @@ pub(super) fn class(id: &str, target: ExactRatio) -> Purpose {
     }
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "test-fixture helper shared via test-fixtures"
+)]
 pub(super) fn rules() -> Rules {
     Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"))
         .unwrap()
 }
 
 // These generic assignment tests deliberately use one good in two classes.
+#[cfg(test)]
 pub(super) fn generic_test_wood_tool(rules: &mut Rules) {
     let good = rules
         .goods
@@ -35,6 +42,7 @@ pub(super) fn generic_test_wood_tool(rules: &mut Rules) {
     good.supplies.insert("tools".into(), 1000);
 }
 
+#[cfg(test)]
 pub(super) fn cold_plan(
     rules: &Rules,
     place: &crate::PlaceState,
@@ -51,8 +59,9 @@ pub(super) fn cold_plan(
     plan_stock(rules, building, prices, &targets).unwrap()
 }
 
+#[cfg(test)]
 pub(super) fn cheese_plan_fixture() -> (Rules, crate::PlaceState, usize, Vec<u64>) {
-    use crate::swap_tests::{add_building, good};
+    use crate::fixtures::{add_building, good, place};
     let mut rules = rules();
     // These CK-523 allocation fixtures isolate alternative work from spoilage;
     // the CK-518 cases set their rates explicitly.
@@ -61,7 +70,7 @@ pub(super) fn cheese_plan_fixture() -> (Rules, crate::PlaceState, usize, Vec<u64
             item.spoil_ppm = 0;
         }
     }
-    let mut place = crate::swap_tests::place(&rules, 1);
+    let mut place = place(&rules, 1);
     place.supply_year = 769;
     let farm = add_building(&rules, &mut place, "farm", 1);
     let def = rules.buildings.iter().find(|def| def.id == "farm").unwrap();
@@ -73,7 +82,7 @@ pub(super) fn cheese_plan_fixture() -> (Rules, crate::PlaceState, usize, Vec<u64
     place.buildings[farm].method_levels[cheese] = 1;
     place.buildings[farm]
         .level_records
-        .push(crate::tests::level(
+        .push(crate::fixtures::level(
             0,
             u32::try_from(cheese).unwrap(),
             None,
@@ -88,10 +97,15 @@ pub(super) fn cheese_plan_fixture() -> (Rules, crate::PlaceState, usize, Vec<u64
     (rules, place, farm, prices)
 }
 
-pub(super) fn survival_draw_fixture() -> (Rules, crate::PlaceState, usize, usize) {
-    use crate::swap_tests::{add_building, good, own};
+/// Shared supply fixture for daily price and owner-draw tests.
+#[expect(
+    clippy::unwrap_used,
+    reason = "test-fixture helper shared via test-fixtures"
+)]
+pub(crate) fn survival_draw_fixture() -> (Rules, crate::PlaceState, usize, usize) {
+    use crate::fixtures::{add_building, good, own, place};
     let rules = rules();
-    let mut place = crate::swap_tests::place(&rules, 1);
+    let mut place = place(&rules, 1);
     let farm = add_building(&rules, &mut place, "farm", 2);
     own(&mut place, farm, 0, 1);
     let method = rules
@@ -108,7 +122,7 @@ pub(super) fn survival_draw_fixture() -> (Rules, crate::PlaceState, usize, usize
     for number in 0..2 {
         place.buildings[farm]
             .level_records
-            .push(crate::tests::level(
+            .push(crate::fixtures::level(
                 number,
                 u32::try_from(method).unwrap(),
                 Some("pasture"),

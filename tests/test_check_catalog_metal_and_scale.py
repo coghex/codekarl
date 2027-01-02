@@ -312,7 +312,7 @@ class MethodsYearGroup(unittest.TestCase):
     # CK-668, CK-676: the economy crates' year tests, likewise the test's copy of `check.ECONOMY_YEAR_SCALE_TESTS` and, for the one that
     # stands above the opening (CK-914), of `check.ECONOMY_WORLD_YEAR_SCALE_TESTS`.
     ECONOMY_WORLD_YEAR_SCALE = frozenset({"two_years_of_the_real_start_follow_seeded_opening"})
-    ECONOMY_YEAR_SCALE = frozenset(
+    ECONOMY_WORLD_DAY_LIB_A_YEAR_SCALE = frozenset(
         {
             "shipped_herd_daily_pause_witness",
             "shipped_herd_starvation_pause_witness",
@@ -327,6 +327,7 @@ class MethodsYearGroup(unittest.TestCase):
             "a_five_year_daily_replay_has_deterministic_first_of_month_moves",
         }
     )
+    ECONOMY_YEAR_SCALE: frozenset[str] = frozenset()
 
     @staticmethod
     def library_sources(library: str = "apps/codekarl/src") -> dict[str, str]:
@@ -391,10 +392,9 @@ class MethodsYearGroup(unittest.TestCase):
         self,
     ) -> None:
         step = next(item for item in check.STEPS if item.name == "methods.year")
-        app, economy, world, switching = step.commands()
+        app, world, day_lib_a, switching = step.commands()
         self.assertEqual(app[app.index("-p") + 1], "codekarl")
         for command, start, library, expected in (
-            (economy, "-p ck-economy --lib", "crates/economy/src", self.ECONOMY_YEAR_SCALE),
             (
                 switching,
                 "-p ck-economy-world --test switching_daily",
@@ -407,6 +407,12 @@ class MethodsYearGroup(unittest.TestCase):
                 "crates/economy-world/tests/whole_day",
                 self.ECONOMY_WORLD_YEAR_SCALE,
             ),
+            (
+                day_lib_a,
+                "-p ck-economy-world --test day_lib_a",
+                "crates/economy-world/tests/day_lib_a",
+                self.ECONOMY_WORLD_DAY_LIB_A_YEAR_SCALE,
+            ),
         ):
             filters = command.index("--nocapture") + 1
             self.assertEqual(
@@ -418,12 +424,17 @@ class MethodsYearGroup(unittest.TestCase):
             for name in sorted(expected):
                 self.assertEqual(self.year_ignore_state(sources, name), [True], name)
             self.assertEqual(self.ignored_for_methods_year(sources), set(expected))
-        # The other tests of the day have none, and neither have the libraries above the economy.
+        # The other tests of the day have none, and neither have the libraries below the economy.
         self.assertEqual(
             self.ignored_for_methods_year(self.library_sources("crates/economy-world")),
-            set(self.ECONOMY_WORLD_YEAR_SCALE | self.SWITCHING_YEAR_SCALE),
+            set(
+                self.ECONOMY_WORLD_YEAR_SCALE
+                | self.ECONOMY_WORLD_DAY_LIB_A_YEAR_SCALE
+                | self.SWITCHING_YEAR_SCALE
+            ),
         )
         for library in (
+            "crates/economy/src",
             "crates/economy-opening/src",
             "crates/economy-switching/src",
             "crates/economy-trade/src",

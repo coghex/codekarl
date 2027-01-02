@@ -562,6 +562,10 @@ pub(crate) fn open_at_work(
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Theirs(BTreeMap<String, (Fraction, Fraction)>);
 
+/// Test-fixture wrapper around `Theirs` so integration tests can pass recipe shares directly to `growth`.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub struct TestTheirs(pub(crate) Theirs);
+
 impl Theirs {
     /// A recipe makes these goods, and this share of its main input was the workers'.
     pub(crate) fn add(&mut self, made: BTreeMap<String, Fraction>, share: &Fraction) {

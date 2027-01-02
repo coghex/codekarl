@@ -1,17 +1,18 @@
-//! The record and the decision, then every entry (CK-655).
+//! Whole-day workshop earnings tests (moved from `ck-economy` in CK-924).
 
-use crate::TradeOrders as _;
 use std::collections::BTreeMap;
 
-use super::*;
-use crate::{
-    EconomyState, Employment, Job, JobKind, LandCounts, PlaceProductionLedger,
-    contracts::{self, ContractBook, PlaceEstateLocks, Resource},
-    expedition_tests::{the_plan, two_places},
-    fixtures::{PEASANT, good, place, set_price, settle_the_rest, shipped, spare, want},
-    market::{MarketFill, run_noon_market_traced},
-    swap_tests::{add_building, small, storehouse},
+use ck_economy::internal::testing::{
+    fill_payment, fill_price_milli, pay_committed_wages, plan_place_morning_at,
+    run_noon_market_traced, set_supper_last_completed,
 };
+use ck_economy::internal::workshop_earnings::close_quarters;
+use ck_economy::workshop_earnings::WorkshopEarnings;
+use ck_economy_world::fixtures::{rules as base_rules, world as fixture_world};
+use ck_sim::exact_ratio::ExactRatio;
+use contracts::{ContractBook, PlaceEstateLocks, Resource};
+
+use super::*;
 
 fn on(year: u16, month: u8, day: u8) -> Date {
     Date {
@@ -27,7 +28,7 @@ fn wright(rules: &Rules, place: &mut PlaceState, levels: u32) -> usize {
     let index = add_building(rules, place, "wright", levels);
     let building = &mut place.buildings[index];
     building.method_levels = vec![levels];
-    crate::tests::sync_levels(rules, building);
+    sync_levels(rules, building);
     building.units = levels * 5;
     building.condition.value = 90_000;
     building.opening_owner = Some(0);
@@ -35,17 +36,11 @@ fn wright(rules: &Rules, place: &mut PlaceState, levels: u32) -> usize {
 }
 
 fn record(quarters: [i64; 4], filled: u8, running: i64, full: bool) -> WorkshopEarnings {
-    WorkshopEarnings {
-        running,
-        quarters,
-        filled,
-        full,
-        store: 0,
-    }
+    WorkshopEarnings::test_new(quarters, filled, running, full, 0)
 }
 
 fn daily(rules: &Rules, state: &mut EconomyState, date: Date) -> Result<(), DataError> {
-    crate::run_daily_economy_with_land(
+    run_daily_economy_with_land(
         rules,
         state,
         date,
@@ -59,11 +54,13 @@ fn daily(rules: &Rules, state: &mut EconomyState, date: Date) -> Result<(), Data
 }
 
 fn world(rules: &Rules, mut place: PlaceState) -> EconomyState {
-    crate::tests::prepare_test_people(&mut place);
-    place.month_opening_prices_milli = place.prices_milli.clone();
-    let mut state = crate::fixtures::world(vec![place]);
-    crate::rehydrate_market_prices(rules, &mut state).unwrap();
-    crate::fixtures::save_fixture_prices(&mut state);
+    prepare_test_people(&mut place);
+    place
+        .month_opening_prices_milli
+        .clone_from(&place.prices_milli);
+    let mut state = fixture_world(vec![place]);
+    rehydrate_market_prices(rules, &mut state).unwrap();
+    save_fixture_prices(&mut state);
     state
 }
 
@@ -71,9 +68,9 @@ fn world(rules: &Rules, mut place: PlaceState) -> EconomyState {
 fn look_through_the_quarter(rules: &Rules, state: &mut EconomyState) {
     let land = LandCounts::default();
     for month in 1..=3 {
-        for day in 1..=crate::days_in_month(770, month).unwrap() {
+        for day in 1..=ck_sim::days_in_month(770, month).unwrap() {
             let date = on(770, month, day);
-            crate::switching::plan_place_switches(
+            ck_economy_switching::internal::plan_place_switches(
                 rules,
                 &mut state.places[0],
                 &land,
@@ -98,7 +95,7 @@ fn a_workshop_shrinks_only_after_four_counted_quarters_that_lost() {
         let mut state = world(&rules, place);
         if reload {
             state = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
-            crate::rehydrate_market_prices(&rules, &mut state).unwrap();
+            rehydrate_market_prices(&rules, &mut state).unwrap();
             assert_eq!(state.places[0].buildings[index].earnings, earnings);
         }
         look_through_the_quarter(&rules, &mut state);
@@ -152,10 +149,7 @@ fn a_workshop_shrinks_only_after_four_counted_quarters_that_lost() {
     let wright = &april.places[0].buildings[index];
     assert_eq!((wright.units, wright.level_records.len()), (5, 1));
     assert!(wright.stock[beams] > 0);
-    let begun = WorkshopEarnings {
-        store: wright.stock[beams],
-        ..record([0; 4], 0, 0, true)
-    };
+    let begun = WorkshopEarnings::test_new([0; 4], 0, 0, true, wright.stock[beams]);
     assert_eq!(wright.earnings, begun);
 
     // A plan dropped because the records changed leaves the record alone, but for the day's upkeep.
@@ -165,10 +159,10 @@ fn a_workshop_shrinks_only_after_four_counted_quarters_that_lost() {
     let wright = &dropped.places[0].buildings[index];
     assert_eq!(wright.units, 10);
     assert!(wright.planned_move.is_none());
-    assert!(wright.earnings.running < 50);
+    assert!(wright.earnings.test_running() < 50);
     assert_eq!(
         wright.earnings,
-        record([-1, 0, 0, 0], 4, wright.earnings.running, true)
+        record([-1, 0, 0, 0], 4, wright.earnings.test_running(), true)
     );
 }
 
@@ -220,16 +214,16 @@ fn trading_place(
         stock: vec![0; rules.goods.len()],
         animals: vec![0; rules.herd_species.len()],
         fleece: BTreeMap::new(),
-        conditions: crate::herd_condition::Conditions::default(),
+        conditions: herd_condition::Conditions::default(),
         hands: None,
         given_up: None,
     });
     (place, index)
 }
 
-fn market(rules: &Rules, place: &mut PlaceState) -> Vec<MarketFill> {
+fn market(rules: &Rules, place: &mut PlaceState) -> Vec<ck_economy::internal::opening::MarketFill> {
     let prices = vec![place.prices_milli.clone()];
-    let mut state = crate::fixtures::world(vec![place.clone()]);
+    let mut state = fixture_world(vec![place.clone()]);
     let outcome =
         run_noon_market_traced(rules, &mut state, &prices, &BTreeMap::new(), 0, None).unwrap();
     *place = state.places.remove(0);
@@ -248,7 +242,7 @@ fn every_way_a_product_leaves_and_every_cost_enters_the_running_quarter_once() {
 }
 
 fn sales_and_payments() {
-    let mut rules = crate::fixtures::rules();
+    let mut rules = base_rules();
     let (timber, lime) = (good(&rules, "hewn_timber_hard"), good(&rules, "lime"));
     let (mut place, index) = trading_place(
         &mut rules,
@@ -272,10 +266,10 @@ fn sales_and_payments() {
     assert_eq!(place.buildings[index].stock[timber], 197);
     // The lime it held was paid away too: a material sold on is not income.
     assert!(place.buildings[index].stock[lime] < 9);
-    let price = i64::try_from(sale.price_milli).unwrap();
-    assert_eq!(place.buildings[index].earnings.running, 3 * price);
+    let price = i64::try_from(fill_price_milli(sale)).unwrap();
+    assert_eq!(place.buildings[index].earnings.test_running(), 3 * price);
 
-    let mut rules = crate::fixtures::rules();
+    let mut rules = base_rules();
     let (mut place, index) = trading_place(
         &mut rules,
         1,
@@ -302,20 +296,23 @@ fn sales_and_payments() {
     // Four beams from the wright at 100 each and two oats from the owner's own store at 110.
     let oats = good(&rules, "oats");
     assert_eq!(
-        BTreeMap::from_iter(fill.payment.clone()),
+        fill_payment(fill)
+            .iter()
+            .copied()
+            .collect::<BTreeMap<_, _>>(),
         BTreeMap::from([(oats, 2), (timber, 4)])
     );
     assert_eq!(place.buildings[index].stock[timber], 196);
-    let agreed = u128::from(fill.quantity) * fill.price_milli;
+    let agreed = u128::from(fill.quantity) * fill_price_milli(fill);
     assert_ne!(agreed * 400 % 620, 0, "the share must round");
     assert_eq!(
-        place.buildings[index].earnings.running,
+        place.buildings[index].earnings.test_running(),
         i64::try_from(agreed * 400 / 620).unwrap()
     );
 }
 
 fn a_trip_and_an_estate() {
-    let mut rules = crate::fixtures::rules();
+    let mut rules = base_rules();
     let (timber, lime) = (good(&rules, "hewn_timber_hard"), good(&rules, "lime"));
     let needs = [("hewn_timber_hard", 4), ("lime", 2)];
     let (mut loading, index) = trading_place(&mut rules, 0, &needs, &[]);
@@ -326,11 +323,13 @@ fn a_trip_and_an_estate() {
     let mut prices = loading.prices_milli.clone();
     prices[timber] = 41_000;
     // A look's forecast loads a copy with `take` alone: it earns nothing, and a full record cannot make it fail.
-    loading.buildings[index].earnings.running = i64::MAX;
+    loading.buildings[index].earnings.test_set_running(i64::MAX);
     let mut forecast = loading.clone();
     let none = PlaceEstateLocks::default();
-    let mut store = crate::food_lots::FoodStore::plain(&rules, &loading, &none, &prices).unwrap();
-    let taken = crate::trade::take(
+    let mut store =
+        ck_economy::internal::food_lots::FoodStore::plain(&rules, &loading, &none, &prices)
+            .unwrap();
+    let taken = ck_economy_trade::internal::trade::take_job_goods(
         &rules,
         &mut forecast,
         &prices,
@@ -339,16 +338,14 @@ fn a_trip_and_an_estate() {
         &loading.trade.jobs[0].need_animals,
         &PlaceEstateLocks::default(),
         &loading.trade.jobs[0].stock,
-        &mut crate::spoilage::Ages::default(),
-        false,
         &mut store,
     )
     .unwrap();
-    assert_eq!(taken.goods[timber], 4);
+    assert_eq!(taken[timber], 4);
     assert_eq!(forecast.buildings[index].stock[timber], 197);
-    assert_eq!(forecast.buildings[index].earnings.running, i64::MAX);
-    loading.buildings[index].earnings.running = 0;
-    crate::trade::fill_job_with_locks(
+    assert_eq!(forecast.buildings[index].earnings.test_running(), i64::MAX);
+    loading.buildings[index].earnings.test_set_running(0);
+    ck_economy_trade::internal::trade::fill_job_with_locks(
         &rules,
         &mut loading,
         &prices,
@@ -361,7 +358,7 @@ fn a_trip_and_an_estate() {
     assert_eq!(loading.trade.jobs[0].stock[timber], 4);
     assert_eq!(loading.buildings[index].stock[timber], 197);
     assert_eq!(loading.buildings[index].stock[lime], 7);
-    assert_eq!(loading.buildings[index].earnings.running, 3 * 41_000);
+    assert_eq!(loading.buildings[index].earnings.test_running(), 3 * 41_000);
 
     let rules = shipped();
     let mut place = place(&rules, 3);
@@ -401,21 +398,21 @@ fn a_trip_and_an_estate() {
     place.pops[0].workers = 0;
     place.pops[0].dependents = 0;
     let price = i64::try_from(place.prices_milli[timber]).unwrap();
-    let mut state = crate::fixtures::world(vec![place]);
+    let mut state = fixture_world(vec![place]);
     state.contracts = book;
     contracts::run_noon_stage(&rules, &mut state, on(768, 2, 1), &BTreeMap::new(), 0).unwrap();
     let paid = &state.places[0];
     assert_eq!(paid.pops[2].stock[timber], 6);
-    assert_eq!(paid.buildings[index].earnings.running, 6 * price);
+    assert_eq!(paid.buildings[index].earnings.test_running(), 6 * price);
 }
 
 /// A real order draws on two wrights and the second's record is full: nothing may change, and once it has room the same order works.
 fn an_order_that_cannot_be_recorded() {
-    let mut rules = crate::fixtures::rules();
+    let mut rules = base_rules();
     let timber = good(&rules, "hewn_timber_hard");
     rules.goods[timber].weight_g = 1;
     rules.goods[timber].volume_ml = 1;
-    let mut ready = two_places(&mut rules);
+    let mut ready = expeditions::two_places(&mut rules);
     let cart = rules
         .vehicles
         .iter_mut()
@@ -424,7 +421,7 @@ fn an_order_that_cannot_be_recorded() {
     input.category = None;
     input.good = Some("hewn_timber_hard".into());
     input.amount = 250;
-    let mut plan = the_plan(&rules, 6, 5);
+    let mut plan = expeditions::the_plan(&rules, 6, 5);
     plan.cargo[timber] = 250;
     let home = &mut ready.places[0];
     home.pops[PEASANT].stock[timber] = 0;
@@ -435,7 +432,9 @@ fn an_order_that_cannot_be_recorded() {
         index
     });
     let price = home.prices_milli[timber];
-    home.buildings[wrights[1]].earnings.running = i64::MAX;
+    home.buildings[wrights[1]]
+        .earnings
+        .test_set_running(i64::MAX);
     for trade in [true, false] {
         let mut state = ready.clone();
         let order = |state: &mut EconomyState| {
@@ -447,7 +446,9 @@ fn an_order_that_cannot_be_recorded() {
         };
         assert_eq!(order(&mut state).unwrap_err().entry, "workshop.earnings");
         assert_eq!(state, ready);
-        state.places[0].buildings[wrights[1]].earnings.running = 0;
+        state.places[0].buildings[wrights[1]]
+            .earnings
+            .test_set_running(0);
         order(&mut state).unwrap();
         let home = &state.places[0];
         assert_eq!(home.trade.jobs[0].stock[timber], 250);
@@ -456,7 +457,7 @@ fn an_order_that_cannot_be_recorded() {
             let loaded = 200 - building.stock[timber];
             assert!(loaded > 0);
             assert_eq!(
-                building.earnings.running,
+                building.earnings.test_running(),
                 i64::try_from(loaded * price).unwrap()
             );
         }
@@ -505,7 +506,7 @@ fn paydays_and_overflow() {
         building.monthly_make.insert(key, held);
         let mut prices = place.prices_milli.clone();
         prices[paid] = 1_000;
-        let overflow = crate::pay_committed_wages(
+        let overflow = pay_committed_wages(
             &rules,
             &prices,
             &mut place.pops,
@@ -520,9 +521,9 @@ fn paydays_and_overflow() {
         .unwrap();
         let mut ledger = empty_ledger(&rules);
         for (building, good, lots) in overflow {
-            crate::settle_overflow_credited(
+            ck_economy::internal::settle_overflow_credited(
                 &rules,
-                &crate::food_plan::AlmsDay::default(),
+                &ck_economy::internal::food_plan::AlmsDay::default(),
                 &mut place.pops,
                 &mut place.buildings,
                 building,
@@ -544,7 +545,7 @@ fn paydays_and_overflow() {
             home,
             account,
             building.stock[paid],
-            building.earnings.running,
+            building.earnings.test_running(),
         )
     };
     // An owner's 20 faggots: four fit at home and count; the rest stay in the wright's own room and do not (CK-657).
@@ -567,13 +568,13 @@ fn paydays_and_overflow() {
     output[brushwood] = 1_000_000;
     let rates = vec![None; output.len()];
     let mut ledger = empty_ledger(&rules);
-    crate::route_daily_recipe(
+    route_daily_recipe(
         &rules,
         &mut place,
         index,
         &output,
         &rates,
-        crate::fixtures::noon(768, 3, 1),
+        noon(768, 3, 1),
         &mut ledger,
     )
     .unwrap();
@@ -596,7 +597,7 @@ fn a_saved_claim(rules: &Rules) {
         building.stock[timber] = held;
         let key = u32::try_from(timber).unwrap();
         building.monthly_make.insert(key, held);
-        crate::pay_committed_wages(
+        pay_committed_wages(
             rules,
             &prices,
             &mut owing.pops,
@@ -616,7 +617,7 @@ fn a_saved_claim(rules: &Rules) {
         let building = &owing.buildings[index];
         assert_eq!(building.stock[timber], 0);
         assert_eq!(building.wage_arrears.get(&1), owed);
-        assert_eq!(building.earnings.running, earned);
+        assert_eq!(building.earnings.test_running(), earned);
     }
 }
 
@@ -635,27 +636,27 @@ fn materials_and_upkeep() {
     working.buildings[index].stock[hardwood] = 1;
     let prices = working.prices_milli.clone();
     let key = (u32::try_from(index).unwrap(), 0, "wrights".to_owned());
-    let mut morning = crate::daily_stage::plan_place_morning_at(
+    let mut morning = plan_place_morning_at(
         &rules,
         &working,
         &ContractBook::default(),
         &prices,
         on(769, 4, 2),
         &BTreeMap::from([(key, 4_000_000)]),
-        &crate::daily_production::PresentCrews::new(),
+        &BTreeMap::new(),
     )
     .unwrap();
     // One load is reserved in the morning; the rest arrives after.
     assert_eq!(morning[index].recipes.reservation.stock[hardwood], 1);
     working.buildings[index].stock[hardwood] += 500;
-    let rates = crate::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
+    let rates = daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
     morning[index]
         .process_reserved(&rules, &mut working, index, &prices, 4, &[1000], &rates)
         .unwrap();
     let used = 501 - working.buildings[index].stock[hardwood];
     assert!(used > 1);
     assert_eq!(
-        working.buildings[index].earnings.running,
+        working.buildings[index].earnings.test_running(),
         -i64::try_from(used * prices[hardwood]).unwrap()
     );
 
@@ -671,17 +672,20 @@ fn materials_and_upkeep() {
             };
         }
         let building = &place.buildings[index];
-        let year = crate::building_condition::forecast_annual_maintenance_cost(
+        let year = building_condition::forecast_annual_maintenance_cost(
             &rules, definition, building, &prices,
         );
-        crate::building_condition::prepare_place_structural_upkeep(
+        building_condition::prepare_place_structural_upkeep(
             &rules,
             &mut place,
             &ContractBook::default(),
             &prices,
         )
         .unwrap();
-        (year.unwrap(), place.buildings[index].earnings.running)
+        (
+            year.unwrap(),
+            place.buildings[index].earnings.test_running(),
+        )
     };
     let (year, unmet) = upkeep(0, 0);
     let month = (&year / &ExactRatio::from_integer(12.into())).round();
@@ -693,7 +697,7 @@ fn materials_and_upkeep() {
 }
 
 fn a_noon_that_fails_and_is_repeated() {
-    let mut rules = crate::fixtures::rules();
+    let mut rules = base_rules();
     let timber = good(&rules, "hewn_timber_hard");
     // The day begins at base prices, so there too a few measures of oats must pay close to the price of four beams.
     for (id, price) in [("hewn_timber_hard", 100), ("oats", 20)] {
@@ -704,18 +708,18 @@ fn a_noon_that_fails_and_is_repeated() {
     spare(&rules, &mut place, 1, "oats", 60);
     want(&rules, &mut place, 0, "oats", 50);
     place.buildings[index].stock[timber] = 200;
-    place.buildings[index].earnings = WorkshopEarnings {
-        store: 200,
-        ..record([0; 4], 0, 5, true)
-    };
+    place.buildings[index].earnings = WorkshopEarnings::test_new([0; 4], 0, 5, true, 200);
     let mut control = world(&rules, place);
-    control.supper.last_completed = Some(
-        ck_sim::GameTime::from_date(Date {
-            hour: 18,
-            ..on(768, 12, 31)
-        })
-        .unwrap()
-        .hours(),
+    set_supper_last_completed(
+        &mut control,
+        Some(
+            GameTime::from_date(Date {
+                hour: 18,
+                ..on(768, 12, 31)
+            })
+            .unwrap()
+            .hours(),
+        ),
     );
     let mut repeated = control.clone();
     let part = repeated.places[0].pops[0].consumption.food_part_pm;
@@ -731,6 +735,12 @@ fn a_noon_that_fails_and_is_repeated() {
     assert_eq!(repeated, control);
     // That day's upkeep closed the old quarter and its sale opened the new one.
     let earnings = &control.places[0].buildings[index].earnings;
-    assert!(earnings.quarters[0] < 5 && earnings.running > 0);
-    assert_eq!((earnings.filled, earnings.full), (1, true));
+    assert!(earnings.test_quarters_state().0[0] < 5 && earnings.test_running() > 0);
+    assert_eq!(
+        (
+            earnings.test_quarters_state().1,
+            earnings.test_quarters_state().2
+        ),
+        (1, true)
+    );
 }

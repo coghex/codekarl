@@ -585,9 +585,6 @@ GUARDS_CORE: tuple[Guard, ...] = (
     # CK-495: the cases of straw, brushwood, hewn timber and the wright's workshop load the shipped economy rules.
     Guard("crates/economy/src/building_materials_tests.rs", "economy.core", ("assets/game/",)),
     Guard(
-        "crates/economy/src/building_materials_tests/harvest.rs", "economy.core", ("assets/game/",)
-    ),
-    Guard(
         "crates/economy/src/building_materials_tests/wood_fuels.rs",
         "economy.core",
         ("assets/game/",),
@@ -759,5 +756,63 @@ GUARDS_CORE: tuple[Guard, ...] = (
         "crates/economy/src/lib/tests/storage_opening.rs",
         "economy.core",
         ("assets/scenarios/ireland-768/economy.toml",),
+    ),
+    Guard(
+        "crates/economy-world/tests/day_lib_a/clothing.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy-world/tests/day_lib_a/fuel_comfort.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy-world/tests/day_lib_a/shipped_data.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy-world/tests/day_production/harvest.rs",
+        "economy.core",
+        ("assets/game/",),
+    ),
+    Guard(
+        "crates/economy-world/tests/day_production/wood_fuels.rs",
+        "economy.core",
+        ("assets/game/",),
+    ),
+    Guard(
+        "crates/economy-world/tests/day_production/workshops.rs",
+        "economy.core",
+        ("assets/game/",),
+    ),
+    Guard(
+        "crates/economy-world/tests/day_production/tool_inputs.rs",
+        "economy.core",
+        ("assets/game/",),
+    ),
+    Guard(
+        "crates/economy-world/tests/day_market_world/funding.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy-world/tests/day_market_world/security_support.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy-world/tests/day_lib_a/herd_pause_witness.rs",
+        "methods.year",
+        (
+            "crates/economy/tests/herd_paused_daily.txt",
+            "crates/economy/tests/herd_paused_starvation.txt",
+        ),
+    ),
+    Guard(
+        "crates/economy-world/tests/day_market_world/food_energy_ledger_holds_and_noon.rs",
+        "economy.core",
+        ("crates/economy-trade/src/expedition_tests/clock.rs",),
     ),
 )

@@ -56,8 +56,6 @@ mod fuel_stacks;
 mod fuel_storage;
 #[path = "tests/herd_opening.rs"]
 mod herd_opening;
-#[path = "tests/herd_pause_witness.rs"]
-mod herd_pause_witness;
 #[path = "tests/herd_products.rs"]
 mod herd_products;
 #[path = "tests/herd_seeding.rs"]
@@ -136,16 +134,15 @@ mod wages_tests;
 mod water_and_extraction;
 #[path = "tests/worker_moves.rs"]
 mod worker_moves;
-use crate::fixtures::{FLAT, accounting_rules, without_horses};
+use crate::fixtures::{accounting_rules, without_horses};
 use crate::fixtures::{
     accounting_state, daily_accounting_fixture, direct_diet_fixture, employed_place, inland_pop,
     install_fixture_herds, jobs, provisional_accounting_state, reserve_test_building,
     reserve_test_place, reserve_test_pop, stock_daily_fixture_upkeep, tiny_start_data,
 };
 pub(crate) use crate::fixtures::{
-    farm_with, flatten_pasture, level, level_rules, set_monastery_staffing,
-    shipped_production_fixture, stock_fixture_upkeep, sync_levels, two_method_staffing_fixture,
-    with_farm_wood,
+    farm_with, flatten_pasture, level, level_rules, shipped_production_fixture,
+    stock_fixture_upkeep, sync_levels, with_farm_wood,
 };
 pub(crate) use crate::fixtures::{good_at, prepare_test_people, shipped_rules, tiny_rules};
 use recruitment::monastery_movement_fixture;

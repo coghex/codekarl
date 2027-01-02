@@ -149,45 +149,6 @@ fn a_workshop_orders_only_what_its_owners_do_not_keep_for_it() {
 }
 
 #[test]
-fn at_noon_own_supply_comes_first_and_a_neighbour_gets_none_of_the_kept_sacks() {
-    let Shops {
-        mut rules,
-        mut place,
-        coal,
-        pile,
-        bloomery,
-        smithy,
-    } = shops(3);
-    let neighbour = full_shop(&rules, &mut place, "smithy", Some(THIRD));
-    lacking(&rules, &mut place, neighbour, coal, 0);
-    place.buildings[neighbour].stock[coal] = 0;
-    // The neighbour has herbs to pay with, and the pile's household lacks as many.
-    crate::fixtures::spare(&rules, &mut place, THIRD, "herbs", 40);
-    crate::fixtures::want(&rules, &mut place, PEASANT, "herbs", 40);
-    crate::swap_tests::capacity(&mut rules, &mut place, PEASANT, 100_000_000);
-    let held = lacking(&rules, &mut place, bloomery, coal, 6);
-    assert!(orders(&rules, &place, neighbour)[&coal] > 0);
-
-    let mut noon = place.clone();
-    let kept = step(&rules, &mut noon);
-    assert_eq!(noon.buildings[bloomery].stock[coal], held + 6);
-    // Nobody has a part, so neither the exchange nor a visiting trader finds a sack.
-    assert_eq!(offered(&kept, coal), [0, 0, 0]);
-    let covered = [bloomery, smithy].map(|shop| kept.cover.get(&(shop, coal)).copied());
-    assert_eq!(covered.into_iter().flatten().sum::<u128>(), 784 - 6);
-
-    let evening = day(&rules, place.clone());
-    assert_eq!(evening.buildings[neighbour].stock[coal], 0);
-    assert_eq!(evening.buildings[pile].stock[coal], 784 - 6);
-    // Without workshops of its own the pile's household sells to the neighbour.
-    for shop in [bloomery, smithy] {
-        place.buildings[shop].opening_owner = Some(1);
-    }
-    let evening = day(&rules, place);
-    assert!(evening.buildings[neighbour].stock[coal] > 0);
-}
-
-#[test]
 fn a_waiting_job_loads_only_what_is_free() {
     let Shops {
         rules,

@@ -34,6 +34,10 @@ pub(crate) struct OwnerTurn<'a> {
     rights: Option<&'a mut FreshRights>,
 }
 
+/// Test-fixture wrapper for `OwnerTurn` so integration tests can invoke noon meal helpers directly.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub struct TestOwnerTurn<'a>(pub(crate) OwnerTurn<'a>);
+
 impl<'a> OwnerTurn<'a> {
     /// A turn of the household `pop` in a pass that goes past the households marked in `passed_over`.
     pub(crate) fn of(pop: usize, passed_over: &'a [bool]) -> Self {

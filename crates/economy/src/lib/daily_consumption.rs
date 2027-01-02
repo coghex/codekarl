@@ -294,7 +294,7 @@ pub(super) enum ConsumptionPhase {
     clippy::too_many_arguments,
     reason = "Noon retains the price and allowance input for supper."
 )]
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) fn run_noon_consumption(
     rules: &Rules,
     state: &mut EconomyState,
@@ -504,6 +504,42 @@ pub(super) fn run_consumption_phase(
     .map_err(ConsumptionError::data)?;
     *state = next;
     Ok(result)
+}
+
+/// Runs the supper phase of [`run_consumption_phase`] for integration tests.
+///
+/// # Errors
+/// Returns an error if validation or supper consumption fails.
+#[cfg(any(test, feature = "test-fixtures"))]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Forwards supper consumption parameters directly to run_consumption_phase."
+)]
+pub(crate) fn run_supper_phase(
+    rules: &Rules,
+    state: &mut EconomyState,
+    date: Date,
+    prices: &[Vec<u64>],
+    degree_hours: &BTreeMap<String, u64>,
+    latitudes: &BTreeMap<String, i32>,
+    shelter: &BTreeMap<String, u64>,
+    segments: Option<&mut Vec<daily_ledger::Segment>>,
+    contract_stages: Option<Vec<contracts::PlaceAssetStage>>,
+    parallel: bool,
+) -> Result<(Vec<Vec<u16>>, DailyConsumptionLedger), DataError> {
+    run_consumption_phase(
+        rules,
+        state,
+        date,
+        prices,
+        degree_hours,
+        latitudes,
+        shelter,
+        segments,
+        contract_stages,
+        parallel,
+        ConsumptionPhase::Supper,
+    )
 }
 
 #[expect(

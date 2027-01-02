@@ -209,63 +209,6 @@ fn live_world_due_transfer_admits_a_good_without_changing_culture_ledgers() {
 }
 
 #[test]
-fn noon_day_loop_runs_due_contracts_once() {
-    let mut rules = crate::fixtures::rules();
-    let wood = crate::fixtures::good(&rules, "hemp");
-    rules.goods[wood].pop_limit_milli = 100_000;
-    let mut payer = crate::fixtures::place(&rules, 1);
-    payer.id = "payer".into();
-    payer.pops[0].id = 11;
-    payer.pops[0].stock[wood] = 10;
-    let mut receiver = crate::fixtures::place(&rules, 1);
-    receiver.id = "receiver".into();
-    receiver.pops[0].id = 22;
-    receiver.pops[0].stock[wood] = 0;
-    let mut state = crate::fixtures::world(vec![payer, receiver]);
-    state.contracts.credit.insert(11, Credit::new(500).unwrap());
-    state.contracts.credit.insert(22, Credit::new(500).unwrap());
-    let resource = Resource::Good(u32::try_from(wood).unwrap());
-    state
-        .contracts
-        .insert(Contract {
-            kind: "loan".into(),
-            parties: [11, 22],
-            start: 0,
-            number: 0,
-            schedule: Schedule::new(date(768, 1, 2), Period::Days(31), Some(2)).unwrap(),
-            directions: vec![Direction {
-                given_value: 0,
-                value_ahead: 0,
-                payer: 0,
-                initial: OrderedBundle::default(),
-                final_payment: OrderedBundle::default(),
-                term: std::collections::BTreeMap::from([(
-                    resource,
-                    TermItem {
-                        base_millionths: 10_000_000,
-                        arrears: 0,
-                        carry: TermCarry::default(),
-                    },
-                )])
-                .into(),
-                principal: OrderedBundle::default(),
-                rate_pm: 1000,
-                term_due_once: false,
-            }],
-        })
-        .unwrap();
-    crate::run_daily_economy(&rules, &mut state, date(768, 2, 2)).unwrap();
-    assert_eq!(
-        (
-            state.places[0].pops[0].stock[wood],
-            state.places[1].pops[0].stock[wood]
-        ),
-        (0, 10)
-    );
-    assert_eq!(state.contracts.records[&1].schedule.paid, 1);
-}
-
-#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "The full operation is kept together to preserve its ordered accounting."

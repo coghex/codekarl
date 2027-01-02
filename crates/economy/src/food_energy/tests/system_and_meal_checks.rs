@@ -3,6 +3,7 @@
 use super::*;
 
 /// A pop of the shipped rules on a man of 170 cm and 68 kg, the record at its reference, at his normal weight.
+#[cfg(test)]
 fn pop_at(grams: i64) -> (crate::Rules, crate::PopState) {
     let rules = crate::fixtures::shipped();
     let mut place = crate::fixtures::place(&rules, 1);
@@ -17,6 +18,7 @@ fn pop_at(grams: i64) -> (crate::Rules, crate::PopState) {
 }
 
 /// 40 men, 40 women, 15 children and 5 infants fed 300 kcal short a day (CK-538 rule 15's example).
+#[cfg(test)]
 fn the_example_household(burn: u64) -> HouseholdBurn {
     let mut cells = vec![FeedingCell { people: 0, burn: 0 }; 10];
     cells[0].people = 5;
@@ -28,6 +30,7 @@ fn the_example_household(burn: u64) -> HouseholdBurn {
 }
 
 /// The whole-number burn, the asking, the weight step and the stores, kept in one test to stay under the harness table cap.
+#[cfg(test)]
 #[test]
 fn the_food_system_works_in_whole_numbers() {
     a_person_burns_the_rule_12_formula_rounded_once();
@@ -40,6 +43,7 @@ fn the_food_system_works_in_whole_numbers() {
     a_groups_intake_is_rounded_once_from_its_own_exact_value();
 }
 
+#[cfg(test)]
 fn a_person_burns_the_rule_12_formula_rounded_once() {
     let rules = FoodEnergyRules::default();
     let man = |met: u64, hours: u32| {
@@ -88,6 +92,7 @@ fn a_person_burns_the_rule_12_formula_rounded_once() {
     assert_eq!((infants(3), infants(1)), (2800, 933));
 }
 
+#[cfg(test)]
 fn a_household_asks_for_its_sustainability_band() {
     let rules = FoodEnergyRules::default();
     // A burn of 1,000 over 365 days: under a half, a half to one, one to three, and above three.
@@ -111,6 +116,7 @@ fn a_household_asks_for_its_sustainability_band() {
     assert_eq!(food_target(&rules, 200, 78_000), Some(73_000));
 }
 
+#[cfg(test)]
 fn the_weight_moves_by_the_whole_balance_and_carries_what_is_too_small() {
     // The man's normal weight is 68,000 g, the people fed weigh 5,550,000 g together, and the household is 300 kcal short.
     let (rules, mut pop) = pop_at(68_000);
@@ -142,6 +148,7 @@ fn the_weight_moves_by_the_whole_balance_and_carries_what_is_too_small() {
     assert_eq!(pop.cell_weights, before);
 }
 
+#[cfg(test)]
 fn the_floor_stops_a_loss_and_empties_the_carry() {
     let household = the_example_household(100_000);
     // The least weight at index 12 and 1,700 mm is 34,680 g.
@@ -162,6 +169,7 @@ fn the_floor_stops_a_loss_and_empties_the_carry() {
     assert!(pop.cell_weights.grams > 34_000);
 }
 
+#[cfg(test)]
 fn the_stores_take_the_meal_and_the_needs_in_thousandths() {
     let rules = FoodEnergyRules::default();
     // Ten women fed 2,400 kcal each and three infants (one nursing) fed 2,800 together.
@@ -214,6 +222,7 @@ fn the_stores_take_the_meal_and_the_needs_in_thousandths() {
     assert_eq!(status.units, [999_999; 6]);
 }
 
+#[cfg(test)]
 fn a_store_is_read_as_a_multiplier_in_millionths() {
     let rules = FoodEnergyRules::default();
     let mut status = NutrientStatus::default();
@@ -245,6 +254,7 @@ fn a_store_is_read_as_a_multiplier_in_millionths() {
     assert_eq!(scurvy_onset(&rules, 300_000), Some(ExactRatio::ZERO));
 }
 
+#[cfg(test)]
 fn a_groups_intake_is_rounded_once_from_its_own_exact_value() {
     // Two infants burning 1,867 kcal together and one adult 2,243, with 2,877 of 4,110 kcal eaten: each infant eats
     // 653.45 kcal, which is 653, not the 654 that the rounded burn of 934 gives.
@@ -266,6 +276,7 @@ fn a_groups_intake_is_rounded_once_from_its_own_exact_value() {
     assert!(energy[1].is_none());
 }
 
+#[cfg(test)]
 fn stores_average_by_head_count_rounded() {
     let mut own = NutrientStatus::default();
     let other = NutrientStatus {
@@ -290,7 +301,12 @@ fn stores_average_by_head_count_rounded() {
     );
 }
 
-pub(super) fn ck518_household_meal_opens_and_consumes_proportional_age() {
+/// Runs the shared CK-518 opened-and-pantry household meal check.
+#[expect(
+    clippy::unwrap_used,
+    reason = "test-fixture check shared via test-fixtures"
+)]
+pub(crate) fn ck518_household_meal_opens_and_consumes_proportional_age() {
     let mut rules = crate::fixtures::rules();
     let food = crate::fixtures::good(&rules, "oats");
     rules.goods[food].kcal = 3000;
@@ -311,7 +327,12 @@ pub(super) fn ck518_household_meal_opens_and_consumes_proportional_age() {
     );
 }
 
-pub(super) fn profiled_meal_uses_unassigned_food_in_proportion() {
+/// Runs the shared profiled-meal proportional unassigned-food check.
+#[expect(
+    clippy::unwrap_used,
+    reason = "test-fixture check shared via test-fixtures"
+)]
+pub(crate) fn profiled_meal_uses_unassigned_food_in_proportion() {
     use std::collections::BTreeMap;
     let mut rules = crate::fixtures::rules();
     let seaweed = crate::fixtures::good(&rules, "seaweed");
@@ -334,7 +355,12 @@ pub(super) fn profiled_meal_uses_unassigned_food_in_proportion() {
     assert_eq!((eaten[seaweed], eaten[apples]), (50, 50));
 }
 
-pub(super) fn ck462_food_use_counts_opened_and_pantry_kcal_in_thousandths() {
+/// Runs the shared CK-462 opened-and-pantry food count check.
+#[expect(
+    clippy::unwrap_used,
+    reason = "test-fixture check shared via test-fixtures"
+)]
+pub(crate) fn ck462_food_use_counts_opened_and_pantry_kcal_in_thousandths() {
     use ck_sim::Canonical;
     let mut rules = crate::fixtures::rules();
     let food = crate::fixtures::good(&rules, "oats");
@@ -363,7 +389,12 @@ pub(super) fn ck462_food_use_counts_opened_and_pantry_kcal_in_thousandths() {
     assert_eq!(place.pops[0].consumption.pantry_kcal[food], 100);
 }
 
-pub(super) fn noon_credits_iodine_from_held_salt() {
+/// Runs the shared salt-iodine noon credit check.
+#[expect(
+    clippy::unwrap_used,
+    reason = "test-fixture check shared via test-fixtures"
+)]
+pub(crate) fn noon_credits_iodine_from_held_salt() {
     let mut rules = crate::fixtures::shipped();
     let food = crate::fixtures::good(&rules, "oats");
     let salt = crate::fixtures::good(&rules, "sea_salt");
@@ -417,7 +448,12 @@ pub(super) fn noon_credits_iodine_from_held_salt() {
     );
 }
 
-pub(super) fn history_replaces_one_expired_bucket_and_roundtrips() {
+/// Runs the shared expired-bucket history replacement and roundtrip check.
+#[expect(
+    clippy::unwrap_used,
+    reason = "test-fixture check shared via test-fixtures"
+)]
+pub(crate) fn history_replaces_one_expired_bucket_and_roundtrips() {
     use ck_sim::Canonical;
     let mut history = FoodHistory::seeded(1200);
     history.advance_month();
@@ -440,7 +476,8 @@ pub(super) fn history_replaces_one_expired_bucket_and_roundtrips() {
     assert_eq!(copy.expected_kcal(), 0);
 }
 
-pub(super) fn minimum_month_uses_the_cheapest_kcal_at_opening_prices() {
+/// Runs the shared opening-price cheapest-kcal minimum month check.
+pub(crate) fn minimum_month_uses_the_cheapest_kcal_at_opening_prices() {
     let rules = crate::fixtures::rules();
     let mut prices = vec![u64::MAX; rules.goods.len()];
     let oats = crate::fixtures::good(&rules, "oats");
@@ -453,7 +490,12 @@ pub(super) fn minimum_month_uses_the_cheapest_kcal_at_opening_prices() {
     );
 }
 
-pub(super) fn food_data_refuses_the_removed_hunger_and_necessities_fields() {
+/// Runs the shared removed hunger/necessities field refusal check.
+#[expect(
+    clippy::unwrap_used,
+    reason = "test-fixture check shared via test-fixtures"
+)]
+pub(crate) fn food_data_refuses_the_removed_hunger_and_necessities_fields() {
     let source = include_str!("../../../../../assets/game/economy.toml");
     let old_hunger = source.replacen("id=\"oats\"", "id=\"oats\"\nhunger_centi=1", 1);
     assert!(toml::from_str::<crate::Rules>(&old_hunger).is_err());

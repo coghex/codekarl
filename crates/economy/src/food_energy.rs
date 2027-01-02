@@ -9,8 +9,21 @@ use std::collections::BTreeMap;
 
 use crate::population::{Sex, Stage};
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
+#[cfg_attr(
+    all(not(test), feature = "test-fixtures"),
+    expect(
+        clippy::wildcard_imports,
+        reason = "test-fixture module shared with integration tests"
+    )
+)]
 mod tests;
+
+/// Shared unit-level food-energy test assertions called by integration witnesses.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub(crate) mod test_checks {
+    pub(crate) use super::tests::system_and_meal_checks::*;
+}
 
 pub(crate) mod burn_and_staffing;
 mod draws_intake_and_targets;

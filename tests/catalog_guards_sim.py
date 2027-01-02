@@ -29,6 +29,11 @@ GUARDS_SIM: tuple[Guard, ...] = (
             "assets/game/lifecycle/generator.toml",
         ),
     ),
+    Guard(
+        "crates/economy-world/tests/day_production/to_order.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
     # CK-361: the genetic data tests load the shipped rules and both genetic files, and the characters crate's tests read
     # the economy crate's genetic source for the no-floating-point check.
     Guard(

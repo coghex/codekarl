@@ -769,7 +769,7 @@ fn add_building_inputs(
 }
 
 /// Fixed funded rows at either the opening price snapshot or the start of exchange.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn orders_with_food(
     rules: &Rules,
     place: &PlaceState,
@@ -778,7 +778,7 @@ pub(super) fn orders_with_food(
     orders_with_taste(rules, place, prices, None)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn orders_with_taste(
     rules: &Rules,
     place: &PlaceState,
@@ -1346,13 +1346,26 @@ pub(super) fn orders_with_views_and_parts(
     })
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn orders(
     rules: &Rules,
     place: &PlaceState,
     prices: &[u64],
 ) -> Result<Vec<Vec<Want>>, DataError> {
     orders_with_food(rules, place, prices).map(|(orders, _)| orders)
+}
+
+/// Forwards [`orders`] for integration tests.
+///
+/// # Errors
+/// Returns an error for a place that does not fit the rules.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub(crate) fn test_orders(
+    rules: &Rules,
+    place: &PlaceState,
+    prices: &[u64],
+) -> Result<Vec<Vec<Want>>, DataError> {
+    orders(rules, place, prices)
 }
 
 #[cfg(test)]

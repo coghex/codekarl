@@ -1476,9 +1476,10 @@ YEAR_SCALE_TESTS = (
     "a_year_of_the_shipped_game_with_seeded_herds_and_levels_that_switch",
     "the_shipped_economy_runs_ten_years_with_levels_that_switch_without_an_error",
 )
-# The one that begins with a real start runs whole days above the opening (CK-914).
+# The one that begins with a real start runs whole days above the opening (CK-914), and DT-1 year-scale witnesses moved to
+# `day_lib_a` (CK-924).
 ECONOMY_WORLD_YEAR_SCALE_TESTS = ("two_years_of_the_real_start_follow_seeded_opening",)
-ECONOMY_YEAR_SCALE_TESTS = (
+ECONOMY_WORLD_DAY_LIB_A_YEAR_SCALE_TESTS = (
     "shipped_herd_daily_pause_witness",
     "shipped_herd_starvation_pause_witness",
     "category_labels_do_not_change_production",
@@ -1487,6 +1488,7 @@ SWITCHING_YEAR_SCALE_TESTS = (
     "where_no_move_passes_two_years_are_day_for_day_the_build_without_switching",
     "a_five_year_daily_replay_has_deterministic_first_of_month_moves",
 )
+ECONOMY_YEAR_SCALE_TESTS = ()
 
 _BASE_STEPS = [
     # The doctor comes first: a missing tool is then reported as a fault of the machine, not as a failed check.
@@ -1891,18 +1893,6 @@ _BASE_STEPS = [
                 "cargo",
                 "test",
                 "-p",
-                "ck-economy",
-                "--lib",
-                "--locked",
-                "--",
-                "--ignored",
-                "--nocapture",
-                *ECONOMY_YEAR_SCALE_TESTS,
-            ],
-            [
-                "cargo",
-                "test",
-                "-p",
                 "ck-economy-world",
                 "--test",
                 "whole_day",
@@ -1911,6 +1901,19 @@ _BASE_STEPS = [
                 "--ignored",
                 "--nocapture",
                 *ECONOMY_WORLD_YEAR_SCALE_TESTS,
+            ],
+            [
+                "cargo",
+                "test",
+                "-p",
+                "ck-economy-world",
+                "--test",
+                "day_lib_a",
+                "--locked",
+                "--",
+                "--ignored",
+                "--nocapture",
+                *ECONOMY_WORLD_DAY_LIB_A_YEAR_SCALE_TESTS,
             ],
             [
                 "cargo",

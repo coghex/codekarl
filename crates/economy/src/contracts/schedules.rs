@@ -81,6 +81,15 @@ pub struct Schedule {
     pub(super) duration: Option<u32>,
 }
 
+impl Schedule {
+    /// Returns the number of scheduled periods already paid for tests.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub(crate) const fn test_paid(&self) -> u32 {
+        self.paid
+    }
+}
+
 fn next_period(period: Period, date: Date, first: bool) -> Option<Date> {
     match period {
         Period::Monthly if first => first_monthly_due(date),

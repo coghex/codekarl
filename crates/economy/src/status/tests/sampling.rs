@@ -110,35 +110,6 @@ fn court_horse_room_controls_the_opening_and_a_midmonth_switch() {
 }
 
 #[test]
-fn daily_path_samples_at_the_first_and_keeps_the_snapshot_mid_month() {
-    let rules = crate::fixtures::shipped();
-    let mut place = crate::fixtures::place(&rules, 1);
-    place.pops[0].kind = "noble".into();
-    place.pops[0].culture = "ulaid".into();
-    crate::tests::prepare_test_people(&mut place);
-    let mut expected = place.clone();
-    super::sample_place(
-        &rules,
-        &mut expected,
-        &crate::contracts::ContractBook::default(),
-    )
-    .unwrap();
-    let sample = expected.pops[0].consumption.status.clone();
-    let mut state = crate::fixtures::world(vec![place]);
-    let date = |day| ck_sim::Date {
-        year: 768,
-        month: 3,
-        day,
-        hour: 12,
-    };
-    crate::run_daily_economy(&rules, &mut state, date(1)).unwrap();
-    assert_eq!(state.places[0].pops[0].consumption.status, sample);
-    state.places[0].pops[0].consumption.luxuries_pm = 1000;
-    crate::run_daily_economy(&rules, &mut state, date(2)).unwrap();
-    assert_eq!(state.places[0].pops[0].consumption.status, sample);
-}
-
-#[test]
 fn untracked_pops_save_zero_and_have_no_sample() {
     let rules = crate::fixtures::shipped();
     let mut place = crate::fixtures::place(&rules, 3);

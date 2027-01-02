@@ -344,3 +344,34 @@ impl Canonical for EveningWork {
         })
     }
 }
+
+#[cfg(any(test, feature = "test-fixtures"))]
+impl EveningWork {
+    /// Sets `building` for invalid-save tests.
+    pub(crate) fn test_set_building(&mut self, building: u32) {
+        self.building = building;
+    }
+
+    /// Sets `level` for invalid-save tests.
+    pub(crate) fn test_set_level(&mut self, level: u32) {
+        self.level = level;
+    }
+
+    /// Sets `factor_pm` for invalid-save tests.
+    pub(crate) fn test_set_factor_pm(&mut self, factor_pm: u16) {
+        self.factor_pm = factor_pm;
+    }
+
+    /// Sets `tools` from `value` for invalid-save tests.
+    #[must_use]
+    pub(crate) fn test_set_tools(&mut self, value: &Fraction) -> Option<()> {
+        self.tools = SavedAmount::new(value)?;
+        Some(())
+    }
+
+    /// Returns the level index of this keeping row.
+    #[must_use]
+    pub(crate) const fn test_level(&self) -> u32 {
+        self.level
+    }
+}

@@ -253,8 +253,6 @@ mod planner {
     pub(crate) use crate::switching::saved_moves::run_place_switches_with_estates;
 }
 #[cfg(test)]
-use step::daily_requests::record_degree_hours;
-#[cfg(test)]
 pub use step::{
     JointDailyInputs, run_closing_payday, run_daily_economy, run_daily_economy_with_climate,
     run_daily_economy_with_context, run_daily_economy_with_degree_hours,

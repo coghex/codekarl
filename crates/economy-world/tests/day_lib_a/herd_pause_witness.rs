@@ -1,4 +1,8 @@
-//! Tests for herd pause witness.
+//! Tests for herd pause witness (moved from `ck-economy` in CK-924).
+
+use std::collections::BTreeMap;
+
+use ck_sim::days_in_month;
 
 use super::*;
 
@@ -46,7 +50,7 @@ fn herd_daily_trace(fed: bool) -> (String, [[u64; 6]; 3]) {
     }
     let farm = place.buildings[0].clone();
     let mut demesne = farm;
-    demesne.kind = "demesne".to_owned();
+    "demesne".clone_into(&mut demesne.kind);
     place.buildings.push(demesne);
     for (index, pop) in place.pops.iter_mut().enumerate() {
         pop.employment
@@ -226,7 +230,10 @@ fn shipped_herd_daily_pause_witness() {
             .any(|counts| counts.iter().all(|count| *count > 0)),
         "at least one building exercises births, deaths, butchering, milking and both June clips: {exercise:?}"
     );
-    assert_eq!(trace, include_str!("../../../tests/herd_paused_daily.txt"));
+    assert_eq!(
+        trace,
+        include_str!("../../../economy/tests/herd_paused_daily.txt")
+    );
 }
 
 #[test]
@@ -235,6 +242,6 @@ fn shipped_herd_starvation_pause_witness() {
     let (trace, _) = herd_daily_trace(false);
     assert_eq!(
         trace,
-        include_str!("../../../tests/herd_paused_starvation.txt")
+        include_str!("../../../economy/tests/herd_paused_starvation.txt")
     );
 }

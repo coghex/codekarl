@@ -31,6 +31,8 @@ pub(crate) mod group_market;
 pub(crate) mod opening_and_dispatch;
 mod own_supply;
 #[cfg(any(test, feature = "test-fixtures"))]
+pub use own_supply::TestLimits as OwnSupplyLimits;
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) use own_supply::supply_own_buildings;
 pub(crate) mod own_workshops;
 pub(crate) mod prices_and_days;
@@ -72,3 +74,39 @@ use prices_and_days::Sale;
 pub(crate) use prices_and_days::asking_price;
 pub(crate) use prices_and_days::willing_price;
 pub(crate) use repair_orders::extra_demand_with_supply_and_plans;
+
+/// Runs [`run_group_market`] on one isolated place with empty visits, default estate locks, and optional noon-day tables.
+///
+/// # Errors
+/// Returns an error if the market step fails.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub(crate) fn run_lone_group_market(
+    rules: &Rules,
+    place: PlaceState,
+    opening: bool,
+    noon_date: Option<crate::Date>,
+) -> Result<PlaceState, DataError> {
+    let (lands, qualities) = (BTreeMap::new(), BTreeMap::new());
+    let day = noon_date.map(|date| {
+        NoonDay::new(
+            rules,
+            std::slice::from_ref(&place),
+            date,
+            &lands,
+            &qualities,
+        )
+    });
+    let opening_prices = vec![place.prices_milli.clone()];
+    let input = GroupInput {
+        place_indices: vec![0],
+        opening_prices,
+        locks: vec![PlaceEstateLocks::default()],
+        presence: Vec::new(),
+        places: vec![place],
+        visits: vec![Vec::new()],
+        local_adj: vec![vec![false]],
+        beside: vec![Vec::new()],
+    };
+    let mut outcome = run_group_market(rules, &BTreeMap::new(), input, day.as_ref(), opening)?;
+    Ok(outcome.places.remove(0))
+}

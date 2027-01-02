@@ -9,7 +9,7 @@ pub mod trade {
     };
     pub use crate::trade::stock::take_waiting_with_locks;
     #[cfg(any(test, feature = "test-fixtures"))]
-    pub use crate::trade::{lifecycle::start_ready, stock::take_waiting};
+    pub use crate::trade::{lifecycle::start_ready, stock::take_waiting, validate_trade_state};
 
     /// Fills a trade job with what it lacks and its trader holds.
     ///
@@ -25,6 +25,33 @@ pub mod trade {
         store: &mut crate::food_lots::FoodStore<'_>,
     ) -> Result<(), crate::DataError> {
         crate::trade::stock::fill_job_with_locks(rules, place, prices, index, locks, store)
+    }
+
+    /// Takes `goods` for a job from a household's home store and owned shops, returning taken units per good.
+    ///
+    /// # Errors
+    /// Returns an error for invalid holdings or contract locks.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Forwards the job's goods, animal needs, and stock slices directly to trade::stock::take."
+    )]
+    pub fn take_job_goods(
+        rules: &crate::Rules,
+        place: &mut crate::PlaceState,
+        prices: &[u64],
+        pop: usize,
+        goods: &[u64],
+        animals: &[u64],
+        locks: &crate::contracts::PlaceEstateLocks,
+        job_stock: &[u64],
+        store: &mut crate::food_lots::FoodStore<'_>,
+    ) -> Result<Vec<u64>, crate::DataError> {
+        let mut ages = crate::spoilage::Ages::default();
+        Ok(crate::trade::stock::take(
+            rules, place, prices, pop, goods, animals, locks, job_stock, &mut ages, false, store,
+        )?
+        .goods)
     }
 }
 

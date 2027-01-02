@@ -134,66 +134,6 @@ fn material_goods_have_their_authored_units_weights_and_prices() {
 }
 
 #[test]
-fn carried_bog_ore_scales_every_output_with_fractional_carry() {
-    let rules = level_rules();
-    let mut state = shipped_production_fixture(&rules);
-    state.places[0].buildings.truncate(1);
-    for pop in &mut state.places[0].pops {
-        pop.employment.truncate(1);
-    }
-    let def = rules
-        .buildings
-        .iter()
-        .find(|item| item.id == "farm")
-        .unwrap();
-    let method = def
-        .methods
-        .iter()
-        .position(|item| item.id == "bog_ore_digging")
-        .unwrap();
-    farm_with(
-        &rules,
-        &mut state,
-        vec![level(0, u32::try_from(method).unwrap(), None, 13)],
-    );
-    let ore = good_at(&rules, "bog_ore");
-    let brushwood = good_at(&rules, "brushwood");
-    stock_fixture_upkeep(&rules, &mut state.places[0].buildings[0]);
-    prepare_test_people(&mut state.places[0]);
-    rehydrate_market_prices(&rules, &mut state).unwrap();
-    let run = |factor: u16| {
-        let mut day = state.clone();
-        day.places[0].buildings[0].level_records[0].ore_factor_pm = factor;
-        let ledger = run_daily_economy(
-            &rules,
-            &mut day,
-            Date {
-                year: 768,
-                month: 5,
-                day: 15,
-                hour: 12,
-            },
-        )
-        .unwrap();
-        let building = &day.places[0].buildings[0];
-        check_production_carries(&rules, def, building, "fixture").unwrap();
-        [ore, brushwood].map(|good| {
-            u128::from(ledger.produced[good]) * daily_production::TICKS_PER_UNIT
-                + building.production_carries[method][good]
-        })
-    };
-    let full = run(1000);
-    let scaled = run(766);
-    for index in 0..2 {
-        assert!(scaled[index] > 0);
-        assert!(
-            (scaled[index] * 1000).abs_diff(full[index] * 766) <= 1000,
-            "daily tick floor"
-        );
-    }
-}
-
-#[test]
 fn shore_gatherers_settle_the_expected_year_of_shells_and_food() {
     let mut rules = shipped_rules();
     flatten_pasture(&mut rules);
