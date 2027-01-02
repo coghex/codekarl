@@ -453,6 +453,7 @@ reject changed content.
 | `crates/map` | `ck-map`: map coordinates, camera math, loading and validating the map and scenario files, the reference colours, and the `map-preview` tool |
 | `crates/sim` | `ck-sim`: the calendar, the clock, the tick scheduler, commands, random streams and saves |
 | `crates/economy` | `ck-economy`: the economy's data, starting state and rules, independent of maps, windows, Lua and renderers |
+| `crates/economy-market` | `ck-economy-market`: the market of a place, with what its homes order, the exchange at noon and the day's prices |
 | `crates/economy-opening` | `ck-economy-opening`: how a new game's economy is set up before its first day |
 | `crates/economy-switching` | `ck-economy-switching`: the planner of production methods, which looks for levels to add, give up or switch |
 | `crates/economy-trade` | `ck-economy-trade`: orders for trade and for vehicles, the choice of a trip, and expeditions from departure to return |
