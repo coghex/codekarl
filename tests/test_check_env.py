@@ -94,6 +94,36 @@ class SpawnEnvironment(CheckFixture):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("SEEN []", result.stdout)
 
+    def test_cargo_incremental_policy_by_execution_mode(self) -> None:
+        steps = (
+            "[Step('probe', ('quick', 'fast', 'planned', 'full'), "
+            "lambda: [[sys.executable, '-c', "
+            "\"import os; print('INC=' + repr(os.environ.get('CARGO_INCREMENTAL')))\"]])]"
+        )
+        for level, expected in (
+            ("full", "INC='0'"),
+            ("planned", "INC='0'"),
+            ("fast", "INC='1'"),
+            ("quick", "INC='1'"),
+        ):
+            with self.subTest(level=level, inherited="1"):
+                result = self.driver(
+                    steps,
+                    level,
+                    prelude="import os",
+                    env=clean_environment(CARGO_INCREMENTAL="1"),
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(expected, result.stdout)
+        for level, expected in (
+            ("full", "INC='0'"),
+            ("fast", "INC=None"),
+        ):
+            with self.subTest(level=level, inherited=None):
+                result = self.driver(steps, level, prelude="import os", env=clean_environment())
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(expected, result.stdout)
+
 
 class HubMarker(unittest.TestCase):
     """CK-37: the real-toolchain fixture's `.ck-hub` marker is written from the hub the source copy

@@ -34,9 +34,14 @@ todo = "deny"
 inherits = "release"
 debug = "line-tables-only"
 
+# Keep file:line backtraces and shader line tables without full local-variable DWARF bloat.
+[profile.dev]
+debug = "line-tables-only"
+
 # Character generation spends much of a debug start in its arithmetic and simulation.
 [profile.dev.package."*"]
 opt-level = 3
+debug = "none"
 
 [profile.dev.package.ck-characters]
 opt-level = 3
