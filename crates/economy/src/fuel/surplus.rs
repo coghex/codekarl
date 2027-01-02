@@ -198,7 +198,7 @@ pub fn last_round_of(
 
 /// What each home needs, in thousandths of a load of fuel, from this day to the end of each round: this day, this month, each
 /// later month, and the last of the next `days`.
-fn rounds_of(
+pub(crate) fn rounds_of(
     lot_day: &SurplusDay<'_>,
     rules: &Rules,
     pops: &[PopState],
@@ -277,7 +277,7 @@ pub fn add_needs(
 
 /// How many of the `units` each home takes in one round, to the end of which it needs `needs`, and at most its `allowance` where there is
 /// one. The units go into the homes' stocks.
-fn share_round(
+pub(crate) fn share_round(
     rules: &Rules,
     homes: &mut Homes<'_>,
     needs: &[u128],

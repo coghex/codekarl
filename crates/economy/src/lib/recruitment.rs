@@ -1,6 +1,7 @@
 //! Recruitment.
 
-use super::{DataError, PlaceState, PopState, Rules, missing_data, pop_wage_per_head};
+use super::{DataError, PlaceState, PopState, Rules, missing_data};
+use crate::staffed_production::building_job_pools;
 
 /// A nearby destination in deterministic nearest-first order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,4 +97,47 @@ pub(super) fn recruitable(requested: u64, workers: u64, dependents: u64, removab
         }
     }
     low
+}
+
+/// The mean posted wage of a worker of the home, over all its workers, those without a job included. A home without workers has none.
+///
+/// # Errors
+/// Returns an error when a building or a job is not in the rules, or a total overflows.
+pub(crate) fn pop_wage_per_head(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+) -> Result<u64, DataError> {
+    let workers = place.pops[pop_index].workers;
+    if workers == 0 {
+        return Ok(0);
+    }
+    let mut total = 0_u128;
+    for (building, employment) in place
+        .buildings
+        .iter()
+        .zip(&place.pops[pop_index].employment)
+    {
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|kind| kind.id == building.kind)
+            .ok_or_else(|| {
+                missing_data("movement.wage".to_owned(), "building definition missing")
+            })?;
+        for pool in building_job_pools(definition, building)? {
+            let rate = if definition.methods.is_empty() {
+                u128::from(building.posted_wage()) * u128::from(pool.job.wage_weight_pm) / 1000
+            } else {
+                u128::from(building.wage_offers.get(&pool.job.id).copied().unwrap_or(0))
+            };
+            total = total
+                .checked_add(
+                    u128::from(employment.jobs.get(&pool.job.id).copied().unwrap_or(0)) * rate,
+                )
+                .ok_or_else(|| missing_data("movement.wage".to_owned(), "wage total overflow"))?;
+        }
+    }
+    u64::try_from(total / u128::from(workers))
+        .map_err(|_| missing_data("movement.wage".to_owned(), "wage per head exceeds u64"))
 }

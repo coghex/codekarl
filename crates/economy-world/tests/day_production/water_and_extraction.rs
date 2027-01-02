@@ -1,6 +1,6 @@
 //! Whole-day water and extraction test (moved from `ck-economy` in CK-924).
 
-use ck_economy::internal::testing::check_production_carries;
+use ck_economy_production::internal::testing::check_production_carries;
 
 use super::*;
 

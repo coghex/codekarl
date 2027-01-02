@@ -20,7 +20,7 @@ pub struct Allocation {
     pub factor: ExactRatio,
 }
 
-pub(super) fn need_order(needs: &[Need]) -> Result<Vec<usize>, DataError> {
+pub(crate) fn need_order(needs: &[Need]) -> Result<Vec<usize>, DataError> {
     let priority = |class: &str| match class {
         "tools" => Some(0),
         "container" => Some(1),

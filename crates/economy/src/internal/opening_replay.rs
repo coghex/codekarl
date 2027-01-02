@@ -1,5 +1,7 @@
 //! What `ck-economy-opening-replay` needs of the private parts of this crate. An item leaves once the module that holds it has a crate of its own.
 
+pub use crate::level_records::method_suitability_pm;
+pub use crate::method_rules::production_season;
 pub use crate::overflow_routes::Reach;
 pub use crate::overflow_routes::Reckoned;
 pub use crate::overflow_routes::Rooms;
@@ -13,17 +15,11 @@ pub use crate::overflow_routes::place_surplus;
 pub use crate::overflow_routes::storehouses;
 pub use crate::ownership_shares::is_craft_workshop;
 pub use crate::ownership_shares::owner_shares_readonly;
-pub use crate::production_validation::check_recipe_state;
 pub use crate::rules_data::missing_data;
 pub use crate::satisfaction::apportion_food;
-pub use crate::seasonal_accounts::method_suitability_pm;
-pub use crate::seasonal_accounts::production_season;
 pub use crate::staffed_production::good_staffing;
 pub use crate::staffed_production::manager_factor;
 pub use crate::staffed_production::pool_staffing;
-pub use crate::start_formulas::burns_only_fuel;
-pub use crate::start_formulas::food_shares;
-pub use crate::start_formulas::makes_clothing;
 pub use crate::state_records::debit_storehouse;
 pub use crate::stock_ledger::mul_div_floor;
 pub use crate::stock_receipts::HomeSize;
@@ -33,24 +29,13 @@ pub use crate::stock_receipts::receive_building_with_caps;
 pub use crate::stock_receipts::receive_pop;
 pub use crate::stock_receipts::receive_storehouse_with_caps;
 pub use crate::stock_receipts::storehouse_physical_stock_checked;
-#[cfg(any(test, feature = "test-fixtures"))]
-pub use crate::storage_capacity::LiveCaps;
 pub use crate::storage_capacity::ReceiptCaps;
 pub use crate::storage_capacity::building_good_cap_with_caps;
-pub use crate::storage_capacity::kept_capacity_ml;
-pub use crate::storage_capacity::open_stack;
-pub use crate::storage_capacity::replayed_target_cap;
-pub use crate::storage_capacity::standing_places;
-
-// What its tests need beside that.
-#[cfg(any(test, feature = "test-fixtures"))]
-pub use crate::storage_capacity::building_good_cap;
-#[cfg(any(test, feature = "test-fixtures"))]
-pub use crate::storage_capacity::building_target_cap;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use crate::storage_capacity::empty_storehouse_accounts;
-#[cfg(any(test, feature = "test-fixtures"))]
-pub use crate::storage_capacity::storehouse_good_cap;
+pub use crate::storage_capacity::kept_capacity_ml;
+pub use crate::storage_capacity::open_stack;
+pub use crate::storage_capacity::standing_places;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use crate::storage_capacity::storehouse_group;
 
@@ -58,15 +43,6 @@ pub use crate::storage_capacity::storehouse_group;
 pub mod building_records {
     pub use crate::building_records::keeps_a_month;
     pub use crate::building_records::unclaimed;
-}
-
-/// Parts of `church_light`.
-pub mod church_light {
-    pub use crate::church_light::LIGHT;
-    pub use crate::church_light::day_need;
-    pub use crate::church_light::kept_by_building;
-    pub use crate::church_light::lamps;
-    pub use crate::church_light::open;
 }
 
 /// Parts of `comfort_groups`.
@@ -78,15 +54,11 @@ pub mod comfort_groups {
 
 /// Parts of `daily_recipe`.
 pub mod daily_recipe {
-
     /// Parts of `daily_recipe::keeping`.
     pub mod keeping {
-        pub use crate::daily_recipe::keeping::Hour;
-        pub use crate::daily_recipe::keeping::has_keeping;
-        pub use crate::daily_recipe::keeping::is_fresh;
-        pub use crate::daily_recipe::keeping::is_keeping;
-        pub use crate::daily_recipe::keeping::keeping_main_good;
-        pub use crate::daily_recipe::keeping::plan_to_fit;
+        pub use crate::method_rules::has_keeping;
+        pub use crate::method_rules::is_fresh;
+        pub use crate::method_rules::is_keeping;
     }
 }
 
@@ -130,28 +102,14 @@ pub mod night_soil {
     pub use crate::night_soil::whole_units;
 }
 
-/// Parts of `opening_hands`.
-pub mod opening_hands {
-    pub use crate::opening_hands::LevelHands;
-    pub use crate::opening_hands::crew;
-}
-
 /// Parts of `salting`.
 pub mod salting {
-    pub use crate::salting::batches_for;
-    pub use crate::salting::good;
-    pub use crate::salting::left_of;
-    pub use crate::salting::less_batches;
-    pub use crate::salting::pounds_open;
-    pub use crate::salting::salts;
-    pub use crate::salting::stored;
+    pub use crate::method_rules::salts;
+    pub use crate::rules_data::good;
 }
 
 /// Parts of `spoilage`.
 pub mod spoilage {
-    #[cfg(any(test, feature = "test-fixtures"))]
-    pub use crate::spoilage::losses::spoil_place;
-
     /// Whether nothing that a building opened for its work has an age. The replay only asks this, so the record stays closed.
     #[inline]
     #[must_use]
@@ -181,24 +139,9 @@ pub mod stored_feed {
     pub use crate::stored_feed::spoil_all;
 }
 
-/// Parts of `supply`.
-pub mod supply {
-
-    /// Parts of `supply::reserve`.
-    pub mod reserve {
-        pub use crate::supply::reserve::YearlyNeeds;
-        pub use crate::supply::reserve::boats_and_repairs_lack;
-        pub use crate::supply::reserve::craft_lacks;
-        pub use crate::supply::reserve::thirty_day_reserve;
-        pub use crate::supply::reserve::upkeep_purposes;
-        pub use crate::supply::reserve::workshop_lacks;
-        pub use crate::supply::reserve::workshop_month;
-    }
-}
-
 /// Parts of `to_order`.
 pub mod to_order {
-    pub use crate::to_order::judged;
+    pub use crate::method_rules::judged;
 }
 
 /// Parts of `trade_data`.
@@ -218,7 +161,7 @@ pub mod water {
 
 /// Parts of `workshop_store`.
 pub mod workshop_store {
-    pub use crate::workshop_store::main_good;
+    pub use crate::ledger_ops::made_room::main_good;
 }
 
 /// Parts of `storage_capacity`.

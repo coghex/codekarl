@@ -53,7 +53,7 @@ fn ck499_daily_tools_cannot_use_repair_stock_or_pantry() {
     let zeros = vec![0; rules.goods.len()];
     let mut baseline = place.buildings[farm].clone();
     baseline.condition.repair_reserve.clear();
-    let open_locks = vec![crate::daily_production::HoldSplit::default(); rules.goods.len()];
+    let open_locks = vec![crate::state_records::HoldSplit::default(); rules.goods.len()];
     assert_eq!(
         production_tool_inventory(&rules, &baseline, &zeros, &zeros, &open_locks).unwrap()[good],
         1010
@@ -197,7 +197,7 @@ fn ck499_a_tool_debit_is_atomic_and_keeps_opened_balances() {
     building.stock[wood] = 1;
     building.stock[stone] = 0;
     let zeros = vec![0; rules.goods.len()];
-    let locks = vec![crate::daily_production::HoldSplit::default(); rules.goods.len()];
+    let locks = vec![crate::state_records::HoldSplit::default(); rules.goods.len()];
     let mut used = zeros.clone();
     used[wood] = 3;
     used[stone] = 10;
@@ -327,7 +327,7 @@ fn ck519_upkeep_keeps_reserved_pantry_and_locked_old_stock() {
         .recipe_state
         .pantry_milli
         .insert("hardwood".into(), 300);
-    let mut locks = vec![crate::daily_production::HoldSplit::default(); rules.goods.len()];
+    let mut locks = vec![crate::state_records::HoldSplit::default(); rules.goods.len()];
     locks[wood].old = 1;
     let mut pantry_reserved = vec![0; rules.goods.len()];
     pantry_reserved[wood] = 300;
@@ -383,65 +383,6 @@ fn ck519_upkeep_keeps_reserved_pantry_and_locked_old_stock() {
 }
 
 #[test]
-fn ck519_reserved_and_upkeep_pantry_survives_reload() {
-    use ck_sim::Canonical;
-
-    let mut rules = crate::fixtures::rules();
-    generic_test_wood_tool(&mut rules);
-    let wood = crate::fixtures::good(&rules, "hardwood");
-    let mut place = crate::fixtures::place(&rules, 1);
-    let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
-    let building = &mut place.buildings[farm];
-    building.stock[wood] = 1;
-    building
-        .recipe_state
-        .pantry_milli
-        .insert("hardwood".into(), 900);
-    let mut reserved_pantry = vec![0; rules.goods.len()];
-    reserved_pantry[wood] = 900;
-    let prices = rules
-        .goods
-        .iter()
-        .map(|good| good.base_price)
-        .collect::<Vec<_>>();
-    let needs = [DailyNeed {
-        level: 0,
-        class: "tools".into(),
-        milli: 200,
-        own_supply_micro: 0,
-    }];
-    let (_, opened) = allocate_building_daily(
-        &rules,
-        &prices,
-        building,
-        &vec![0; rules.goods.len()],
-        &reserved_pantry,
-        &vec![crate::daily_production::HoldSplit::default(); rules.goods.len()],
-        &needs,
-    )
-    .unwrap();
-    assert_eq!(opened[wood], 1);
-    assert_eq!(building.recipe_state.pantry_milli["hardwood"], 1700);
-    let definition = rules
-        .buildings
-        .iter()
-        .find(|item| item.id == "farm")
-        .unwrap();
-    crate::check_recipe_state(&rules, definition, building, "farm").unwrap();
-    let world = crate::fixtures::world(vec![place]);
-    let loaded = crate::EconomyState::from_bytes(&world.to_bytes().unwrap()).unwrap();
-    let loaded_building = &loaded.places[0].buildings[farm];
-    assert_eq!(loaded_building.recipe_state.pantry_milli["hardwood"], 1700);
-    crate::check_recipe_state(&rules, definition, loaded_building, "farm").unwrap();
-    let mut invalid = loaded_building.clone();
-    invalid
-        .recipe_state
-        .output_milli
-        .insert("hardwood".into(), 1000);
-    assert!(crate::check_recipe_state(&rules, definition, &invalid, "farm").is_err());
-}
-
-#[test]
 fn ck519_upkeep_draws_make_without_consuming_reserved_old_stock() {
     let mut rules = crate::fixtures::rules();
     generic_test_wood_tool(&mut rules);
@@ -472,7 +413,7 @@ fn ck519_upkeep_draws_make_without_consuming_reserved_old_stock() {
         building,
         &reserved,
         &vec![0; rules.goods.len()],
-        &vec![crate::daily_production::HoldSplit::default(); rules.goods.len()],
+        &vec![crate::state_records::HoldSplit::default(); rules.goods.len()],
         &needs,
     )
     .unwrap();

@@ -10,8 +10,9 @@ use ck_economy::internal::consumption::state_records::{body as clothing, work as
 use ck_economy::{
     BuildingForm, Digging, LocalTools, MATURE_PAYDAYS, PlaceTrade, PopGenetics, RecipeState,
     births, building_condition, cold, deaths, disease, food_plan, good_market, herd_condition,
-    population, security, supply, upkeep, weight, workshop_earnings,
+    population, security, upkeep, weight, workshop_earnings,
 };
+use ck_economy_production::supply;
 use std::collections::BTreeMap;
 
 #[test]

@@ -13,13 +13,14 @@ use super::{
     clippy::too_many_lines,
     reason = "The pass preserves account, estate, old/make and repair backing in one ordered step."
 )]
-pub fn spoil_place(
+pub fn spoil_place_with_caps(
     rules: &crate::Rules,
     place: &mut crate::PlaceState,
     contracts: &mut crate::contracts::ContractBook,
+    caps: &impl crate::ReceiptCaps,
 ) -> Result<PlaceLoss, crate::DataError> {
     use crate::daily_ledger::{SpoilageEntry, SpoilageHolding};
-    use crate::daily_production::HoldSplit;
+    use crate::state_records::HoldSplit;
     let place_id = place.id.clone();
     let fail = || {
         crate::missing_data(
@@ -151,7 +152,7 @@ pub fn spoil_place(
                 building.recipe_state.stock_spoilage.get(key)
             };
             let early = eaten_early.get(key);
-            let stack = crate::open_stack(rules, building, index, early.units, &crate::LiveCaps)?;
+            let stack = crate::open_stack(rules, building, index, early.units, caps)?;
             let night = night_loss(physical, stack, age, rate, early).ok_or_else(fail)?;
             let loss = night.lost;
             if building.storehouse_accounts.is_some() {

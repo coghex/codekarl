@@ -53,8 +53,6 @@ pub mod manure_rates;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod night_soil;
 #[cfg(any(test, feature = "test-fixtures"))]
-pub mod owner_shares;
-#[cfg(any(test, feature = "test-fixtures"))]
 pub mod payday_month;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod recruitment;
@@ -175,47 +173,6 @@ pub use synthetic::{
 pub const PEASANT: usize = 0;
 pub const CLERGY: usize = 1;
 pub const THIRD: usize = 2;
-
-/// Sum the live date-keyed daily water draws for a short fixture interval.
-#[cfg(test)]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "The fixture keeps the live draw's complete key."
-)]
-pub fn daily_water_factor_sum(
-    seed: u64,
-    place: &str,
-    building: usize,
-    level: u32,
-    year: u16,
-    month: u8,
-    days: u64,
-    good: &str,
-    sigma: u16,
-    good_sigma: u16,
-    rough: u16,
-) -> u128 {
-    (1..=days)
-        .map(|day| {
-            crate::daily_production::catch_factor(
-                seed,
-                place,
-                building,
-                level,
-                ck_sim::Date {
-                    year,
-                    month,
-                    day: u8::try_from(day).unwrap(),
-                    hour: 0,
-                },
-                good,
-                sigma,
-                good_sigma,
-                rough,
-            )
-        })
-        .sum()
-}
 
 /// Gives a food so much of every nutrient that a home that eats a little of it lacks none, and takes no helping before the keeper.
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -431,7 +388,7 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
         ),
         market: crate::good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
-        supply_cache: crate::supply::Cache::default(),
+        supply_cache: crate::state_records::supply::Cache::default(),
         supply_year: 768,
         now: ck_sim::GameTime::from_hours(24),
         id: "fixture".to_owned(),
@@ -773,72 +730,7 @@ pub fn without_byproducts(rules: &mut Rules) {
 
 /// The rules as every forecast takes them, with the work to order set apart (CK-877), for a test that asks for a forecast itself.
 pub fn forecast_rules(rules: &Rules) -> &Rules {
-    crate::to_order::judging(rules)
-}
-
-/// A place's annual estimate, in thousandths of a load, of the tools-class good its forestry levels make, at the staffing the place
-/// stands with and fully ramped: the twelve months' nominal forestry output added (CK-498). It reads the state only, so the opening's
-/// hiring is the staffing; the two trees compared give the same estimate for the same levels and staffing.
-///
-/// # Errors
-/// Returns an error when a building's staffing or levels are inconsistent.
-#[cfg(any(test, feature = "test-fixtures"))]
-pub fn opening_forestry_estimate_milli(
-    rules: &Rules,
-    place: &PlaceState,
-) -> Result<u128, crate::DataError> {
-    use ck_sim::exact_ratio::ExactRatio;
-    use num_bigint::BigInt;
-    // An estimate takes the rules as forecasts do, with the work to order set apart.
-    let rules = crate::to_order::judging(rules);
-    let mut total = ExactRatio::ZERO;
-    for building in &place.buildings {
-        let Some(definition) = rules.buildings.iter().find(|item| item.id == building.kind) else {
-            continue;
-        };
-        if definition.methods.is_empty() {
-            continue;
-        }
-        let away = vec![0_u64; building.employment.len()];
-        let manager = crate::manager_factor(definition, building, &away, 1)?;
-        let pools = crate::building_job_pools(definition, building)?;
-        let staffed = crate::pool_staffing(&pools, &building.employment, &away, 1)?;
-        let exact = staffed
-            .iter()
-            .map(|amount| ExactRatio::from(*amount))
-            .collect::<Vec<_>>();
-        let mut annual_only = definition.clone();
-        for method in &mut annual_only.methods {
-            method.byproducts.clear();
-            method.weight_byproducts.clear();
-        }
-        for month in 1..=12_u8 {
-            for record in &building.level_records {
-                let method = annual_only
-                    .methods
-                    .get(record.method as usize)
-                    .ok_or_else(|| {
-                        crate::missing_data("fixture.forestry".into(), "unknown method")
-                    })?;
-                let output = crate::forecast::joint_projection::look_month_output(
-                    rules,
-                    place,
-                    &annual_only,
-                    record,
-                    &pools,
-                    &exact,
-                    manager,
-                    month,
-                    &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
-                    13,
-                )?;
-                for good in crate::tools_goods(rules, method) {
-                    total += crate::fractions::as_rational(&output[good]);
-                }
-            }
-        }
-    }
-    Ok(u128::try_from((total * BigInt::from(1000)).to_integer()).unwrap_or(0))
+    crate::method_rules::judging(rules)
 }
 
 /// The start that the scenario of Ireland in 768 writes.
@@ -896,46 +788,6 @@ pub fn clear_fixture_pop_good(pop: &mut PopState, good: usize) {
 pub fn clear_fixture_pop_stock(pop: &mut PopState) {
     pop.stock.fill(0);
     pop.consumption.stock_spoilage = crate::spoilage::Ages::default();
-}
-
-/// What a building's plan keeps and wants at the place's prices.
-#[cfg(any(test, feature = "test-fixtures"))]
-pub fn building_wants(
-    rules: &Rules,
-    place: &PlaceState,
-    building: usize,
-) -> crate::supply::StockPlan {
-    let mut view = place.clone();
-    crate::supply::building_plan(rules, place, &mut view, building, &place.prices_milli)
-        .unwrap()
-        .unwrap()
-}
-
-/// How many handles a smithy still needs for its year, in thousandths rounded up.
-#[cfg(any(test, feature = "test-fixtures"))]
-pub fn handles_needed(rules: &Rules, place: &PlaceState, shop: usize) -> u64 {
-    let plan = building_wants(rules, place, shop);
-    let need = plan
-        .choices
-        .first()
-        .map(|choice| &choice.need * num_bigint::BigInt::from(1000));
-    need.map_or(0, |need| u64::try_from(need.ceil().to_integer()).unwrap())
-}
-
-/// Leaves a smithy with so little wood and bone that it needs this many handles, or less than one fewer.
-#[cfg(any(test, feature = "test-fixtures"))]
-pub fn handles_short(rules: &Rules, place: &mut PlaceState, shop: usize, handles: u64) {
-    let [wood, bone] = ["hardwood", "bone"].map(|id| good(rules, id));
-    place.buildings[shop].stock[wood] = 0;
-    place.buildings[shop].stock[bone] = 0;
-    while handles_needed(rules, place, shop) > (handles + 20) * 1000 {
-        place.buildings[shop].stock[wood] += 1;
-    }
-    while handles_needed(rules, place, shop) > handles * 1000 {
-        place.buildings[shop].stock[bone] += 2;
-    }
-    let needed = handles_needed(rules, place, shop);
-    assert!(needed > (handles - 1) * 1000, "{needed}");
 }
 
 /// Every household has its year of heat in turf and no wood.
@@ -996,4 +848,18 @@ pub fn held_job(rules: &Rules, number: u64, pop: u32, cattle: u64) -> crate::tra
 #[cfg(any(test, feature = "test-fixtures"))]
 pub fn mark_unmilled(good: &mut crate::Good) {
     good.unmilled_kcal = std::mem::take(&mut good.kcal);
+}
+
+/// Exercise the generic class allocator with a deliberately overlapping tool/container good; shipped hardwood no longer supplies tools.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn generic_test_wood_tool(rules: &mut Rules) {
+    let good = rules
+        .goods
+        .iter_mut()
+        .find(|good| good.id == "hardwood")
+        .unwrap();
+    if !good.tags.iter().any(|tag| tag == "tools") {
+        good.tags.push("tools".into());
+    }
+    good.supplies.insert("tools".into(), 1000);
 }

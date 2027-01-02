@@ -65,7 +65,9 @@ fn ck789_what_is_left_and_who_pays_is_handed_on() {
     assert_eq!(payer(&group), Some(PEASANT));
     drop(group);
     // A full store orders nothing, and the farm has its payer.
-    let wants = crate::fixtures::building_wants(&dairy.rules, &dairy.place, dairy.farm).wants;
+    let wants =
+        ck_economy_production::fixtures::building_wants(&dairy.rules, &dairy.place, dairy.farm)
+            .wants;
     for (held, want) in dairy.place.buildings[dairy.farm]
         .stock
         .iter_mut()

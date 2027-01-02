@@ -81,15 +81,15 @@ pub fn protect_forecast_reserves(
 /// One month's projected output factors and physically opened input costs.
 pub struct ForecastMonthUpkeep {
     /// What is left of each level's output.
-    pub(crate) factors: Vec<ExactRatio>,
+    pub factors: Vec<ExactRatio>,
     /// The part of each factor that the level's tools make.
-    pub(crate) tools: Vec<ExactRatio>,
+    pub tools: Vec<ExactRatio>,
     /// Each factor without the tools' part.
-    pub(crate) others: Vec<ExactRatio>,
+    pub others: Vec<ExactRatio>,
     /// The part of its work that each level gets through when it cuts carcasses or salts (CK-783).
-    pub(crate) cutting: Vec<ExactRatio>,
+    pub cutting: Vec<ExactRatio>,
     /// What the opened inputs of each level cost.
-    pub(crate) costs: Vec<ExactRatio>,
+    pub costs: Vec<ExactRatio>,
 }
 
 impl ForecastMonthUpkeep {
@@ -106,12 +106,13 @@ type ReducedOutputs = (BTreeMap<String, u64>, BTreeMap<String, ExactRatio>);
 
 impl ForecastMonthUpkeep {
     /// Leave the tools out of the factors, when the work has been slowed to them already (CK-657).
-    pub(crate) fn without_tools(&mut self) {
+    pub fn without_tools(&mut self) {
         self.factors.clone_from(&self.others);
     }
 
     /// Whether a level that made some of the `cuts` cuts or salts more slowly for want of tools (CK-783).
-    pub(crate) fn slows(&self, cuts: &[BTreeMap<String, ExactRatio>]) -> bool {
+    #[must_use]
+    pub fn slows(&self, cuts: &[BTreeMap<String, ExactRatio>]) -> bool {
         cuts.iter()
             .zip(&self.cutting)
             .any(|(cuts, speed)| !cuts.is_empty() && *speed != ExactRatio::ONE)
@@ -119,7 +120,10 @@ impl ForecastMonthUpkeep {
 
     /// The thousandths of each good that the levels get, and the part of them that comes from cutting and salting. `cuts` is what
     /// `nominal` holds of them. A want of tools has slowed the cutting itself, so it takes nothing from the `cuts` (CK-783).
-    pub(crate) fn reduce(
+    ///
+    /// # Errors
+    /// Returns an error when an output cannot be reduced or overflows.
+    pub fn reduce(
         &self,
         nominal: &[BTreeMap<String, ExactRatio>],
         cuts: &[BTreeMap<String, ExactRatio>],
@@ -234,7 +238,7 @@ pub fn forecast_month_upkeep(
 /// # Errors
 /// Rejects the same invalid allocation as the atomic entry. Once validation passes,
 /// the building may be partially changed on error; the caller must discard it.
-pub(crate) fn forecast_month_upkeep_disposable(
+pub fn forecast_month_upkeep_disposable(
     rules: &Rules,
     prices: &[u64],
     building: &mut BuildingState,
@@ -315,7 +319,7 @@ fn apply_month_upkeep(
             sum + gross * factor * &condition
         });
     let zero = vec![0; rules.goods.len()];
-    let mut locks = vec![crate::daily_production::HoldSplit::default(); rules.goods.len()];
+    let mut locks = vec![crate::state_records::HoldSplit::default(); rules.goods.len()];
     if let Some(lots) = building
         .condition
         .repair_reserve
@@ -337,7 +341,7 @@ fn apply_month_upkeep(
                 .map_or(building.stock[index], |accounts| accounts.communal[index]);
             let made = building.monthly_make.get(&good).copied().unwrap_or(0);
             locks[index] =
-                crate::daily_production::split_hold(physical, made, 0, 0, lot.earmarked_units)
+                crate::state_records::split_hold(physical, made, 0, 0, lot.earmarked_units)
                     .ok_or_else(fail)?;
         }
     }

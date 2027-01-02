@@ -3,15 +3,12 @@
 
 use super::*;
 pub(crate) use crate::fixtures::boat_camp::Camp;
+pub(crate) use crate::fixtures::boat_camp::part;
 use crate::tests::good_at;
 use ck_economy::fixtures::islands::boat;
 
 fn days(whole: u128) -> ExactRatio {
     ExactRatio::from(whole)
-}
-
-pub(crate) fn part(numerator: u128, denominator: u128) -> ExactRatio {
-    ExactRatio::from_unsigned(numerator, denominator)
 }
 
 fn at(year: u16, month: u8, day: u8) -> Date {
@@ -35,10 +32,6 @@ impl Camp {
 
     fn building(&self) -> &BuildingState {
         &self.state.places[0].buildings[0]
-    }
-
-    pub(crate) fn level(&mut self, level: usize) -> &mut LevelRecord {
-        &mut self.state.places[0].buildings[0].level_records[level]
     }
 
     fn balance(&self, level: usize) -> ExactRatio {

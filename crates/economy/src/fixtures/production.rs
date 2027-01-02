@@ -1,14 +1,14 @@
 //! Shared shipped production, staffing and level-record fixtures.
 
 use super::{good_at, shipped_rules};
+use crate::level_records::seasonal_accounts;
 use crate::{
     BuildingForm, BuildingState, CounterBuckets, Digging, EconomyState, Employment, LevelRecord,
     LevelRecords, LocalTools, MATURE_PAYDAYS, OpeningPeasantReservations, PlaceState, PlaceTrade,
     PlaceWaters, PopConsumption, PopGenetics, PopState, RecipeState, Rules, StorehouseAccounts,
     SupperState, TradeCounters, WAGE_HISTORY_MONTHS, Waters, WorkersPart, births,
     building_condition, cold, contracts, deaths, derive_level_sums, disease, food_plan,
-    good_market, level_job_pools, population, seasonal_accounts, security, supply, upkeep, weight,
-    workshop_earnings,
+    good_market, level_job_pools, population, security, upkeep, weight, workshop_earnings,
 };
 use ck_sim::Date;
 use std::collections::BTreeMap;
@@ -175,7 +175,7 @@ fn shipped_production_fixture_unsynced(rules: &Rules) -> EconomyState {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
-            supply_cache: supply::Cache::default(),
+            supply_cache: crate::state_records::supply::Cache::default(),
             supply_year: 768,
             now: ck_sim::GameTime::from_hours(24),
             id: "fixture".to_owned(),

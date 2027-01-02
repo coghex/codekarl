@@ -5,18 +5,7 @@ use super::super::super::consumption::{
     heat_and_clothing::{burn, fuel_ranking},
 };
 use super::*;
-
-/// This many monks with a monastery that holds this much tallow, on days without cold.
-fn church(rules: &Rules, monks: u64, tallow: u64) -> (PlaceState, usize) {
-    let mut place = fixture(rules, 1);
-    people(&mut place, 0, monks, 0);
-    place.pops[0].kind = "clergy".into();
-    place.pops[0].stock.fill(0);
-    place.dh_months.fill(0);
-    let b = owned(rules, &mut place, "monastery", 0);
-    place.buildings[b].stock[good(rules, "tallow")] = tallow;
-    (place, b)
-}
+use ck_economy_test_support::churches::church;
 
 #[test]
 fn a_church_lights_its_lamps_from_its_own_store_and_make() {
@@ -80,41 +69,4 @@ fn a_church_keeps_its_month_from_payday_and_from_other_work() {
     let protection = compute_protection(&rules, &place, &stock, 767, None).unwrap();
     assert_eq!(protection.free[&Holding::Building(b)][g], 1);
     assert_eq!(protection.reserved_light[&b][g], 2);
-}
-
-#[test]
-fn the_light_that_the_year_leaves_open_burns_on_in_play() {
-    let rules = shipped();
-    let g = good(&rules, "tallow");
-    let (mut place, b) = church(&rules, 25, 500);
-    // Wood for the hearth, so that the monks do not burn the church's tallow on it.
-    place.pops[0].stock[good(&rules, "hardwood")] = 5_000;
-    place.buildings[b].recipe_state.culture = Some("ulaid".into());
-    let structural = place.clone();
-    let start = date(768, 10, 9, 12);
-    let ledger = replay_place(&rules, &mut place, &land(1000), 530_000, start).unwrap();
-    let used = [
-        &ledger.upkeep_opened,
-        &ledger.household_opened,
-        &ledger.physical_loss,
-    ]
-    .map(|row| row[g]);
-    assert_eq!(used[0], 22, "{used:?} {}", place.buildings[b].stock[g]);
-    // Two lamps on 183 days of 48 and 183 of 72 burn 21,960 of 22 pounds.
-    assert_eq!(place.buildings[b].recipe_state.church_light, 40);
-    let left = place.buildings[b].stock[g];
-    assert!(left > 0);
-    // It is the game's from its first day: 40 of the 72 are there, and one pound more is opened.
-    let mut opened = vec![0; rules.goods.len()];
-    let prices = place.prices_milli.clone();
-    let locks = crate::contracts::PlaceEstateLocks::default();
-    let mut play = place.clone();
-    crate::church_light::burn(&rules, &mut play, start, &prices, &locks, &mut opened).unwrap();
-    assert_eq!(play.buildings[b].recipe_state.church_light, 968);
-    assert_eq!((opened[g], play.buildings[b].stock[g]), (1, left - 1));
-    // The first of the two years hands on its goods, and none of its opened light.
-    let mut begun = structural;
-    super::super::super::stage_a::carry_goods(&rules, &place, &mut begun);
-    assert_eq!(begun.buildings[b].stock[g], left);
-    assert_eq!(begun.buildings[b].recipe_state.church_light, 0);
 }

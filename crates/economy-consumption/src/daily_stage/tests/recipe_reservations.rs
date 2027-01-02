@@ -2,7 +2,7 @@
 
 use crate::daily_stage::morning_planning::{has_process_input, plan_place_morning};
 use crate::daily_stage::recipe_output::finish_recipe_output;
-use ck_economy::daily_production;
+use ck_economy_production::daily_production;
 use std::collections::BTreeMap;
 
 #[test]
@@ -131,7 +131,8 @@ fn ck519_noon_cheaper_fuel_does_not_replace_the_reserved_member() {
     assert_eq!(morning[farm].recipes.reservation.stock[wood], 1);
     place.buildings[farm].stock[peat] = 1;
     prices[peat] = 1;
-    let rates = ck_economy::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
+    let rates =
+        ck_economy_production::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
     morning[farm]
         .process_reserved(&rules, &mut place, farm, &prices, 3, &[1000], &rates)
         .unwrap();
@@ -172,7 +173,8 @@ fn ck499_processing_rejects_invalid_exact_tools_before_consuming() {
         &BTreeMap::new(),
     )
     .unwrap();
-    let rates = ck_economy::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
+    let rates =
+        ck_economy_production::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
     let before = place.clone();
     assert!(
         plans[farm]
@@ -216,7 +218,8 @@ fn ck499_processing_multiplies_exact_tools_with_other_shortages() {
         .iter()
         .map(|good| good.base_price * 1000)
         .collect::<Vec<_>>();
-    let rates = ck_economy::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
+    let rates =
+        ck_economy_production::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
     let zeros = vec![0; rules.goods.len()];
     let holds = vec![daily_production::HoldSplit::default(); rules.goods.len()];
     let nominal = BTreeMap::from([(
@@ -240,7 +243,7 @@ fn ck499_processing_multiplies_exact_tools_with_other_shortages() {
         &BTreeMap::new(),
         &[],
         &zeros,
-        &ck_economy::internal::consumption::workers_part::Theirs::default(),
+        &ck_economy_production::internal::consumption::workers_part::Theirs::default(),
         ck_economy::fixtures::noon(768, 3, 1),
         ledger,
     )

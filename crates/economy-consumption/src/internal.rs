@@ -23,7 +23,7 @@ pub use crate::culture_targets::culture_populations;
 pub use crate::culture_targets::record_trial_contacts;
 pub use crate::liquidation_payday::liquidate_insolvent_with_locks;
 pub use crate::storehouse_payments::storage_keeper_claims_with_days;
-pub use ck_economy::internal::*;
+pub use ck_economy_production::internal::*;
 
 /// The wear of boats.
 pub mod boat_wear {
@@ -59,7 +59,7 @@ pub mod boat_wear {
 
 /// The steps of a day's production.
 pub mod daily_stage {
-    pub use ck_economy::internal::daily_stage::*;
+    pub use ck_economy_production::internal::daily_stage::*;
 
     pub use crate::daily_stage::feeding::{feed_place, release_starved};
     pub use crate::daily_stage::morning_planning::{PlaceMorning, has_process_input};
@@ -89,7 +89,7 @@ pub mod food_plan {
 
 /// Fuel for homes, and what it leaves for work.
 pub mod fuel {
-    pub use ck_economy::internal::fuel::*;
+    pub use ck_economy_production::internal::fuel::*;
 
     /// Set the warmth beyond need that each home of a place can afford from what the locks leave it.
     ///

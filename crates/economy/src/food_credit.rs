@@ -207,7 +207,10 @@ pub fn building_recipe_rates(
 }
 
 /// Build per-good credit lots for the whole emitted recipe and raw units.
-pub(crate) fn output_lots(
+///
+/// # Errors
+/// Returns an error when the amounts or the rates do not match the goods, the recipe makes more than the whole output, or a credit overflows.
+pub fn output_lots(
     rules: &Rules,
     rates: Option<&[Option<ExactRatio>]>,
     output: &[u64],
@@ -260,7 +263,8 @@ pub(crate) fn output_lots(
     Ok(result)
 }
 
-pub(crate) fn take_lots(
+/// Takes `units` from the front of `pool`, the first lots first, or nothing where the pool holds fewer.
+pub fn take_lots(
     pool: &mut std::collections::VecDeque<CreditLot>,
     mut units: u64,
 ) -> Option<Vec<CreditLot>> {

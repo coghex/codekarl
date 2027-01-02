@@ -11,4 +11,5 @@ mod oracle_parity;
 mod support;
 mod tool_use;
 
-use support::{generic_test_wood_tool, idle, q};
+use crate::fixtures::generic_test_wood_tool;
+use support::{idle, q};

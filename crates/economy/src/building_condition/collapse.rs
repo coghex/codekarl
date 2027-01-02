@@ -136,7 +136,7 @@ fn prepare_lost_geometry(
             records.push((record.number, method.size_units));
         }
         // What works to order goes last, as in a downsize (CK-877).
-        let to_order = crate::to_order::levels(definition, building);
+        let to_order = crate::ledger_ops::levels(definition, building);
         let mut last_to_order = Vec::new();
         if !to_order.is_empty() {
             last_to_order.extend(records.iter().map(|(number, _)| *number));

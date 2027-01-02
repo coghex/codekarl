@@ -9,27 +9,28 @@ use ck_economy::{
     PlaceWaters, PopState, ProductionJob, ProductionLedger, Rules, SexCounts, SexShares, away,
     births, body, building_job_pools, condition_start, contracts, daily_ledger, fractions,
     herd_condition, herd_rooms, housing_fill, largest_remainder, level_job_pools, place_births,
-    place_disability, population, population_transfer, resolve_owner_shares, security, supply,
-    wages, working_method_levels,
+    place_disability, population, population_transfer, resolve_owner_shares, security, wages,
+    working_method_levels,
 };
 use ck_economy_consumption::food_energy;
+use ck_economy_production::supply;
 use ck_sim::Date;
 // The modules keep the names that they have in `ck-economy`.
 use ck_economy::internal::hiring::{
     BorrowedJobPool, ForgottenOwner, accrue_leave, add_counter_units,
     borrowed_building_job_pools_into, building_condition, building_owners, cold, contract_data,
     death_risks, deaths, diet_rows, drift_value, economy_state, end_worked_days,
-    ensure_pop_with_estates, fill_monthly_hiring, forecast, give, hiring_cap, local_employment,
-    lost_jobs, missing_data, owner_pop_kind, place_ageing, place_disease, recipe,
-    reconcile_intervening_stock, resolve_emptied_pop, resolve_owner_shares_for,
-    resolve_place_ownership, satisfaction_adjusted, settle_overflow, source_order,
-    staffed_production, staged_assets, state_records, storage_keeper_pool, to_order, total_herds,
-    total_stored_goods, trade_data,
+    ensure_pop_with_estates, fill_monthly_hiring, give, hiring_cap, local_employment, lost_jobs,
+    missing_data, owner_pop_kind, place_ageing, place_disease, reconcile_intervening_stock,
+    resolve_emptied_pop, resolve_owner_shares_for, resolve_place_ownership, satisfaction_adjusted,
+    settle_overflow, source_order, staffed_production, staged_assets, state_records,
+    storage_keeper_pool, total_herds, total_stored_goods, trade_data,
 };
 use ck_economy_consumption::internal::hiring::{
     charge_storehouse_fees_traced, collect_monthly_rent_traced, food_plan, fuel,
     last_person_assets, night_soil, transfer_movement_assets,
 };
+use ck_economy_production::internal::hiring::{forecast, recipe, to_order};
 
 mod harvest_labour;
 pub mod internal;
@@ -55,6 +56,8 @@ pub mod fixtures;
 use ck_economy::internal::hiring::standing_job_pools;
 #[cfg(test)]
 use ck_economy::*;
+#[cfg(test)]
+use ck_economy_production::*;
 
 /// The shared fixtures by the names that they have in the tests of `ck-economy`.
 #[cfg(test)]

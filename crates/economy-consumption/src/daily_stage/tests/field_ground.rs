@@ -1,8 +1,8 @@
 //! A raw day credits straw and unpaid work by the ground of each field (CK-706).
 
 use crate::daily_stage::raw_place::RawBuildingDay;
-use ck_economy::daily_production;
 use ck_economy::fixtures::{pasture_and_bog, two_fields};
+use ck_economy_production::daily_production;
 use ck_sim::exact_ratio::ExactRatio;
 use std::collections::BTreeMap;
 

@@ -44,3 +44,24 @@ pub fn value_at_price(units: u128, price_milli: u64) -> Result<u128, &'static st
         .checked_mul(u128::from(price_milli))
         .ok_or("local price value overflow")
 }
+
+/// A number drawn from the seed and the keys.
+// Length-prefix each identifier to keep keys independent of list order and unambiguous.
+/// A random number of the seed for these keys, always the same for the same keys.
+#[must_use]
+pub fn herd_draw(seed: u64, keys: &[&str]) -> u64 {
+    let mut h = seed ^ 0xcbf2_9ce4_8422_2325;
+    for key in keys {
+        for byte in (key.len() as u64)
+            .to_le_bytes()
+            .iter()
+            .chain(key.as_bytes())
+        {
+            h = (h ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    h = h.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    h = (h ^ (h >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    h = (h ^ (h >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    h ^ (h >> 31)
+}

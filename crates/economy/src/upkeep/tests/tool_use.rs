@@ -48,7 +48,7 @@ fn day(
 ) -> (Vec<ExactRatio>, u64) {
     let mut building = farm.building.clone();
     let nothing = vec![0; farm.rules.goods.len()];
-    let locks = vec![crate::daily_production::HoldSplit::default(); farm.rules.goods.len()];
+    let locks = vec![crate::state_records::HoldSplit::default(); farm.rules.goods.len()];
     let got = allocate_building_production_tools(
         &farm.rules,
         &mut building,

@@ -1,7 +1,7 @@
 //! Frozen chooser valuations and the daily production value ring.
 
 use crate::daily_stage::raw_place::RawBuildingDay;
-use ck_economy::daily_production;
+use ck_economy_production::daily_production;
 use std::collections::BTreeMap;
 
 #[test]

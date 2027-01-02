@@ -169,7 +169,7 @@ pub(crate) fn shed_pop_surplus(
         let lost = route_pop_surplus_aged(
             rules,
             &ck_economy_consumption::internal::day::food_plan::alms::alms_day_of(rules, place)?,
-            &ck_economy::internal::day::LiveCaps,
+            &ck_economy_production::internal::day::LiveCaps,
             &mut place.pops,
             &mut place.buildings,
             giver,
@@ -1322,7 +1322,7 @@ impl PlaceConsumptionInputs<'_> {
             }
             index += 1;
         }
-        ck_economy::internal::day::church_light::burn(
+        ck_economy_production::internal::day::church_light::burn(
             rules,
             place,
             self.date,

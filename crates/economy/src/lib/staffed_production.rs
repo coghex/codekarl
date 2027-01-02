@@ -370,7 +370,11 @@ pub fn attributed_job_days(
     attributed_job_days_exact(definition, building, pools, &staffed, job_id)
 }
 
-pub(super) fn attributed_job_days_exact(
+/// The days worked in `job_id` at each level, by the places that the level has of it. Paused levels get none.
+///
+/// # Errors
+/// Returns an error when the pools do not match the staffing or the levels, or a number overflows.
+pub fn attributed_job_days_exact(
     definition: &BuildingType,
     building: &BuildingState,
     pools: &[JobPool],

@@ -3,9 +3,8 @@
 use ck_economy_consumption::fixtures::{settle_the_rest, spare, want};
 use std::collections::BTreeMap;
 
-use ck_economy::internal::testing::{
-    own_make_room, to_order_finished_is_empty, to_order_unfinished_eq,
-};
+use ck_economy::internal::testing::{to_order_finished_is_empty, to_order_unfinished_eq};
+use ck_economy_production::internal::testing::own_make_room;
 use ck_sim::exact_ratio::ExactRatio;
 
 use super::*;
@@ -131,7 +130,7 @@ impl Mill {
         let mut days = vec![fractions::Fraction::integer(0); definition.methods.len()];
         days[self.method] = work;
         let building = &mut self.place.buildings[0];
-        let plan = ck_economy::internal::testing::plan_morning(
+        let plan = ck_economy_production::internal::testing::plan_morning(
             &self.rules,
             &definition,
             building,
@@ -147,7 +146,7 @@ impl Mill {
             .iter()
             .map(|&old| ck_economy::internal::testing::HoldSplit { old, made: 0 })
             .collect();
-        let (_, theirs) = ck_economy::internal::testing::morning_plan_consume_shared(
+        let (_, theirs) = ck_economy_production::internal::testing::morning_plan_consume_shared(
             &plan,
             &self.rules,
             &definition,
@@ -159,7 +158,7 @@ impl Mill {
         let barley = good(&self.rules, BARLEY_BAGS);
         let mut bag = vec![0; self.rules.goods.len()];
         bag[barley] = 1000;
-        let share = ck_economy::internal::testing::workers_part_growth(
+        let share = ck_economy_production::internal::testing::workers_part_growth(
             &self.rules,
             &definition,
             &bag,
@@ -225,7 +224,8 @@ fn a_whole_day_puts_the_bags_and_sacks_in_the_store_and_a_poor_mill_is_slower() 
         );
         let bags = ledger.produced[barley as usize];
         let begun =
-            ck_economy::internal::testing::begun(&recipes.to_order, barley, Some(0)).unwrap();
+            ck_economy_production::internal::testing::begun(&recipes.to_order, barley, Some(0))
+                .unwrap();
         let bushels = (ExactRatio::from(bags) + begun) / ExactRatio::from(5_u64);
         // Each bushel leaves 700 thousandths of a sack.
         let part = recipes.output_milli.get("husks").copied().unwrap_or(0);

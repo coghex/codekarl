@@ -4,33 +4,8 @@ use crate::fixtures::workers_farm::{Farm, made};
 use crate::liquidation_payday::liquidate_insolvent_with_locks;
 use crate::{DailyConsumptionLedger, OwnerTurn, PlaceProductionLedger, WorkersPart};
 use ck_economy::contracts::PlaceEstateLocks;
-use ck_economy::fixtures::workers_farm::{HANDS, OATS, OWNERS, at, method};
-use ck_economy::{fixtures, fixtures as support, fixtures as swap_tests};
-
-#[test]
-fn what_comes_from_another_building_makes_no_part_there() {
-    let mut farm = Farm::new(OATS, &["mixed_farming"], &[]);
-    let (oats, slot) = (farm.good("oats"), u32::try_from(HANDS).unwrap());
-    let other = swap_tests::add_building(&farm.rules, &mut farm.place, "farm", 1);
-    swap_tests::own(&mut farm.place, other, OWNERS, 1);
-    let raising = method(&farm.rules, "mixed_farming");
-    let levels = &mut farm.place.buildings[other].method_levels;
-    levels.fill(0);
-    levels[raising] = 1;
-    support::sync_levels(&farm.rules, &mut farm.place.buildings[other]);
-    farm.place.buildings[other].wage_current.insert(slot, 1_000);
-    farm.room("oats", 10);
-    farm.owes(HANDS, 4);
-    // The homes are full, so what the farm cannot store goes to its owners' other farm.
-    for pop in &mut farm.place.pops {
-        pop.stock[oats] = 10_000_000;
-    }
-    farm.makes("oats", 100);
-    assert_eq!((farm.store("oats"), farm.part("oats")), (10, 4));
-    let other = &farm.place.buildings[other];
-    assert!(other.stock[oats] > 0);
-    assert_eq!(other.workers_part, WorkersPart::default());
-}
+use ck_economy::fixtures;
+use ck_economy::fixtures::workers_farm::{HANDS, OATS, OWNERS, at};
 
 #[test]
 fn what_supplies_the_owners_home_lies_past_the_part() {

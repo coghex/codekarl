@@ -1,9 +1,7 @@
 //! Places and rules that the tests of more than one crate share (from `bone_boiling.rs`).
 
-use crate::contracts::ContractBook;
 use crate::fixtures::{prepare_test_people, sync_levels};
-use crate::fuel::after_homes;
-use crate::{PlaceState, Rules, contracts, fixtures, fixtures as swap_tests, fuel};
+use crate::{PlaceState, Rules, fixtures, fixtures as swap_tests, fuel};
 
 pub fn method(rules: &Rules, id: &str) -> usize {
     let farm = rules.buildings.iter().find(|kind| kind.id == "farm");
@@ -45,24 +43,3 @@ pub fn month_of_heat(rules: &Rules, place: &PlaceState, pop: usize) -> u64 {
 }
 
 pub const BOILER: [&str; 1] = ["bone_boiling"];
-
-/// The morning's answer for the farm's work and look, with what the open estates of `book` lock.
-pub fn asked_in_the_morning(rules: &Rules, place: &mut PlaceState, book: &ContractBook) {
-    let locks = contracts::PlaceEstateLocks::snapshot(place, book).unwrap();
-    let prices = place.prices_milli.clone();
-    let asked = after_homes::to_ask(rules, place, &vec![true; place.buildings.len()]);
-    after_homes::ask_in_the_morning(rules, place, &asked, &locks, 768, &prices).unwrap();
-}
-
-/// What the farm's look of the evening may burn, in thousandths by good.
-pub fn for_the_look(rules: &Rules, place: &mut PlaceState, book: &ContractBook) -> Vec<u64> {
-    let locks = contracts::PlaceEstateLocks::snapshot(place, book).unwrap();
-    let prices = place.prices_milli.clone();
-    after_homes::keep_for_the_looks(rules, place, &locks, 768, &prices).unwrap();
-    let spare = after_homes::weighed(rules, place, 0, 768, &prices).unwrap();
-    let left = spare
-        .into_iter()
-        .flat_map(|s| s.fuels)
-        .map(|(_, held)| held.left);
-    left.filter(|&left| left > 0).collect()
-}

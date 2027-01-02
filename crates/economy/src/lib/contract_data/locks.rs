@@ -127,7 +127,7 @@ impl PlaceEstateLocks {
     }
 
     /// The workers take units of their part, which leave its hold: this month's make first. Returns how many of them are of that make.
-    pub(crate) fn release_part(&mut self, building: usize, good: u32, units: u64) -> Option<u64> {
+    pub fn release_part(&mut self, building: usize, good: u32, units: u64) -> Option<u64> {
         let hold = self.workers.get_mut(&(building, good))?;
         let made = units.min(hold.made);
         hold.made -= made;
@@ -148,7 +148,8 @@ impl PlaceEstateLocks {
     }
 
     /// The holds on a building's goods, in goods order.
-    pub(crate) fn building_rows(&self, building: usize, goods: usize) -> Option<Vec<HoldSplit>> {
+    #[must_use]
+    pub fn building_rows(&self, building: usize, goods: usize) -> Option<Vec<HoldSplit>> {
         (0..goods)
             .map(|good| self.building_good_split(building, u32::try_from(good).ok()?))
             .collect()

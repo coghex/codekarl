@@ -3,11 +3,9 @@
 //! Each movement calls one function here, on the path that commits it. The record is part of the building, so a noon that
 //! fails and is repeated rebuilds it with everything else.
 
+use crate::ledger_ops::made_room::main_good_cost;
 pub use crate::state_records::work::WorkshopEarnings;
-use crate::{
-    BuildingState, DataError, Date, PlaceState, Rules, is_craft_workshop, missing_data,
-    workshop_store::main_good_cost,
-};
+use crate::{BuildingState, DataError, Date, PlaceState, Rules, is_craft_workshop, missing_data};
 use ck_sim::exact_ratio::ExactRatio;
 
 fn add(earnings: &mut WorkshopEarnings, amount: i128) -> Result<(), DataError> {
@@ -151,7 +149,10 @@ pub fn sold(
 }
 
 /// Units of a product an owner's household took home. Goods no household uses are not income.
-pub(crate) fn taken_home(
+///
+/// # Errors
+/// Returns an error if the record of earnings overflows.
+pub fn taken_home(
     rules: &Rules,
     building: &mut BuildingState,
     good: usize,
@@ -283,7 +284,10 @@ pub(crate) fn materials(
 }
 
 /// Charge what hired workers earned in the month, whether it was paid or is still owed.
-pub(crate) fn wages(building: &mut BuildingState, earned_milli: u64) -> Result<(), DataError> {
+///
+/// # Errors
+/// Returns an error if the record of earnings overflows.
+pub fn wages(building: &mut BuildingState, earned_milli: u64) -> Result<(), DataError> {
     if keeps_record(building) {
         add(&mut building.earnings, -i128::from(earned_milli))?;
     }

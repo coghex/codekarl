@@ -2,7 +2,8 @@
 
 use crate::{DailyConsumptionLedger, PlaceState, Rules};
 use ck_economy::contracts::PlaceEstateLocks;
-use ck_economy::fixtures::hearths::{homes, stock_of};
+use ck_economy::fixtures::hearths::{FUELS, homes, stock_of};
+use ck_economy::fixtures::{good as at, shipped};
 
 /// One household's draw and fire; gives the units opened.
 pub fn fire(
@@ -49,4 +50,21 @@ pub fn cold_homes(rules: &Rules, count: usize) -> PlaceState {
     );
     place.prices_milli = rules.goods.iter().map(|g| g.base_price * 1000).collect();
     place
+}
+
+/// The rules without extra fires, where a person needs this much heat on a day without cold.
+pub fn heat_rules(need: u64) -> Rules {
+    let mut rules = shipped();
+    rules.comfort_heat_pm = 0;
+    for kind in &mut rules.pop_types {
+        kind.fuel_need_milli_day = need;
+    }
+    rules
+}
+
+/// Lays these units of wood, manure and tallow into a stock.
+pub fn hold(rules: &Rules, stock: &mut [u64], units: [u64; 3]) {
+    for (id, units) in FUELS.iter().zip(units) {
+        stock[at(rules, id)] = units;
+    }
 }

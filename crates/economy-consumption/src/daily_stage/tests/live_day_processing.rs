@@ -97,7 +97,8 @@ fn ck519_same_step_raw_output_can_feed_a_recipe_without_double_credit() {
     let oats = ck_economy::fixtures::good(&rules, "oats");
     let mead = ck_economy::fixtures::good(&rules, "mead");
     assert_eq!(raw_result.ledger.produced[oats], 8);
-    let rates = ck_economy::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
+    let rates =
+        ck_economy_production::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
     let made = morning[farm]
         .process_reserved(
             &rules,
@@ -225,11 +226,12 @@ fn ck519_place_morning_builds_reservations_from_effective_job_days() {
     assert_eq!(plans[farm].recipes.reservation.stock[wood], 1);
     assert_eq!(
         plans[farm].reservation_splits[wood],
-        ck_economy::daily_production::HoldSplit { old: 1, made: 0 }
+        ck_economy_production::daily_production::HoldSplit { old: 1, made: 0 }
     );
     assert_eq!(place.buildings[farm].stock[wood], 2);
     let oats = ck_economy::fixtures::good(&rules, "oats");
-    let rates = ck_economy::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
+    let rates =
+        ck_economy_production::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
     let mut later = place.clone();
     later.buildings[farm].stock[wood] = 0;
     let mut late_plans = plan_place_morning(
@@ -303,7 +305,7 @@ fn a_recipes_surplus_fuel_is_shared_by_the_need_of_its_day() {
     // person. From the 31st it has 1 day and 30 days, which come to nothing, and the wood is the owners', nine parts to one.
     for (day, expected) in [(1, [1, 1, 1, 1]), (31, [4, 0, 0, 0])] {
         let (mut place, farm) =
-            ck_economy::fixtures::home_fuel::four_homes(&rules, "farm", "butter_making");
+            ck_economy_production::fixtures::home_fuel::four_homes(&rules, "farm", "butter_making");
         for pop in &mut place.pops {
             pop.stock.fill(0);
         }
@@ -332,7 +334,8 @@ fn a_recipes_surplus_fuel_is_shared_by_the_need_of_its_day() {
             &ck_economy::internal::consumption::daily_production::PresentCrews::new(),
         )
         .unwrap();
-        let rates = ck_economy::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
+        let rates =
+            ck_economy_production::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
         let made = morning[farm]
             .process_reserved(&rules, &mut place, farm, &prices, 10, &[1000], &rates)
             .unwrap();

@@ -1,6 +1,6 @@
 //! The part of `ck_economy::internal::contracts` that came here with its modules, and the rest of it.
 
-pub use ck_economy::internal::contracts::*;
+pub use ck_economy_production::internal::contracts::*;
 
 /// The food of a place by home.
 pub mod food_lots {

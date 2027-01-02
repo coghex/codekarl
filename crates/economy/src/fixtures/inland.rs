@@ -7,7 +7,7 @@
 
 use crate::{
     BuildingState, CounterBuckets, PlaceState, PlaceTrade, PlaceWaters, PopState, Rules, food_plan,
-    good_market, security, supply,
+    good_market, security,
 };
 
 pub fn inland_place(
@@ -29,7 +29,7 @@ pub fn inland_place(
         month_food_reference: None,
         market: good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
-        supply_cache: supply::Cache::default(),
+        supply_cache: crate::state_records::supply::Cache::default(),
         supply_year: 768,
         now: ck_sim::GameTime::from_hours(24),
         id: "inland".to_owned(),

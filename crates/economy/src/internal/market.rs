@@ -17,16 +17,8 @@ pub use crate::stock_ledger::total_stored_goods;
 pub use crate::stock_receipts::HomeSize;
 pub use crate::stock_receipts::pop_occupied_stock;
 pub use crate::stock_receipts::pop_store_limits;
-pub use crate::stock_receipts::receive_building;
 pub use crate::stock_receipts::receive_pop;
-pub use crate::storage_capacity::building_good_cap;
-pub use crate::storage_capacity::storehouse_good_cap;
 pub use crate::storage_capacity::volume_used;
-
-/// Light for churches.
-pub mod church_light {
-    pub use crate::church_light::{lamps, orders};
-}
 
 /// The comforts that a class of goods may fill.
 pub mod comfort_groups {
@@ -83,7 +75,7 @@ pub mod ownership_shares {
 
 /// Batches of a recipe.
 pub mod recipe_batch {
-    pub use crate::recipe_batch::{makes, requirements};
+    pub use crate::ledger_ops::requirements;
 }
 
 /// Spoilage.
@@ -101,16 +93,6 @@ pub mod status {
     pub use crate::status::{funded_status_rows, herd_plan_with_locks};
 }
 
-/// What a store takes in.
-pub mod stock_receipts {
-    pub use crate::stock_receipts::receipt_room;
-}
-
-/// The room of stores.
-pub mod storage_capacity {
-    pub use crate::storage_capacity::BuildingRoomContext;
-}
-
 /// Feed from the stores.
 pub mod stored_feed {
     pub use crate::stored_feed::parts_of;
@@ -118,24 +100,7 @@ pub mod stored_feed {
 
 /// The inputs of recipes.
 pub mod supply {
-    pub use crate::supply::planning::{
-        credit_repair_reserve, keeps_a_year, month_of_work_tools, plan_order_view_with_reserve,
-        repairs_first, work_tool,
-    };
-    pub use crate::supply::{
-        Choice, Input, StockPlan, cached_plan_arc_for_building, choose_payer, fill,
-        recipe_supplies, workshop_materials,
-    };
-
-    /// The month of a recipe.
-    pub mod recipe_month {
-        pub use crate::supply::recipe_month::RecipeMonth;
-    }
-
-    /// What a workshop holds back.
-    pub mod reserve {
-        pub use crate::supply::reserve::{WorkshopMonth, workshop_month};
-    }
+    pub use crate::state_records::supply::{Choice, Input, StockPlan};
 }
 
 /// The data of trade.
@@ -158,5 +123,5 @@ pub mod workshop_earnings {
 
 /// The stores of workshops.
 pub mod workshop_store {
-    pub use crate::workshop_store::{held_ml, held_units};
+    pub use crate::ledger_ops::made_room::{held_ml, held_units};
 }

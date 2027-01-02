@@ -1,14 +1,15 @@
 //! Owners whose last person dies or moves away, and who owns their buildings then.
 
 use super::*;
-use crate::fixtures::indebted_monastery::{
-    FARM, MONASTERY, assert_labourers_inherited, indebted_monastery, saved,
-};
+use crate::fixtures::indebted_monastery::{FARM, MONASTERY};
 use crate::{
     Employment, ForgottenOwner, PlaceState, PopState, building_condition, craft_workshop,
     derive_level_sums,
     fixtures::{prepare_test_people, sync_levels},
     level_job_pools, place_deaths, place_movement, population, swap_tests,
+};
+use ck_economy_production::fixtures::indebted_monastery::{
+    assert_labourers_inherited, indebted_monastery, saved,
 };
 
 /// Buildings of [`owned_place`]: a wright nobody was hired to, a farm whose every level is paused, an inherited farm, a

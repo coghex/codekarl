@@ -1,150 +1,27 @@
 //! What works to order is judged by no forecast: it only takes its room, and its worker and his pay are real (CK-877).
 
 use super::*;
-use crate::fixtures::level_farms::{hire_at_farm, mill_farm};
+use crate::fixtures::mill_looks::Looked;
 use crate::fixtures::{good, shipped};
+use ck_economy_production::fixtures::mill_farms::{Farm, index};
 
 const MONTH: u8 = 9;
 
 const FARM: &[&str] = &["mixed_farming", "brewing", "beekeeping", "hand_milling"];
 
-/// A farm with a field, a brewer and bees, some grain, and one unit more that a mill takes or a closed room of the same size.
-struct Farm {
-    rules: Rules,
-    place: PlaceState,
+/// What the planner says of a farm.
+trait Judged {
+    /// How the farm stands in the yearly look: what it earns, and by which level.
+    fn standing(&self) -> (BigInt, Vec<(u32, BigInt)>);
+
+    /// The moves of the look that have nothing to do with the mill or the room in its place.
+    fn other_moves(&self) -> Vec<MoveLook>;
+
+    /// The jobs by their rank in the month.
+    fn ranks(&self) -> Vec<String>;
 }
 
-impl Farm {
-    /// With a mill. One of the owners is the miller.
-    fn with_mill() -> Self {
-        Self::with_miller_of(0)
-    }
-
-    /// With a mill and a miller of this pop: the owners' or the labourers'.
-    fn with_miller_of(pop: usize) -> Self {
-        let mut farm = Self::of(shipped(), FARM);
-        farm.employ(pop, "miller", 1);
-        farm
-    }
-
-    /// Two farms with these levels: one with the mill among them, and one with a closed room in its place.
-    fn pair(levels: &[&str]) -> [Self; 2] {
-        let mut mill = Self::of(shipped(), levels);
-        mill.employ(0, "miller", 1);
-        [mill, Self::with_room_in(levels)]
-    }
-
-    /// Wool up to the room for so many bushels of barley, and no grain.
-    fn fill_but(&mut self, bushels: u128) {
-        let [wool, oats, barley] = ["wool", "oats", "barley"].map(|id| good(&self.rules, id));
-        let building = &self.place.buildings[0];
-        let capacity = crate::storage_capacity::store_capacity_ml(&self.rules, building).unwrap();
-        let volume = |good: usize| u128::from(self.rules.goods[good].volume_ml);
-        let units = (capacity - bushels * volume(barley)) / volume(wool);
-        let stock = &mut self.place.buildings[0].stock;
-        (stock[oats], stock[barley]) = (0, 0);
-        stock[wool] = u64::try_from(units).unwrap();
-    }
-
-    /// With a closed level in place of the mill, which makes and takes nothing. Its place counts for the store as a mill's does, and
-    /// there is one worker fewer, for a real miller cannot do other work.
-    fn with_closed_room() -> Self {
-        Self::with_room_in(FARM)
-    }
-
-    fn with_room_in(levels: &[&str]) -> Self {
-        let mut farm = Self::closed(shipped(), levels);
-        farm.place.pops[0].workers -= 1;
-        farm.place.pops[0].dependents += 1;
-        crate::tests::prepare_test_people(&mut farm.place);
-        farm
-    }
-
-    fn closed(mut rules: Rules, levels: &[&str]) -> Self {
-        for kind in &mut rules.buildings {
-            for method in &mut kind.methods {
-                if method.made_to_order.take().is_some() {
-                    method.producer = None;
-                    method.recipes.clear();
-                }
-            }
-        }
-        let mut farm = Self::of(rules, levels);
-        let mill = farm.mill();
-        farm.place.buildings[0].level_records[mill].paused = true;
-        farm
-    }
-
-    /// Give a pop so many workers more in a job.
-    fn employ(&mut self, pop: usize, job: &str, count: u64) {
-        hire_at_farm(&mut self.place, pop, job, count);
-    }
-
-    fn of(rules: Rules, levels: &[&str]) -> Self {
-        let place = mill_farm(&rules, levels);
-        Self { rules, place }
-    }
-
-    fn building(&self) -> &BuildingState {
-        &self.place.buildings[0]
-    }
-
-    fn def(&self) -> &BuildingType {
-        self.rules.building_def("farm").unwrap()
-    }
-
-    fn mill(&self) -> usize {
-        let method = index(&self.rules, "hand_milling");
-        let mut records = self.building().level_records.iter();
-        records
-            .position(|record| record.method as usize == method)
-            .unwrap()
-    }
-
-    fn quality(&self) -> crate::FarmlandQuality {
-        crate::FarmlandQuality::uniform(self.rules.fertility_reference_pm)
-    }
-
-    fn land() -> LandCounts {
-        LandCounts {
-            land_cells: BTreeMap::from([("pasture".into(), 40)]),
-            fertility_pm: BTreeMap::from([("pasture".into(), 40_000)]),
-            fertile_cells: 40,
-            fertile_cells_by_terrain: BTreeMap::from([("pasture".into(), 40)]),
-            ..LandCounts::default()
-        }
-    }
-
-    fn month(&self) -> Vec<ExactRatio> {
-        let (def, quality) = (self.def(), self.quality());
-        monthly_forecast_values(&self.rules, &self.place, 0, def, MONTH, 30, &quality).unwrap()
-    }
-
-    fn look(&self) -> Look {
-        let (land, prices) = (Self::land(), &self.place.prices_milli);
-        look(
-            &self.rules,
-            &self.place,
-            &land,
-            0,
-            MONTH,
-            prices,
-            &BTreeMap::new(),
-        )
-        .unwrap()
-    }
-
-    /// The offers of every job after the month's pay is set, without the miller's.
-    fn offers(&self) -> BTreeMap<String, u64> {
-        let mut place = self.place.clone();
-        let land = Self::land();
-        commit_wage_offers(&self.rules, &mut place, Some(&land), MONTH, &self.quality()).unwrap();
-        let mut offers = place.buildings[0].wage_offers.clone();
-        offers.remove("miller");
-        offers
-    }
-
-    /// How the farm stands in the yearly look: what it earns, and by which level.
+impl Judged for Farm {
     fn standing(&self) -> (BigInt, Vec<(u32, BigInt)>) {
         let (rules, place, quality) = (&self.rules, &self.place, self.quality());
         let prices = &place.prices_milli;
@@ -157,7 +34,6 @@ impl Farm {
         (standing.total(), figures.collect())
     }
 
-    /// The moves of the look that have nothing to do with the mill or the room in its place.
     fn other_moves(&self) -> Vec<MoveLook> {
         let room = self.building().level_records[self.mill()].number;
         let method = index(&self.rules, "hand_milling");
@@ -171,7 +47,6 @@ impl Farm {
         moves
     }
 
-    /// The jobs by their rank in the month.
     fn ranks(&self) -> Vec<String> {
         let (place, quality) = (&self.place, self.quality());
         ranked_jobs(
@@ -189,19 +64,6 @@ impl Farm {
         )
         .unwrap()
     }
-
-    /// Which levels stand idle after the month's decision.
-    fn pauses(&self) -> Vec<bool> {
-        let mut place = self.place.clone();
-        monthly_pause(&self.rules, &mut place, MONTH, &self.quality()).unwrap();
-        let records = place.buildings[0].level_records.iter();
-        records.map(|record| record.paused).collect()
-    }
-}
-
-fn index(rules: &Rules, id: &str) -> usize {
-    let farm = rules.building_def("farm").unwrap();
-    farm.methods.iter().position(|item| item.id == id).unwrap()
 }
 
 /// Review 8, finding 1.
@@ -242,29 +104,6 @@ fn a_paid_miller_closes_no_mill() {
         farm.place.buildings[0].level_records[mill].paused = paused;
         assert_eq!(farm.pauses()[mill], paused);
     }
-}
-
-/// Review 8, finding 3: the oats of the coming month take no room from the brewer's barley.
-#[test]
-fn a_mill_primes_no_grain_for_itself() {
-    let (mut mill, mut bare) = (Farm::with_mill(), Farm::with_closed_room());
-    for farm in [&mut mill, &mut bare] {
-        farm.fill_but(2);
-    }
-    assert_eq!(mill.building().stock, bare.building().stock);
-    let needed = |farm: &Farm| {
-        let def = crate::to_order::judging_type(&farm.rules, farm.def());
-        crate::forecast::monthly_forecasts::needed_raw_goods(&farm.rules, def, farm.building())
-    };
-    assert_eq!(needed(&mill), needed(&bare));
-    assert!(!needed(&mill)[good(&mill.rules, "oats")]);
-    let month = mill.month();
-    assert_eq!(month, bare.month());
-    // The two bushels are the brewer's.
-    let brewing = index(&mill.rules, "brewing");
-    let mut records = mill.building().level_records.iter();
-    let brewer = records.position(|it| it.method as usize == brewing);
-    assert!(month[brewer.unwrap()] > ExactRatio::ZERO);
 }
 
 /// Two farms that differ in nothing but a mill get the same judgement everywhere.
@@ -351,22 +190,6 @@ fn a_mill_feeds_no_chain() {
     farms[0].place.buildings[0].stock[flour] = 1;
     let moves = farms[0].other_moves();
     assert!(moves.iter().any(|entry| entry.method == brewing));
-}
-
-/// An idle farm offers what its best work would bring. A field of five units has no room beside a mill on a farm of five.
-#[test]
-fn the_room_of_a_mill_is_not_free_for_the_best_work_of_an_idle_farm() {
-    let offers = |with_mill: bool| {
-        let levels: &[&str] = if with_mill { &["hand_milling"] } else { &[] };
-        let mut farm = Farm::of(shipped(), levels);
-        farm.place.buildings[0].units = 4 + u32::from(with_mill);
-        // Nothing but oats is worth anything, so that the field would be the best work.
-        let oats = good(&farm.rules, "oats");
-        farm.place.prices_milli.fill(0);
-        farm.place.prices_milli[oats] = 1_000_000;
-        farm.offers()
-    };
-    assert_eq!(offers(true), offers(false));
 }
 
 #[test]
@@ -472,56 +295,4 @@ fn a_repair_is_priced_without_the_miller() {
     // Nobody but the miller works here, so no repair is begun.
     let alone = Farm::of(shipped(), &["hand_milling"]);
     assert_eq!(price(&alone, 1000), None);
-}
-
-/// A year of months with half a load of stones open at the mill: no forecast spoils or uses it.
-#[test]
-fn a_forecast_keeps_the_stone_that_a_mill_has_opened() {
-    let mut farm = Farm::with_mill();
-    let stone = u32::try_from(good(&farm.rules, "stone")).unwrap();
-    let mill = &mut farm.place.buildings[0];
-    mill.recipe_state.pantry_milli.insert("stone".into(), 500);
-    ck_economy::internal::testing::set_pantry_age(mill, stone, 7);
-    let paid = crate::daily_rounding::MonthlyRound::default();
-    ck_economy::internal::testing::set_opened_share(mill, stone, paid);
-    let before = mill.clone();
-    for offset in 0..12 {
-        let month = (MONTH - 1 + offset) % 12 + 1;
-        let prices = &farm.place.prices_milli;
-        let projection = crate::recipe::monthly_recipe_projection(
-            crate::to_order::judging(&farm.rules),
-            crate::to_order::judging_type(&farm.rules, farm.def()),
-            farm.building(),
-            month,
-            30,
-            prices,
-            None,
-        );
-        farm.place.buildings[0] = projection.unwrap().projected;
-        let after = &farm.building().recipe_state;
-        assert_eq!(after.pantry_milli["stone"], 500, "{month}");
-        assert_eq!(
-            ck_economy::internal::testing::pantry_ages(farm.building()),
-            ck_economy::internal::testing::pantry_ages(&before)
-        );
-        assert_eq!(after.to_order, before.recipe_state.to_order);
-        assert!(!after.spoiled_milli.contains_key("stone"));
-    }
-}
-
-/// On a farm where nothing but the mill stands, the miller is offered what an idle farm pays.
-#[test]
-fn a_farm_with_nothing_but_a_mill_still_offers_pay() {
-    let farm = Farm::of(shipped(), &["hand_milling"]);
-    let mut place = farm.place.clone();
-    let land = Farm::land();
-    commit_wage_offers(&farm.rules, &mut place, Some(&land), MONTH, &farm.quality()).unwrap();
-    assert!(place.buildings[0].wage_offers["miller"] > 0);
-    assert_eq!(farm.pauses(), [false]);
-    assert!(
-        farm.look()
-            .moves
-            .iter()
-            .all(|entry| entry.plan.as_ref().unwrap().sources.is_empty())
-    );
 }

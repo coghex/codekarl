@@ -48,3 +48,76 @@ pub fn no_imports(rules: &Rules, state: &mut EconomyState) -> crate::opening_rep
         herds: Vec::new(),
     }
 }
+
+/// A place's annual estimate, in thousandths of a load, of the tools-class good its forestry levels make, at the staffing the place
+/// stands with and fully ramped: the twelve months' nominal forestry output added (CK-498). It reads the state only, so the opening's
+/// hiring is the staffing; the two trees compared give the same estimate for the same levels and staffing.
+///
+/// # Errors
+/// Returns an error when a building's staffing or levels are inconsistent.
+pub fn opening_forestry_estimate_milli(
+    rules: &Rules,
+    place: &crate::PlaceState,
+) -> Result<u128, crate::DataError> {
+    use ck_sim::exact_ratio::ExactRatio;
+    // An estimate takes the rules as forecasts do, with the work to order set apart.
+    let rules = ck_economy::internal::production::method_rules::judging(rules);
+    let mut total = ExactRatio::ZERO;
+    for building in &place.buildings {
+        let Some(definition) = rules.buildings.iter().find(|item| item.id == building.kind) else {
+            continue;
+        };
+        if definition.methods.is_empty() {
+            continue;
+        }
+        let away = vec![0_u64; building.employment.len()];
+        let manager =
+            ck_economy::internal::production::manager_factor(definition, building, &away, 1)?;
+        let pools = crate::building_job_pools(definition, building)?;
+        let staffed = ck_economy::internal::production::pool_staffing(
+            &pools,
+            &building.employment,
+            &away,
+            1,
+        )?;
+        let exact = staffed
+            .iter()
+            .map(|amount| ExactRatio::from(*amount))
+            .collect::<Vec<_>>();
+        let mut annual_only = definition.clone();
+        for method in &mut annual_only.methods {
+            method.byproducts.clear();
+            method.weight_byproducts.clear();
+        }
+        for month in 1..=12_u8 {
+            for record in &building.level_records {
+                let method = annual_only
+                    .methods
+                    .get(record.method as usize)
+                    .ok_or_else(|| {
+                        ck_economy::internal::production::missing_data(
+                            "fixture.forestry".into(),
+                            "unknown method",
+                        )
+                    })?;
+                let output =
+                    ck_economy_production::internal::forecast::joint_projection::look_month_output(
+                        rules,
+                        place,
+                        &annual_only,
+                        record,
+                        &pools,
+                        &exact,
+                        manager,
+                        month,
+                        &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
+                        13,
+                    )?;
+                for good in ck_economy::internal::testing::tools_goods(rules, method) {
+                    total += ck_economy::fractions::as_rational(&output[good]);
+                }
+            }
+        }
+    }
+    Ok(u128::try_from((total * ExactRatio::from(1000_u64)).to_integer()).unwrap_or(0))
+}

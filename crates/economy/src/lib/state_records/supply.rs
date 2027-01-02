@@ -98,7 +98,7 @@ pub struct Requirement {
 /// Derived per-place memoization shared by the place's temporary stock views.
 /// It is not encoded in saves, and does not participate in state equality.
 #[derive(Clone, Debug, Default)]
-pub struct Cache(pub(crate) std::sync::Arc<std::sync::Mutex<CacheState>>);
+pub struct Cache(pub std::sync::Arc<std::sync::Mutex<CacheState>>);
 
 impl PartialEq for Cache {
     fn eq(&self, _other: &Self) -> bool {
@@ -108,22 +108,38 @@ impl PartialEq for Cache {
 
 impl Eq for Cache {}
 
+#[cfg(any(test, feature = "test-fixtures"))]
+impl Cache {
+    /// Resets and disables this cache for cold-oracle comparison tests.
+    pub(crate) fn test_reset_disabled(&mut self) {
+        *self = Self::default();
+        if let Ok(mut state) = self.0.lock() {
+            state.disabled = true;
+        }
+    }
+}
+
+/// What the supply cache of a place holds. It is never saved.
 #[derive(Debug, Default)]
-pub(crate) struct CacheState {
-    pub(crate) rules: Option<std::sync::Arc<RulesIdentityInner>>,
+pub struct CacheState {
+    /// The rules that the entries were made under. Other rules empty the cache.
+    pub rules: Option<std::sync::Arc<RulesIdentityInner>>,
     /// Two-slot MRU per building so alternating `day_prices` and live `prices_milli`
     /// across noon, supper, views, and trader looks never thrash each other.
-    pub(crate) buildings: Vec<[Option<CachedBuilding>; 2]>,
+    pub buildings: Vec<[Option<CachedBuilding>; 2]>,
     /// Per-building memoization for year-768 base-price annual targets (`building_target_cap`).
-    pub(crate) base_targets: Vec<Option<(TargetsKey, std::sync::Arc<Vec<Purpose>>)>>,
+    pub base_targets: Vec<Option<(TargetsKey, std::sync::Arc<Vec<Purpose>>)>>,
     /// Per-building memoization for `projected_milk_food` used by noon/supper views.
-    pub(crate) milk_food: Vec<Option<(MilkFoodKey, u64)>>,
+    pub milk_food: Vec<Option<(MilkFoodKey, u64)>>,
+    /// Whether a test has switched the cache off.
     #[cfg(any(test, feature = "test-fixtures"))]
-    pub(crate) disabled: bool,
+    pub disabled: bool,
+    /// How many times a test has seen targets computed.
     #[cfg(any(test, feature = "test-fixtures"))]
-    pub(crate) target_computations: usize,
+    pub target_computations: usize,
+    /// How many times a test has seen a plan computed.
     #[cfg(any(test, feature = "test-fixtures"))]
-    pub(crate) plan_computations: usize,
+    pub plan_computations: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -212,8 +228,9 @@ impl MilkFoodOtherWork {
     }
 }
 
+/// Everything that the food expected from a building's milk depends on.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct MilkFoodKey {
+pub struct MilkFoodKey {
     year: u16,
     month: u8,
     kind: String,
@@ -231,7 +248,9 @@ pub(crate) struct MilkFoodKey {
 }
 
 impl MilkFoodKey {
-    pub(crate) fn from_building(
+    /// The key of a building as it stands. Where the milk uses no stock of the building, `added_stock` is the most that its stock may be added to.
+    #[must_use]
+    pub fn from_building(
         building: &crate::BuildingState,
         year: u16,
         month: u8,
@@ -278,7 +297,10 @@ impl MilkFoodKey {
         }
     }
 
-    pub(crate) fn matches(&self, building: &crate::BuildingState, year: u16, month: u8) -> bool {
+    /// Whether the building still gives the same answer in this month.
+    #[must_use]
+    #[inline]
+    pub fn matches(&self, building: &crate::BuildingState, year: u16, month: u8) -> bool {
         self.year == year
             && self.month == month
             && self.form == building.form
@@ -327,8 +349,9 @@ impl MilkFoodKey {
     }
 }
 
+/// Everything that the yearly purposes of a building depend on.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TargetsKey {
+pub struct TargetsKey {
     kind: String,
     form: crate::BuildingForm,
     units: u32,
@@ -345,32 +368,40 @@ pub(crate) struct TargetsKey {
     repair_intent: Option<RepairIntent>,
 }
 
+/// The stores that a plan was made from.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PlanKey {
+pub struct PlanKey {
     stock: Vec<u64>,
     pantry: BTreeMap<String, u64>,
     fractions: BTreeMap<String, crate::RecipeFraction>,
     repair_reserve: BTreeMap<RepairSource, BTreeMap<u32, RepairReserveLot>>,
 }
 
+/// What is kept of one building at one set of prices.
 #[derive(Debug)]
-pub(crate) struct CachedBuilding {
-    pub(crate) key: TargetsKey,
-    pub(crate) targets: BuildingTargets,
-    pub(crate) plan: Option<(PlanKey, std::sync::Arc<StockPlan>)>,
+pub struct CachedBuilding {
+    /// What the purposes were made from.
+    pub key: TargetsKey,
+    /// Its purposes.
+    pub targets: BuildingTargets,
+    /// Its last plan and the stores that the plan was made from.
+    pub plan: Option<(PlanKey, std::sync::Arc<StockPlan>)>,
     /// Made when a workshop is first asked for them.
-    pub(crate) materials: Option<std::sync::Arc<BTreeSet<usize>>>,
+    pub materials: Option<std::sync::Arc<BTreeSet<usize>>>,
     /// Those and the containers of the recipes, made when an owner first supplies the building.
-    pub(crate) supplies: Option<std::sync::Arc<BTreeSet<usize>>>,
+    pub supplies: Option<std::sync::Arc<BTreeSet<usize>>>,
     /// The purposes without those of the keeping recipes, made at the first meal.
-    pub(crate) without_keeping: WithoutKeeping,
+    pub without_keeping: WithoutKeeping,
 }
 
+/// The purposes of a building without those of its keeping recipes.
 #[derive(Debug)]
-pub(crate) enum WithoutKeeping {
+pub enum WithoutKeeping {
+    /// Nobody has asked for them yet.
     NotReckoned,
     /// No level of the building has a keeping recipe.
     NoKeeper,
+    /// The purposes that are left.
     Targets(BuildingTargets),
 }
 
@@ -379,12 +410,10 @@ pub(crate) fn boat_key(level: &crate::LevelRecord) -> Option<(u32, Option<BoatWa
 }
 
 impl TargetsKey {
-    pub(crate) fn matches(
-        &self,
-        building: &crate::BuildingState,
-        year: u16,
-        prices: &[u64],
-    ) -> bool {
+    /// Whether the building still has the same purposes in this year at these prices.
+    #[must_use]
+    #[inline]
+    pub fn matches(&self, building: &crate::BuildingState, year: u16, prices: &[u64]) -> bool {
         self.year == year
             && self.form == building.form
             && self.units == building.units
@@ -413,11 +442,8 @@ impl TargetsKey {
             && self.repair_intent == building.condition.repair_intent
     }
 
-    pub(crate) fn from_building(
-        building: &crate::BuildingState,
-        year: u16,
-        prices: &[u64],
-    ) -> Self {
+    /// The key of a building as it stands.
+    pub fn from_building(building: &crate::BuildingState, year: u16, prices: &[u64]) -> Self {
         Self {
             kind: building.kind.clone(),
             form: building.form,
@@ -444,14 +470,19 @@ impl TargetsKey {
 }
 
 impl PlanKey {
-    pub(crate) fn matches(&self, building: &crate::BuildingState) -> bool {
+    /// Whether the stores of the building are still the same.
+    #[must_use]
+    #[inline]
+    pub fn matches(&self, building: &crate::BuildingState) -> bool {
         self.stock == building.stock
             && self.pantry == building.recipe_state.pantry_milli
             && self.fractions == building.recipe_state.pantry_fractions
             && self.repair_reserve == building.condition.repair_reserve
     }
 
-    pub(crate) fn from_building(building: &crate::BuildingState) -> Self {
+    /// The stores of a building as they stand.
+    #[must_use]
+    pub fn from_building(building: &crate::BuildingState) -> Self {
         Self {
             stock: building.stock.clone(),
             pantry: building.recipe_state.pantry_milli.clone(),
@@ -463,8 +494,11 @@ impl PlanKey {
 
 /// A building's purposes for the year: those of its recipes first, then its upkeep.
 #[derive(Debug)]
-pub(crate) struct BuildingTargets {
-    pub(crate) purposes: Vec<Purpose>,
-    pub(crate) groups: Vec<Group>,
-    pub(crate) recipe_count: usize,
+pub struct BuildingTargets {
+    /// What the building needs goods for.
+    pub purposes: Vec<Purpose>,
+    /// The purposes that the same goods can serve, together.
+    pub groups: Vec<Group>,
+    /// How many of the purposes, from the first, are of recipes.
+    pub recipe_count: usize,
 }

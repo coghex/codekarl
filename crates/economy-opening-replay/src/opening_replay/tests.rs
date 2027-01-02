@@ -20,7 +20,6 @@ mod home_fuel;
 mod homes_before_workshops;
 mod keeping;
 mod last_summer;
-mod local_materials;
 mod manure;
 mod material;
 mod owner_order;
@@ -61,7 +60,7 @@ fn the_year_before_counts_each_level_at_its_carrying_factor_once() {
         let mut building = if kind == "farm" {
             farm(&rules, &[("turf_cutting", 1)], "bog")
         } else {
-            local_materials::staffed(&rules, kind, Some("forest"))
+            crate::fixtures::material_makers::staffed(&rules, kind, Some("forest"))
         };
         let record = building.level_records[0].clone();
         let method = record.method as usize;

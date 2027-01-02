@@ -5,9 +5,10 @@ use ck_economy::{
     CounterBuckets, EconomyState, Good, OpeningPeasantReservations, PlaceState, PlaceTrade,
     PlaceWaters, PopConsumption, PopGenetics, PopState, SupperState, TradeCounters, Waters, births,
     cold, contracts, deaths, disease, fixtures, food_plan, good_market, population, security,
-    supply, weight,
+    weight,
 };
 use ck_economy_consumption::clothing;
+use ck_economy_production::supply;
 use ck_economy_world::fixtures::meals::daily_consumption::run_daily_consumption_with_ledger;
 use ck_economy_world::run_daily_consumption;
 use ck_sim::Date;

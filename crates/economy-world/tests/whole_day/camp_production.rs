@@ -1,8 +1,8 @@
 //! First-year and seasonal lumber camp production.
 
 use super::*;
-use ck_economy::internal::opening::{BuildingAssignment, camp_building};
 use ck_economy_opening::internal::{FreeGround, StartDemand, place_camp};
+use ck_economy_production::internal::opening::{BuildingAssignment, camp_building};
 
 /// The shipped rules on flat pasture, as the production fixture needs them.
 fn shipped() -> Rules {

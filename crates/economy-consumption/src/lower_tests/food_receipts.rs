@@ -2,19 +2,17 @@
 
 use crate::food_energy::draws_intake_and_targets as food_energy;
 use crate::{
-    BuildingState, CounterBuckets, Employment, LevelRecord, PlaceProductionLedger, PlaceState,
-    PlaceWaters, PopConsumption, PopState, WAGE_HISTORY_MONTHS, WorkersPart, daily_ownership,
-    settle_overflow_credited,
+    BuildingState, CounterBuckets, Employment, LevelRecord, PlaceState, PlaceWaters,
+    PopConsumption, PopState, WAGE_HISTORY_MONTHS, WorkersPart, daily_ownership,
 };
 use ck_economy::fixtures::{daily_accounting_fixture, tiny_rules};
 use ck_economy::internal::consumption::state_records::{body as clothing, work as boat_wear};
-use ck_economy::internal::consumption_tests::payday_credits::settle_claim_class;
-use ck_economy::internal::testing::pay_committed_wages;
 use ck_economy::{
     BuildingForm, Digging, LevelRecords, LocalTools, MATURE_PAYDAYS, PlaceTrade, PopGenetics,
     RecipeState, StorehouseAccounts, births, building_condition, cold, deaths, disease, food_plan,
-    good_market, population, security, supply, upkeep, weight, workshop_earnings,
+    good_market, population, security, upkeep, weight, workshop_earnings,
 };
+use ck_economy_production::supply;
 use std::collections::BTreeMap;
 
 #[test]
@@ -49,80 +47,6 @@ fn ck458_meal_opens_partial_units_and_never_eats_expected_food() {
     assert_eq!(pop.consumption.pantry_kcal[food], 0);
     let eaten = food_energy::eat_kcal(&rules, pop, 500).unwrap();
     assert_eq!(eaten[food], 0);
-}
-
-#[test]
-fn ck458_payday_records_owner_food_and_stock_wages_in_the_receivers_ring() {
-    let (mut rules, mut state) = daily_accounting_fixture();
-    let good = rules.goods.iter().position(|g| g.id == "food").unwrap();
-    rules.goods[good].kcal = 1000;
-    rules.goods[good].pop_limit_milli = 1_000_000;
-    let place = &mut state.places[0];
-    let n = rules.goods.len();
-    let mut ledger = PlaceProductionLedger::new("daily_fixture", n, place.buildings.len());
-    let mut output = vec![0; n];
-    output[good] = 100;
-    let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
-    let overflow = pay_committed_wages(
-        &rules,
-        &place.prices_milli,
-        &mut place.pops,
-        &mut place.buildings[1],
-        definition,
-        1,
-        &output,
-        &[],
-        30,
-        &[0, 1000],
-    )
-    .unwrap();
-    for (building, good, contributions) in overflow {
-        settle_overflow_credited(
-            &rules,
-            &food_plan::AlmsDay::default(),
-            &crate::LiveCaps,
-            &mut place.pops,
-            &mut place.buildings,
-            building,
-            good,
-            &contributions,
-            &mut place.counters,
-            &mut ledger,
-            true,
-        )
-        .unwrap();
-    }
-    assert_eq!(
-        place.pops[1].consumption.food_history.expected_kcal(),
-        100_000
-    );
-    for _ in 0..11 {
-        place.pops[1].consumption.food_history.advance_month();
-    }
-    let expected = i128::try_from(place.pops[1].consumption.food_history.expected_kcal()).unwrap();
-    assert_eq!(
-        food_energy::food_target(&rules.food_energy, 200, 200 * 365 - expected),
-        Some(12_000)
-    );
-    let mut current_output = vec![0; n];
-    let mut claims = vec![10_000, 0];
-    let mut deferred = Vec::new();
-    settle_claim_class(
-        &rules,
-        &place.prices_milli,
-        &mut place.pops,
-        &mut place.buildings[1],
-        &mut current_output,
-        &mut claims,
-        true,
-        1,
-        &mut deferred,
-    )
-    .unwrap();
-    assert_eq!(
-        place.pops[0].consumption.food_history.expected_kcal(),
-        10_000
-    );
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! CK-582: exact goods recipe transactions, pantry ages and day isolation.
 use super::super::{allocation::Assignment, pantry::Bucket};
 use super::*;
+pub(crate) use crate::fixtures::material_makers::stock;
 use crate::{Method, ProductionRatio, Recipe, RecipeIngredient, RecipeInput};
 use ck_sim::exact_ratio::ExactRatio as Q;
 
@@ -57,11 +58,6 @@ pub(super) fn synthetic(input: RecipeInput, units: u64) -> Recipe {
 }
 fn farm_place(rules: &Rules, id: &str) -> PlaceState {
     empty_fixture(rules, farm(rules, &[(id, 1)], "pasture"))
-}
-pub(super) fn stock(rules: &Rules, place: &mut PlaceState, b: usize, amounts: &[(&str, u64)]) {
-    for &(id, units) in amounts {
-        place.buildings[b].stock[good(rules, id)] = units;
-    }
 }
 
 pub(super) struct Case {

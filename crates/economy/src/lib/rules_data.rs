@@ -399,10 +399,10 @@ pub fn missing_data(entry: String, problem: &str) -> DataError {
 
 /// Runtime identity for one immutable set of rules; never serialized.
 #[derive(Debug, Default)]
-pub struct RulesIdentity(pub(crate) std::sync::Arc<RulesIdentityInner>);
+pub struct RulesIdentity(pub std::sync::Arc<RulesIdentityInner>);
 
 #[derive(Debug, Default)]
-pub(crate) struct RulesIdentityInner {
+pub struct RulesIdentityInner {
     class_index: std::sync::OnceLock<crate::rules_class_index::RulesClassIndex>,
     /// The rules for forecasts, where they differ from these (CK-877).
     pub(crate) judging: std::sync::OnceLock<Option<Box<Rules>>>,
@@ -478,7 +478,7 @@ pub fn is_zero_procurement_input(rules: &Rules, method: &Method, input: &Input) 
 
 /// Recipe-AST sibling of [`is_zero_procurement_input`].
 #[must_use]
-pub(crate) fn is_zero_procurement_recipe_input(
+pub fn is_zero_procurement_recipe_input(
     rules: &Rules,
     method: &Method,
     input: &RecipeInput,
@@ -522,7 +522,7 @@ pub fn compare_effective_rate(
 ///
 /// # Errors
 /// Returns an error for a state that does not fit the rules, or if an amount does not fit.
-pub(crate) fn class_ranking_with_effective(
+pub fn class_ranking_with_effective(
     rules: &Rules,
     prices: &[u64],
     class: &str,
@@ -567,7 +567,7 @@ pub(crate) fn class_ranking_with_effective(
 ///
 /// # Errors
 /// Returns an error for a state that does not fit the rules, or if an amount does not fit.
-pub(crate) fn cheapest_class_member(
+pub fn cheapest_class_member(
     rules: &Rules,
     prices: &[u64],
     class: &str,

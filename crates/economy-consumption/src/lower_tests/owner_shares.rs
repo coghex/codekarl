@@ -4,8 +4,8 @@ use crate::food_energy::draws_intake_and_targets as food_energy;
 use crate::moved_workers::fill_local_hiring;
 use crate::{Employment, PlaceState, daily_ownership, resolve_owner_shares};
 use ck_economy::fixtures::indebted_monastery::MAN;
-use ck_economy::fixtures::owner_shares::assert_late_refusal_rolls_back;
 use ck_economy::fixtures::{flatten_pasture, shipped_production_fixture, shipped_rules};
+use ck_economy_production::fixtures::owner_shares::assert_late_refusal_rolls_back;
 
 #[test]
 fn storehouse_private_accounts_remain_private_from_owners() {

@@ -176,7 +176,8 @@ pub fn net_births(species: &crate::HerdSpecies, points: u32) -> i128 {
 }
 
 /// What animals in this condition give of the milk of `heads` healthy ones.
-pub(crate) fn milk_share(heads: &ExactRatio, points: u32) -> ExactRatio {
+#[must_use]
+pub fn milk_share(heads: &ExactRatio, points: u32) -> ExactRatio {
     match share_pm(points, Give::Milk) {
         1000 => heads.clone(),
         share => heads * ExactRatio::from_unsigned(share.into(), 1000),

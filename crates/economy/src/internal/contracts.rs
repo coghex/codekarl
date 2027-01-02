@@ -4,20 +4,18 @@
 
 pub use crate::counter_records::add_counter_units;
 pub use crate::herd_capacity::herd_standard_level;
+pub use crate::ledger_ops::food_postings::record_food_payment;
+pub use crate::ledger_ops::food_postings::record_food_receipt;
+pub use crate::ledger_ops::food_postings::record_shared_food_receipt;
 pub use crate::overflow_routes::LiveSurplus;
 pub use crate::overflow_routes::Reach;
 pub use crate::overflow_routes::Route;
 pub use crate::overflow_routes::place_surplus;
-pub use crate::payday_credits::record_food_payment;
-pub use crate::payday_credits::record_food_receipt;
-pub use crate::payday_credits::record_shared_food_receipt;
 pub use crate::rules_data::missing_data;
 pub use crate::state_records::debit_storehouse;
 pub use crate::stock_ledger::GoodsMovements;
 pub use crate::stock_ledger::total_stored_goods;
-pub use crate::stock_receipts::receive_building;
 pub use crate::stock_receipts::receive_pop;
-pub use crate::stock_receipts::receive_storehouse;
 pub use crate::storage_capacity::split_with_caps;
 
 /// Animals as they stand, by where they come from.
@@ -80,7 +78,8 @@ pub mod daily_ledger {
 
 /// What the day's work draws from the stores.
 pub mod daily_production {
-    pub use crate::daily_production::{DrawSource, HoldSplit, debit_building, debit_hold};
+    pub use crate::ledger_ops::{DrawSource, debit_building};
+    pub use crate::state_records::{HoldSplit, debit_hold};
 }
 
 /// The food of a place by home.

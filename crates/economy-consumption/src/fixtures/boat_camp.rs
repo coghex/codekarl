@@ -10,6 +10,7 @@ use ck_economy::fixtures::{
 use ck_economy::ore_claims::OreReach;
 use ck_economy::ore_claims::across_water::{ByGround, CutReach};
 use ck_economy::ore_claims::free_ground::CutGround::Forest;
+use ck_sim::exact_ratio::ExactRatio;
 use std::collections::BTreeMap;
 
 /// A place with a camp of levels that all cut across the water by one class of boat, unless a last one stands on own ground.
@@ -111,4 +112,12 @@ impl Camp {
         place.pops[0].workers = place.pops[0].workers.max(people);
         prepare_test_people(place);
     }
+
+    pub fn level(&mut self, level: usize) -> &mut LevelRecord {
+        &mut self.state.places[0].buildings[0].level_records[level]
+    }
+}
+
+pub fn part(numerator: u128, denominator: u128) -> ExactRatio {
+    ExactRatio::from_unsigned(numerator, denominator)
 }

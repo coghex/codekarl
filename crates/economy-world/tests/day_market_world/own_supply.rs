@@ -65,7 +65,7 @@ fn owned(rules: &Rules, place: &mut PlaceState, kind: &str, units: u32, pop: usi
 
 fn want(rules: &Rules, place: &PlaceState, building: usize, good: usize) -> u64 {
     let mut view = place.clone();
-    ck_economy::internal::testing::building_plan(
+    ck_economy_production::internal::testing::building_plan(
         rules,
         place,
         &mut view,
@@ -121,10 +121,11 @@ fn fill(rules: &Rules, place: &mut PlaceState, building: usize) {
 fn month_room(rules: &Rules, place: &PlaceState, building: usize, good: usize) -> u64 {
     let mut view = place.clone();
     let prices = &place.prices_milli;
-    let plan =
-        ck_economy::internal::testing::building_plan(rules, place, &mut view, building, prices)
-            .unwrap()
-            .unwrap();
+    let plan = ck_economy_production::internal::testing::building_plan(
+        rules, place, &mut view, building, prices,
+    )
+    .unwrap()
+    .unwrap();
     let limits = ck_economy_market::internal::testing::OwnSupplyLimits::new(
         rules,
         place,

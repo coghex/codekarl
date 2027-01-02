@@ -2,13 +2,13 @@
 
 use crate::left_assets::pass_on_left_assets;
 use crate::{PlaceProductionLedger, receive_goods, route_daily_raw};
-use ck_economy::fixtures::home_fuel::four_homes;
 use ck_economy::fixtures::owner_order::{
     account_units, full_pops, owned, owned_house, pop_room, unit_rules, wood_rules,
 };
 use ck_economy::fixtures::{account, good};
 use ck_economy::internal::consumption::overflow_routes::route_past_account;
 use ck_economy::{fixtures, food_plan, population, spoilage};
+use ck_economy_production::fixtures::home_fuel::four_homes;
 
 #[test]
 fn a_camps_wood_covers_the_homes_before_its_owners_stores_and_the_stack() {

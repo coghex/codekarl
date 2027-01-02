@@ -2,7 +2,7 @@
 //!
 //! Each function here makes one call of the function that it is named after, with the same arguments, or reads one field.
 
-pub use crate::storage_capacity::{building_target_cap, empty_storehouse_accounts};
+pub use crate::storage_capacity::empty_storehouse_accounts;
 pub use crate::trade_data::free_hand_count;
 
 use ck_sim::{CanonicalError, Reader, exact_ratio::ExactRatio};

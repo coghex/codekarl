@@ -281,7 +281,12 @@ pub fn herding_care(
     )
 }
 
-pub(super) fn herding_care_exact(
+/// The care that the herds of a species get over `day_scale` days: the days worked by their herders, by the days that all places of their levels
+/// hold, times the manager's part in thousandths. Where no level at work keeps the species it is the part that the building does unattended.
+///
+/// # Errors
+/// Returns an error when a level names no method or producer, `day_scale` is zero, or a number overflows.
+pub fn herding_care_exact(
     definition: &BuildingType,
     building: &BuildingState,
     pools: &[JobPool],

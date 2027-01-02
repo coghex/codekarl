@@ -384,13 +384,13 @@ fn ck802_owners_give_their_smithy_the_two_pounds_of_bone_that_it_is_a_handle_sho
     short_by(&rules, &mut place, smithy, bone, 2);
     let before = held(&place, smithy, bone);
     assert_eq!(before, 38);
-    let needed = crate::fixtures::handles_needed(&rules, &place, smithy);
+    let needed = ck_economy_production::fixtures::handles_needed(&rules, &place, smithy);
     place.pops[PEASANT].stock[bone] += 2;
     step(&rules, &mut place);
     assert_eq!(held(&place, smithy, bone), before + 2);
     assert_eq!(place.pops[PEASANT].stock[bone], 0);
     // The order that the market sees is smaller by the handle.
-    let after = crate::fixtures::handles_needed(&rules, &place, smithy);
+    let after = ck_economy_production::fixtures::handles_needed(&rules, &place, smithy);
     assert_eq!(needed - after, 1000);
 }
 

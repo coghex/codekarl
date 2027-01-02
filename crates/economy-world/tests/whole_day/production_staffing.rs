@@ -1,8 +1,8 @@
 //! Whole days: production staffing.
 
 use super::*;
-use ck_economy::internal::opening::camp_building;
 use ck_economy_opening::internal::{FreeGround, StartDemand, place_camp};
+use ck_economy_production::internal::opening::camp_building;
 
 #[test]
 #[expect(

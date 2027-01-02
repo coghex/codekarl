@@ -3,7 +3,7 @@
 use crate::{
     BTreeMap, BuildingState, Canonical, CanonicalError, CounterBuckets, DailyMarketOrders,
     DataError, PlaceTrade, PopState, Reader, TradeCounters, contracts, fmt, market_data,
-    missing_data, population, security, supply,
+    missing_data, population, security,
 };
 
 /// A location's economy state and saved local prices.
@@ -16,7 +16,7 @@ pub struct PlaceState {
     /// Derived current-month opening prices in good order, rebuilt from the market and rules.
     pub month_opening_prices_milli: Vec<u64>,
     /// Derived supply plans, excluded from saves and state equality.
-    pub supply_cache: supply::Cache,
+    pub supply_cache: crate::state_records::supply::Cache,
     /// Calendar year used by annual building supply targets.
     pub supply_year: u16,
     /// The game hour the place is at. Households count the days ahead of them from it (CK-786).

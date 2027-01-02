@@ -40,12 +40,8 @@ mod food_receipts;
 mod fuel_balances;
 #[path = "tests/fuel_stacks.rs"]
 mod fuel_stacks;
-#[path = "tests/fuel_storage.rs"]
-mod fuel_storage;
 #[path = "tests/herd_opening.rs"]
 mod herd_opening;
-#[path = "tests/herd_products.rs"]
-mod herd_products;
 #[path = "tests/herd_seeding.rs"]
 mod herd_seeding;
 #[path = "tests/herd_work.rs"]
@@ -56,8 +52,6 @@ mod housing;
 mod job_attendance;
 #[path = "tests/level_paydays.rs"]
 mod level_paydays;
-#[path = "tests/liquidation.rs"]
-mod liquidation;
 #[path = "tests/market_prices.rs"]
 mod market_prices;
 #[path = "tests/opening_jobs.rs"]
@@ -66,22 +60,12 @@ mod opening_jobs;
 mod opening_land;
 #[path = "tests/opening_outputs.rs"]
 mod opening_outputs;
-#[path = "tests/owner_order.rs"]
-pub(crate) mod owner_order;
 #[path = "tests/owner_shares.rs"]
 mod owner_shares;
-#[path = "tests/payday_month.rs"]
-mod payday_month;
 #[path = "tests/population_state.rs"]
 mod population_state;
-#[path = "tests/production_receipts.rs"]
-mod production_receipts;
 #[path = "tests/production_staffing.rs"]
 mod production_staffing;
-#[path = "tests/recipe_capacity.rs"]
-mod recipe_capacity;
-#[path = "tests/recipe_credit.rs"]
-mod recipe_credit;
 #[path = "tests/recipes.rs"]
 mod recipes;
 #[path = "tests/recruitment.rs"]
@@ -102,8 +86,6 @@ mod stock_capacity;
 mod storage_keeper_pay;
 #[path = "tests/storage_opening.rs"]
 mod storage_opening;
-#[path = "tests/storage_receipts.rs"]
-mod storage_receipts;
 #[path = "tests/storehouse_fees.rs"]
 mod storehouse_fees;
 #[path = "tests/tallow.rs"]
@@ -114,19 +96,21 @@ mod validation;
 mod wages_tests;
 #[path = "tests/water_and_extraction.rs"]
 mod water_and_extraction;
+#[path = "tests/workshop_ledger.rs"]
+mod workshop_ledger;
+#[path = "tests/workshop_rules.rs"]
+mod workshop_rules;
+use crate::fixtures::accounting_rules;
 use crate::fixtures::accounting_state;
 use crate::fixtures::daily_accounting_fixture;
 use crate::fixtures::employed_place;
 pub(crate) use crate::fixtures::good_at;
-use crate::fixtures::install_fixture_herds;
 use crate::fixtures::jobs;
 use crate::fixtures::provisional_accounting_state;
 pub(crate) use crate::fixtures::shipped_rules;
-use crate::fixtures::stock_daily_fixture_upkeep;
 pub(crate) use crate::fixtures::tiny_rules;
 use crate::fixtures::tiny_start_data;
-use crate::fixtures::{accounting_rules, without_horses};
 pub(crate) use crate::fixtures::{
-    farm_with, flatten_pasture, level, level_rules, shipped_production_fixture,
-    stock_fixture_upkeep, sync_levels, with_farm_wood,
+    farm_with, flatten_pasture, level, level_rules, shipped_production_fixture, sync_levels,
+    with_farm_wood,
 };

@@ -2,18 +2,21 @@
 
 use super::*;
 use crate::daily_recipe::keeping::Keeper;
-use crate::dated_alms::room_past_store;
+use crate::dated_alms::{ROOM_PAST_STORE_READS, room_past_store};
 use crate::stock_receipts::storehouse_room;
 use ck_economy::fixtures;
 use ck_economy::fixtures::evening_keeping::{farm, method};
-use ck_economy::internal::consumption_tests::stock_receipts::own_store_room;
-use ck_economy::internal::market::stock_receipts::receipt_room;
+use ck_economy_production::internal::consumption_tests::stock_receipts::own_store_room;
+use ck_economy_production::internal::market::stock_receipts::receipt_room;
 
 pub(crate) use crate::fixtures::evening_keeping::room::{
     a_little_less_each_time, add_home, curer, full_of_fish, home_leaves, nearly_fed,
 };
 pub(crate) use ck_economy::fixtures::evening_keeping::room::{
-    FIVE_PLANS, FULL_STORES, add_store, building_leaves, cured, indoor_rules, rules,
+    FIVE_PLANS, FULL_STORES, cured, rules,
+};
+pub(crate) use ck_economy_production::fixtures::evening_keeping::room::{
+    add_store, building_leaves, indoor_rules,
 };
 
 /// Works the keeping recipes of the first building for a day with these days of work by level.
@@ -56,7 +59,7 @@ fn an_own_store_with_room_keeps_every_part_of_the_work() {
     let room_for = |pounds: u128| {
         let keeper = Keeper::new(&rules, &place, 0, room_past_store);
         let opened = || Ok(vec![0; rules.goods.len()]);
-        ck_economy::internal::consumption_tests::work_for_room(
+        ck_economy_production::internal::consumption_tests::work_for_room(
             &keeper,
             recipe,
             &Fraction::integer(pounds),
@@ -231,17 +234,20 @@ fn the_fish_a_curer_opens_leaves_its_room_to_what_is_cured() {
 #[test]
 fn a_batch_is_planned_again_five_times_at_most() {
     let (rules, mut place) = a_little_less_each_time();
-    let before = ck_economy::internal::replay_testing::keeping::planned_again();
+    let before = ck_economy_production::internal::replay_testing::keeping::planned_again();
+    let reads = ROOM_PAST_STORE_READS.get();
     evening(&rules, &mut place, &[(0, day_of_work())]);
     let [made, fish, _, lost] = outcome(&rules, &place);
     assert_eq!(
         (
             [made, fish],
-            ck_economy::internal::replay_testing::keeping::planned_again() - before
+            ck_economy_production::internal::replay_testing::keeping::planned_again() - before
         ),
         FIVE_PLANS
     );
     assert_eq!(lost, 0);
+    // Each of these plans makes more than the store holds, and the room past it is looked for once.
+    assert_eq!(ROOM_PAST_STORE_READS.get() - reads, 1);
 }
 
 #[test]

@@ -15,8 +15,9 @@ use ck_economy::internal::consumption_tests::local_employment::unemployed_worker
 use ck_economy::internal::consumption_tests::{JobBudget, fill_monthly_hiring};
 use ck_economy::{
     NearbyPlace, PlaceTrade, PopGenetics, births, cold, deaths, disease, food_plan, good_market,
-    population, security, supply, weight,
+    population, security, weight,
 };
+use ck_economy_production::supply;
 use std::collections::BTreeMap;
 
 #[test]

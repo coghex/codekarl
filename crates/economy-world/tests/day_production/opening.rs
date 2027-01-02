@@ -1,8 +1,8 @@
 //! Whole-day supply opening test (moved from `ck-economy` in CK-924).
 
-use ck_economy::internal::testing::{supply_annual_targets, supply_plan_stock};
 use ck_economy_consumption::fixtures::supply_support::survival_draw_fixture;
 use ck_economy_consumption::fuel::draw_and_burn;
+use ck_economy_production::internal::testing::{supply_annual_targets, supply_plan_stock};
 
 use super::*;
 

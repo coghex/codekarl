@@ -1,7 +1,7 @@
 //! CK-681: a new game starts as if last summer's digging had been done.
 use super::super::digging::DiggingYear;
-use super::local_materials::staffed;
 use super::*;
+use crate::fixtures::material_makers::staffed;
 use ck_sim::exact_ratio::ExactRatio as Q;
 
 const ORE_CELLS_PM: u64 = 2_200;

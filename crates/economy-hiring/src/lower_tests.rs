@@ -15,4 +15,3 @@ mod harvest_labour;
 mod idle_households;
 mod owner_shares;
 mod structural_month;
-mod workshop_owners;

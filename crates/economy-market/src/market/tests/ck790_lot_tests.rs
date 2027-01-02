@@ -69,7 +69,8 @@ fn ck790_the_farms_own_store_is_no_offer_to_it() {
     let dairy = dairy();
     let salt = good(&dairy.rules, SALT);
     let mut place = dairy.place.clone();
-    let wants = crate::fixtures::building_wants(&dairy.rules, &place, dairy.farm).wants;
+    let wants =
+        ck_economy_production::fixtures::building_wants(&dairy.rules, &place, dairy.farm).wants;
     place.buildings[dairy.farm].stock[salt] += wants[salt] + 100;
     let of_the_payer = |place: &PlaceState| {
         let group = dairy_noon(&dairy, "cow_cheese", 1, std::slice::from_ref(place));

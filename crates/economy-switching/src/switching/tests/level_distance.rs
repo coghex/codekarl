@@ -1,59 +1,10 @@
 //! What a level's distance does on the 1st: the pause decision and the rank of its job read it, the wage offer does not
 //! (CK-748).
 
-use super::*;
-use crate::population::Sex;
+use crate::fixtures::camp_pause::{HAND, paused};
+use ck_economy_production::fixtures::camps::{camp, camp_without_tools, set_prices};
 
 const OWNER: usize = 0;
-
-const HAND: usize = 2;
-
-/// A camp of the peasants with one level whose November is worth 1,000 at the place itself, half of it a by-product, and
-/// ten fellers from the household `fellers`, at an offer of 60 each. Tools cost nothing and none are missing.
-fn camp(fellers: usize, factor_pm: u16) -> (Rules, PlaceState) {
-    let mut rules = crate::fixtures::shipped();
-    let method = &mut rules
-        .buildings
-        .iter_mut()
-        .find(|def| def.id == "lumber_camp")
-        .unwrap()
-        .methods[0];
-    method.annual_output = BTreeMap::from([("hardwood".into(), 2)]);
-    method.byproducts = BTreeMap::from([("brushwood".into(), 2)]);
-    let mut place = crate::fixtures::place(&rules, 3);
-    let index = crate::swap_tests::add_building(&rules, &mut place, "lumber_camp", 1);
-    assert_eq!(index, 0);
-    place.prices_milli.fill(0);
-    set_prices(&rules, &mut place, 1000);
-    let building = &mut place.buildings[0];
-    building.units = 5;
-    building.method_levels = vec![1];
-    let mut record = crate::tests::level(0, 0, Some("forest"), 13);
-    record.ore_factor_pm = factor_pm;
-    building.level_records = vec![record].into();
-    building.heir = Some(u32::try_from(OWNER).unwrap());
-    building.wage_offers = BTreeMap::from([("fellers".into(), 60)]);
-    building
-        .recipe_state
-        .pantry_milli
-        .insert("iron_tools".into(), 1000);
-    assert!(building.employment[fellers].add_sex_job("fellers", Sex::Man, 10));
-    place.pops[fellers].employment[0] = building.employment[fellers].clone();
-    (rules, place)
-}
-
-/// The price of what the camp makes: its level's month at the place itself.
-fn set_prices(rules: &Rules, place: &mut PlaceState, price: u64) {
-    for good in ["hardwood", "brushwood"] {
-        place.prices_milli[crate::tests::good_at(rules, good)] = price;
-    }
-}
-
-/// The 1st of November: whether the camp's level is paused after it.
-fn paused(rules: &Rules, place: &mut PlaceState) -> bool {
-    monthly_pause(rules, place, 11, &crate::FarmlandQuality::uniform(1000)).unwrap();
-    place.buildings[0].level_records[0].paused
-}
 
 #[test]
 fn a_level_whose_part_of_the_month_does_not_pay_its_fellers_is_paused() {
@@ -90,26 +41,6 @@ fn a_distant_level_works_again_when_its_part_pays() {
 }
 
 #[test]
-fn the_offer_does_not_read_the_distance() {
-    let offers = |factor| {
-        let (rules, mut place) = camp(HAND, factor);
-        let quality = crate::FarmlandQuality::uniform(1000);
-        commit_wage_offers(&rules, &mut place, None, 11, &quality).unwrap();
-        place.buildings[0].wage_offers.clone()
-    };
-    // Two fifths of the month at the place itself, for each of the ten.
-    assert_eq!(offers(1000), BTreeMap::from([("fellers".into(), 40)]));
-    assert_eq!(offers(500), offers(1000));
-}
-
-/// The camp with no tools at all, which makes half, and nothing to pay for them.
-fn camp_without_tools(fellers: usize, factor_pm: u16) -> (Rules, PlaceState) {
-    let (rules, mut place) = camp(fellers, factor_pm);
-    place.buildings[0].recipe_state.pantry_milli.clear();
-    (rules, place)
-}
-
-#[test]
 fn a_camp_without_tools_loses_half_of_what_it_brings_home() {
     for (fellers, offer, factor, expected) in [
         (OWNER, 60, 400, false),
@@ -122,47 +53,5 @@ fn a_camp_without_tools_loses_half_of_what_it_brings_home() {
             .wage_offers
             .insert("fellers".into(), offer);
         assert_eq!(paused(&rules, &mut place), expected, "{fellers} {factor}");
-    }
-}
-
-#[test]
-fn the_bill_for_tools_is_paid_in_full_at_any_distance() {
-    // 500 brought home, less a tool of 100 opened from the camp's store, against wages of 450 and of 400.
-    for (offer, expected) in [(45, true), (40, false)] {
-        let (rules, mut place) = camp_without_tools(HAND, 500);
-        let tools = crate::tests::good_at(&rules, "iron_tools");
-        place.prices_milli[tools] = 100;
-        place.buildings[0].stock[tools] = 1;
-        place.buildings[0]
-            .wage_offers
-            .insert("fellers".into(), offer);
-        let quality = crate::FarmlandQuality::uniform(1000);
-        let def = definition(&rules, &place.buildings[0]).unwrap();
-        assert_eq!(
-            monthly_forecast_values(&rules, &place, 0, def, 11, 30, &quality).unwrap(),
-            [ExactRatio::from_signed(-100, 1)]
-        );
-        assert_eq!(paused(&rules, &mut place), expected, "{offer}");
-    }
-}
-
-#[test]
-fn the_offer_of_a_camp_without_tools_keeps_the_full_loss() {
-    let quality = crate::FarmlandQuality::uniform(1000);
-    let payday = |factor, stands_paused| {
-        let (rules, mut place) = camp_without_tools(HAND, factor);
-        place.buildings[0].level_records[0].paused = stands_paused;
-        let forecasts =
-            commit_wage_offers_for_days(&rules, &mut place, None, 11, 30, &quality).unwrap();
-        let def = definition(&rules, &place.buildings[0]).unwrap();
-        // The pause decision reads the same from payday as when it reckons for itself.
-        let own = monthly_forecast_values(&rules, &place, 0, def, 11, 30, &quality).unwrap();
-        assert_eq!(forecasts[0], own);
-        (place.buildings[0].wage_offers["fellers"], forecasts)
-    };
-    let half = |part: i128| vec![vec![ExactRatio::from_signed(-part, 1)]];
-    for stands_paused in [false, true] {
-        assert_eq!(payday(1000, stands_paused), (20, half(500)));
-        assert_eq!(payday(400, stands_paused), (20, half(200)));
     }
 }

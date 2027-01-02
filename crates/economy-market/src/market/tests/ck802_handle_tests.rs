@@ -3,13 +3,12 @@
 
 use super::*;
 use crate::budget::{Destination, Want};
-use crate::fixtures::{
-    building_wants, handles_needed, handles_short, place, rules, set_price, warm_by_turf,
-};
+use crate::fixtures::{place, rules, set_price, warm_by_turf};
 use crate::swap_tests::small;
 use ck_economy::fixtures::good;
 use ck_economy_consumption::fixtures::{full_smithy, settle_the_rest};
 use ck_economy_consumption::fixtures::{spare, want};
+use ck_economy_production::fixtures::{building_wants, handles_needed, handles_short};
 
 const WOOD: &str = "hardwood";
 const BONE: &str = "bone";

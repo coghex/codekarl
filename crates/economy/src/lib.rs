@@ -7,7 +7,7 @@
 
 use std::{collections::BTreeMap, fmt, fs, path::Path};
 
-use ck_sim::{Canonical, CanonicalError, Date, Reader, days_in_month, encode_length};
+use ck_sim::{Canonical, CanonicalError, Date, Reader, encode_length};
 use rayon::prelude::*;
 use serde::Deserialize;
 
@@ -17,7 +17,6 @@ pub mod bigint;
 pub mod births;
 pub mod body;
 pub mod building_condition;
-mod church_light;
 pub mod cold;
 pub mod common_grazing;
 pub mod condition_opening;
@@ -25,12 +24,8 @@ pub mod condition_seed;
 pub mod condition_start;
 pub mod conditions;
 pub mod contracts;
-pub mod daily_capacity;
 pub mod daily_ledger;
-pub mod daily_production;
-pub mod daily_recipe;
 pub mod daily_rounding;
-pub mod daily_stage;
 pub mod deaths;
 pub mod diet_rows;
 mod digging;
@@ -41,7 +36,6 @@ mod food_credit;
 pub mod food_energy;
 pub mod food_expedition;
 pub mod food_plan;
-mod forecast;
 pub mod fractions;
 mod free_ground;
 pub mod fuel;
@@ -63,7 +57,6 @@ pub mod local_tools;
 mod lost_jobs;
 mod manure;
 mod night_soil;
-mod opening_recipes;
 pub mod ore_claims;
 pub mod peoples;
 pub mod personality;
@@ -76,27 +69,20 @@ pub mod place_disease;
 pub mod place_steady;
 pub mod population;
 pub mod population_transfer;
-pub mod recipe;
-pub mod recipe_batch;
 pub mod roster;
 pub(crate) mod rules_class_index;
-mod salting;
 pub mod security;
 mod shared;
 pub mod spoilage;
 pub mod staged_assets;
 pub mod status;
 pub mod stored_feed;
-pub mod supply;
-mod to_order;
 mod trade_data;
 pub mod upkeep;
-mod wage_offers;
 pub mod wages;
 mod water;
 pub mod weight;
 pub mod workshop_earnings;
-mod workshop_store;
 pub use events::{Epithet, EpithetScope, EpithetTrigger, EventRules};
 pub use genetics::{Genetics, PopGenetics};
 pub use lifecycle::LifeCycle;
@@ -151,9 +137,6 @@ mod character_floor_tests;
 #[path = "lib/owner_shares_readonly_tests.rs"]
 mod owner_shares_readonly_tests;
 
-#[cfg(test)]
-mod stone_iron_daily_tests;
-
 #[path = "lib/building_records.rs"]
 mod building_records;
 #[path = "lib/construction_rules.rs"]
@@ -164,9 +147,7 @@ mod core_errors;
 mod counter_records;
 #[path = "lib/level_records.rs"]
 mod level_records;
-#[path = "lib/workers_part.rs"]
-mod workers_part;
-pub use workers_part::{FoodPart, WorkersPart};
+pub use crate::state_records::work::{FoodPart, WorkersPart};
 #[path = "lib/supper_state.rs"]
 mod supper_state;
 pub use supper_state::{MealRecord, SupperState, initialize_supper, validate_supper_state_at};
@@ -198,8 +179,6 @@ mod land_limits;
 mod last_person_assets;
 #[path = "lib/ledger_ops.rs"]
 mod ledger_ops;
-#[path = "lib/level_validation.rs"]
-mod level_validation;
 #[path = "lib/local_employment.rs"]
 mod local_employment;
 #[path = "lib/market_data.rs"]
@@ -212,24 +191,16 @@ mod method_rules;
 mod movement_assets;
 #[path = "lib/named_population.rs"]
 mod named_population;
-#[path = "lib/opening_hands.rs"]
-mod opening_hands;
 #[path = "lib/overflow_routes.rs"]
 mod overflow_routes;
 #[path = "lib/overflow_settlement.rs"]
 mod overflow_settlement;
 #[path = "lib/ownership_shares.rs"]
 mod ownership_shares;
-#[path = "lib/payday_credits.rs"]
-mod payday_credits;
-#[path = "lib/payday_plan.rs"]
-mod payday_plan;
 #[path = "lib/population_moves.rs"]
 mod population_moves;
 #[path = "lib/production_ledgers.rs"]
 mod production_ledgers;
-#[path = "lib/production_validation.rs"]
-mod production_validation;
 #[path = "lib/recruitment.rs"]
 mod recruitment;
 #[path = "lib/rules_data.rs"]
@@ -240,12 +211,8 @@ mod rules_validation;
 mod satisfaction;
 #[path = "lib/scenario_rules.rs"]
 mod scenario_rules;
-#[path = "lib/seasonal_accounts.rs"]
-mod seasonal_accounts;
 #[path = "lib/staffed_production.rs"]
 mod staffed_production;
-#[path = "lib/start_formulas.rs"]
-mod start_formulas;
 #[path = "lib/state_records.rs"]
 mod state_records;
 #[path = "lib/stock_ledger.rs"]
@@ -254,9 +221,8 @@ mod stock_ledger;
 mod stock_receipts;
 #[path = "lib/storage_capacity.rs"]
 mod storage_capacity;
-#[path = "lib/wage_payments.rs"]
-mod wage_payments;
 
+#[cfg(test)]
 use crate::ledger_ops::no_building_fuel_reserves;
 pub use building_records::BuildingState;
 pub use building_records::LevelRecord;
@@ -321,7 +287,6 @@ pub use herd_capacity::herd_supplies;
 use herd_capacity::herd_wants_with_status;
 #[cfg(test)]
 use herd_capacity::herding_care;
-use herd_capacity::herding_soft_maximums_exact;
 pub(crate) use herd_capacity::live_species;
 use herd_capacity::{active_herd_rooms, herding_care_exact};
 
@@ -362,6 +327,7 @@ use housing_fill::allocate_people;
 use housing_fill::give;
 pub use housing_fill::housing_fill;
 
+pub use crate::state_records::work::{Order, ToOrder};
 pub use digging::{Digging, DugGood, DugGround};
 pub use land_limits::LandCounts;
 pub use land_limits::building_footprint;
@@ -374,10 +340,8 @@ pub use land_limits::water_access;
 pub use land_limits::{FarmlandQuality, mean_fertility};
 pub use local_tools::LocalTools;
 pub use shared::Shared;
-pub use to_order::{Order, ToOrder};
 
-pub use level_validation::derive_level_sums;
-pub use level_validation::validate_level_records;
+pub use crate::level_records::derive_level_sums;
 
 #[cfg(test)]
 use local_employment::assign_job;
@@ -420,24 +384,7 @@ pub use named_population::MovedAssets;
 use overflow_routes::alms_order;
 use overflow_routes::place_surplus;
 use overflow_routes::resolve_all_shares;
-#[cfg(test)]
-use overflow_routes::route_pop_surplus;
-#[cfg(test)]
-use overflow_routes::route_pop_surplus_aged;
-#[cfg(test)]
-use overflow_routes::route_pop_surplus_excluding;
-#[cfg(test)]
-use overflow_routes::storehouse_accounts;
 use overflow_routes::{Landing, LiveSurplus, Reach, Route, Surplus, give_away};
-
-#[cfg(test)]
-use overflow_settlement::settle_overflow;
-#[cfg(any(test, feature = "test-fixtures"))]
-use overflow_settlement::settle_overflow_credited;
-#[cfg(test)]
-use overflow_settlement::settle_overflow_tracked;
-#[cfg(test)]
-use overflow_settlement::settle_own_output;
 
 use ownership_shares::ForgottenOwner;
 use ownership_shares::is_craft_workshop;
@@ -448,21 +395,14 @@ pub use ownership_shares::resolve_owner_shares;
 use ownership_shares::resolve_owner_shares_for;
 use ownership_shares::resolve_place_ownership;
 pub use ownership_shares::resolved_owner_shares_readonly;
-use ownership_shares::storage_keeper_pool;
 #[cfg(test)]
 use ownership_shares::update_recipe_culture;
 pub(crate) use ownership_shares::{building_owners, contract_owner_shares, owner_shares_readonly};
 
-use payday_credits::PendingOverflow;
-use payday_credits::record_food_kcal;
-use payday_credits::record_food_receipt;
-use payday_credits::record_shared_food_kcal;
-use payday_credits::record_shared_food_payment;
-#[cfg(test)]
-use payday_credits::settle_claim_class;
-#[cfg(test)]
-use payday_credits::settle_claim_class_with_locks;
-use payday_credits::take_food_credit;
+use crate::ledger_ops::food_postings::record_food_kcal;
+use crate::ledger_ops::food_postings::record_shared_food_kcal;
+use crate::ledger_ops::food_postings::record_shared_food_payment;
+use crate::ledger_ops::food_postings::take_food_credit;
 
 #[cfg(test)]
 use population_moves::ensure_pop;
@@ -477,13 +417,6 @@ pub use production_ledgers::CellEnergyLedger;
 pub use production_ledgers::PlaceProductionLedger;
 pub use production_ledgers::ProductionLedger;
 pub use production_ledgers::{DailyConsumptionLedger, PantryInterval, PantryMeal};
-
-use production_validation::check_level_records;
-use production_validation::check_production_carries;
-use production_validation::check_recipe_state;
-#[cfg(test)]
-use production_validation::check_unpaid_accounts;
-pub use production_validation::validate_switch_years;
 
 pub use recruitment::NearbyPlace;
 #[cfg(test)]
@@ -512,6 +445,9 @@ use satisfaction::satisfaction_adjusted;
 use satisfaction::satisfaction_baseline;
 pub use satisfaction::satisfaction_equilibrium;
 
+#[cfg(any(test, feature = "test-fixtures"))]
+use crate::level_records::seasonal_accounts;
+use crate::method_rules::production_season;
 pub use scenario_rules::CampStart;
 pub use scenario_rules::NobleStart;
 pub use scenario_rules::OpeningContract;
@@ -521,33 +457,26 @@ pub use scenario_rules::StartOverride;
 pub use scenario_rules::StartingBuildingForms;
 pub use scenario_rules::StorageStart;
 
-#[cfg(test)]
-use seasonal_accounts::accrue_unpaid_work;
-pub use seasonal_accounts::farmed_suitability;
-use seasonal_accounts::method_suitability_pm;
-use seasonal_accounts::production_season;
-use seasonal_accounts::seasonal_accounts;
-#[cfg(test)]
-use seasonal_accounts::seed_unpaid_work;
-
 pub use staffed_production::JobPool;
 pub use staffed_production::attributed_job_days;
 use staffed_production::attributed_job_days_exact;
 pub use staffed_production::building_job_pools;
+#[cfg(test)]
 use staffed_production::good_staffing;
 use staffed_production::idle_places;
 pub use staffed_production::level_job_pools;
+#[cfg(test)]
 use staffed_production::manager_factor;
+#[cfg(test)]
 use staffed_production::pool_staffing;
 pub use staffed_production::staffed_job_days;
 use staffed_production::standing_job_pools;
 pub use staffed_production::working_method_levels;
 pub(crate) use staffed_production::working_method_levels_cow;
 
-use start_formulas::herd_draw;
-#[cfg(test)]
-use start_formulas::starting_method_output;
+use crate::math::herd_draw;
 
+#[cfg(test)]
 use stock_ledger::mul_div_floor;
 #[cfg(test)]
 use stock_ledger::reconcile_intervening_stock;
@@ -561,37 +490,24 @@ use stock_receipts::building_room;
 use stock_receipts::pop_store_accepts;
 #[cfg(any(test, feature = "test-fixtures"))]
 use stock_receipts::pop_store_limits;
-use stock_receipts::receive_building;
 use stock_receipts::receive_own_make_with_caps;
 use stock_receipts::receive_pop;
-use stock_receipts::receive_storehouse;
 use stock_receipts::storehouse_physical_stock_checked;
-
-use storage_capacity::building_good_cap;
+use storage_capacity::ReceiptCaps;
 use storage_capacity::building_good_cap_with_caps;
-#[cfg(test)]
-use storage_capacity::building_target_cap;
-#[cfg(test)]
-use storage_capacity::empty_storehouse_accounts;
 pub use storage_capacity::open_feed_ml;
 use storage_capacity::open_stack;
 pub use storage_capacity::receipt_capacity_ml;
 use storage_capacity::room_by_cap_and_volume;
 use storage_capacity::split_with_caps;
-use storage_capacity::standing_places;
 pub use storage_capacity::store_capacity_ml;
 use storage_capacity::storehouse_good_cap_with_caps;
 use storage_capacity::storehouse_group;
 use storage_capacity::storehouse_group_levels;
 use storage_capacity::volume_used;
-use storage_capacity::{LiveCaps, ReceiptCaps};
 
 use upkeep::tools_goods;
 
-use wage_payments::WAGE_HISTORY_MONTHS;
+use crate::building_records::WAGE_HISTORY_MONTHS;
 #[cfg(test)]
-use wage_payments::pay_committed_wages;
-#[cfg(test)]
-use wage_payments::pay_committed_wages_with_locks;
-use wage_payments::payday_division;
-use wage_payments::pop_wage_per_head;
+use crate::recruitment::pop_wage_per_head;

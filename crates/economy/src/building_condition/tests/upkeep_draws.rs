@@ -88,7 +88,7 @@ fn ck499_structural_materials_value_unmet_needs_at_opening_prices() {
     prices[crate::fixtures::good(&rules, "brushwood")] = 5000;
     let needs = [("straw".into(), R::ONE), ("wood".into(), R::ONE)];
     let holds = vec![0; rules.goods.len()];
-    let locks = vec![crate::daily_production::HoldSplit::default(); rules.goods.len()];
+    let locks = vec![crate::state_records::HoldSplit::default(); rules.goods.len()];
     let draw = draw_building_structural_materials(
         &rules,
         &prices,
@@ -128,7 +128,7 @@ fn ck499_wattle_wood_upkeep_uses_faggots_without_changing_ordinary_supply() {
         .map(|good| good.base_price * 1000)
         .collect::<Vec<_>>();
     let holds = vec![0; rules.goods.len()];
-    let locks = vec![crate::daily_production::HoldSplit::default(); rules.goods.len()];
+    let locks = vec![crate::state_records::HoldSplit::default(); rules.goods.len()];
     let draw = draw_building_structural_class(
         &rules,
         &prices,
@@ -174,7 +174,7 @@ fn ck825_a_load_of_hardwood_counts_by_its_weight_for_walls_alone() {
     place.buildings[farm].stock[wood] = 1;
     let need = R::from_signed(1, 4);
     let holds = vec![0; rules.goods.len()];
-    let mut locks = vec![crate::daily_production::HoldSplit::default(); rules.goods.len()];
+    let mut locks = vec![crate::state_records::HoldSplit::default(); rules.goods.len()];
     for (held, supplied, pantry) in [(1, R::ZERO, None), (0, need.clone(), Some(925))] {
         locks[wood].old = held;
         let building = &mut place.buildings[farm];
@@ -226,7 +226,7 @@ fn ck499_structural_class_uses_price_ranking_and_respects_held_stock() {
         .map(|item| item.base_price * 1000)
         .collect::<Vec<_>>();
     let pantry_holds = vec![0; rules.goods.len()];
-    let mut locks = vec![crate::daily_production::HoldSplit::default(); rules.goods.len()];
+    let mut locks = vec![crate::state_records::HoldSplit::default(); rules.goods.len()];
     locks[good].old = 1;
     let need = R::from_signed(142, 75);
     let first = draw_building_structural_class(
@@ -271,7 +271,7 @@ fn ck499_structural_draw_carries_rounding_and_reports_only_paid_need() {
         good_id: "straw",
         needed_milli: 0,
         free_pantry_milli: pantry,
-        locks: crate::daily_production::HoldSplit::default(),
+        locks: crate::state_records::HoldSplit::default(),
     };
     let first =
         draw_building_structural_upkeep(&mut place.buildings[farm], item(0), &need).unwrap();

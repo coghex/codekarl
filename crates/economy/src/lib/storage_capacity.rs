@@ -1,8 +1,8 @@
 //! Storage capacity.
 
 use super::{
-    BuildingState, DataError, Good, RecipeInput, Rules, StorehouseAccounts, building_condition,
-    is_farm_like, largest_remainder, level_job_pools, missing_data, supply, workshop_store,
+    BuildingState, DataError, Good, Rules, StorehouseAccounts, is_farm_like, largest_remainder,
+    level_job_pools, missing_data,
 };
 
 /// Split a receipt by weight, repeatedly redistributing shares that do not fit.
@@ -114,7 +114,7 @@ pub fn standing_places(rules: &Rules, building: &BuildingState) -> Result<u128, 
         .find(|definition| definition.id == building.kind)
         .ok_or_else(|| missing_data("storage.building".into(), "building definition missing"))?;
     // The store is as large as the levels were built, whatever their boats bring in (CK-740).
-    let apart = crate::to_order::places_apart(definition, building);
+    let apart = crate::ledger_ops::places_apart(definition, building);
     level_job_pools(definition, &building.method_levels)?
         .iter()
         .try_fold(apart, |sum, pool| sum.checked_add(u128::from(pool.places)))
@@ -136,7 +136,9 @@ pub fn store_capacity_ml(rules: &Rules, building: &BuildingState) -> Result<u128
     };
     standing_places(rules, building)?
         .checked_mul(per_place)
-        .zip(Some(workshop_store::made_room_ml(rules, building)?))
+        .zip(Some(crate::ledger_ops::made_room::made_room_ml(
+            rules, building,
+        )?))
         .and_then(|(places, made)| places.checked_add(made))
         .ok_or_else(|| missing_data("storage.capacity".to_owned(), "building capacity overflow"))
 }
@@ -182,288 +184,6 @@ pub fn kept_capacity_ml(rules: &Rules, building: &BuildingState) -> Result<u128,
         })
         .ok_or_else(|| missing_data("storage.keepers".into(), "keeper count overflow"))?;
     Ok(capacity * u128::from(keepers.min(places)) / u128::from(places))
-}
-
-fn good_has_building_target_cap(
-    rules: &Rules,
-    definition: &crate::BuildingType,
-    item: &Good,
-) -> bool {
-    let building_class = [
-        "wood",
-        "stone",
-        "timber",
-        "straw",
-        "clay",
-        "cut_stone",
-        "lime",
-        "tools",
-    ]
-    .iter()
-    .any(|class| building_condition::building_class_supply(rules, item, class) != 0);
-    if building_class {
-        return true;
-    }
-    let ordinary_class = ["tools", "container", "cordage"]
-        .iter()
-        .any(|class| item.category_supplied(class, 1) != 0);
-    if ordinary_class {
-        return true;
-    }
-    let matches_input = |input: &RecipeInput| match input {
-        RecipeInput::Good(id) => id == &item.id,
-        RecipeInput::Class(id) => item.category_supplied(id, 1) != 0,
-        RecipeInput::Butcher(_) | RecipeInput::Milk(_) | RecipeInput::Shear(_) => false,
-    };
-    definition
-        .methods
-        .iter()
-        .flat_map(|method| method.recipes.iter().map(move |recipe| (method, recipe)))
-        .filter(|(_, recipe)| matches!(recipe.input, RecipeInput::Good(_) | RecipeInput::Class(_)))
-        .any(|(method, recipe)| {
-            // Whoever orders the work brings its main input, so that no room is kept for that (CK-877).
-            (method.made_to_order.is_none() && matches_input(&recipe.input))
-                || recipe
-                    .extra_inputs
-                    .iter()
-                    .any(|extra| matches_input(&extra.input))
-        })
-}
-
-/// The most of a good that a building stores for its own work.
-///
-/// # Errors
-/// Returns an error when the building does not fit the rules or a number overflows.
-pub fn building_target_cap(
-    rules: &Rules,
-    building: &BuildingState,
-    good: usize,
-) -> Result<u64, DataError> {
-    target_cap(rules, building, good, |_| true)
-}
-
-/// The same cap in the year before the start, where no recipe has a target for fresh food (CK-775).
-///
-/// # Errors
-/// Returns an error for a building or good without valid rules.
-pub fn replayed_target_cap(
-    rules: &Rules,
-    building: &BuildingState,
-    good: usize,
-) -> Result<u64, DataError> {
-    target_cap(rules, building, good, |purpose| {
-        !supply::is_fresh_food(&purpose.input, rules)
-    })
-}
-
-fn target_cap(
-    rules: &Rules,
-    building: &BuildingState,
-    good: usize,
-    counts: impl Fn(&supply::Purpose) -> bool,
-) -> Result<u64, DataError> {
-    let definition = rules
-        .buildings
-        .iter()
-        .find(|item| item.id == building.kind)
-        .ok_or_else(|| missing_data("storage.cap".into(), "unknown building"))?;
-    let item = rules
-        .goods
-        .get(good)
-        .ok_or_else(|| missing_data("storage.cap".into(), "unknown good"))?;
-    if !good_has_building_target_cap(rules, definition, item) {
-        return Ok(0);
-    }
-    let prices = rules
-        .goods
-        .iter()
-        .map(|item| item.base_price)
-        .collect::<Vec<_>>();
-    let mut targets = supply::annual_targets(rules, definition, building, 768, &prices)?;
-    targets.retain(counts);
-    supply::target_cap_bounded(rules, building, &prices, good, &targets)
-}
-
-/// Reusable per-building context for repeated `building_room` queries over the same building.
-pub struct BuildingRoomContext<'a> {
-    place: &'a crate::PlaceState,
-    building_index: usize,
-    definition: Option<&'a crate::BuildingType>,
-    base_prices: &'a [u64],
-    capacity_ml: u128,
-    used_volume: Option<u128>,
-    net_capacity_ml: Option<u128>,
-    standing: Option<u128>,
-    base_targets: Option<std::sync::Arc<Vec<supply::Purpose>>>,
-}
-
-impl<'a> BuildingRoomContext<'a> {
-    /// The room of a building of `capacity_ml`. Nothing is counted before it is asked for.
-    pub fn new(
-        rules: &'a Rules,
-        place: &'a crate::PlaceState,
-        building_index: usize,
-        capacity_ml: u128,
-        base_prices: &'a [u64],
-    ) -> Self {
-        let building = &place.buildings[building_index];
-        let definition = rules.buildings.iter().find(|item| item.id == building.kind);
-        Self {
-            place,
-            building_index,
-            definition,
-            base_prices,
-            capacity_ml,
-            used_volume: None,
-            net_capacity_ml: None,
-            standing: None,
-            base_targets: None,
-        }
-    }
-
-    fn good_cap(
-        &mut self,
-        rules: &Rules,
-        building: &BuildingState,
-        good: &Good,
-        good_index: usize,
-    ) -> Result<u64, DataError> {
-        let definition = self
-            .definition
-            .ok_or_else(|| missing_data("storage.cap".into(), "unknown building"))?;
-        let target_cap = if good_has_building_target_cap(rules, definition, good) {
-            let targets = if let Some(targets) = &self.base_targets {
-                targets
-            } else {
-                let computed = supply::cached_base_annual_targets(
-                    rules,
-                    self.place,
-                    self.building_index,
-                    definition,
-                    self.base_prices,
-                )?;
-                self.base_targets.insert(computed)
-            };
-            supply::target_cap_bounded(rules, building, self.base_prices, good_index, targets)?
-        } else {
-            0
-        };
-        if matches!(building.kind.as_str(), "barn" | "granary") {
-            if good.stacked_outside
-                || rules
-                    .herd_species
-                    .iter()
-                    .any(|species| species.animal == good.id)
-            {
-                return Ok(target_cap);
-            }
-            if building.kind == "granary" {
-                let mut category = Some(good.category.as_str());
-                let mut is_grain = false;
-                for _ in 0..=rules.categories.len() {
-                    let Some(id) = category else { break };
-                    if id == "grain" {
-                        is_grain = true;
-                        break;
-                    }
-                    category = rules
-                        .categories
-                        .iter()
-                        .find(|node| node.id == id)
-                        .and_then(|node| node.parent.as_deref());
-                }
-                return Ok(if is_grain { u64::MAX } else { target_cap });
-            }
-            return Ok(u64::MAX);
-        }
-        let days = match building.kind.as_str() {
-            kind if is_farm_like(kind) || kind == "lumber_camp" => 60_u128,
-            "monastery" | "nunnery" | "demesne" => 730,
-            _ => 0,
-        };
-        if days == 0 {
-            return Ok(target_cap);
-        }
-        let standing = if let Some(places) = self.standing {
-            places
-        } else {
-            let places = standing_places(rules, building)?;
-            self.standing = Some(places);
-            places
-        };
-        let cap = u128::from(good.pop_limit_milli)
-            .checked_mul(standing)
-            .and_then(|value| value.checked_mul(days))
-            .ok_or_else(|| missing_data("storage.cap".to_owned(), "building good cap overflow"))?
-            / (450 * 1000);
-        let cap = u64::try_from(cap)
-            .map_err(|_| missing_data("storage.cap".to_owned(), "building good cap exceeds u64"))?;
-        Ok(cap
-            .max(target_cap)
-            .max(workshop_store::made_room(rules, building, good_index)?))
-    }
-
-    /// The volume still free in a building that is not a storehouse.
-    ///
-    /// # Errors
-    /// Returns an error when an amount is too large to count.
-    pub fn free_ml(&mut self, rules: &Rules) -> Result<u128, DataError> {
-        let building = &self.place.buildings[self.building_index];
-        let used_volume = if let Some(used) = self.used_volume {
-            used
-        } else {
-            let used = volume_used(rules, &building.stock, None)?;
-            self.used_volume = Some(used);
-            used
-        };
-        let net_capacity_ml = *self.net_capacity_ml.get_or_insert_with(|| {
-            self.capacity_ml
-                .saturating_sub(workshop_store::held_ml(rules, building))
-        });
-        Ok(net_capacity_ml.saturating_sub(used_volume))
-    }
-
-    /// How many of `units` of a good the building would take in.
-    ///
-    /// # Errors
-    /// Returns an error for a store that does not fit the rules.
-    ///
-    /// # Panics
-    /// It does not in practice: the room is reckoned just before it is read.
-    pub fn room(&mut self, rules: &Rules, good_index: usize, units: u64) -> Result<u64, DataError> {
-        let building = &self.place.buildings[self.building_index];
-        if building.storehouse_accounts.is_some() {
-            let mut preview = building.clone();
-            return units
-                .checked_sub(crate::receive_building(
-                    rules,
-                    &mut preview,
-                    good_index,
-                    units,
-                )?)
-                .ok_or_else(|| missing_data("storage.room".into(), "room overflow"));
-        }
-        let good = rules.goods.get(good_index).ok_or_else(|| {
-            missing_data("storage.good".to_owned(), "good index is outside rules")
-        })?;
-        let cap = self.good_cap(rules, building, good, good_index)?;
-        let good_cap = cap.saturating_sub(workshop_store::held_units(building, good_index));
-        let stored_good = *building.stock.get(good_index).ok_or_else(|| {
-            missing_data(
-                "storage.stock".to_owned(),
-                "stock dimensions do not match goods",
-            )
-        })?;
-        let cap_room = good_cap.saturating_sub(stored_good);
-        let volume_room = self.free_ml(rules)?;
-        let by_volume = if good.stacked_outside || good.volume_ml == 0 {
-            units
-        } else {
-            u64::try_from((volume_room / u128::from(good.volume_ml)).min(u128::from(u64::MAX)))
-                .expect("bounded by u64::MAX")
-        };
-        Ok(units.min(cap_room).min(by_volume))
-    }
 }
 
 // Receipt code asks for these two caps only when the corresponding live
@@ -516,29 +236,6 @@ pub trait ReceiptCaps {
     }
 }
 
-/// The caps of a store as it stands.
-pub struct LiveCaps;
-
-impl ReceiptCaps for LiveCaps {
-    fn target(
-        &self,
-        rules: &Rules,
-        building: &BuildingState,
-        good: usize,
-    ) -> Result<u64, DataError> {
-        building_target_cap(rules, building, good)
-    }
-
-    fn own_make(
-        &self,
-        rules: &Rules,
-        building: &BuildingState,
-        good: usize,
-    ) -> Result<u64, DataError> {
-        super::daily_capacity::good_cap(rules, building, good)
-    }
-}
-
 /// The days of use that a building of this kind has room for by its standing places.
 fn room_days(kind: &str) -> u128 {
     match kind {
@@ -555,18 +252,6 @@ pub fn room_by_places(kind: &str, good: &Good, places: u128) -> Option<u64> {
         .checked_mul(places)?
         .checked_mul(room_days(kind))?;
     u64::try_from(room / (450 * 1000)).ok()
-}
-
-/// The most of a good that a building stores.
-///
-/// # Errors
-/// Returns an error when the good or the building does not fit the rules, or a number overflows.
-pub fn building_good_cap(
-    rules: &Rules,
-    building: &BuildingState,
-    good_index: usize,
-) -> Result<u64, DataError> {
-    building_good_cap_with_caps(rules, building, good_index, &LiveCaps)
 }
 
 /// The most of a good that a building stores, with its limits read through `caps`.
@@ -622,7 +307,9 @@ pub fn building_good_cap_with_caps(
         .ok_or_else(|| missing_data("storage.cap".to_owned(), "building good cap overflow"))?;
     cap = cap
         .max(target_cap)
-        .max(workshop_store::made_room(rules, building, good_index)?);
+        .max(crate::ledger_ops::made_room::made_room(
+            rules, building, good_index,
+        )?);
     Ok(cap)
 }
 
@@ -680,19 +367,11 @@ pub fn storehouse_group_levels(building: &BuildingState, group: usize) -> Result
     })
 }
 
-/// The most of a good that a storehouse stores.
+/// The most of a good that a storehouse keeps: what its levels of the good's group hold, and at least the target for the good.
 ///
 /// # Errors
-/// Returns an error when the good or the storehouse does not fit the rules, or a number overflows.
-pub fn storehouse_good_cap(
-    rules: &Rules,
-    building: &BuildingState,
-    good_index: usize,
-) -> Result<u64, DataError> {
-    storehouse_good_cap_with_caps(rules, building, good_index, &LiveCaps)
-}
-
-pub(super) fn storehouse_good_cap_with_caps(
+/// Returns an error when the good is outside the rules or an amount overflows.
+pub fn storehouse_good_cap_with_caps(
     rules: &Rules,
     building: &BuildingState,
     good_index: usize,
@@ -753,63 +432,4 @@ pub fn room_by_cap_and_volume(
             .expect("bounded by u64::MAX")
     };
     Ok(offered.min(cap_room).min(by_volume))
-}
-
-#[cfg(test)]
-mod building_room_context_tests {
-    use super::*;
-
-    #[test]
-    fn cap_overflow_reports_storage_cap_before_volume_overflow_and_retains_targets() {
-        let mut rules = crate::fixtures::shipped();
-        let oats = crate::fixtures::good(&rules, "oats");
-        let barley = crate::fixtures::good(&rules, "barley");
-        let straw = crate::fixtures::good(&rules, "straw");
-        let mut place = crate::fixtures::place(&rules, 1);
-        let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
-        let def = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
-        let method_idx = def.methods.iter().position(|m| !m.jobs.is_empty()).unwrap();
-        place.buildings[farm].method_levels = vec![0; def.methods.len()];
-        place.buildings[farm].method_levels[method_idx] = 8_000;
-        place.buildings[farm].stock[oats] = u64::MAX;
-        place.buildings[farm].stock[barley] = u64::MAX;
-        rules.goods[oats].stacked_outside = false;
-        rules.goods[barley].stacked_outside = false;
-        rules.goods[oats].volume_ml = u64::MAX;
-        rules.goods[barley].volume_ml = u64::MAX;
-        rules.goods[oats].pop_limit_milli = u64::MAX;
-
-        let base_prices: Vec<u64> = rules.goods.iter().map(|g| g.base_price).collect();
-        let mut ctx = BuildingRoomContext::new(&rules, &place, farm, u128::MAX, &base_prices);
-        // Cap overflow must fire before stored-volume overflow (`storage.cap`, not `storage.volume`).
-        let err = ctx.room(&rules, oats, 1).unwrap_err();
-        assert_eq!(err.entry, "storage.cap");
-        assert!(ctx.used_volume.is_none());
-
-        // For an eligible good with normal stock/cap, base_targets is lazily cached and retained.
-        let mut normal_rules = crate::fixtures::shipped();
-        let mut normal_place = crate::fixtures::place(&normal_rules, 1);
-        let normal_farm =
-            crate::swap_tests::add_building(&normal_rules, &mut normal_place, "farm", 1);
-        let normal_prices: Vec<u64> = normal_rules.goods.iter().map(|g| g.base_price).collect();
-        let cap = receipt_capacity_ml(&normal_rules, &normal_place.buildings[normal_farm]).unwrap();
-        let mut ok_ctx = BuildingRoomContext::new(
-            &normal_rules,
-            &normal_place,
-            normal_farm,
-            cap,
-            &normal_prices,
-        );
-        assert!(ok_ctx.base_targets.is_none());
-        let _ = ok_ctx.room(&normal_rules, oats, 1).unwrap();
-        assert!(ok_ctx.base_targets.is_none());
-        let _ = ok_ctx.room(&normal_rules, straw, 1).unwrap();
-        let first_arc = std::sync::Arc::clone(ok_ctx.base_targets.as_ref().unwrap());
-        let _ = ok_ctx.room(&normal_rules, straw, 2).unwrap();
-        assert!(std::sync::Arc::ptr_eq(
-            &first_arc,
-            ok_ctx.base_targets.as_ref().unwrap()
-        ));
-        normal_rules.goods[oats].pop_limit_milli = 0;
-    }
 }

@@ -118,34 +118,6 @@ pub fn building_rows(
 }
 
 /// What tests call of the module of this name.
-pub mod church_light {
-    /// The units of a good that fill what a church's month of light lacks.
-    #[must_use]
-    pub fn month_lacks(lamps: u64, opened: u64, year: u16, supply: u128) -> u128 {
-        crate::church_light::Month::new(lamps, opened, year).lacks(supply)
-    }
-}
-
-/// What tests call of the module of this name.
-pub mod after_homes {
-    /// The home fuels that `building` holds free, less what its own purposes claim of whole and opened stock.
-    ///
-    /// `building` is the building as its estate locks leave it.
-    ///
-    /// # Errors
-    /// Returns an error for invalid rules, records, prices or stock.
-    #[inline]
-    pub fn spare_fuel(
-        rules: &crate::Rules,
-        building: &crate::BuildingState,
-        year: u16,
-        prices: &[u64],
-    ) -> Result<crate::state_records::fuel::SpareFuel, crate::DataError> {
-        crate::fuel::after_homes::spare_fuel(rules, building, year, prices)
-    }
-}
-
-/// What tests call of the module of this name.
 pub mod daily_rounding {
     /// Post one level's exact output milliunits, rounding down over the month.
     #[inline]
@@ -216,42 +188,6 @@ pub mod ownership_shares {
 }
 
 /// What tests call of the module of this name.
-pub mod payday_credits {
-    /// Pays one class of claims on a store.
-    ///
-    /// # Errors
-    /// Returns an error for a state that does not fit the rules, or if an amount does not fit.
-    #[inline]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "It passes on the arguments of the function it opens."
-    )]
-    pub fn settle_claim_class(
-        rules: &crate::Rules,
-        prices: &[u64],
-        pops: &mut [crate::PopState],
-        building: &mut crate::BuildingState,
-        output: &mut [u64],
-        claims: &mut [u64],
-        allow_stock: bool,
-        building_index: usize,
-        overflow: &mut crate::state_records::moves::PendingOverflow,
-    ) -> Result<(), crate::DataError> {
-        crate::payday_credits::settle_claim_class(
-            rules,
-            prices,
-            pops,
-            building,
-            output,
-            claims,
-            allow_stock,
-            building_index,
-            overflow,
-        )
-    }
-}
-
-/// What tests call of the module of this name.
 pub mod repair_progress {
     /// Take the repair quota from producer pools, preserving every exact remainder.
     /// Manager pools retain their days. The plan records only work actually taken.
@@ -277,87 +213,6 @@ pub mod repair_progress {
 }
 
 /// What tests call of the module of this name.
-pub mod room {
-    /// Holds the room that the building's store has for these units by good when of its stock only `left` is still there.
-    ///
-    /// # Errors
-    /// Returns an error for a state that does not fit the rules, or if an amount does not fit.
-    #[inline]
-    pub fn hold(
-        rules: &crate::Rules,
-        building: &mut crate::BuildingState,
-        units: &std::collections::BTreeMap<u32, u64>,
-        left: &[u64],
-    ) -> Result<(), crate::DataError> {
-        crate::to_order::room::hold(rules, building, units, left)
-    }
-}
-
-/// What tests call of the module of this name.
-pub mod stock_receipts {
-    /// How many of `offered` units of its own make an ordinary building would keep if it held `stock`.
-    ///
-    /// # Errors
-    /// Returns an error for a state that does not fit the rules, or if an amount does not fit.
-    #[inline]
-    pub fn own_make_accepts(
-        rules: &crate::Rules,
-        building: &crate::BuildingState,
-        stock: &[u64],
-        good: usize,
-        offered: u64,
-    ) -> Result<u64, crate::DataError> {
-        crate::stock_receipts::own_make_accepts(rules, building, stock, good, offered)
-    }
-
-    /// The units of its own `good` that a building of any kind would keep now.
-    ///
-    /// # Errors
-    /// Returns an error for a state that does not fit the rules, or if an amount does not fit.
-    #[inline]
-    pub fn own_store_room(
-        rules: &crate::Rules,
-        building: &crate::BuildingState,
-        good: usize,
-    ) -> Result<u64, crate::DataError> {
-        crate::stock_receipts::own_store_room(rules, building, good)
-    }
-}
-
-/// What tests call of the module of this name.
-pub mod supply {
-    /// What a building keeps of each good.
-    ///
-    /// # Errors
-    /// Returns an error for a state that does not fit the rules, or if an amount does not fit.
-    #[inline]
-    pub fn building_targets(
-        rules: &crate::Rules,
-        place: &crate::PlaceState,
-        index: usize,
-        prices: &[u64],
-        missing_entry: &str,
-    ) -> Result<Vec<crate::state_records::supply::Purpose>, crate::DataError> {
-        crate::supply::building_targets(rules, place, index, prices, missing_entry)
-            .map(|targets| targets.purposes)
-    }
-}
-
-/// What tests call of the module of this name.
-pub mod to_order {
-    /// Whether what the building has begun to order fits its rules.
-    #[inline]
-    #[must_use]
-    pub fn valid(
-        rules: &crate::Rules,
-        definition: &crate::BuildingType,
-        building: &crate::BuildingState,
-    ) -> bool {
-        crate::to_order::valid(rules, definition, building)
-    }
-}
-
-/// What tests call of the module of this name.
 pub mod work {
     /// What is under one unit is counted in billionths.
     pub const UNIT: u64 = crate::state_records::work::UNIT;
@@ -378,47 +233,12 @@ pub mod workshop_earnings {
     }
 }
 
-/// What tests call of the module of this name.
-pub mod yearly_projection {
-    /// Project all recipe methods together for business value, holding the herd at today's heads.
-    ///
-    /// # Errors
-    /// Returns an error for a state that does not fit the rules, or if an amount does not fit.
-    #[inline]
-    pub fn yearly_recipe_value(
-        rules: &crate::Rules,
-        definition: &crate::BuildingType,
-        building: &crate::BuildingState,
-        year: u16,
-        month: u8,
-        prices: &[u64],
-    ) -> Result<ck_sim::exact_ratio::ExactRatio, crate::DataError> {
-        crate::recipe::yearly_projection::yearly_recipe_value(
-            rules, definition, building, year, month, prices,
-        )
-    }
-}
-
 /// The part of a unit that waits for the evening.
 #[must_use]
 pub fn saved_amount(
     saved: &crate::state_records::evening::SavedAmount,
 ) -> Option<crate::fractions::Fraction> {
     saved.value()
-}
-
-/// The work that fills the room of a store that keeps food.
-///
-/// # Errors
-/// Returns an error for a recipe or a stock that does not fit the rules.
-pub fn work_for_room(
-    keeper: &crate::daily_recipe::keeping::Keeper<'_>,
-    recipe: &crate::method_rules::Recipe,
-    batches: &crate::fractions::Fraction,
-    opened: impl FnOnce() -> Result<Vec<u64>, crate::DataError>,
-    past: &mut Option<u64>,
-) -> Result<Option<crate::fractions::Fraction>, crate::DataError> {
-    keeper.work_for_room(recipe, batches, opened, past)
 }
 
 /// A lot with some units set aside, which go on losing beside it.
@@ -502,31 +322,6 @@ pub const fn unfinished(orders: &crate::state_records::work::ToOrder) -> &Begun 
 /// Sets the units that work to order has begun.
 pub fn set_unfinished(orders: &mut crate::state_records::work::ToOrder, begun: Begun) {
     orders.unfinished = begun;
-}
-
-/// Books what the morning has planned to make to order.
-///
-/// # Errors
-/// Returns an error for a plan that does not fit the building.
-pub fn book_orders(
-    plan: &crate::daily_recipe::MorningPlan,
-    rules: &crate::Rules,
-    definition: &crate::BuildingType,
-    state: &mut crate::RecipeState,
-) -> Result<(), crate::DataError> {
-    plan.book_orders(rules, definition, state)
-}
-
-/// What the morning's plan takes of each good.
-///
-/// # Errors
-/// Returns an error for a plan that does not fit the building.
-pub fn debits(
-    plan: &crate::daily_recipe::MorningPlan,
-    rules: &crate::Rules,
-    building: &crate::BuildingState,
-) -> Result<Vec<u64>, crate::DataError> {
-    plan.debits(rules, building)
 }
 
 /// Gives a pop back the work that lapsed with it.

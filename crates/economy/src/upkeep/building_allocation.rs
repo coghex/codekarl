@@ -3,7 +3,7 @@
 use super::{
     Allocation, BTreeMap, BigInt, BuildingState, DataError, ExactRatio, Need, Rules, Sign,
     exact_micro_u128, floor_milli_u128, is_negative, is_zero, missing_data, need_order,
-    one_rational, rational_u128, recipe, zero_rational,
+    one_rational, rational_u128, zero_rational,
 };
 
 fn class_slot(class: &str) -> Option<usize> {
@@ -234,7 +234,7 @@ pub fn allocate_building(
             .unwrap_or(0);
         // Validate every known good's stored sub-milli fraction in exact good order after the reserve check.
         // Because `0 <= fraction < 1` milli-unit, `floor(available * 1000) == whole * 1000 + pantry`.
-        recipe::fraction_value(building.recipe_state.pantry_fractions.get(&good.id))?;
+        crate::ledger_ops::fraction_value(building.recipe_state.pantry_fractions.get(&good.id))?;
         avail_milli.push(u128::from(whole) * 1000 + u128::from(pantry));
     }
     let order = need_order(needs)?;

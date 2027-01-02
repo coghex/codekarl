@@ -3,13 +3,14 @@
 use ck_economy_consumption::fixtures::{settle_the_rest, spare, want};
 use std::collections::BTreeMap;
 
-use ck_economy::internal::testing::{pay_committed_wages, set_supper_last_completed};
+use ck_economy::internal::testing::set_supper_last_completed;
 use ck_economy::internal::workshop_earnings::close_quarters;
 use ck_economy::workshop_earnings::WorkshopEarnings;
 use ck_economy_consumption::internal::testing::plan_place_morning_at;
 use ck_economy_market::internal::testing::{
     fill_payment, fill_price_milli, run_noon_market_traced,
 };
+use ck_economy_production::internal::testing::pay_committed_wages;
 use ck_economy_world::fixtures::{rules as base_rules, world as fixture_world};
 use ck_sim::exact_ratio::ExactRatio;
 use contracts::{ContractBook, PlaceEstateLocks, Resource};
@@ -530,7 +531,7 @@ fn paydays_and_overflow() {
             ck_economy::internal::settle_overflow_credited(
                 &rules,
                 &ck_economy::internal::food_plan::AlmsDay::default(),
-                &ck_economy::internal::stores::LiveCaps,
+                &ck_economy_production::internal::stores::LiveCaps,
                 &mut place.pops,
                 &mut place.buildings,
                 building,

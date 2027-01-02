@@ -18,6 +18,14 @@ use ck_economy::*;
     )
 )]
 use ck_economy_consumption::internal::opening::*;
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "the modules keep the names that they had below, through the root of the crate"
+    )
+)]
+use ck_economy_production::*;
 #[cfg(test)]
 use ck_economy_trade::{
     internal::{
@@ -29,8 +37,8 @@ use ck_economy_trade::{
 
 // lower modules
 use ck_economy::internal::opening::{
-    building_records, herd, land_claims, meal_energy, opening_hands, ownership_shares,
-    population_moves, salting, start_formulas, storage_capacity, to_order, wage_offers,
+    building_records, herd, land_claims, meal_energy, ownership_shares, population_moves, salting,
+    storage_capacity, to_order,
 };
 use ck_economy_consumption::boat_wear;
 use ck_economy_consumption::clothing;
@@ -38,6 +46,7 @@ use ck_economy_consumption::culture_goods;
 use ck_economy_consumption::initialize_cold_coverage;
 use ck_economy_consumption::internal::opening::fresh_food;
 use ck_economy_market::internal::{market, market_prices::update_daily_prices_selected};
+use ck_economy_production::internal::opening::{opening_hands, start_formulas, wage_offers};
 use ck_sim::{Date, days_in_month};
 use std::collections::BTreeMap;
 
@@ -53,11 +62,13 @@ use ck_economy_consumption::internal::testing::*;
 use ck_economy_market::internal::{market_prices::update_daily_prices_at, testing::*};
 #[cfg(test)]
 use ck_economy_opening_replay::OPENING_STOCKS_RULE_VERSION;
-#[cfg(test)]
-use ck_economy_test_support as fixtures;
 
 #[doc(hidden)]
 pub mod internal;
+
+#[cfg(any(test, feature = "test-fixtures"))]
+#[doc(hidden)]
+pub mod fixtures;
 
 mod building_condition {
     pub(crate) use ck_economy::building_condition::*;
@@ -74,8 +85,8 @@ mod security {
     pub(crate) use ck_economy_contracts::security::*;
 }
 mod daily_recipe {
-    pub(crate) use ck_economy::daily_recipe::*;
-    pub(crate) use ck_economy::internal::opening::daily_recipe::*;
+    pub(crate) use ck_economy_production::daily_recipe::*;
+    pub(crate) use ck_economy_production::internal::opening::daily_recipe::*;
 }
 mod choose {
     pub(crate) use ck_economy_trade::internal::choose::*;
@@ -115,7 +126,7 @@ mod local_employment {
     pub(crate) use ck_economy::internal::opening::local_employment::*;
 }
 mod recipe {
-    pub(crate) use ck_economy::internal::opening::recipe::*;
+    pub(crate) use ck_economy_production::internal::opening::recipe::*;
 }
 mod spoilage {
     pub(crate) use ck_economy::internal::opening::spoilage::*;
@@ -125,8 +136,8 @@ mod status {
     pub(crate) use ck_economy::internal::opening::status::*;
 }
 mod supply {
-    pub(crate) use ck_economy::internal::opening::supply::*;
-    pub(crate) use ck_economy::supply::*;
+    pub(crate) use ck_economy_production::internal::opening::supply::*;
+    pub(crate) use ck_economy_production::supply::*;
 }
 mod upkeep {
     pub(crate) use ck_economy::internal::opening::upkeep::*;

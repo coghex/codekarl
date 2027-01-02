@@ -2,7 +2,7 @@
 
 use crate::daily_stage::morning_planning::plan_place_morning;
 use crate::daily_stage::raw_place::RawBuildingDay;
-use ck_economy::daily_production;
+use ck_economy_production::daily_production;
 use std::collections::BTreeMap;
 
 #[test]
@@ -100,7 +100,8 @@ fn ck519_raw_stage_milks_daily_using_the_fixed_tools_factor() {
     assert!(!morning[farm].milk_nominal[method].is_empty());
     let result = stage.settle(&mut place.buildings[farm]).unwrap();
     assert_eq!(result.level_factors_pm, vec![800]);
-    let rates = ck_economy::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
+    let rates =
+        ck_economy_production::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
     let herd = morning[farm]
         .process_morning_herd_with_exact_tools(
             &rules,
@@ -216,7 +217,8 @@ fn ck519_morning_milk_pays_containers_before_routing() {
         &today,
     )
     .unwrap();
-    let rates = ck_economy::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
+    let rates =
+        ck_economy_production::daily_recipe::recipe_credit_rates(&rules, definition).unwrap();
     let ledger = morning[farm]
         .process_morning_herd_with_exact_tools(
             &rules,

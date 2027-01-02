@@ -158,6 +158,7 @@ impl Big {
 
     /// The integer `value`.
     #[must_use]
+    #[inline]
     pub fn new(value: u128) -> Self {
         Self(Repr::Small(value))
     }
@@ -289,6 +290,7 @@ impl Big {
 
     /// The value, if it fits 128 bits.
     #[must_use]
+    #[inline]
     pub fn to_u128(&self) -> Option<u128> {
         match self.0 {
             Repr::Small(value) => Some(value),

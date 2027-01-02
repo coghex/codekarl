@@ -1,7 +1,7 @@
 //! Raw skip decisions, weight by-products, and saved fractional carries.
 
 use crate::daily_stage::raw_place::{RawBuildingDay, raw_unstaffed_and_idle};
-use ck_economy::daily_production;
+use ck_economy_production::daily_production;
 use std::collections::BTreeMap;
 
 #[test]

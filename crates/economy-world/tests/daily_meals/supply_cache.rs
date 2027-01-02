@@ -1,9 +1,9 @@
 //! Cached plans, invalidation, and cached owner draws.
 
-use ck_economy::supply::Cache;
 use ck_economy_consumption::fixtures::supply_support::survival_draw_fixture;
 use ck_economy_consumption::internal::day_tests::{MealCache, feed_noon_at_prices_in_place};
 use ck_economy_consumption::internal::testing::owner_turn_outside;
+use ck_economy_production::supply::Cache;
 
 #[test]
 #[expect(

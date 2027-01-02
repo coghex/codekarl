@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use ck_economy::internal::testing::workers_part_crew_balances;
+use ck_economy_production::internal::testing::workers_part_crew_balances;
 
 use super::*;
 use ck_economy_consumption::fixtures::workers_farm::Farm;

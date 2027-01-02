@@ -11,6 +11,7 @@ use crate::building_room;
 use crate::food_plan::AlmsDay;
 use crate::is_craft_workshop;
 use crate::largest_remainder;
+use crate::ledger_ops::made_room::made_room_ml;
 use crate::missing_data;
 use crate::receive_pop;
 use crate::resolve_owner_shares_for;
@@ -20,7 +21,6 @@ use crate::stock_receipts::receive_building_with_caps;
 use crate::stock_receipts::receive_storehouse_with_caps;
 use crate::store_capacity_ml;
 use crate::workshop_earnings::makes;
-use crate::workshop_store::made_room_ml;
 
 /// A pop's held kcal over its daily burn, kept as the two whole numbers and compared by cross-multiplying.
 struct AlmsRatio(u128, u128);

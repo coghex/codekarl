@@ -24,7 +24,7 @@ fn shop(rules: &Rules, place: &mut PlaceState, kind: &str, pop: usize) -> usize 
 
 fn wants(rules: &Rules, place: &PlaceState, building: usize) -> Vec<u64> {
     let mut view = place.clone();
-    ck_economy::internal::testing::building_plan(
+    ck_economy_production::internal::testing::building_plan(
         rules,
         place,
         &mut view,

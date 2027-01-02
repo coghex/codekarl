@@ -34,11 +34,11 @@ pub use condition_state::update_condition;
 pub use condition_value::ProductionValueRing;
 pub use condition_value::UpkeepValue;
 pub use condition_value::building_class_ranking;
-pub(crate) use condition_value::building_class_ranking_with_supply;
+pub use condition_value::building_class_ranking_with_supply;
 pub use condition_value::building_class_supply;
-pub(crate) use condition_value::cheapest_building_class_member;
+pub use condition_value::cheapest_building_class_member;
 pub(crate) use condition_value::class_reference_price;
-pub(crate) use condition_value::compare_class_rate;
+pub use condition_value::compare_class_rate;
 pub use condition_value::forecast_annual_maintenance_cost;
 pub use condition_value::structural_tool_reference_price;
 
@@ -81,7 +81,7 @@ pub use repair_reserves::RepairDebit;
 pub use repair_reserves::RepairReserveLot;
 pub(crate) use repair_reserves::apply_estate_capture;
 pub(crate) use repair_reserves::commit_repair_building;
-pub(crate) use repair_reserves::reserved_building_pantry;
+pub use repair_reserves::reserved_building_pantry;
 pub use repair_reserves::split_repair_debits;
 
 pub use ruins::Ruin;

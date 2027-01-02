@@ -1,9 +1,9 @@
 //! Tests for production receipts.
 
 use crate::{PlaceProductionLedger, PlaceState, pop_store_accepts};
-use ck_economy::internal::market::building_good_cap;
 use ck_economy::internal::testing::settle_overflow_tracked;
 use ck_economy::{fixtures, fixtures as swap_tests, food_plan, receipt_capacity_ml};
+use ck_economy_production::internal::market::building_good_cap;
 
 #[test]
 fn ck517_overflow_credits_the_owner_whose_account_takes_it_and_unowned_stock_credits_no_one() {

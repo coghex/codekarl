@@ -2,8 +2,8 @@
 
 use ck_economy::fixtures::good_at;
 use ck_economy::fractions::Fraction;
-use ck_economy::internal::start_formulas::YEAR_KCAL;
 use ck_economy::{PlaceState, Rules};
+use ck_economy_production::internal::start_formulas::YEAR_KCAL;
 
 pub const PEOPLE: u64 = 2000;
 

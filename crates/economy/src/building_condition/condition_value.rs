@@ -9,7 +9,8 @@ pub use crate::state_records::condition::ProductionValueRing;
 /// Compare two `(good_index, supply)` candidates by `price / supply` without heap allocation
 /// unless the 128-bit cross-product overflows.
 #[inline]
-pub(crate) fn compare_class_rate(
+#[must_use]
+pub fn compare_class_rate(
     prices: &[u64],
     a: (usize, u128),
     b: (usize, u128),
@@ -25,7 +26,10 @@ pub(crate) fn compare_class_rate(
 }
 
 /// Rank maintenance goods with their effective supplies by opening price per effective unit.
-pub(crate) fn building_class_ranking_with_supply(
+///
+/// # Errors
+/// Returns an error when `prices` does not match the goods.
+pub fn building_class_ranking_with_supply(
     rules: &crate::Rules,
     prices: &[u64],
     class: &str,
@@ -61,7 +65,10 @@ pub fn building_class_ranking(
 }
 
 /// Cheapest maintenance good in `class`, matching `building_class_ranking(...).first()` without allocating.
-pub(crate) fn cheapest_building_class_member(
+///
+/// # Errors
+/// Returns an error when `prices` does not match the goods.
+pub fn cheapest_building_class_member(
     rules: &crate::Rules,
     prices: &[u64],
     class: &str,

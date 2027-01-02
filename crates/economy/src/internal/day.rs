@@ -10,12 +10,7 @@ pub use crate::rules_data::missing_data;
 pub use crate::state_records::ledgers::add_daily_good;
 pub use crate::stock_ledger::{total_state_herds, total_state_stored_goods, total_stored_goods};
 pub use crate::stock_receipts::{HomeSize, pop_occupied_stock, pop_store_limits};
-pub use crate::storage_capacity::{LiveCaps, volume_used};
-
-/// The lamps of churches.
-pub mod church_light {
-    pub use crate::church_light::burn;
-}
+pub use crate::storage_capacity::volume_used;
 
 /// The goods of other cultures.
 pub mod culture_goods {

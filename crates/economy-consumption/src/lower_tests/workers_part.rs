@@ -2,60 +2,27 @@
 
 use crate::evening_keeping::{work_left, work_place};
 use crate::fixtures::workers_farm::Farm;
+use crate::fixtures::workers_farm::two_receipts;
 use crate::food_energy::plate::Foods;
 use crate::food_energy::supper::Table;
 use crate::{
     DailyConsumptionLedger, PlaceState, WorkersPart, largest_remainder, total_stored_goods,
 };
 use ck_economy::contracts::{EstateHold, PlaceEstateLocks, Resource};
-use ck_economy::daily_production::HoldSplit;
 use ck_economy::fixtures::workers_farm::{HANDS, MORE_HANDS, OATS, OWNERS, at, method};
 use ck_economy::food_energy::FoodHistory;
 use ck_economy::fractions::Fraction;
 use ck_economy::internal::consumption::state_records::evening::EveningWork;
-use ck_economy::internal::consumption::workers_part::{Crew, growth};
-use ck_economy::internal::consumption_tests::stock_receipts;
 use ck_economy::internal::consumption_tests::work::UNIT;
 use ck_economy::internal::market::owner_shares_readonly;
-use ck_economy::internal::spoilage;
-use ck_economy::internal::workers_part::begin_day;
-use ck_economy::{FoodPart, fixtures, fixtures as support};
+use ck_economy::{FoodPart, fixtures as support};
+use ck_economy_production::daily_production::HoldSplit;
+use ck_economy_production::internal::consumption::workers_part::growth;
 use ck_sim::Canonical;
 use ck_sim::Reader;
 use std::collections::BTreeMap;
 
 impl Farm {
-    /// The store has room for this many units of a food and for the other foods besides.
-    pub(crate) fn room(&mut self, id: &str, units: u64) {
-        let good = self.good(id);
-        let farm = &self.place.buildings[0];
-        let capacity = ck_economy::receipt_capacity_ml(&self.rules, farm).unwrap();
-        let volume = u64::try_from(capacity).unwrap() / (units + 1) + 1;
-        self.rules.goods[good].volume_ml = volume;
-        let room = stock_receipts::own_make_accepts(&self.rules, farm, &farm.stock, good, 1_000);
-        assert_eq!(room.unwrap(), units);
-    }
-
-    /// The next reckoning, as the day begins.
-    fn reckon(&mut self) {
-        let prices = self.place.prices_milli.clone();
-        let day = at(6, 7, 12);
-        begin_day(&self.rules, &mut self.place, &self.book, &prices, day).unwrap();
-    }
-
-    fn drawn(&self, pop: usize) -> u64 {
-        let drawn = &self.place.buildings[0].workers_part.drawn;
-        drawn
-            .get(&u32::try_from(pop).unwrap())
-            .copied()
-            .unwrap_or(0)
-    }
-
-    fn balance(&self, pop: usize) -> u64 {
-        let crew = Crew::of(&self.place, 0, at(6, 6, 18)).unwrap();
-        crew.map_or(0, |crew| crew.balances[pop])
-    }
-
     /// All homes eat, and between the first pass and the third `keeper` works and returns what it put into the store. `seen` looks at
     /// the evening as the first pass and as the third begins.
     fn supper(
@@ -142,7 +109,7 @@ impl Farm {
         let definition = self.rules.buildings.iter().find(|kind| kind.id == "farm");
         let (owners, _) = owner_shares_readonly(&self.place, 0).unwrap();
         let farm = &mut self.place.buildings[0];
-        ck_economy::internal::testing::pay_committed_wages(
+        ck_economy_production::internal::testing::pay_committed_wages(
             &self.rules,
             &self.place.prices_milli,
             &mut self.place.pops,
@@ -157,57 +124,6 @@ impl Farm {
         .unwrap();
         farm.wage_arrears.clone()
     }
-}
-
-#[test]
-fn the_part_is_cut_to_the_wages_before_anything_goes_home() {
-    let mut farm = Farm::new(OATS, &["mixed_farming"], &[]);
-    farm.room("oats", 30);
-    farm.owes(HANDS, 25);
-    assert_eq!(farm.makes("oats", 100), 100);
-    assert_eq!((farm.store("oats"), farm.part("oats")), (30, 25));
-    assert_eq!((farm.home(HANDS, "oats"), farm.drawn(HANDS)), (0, 0));
-    assert_eq!(farm.home(OWNERS, "oats"), 70);
-    // The owners may take the five that are past the part, and no more.
-    assert!(farm.sells("oats", 6).is_none());
-    farm.sells("oats", 5).unwrap();
-    assert!(farm.sells("oats", 1).is_none());
-    assert_eq!(farm.part("oats"), 25);
-}
-
-#[test]
-fn what_the_store_cannot_hold_of_the_part_goes_home_or_stays_owed() {
-    for has_room in [true, false] {
-        let mut farm = Farm::new(OATS, &["mixed_farming"], &[]);
-        farm.room("oats", 30);
-        farm.owes(HANDS, 40);
-        if !has_room {
-            farm.place.pops[HANDS].workers = 0;
-            farm.place.pops[HANDS].dependents = 0;
-        }
-        let home = if has_room { 10 } else { 0 };
-        assert_eq!(farm.makes("oats", 100), 100 - home);
-        assert_eq!((farm.store("oats"), farm.part("oats")), (30, 30));
-        assert_eq!((farm.home(HANDS, "oats"), farm.drawn(HANDS)), (home, home));
-        assert_eq!(farm.balance(HANDS), 40 - home);
-        assert_eq!(farm.home(OWNERS, "oats"), 70 - home);
-        assert!(farm.sells("oats", 1).is_none());
-    }
-}
-
-/// The spec's two receipts of one day: ten oats and ten of forty fish count 2 and 8 against a balance of 10.
-fn two_receipts() -> Farm {
-    let mut farm = Farm::new(&[("oats", 500), ("fish", 500)], &["mixed_farming"], &[]);
-    farm.room("oats", 10);
-    farm.owes(HANDS, 25);
-    assert_eq!(farm.makes("oats", 100), 85);
-    assert_eq!((farm.store("oats"), farm.part("oats")), (10, 10));
-    assert_eq!((farm.home(HANDS, "oats"), farm.drawn(HANDS)), (15, 15));
-    assert_eq!(farm.balance(HANDS), 10);
-    assert_eq!(farm.makes("white_fish", 100), 100);
-    assert_eq!((farm.part("oats"), farm.part("white_fish")), (2, 8));
-    assert_eq!((farm.home(HANDS, "oats"), farm.drawn(HANDS)), (15, 15));
-    farm
 }
 
 #[test]
@@ -232,18 +148,6 @@ fn a_second_receipt_cuts_the_first_food_too() {
     assert_eq!((farm.part("oats"), farm.part("white_fish")), (0, 0));
     assert_eq!(farm.payday(), BTreeMap::new());
     assert_eq!(farm.home(HANDS, "oats"), 0);
-}
-
-#[test]
-fn what_is_bought_after_a_sale_makes_no_part() {
-    let mut farm = two_receipts();
-    farm.sells("oats", 8).unwrap();
-    assert_eq!(farm.part("oats"), 2);
-    let oats = farm.good("oats");
-    farm.place.buildings[0].stock[oats] += 8;
-    farm.owes(HANDS, 1_000);
-    farm.reckon();
-    assert_eq!((farm.part("oats"), farm.part("white_fish")), (2, 40));
 }
 
 #[test]
@@ -412,52 +316,6 @@ fn two_homes_draw_within_their_own_and_a_claim_moves_with_its_worth() {
 }
 
 #[test]
-fn the_worth_drawn_goes_with_its_part_of_the_whole_claim() {
-    for staged in [false, true] {
-        let mut farm = Farm::new(OATS, &["mixed_farming"], &[]);
-        let slot = u32::try_from(HANDS).unwrap();
-        // Twenty are saved, and 240 days of the thirty of June at 10 a month have earned eighty.
-        farm.owes(HANDS, 20);
-        let worked = &mut farm.place.trade.worked_days_millionths;
-        worked.insert((0, slot, "peasant_labour".into()), 240_000_000);
-        let building = &mut farm.place.buildings[0];
-        building.wage_offers.insert("peasant_labour".into(), 10);
-        building.workers_part.drawn.insert(slot, 30);
-        building.workers_part.month_days = 30;
-        assert_eq!(farm.balance(HANDS), 70);
-
-        // Half of the home takes ten of the hundred with it, and three of the thirty.
-        let rules = farm.rules.clone();
-        let half = |farm: &mut Farm| {
-            if staged {
-                let mut world = fixtures::world(vec![farm.place.clone()]);
-                let mut snapshot =
-                    ck_economy::staged_assets::Snapshot::capture(&farm.place, HANDS).unwrap();
-                let (from, to) = ((0, HANDS), (0, MORE_HANDS));
-                ck_economy::staged_assets::transfer(&rules, &mut world, from, to, &mut snapshot, 5)
-                    .unwrap();
-                farm.place = world.places.remove(0);
-            } else {
-                ck_economy::internal::consumption::movement_assets::transfer_wage_claims(
-                    &mut farm.place,
-                    HANDS,
-                    Some(MORE_HANDS),
-                    5,
-                    10,
-                )
-                .unwrap();
-            }
-        };
-        half(&mut farm);
-        assert_eq!((farm.drawn(HANDS), farm.drawn(MORE_HANDS)), (27, 3));
-        assert_eq!((farm.balance(HANDS), farm.balance(MORE_HANDS)), (63, 7));
-        // Five of ninety are one and a half of the twenty-seven, and the home that stays keeps the odd one.
-        half(&mut farm);
-        assert_eq!((farm.drawn(HANDS), farm.drawn(MORE_HANDS)), (26, 4));
-    }
-}
-
-#[test]
 fn a_home_takes_what_it_can_pay_for_though_it_cannot_pay_for_all_it_may_take() {
     for oats_at_home in [10_000, 0] {
         let mut farm = Farm::new(OATS, &["mixed_farming"], &[("cow_milk", 1), ("oats", 1)]);
@@ -580,7 +438,7 @@ fn what_lies_opened_in_the_pantry_is_nobodys() {
     // Two and a half gallons to the pound. Returns what the workers' part of a pound of butter grows by.
     let batch = |farm: &mut Farm| {
         let zero = vec![HoldSplit::default(); farm.rules.goods.len()];
-        let plan = ck_economy::internal::consumption::daily_recipe::plan_after(
+        let plan = ck_economy_production::internal::consumption::daily_recipe::plan_after(
             &farm.rules,
             &definition,
             &farm.place.buildings[0],
@@ -590,7 +448,7 @@ fn what_lies_opened_in_the_pantry_is_nobodys() {
             &days,
             &BTreeMap::new(),
             Some(
-                ck_economy::internal::consumption::daily_recipe::keeping::Keeper::new(
+                ck_economy_production::internal::consumption::daily_recipe::keeping::Keeper::new(
                     &farm.rules,
                     &farm.place,
                     0,
@@ -635,62 +493,6 @@ fn what_lies_opened_in_the_pantry_is_nobodys() {
     building.stock[milk] = 3;
     // 400 thousandths of a tenth of the milk.
     assert_eq!(batch(&mut farm), UNIT / 25);
-}
-
-#[test]
-fn an_estate_holds_what_stands_past_the_part() {
-    for older in [0, 70] {
-        let mut farm = Farm::new(OATS, &["mixed_farming"], &[]);
-        farm.owes(HANDS, 1_000);
-        farm.makes("oats", 100);
-        let oats = farm.key("oats");
-        if older > 0 {
-            let heir = farm.place.pops[MORE_HANDS].id;
-            let hold = EstateHold {
-                pop: heir,
-                place: farm.place.id.clone(),
-                buildings: BTreeMap::from([(0, BTreeMap::from([(Resource::Good(oats), older)]))]),
-                building_made: BTreeMap::from([(0, BTreeMap::from([(oats, older)]))]),
-                ..EstateHold::default()
-            };
-            farm.book.estates.insert(heir, hold);
-            farm.reckon();
-            assert_eq!(farm.part("oats"), 30);
-        }
-        farm.book.capture_estate(&farm.place, OWNERS).unwrap();
-        let estate = &farm.book.estates[&farm.place.pops[OWNERS].id];
-        let held = estate
-            .buildings
-            .get(&0)
-            .and_then(|row| row.get(&Resource::Good(oats)));
-        let expected = if older > 0 { None } else { Some(60) };
-        assert_eq!(held.copied().filter(|&units| units > 0), expected);
-        let locks = PlaceEstateLocks::snapshot(&farm.place, &farm.book).unwrap();
-        assert_eq!(locks.part(0, oats), farm.part("oats"));
-        let free = locks.building_available(0, Resource::Good(oats), 100);
-        assert_eq!(free, Some(0));
-    }
-}
-
-#[test]
-fn the_part_spoils_with_the_store_and_the_wage_stays_owed() {
-    let mut farm = Farm::new(OATS, &["mixed_farming"], &[]);
-    farm.owes(HANDS, 1_000);
-    let milk = farm.good("cow_milk");
-    farm.rules.goods[milk].spoil_ppm = 500_000;
-    let kind = farm
-        .rules
-        .buildings
-        .iter_mut()
-        .find(|kind| kind.id == "farm");
-    kind.unwrap().spoil_pm.goods.insert("cow_milk".into(), 1000);
-    farm.makes("cow_milk", 30);
-    assert_eq!((farm.store("cow_milk"), farm.part("cow_milk")), (30, 12));
-    spoilage::spoil_place(&farm.rules, &mut farm.place, &mut farm.book).unwrap();
-    let left = farm.store("cow_milk");
-    assert!(left < 30);
-    assert_eq!(farm.part("cow_milk"), 12 - 12 * (30 - left) / 30);
-    assert_eq!((farm.balance(HANDS), farm.drawn(HANDS)), (1_000, 0));
 }
 
 #[test]

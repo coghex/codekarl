@@ -2,9 +2,10 @@
 
 use super::calendar_production::{method_mut, only_output};
 use super::*;
-use crate::fixtures::home_fuel::{flat_rules, four_homes};
+use crate::fixtures::home_fuel::flat_rules;
 use crate::fixtures::owner_order::{owned, pop_room};
 use crate::fuel::Schedule;
+use ck_economy_production::fixtures::home_fuel::four_homes;
 
 const START: (u16, u8, u8) = (770, 10, 9);
 

@@ -4,14 +4,13 @@
 
 pub use crate::herd_capacity::{herd_levels, live_species};
 pub use crate::market_data::{TasteSnapshot, pop_market_holding};
+pub use crate::math::herd_draw;
 pub use crate::ownership_shares::is_craft_workshop;
 pub use crate::rules_data::missing_data;
-pub use crate::start_formulas::herd_draw;
 pub use crate::stock_receipts::{HomeSize, pop_occupied_stock, pop_store_accepts, receive_pop};
 
 /// Animals as they stand, by where they come from.
 pub mod animal_lots {
-
     /// How many animals there are.
     #[inline]
     #[must_use]
@@ -47,7 +46,6 @@ pub mod animal_lots {
 
 /// Labour owed to lords.
 pub mod clientship {
-
     /// Total labour workers of `pop` across every building at `place`.
     #[inline]
     #[must_use]
@@ -164,7 +162,6 @@ pub mod ownership_shares {
 
 /// Spoilage.
 pub mod spoilage {
-
     /// Forecast evenly spread payments from the outbound balance through the stay.
     #[inline]
     #[must_use]
@@ -224,7 +221,6 @@ pub mod spoilage {
 
 /// The standing of homes.
 pub mod status {
-
     /// Rebuild the claim at a reader that carries the place's estate snapshot.
     #[inline]
     #[must_use]
@@ -240,7 +236,6 @@ pub mod status {
 
 /// Feed from the stores.
 pub mod stored_feed {
-
     /// What each owner of a building has of `free` units of a good there, by their `shares`. What animals ate this noon comes off the part of
     /// their owner alone.
     ///
@@ -278,7 +273,6 @@ pub mod trade_data {
 
 /// The earnings of workshops.
 pub mod workshop_earnings {
-
     /// Units of a product that left for pay: sold, loaded for a trip, or paid as a wage or under a contract.
     ///
     /// # Errors

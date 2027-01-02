@@ -1,9 +1,9 @@
 //! Whole days: storage keeper pay.
 
 use super::*;
-use ck_economy::internal::testing::sample_attendance;
 use ck_economy_hiring::place_deaths::remove_with_estates;
 use ck_economy_opening::internal::opening_storage;
+use ck_economy_production::internal::testing::sample_attendance;
 
 #[test]
 #[expect(

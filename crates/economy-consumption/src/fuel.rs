@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 
 pub(crate) mod floor;
 mod schedule;
-pub(crate) use ck_economy::internal::consumption::fuel::{after_homes, surplus};
+pub(crate) use ck_economy::internal::consumption::fuel::surplus;
+pub(crate) use ck_economy_production::internal::consumption::fuel::after_homes;
 
 pub use crate::ledger_ops::fuel_holding;
 pub use crate::ledger_ops::fuel_year_need;

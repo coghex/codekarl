@@ -7,7 +7,11 @@ use std::collections::BTreeMap;
 
 use ck_sim::Date;
 
-use crate::{DataError, EconomyState, Rules, contracts::PlaceAssetStage, daily_ledger::Segment};
+use crate::contracts::{
+    PlaceAssetStage, WorldAssets, release_settled_estates, release_settled_estates_in_world,
+};
+use crate::{DataError, EconomyState, Rules, daily_ledger::Segment};
+use ck_economy::contracts::{ContractBook, EstateHold};
 
 /// Runs the noon contract stage cleanly by value and returns remaining stage allowances.
 ///
@@ -52,4 +56,33 @@ pub fn receive_good(
     overflow: bool,
 ) -> Option<crate::contracts::Receipt> {
     crate::contracts::asset_stage::receive_good(stage, rules, place, pop, good, offered, overflow)
+}
+
+/// Releases the first pop's goods to a living labourer through both entry points, which must agree.
+///
+/// # Panics
+/// Where a release fails, or the two disagree.
+#[must_use]
+#[expect(
+    clippy::unwrap_used,
+    reason = "test fixtures: a failure to build one is a failing test"
+)]
+pub fn release_dead_pop(
+    rules: &Rules,
+    mut place: crate::PlaceState,
+    hold: EstateHold,
+) -> (EconomyState, ContractBook) {
+    place.pops[1].kind = "labourer".into();
+    place.pops[0].workers = 0;
+    place.pops[0].dependents = 0;
+    let mut state = ck_economy::fixtures::world(vec![place]);
+    let mut book = ContractBook::default();
+    book.estates.insert(hold.pop, hold);
+    let mut assets = WorldAssets::new(rules, &state, &book, 0).unwrap();
+    let mut stage_book = book.clone();
+    release_settled_estates_in_world(&mut assets, &mut stage_book).unwrap();
+    release_settled_estates(rules, &mut state, &mut book).unwrap();
+    assert_eq!(assets.state, state);
+    assert_eq!(stage_book, book);
+    (state, book)
 }

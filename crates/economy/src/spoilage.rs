@@ -289,7 +289,7 @@ pub(crate) fn member_allowance_whole(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StockLoss {
     pub(crate) remaining_make: u64,
-    pub(crate) earmarked: crate::daily_production::HoldSplit,
+    pub(crate) earmarked: crate::state_records::HoldSplit,
     pub(crate) locked_survivors: u64,
 }
 
@@ -297,8 +297,8 @@ pub(crate) struct StockLoss {
 pub(crate) fn stock_loss_order(
     stock: u64,
     made: u64,
-    locked: crate::daily_production::HoldSplit,
-    mut earmarked: crate::daily_production::HoldSplit,
+    locked: crate::state_records::HoldSplit,
+    mut earmarked: crate::state_records::HoldSplit,
     loss: u64,
 ) -> Option<StockLoss> {
     let old = stock.checked_sub(made)?;
@@ -475,9 +475,9 @@ pub(crate) fn spoil_pantry(
         } else {
             None
         };
-        let exact = crate::recipe::fraction_value(fraction.as_ref())?
-            + crate::recipe::fraction_value(building.recipe_state.spoiled_fractions.get(&id))?;
-        let (extra, accumulated) = crate::recipe::split_fraction(&exact)?;
+        let exact = crate::ledger_ops::fraction_value(fraction.as_ref())?
+            + crate::ledger_ops::fraction_value(building.recipe_state.spoiled_fractions.get(&id))?;
+        let (extra, accumulated) = crate::ledger_ops::split_fraction(&exact)?;
         if let Some(accumulated) = accumulated {
             building
                 .recipe_state
@@ -536,8 +536,5 @@ pub enum StoreHolding {
 pub(crate) mod eaten_early;
 pub(crate) mod losses;
 pub use losses::spoil_expedition;
-#[cfg(test)]
-pub(crate) use losses::spoil_place;
-
 #[cfg(test)]
 mod tests;

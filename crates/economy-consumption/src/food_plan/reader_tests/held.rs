@@ -246,8 +246,12 @@ fn ck894_what_was_eaten_early_costs_only_what_its_loss_is_beyond_it() {
         // One of the ten is today's food.
         case.place.buildings[farm].stock[meal] = 9;
         let mut book = ContractBook::default();
-        ck_economy::internal::spoilage::spoil_place(&case.rules, &mut case.place, &mut book)
-            .unwrap();
+        ck_economy_production::internal::spoilage::spoil_place(
+            &case.rules,
+            &mut case.place,
+            &mut book,
+        )
+        .unwrap();
         let gone = 9 - case.place.buildings[farm].stock[meal];
         assert!(u128::from(gone) * unit <= with, "{gone} {with}");
     }

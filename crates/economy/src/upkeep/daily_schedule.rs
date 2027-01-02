@@ -11,7 +11,7 @@ pub(super) fn debit_daily_draws(
     building: &mut BuildingState,
     reserved_pantry_milli: &[u64],
     available: &[u64],
-    effective_locks: &[crate::daily_production::HoldSplit],
+    effective_locks: &[crate::state_records::HoldSplit],
     used: &[u64],
 ) -> Result<Vec<u64>, DataError> {
     let fail = || missing_data("upkeep.daily".into(), "invalid building inventory");
@@ -52,13 +52,13 @@ pub(super) fn debit_daily_draws(
         remaining_pantry.push(u64::try_from(left).map_err(|_| fail())?);
         let id = u32::try_from(good).map_err(|_| fail())?;
         let made = building.monthly_make.get(&id).copied().unwrap_or(0);
-        crate::daily_production::draw_unlocked(
+        crate::ledger_ops::draw_unlocked(
             physical[good],
             made,
             effective_locks[good].old,
             effective_locks[good].made,
             opened[good],
-            crate::daily_production::DrawSource::Ordinary,
+            crate::ledger_ops::DrawSource::Ordinary,
         )
         .ok_or_else(fail)?;
         building.stock[good]
@@ -88,12 +88,12 @@ pub(super) fn debit_daily_draws(
             let pantry_age = building.recipe_state.pantry_spoilage.get(key);
             missing_data(format!("upkeep.daily.{}", item.id), &format!("invalid age in {}: stock={physical} age={stock_age}, opened={}, pantry={pantry} age={pantry_age}, remaining={}", building.kind, opened[good], remaining_pantry[good]))
         })?;
-        crate::daily_production::debit_building(
+        crate::ledger_ops::debit_building(
             building,
             good,
             opened[good],
             effective_locks[good],
-            crate::daily_production::DrawSource::Ordinary,
+            crate::ledger_ops::DrawSource::Ordinary,
         )
         .ok_or_else(fail)?;
         crate::spoilage::commit_building_pantry_transition(building, stock_age, pantry_age);
@@ -176,8 +176,7 @@ pub fn schedule_daily(
     if definition.methods.is_empty() {
         return Ok(Vec::new());
     }
-    let effective =
-        crate::daily_production::level_staffed_micro(definition, building, pools, staffed)?;
+    let effective = crate::ledger_ops::level_staffed_micro(definition, building, pools, staffed)?;
     let mut needs = Vec::new();
     for (index, (record, days)) in building.level_records.iter_mut().zip(effective).enumerate() {
         if record.paused {
@@ -246,8 +245,7 @@ pub fn schedule_daily_exact(
     if definition.methods.is_empty() {
         return Ok(Vec::new());
     }
-    let effective =
-        crate::daily_production::level_staffed_exact(definition, building, pools, staffed)?;
+    let effective = crate::ledger_ops::level_staffed_exact(definition, building, pools, staffed)?;
     let mut needs = Vec::new();
     for (index, (record, days)) in building.level_records.iter_mut().zip(effective).enumerate() {
         if record.paused {
@@ -312,8 +310,7 @@ pub fn preview_daily_tool_needs(
     if year_days == 0 {
         return Err(fail());
     }
-    let effective =
-        crate::daily_production::level_staffed_exact(definition, building, pools, staffed)?;
+    let effective = crate::ledger_ops::level_staffed_exact(definition, building, pools, staffed)?;
     building
         .level_records
         .iter()

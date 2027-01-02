@@ -5,6 +5,7 @@ use super::recipes::{Case, stock, synthetic};
 use super::salt::{turf_rules, two_homes};
 use super::*;
 use crate::{RecipeIngredient, RecipeInput};
+use ck_economy_production::fixtures::payday_levels::method;
 
 mod fresh_food;
 mod room;
@@ -14,12 +15,6 @@ const DAY: (u16, u8, u8) = (770, 8, 1);
 
 fn day() -> Date {
     date(DAY.0, DAY.1, DAY.2, 0)
-}
-
-fn method(rules: &Rules, id: &str) -> usize {
-    let farm = rules.buildings.iter().find(|kind| kind.id == "farm");
-    let mut methods = farm.unwrap().methods.iter();
-    methods.position(|method| method.id == id).unwrap()
 }
 
 /// What is spoken for as the case stands, and with `evening` the fresh food of the homes set free.

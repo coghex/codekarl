@@ -5,11 +5,11 @@ use crate::{PlaceState, Rules};
 use ck_economy::fixtures;
 use ck_economy::fixtures::evening_keeping::room::CATCH;
 use ck_economy::fixtures::evening_keeping::room::CURER;
-use ck_economy::fixtures::evening_keeping::room::building_leaves;
 use ck_economy::fixtures::evening_keeping::room::cured;
-use ck_economy::fixtures::evening_keeping::room::indoor_rules;
 use ck_economy::fixtures::evening_keeping::{farm, method};
 use ck_economy::internal::consumption::overflow_routes::Rooms;
+use ck_economy_production::fixtures::evening_keeping::room::building_leaves;
+use ck_economy_production::fixtures::evening_keeping::room::indoor_rules;
 
 /// Leaves a home's own store room for `units` more cured fish. Iron, which is no food, fills the rest.
 pub fn home_leaves(rules: &Rules, place: &mut PlaceState, pop: usize, units: u64) {

@@ -4,11 +4,10 @@ use std::collections::BTreeSet;
 
 use super::DataError;
 use super::PlaceState;
-use super::daily_production;
-use super::daily_production::JobDays;
 use super::missing_data;
 use super::resolve_owner_shares_for;
 use super::scaled_share;
+use crate::ledger_ops::JobDays;
 pub use crate::state_records::moves::PlannedLevels;
 pub use crate::state_records::moves::PlannedMove;
 pub use crate::state_records::moves::PlannedSource;
@@ -72,14 +71,8 @@ pub fn transfer_wage_claims(
         // What the home has drawn of its pay goes with its claims (CK-796).
         let heir = destination_slot.filter(|_| !destination_owns);
         let worked = &place.trade.worked_days_millionths;
-        crate::workers_part::claims_moved(
-            building,
-            worked,
-            index,
-            (source_slot, heir),
-            claims_moved,
-        )
-        .ok_or_else(|| missing_data("movement.claim".into(), "worth drawn overflow"))?;
+        crate::ledger_ops::claims_moved(building, worked, index, (source_slot, heir), claims_moved)
+            .ok_or_else(|| missing_data("movement.claim".into(), "worth drawn overflow"))?;
     }
     Ok(())
 }
@@ -118,10 +111,10 @@ pub fn end_worked_days(place: &mut PlaceState, pop: usize) -> Result<(), DataErr
         }
         let month_days = building.workers_part.month_days.into();
         let offers = &building.wage_offers;
-        let earned = daily_production::worked_pay(&days, offers, index, pop, month_days)
+        let earned = crate::ledger_ops::worked_pay(&days, offers, index, pop, month_days)
             .ok_or_else(days_fail)?;
         let left = &place.trade.worked_days_millionths;
-        crate::workers_part::claims_moved(building, left, index, (slot, None), earned)
+        crate::ledger_ops::claims_moved(building, left, index, (slot, None), earned)
             .ok_or_else(days_fail)?;
     }
     Ok(())

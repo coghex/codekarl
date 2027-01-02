@@ -1,80 +1,56 @@
 //! What `ck-economy-opening` needs of the private parts of this crate. An item leaves once the module that holds it has a crate of its own.
 
+pub use crate::building_records::WAGE_HISTORY_MONTHS;
 pub use crate::economy_state::allocate_pop_id;
 pub use crate::herd_capacity::herd_levels;
 pub use crate::household_state::make_pop;
 pub use crate::household_state::merge_into_cohort;
 pub use crate::land_limits::choose_terrain;
+pub use crate::level_records::seasonal_accounts;
+pub use crate::math::herd_draw;
+pub use crate::method_rules::production_season;
 pub use crate::ownership_shares::is_craft_workshop;
 pub use crate::ownership_shares::is_workshop_or_camp;
 pub use crate::ownership_shares::opening_recipe_culture;
 pub use crate::ownership_shares::owner_shares_readonly;
 pub use crate::ownership_shares::resolve_owner_shares_for;
 pub use crate::rules_data::missing_data;
-pub use crate::seasonal_accounts::production_season;
-pub use crate::seasonal_accounts::seasonal_accounts;
-pub use crate::seasonal_accounts::seed_unpaid_work;
-pub use crate::start_formulas::BuildingAssignment;
-pub use crate::start_formulas::LevelOutput;
-pub use crate::start_formulas::Short;
-pub use crate::start_formulas::burns_only_fuel;
-pub use crate::start_formulas::camp_building;
-pub use crate::start_formulas::carried;
-pub use crate::start_formulas::food_shares;
-pub use crate::start_formulas::fuel_credit;
-pub use crate::start_formulas::herd_draw;
-pub use crate::start_formulas::makes_clothing;
-pub use crate::start_formulas::opening_output_for_records;
-pub use crate::start_formulas::opening_output_of_herds;
-pub use crate::start_formulas::starting_method_output;
 pub use crate::stock_receipts::HomeSize;
 pub use crate::stock_receipts::pop_store_accepts;
-pub use crate::stock_receipts::receive_building;
 pub use crate::stock_receipts::receive_pop;
-pub use crate::stock_receipts::receive_storehouse;
 pub use crate::stock_receipts::storehouse_physical_stock_checked;
-pub use crate::storage_capacity::building_good_cap;
-pub use crate::storage_capacity::building_target_cap;
 pub use crate::storage_capacity::empty_storehouse_accounts;
 pub use crate::storage_capacity::room_by_cap_and_volume;
-pub use crate::storage_capacity::storehouse_good_cap;
 pub use crate::storage_capacity::storehouse_group;
 pub use crate::storage_capacity::storehouse_group_levels;
 pub use crate::storage_capacity::storehouse_physical_stock;
-pub use crate::wage_payments::WAGE_HISTORY_MONTHS;
 
 pub use crate::contracts::PlaceAssetStage;
 pub use crate::contracts::Resource;
 pub use crate::food_energy::rules_and_ledgers::YearFood;
 pub use crate::food_expedition::meals::feed;
+pub use crate::level_records::method_suitability_pm;
 pub use crate::local_employment::JobBudget;
 pub use crate::local_employment::fill_monthly_hiring;
 pub use crate::local_employment::hiring_cap;
 pub use crate::manure::Drying;
 pub use crate::named_population::select_provisional_release;
-pub use crate::opening_recipes::project_herds;
 pub use crate::overflow_routes::route_pop_surplus;
-pub use crate::recipe::monthly_projection::MonthlyRecipeProjection;
-pub use crate::recipe::monthly_projection::monthly_recipe_projection;
-pub use crate::seasonal_accounts::method_suitability_pm;
 pub use crate::staffed_production::good_staffing;
 pub use crate::state_records::fuel::Origin;
+pub use crate::state_records::supply_groups::Alternative;
+pub use crate::state_records::supply_groups::Group;
 pub use crate::stock_receipts::ProjectedStock;
 pub use crate::stock_receipts::pop_store_limits;
 pub use crate::stock_receipts::receive_building_with_caps;
 pub use crate::stock_receipts::receive_own_make_with_caps;
 pub use crate::stock_receipts::receive_storehouse_with_caps;
-pub use crate::storage_capacity::LiveCaps;
 pub use crate::storage_capacity::ReceiptCaps;
 pub use crate::storage_capacity::standing_places;
-pub use crate::supply::group::Alternative;
-pub use crate::supply::group::Group;
-pub use crate::supply::group::groups;
 pub use crate::trade_data::expedition::cargo_and_pace::room_for_more;
 pub use crate::trade_data::expedition::legs_and_timing::Delays;
 pub use crate::trade_data::expedition::legs_and_timing::Leg;
 pub use crate::trade_data::expedition::legs_and_timing::Mode;
-pub use crate::wage_offers::paid_share;
 pub use crate::water::spread;
 
 /// Parts of `building_condition`.
@@ -97,11 +73,9 @@ pub mod contracts {
 
 /// Parts of `daily_recipe`.
 pub mod daily_recipe {
-    pub use crate::daily_recipe::recipe_order;
-
     /// Parts of `daily_recipe::keeping`.
     pub mod keeping {
-        pub use crate::daily_recipe::keeping::is_keeping;
+        pub use crate::method_rules::is_keeping;
     }
 }
 
@@ -151,18 +125,6 @@ pub mod meal_energy {
     pub use crate::food_rules::class_burning_order;
 }
 
-/// Parts of `opening_hands`.
-pub mod opening_hands {
-    pub use crate::opening_hands::Crew;
-    pub use crate::opening_hands::FreeHands;
-    pub use crate::opening_hands::JobHands;
-    pub use crate::opening_hands::LevelHands;
-    pub use crate::opening_hands::Levels;
-    pub use crate::opening_hands::crew;
-    pub use crate::opening_hands::work_output;
-    pub use crate::opening_hands::working_crew;
-}
-
 /// Parts of `ownership_shares`.
 pub mod ownership_shares {
     pub use crate::ownership_shares::owner_kind;
@@ -178,15 +140,9 @@ pub mod population_moves {
     pub use crate::population_moves::append_pop;
 }
 
-/// Parts of `recipe`.
-pub mod recipe {
-    pub use crate::recipe::Candidate;
-    pub use crate::recipe::allocate;
-}
-
 /// Parts of `salting`.
 pub mod salting {
-    pub use crate::salting::good;
+    pub use crate::rules_data::good;
 }
 
 /// Parts of `spoilage`.
@@ -200,22 +156,6 @@ pub mod spoilage {
     pub use crate::spoilage::spoil_expedition;
 }
 
-/// Parts of `start_formulas`.
-pub mod start_formulas {
-    pub use crate::start_formulas::Division;
-    pub use crate::start_formulas::FOOD;
-    pub use crate::start_formulas::FUEL;
-    pub use crate::start_formulas::LevelOutput;
-    pub use crate::start_formulas::MONTH_DAYS;
-    pub use crate::start_formulas::YEAR_DAYS;
-    pub use crate::start_formulas::YEAR_KCAL;
-    pub use crate::start_formulas::contribution;
-    pub use crate::start_formulas::fresh_goods;
-    pub use crate::start_formulas::from_herds;
-    pub use crate::start_formulas::fuel_credit;
-    pub use crate::start_formulas::month_part;
-}
-
 /// Parts of `status`.
 pub mod status {
     pub use crate::status::sample_place;
@@ -226,15 +166,9 @@ pub mod storage_capacity {
     pub use crate::storage_capacity::room_by_places;
 }
 
-/// Parts of `supply`.
-pub mod supply {
-    pub use crate::supply::Walked;
-    pub use crate::supply::walk_purposes;
-}
-
 /// Parts of `to_order`.
 pub mod to_order {
-    pub use crate::to_order::judged;
+    pub use crate::method_rules::judged;
 }
 
 /// Parts of `trade`.
@@ -246,9 +180,4 @@ pub mod trade {
 /// Parts of `upkeep`.
 pub mod upkeep {
     pub use crate::upkeep::ShearMonth;
-}
-
-/// Parts of `wage_offers`.
-pub mod wage_offers {
-    pub use crate::wage_offers::commit_wage_offers_for_days;
 }

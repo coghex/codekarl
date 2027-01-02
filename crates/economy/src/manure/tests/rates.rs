@@ -76,36 +76,3 @@ fn a_year_of_days_gives_the_whole_yearly_rate_in_either_year() {
     }
     assert!(day_parts(900_000, 360).is_err());
 }
-
-#[test]
-fn no_works_keeps_more_or_less_of_an_older_good_beside_manure() {
-    let rules = crate::fixtures::without_milling(shipped());
-    let without = without_manure();
-    for definition in &rules.buildings {
-        for method in 0..definition.methods.len() {
-            let mut building = crate::swap_tests::building_state(&rules, &definition.id, 1, 1);
-            if building.method_levels.len() != definition.methods.len() {
-                continue;
-            }
-            building.method_levels.fill(0);
-            building.method_levels[method] = 1;
-            crate::tests::sync_levels(&rules, &mut building);
-            let limit = |rules: &Rules, building: &BuildingState, good: usize| {
-                crate::building_good_cap(rules, building, good).unwrap()
-            };
-            let mut older = building.clone();
-            older.stock.truncate(without.goods.len());
-            crate::tests::sync_levels(&without, &mut older);
-            for good in 0..without.goods.len() {
-                assert_eq!(
-                    limit(&rules, &building, good),
-                    limit(&without, &older, good),
-                    "{} {} at {}",
-                    without.goods[good].id,
-                    definition.methods[method].id,
-                    definition.id
-                );
-            }
-        }
-    }
-}

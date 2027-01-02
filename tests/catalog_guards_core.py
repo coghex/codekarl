@@ -600,7 +600,7 @@ GUARDS_CORE: tuple[Guard, ...] = (
         ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),
     Guard(
-        "crates/economy/src/stone_iron_daily_tests.rs",
+        "crates/economy-production/src/lower_tests/stone_iron_daily.rs",
         "economy.core",
         ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),
@@ -642,7 +642,7 @@ GUARDS_CORE: tuple[Guard, ...] = (
         "crates/economy-world/tests/whole_day/camp_production.rs", "economy.core", ("assets/game/",)
     ),
     Guard("crates/economy/src/lumber_camp_tests/tool_inputs.rs", "economy.core", ("assets/game/",)),
-    Guard("crates/economy-opening/src/lumber_camp_tests.rs", "economy.core", ("assets/game/",)),
+    Guard("crates/economy-opening/src/fixtures/lumber_camps.rs", "economy.core", ("assets/game/",)),
     Guard("crates/economy/src/ore_claims.rs", "economy.core", ("assets/game/economy.toml",)),
     Guard("crates/economy/src/ore_claims/tests.rs", "economy.core", ("assets/game/economy.toml",)),
     Guard(
@@ -686,6 +686,17 @@ GUARDS_CORE: tuple[Guard, ...] = (
             "daily_food",
             "opening_jobs",
         )
+    ),
+    # CK-927: workshops, and their upkeep beside a second way to reckon it, start from the shipped rules.
+    Guard(
+        "crates/economy-production/src/lower_tests/stone_iron.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy-world/tests/production_steps/upkeep_parity.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
     ),
     # CK-926: the orders for comforts of the homes start from the shipped rules.
     Guard(

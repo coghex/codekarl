@@ -13,7 +13,7 @@ fn ck778_structural_tools_take_iron_first_and_the_rest_from_the_ground() {
     let iron = crate::fixtures::good(&rules, "iron_tools");
     let prices = place.prices_milli.clone();
     let zero = vec![0; rules.goods.len()];
-    let locks = vec![crate::daily_production::HoldSplit::default(); rules.goods.len()];
+    let locks = vec![crate::state_records::HoldSplit::default(); rules.goods.len()];
     let building = &mut place.buildings[farm];
     // What the store holds of stone and wood is never a tool.
     building.stock[stone] = 1;

@@ -223,6 +223,7 @@ impl Good {
 
     /// The kcal that a unit holds, whether or not it can be eaten at an ordinary meal. One of the two is always nothing.
     #[must_use]
+    #[inline]
     pub const fn food_value(&self) -> u64 {
         if self.is_unmilled() {
             self.unmilled_kcal

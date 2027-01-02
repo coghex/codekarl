@@ -202,8 +202,12 @@ fn ck894_the_age_that_a_load_leaves_behind_does_not_take_the_last_bushel() {
         let EconomyState {
             places, contracts, ..
         } = &mut state;
-        ck_economy::internal::spoilage::spoil_place(&case.rules, &mut places[0], contracts)
-            .unwrap();
+        ck_economy_production::internal::spoilage::spoil_place(
+            &case.rules,
+            &mut places[0],
+            contracts,
+        )
+        .unwrap();
         assert_eq!(places[0].pops[0].stock[case.oats], 1);
     }
 }

@@ -3,71 +3,9 @@
 use super::*;
 pub(super) use crate::fixtures::level_farms::boiler_farm as farm;
 use crate::fuel::after_homes;
+use ck_economy_production::fixtures::boilers::named;
 
 const YEAR: u16 = 768;
-
-fn named(rules: &Rules, id: &str) -> usize {
-    rules.goods.iter().position(|good| good.id == id).unwrap()
-}
-
-/// The tallow of twelve months, in units, on the answer that `place` gives today.
-fn a_year(rules: &Rules, place: &PlaceState) -> Fraction {
-    let prices = &place.prices_milli;
-    let asked = after_homes::asked(rules, place, 0, YEAR, prices).unwrap();
-    let building = asked.as_ref().unwrap_or(&place.buildings[0]);
-    let kind = rules
-        .buildings
-        .iter()
-        .find(|kind| kind.id == "farm")
-        .unwrap();
-    let context = LookUpkeep {
-        place,
-        quality: &crate::FarmlandQuality::uniform(1000),
-        reserved: &vec![0; rules.goods.len()],
-        spare: &[],
-        salting: None,
-    };
-    let run = || {
-        current_joint_projection(rules, building, kind, YEAR, 9, prices, &context)
-            .unwrap()
-            .output[named(rules, "tallow")]
-        .clone()
-    };
-    // A second run starts from the same allowance.
-    let made = run();
-    assert_eq!(made, run());
-    made
-}
-
-#[test]
-fn ck809_one_free_load_fires_no_more_than_its_batches_in_a_year() {
-    let (rules, place) = farm(&["bone_boiling"], 1);
-    let made = a_year(&rules, &place);
-    // 1,000 thousandths of heat at 272 a batch: 3.68 pounds, whatever the bones.
-    assert!(made.cmp(&Fraction::integer(3)).is_gt());
-    assert!(made.cmp(&Fraction::ratio(1000, 272)).is_le());
-}
-
-#[test]
-fn ck809_brushwood_still_to_come_lights_no_boiler() {
-    let (rules, place) = farm(&["mixed_farming", "bone_boiling"], 0);
-    assert_eq!(a_year(&rules, &place), Fraction::integer(0));
-    let (rules, place) = farm(&["mixed_farming", "bone_boiling"], 1);
-    assert!(
-        a_year(&rules, &place)
-            .cmp(&Fraction::ratio(1000, 272))
-            .is_le()
-    );
-}
-
-#[test]
-fn ck809_a_cold_owner_stops_the_boiler_for_the_whole_look() {
-    let (rules, mut place) = farm(&["bone_boiling"], 500);
-    assert!(a_year(&rules, &place).cmp(&Fraction::integer(100)).is_gt());
-    place.pops[0].stock.fill(0);
-    place.pops[0].consumption.hearth_milli = 0;
-    assert_eq!(a_year(&rules, &place), Fraction::integer(0));
-}
 
 /// The best that a look says of boilers in place of the farm's own work, nothing when it weighs none, and whether it takes one.
 pub(super) fn a_first_boiler(rules: &Rules, place: &PlaceState) -> (Fraction, bool) {
@@ -107,25 +45,6 @@ fn ck809_a_first_boiler_needs_fuel_that_is_free_today_and_warm_owners() {
 }
 
 #[test]
-fn ck809_the_boilers_job_is_ranked_by_todays_spare_fuel() {
-    let (rules, mut place) = farm(&["bone_boiling"], 500);
-    let kind = rules.buildings.iter().find(|kind| kind.id == "farm");
-    let month = |place: &PlaceState| {
-        let prices = &place.prices_milli;
-        let mut building = place.buildings[0].clone();
-        let spare = after_homes::weighed(&rules, place, 0, YEAR, prices).unwrap();
-        after_homes::set_weighed(&mut building, spare);
-        crate::recipe::monthly_recipe_values(&rules, kind.unwrap(), &building, 9, 30, prices)
-            .unwrap()
-            .remove(0)
-    };
-    assert!(month(&place) > ExactRatio::ZERO);
-    place.pops[0].consumption.hearth_milli = 0;
-    place.pops[0].stock.fill(0);
-    assert_eq!(month(&place), ExactRatio::ZERO);
-}
-
-#[test]
 fn ck809_a_refused_boiler_is_not_even_weighed() {
     let (rules, mut place) = farm(&["mixed_farming"], 100_000);
     assert!(
@@ -139,60 +58,6 @@ fn ck809_a_refused_boiler_is_not_even_weighed() {
         a_first_boiler(&rules, &place),
         (Fraction::integer(0), false)
     );
-}
-
-/// A year of the farm's work on today's answer.
-fn projected(rules: &Rules, place: &PlaceState) -> JointProjection {
-    let prices = &place.prices_milli;
-    let asked = after_homes::asked(rules, place, 0, YEAR, prices).unwrap();
-    let building = asked.as_ref().unwrap_or(&place.buildings[0]);
-    let kind = rules.buildings.iter().find(|kind| kind.id == "farm");
-    let context = LookUpkeep {
-        place,
-        quality: &crate::FarmlandQuality::uniform(1000),
-        reserved: &vec![0; rules.goods.len()],
-        spare: &[],
-        salting: None,
-    };
-    current_joint_projection(rules, building, kind.unwrap(), YEAR, 9, prices, &context).unwrap()
-}
-
-#[test]
-fn ck809_a_look_pays_for_the_wood_burnt_and_not_for_the_load_opened() {
-    let (rules, mut whole) = farm(&["bone_boiling"], 1);
-    // One batch and no more: twenty pounds of bone.
-    whole.buildings[0].stock[named(&rules, "bone")] = 20;
-    let mut open = whole.clone();
-    open.buildings[0].stock[named(&rules, "hardwood")] = 0;
-    open.buildings[0]
-        .recipe_state
-        .pantry_milli
-        .insert("hardwood".to_owned(), 1000);
-    let price = |place: &PlaceState, id: &str| u128::from(place.prices_milli[named(&rules, id)]);
-    let mut bare = whole.clone();
-    bare.buildings[0].stock[named(&rules, "bone")] = 0;
-    let upkeep = projected(&rules, &bare).debit;
-    for place in [&whole, &open] {
-        let year = projected(&rules, place);
-        assert_eq!(year.output[named(&rules, "tallow")], Fraction::integer(1));
-        let bone = Fraction::integer(20 * price(place, "bone"));
-        let wood = Fraction::ratio(272 * price(place, "hardwood"), 1000);
-        assert_eq!(year.debit.saturating_sub(&upkeep), bone.add(&wood));
-        assert_eq!(year.burnt_heat, Fraction::ratio(272, 1000));
-        // The load that it opens is not among the goods that the building uses, for its heat is counted already.
-        assert_eq!(year.used[named(&rules, "hardwood")], 0);
-    }
-    // Dear wood turns the batch into a loss, opened before or not.
-    let gain = |place: &PlaceState| {
-        let year = projected(&rules, place);
-        let made = Fraction::integer(price(place, "tallow"));
-        SignedFraction::difference(&made, &year.debit.saturating_sub(&upkeep)).positive()
-    };
-    assert!(gain(&whole) && gain(&open));
-    for place in [&mut whole, &mut open] {
-        place.prices_milli[named(&rules, "hardwood")] *= 5;
-    }
-    assert!(!gain(&whole) && !gain(&open));
 }
 
 #[test]
