@@ -16,6 +16,7 @@ import subprocess
 import sys
 import textwrap
 import time
+import tomllib
 import unittest
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
@@ -26,8 +27,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pipeline
 import procfix
 import test_batch
-from gate import batch, cli, docsqueue, lease, locks, owned, pointer, procscan
+from gate import batch, cli, docsqueue, lease, locks, meta, owned, pointer, procscan
 from gate import gc as collector
+from gate.records import load_manifest
 from test_lease import (
     BOUND,
     TOOLS,
@@ -39,6 +41,7 @@ from test_lease import (
 )
 
 DAY = 24 * 3600 * 10**9
+PIJUL_HASH_WIDTH = 53
 
 
 def digest(path: Path) -> str:
@@ -1083,6 +1086,384 @@ class Workers(GcFixture):
         self.assertIn("CANDIDATE", output.getvalue())
         self.assertIn("moved to trash/", output.getvalue())
 
+    def built_copy(
+        self,
+        name: str,
+        origin: Path,
+        patches: tuple[str, ...],
+        *,
+        idle_minutes: int = 0,
+        capable: bool = True,
+    ) -> Path:
+        worker = self.worker(name)
+        (worker / ".pijul/config.toml").write_text(f"default_remote = {json.dumps(str(origin))}\n")
+        self.patches(worker, *patches)
+        if capable:
+            (worker / "tools").mkdir()
+            (worker / "tools/ck").write_bytes(collector.CARGO_LEASE_MARKER + b"\n")
+        target = worker / "target"
+        when = time.time() - idle_minutes * 60
+        for path in (target, *target.rglob("*")):
+            os.utime(path, (when, when))
+        return worker
+
+    @staticmethod
+    def patches(repo: Path, *hashes: str) -> None:
+        for digest in hashes:
+            entry = repo / ".pijul/changes" / digest[:2] / f"{digest[2:]}.change"
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            entry.touch()
+
+    def accepted_patches(self, *hashes: str) -> None:
+        path = self.pipe / "accepted-v2.json"
+        state = json.loads(path.read_bytes())
+        state["fingerprint"]["hashes"] = list(hashes)
+        path.write_bytes(pointer.canonical(state))
+        self.patches(self.current, *hashes)
+
+    def manifest(self, name: str, patch: str, base: str) -> None:
+        queue = self.pipe / "queue"
+        queue.mkdir(exist_ok=True)
+        (queue / f"{name}.json").write_text(
+            json.dumps(
+                {
+                    "schema": 2,
+                    "id": name,
+                    "repo": str(self.pipe / "submissions" / name),
+                    "spec": "fixture",
+                    "hashes": [patch],
+                    "files": ["src/main.rs"],
+                    "fingerprint": {"hashes": [base, patch], "files": {}},
+                    "issues": [],
+                    "provenance": {patch: None},
+                    "authors": [],
+                    "base": {"fingerprint_sha256": "a", "pointer_sha256": "b"},
+                    "supersedes": [],
+                }
+            )
+        )
+
+    def test_finished_accepted_copy_and_legacy_windows(self) -> None:
+        base, patch = "A" * PIJUL_HASH_WIDTH, "B" * PIJUL_HASH_WIDTH
+        origin = self.old("docs", 1, target=False)
+        self.patches(origin, base)
+        self.accepted_patches(base, patch)
+        immediate = self.built_copy("finished", origin, (base, patch))
+        before = snapshot(immediate / "src", immediate / ".pijul")
+        fresh = self.built_copy("fresh", self.current, (base, patch))
+        recent = self.built_copy("recent", self.current, (base, patch), idle_minutes=59)
+        self.built_copy("old", self.current, (base, patch), idle_minutes=61)
+        for minutes in (0, 120, 361):
+            self.built_copy(
+                f"legacy-{minutes}", origin, (base, patch), idle_minutes=minutes, capable=False
+            )
+        report = self.dry()
+        for name in ("finished", "old", "legacy-361"):
+            self.assertTrue(self.line(report, f"{name}/target").startswith("CANDIDATE"))
+        self.assertIn("one-hour idle window", self.line(report, "recent/target"))
+        self.assertIn("six-hour idle window", self.line(report, "legacy-120/target"))
+        self.apply()
+        for name in ("finished", "old", "legacy-361"):
+            self.assertFalse((self.pipe / "workers" / name / "target").exists())
+        for path in (
+            fresh / "target",
+            recent / "target",
+            self.pipe / "workers/legacy-0/target",
+            self.pipe / "workers/legacy-120/target",
+        ):
+            self.assertTrue(path.exists(), path)
+        self.assertEqual(snapshot(immediate / "src", immediate / ".pijul"), before)
+
+    def test_dead_submissions_use_configured_events_and_protect_live_or_new_patches(self) -> None:
+        base, withdrawn, superseded, shared, new = (
+            "A" * PIJUL_HASH_WIDTH,
+            "B" * PIJUL_HASH_WIDTH,
+            "C" * PIJUL_HASH_WIDTH,
+            "D" * PIJUL_HASH_WIDTH,
+            "E" * PIJUL_HASH_WIDTH,
+        )
+        self.accepted_patches(base)
+        alternate = self.base / "configured-meta"
+        events = alternate / "events"
+        events.mkdir(parents=True)
+        (alternate / ".lock").touch()
+        (self.pipe / "gate.json").write_text(json.dumps({"meta_repo": str(alternate)}))
+        for name, digest, kind in (
+            ("w", withdrawn, "withdrawn"),
+            ("s", superseded, "supersession"),
+            ("w-shared", shared, "withdrawn"),
+        ):
+            self.manifest(name, digest, base)
+            (events / f"{name}.json").write_text(
+                json.dumps({"kind": kind, "submission": name, "by": "replacement"})
+            )
+        self.manifest("live-shared", shared, base)
+        removed_origin = self.checkpoints / "collected"
+        old = self.built_copy("withdrawn", self.current, (base, withdrawn))
+        replaced = self.built_copy("superseded", removed_origin, (base, superseded))
+        live = self.built_copy("shared-live", self.current, (base, shared))
+        newer = self.built_copy("newer", self.current, (base, withdrawn, new))
+        unreadable = self.built_copy("bad-config", self.current, (base, withdrawn))
+        (unreadable / ".pijul/config.toml").write_text("[unparseable")
+        spy = self.no_spawn()
+        with (
+            mock.patch.object(procscan, "open_paths", return_value={}),
+            mock.patch.object(
+                procscan, "open_paths_with_parents", return_value=self.recheck_scan()
+            ),
+            mock.patch.object(
+                meta.Store,
+                "read_events",
+                autospec=True,
+                side_effect=meta.Store.read_events,
+            ) as read_events,
+            mock.patch.object(collector, "load_manifest", wraps=load_manifest) as read_manifest,
+        ):
+            self.apply()
+        read_events.assert_called_once()
+        self.assertEqual(read_manifest.call_count, 4)
+        spy.assert_not_called()
+        self.assertFalse((old / "target").exists())
+        self.assertFalse((replaced / "target").exists())
+        for worker in (live, newer, unreadable):
+            self.assertTrue((worker / "target").exists())
+
+    def test_short_windows_recheck_capability_and_finished_patches(self) -> None:
+        base, patch = "A" * PIJUL_HASH_WIDTH, "B" * PIJUL_HASH_WIDTH
+        origin = self.old("docs", 1, target=False)
+        self.patches(origin, base)
+        self.accepted_patches(base, patch)
+        quick = self.built_copy("short-idle", self.current, (base, patch), idle_minutes=61)
+        finished = self.built_copy("new-patch", origin, (base, patch))
+        launcher = quick / "tools/ck"
+        external = self.base / "launcher"
+        external.write_bytes(collector.CARGO_LEASE_MARKER + b"\n")
+
+        def hook(stage: str) -> None:
+            if stage == "planned":
+                launcher.unlink()
+                launcher.symlink_to(external)
+                self.patches(finished, "C" * PIJUL_HASH_WIDTH)
+
+        with mock.patch.object(collector, "HOOK", hook):
+            report = self.apply()
+        self.assertIn("finished-copy eligibility changed", report)
+        self.assertIn("was modified within the six-hour idle window", report)
+        self.assertTrue((quick / "target").exists())
+        self.assertTrue((finished / "target").exists())
+
+    def test_measurements_and_trash_removal_leave_gate_locks_free(self) -> None:
+        self.worker()
+        (self.pipe / "trash/1-checkpoint-old").mkdir(parents=True)
+        paths = (self.pipe / "state.lock", self.meta / ".lock")
+
+        def unlocked(function: Callable[..., object]) -> Callable[..., object]:
+            def check(*args: object, **kwargs: object) -> object:
+                for path in paths:
+                    with path.open("rb") as file:
+                        fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return function(*args, **kwargs)
+
+            return check
+
+        with contextlib.ExitStack() as stack:
+            probes = [
+                stack.enter_context(
+                    mock.patch.object(module, name, side_effect=unlocked(getattr(module, name)))
+                )
+                for module, name in (
+                    (collector, "tree_size"),
+                    (collector, "latest_mtime"),
+                    (procscan, "open_paths"),
+                    (procscan, "open_paths_with_parents"),
+                    (collector, "delete_trash"),
+                    (collector, "_copy_changes"),
+                    (collector, "_worker_records"),
+                )
+            ]
+            self.built_copy("lease", self.current, (), idle_minutes=61)
+            self.patches(self.current, "A" * PIJUL_HASH_WIDTH)
+            self.dry()
+            self.apply()
+        self.assertTrue(all(probe.called for probe in probes))
+
+    def test_recovery_after_initial_authorization_stops_later_renames(self) -> None:
+        for days in (60, 61, 62):
+            self.old("docs", days)
+        checkpoint = self.old("docs", 63)
+        for scope in ("all", "workers"):
+            with self.subTest(scope=scope):
+                suffix = f"{scope}-recovery"
+                worker = self.worker(suffix)
+                leftover = self.pipe / f"trash/1-target-{suffix}"
+                leftover.mkdir(parents=True)
+                active = self.batch(suffix)
+                before = collector.delete_trash
+
+                def interrupted(
+                    trash: Path,
+                    *,
+                    only: set[str] | None = None,
+                    before: Callable[..., list[str]] = before,
+                    leftover: Path = leftover,
+                    active: Path = active,
+                ) -> list[str]:
+                    lines = before(trash, only=only)
+                    if only and leftover.name in only:
+                        (active / "publishing.json").write_text("{}")
+                        (trash / leftover.name.replace("1-target-", "2-target-", 1)).mkdir()
+                    return lines
+
+                with (
+                    mock.patch.object(collector, "delete_trash", side_effect=interrupted),
+                    self.assertRaisesRegex(RuntimeError, "gc --apply stopped"),
+                ):
+                    collector._apply(self.hub, meta.Store(self.hub), scope=scope)
+                self.assertFalse(leftover.exists())
+                self.assertTrue((self.pipe / f"trash/2-target-{suffix}").exists())
+                self.assertTrue((worker / "target").exists())
+                self.assertTrue((checkpoint / "target").exists())
+                (active / "publishing.json").unlink()
+
+    def test_a_queue_update_retries_once_with_fresh_eligibility(self) -> None:
+        base, patch = "A" * PIJUL_HASH_WIDTH, "B" * PIJUL_HASH_WIDTH
+        self.accepted_patches(base)
+        self.manifest("withdrawn", patch, base)
+        events = self.meta / "events"
+        events.mkdir()
+        (events / "withdrawn.json").write_text(
+            json.dumps({"kind": "withdrawn", "submission": "withdrawn"})
+        )
+        formerly_finished = self.built_copy("first", self.current, (base, patch))
+        idle = self.worker("second")
+        changed = False
+
+        def new_submission(stage: str) -> None:
+            nonlocal changed
+            if stage == "worker-planned" and not changed:
+                self.manifest("live", patch, base)
+                changed = True
+
+        output = io.StringIO()
+        with (
+            mock.patch.object(collector, "HOOK", new_submission),
+            mock.patch.object(
+                collector.WorkerSnapshot, "read", wraps=collector.WorkerSnapshot.read
+            ) as reads,
+            contextlib.redirect_stdout(output),
+        ):
+            collector._apply(self.hub, meta.Store(self.hub), scope="workers")
+        self.assertIn("taking one fresh snapshot", output.getvalue())
+        self.assertEqual(reads.call_count, 2)
+        self.assertTrue((formerly_finished / "target").exists())
+        self.assertFalse((idle / "target").exists())
+
+    def test_unlocked_worker_records_are_ignored_if_events_change_before_confirmation(
+        self,
+    ) -> None:
+        base, patch = "A" * PIJUL_HASH_WIDTH, "B" * PIJUL_HASH_WIDTH
+        self.accepted_patches(base)
+        self.manifest("live", patch, base)
+        events = self.meta / "events"
+        events.mkdir()
+        withdrawn = events / "withdrawn.json"
+        withdrawn.write_text(json.dumps({"kind": "withdrawn", "submission": "live"}))
+        worker = self.built_copy("fresh", self.current, (base, patch))
+
+        def new_metadata(stage: str) -> None:
+            if stage == "locked":
+                withdrawn.unlink()
+
+        with mock.patch.object(collector, "HOOK", new_metadata):
+            self.apply()
+        self.assertTrue((worker / "target").exists())
+
+    def test_worker_rename_skips_when_a_gate_lock_is_busy(self) -> None:
+        worker = self.worker()
+        with (self.pipe / "state.lock").open("rb") as holder:
+
+            def hook(stage: str) -> None:
+                if stage == "worker-planned":
+                    fcntl.flock(holder.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            with mock.patch.object(collector, "HOOK", hook):
+                report = self.apply()
+        self.assertIn("kept: gate locks busy at rename boundary", report)
+        self.assertTrue((worker / "target").exists())
+
+    def test_worker_only_automatic_collection_keeps_checkpoint(self) -> None:
+        for days in (60, 61, 62):
+            self.old("docs", days)
+        checkpoint = self.old("docs", 63)
+        worker = self.worker()
+        self.assertEqual(collector.automatic(self.hub, self.current / "tools", scope="workers"), 0)
+        self.assertTrue((checkpoint / "target").exists())
+        self.assertFalse((worker / "target").exists())
+
+    def test_cargo_paths_inherit_worker_lease_at_rename(self) -> None:
+        root = self.worker()
+        copy_tools(root)
+        launcher = root / "tools/ck"
+        (root / ".ck-hub").write_text(str(self.hub))
+        bin_dir = self.base / "bin"
+        bin_dir.mkdir()
+        launcher.write_text(
+            launcher.read_text().replace("/opt/homebrew/opt/rustup/bin", str(bin_dir))
+        )
+        signing = self.hub / ".tools/signing"
+        signing.mkdir(parents=True)
+        subprocess.run(
+            ["ssh-keygen", "-qt", "ed25519", "-N", "", "-f", str(signing / "ed25519")],
+            check=True,
+        )
+        ready, stop = self.base / "cargo-ready", self.base / "cargo-stop"
+        cargo = bin_dir / "cargo"
+        cargo.write_text(
+            f"#!{sys.executable}\n"
+            + textwrap.dedent(f"""
+            import sys, time
+            from pathlib import Path
+            sys.path.insert(0, {str(root / "tools")!r})
+            from gate import lease
+            assert any(path == Path({str(root)!r}) for _, path in lease.held())
+            Path({str(ready)!r}).touch()
+            while not Path({str(stop)!r}).exists():
+                time.sleep(0.01)
+        """)
+        )
+        cargo.chmod(0o755)
+        link = self.base / "worker-link"
+        link.symlink_to(root)
+        with self.assertRaises(lease.LeaseUnavailable):
+            lease.acquire(link)
+
+        for command in ("build", "test"):
+            with self.subTest(command=command):
+                processes: list[subprocess.Popen[bytes]] = []
+
+                def start(
+                    stage: str,
+                    command: str = command,
+                    processes: list[subprocess.Popen[bytes]] = processes,
+                ) -> None:
+                    if stage == "worker-planned":
+                        processes.append(
+                            self.child(
+                                f"import os, sys; os.execv(sys.executable, "
+                                f"[sys.executable, {str(launcher)!r}, 'cargo', {command!r}])"
+                            )
+                        )
+                        wait_until(ready.exists, "Cargo to inherit the worker lease")
+
+                with mock.patch.object(collector, "HOOK", start):
+                    report = self.apply()
+                self.assertIn(f"{root}/target: in use", report)
+                self.assertTrue((root / "target").exists())
+                stop.touch()
+                self.assertEqual(processes[0].wait(timeout=BOUND), 0)
+                ready.unlink()
+                stop.unlink()
+
     @procfix.real_process
     def test_07_real_process_scan_collects_an_idle_worker_target(self) -> None:
         worker = self.worker()
@@ -1366,6 +1747,28 @@ class AfterCollection(test_batch.BatchGateSpecification):
         ):
             collector.command(self.hub, apply=True)
         return buffer.getvalue()
+
+    def test_real_pijul_names_and_a_fresh_synced_copy(self) -> None:
+        old_base = Path(pointer.read_pointer(self.hub)["repo"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.run(self.base, self.hub, ["worker", "origin"]), 0)
+        worker = self.hub / ".pipeline/workers/origin"
+        original = pipeline.hashes(worker)
+        self.assertTrue(original)
+        self.assertTrue(all(len(change) == PIJUL_HASH_WIDTH for change in original))
+        self.assertEqual(collector._copy_changes(worker), original)
+
+        self.queue_docs("origin-advance", {"README.md": "An accepted update.\n"})
+        state = pointer.read_pointer(self.hub)
+        accepted = set(state["fingerprint"]["hashes"])
+        self.assertTrue(original < accepted)
+        self.assertNotEqual(Path(state["repo"]), old_base)
+        docsqueue.sync(worker, self.hub)
+        self.assertEqual(collector._copy_changes(worker), accepted)
+        config = tomllib.loads((worker / ".pijul/config.toml").read_text())
+        self.assertEqual(config["default_remote"], state["repo"])
+        records = collector.WorkerRecords(accepted)
+        self.assertFalse(records.finished(worker, self.hub / ".pipeline/checkpoints"))
 
     def test_01_every_flow_still_works_after_a_full_apply(self) -> None:
         first_manager, first = self.published_batch("one")

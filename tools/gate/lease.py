@@ -50,7 +50,7 @@ def acquire(path: Path | str, wait: float = WAIT) -> int:
     directory (a rename keeps the inode; a replacement does not)."""
     path = Path(path)
     try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except OSError as error:
         raise LeaseUnavailable(f"cannot open {path}: {error.strerror}") from error
     try:
@@ -66,7 +66,7 @@ def acquire(path: Path | str, wait: float = WAIT) -> int:
                     ) from None
                 time.sleep(POLL)
         try:
-            current = path.stat()
+            current = path.stat(follow_symlinks=False)
         except OSError as error:
             raise LeaseUnavailable(f"{path} disappeared: {error.strerror}") from error
         opened = os.fstat(descriptor)

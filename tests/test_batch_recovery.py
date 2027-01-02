@@ -333,13 +333,13 @@ class BatchGateRecovery(BatchGateBase):
         self.assertIn("hook ran", (self.hub / postpublish.LOG).read_text())
         self.assertEqual(pointer.read_pointer(self.hub)["submissions"], ["hooked"])
 
-    def test_ck176_01_gc_starts_only_after_a_command_advances_the_pointer(self) -> None:
+    def test_ck176_01_full_gc_starts_after_a_command_advances_the_pointer(self) -> None:
         self.gc_starts.clear()
         expected_tools = Path(postpublish.__file__).resolve().parent.parent
         bid = self.approved("automatic-gc")
 
-        def assert_locks_released(hub: Path, tools: Path) -> None:
-            self.assertEqual((hub, tools), (self.hub, expected_tools))
+        def assert_locks_released(hub: Path, tools: Path, scope: str) -> None:
+            self.assertEqual((hub, tools, scope), (self.hub, expected_tools, "all"))
             with (
                 locks.ci(hub, blocking=False),
                 locks.state(hub, quiet=True),
@@ -351,7 +351,7 @@ class BatchGateRecovery(BatchGateBase):
             postpublish, "_start_gc", side_effect=assert_locks_released
         ) as started:
             self.assertEqual(self.ck("batch", "publish", bid), 0)
-        started.assert_called_once_with(self.hub, expected_tools)
+        started.assert_called_once_with(self.hub, expected_tools, "all")
         self.assertEqual(self.gc_starts, [])
 
     def test_ck176_02_automatic_gc_is_detached_with_a_maintenance_log(self) -> None:
@@ -363,11 +363,11 @@ class BatchGateRecovery(BatchGateBase):
             log_inodes.append(os.fstat(stdout.fileno()).st_ino)
 
         with mock.patch.object(postpublish, "_spawn", side_effect=verify_log_descriptor) as spawn:
-            self.real_gc_start(self.hub, tools)
+            self.real_gc_start(self.hub, tools, "all")
         (command,) = spawn.call_args.args
         options = spawn.call_args.kwargs
         self.assertIn("gate.gc import automatic", command[3])
-        self.assertEqual(command[-2:], [str(tools), str(self.hub)])
+        self.assertEqual(command[-3:], [str(tools), str(self.hub), "all"])
         self.assertEqual(options["cwd"], self.hub)
         self.assertEqual(log_inodes, [(self.hub / postpublish.GC_LOG).stat().st_ino])
         self.assertIs(options["stderr"], subprocess.STDOUT)
@@ -375,6 +375,47 @@ class BatchGateRecovery(BatchGateBase):
         self.assertTrue(options["start_new_session"])
         self.assertNotIn("CK_LEASE_FDS", options["env"])
         self.assertNotIn("CK_CI_LOCK_FD", options["env"])
+
+    def test_ck932_worker_and_withdraw_start_only_worker_gc_when_successful(self) -> None:
+        calls = self.install_hook()
+        tools = Path(postpublish.__file__).resolve().parent.parent
+
+        def unlocked(hub: Path, invoked_tools: Path, scope: str) -> None:
+            self.assertEqual((hub, invoked_tools, scope), (self.hub, tools, "workers"))
+            with (
+                locks.acquire(locks.state_path(hub), "state", blocking=False),
+                locks.acquire(locks.meta_path(self.store.repo), "meta", blocking=False),
+            ):
+                pass
+
+        with mock.patch.object(postpublish, "_start_gc", side_effect=unlocked) as started:
+            self.assertEqual(self.ck("worker", "cleanup"), 0)
+            self.assertEqual(self.ck("withdraw", "fixture", "--reason", "fixture"), 0)
+            with self.assertRaisesRegex(RuntimeError, "Worker already exists"):
+                self.ck("worker", "cleanup")
+        self.assertEqual(started.call_count, 2)
+        self.assertFalse(calls.exists())
+        with mock.patch.object(postpublish, "_spawn", side_effect=OSError("spawn denied")):
+            errors = io.StringIO()
+            with (
+                contextlib.redirect_stderr(errors),
+                mock.patch.object(postpublish, "_start_gc", self.real_gc_start),
+            ):
+                self.assertEqual(self.ck("worker", "spawn-failure"), 0)
+            self.assertIn("automatic gc not started", errors.getvalue())
+        self.assertFalse(calls.exists())
+
+    def test_ck932_pointer_advance_dominates_a_worker_sweep(self) -> None:
+        calls = self.install_hook()
+        postpublish.begin()
+        postpublish.note_worker_gc()
+        postpublish.note_advance()
+        with self.spawns() as launched:
+            postpublish.after_command(self.hub)
+            postpublish.after_command(self.hub)
+        self.assertEqual(len(launched), 1)
+        self.hook_calls(calls, 1)
+        self.assertEqual([scope for _, _, scope in self.gc_starts], ["all"])
 
     def test_ck152_02_a_docs_capture_and_a_docs_flush_each_run_it_once(self) -> None:
         calls = self.install_hook()

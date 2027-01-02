@@ -12,6 +12,7 @@ as your bound `ck-worker-N`. With no assignment, report readiness and wait.
 Read the task handoff, approved spec, dependencies and local AGENTS.md. Work
 under the [isolated copy and recording rules](~/work/codekarl/skills/references/working-copies.md),
 including the [planned check and test restrictions](~/work/codekarl/skills/references/checks.md).
+Keep one build folder and `tools/ck cargo clean` your old copy on replacement, submission settlement, rest or before tab clear.
 
 Follow the [submission and revision procedure](~/work/codekarl/skills/references/review-gate.md#submission-and-acceptance).
 To hand off the immutable result, report each issue included in the capture,
