@@ -348,7 +348,7 @@ then "you can add a tag for 'herd' too for the cattle, pigs, and sheep herbs and
   | `fertilizer` | manure (also `fuel`) and night soil, of equal worth by the unit (CK-875) |
   | none | herbs, wool, sheepskins, flax |
 
-  A test (`crates/economy/src/lib.rs`, `shipped_goods_have_the_owner_approved_tags`) holds the shipped file to this table.
+  A test (`crates/economy/src/lib/tests/shipped_data.rs`, `shipped_goods_have_the_owner_approved_tags`) holds the shipped file to this table.
 - **Categories:** a good belongs to every category named in its tags. Its optional `supplies` table gives the amount supplied per unit in thousandths; the default is 1,000. A supply must be positive and name one of the good's tags. One hide supplies 8 fabric, and a pound of linen or hemp supplies 1. A whole category need rounds the required good units up; the cheapest full substitute at local prices wins, with ties in goods order. A stock-limited query considers only goods able to fill the whole need. Jobs will define partial and mixed collection separately. No economy system uses the category query yet.
 - **Presentation:** A good's tags are kept in the order written and copied into the place view, where each
   entry of `prices` has them (§3.11). The market filter reads them (`docs/ui-design.md` §3.14).

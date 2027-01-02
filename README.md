@@ -453,6 +453,7 @@ reject changed content.
 | `crates/map` | `ck-map`: map coordinates, camera math, loading and validating the map and scenario files, the reference colours, and the `map-preview` tool |
 | `crates/sim` | `ck-sim`: the calendar, the clock, the tick scheduler, commands, random streams and saves |
 | `crates/economy` | `ck-economy`: the economy's data, starting state and rules, independent of maps, windows, Lua and renderers |
+| `crates/economy-consumption` | `ck-economy-consumption`: what homes eat, burn and wear, their food plans and orders, supper, rent and storehouse fees, and what becomes of the goods of people who move or leave |
 | `crates/economy-contracts` | `ck-economy-contracts`: the contracts between pops, from the offer to the last payment or the settlement of an estate, clientship, and the security that a lord gives |
 | `crates/economy-hiring` | `ck-economy-hiring`: who takes, leaves or loses a job, moves between places, births, ageing, illness and deaths, accidents, and what is lost when a building decays |
 | `crates/economy-market` | `ck-economy-market`: the market of a place, with what its homes order, the exchange at noon and the day's prices |

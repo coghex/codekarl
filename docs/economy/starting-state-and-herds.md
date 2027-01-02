@@ -584,7 +584,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     time a day's looks take, and the opening (its goods, fleets, first looks and the trips it started part way out) separately.
   - **The opening (part F, CK-434; trade spec section 10 with 11b.6 and 11c.5).** A new game opens with trade under way, made
     procedurally at every start (r134): `open_trade` in the application's setup runs
-    `ck_economy::run_opening` after the herds and the people are made and before the first tick. A saved game is never opened again; it
+    `ck_economy_opening::run_opening` after the herds and the people are made and before the first tick. A saved game is never opened again; it
     holds its opening. Every draw is keyed by the seed, the place id, the pop slot and its purpose (`herd_draw`), never a list position.
     The opening's hour is the hour before the first tick, so the engine's own rule that a job started in an hour first moves in the next
     gives a trip that has travelled `k` hours the departure hour `first tick - 1 - k`.
@@ -663,7 +663,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
       morning. A keeper takes it from its own building's store alone. It makes no more than finds room (CK-822), as in play.
     - **The meal of the replayed year is the same mix (CK-793).** A home eats by its
       diet's shares, takes helpings for a need it falls short of, leaves the rest to the keeper, and then takes second helpings, as in play
-      (`economy-design.md`, section 3.9). One reckoning serves both (`food_energy/plate.rs`). In the year before, the plate takes food that keeps
+      (`economy-design.md`, section 3.9). One reckoning serves both (`crates/economy-consumption/src/food_energy/plate.rs`). In the year before, the plate takes food that keeps
       from the stores too. What a second helping puts aside stays in the home's pantry and is eaten first the next day.
       Both years have the last helping too (CK-832). What the hungry ate on a year's last evening is counted at the first spoilage of the
       year after it, or of play. What they left of an opened unit is in the year's books as thrown away.

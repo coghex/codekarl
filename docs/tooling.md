@@ -110,7 +110,7 @@ A group's class covers every command it starts, nested checks included.
   `travel.scale` checks reachability from every place in Ireland, and `methods.year` runs eighteen year-scale tests (CK-509: a
   test that steps 365 or more simulated days of the shipped game, a shipped scenario, the economy soak or a fixture it builds):
   twelve of the `codekarl` library (the yearly method checks, ten years of the shipped game and the soak's years, the shipped
-  scenario's year in the economy and the game, and the fixture years) and six of the `ck-economy` crate (CK-668, CK-676: two
+  scenario's year in the economy and the game, and the fixture years) and six of the `ck-economy-world` crate (CK-668, CK-676: two
   years of the shipped-levels fixture and of the herd fixture, fed and unfed, a year of production with and without category
   labels, and two and five years of switching). These tests carry `#[ignore]` naming `methods.year`, so `rust.app`, `app.long`
   and `economy.core` skip them.
