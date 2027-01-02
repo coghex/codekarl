@@ -1,6 +1,7 @@
 //! Opening market price, carry and funding convergence.
 
 use super::*;
+use ck_economy_consumption::fixtures::{dest_place, home_place};
 
 #[test]
 fn ck477_price_settling_leaves_stocks_and_stops_at_price_and_carry_fixed_points() {

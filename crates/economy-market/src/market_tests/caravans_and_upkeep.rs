@@ -1,6 +1,7 @@
 //! Opening market caravans, upkeep reservations, and return-capacity tests.
 
 use super::*;
+use ck_economy::fixtures::good;
 
 #[test]
 fn ck477_prices_reassign_structural_upkeep_and_repair_without_spending_stock() {

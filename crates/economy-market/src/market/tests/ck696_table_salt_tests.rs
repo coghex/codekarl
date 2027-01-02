@@ -3,9 +3,12 @@
 
 use super::*;
 use crate::budget::Destination;
-use crate::fixtures::{place, rules, set_price, settle_the_rest, target};
+use crate::fixtures::{place, rules, set_price};
 use crate::food_plan::short_of_food;
 use crate::swap_tests::{capacity, small};
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::{settle_the_rest, target};
+use ck_economy_consumption::fixtures::{spare, want};
 
 const SALT: &str = "sea_salt";
 /// The goods of these tests, each at a price of 10.

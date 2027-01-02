@@ -1,88 +1,18 @@
 //! CK-799: a home short of a nutrient orders and pays for the food that has it before the rest.
 
 use super::*;
-use crate::{
-    TasteSnapshot, culture_goods::CultureGood, fixtures::food_lots::farm, food_energy::FULL_STORE,
-    food_lots::HomeFood,
-};
+use crate::fixtures::food_lots::farm;
+use ck_economy_consumption::fixtures::mends::{Home, IODINE, VITAMIN_C};
 
-/// One home of a thousand people at 53 degrees north, whose culture knows every good.
-struct Home {
-    rules: Rules,
-    place: PlaceState,
-    known: Vec<CultureGood>,
-    present: Vec<bool>,
-    latitude_e4: Option<i32>,
+/// What the market asks of a home.
+trait Orders {
+    fn rows(&self) -> Vec<Want>;
+    fn bids(&self) -> Vec<u128>;
+    fn offers(&self) -> Vec<u128>;
+    fn assert_as_before(&self);
 }
 
-impl Home {
-    /// Holds oats for this many days.
-    fn with_oats_for(days: u64) -> Self {
-        Self::of(1, days)
-    }
-
-    /// So many homes, each with oats for this many days. The first is the one asked about.
-    fn of(homes: usize, days: u64) -> Self {
-        let rules = crate::fixtures::shipped();
-        let mut place = crate::fixtures::place(&rules, homes);
-        let burn = crate::food_energy::household_burn(&rules, &place, 0)
-            .unwrap()
-            .total;
-        let oats = crate::fixtures::good(&rules, "oats");
-        for pop in &mut place.pops {
-            pop.stock[oats] = (burn * days).div_ceil(rules.goods[oats].kcal);
-        }
-        let known = CultureGood {
-            known: true,
-            factor_pm: 1000,
-            used_year: 0,
-            wanted_year: 0,
-            arrival: None,
-            comparison: None,
-            skipped_year: None,
-        };
-        Self {
-            known: vec![known; rules.goods.len()],
-            present: vec![true; rules.goods.len()],
-            latitude_e4: Some(530_000),
-            rules,
-            place,
-        }
-    }
-
-    fn short_of(mut self, store: usize) -> Self {
-        self.place.pops[0].consumption.nutrients.units[store] = FULL_STORE / 2;
-        self
-    }
-
-    fn good(&self, id: &str) -> usize {
-        crate::fixtures::good(&self.rules, id)
-    }
-
-    fn holds(mut self, id: &str, units: u64) -> Self {
-        let good = self.good(id);
-        self.place.pops[0].stock[good] = units;
-        self
-    }
-
-    fn read<T>(&self, read: impl FnOnce(&TasteSnapshot<'_>) -> T) -> T {
-        let culture = self.place.pops[0].culture.clone();
-        read(&TasteSnapshot {
-            cultures: &BTreeMap::from([(culture, self.known.clone())]),
-            present: &self.present,
-            latitude_e4: self.latitude_e4,
-        })
-    }
-
-    fn food(&self) -> HomeFood {
-        let prices = &self.place.prices_milli;
-        self.read(|taste| {
-            let food =
-                crate::food_lots::PlaceFood::now(&self.rules, &self.place, prices, Some(taste));
-            food.unwrap().home(0).unwrap().clone()
-        })
-    }
-
+impl Orders for Home {
     fn rows(&self) -> Vec<Want> {
         let prices = &self.place.prices_milli;
         let mut rows = self
@@ -101,33 +31,6 @@ impl Home {
         rows.swap_remove(0)
     }
 
-    /// Every home's diet asks for oats and nothing else, and they may hold any number of them.
-    fn eating_oats(mut self) -> Self {
-        let oats = self.good("oats");
-        self.rules.goods[oats].pop_limit_milli = u32::MAX.into();
-        let diet = BTreeMap::from([("oats".to_owned(), 1000)]);
-        for pop in &self.place.pops {
-            let diets = &mut self.rules.diet_profiles;
-            diets.insert(pop.kind.clone(), diet.clone());
-        }
-        self
-    }
-
-    /// Its culture has never eaten this, and may try it.
-    fn trying(mut self, id: &str) -> Self {
-        let good = self.good(id);
-        self.known[good].known = false;
-        self
-    }
-
-    /// The calories of all that it means to have.
-    fn planned(&self) -> u128 {
-        let goods = self.rules.goods.iter().zip(self.food().targets);
-        goods
-            .map(|(good, units)| units * u128::from(good.kcal))
-            .sum()
-    }
-
     fn bids(&self) -> Vec<u128> {
         let orders = self.read(|taste| {
             crate::daily_market_orders_with_taste(&self.rules, &self.place, Some(taste))
@@ -142,17 +45,6 @@ impl Home {
         orders.unwrap().sell_units
     }
 
-    /// The same home where nobody asks what a body lacks.
-    fn as_before(&self) -> Self {
-        Self {
-            rules: self.rules.clone(),
-            place: self.place.clone(),
-            known: self.known.clone(),
-            present: self.present.clone(),
-            latitude_e4: None,
-        }
-    }
-
     fn assert_as_before(&self) {
         let before = self.as_before();
         assert_eq!(self.food(), before.food());
@@ -160,9 +52,6 @@ impl Home {
         assert_eq!(self.offers(), before.offers());
     }
 }
-
-const VITAMIN_C: usize = 0;
-const IODINE: usize = 3;
 
 #[test]
 fn a_home_with_nothing_lacking_orders_as_before() {
@@ -197,22 +86,6 @@ fn a_home_short_of_food_orders_as_before() {
         .assert_as_before();
     let enough = Home::with_oats_for(20).short_of(VITAMIN_C);
     assert!(!enough.food().mends.is_empty());
-}
-
-#[test]
-fn only_food_that_is_known_and_present_mends() {
-    let vegetables = Home::with_oats_for(40).good("vegetables");
-    let mends = |home: &Home| {
-        let mends = home.food().mends;
-        mends.iter().any(|mend| mend.good == vegetables)
-    };
-    let mut unknown = Home::with_oats_for(40).short_of(VITAMIN_C);
-    assert!(mends(&unknown));
-    unknown.known[vegetables].known = false;
-    assert!(!mends(&unknown));
-    let mut absent = Home::with_oats_for(40).short_of(VITAMIN_C);
-    absent.present[vegetables] = false;
-    assert!(!mends(&absent));
 }
 
 #[test]
@@ -339,21 +212,6 @@ fn a_home_that_tries_a_food_mends_as_others_do() {
         });
         assert_eq!(home.bids()[vegetables], paid.map(|row| row.funded).sum());
     }
-}
-
-#[test]
-fn a_mend_leaves_the_calories_of_the_plan_as_they_are() {
-    let home = Home::with_oats_for(40).eating_oats().short_of(VITAMIN_C);
-    let today = home.as_before().planned();
-    let food = home.food();
-    // Whole units round up: one of oats today, and one now.
-    let oats = u128::from(home.rules.goods[home.good("oats")].kcal);
-    assert!(home.planned().abs_diff(today) <= oats);
-    let first = food.mends.iter().map(|mend| {
-        let kcal = home.rules.goods[mend.good].kcal;
-        mend.units * u128::from(kcal)
-    });
-    assert!(first.sum::<u128>() > oats);
 }
 
 #[test]

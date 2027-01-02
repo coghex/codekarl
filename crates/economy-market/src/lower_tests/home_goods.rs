@@ -1,10 +1,10 @@
 //! What a home gives out of its store and its accounts (CK-831).
 
-use crate::{fixtures::home_stores::Case, swap::Exchange};
+use crate::swap::Exchange;
 
 #[test]
 fn what_a_home_supplies_to_its_workshops_leaves_its_accounts_alone() {
-    let case = Case::new();
+    let case = ck_economy_consumption::fixtures::home_stores::Case::new();
     let exchange = Exchange {
         rules: &case.rules,
         estate_locks: Some(&case.locks),

@@ -1,6 +1,11 @@
 //! Hunger thresholds, funded clothing and fuel exchange.
 
 use super::*;
+use crate::fixtures::fuel_market::fuel_fixture;
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::settle_the_rest;
+use ck_economy_consumption::fixtures::spare;
+use ck_economy_consumption::fixtures::want;
 
 // ---------------------------------------------------------------- the exchange: order, turns and wants
 
@@ -236,38 +241,6 @@ fn fuel_for_oats_moves_whole_loads_and_leaves_hearth_untouched() {
     );
 }
 
-/// Each pop has enough food, no fuel above its hearth target, and the starter has oats to exchange.
-fn fuel_fixture(pops: usize) -> (Rules, PlaceState, u64) {
-    let mut rules = rules();
-    let wool_index = good(&rules, "wool");
-    rules.goods[wool_index].stacked_outside = true;
-    let mut place = place(&rules, pops);
-    small(&mut place, 10);
-    for kind in &mut rules.pop_types {
-        kind.fuel_need_milli_day = 2;
-    }
-    capacity(&mut rules, &mut place, PEASANT, 10_000_000);
-    for pop in 0..pops {
-        for id in ["oats", "barley", "white_fish", "honey"] {
-            spare(&rules, &mut place, pop, id, 0);
-        }
-        let target = fuel::fuel_year_target(&rules, &place, &place.pops[pop]).unwrap();
-        place.pops[pop].consumption.hearth_milli = u64::try_from(target).unwrap();
-    }
-    spare(&rules, &mut place, PEASANT, "oats", 50);
-    spare(&rules, &mut place, PEASANT, "wool", 1000);
-    for pop in 1..pops {
-        want(&rules, &mut place, pop, "oats", 30);
-        // An offered fuel load funds a bounded order; extra stock isolates fuel routing from the order budget.
-        spare(&rules, &mut place, pop, "wool", 1000);
-    }
-    set_price(&rules, &mut place, "oats", 10);
-    set_price(&rules, &mut place, "peat", 60);
-    set_price(&rules, &mut place, "hardwood", 100);
-    let target = place.pops[PEASANT].consumption.hearth_milli;
-    (rules, place, target)
-}
-
 #[test]
 fn a_partner_can_spare_only_the_whole_load_that_preserves_its_fuel_target() {
     let (rules, mut place, target) = fuel_fixture(2);
@@ -439,84 +412,6 @@ fn full_store_takes_fuel_up_to_its_limit_and_capacity_counts_load_volume() {
         assert_eq!(place.pops[PEASANT].stock[oats] < before, expected > 0);
         assert_eq!(place.pops[PEASANT].consumption.hearth_milli, 0);
         assert_eq!(target, 7_300);
-    }
-}
-
-#[test]
-fn a_month_without_fuel_offers_preserves_the_nonfuel_day() {
-    let (rules, mut place, _) = fuel_fixture(2);
-    place.prices_milli = rules
-        .goods
-        .iter()
-        .map(|good| good.base_price * 1000)
-        .collect();
-    for pop in &mut place.pops {
-        pop.consumption.hearth_milli = 0;
-    }
-    let mut without_fuel_trade = rules.clone();
-    let fuel_goods: Vec<_> = ["hardwood", "peat"]
-        .into_iter()
-        .map(|id| good(&rules, id))
-        .collect();
-    for &good in &fuel_goods {
-        without_fuel_trade.goods[good]
-            .tags
-            .retain(|tag| tag != "fuel");
-    }
-    let mut actual = EconomyState {
-        supper: SupperState::default(),
-        contracts: contracts::ContractBook::default(),
-        culture_goods: BTreeMap::new(),
-        culture_samples: BTreeMap::new(),
-        waters: Waters::default(),
-        next_pop_serial: 1,
-        provisional_opening: false,
-        opening_peasant_reservations: OpeningPeasantReservations::default(),
-        places: vec![place],
-        trade: TradeCounters::default(),
-    };
-    let mut reference = actual.clone();
-    for day in 2..=31 {
-        let date = on(1, day);
-        for state in [&mut actual, &mut reference] {
-            update_daily_prices(&rules, state).unwrap();
-        }
-        // Both see exactly the same orders and consumption; the reference exchange
-        // treats the absent fuel goods as ordinary goods with no target or stock.
-        swap::run_daily_swaps(&rules, &mut actual).unwrap();
-        swap::run_daily_swaps(&without_fuel_trade, &mut reference).unwrap();
-        for state in [&mut actual, &mut reference] {
-            let prices: Vec<_> = state
-                .places
-                .iter()
-                .map(|p| p.prices_milli.clone())
-                .collect();
-            run_daily_consumption_at_prices(
-                &rules,
-                state,
-                date,
-                &prices,
-                &BTreeMap::new(),
-                &BTreeMap::new(),
-                &BTreeMap::new(),
-                None,
-            )
-            .unwrap();
-        }
-        let (a, b) = (&actual.places[0], &reference.places[0]);
-        assert_eq!(a.pops, b.pops, "day {day}");
-        assert_eq!(a.buildings, b.buildings, "day {day}");
-        for i in 0..rules.goods.len() {
-            if fuel_goods.contains(&i) {
-                assert_eq!(
-                    a.pops.iter().map(|p| p.stock[i]).sum::<u64>(),
-                    0,
-                    "day {day}"
-                );
-            } else {
-                assert_eq!(a.prices_milli[i], b.prices_milli[i], "day {day}, good {i}");
-            }
-        }
     }
 }
 

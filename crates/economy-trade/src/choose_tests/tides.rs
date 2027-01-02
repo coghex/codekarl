@@ -1,6 +1,7 @@
 //! Tidal waits, supplies and converging boundaries.
 
 use super::*;
+use ck_economy_consumption::fixtures::{dest_place, home_place};
 
 /// A tidal stretch of no length whose planned wait, the worst the tide can give (CK-493 rule 6), is `wait` hours.
 fn strand(wait: u64) -> Leg {
@@ -59,13 +60,25 @@ fn the_worst_wait_of_a_tidal_stretch_is_packed_as_supplies_and_wear_in_both_dire
             out.len(),
             back.last().map(|leg| leg.fixed.clone())
         );
-        let mut home = fixtures::home_place_for_good(&rules, "home", "cured_fish", 40, 40);
+        let mut home = ck_economy_consumption::fixtures::home_place_for_good(
+            &rules,
+            "home",
+            "cured_fish",
+            40,
+            40,
+        );
         // The peasant holds the cart's wear goods the longer trips need.
         let wear_good = good(&rules, &rules.vehicles[0].wear.good);
         home.pops[PEASANT].stock[wear_good] += 1000;
         let mut state = world(vec![
             home,
-            fixtures::dest_place_for_good(&rules, "dest", "cured_fish", 100, 100),
+            ck_economy_consumption::fixtures::dest_place_for_good(
+                &rules,
+                "dest",
+                "cured_fish",
+                100,
+                100,
+            ),
         ]);
         let mut ways = Table::default().both("home", "dest", out, back);
         look(&rules, &mut state, &mut ways, at(10, 2));

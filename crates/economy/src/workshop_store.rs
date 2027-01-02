@@ -136,10 +136,11 @@ pub(crate) fn main_good_cost(rules: &Rules, kind: &str) -> Result<Option<(usize,
         batch += match &need.input {
             crate::supply::Input::Good(good) => need.per_batch * BigInt::from(prices[*good]),
             crate::supply::Input::Class { id, quality } => {
-                let cheapest = crate::fuel::class_ranking(rules, &prices, id, quality, false)?
-                    .first()
-                    .copied()
-                    .ok_or_else(|| missing_data("workshop.store".into(), "empty class"))?;
+                let cheapest =
+                    crate::rules_data::class_ranking(rules, &prices, id, quality, false)?
+                        .first()
+                        .copied()
+                        .ok_or_else(|| missing_data("workshop.store".into(), "empty class"))?;
                 let good = &rules.goods[cheapest];
                 let supplied = BigInt::from(good.category_supplied(id, 1))
                     * BigInt::from(quality.get(&good.id).copied().unwrap_or(1000));
@@ -299,7 +300,10 @@ pub(crate) fn add_planned(
 
 /// Hold the room that the `planned` main goods will need when they are delivered: `outputs`, the thousandths that each level
 /// makes, are posted with the level's own rounding, as the delivery will do. Shortages can only make them fewer.
-pub(crate) fn hold_room(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn hold_room(
     rules: &Rules,
     building: &mut BuildingState,
     planned: &BTreeMap<u32, u64>,

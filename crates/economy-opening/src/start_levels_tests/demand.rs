@@ -3,18 +3,6 @@
 use super::*;
 use std::path::Path;
 
-#[test]
-fn shared_opening_order_matches_each_individual_good() {
-    for rules in [fixtures::rules(), fixtures::shipped()] {
-        let place = fixtures::place(&rules, 1);
-        let pop = &place.pops[0];
-        let expected = (0..rules.goods.len())
-            .map(|good| projected_pop_order_units(&rules, pop, good).unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(projected_pop_orders(&rules, pop).unwrap(), expected);
-    }
-}
-
 // ---------------------------------------------------------------- needs and orders
 
 #[test]

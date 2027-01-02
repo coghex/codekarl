@@ -8,13 +8,12 @@
 use std::collections::BTreeMap;
 
 use crate::TradeOrders as _;
-use crate::{
-    EconomyState, LandCounts, PopConsumption, Rules, Vehicle,
-    fixtures::{
-        CLERGY, PEASANT, THIRD, fishery, good, place, rules_with, save_fixture_prices,
-        seed_planning_cells, set_price, settle_the_rest, spare, want, world,
-    },
+use crate::fixtures::{
+    CLERGY, PEASANT, THIRD, fishery, good, place, rules_with, save_fixture_prices,
+    seed_planning_cells, set_price, world,
 };
+use crate::{EconomyState, LandCounts, PopConsumption, Rules, Vehicle};
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, want};
 
 /// One daily run with every place on the same land.
 ///

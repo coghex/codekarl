@@ -42,7 +42,7 @@ pub fn draw_class(
     {
         return Err(missing_data("recipe.class".into(), "invalid stock or need"));
     }
-    let order = crate::fuel::class_ranking(rules, prices, class, quality, false)?;
+    let order = crate::rules_data::class_ranking(rules, prices, class, quality, false)?;
     let mut drawn = vec![zero(); stock.len()];
     let mut left = need.clone();
     for index in order {

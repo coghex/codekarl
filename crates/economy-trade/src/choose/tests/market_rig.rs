@@ -2,11 +2,12 @@
 
 use super::*;
 use crate::choose::trade_looks::run_looks_worked;
-use crate::fixtures::{dest_place, home_place, spare, want, world};
+use crate::fixtures::world;
 use crate::trade_data::{
     self,
     expedition::{Delays, ratio},
 };
+use ck_economy_consumption::fixtures::{dest_place, home_place, spare, want};
 
 /// A network whose places are `hours` apart, or have no way when that is none.
 #[derive(Default)]

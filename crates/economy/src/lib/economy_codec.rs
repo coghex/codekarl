@@ -1,14 +1,14 @@
 //! Economy codec.
 
-use super::{
+use crate::workshop_earnings::WorkshopEarnings;
+use crate::{
     BTreeMap, BuildingForm, BuildingState, Canonical, CanonicalError, EconomyState, PlaceState,
     PlaceTrade, PlaceWaters, PlannedMove, PopGenetics, PopState, Reader, RecipeState,
-    StorageIdentity, StorehouseAccounts, TradeCounters, Waters, births, building_condition,
-    clothing, cold, conditions, contracts, deaths, decode_counters, decode_employment,
-    decode_level_records, decode_place_counters, decode_pop_consumption, disease, encode_counters,
-    encode_employment, encode_length, encode_level_records, encode_place_counters,
-    encode_pop_consumption, is_craft_workshop, market_data, population, security, supply, weight,
-    workshop_earnings::WorkshopEarnings,
+    StorageIdentity, StorehouseAccounts, TradeCounters, Waters, births, building_condition, cold,
+    conditions, contracts, deaths, decode_counters, decode_employment, decode_level_records,
+    decode_place_counters, decode_pop_consumption, disease, encode_counters, encode_employment,
+    encode_length, encode_level_records, encode_place_counters, encode_pop_consumption,
+    is_craft_workshop, market_data, population, security, supply, weight,
 };
 
 // CK-882 adds the living team of a vehicle and what the vehicle is made of, by line. The explicit marker prevents an older economy from
@@ -190,7 +190,7 @@ impl Canonical for EconomyState {
                         population::EmploymentAllocation::decode(input)?,
                     ],
                     disease_state: disease::DiseaseStates::decode(input)?,
-                    clothing_state: clothing::ClothingState::decode(input)?,
+                    clothing_state: crate::state_records::body::ClothingState::decode(input)?,
                     cold_state: cold::ColdState::decode(input)?,
                     cell_weights: weight::CellWeights::decode(input)?,
                     condition_states: Option::<conditions::ConditionStates>::decode(input)?,

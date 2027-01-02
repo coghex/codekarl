@@ -1,17 +1,14 @@
 //! Whose the opened feed is, what goes first, and what a save may hold (CK-887).
 
 use super::*;
-use crate::{
-    contracts::PlaceEstateLocks,
-    fixtures::{
-        add_building, good,
-        open_feed::{all, herd, open, part, place_with, serve},
-        own,
-    },
-    stored_feed::parts_of,
-};
+use crate::contracts::PlaceEstateLocks;
+use crate::fixtures::open_feed::{all, herd, open, part, place_with};
+use crate::fixtures::{add_building, own};
+use crate::stored_feed::parts_of;
+use ck_economy::fixtures::good;
 use ck_economy::internal::market_tests::open_feed_valid_in;
 use ck_economy::stored_feed::{Eater, Holder, Home};
+use ck_economy_consumption::fixtures::open_feed::serve;
 use ck_sim::Canonical;
 
 #[test]

@@ -13,12 +13,10 @@ use ck_sim::Canonical;
 use super::choose::{Party, Ways};
 use super::expedition::{Phase, ratio, whole};
 use super::fixtures::expeditions::{self, at, date_of, hours};
-use super::fixtures::{dest_place, home_place, rules_with, world};
+use super::fixtures::{rules_with, world};
 use super::opening::{opening_amount, run_opening};
 
-use super::fixtures::{
-    CLERGY, PEASANT, add_building, cattle_farm, good, herd_rules, place, settle_the_rest,
-};
+use super::fixtures::{CLERGY, PEASANT, add_building, cattle_farm, good, herd_rules, place};
 use super::*;
 
 /// A way that takes `hours` whatever the pace.
@@ -141,11 +139,23 @@ fn keeping_trade_rules(vehicles: &[&str]) -> Rules {
 
 /// A trader's world for the opening choice, with durable fish to exchange.
 fn trade_world(rules: &Rules, owned: bool) -> EconomyState {
-    let mut home = fixtures::home_place_for_good(rules, "home", "cured_fish", 4000, 4000);
+    let mut home = ck_economy_consumption::fixtures::home_place_for_good(
+        rules,
+        "home",
+        "cured_fish",
+        4000,
+        4000,
+    );
     if !owned {
         home.trade.vehicles.clear();
     }
-    let dest = fixtures::dest_place_for_good(rules, "dest", "cured_fish", 8000, 1500);
+    let dest = ck_economy_consumption::fixtures::dest_place_for_good(
+        rules,
+        "dest",
+        "cured_fish",
+        8000,
+        1500,
+    );
     world(vec![home, dest])
 }
 

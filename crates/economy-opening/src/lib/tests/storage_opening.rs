@@ -22,6 +22,7 @@ fn authored_empty_barn_starts_with_an_owner_keeper_and_granary_needs_owner() {
         route_pop_surplus(
             &rules,
             &ck_economy::internal::food_plan::AlmsDay::default(),
+            &LiveCaps,
             &mut pops,
             &mut buildings,
             0,

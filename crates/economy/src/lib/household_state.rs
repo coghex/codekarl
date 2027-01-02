@@ -1,8 +1,8 @@
 //! Household state.
 
-use super::{
+use crate::{
     Canonical, CanonicalError, CounterBuckets, DataError, Employment, PopGenetics, PopMarketOrders,
-    Reader, Rules, births, clothing, cold, conditions, deaths, disease, food_energy, missing_data,
+    Reader, Rules, births, cold, conditions, deaths, disease, food_energy, missing_data,
     population, security, spoilage, status, weight,
 };
 
@@ -20,7 +20,7 @@ pub struct PopState {
     /// Saved infectious-disease state by sex and life stage.
     pub disease_state: disease::DiseaseStates,
     /// Saved clothing balance and condition.
-    pub clothing_state: clothing::ClothingState,
+    pub clothing_state: crate::state_records::body::ClothingState,
     /// Saved noon cold coverage and accumulated daily pressure.
     pub cold_state: cold::ColdState,
     /// Saved weight by sex and life stage.
@@ -412,7 +412,7 @@ pub fn make_pop(
         condition_states: None,
         cell_weights,
         cold_state: cold::ColdState::default(),
-        clothing_state: clothing::ClothingState::default(),
+        clothing_state: crate::state_records::body::ClothingState::default(),
         disease_state: disease::DiseaseStates::default(),
         death_plans: deaths::DeathPlans::default(),
         demography: deaths::DemographyCounters::default(),

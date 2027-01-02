@@ -12,16 +12,16 @@ use serde::Deserialize;
 /// What one good is to one species.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Worth {
+pub struct Worth {
     /// The useful units in a kilogram.
-    pub(crate) units_per_kg: u32,
+    pub units_per_kg: u32,
     /// The most of a full day's need that it may cover, in hundredths.
-    pub(crate) most_pct: u8,
+    pub most_pct: u8,
 }
 
 /// What a group of animals still lacks of a day, in useful units.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Lack {
+pub struct Lack {
     /// The full need of the whole group for the day.
     need: ExactRatio,
     /// What neither grazing nor feed has covered yet.
@@ -30,7 +30,8 @@ pub(crate) struct Lack {
 
 impl Lack {
     /// The lack of `heads` animals that need `units` a day each, after grazing for `grazed` of their days.
-    pub(crate) fn after_grazing(heads: u64, units: u32, grazed: &ExactRatio) -> Self {
+    #[must_use]
+    pub fn after_grazing(heads: u64, units: u32, grazed: &ExactRatio) -> Self {
         let heads = ExactRatio::from(heads);
         let units = ExactRatio::from(u64::from(units));
         let left = if *grazed >= heads {
@@ -45,30 +46,33 @@ impl Lack {
     }
 
     /// The most that a limit in hundredths lets a feed cover of the day, in useful units.
-    pub(crate) fn limit(&self, pct: u8) -> ExactRatio {
+    #[must_use]
+    pub fn limit(&self, pct: u8) -> ExactRatio {
         &self.need * ExactRatio::from_unsigned(pct.into(), 100)
     }
 
     /// What has been covered by feed, in days of one head that needs `units`.
-    pub(crate) fn head_days(units: u32, eaten: &ExactRatio) -> ExactRatio {
+    #[must_use]
+    pub fn head_days(units: u32, eaten: &ExactRatio) -> ExactRatio {
         eaten * ExactRatio::from_unsigned(1, units.into())
     }
 }
 
 /// What one group asks of one good in one round.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Ask {
+pub struct Ask {
     /// The useful units it may still take of the good.
     wants: ExactRatio,
     units_per_kg: u32,
     /// The whole ticks that hold them.
-    pub(crate) ticks: u128,
+    pub ticks: u128,
 }
 
 impl Ask {
     /// The least of what the group lacks and what its `limits` leave, as a request for whole ticks. Nothing for a feed that it cannot use.
     /// None on overflow.
-    pub(crate) fn of(lack: &Lack, worth: Worth, limits: &[&ExactRatio]) -> Option<Self> {
+    #[must_use]
+    pub fn of(lack: &Lack, worth: Worth, limits: &[&ExactRatio]) -> Option<Self> {
         let mut wants = lack.left.clone();
         for limit in limits {
             if **limit < wants {
@@ -91,7 +95,8 @@ impl Ask {
     }
 
     /// The useful units in `ticks` that were given for this request. The unused part of the last tick is lost in handling.
-    pub(crate) fn eaten(&self, ticks: u128) -> ExactRatio {
+    #[must_use]
+    pub fn eaten(&self, ticks: u128) -> ExactRatio {
         let held = ExactRatio::from_unsigned(ticks, 1)
             * ExactRatio::from_unsigned(self.units_per_kg.into(), TICKS_PER_KG);
         held.min(self.wants.clone())
@@ -99,7 +104,7 @@ impl Ask {
 }
 
 /// Take what was eaten off what a group lacks and off each of its limits.
-pub(crate) fn eat(lack: &mut Lack, limits: &mut [&mut ExactRatio], eaten: &ExactRatio) {
+pub fn eat(lack: &mut Lack, limits: &mut [&mut ExactRatio], eaten: &ExactRatio) {
     lack.left -= eaten;
     for limit in limits {
         **limit -= eaten;
@@ -108,7 +113,8 @@ pub(crate) fn eat(lack: &mut Lack, limits: &mut [&mut ExactRatio], eaten: &Exact
 
 /// Divide `there` ticks among requests: all of each if there is enough, and otherwise by what each asked. The ticks left over by the
 /// division go by the largest remainder, and to the earlier request among equals. None on overflow.
-pub(crate) fn divide(there: u128, asked: &[u128]) -> Option<Vec<u128>> {
+#[must_use]
+pub fn divide(there: u128, asked: &[u128]) -> Option<Vec<u128>> {
     let total = asked
         .iter()
         .try_fold(0_u128, |sum, ask| sum.checked_add(*ask))?;

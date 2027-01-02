@@ -1,15 +1,15 @@
 //! Rules data.
 
-use super::{
-    BTreeMap, BuildingCost, BuildingType, Deserialize, EventRules, ExpeditionRules, Genetics, Good,
-    GoodsClass, HerdSpecies, LifeCycle, Path, Peoples, Personality, PopType, VehicleKind, births,
-    body, cold, contracts, culture_goods, deaths, default_clothing_near_pm, default_hire_pm,
-    default_leave_pm, default_near_pm, default_security_points, default_status_points,
-    disease_data, food_energy, fs, good_categories, status, weight,
-};
 use crate::core_errors::DataError;
 use crate::method_rules::{Method, RecipeInput, spread};
 use crate::state_records::supply::Input;
+use crate::{
+    BTreeMap, BuildingCost, BuildingType, Deserialize, EventRules, ExpeditionRules, Genetics, Good,
+    GoodsClass, HerdSpecies, LifeCycle, Path, Peoples, Personality, PopType, VehicleKind, births,
+    body, cold, contracts, deaths, default_clothing_near_pm, default_hire_pm, default_leave_pm,
+    default_near_pm, default_security_points, default_status_points, disease_data, food_energy, fs,
+    good_categories, status, weight,
+};
 use num_bigint::BigUint;
 
 /// An authored economy rules file.
@@ -39,7 +39,7 @@ pub struct Rules {
     pub categories: Vec<good_categories::Category>,
     /// Cultural knowledge and taste defaults by superculture or culture.
     #[serde(default)]
-    pub culture_goods: BTreeMap<String, culture_goods::Defaults>,
+    pub culture_goods: BTreeMap<String, crate::state_records::culture::Defaults>,
     /// Whole status profiles inherited by culture, subgroup and superculture.
     #[serde(default)]
     pub status_profile: BTreeMap<String, status::Profile>,
@@ -60,7 +60,7 @@ pub struct Rules {
     pub security_pts: u16,
     /// Starting parameters for cultural demand and market retention.
     #[serde(default)]
-    pub goods_foundation: culture_goods::Parameters,
+    pub goods_foundation: crate::state_records::culture::Parameters,
     /// Whole carcass units one full-time butcher can process in a month.
     pub butcher_units_per_month: u64,
     /// Opening share of each herd maximum, numerator and denominator.
@@ -477,6 +477,7 @@ pub fn is_zero_procurement_input(rules: &Rules, method: &Method, input: &Input) 
 }
 
 /// Recipe-AST sibling of [`is_zero_procurement_input`].
+#[must_use]
 pub(crate) fn is_zero_procurement_recipe_input(
     rules: &Rules,
     method: &Method,
@@ -518,6 +519,9 @@ pub fn compare_effective_rate(
 
 /// Rank class members with their effective `supply * quality_pm` by price per effective class unit,
 /// preserving good order on ties.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
 pub(crate) fn class_ranking_with_effective(
     rules: &Rules,
     prices: &[u64],
@@ -560,6 +564,9 @@ pub(crate) fn class_ranking_with_effective(
 
 /// Cheapest class member `(good_index, supplied * quality_pm)`, matching
 /// `class_ranking(..., false).first()` without allocating or sorting.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
 pub(crate) fn cheapest_class_member(
     rules: &Rules,
     prices: &[u64],
@@ -630,7 +637,8 @@ pub fn building_class_supply(rules: &Rules, good: &Good, class: &str) -> u128 {
 /// The goods a method's annual output makes that supply the `tools` class (CK-454, CK-498), in the rules' good order: its levels meet
 /// their tools need from that nominal output first, counted once in forecasts, drawing the goods one after another in this order.
 /// By-products do not count, and neither does a water method's catch, which is not debited from a nominal output.
-pub(crate) fn tools_goods(rules: &Rules, method: &Method) -> Vec<usize> {
+#[must_use]
+pub fn tools_goods(rules: &Rules, method: &Method) -> Vec<usize> {
     rules
         .goods
         .iter()

@@ -3,9 +3,10 @@
 use std::collections::BTreeMap;
 
 use ck_economy::internal::testing::{
-    add_boat_wear_day, boat_wear_days, boat_wear_due_days, boat_wear_way, level_all_places,
-    set_boat_wear_days, take_boat_wear_way,
+    add_boat_wear_day, boat_wear_days, boat_wear_way, level_all_places, set_boat_wear_days,
+    take_boat_wear_way,
 };
+use ck_economy_consumption::internal::testing::boat_wear_due_days;
 use ck_economy_world::boat_wear as econ_boat_wear;
 use ck_economy_world::daily_ledger::Phase;
 use ck_economy_world::fixtures::islands::{SHORE, island};

@@ -5,11 +5,8 @@
     reason = "test fixtures: a failure to build one is a failing test"
 )]
 
-use crate::{
-    BuildingState, PlaceProductionLedger, PlaceState, Rules,
-    fixtures::{self, good, sync_levels},
-    pop_store_accepts, route_daily_raw,
-};
+use crate::fixtures::{good, sync_levels};
+use crate::{BuildingState, PlaceProductionLedger, PlaceState, Rules, fixtures, pop_store_accepts};
 
 /// The shipped rules, with a limit for turf of 50 loads for each level that cuts it.
 pub fn stack_rules() -> Rules {
@@ -51,24 +48,6 @@ pub fn turf_farm(rules: &Rules, levels: u32) -> (PlaceState, usize) {
 
 pub fn ledger(rules: &Rules, place: &PlaceState) -> PlaceProductionLedger {
     PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len())
-}
-
-/// Route a day's own output of `units` and return what was lost.
-pub fn make(rules: &Rules, place: &mut PlaceState, farm: usize, good: usize, units: u64) -> u64 {
-    let mut ledger = ledger(rules, place);
-    let mut output = vec![0; rules.goods.len()];
-    output[good] = units;
-    route_daily_raw(
-        rules,
-        place,
-        farm,
-        &output,
-        fixtures::noon(768, 8, 1),
-        &mut ledger,
-    )
-    .unwrap();
-    assert_eq!(place.counters.current.losses, ledger.lost[good]);
-    ledger.lost[good]
 }
 
 pub fn made(place: &PlaceState, farm: usize, good: usize) -> u64 {

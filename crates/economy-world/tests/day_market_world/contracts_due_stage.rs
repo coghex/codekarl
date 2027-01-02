@@ -1,6 +1,7 @@
 //! Whole-day contract due-stage tests (moved from `ck-economy` in CK-924).
 
 use super::*;
+use ck_economy::contracts::Resource;
 use contracts::*;
 
 fn date(year: u16, month: u8, day: u8) -> Date {

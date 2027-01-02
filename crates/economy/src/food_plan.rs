@@ -6,40 +6,19 @@
 
 use crate::{DataError, Good, RecipeInput, Rules, missing_data};
 
-pub(crate) mod alms;
-mod cover;
-mod hold;
-pub(crate) mod home;
-mod joint;
-#[cfg(test)]
-pub(crate) mod reader_tests;
 pub(crate) mod runs;
-pub(crate) mod short;
 #[cfg(test)]
 pub(crate) mod tests;
-pub(crate) mod work;
-
+pub use crate::state_records::food::AlmsDay;
 pub use crate::state_records::food::Delivery;
 pub use crate::state_records::food::Gap;
 pub use crate::state_records::food::GrainPlace;
 pub use crate::state_records::food::GrainSource;
 pub use crate::state_records::food::GrainUse;
+pub use crate::state_records::food::HomePlan;
+pub use crate::state_records::food::Kept;
 pub use crate::state_records::food::UsableGrain;
-pub use alms::AlmsDay;
-#[cfg(test)]
-pub(crate) use hold::{Lot, Wear};
-pub use home::HomePlan;
-#[cfg(test)]
-pub(crate) use home::kept_at;
-pub use home::rate_in;
-pub use home::{Kept, kept_with};
-pub(crate) use home::{keep_grain, kept_after, line};
-pub(crate) use short::{short_of_food, short_of_food_at_with_deductions};
-pub(crate) use work::HomeWork;
-#[cfg(test)]
-pub(crate) use work::accept;
-pub use work::{FoodDay, MilledBefore};
-pub use work::{renew, tell};
+pub use crate::state_records::food::{FoodDay, MilledBefore};
 
 /// What is opened in a pantry for ordinary meals, by good in kcal.
 pub fn ready_pantry<'a>(rules: &'a Rules, pantry: &'a [u64]) -> impl Iterator<Item = u64> + 'a {
@@ -54,7 +33,7 @@ pub fn milling_active(rules: &Rules) -> bool {
 }
 
 /// The class of the foods that grain is milled to.
-const FLOUR: &str = "flour";
+pub const FLOUR: &str = "flour";
 
 /// Checks that the grains marked with `unmilled_kcal` can be milled and that no diet asks for them: some recipe makes a flour of each that
 /// is food and not marked itself, and some diet asks for that flour.

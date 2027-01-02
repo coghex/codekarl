@@ -1,6 +1,7 @@
 //! A household's own animal for its own vehicle (CK-731 B). The fixture's farm keeps cattle and an ox cart takes one.
 
 use super::*;
+use ck_economy_consumption::fixtures::spare;
 
 const CATTLE: usize = 0;
 

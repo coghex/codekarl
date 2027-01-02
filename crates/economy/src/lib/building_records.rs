@@ -25,7 +25,7 @@ pub struct LevelRecord {
     /// no number.
     pub boat: Option<u32>,
     /// That boat's wear (CK-741); nothing for a level without one.
-    pub boat_wear: crate::boat_wear::BoatWear,
+    pub boat_wear: crate::state_records::work::BoatWear,
     /// Whether production on this standing level is paused.
     pub paused: bool,
     /// The level's place in the order the start placed the building's levels, from 0. It never changes.
@@ -78,7 +78,8 @@ impl LevelRecord {
     }
 
     /// The places of all jobs of the level's `method`.
-    pub(crate) fn all_places(&self, method: &crate::Method) -> Option<u64> {
+    #[must_use]
+    pub fn all_places(&self, method: &crate::Method) -> Option<u64> {
         method.jobs.iter().try_fold(0_u64, |sum, job| {
             sum.checked_add(self.places_of(job.places))
         })
@@ -161,7 +162,7 @@ pub struct RecipeState {
     /// Saved age of a storehouse's communal account.
     pub communal_spoilage: spoilage::Ages,
     /// Saved age of unpaid storehouse fees.
-    pub(crate) fee_spoilage: spoilage::Ages,
+    pub fee_spoilage: spoilage::Ages,
     /// Saved ages of storehouse private accounts, by pop slot.
     pub account_spoilage: BTreeMap<u32, spoilage::Ages>,
     /// Fractions smaller than one thousandth of an opened input unit.
@@ -194,18 +195,18 @@ pub struct RecipeState {
     pub to_order: crate::ToOrder,
     /// Room a workshop holds for the main goods of the morning's plan, in whole units by good, until they are delivered
     /// (CK-657). It lives within one day and is not saved.
-    pub(crate) held_room: BTreeMap<u32, u64>,
+    pub held_room: BTreeMap<u32, u64>,
     /// The fuel a method with `fuel_after_homes` may still burn, in thousandths by good (CK-809). None until the homes' heat has
     /// been looked at, and then such a method stands still. It lives within one day, or one look ahead, and is not saved.
-    pub spare_fuel: Option<crate::fuel::SpareFuel>,
+    pub spare_fuel: Option<crate::state_records::fuel::SpareFuel>,
     /// The building's daily free tallow allowance above owning homes' and church's light reserve, in thousandths (CK-820).
-    pub spare_tallow: Option<crate::fuel::SpareTallow>,
+    pub spare_tallow: Option<crate::state_records::fuel::SpareTallow>,
     /// The morning's answer, kept for the looks of the same day (CK-809, CK-820). It lives within that day and is not saved.
-    pub(crate) look_fuel: crate::fuel::LookFuel,
+    pub look_fuel: crate::state_records::fuel::LookFuel,
     /// Units by good that a look of this day may count on buying (CK-790). They live within that day and are not saved.
     pub look_lots: BTreeMap<usize, u64>,
     /// What the animals ate this noon of the owners' free grain, by good and owner (CK-887). It lives within that noon and is not saved.
-    pub(crate) fed_units: crate::stored_feed::FedUnits,
+    pub fed_units: crate::stored_feed::FedUnits,
 }
 
 // Held room is no part of the saved state, so it shows only while a day holds some.
@@ -287,7 +288,7 @@ impl std::fmt::Debug for RecipeState {
         if let Some(tallow) = spare_tallow {
             out.field("spare_tallow", tallow);
         }
-        if *look_fuel != crate::fuel::LookFuel::NotAsked {
+        if *look_fuel != crate::state_records::fuel::LookFuel::NotAsked {
             out.field("look_fuel", look_fuel);
         }
         if !look_lots.is_empty() {
@@ -355,7 +356,7 @@ impl Canonical for RecipeState {
             held_room: BTreeMap::new(),
             spare_fuel: None,
             spare_tallow: None,
-            look_fuel: crate::fuel::LookFuel::NotAsked,
+            look_fuel: crate::state_records::fuel::LookFuel::NotAsked,
             look_lots: BTreeMap::new(),
             fed_units: BTreeMap::new(),
         })
@@ -596,7 +597,7 @@ pub(super) fn decode_level_records(
             ore_factor_pm: u16::decode(input)?,
             weight_pm: u16::decode(input)?,
             boat: Option::decode(input)?,
-            boat_wear: crate::boat_wear::BoatWear::default(),
+            boat_wear: crate::state_records::work::BoatWear::default(),
         };
         if record.boat.is_some() {
             record.boat_wear.days = crate::trade_data::expedition::decode_ratio(input)?;
@@ -651,7 +652,7 @@ pub fn craft_workshop(
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
-            boat_wear: crate::boat_wear::BoatWear::default(),
+            boat_wear: crate::state_records::work::BoatWear::default(),
             paused: false,
             number,
             method: 0,

@@ -1,7 +1,8 @@
 //! Which markets a clergy or noble trader looks at closely, its rotation, and the reports it reads (CK-653).
 
 use super::*;
-use crate::fixtures::{CLERGY, PEASANT, add_building, good, rules_with, want};
+use crate::fixtures::{CLERGY, PEASANT, add_building, good, rules_with};
+use ck_economy_consumption::fixtures::want;
 
 #[path = "market_rig.rs"]
 mod market_rig;

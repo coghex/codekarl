@@ -3,10 +3,9 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
-use crate::fixtures::{
-    CLERGY, dest_place, good, home_place, rules_with, seed_planning_cells, spare, world,
-};
+use crate::fixtures::{CLERGY, good, rules_with, seed_planning_cells, world};
 use crate::opening_tests::no_imports;
+use ck_economy_consumption::fixtures::{dest_place, home_place, spare};
 
 fn leg(mode: Mode, hours: u64) -> Leg {
     Leg {

@@ -1,5 +1,7 @@
 //! CK-712: what a household's workshops still need of one another is not on offer.
 
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::settle_the_rest;
 use std::collections::BTreeMap;
 
 use super::*;

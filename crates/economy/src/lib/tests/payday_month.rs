@@ -1,11 +1,10 @@
 //! A building keeps the inputs of its next thirty days at payday (CK-795).
 
 use super::*;
-use crate::{
-    contracts::PlaceEstateLocks,
-    payday_plan::{Lots, Payday, month_of_inputs, plan},
-    swap_tests::{add_building, building_state},
-};
+use crate::contracts::PlaceEstateLocks;
+use crate::fixtures::payday_month::{base_prices, month};
+use crate::payday_plan::{Lots, Payday, plan};
+use crate::swap_tests::{add_building, building_state};
 use ck_sim::exact_ratio::ExactRatio;
 
 /// A store and a clip to pay from, with prices in whole value.
@@ -203,19 +202,6 @@ fn standing(rules: &Rules, kind: &str, method: &str, held: &[(&str, u64)]) -> Bu
     building
 }
 
-fn base_prices(rules: &Rules) -> Vec<u64> {
-    rules
-        .goods
-        .iter()
-        .map(|good| good.base_price * 1000)
-        .collect()
-}
-
-fn month(rules: &Rules, building: &BuildingState, year: u16) -> Vec<u64> {
-    let locks = PlaceEstateLocks::default();
-    month_of_inputs(rules, building, 0, &locks, year, &base_prices(rules), None).unwrap()
-}
-
 #[test]
 fn a_smith_who_owns_the_forge_leaves_one_tool() {
     let rules = shipped_rules();
@@ -371,22 +357,5 @@ fn a_month_of_a_leap_year_is_smaller_and_backed_repairs_are_not_kept_twice() {
     assert!(
         half >= before + 1_499 && half <= before + 1_501,
         "{before} {half}"
-    );
-}
-
-#[test]
-fn a_cutter_keeps_the_hides_of_the_boat_after_all_other_needs() {
-    let mut camp = boat_wear::tests::Camp::new("currach", 1, false);
-    let hides = good_at(&camp.rules, "hides");
-    for held in [0, 1, 5] {
-        camp.state.places[0].buildings[0].stock[hides] = held;
-        let building = &camp.state.places[0].buildings[0];
-        // 511/648 of a hide in the year: one whole hide for a month's part of it, if there is one.
-        assert_eq!(month(&camp.rules, building, 768)[hides], held.min(1));
-    }
-    camp.state.places[0].buildings[0].level_records[0].boat = None;
-    assert_eq!(
-        month(&camp.rules, &camp.state.places[0].buildings[0], 768)[hides],
-        0
     );
 }

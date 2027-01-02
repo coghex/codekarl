@@ -14,8 +14,8 @@ use ck_economy_contracts::contracts::run_noon_stage;
 fn ck499_estate_displaces_repair_backing_before_both_order_books() {
     use crate::building_condition::{RepairAmount, RepairIntent, RepairReserveLot, RepairSource};
     let rules = crate::fixtures::shipped();
-    let straw = crate::fixtures::good(&rules, "straw");
-    let oats = crate::fixtures::good(&rules, "oats");
+    let straw = ck_economy::fixtures::good(&rules, "straw");
+    let oats = ck_economy::fixtures::good(&rules, "oats");
     let good = u32::try_from(straw).unwrap();
     let mut place = crate::fixtures::place(&rules, 3);
     for (pop, id) in place.pops.iter_mut().zip([42, 99, 101]) {

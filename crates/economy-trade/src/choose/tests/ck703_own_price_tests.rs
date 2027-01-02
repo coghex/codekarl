@@ -4,11 +4,11 @@ use super::ck683_look_tests::{WITH_CART, barley_for, cask_trade, look, look_with
 use super::journey_forecasts::NoWays;
 use super::*;
 use crate::fixtures::{
-    CLERGY, PEASANT, THIRD, good, herd_rules, place, seed_planning_cells, set_price,
-    settle_the_rest, spare, target, want, world,
+    CLERGY, PEASANT, THIRD, good, herd_rules, place, seed_planning_cells, set_price, world,
 };
 use crate::fixtures::{add_building, own};
 use crate::swap::TraderView;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, target, want};
 
 fn view(rules: &Rules, state: &EconomyState) -> TraderView {
     swap::trader_view(rules, &state.places[0], PEASANT).unwrap()

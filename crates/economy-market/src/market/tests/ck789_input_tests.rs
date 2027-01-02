@@ -1,8 +1,11 @@
 //! CK-789 at the noon market: whose money may pay for a dairy's salt, and who gets it.
 
 use super::*;
-pub(super) use crate::fixtures::dairy::{Dairy, SALT, dairy};
+pub(super) use crate::fixtures::dairy::{Dairy, SALT};
 use crate::market::testing::dairy_noon;
+use ck_economy::fixtures::good;
+pub(super) use ck_economy_consumption::fixtures::dairy::dairy;
+use ck_economy_consumption::fixtures::{spare, want};
 const CHEESE: &str = "cow_cheese";
 
 /// How many of ten pounds of salt the money for the food pays for, with these goods for sale: place, seller and good.

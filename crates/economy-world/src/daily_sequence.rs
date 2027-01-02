@@ -1227,7 +1227,7 @@ pub(crate) fn run_daily_economy_attempt(
             spoilage_entries,
             date.day == 1,
         )?;
-        next.supper.finish_noon(rules, &next.places)?;
+        crate::finish_noon(&mut next.supper, rules, &next.places)?;
         refresh_reports_at_close(rules, &mut next, &ledger)?;
         commit_daily_state(state, next);
         return Ok(ledger);
@@ -1309,7 +1309,7 @@ pub(crate) fn run_daily_economy_attempt(
         spoilage_entries,
         date.day == 1,
     )?;
-    next.supper.finish_noon(rules, &next.places)?;
+    crate::finish_noon(&mut next.supper, rules, &next.places)?;
     refresh_reports_at_close(rules, &mut next, &ledger)?;
     commit_daily_state(state, next);
     Ok(ledger)

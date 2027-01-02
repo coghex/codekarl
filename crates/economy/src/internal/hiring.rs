@@ -7,7 +7,6 @@ pub use crate::housing_fill::give;
 pub use crate::local_employment::fill_monthly_hiring;
 pub use crate::local_employment::hiring_cap;
 pub use crate::movement_assets::end_worked_days;
-pub use crate::movement_assets::transfer_movement_assets;
 pub use crate::overflow_settlement::settle_overflow;
 pub use crate::ownership_shares::ForgottenOwner;
 pub use crate::ownership_shares::building_owners;
@@ -19,7 +18,6 @@ pub use crate::ownership_shares::storage_keeper_pool;
 pub use crate::population_moves::ensure_pop_with_estates;
 pub use crate::recruitment::accrue_leave;
 pub use crate::recruitment::source_order;
-pub use crate::rent_collection::collect_monthly_rent_traced;
 pub use crate::rules_data::missing_data;
 pub use crate::satisfaction::drift_value;
 pub use crate::satisfaction::satisfaction_adjusted;
@@ -29,7 +27,6 @@ pub use crate::staffed_production::standing_job_pools;
 pub use crate::stock_ledger::reconcile_intervening_stock;
 pub use crate::stock_ledger::total_herds;
 pub use crate::stock_ledger::total_stored_goods;
-pub use crate::storehouse_payments::charge_storehouse_fees_traced;
 
 /// The condition of buildings.
 pub mod building_condition {
@@ -136,16 +133,6 @@ pub mod economy_state {
     pub use crate::economy_state::set_clock;
 }
 
-/// What a home keeps to eat.
-pub mod food_plan {
-    pub use crate::food_plan::renew;
-
-    /// The days of alms.
-    pub mod alms {
-        pub use crate::food_plan::alms::alms_day_of;
-    }
-}
-
 /// Forecasts.
 pub mod forecast {
 
@@ -157,18 +144,12 @@ pub mod forecast {
 
 /// Fuel.
 pub mod fuel {
-    pub use crate::fuel::initial_cold_coverage;
 
     /// The fuel that homes leave to work.
     pub mod after_homes {
         pub use crate::fuel::after_homes::{set_weighed, weighed};
         pub use crate::ledger_ops::works_on_spare;
     }
-}
-
-/// What the last person of a pop leaves.
-pub mod last_person_assets {
-    pub use crate::last_person_assets::pass_on_after_move;
 }
 
 /// Who works where in a place.
@@ -184,7 +165,6 @@ pub mod lost_jobs {
 
 /// Night soil.
 pub mod night_soil {
-    pub use crate::ledger_ops::night_soil::arrive;
     pub use crate::night_soil::Brought;
 }
 

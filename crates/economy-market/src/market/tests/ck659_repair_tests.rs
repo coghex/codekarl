@@ -2,9 +2,12 @@
 
 use super::*;
 use crate::budget::{Destination, Want};
-use crate::fixtures::{set_price, settle_the_rest};
+use crate::fixtures::set_price;
 use crate::market::repair_orders::{Floors, Purse, extra_demand, repair_orders};
 use crate::swap_tests::{add_building, capacity, own};
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::settle_the_rest;
+use ck_economy_consumption::fixtures::{spare, want};
 
 const BEAM: &str = "hewn_timber_hard";
 

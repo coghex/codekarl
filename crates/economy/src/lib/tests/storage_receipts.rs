@@ -32,6 +32,7 @@ fn ck821_surplus_enters_a_workshop_or_camp_only_if_it_has_use_for_it() {
         route_pop_surplus(
             &rules,
             &food_plan::AlmsDay::default(),
+            &LiveCaps,
             &mut place.pops,
             &mut buildings,
             0,
@@ -50,6 +51,7 @@ fn ck821_surplus_enters_a_workshop_or_camp_only_if_it_has_use_for_it() {
                 route_pop_surplus(
                     &rules,
                     &food_plan::AlmsDay::default(),
+                    &LiveCaps,
                     &mut place.pops,
                     &mut buildings,
                     0,
@@ -97,6 +99,7 @@ fn ck821_what_a_smithy_refuses_goes_on_with_its_age_or_is_lost_once() {
         let lost = route_pop_surplus_aged(
             &rules,
             &food_plan::AlmsDay::default(),
+            &LiveCaps,
             pops,
             buildings,
             0,

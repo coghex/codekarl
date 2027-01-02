@@ -1,6 +1,7 @@
 //! Morning herd products, slaughter, births, and post-payday herd counts.
 
 use super::*;
+use ck_economy_consumption::internal::testing::{plan_place_morning_at, slaughtered};
 
 #[test]
 #[expect(
@@ -266,8 +267,8 @@ fn status_births_between_market_reads_protect_the_new_heads() {
         },
     );
     crate::tests::prepare_test_people(&mut place);
-    crate::fixtures::settle_the_rest(&rules, &mut place, &["oats"]);
-    crate::fixtures::spare(&rules, &mut place, 0, "oats", 100_000);
+    ck_economy_consumption::fixtures::settle_the_rest(&rules, &mut place, &["oats"]);
+    ck_economy_consumption::fixtures::spare(&rules, &mut place, 0, "oats", 100_000);
     let locks = crate::contracts::PlaceEstateLocks::default();
     assert_eq!(
         crate::herd_wants_with_status(&rules, &place, &locks).unwrap()[farm][0][cattle],
@@ -368,7 +369,14 @@ fn status_births_between_market_reads_protect_the_new_heads() {
         herd_slaughter: vec![0; rules.herd_species.len()],
         ..Default::default()
     };
-    crate::butcher_emergency(&rules, &mut state.places[0], 0, 1, &mut emergency).unwrap();
+    ck_economy_consumption::internal::testing::butcher_emergency(
+        &rules,
+        &mut state.places[0],
+        0,
+        1,
+        &mut emergency,
+    )
+    .unwrap();
     assert_eq!(
         state.places[0].buildings[farm].herds[cattle], 19,
         "starvation may use a reserved head"

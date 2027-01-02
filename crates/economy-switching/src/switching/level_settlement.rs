@@ -486,6 +486,7 @@ pub fn make_move(
         settle_overflow(
             rules,
             &alms,
+            &ck_economy::internal::stores::LiveCaps,
             &mut place.pops,
             &mut place.buildings,
             building_index,

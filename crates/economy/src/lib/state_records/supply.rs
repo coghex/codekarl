@@ -120,9 +120,9 @@ pub(crate) struct CacheState {
     pub(crate) milk_food: Vec<Option<(MilkFoodKey, u64)>>,
     #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) disabled: bool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) target_computations: usize,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) plan_computations: usize,
 }
 

@@ -144,7 +144,7 @@ fn pending_noon(rules: &Rules, state: &mut EconomyState, date: Date) {
     for place in &mut state.places {
         crate::trade::count_days_away(place);
     }
-    state.supper.finish_noon(rules, &state.places).unwrap();
+    ck_economy_consumption::finish_noon(&mut state.supper, rules, &state.places).unwrap();
 }
 
 #[test]

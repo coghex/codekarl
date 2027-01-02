@@ -1,6 +1,7 @@
 //! Animals exchanged, returned, sold, or slaughtered for jobs.
 
 use super::*;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, want};
 
 #[test]
 fn a_funded_herd_receives_cattle_before_the_older_job() {

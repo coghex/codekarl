@@ -463,7 +463,7 @@ fn repairs_first_preserves_order_purposes_validation_errors() {
     // 3. Invalid boat vehicle reference when under_way > 0.
     let mut bad_boat = building.clone();
     bad_boat.level_records[0].boat = Some(999);
-    bad_boat.level_records[0].boat_wear.way = Some(crate::boat_wear::BoatWay {
+    bad_boat.level_records[0].boat_wear.way = Some(crate::state_records::work::BoatWay {
         under_way: 1,
         cycle: 10,
     });

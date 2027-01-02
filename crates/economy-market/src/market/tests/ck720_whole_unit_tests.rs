@@ -2,10 +2,12 @@
 
 use super::ck656_fair_payment_tests::plain;
 use super::*;
-use crate::fixtures::settle_the_rest;
 use crate::market::fair_payment::{Basket, PayGood, Terms, search};
 use crate::market::testing::{Paid, deals, offer, quiet as noon, resident, wants};
 use crate::swap_tests::{add_building, capacity, own};
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::expeditions::two_places;
+use ck_economy_consumption::fixtures::settle_the_rest;
 
 const ANY: fn(u64, &Basket) -> bool = |_, _| true;
 

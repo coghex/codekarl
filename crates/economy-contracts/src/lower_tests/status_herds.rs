@@ -88,7 +88,7 @@ fn estate_settlement_rebuilds_the_reserve_after_full_or_partial_collection() {
         let locks = crate::contracts::PlaceEstateLocks::default();
         let supply = locks.supply_view(&state.places[0], &rules).unwrap();
         let cattle_good = rules.goods.iter().position(|g| g.id == "cattle").unwrap();
-        let sells = ck_economy::internal::market::building_market_sells_with_status(
+        let sells = ck_economy_consumption::internal::market::building_market_sells_with_status(
             &rules,
             &state.places[0],
             &supply,

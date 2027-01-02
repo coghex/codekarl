@@ -1,6 +1,8 @@
 //! Morning milk, butter, and containers in the daily ledger.
 
 use super::*;
+use ck_economy_consumption::daily_stage::RawPlaceDay;
+use ck_economy_consumption::internal::testing::plan_place_morning;
 use ck_sim::Canonical;
 
 #[test]
@@ -130,8 +132,13 @@ fn ck519_same_day_milk_supplies_butter_without_double_counting_food() {
         ..Default::default()
     };
     let place = &mut state.places[0];
-    let mut store =
-        crate::food_lots::FoodStore::plain(&rules, place, &noon_locks, &prices).unwrap();
+    let mut store = ck_economy_consumption::internal::food_lots::FoodStore::plain(
+        &rules,
+        place,
+        &noon_locks,
+        &prices,
+    )
+    .unwrap();
     crate::trade::take_waiting_with_locks(&rules, place, &prices, &noon_locks, &mut store).unwrap();
     let now = ck_sim::GameTime::from_date(ck_sim::Date {
         year: 768,

@@ -443,7 +443,7 @@ impl Grass {
     }
 
     /// The groups at the place that all the grass does not feed, with what they graze.
-    pub(crate) fn eaters(&self, place: &PlaceState) -> Vec<Eater> {
+    pub fn eaters(&self, place: &PlaceState) -> Vec<Eater> {
         let eater = |(home, species, heads, own): (Home, usize, u64, &ExactRatio)| {
             let common = self.common(home, species);
             let grazed = common.map_or_else(|| own.clone(), |common| own + common);
@@ -458,7 +458,7 @@ impl Grass {
     }
 
     /// Add what these groups have eaten out of the stores.
-    pub(crate) fn add_stored(&mut self, meals: Vec<(Home, usize, ExactRatio)>) {
+    pub fn add_stored(&mut self, meals: Vec<(Home, usize, ExactRatio)>) {
         let meals = meals.into_iter();
         self.stored
             .extend(meals.map(|(home, species, days)| ((home, species), days)));
@@ -483,7 +483,7 @@ pub struct Hunger {
     /// By species, of the animals held for jobs and of the vehicles' teams.
     pub held: Vec<u64>,
     /// The herds that lost heads, as building and species.
-    pub(crate) herds: Vec<(usize, usize)>,
+    pub herds: Vec<(usize, usize)>,
 }
 
 /// Give out the day's grass at a place, from the animals as the morning finds them. The teams of vehicles at home and the animals held to

@@ -1,6 +1,8 @@
 //! Tests for comfort orders.
 
 use super::*;
+use ck_economy_consumption::internal::market_tests::{food_target_units, live_food_target_units};
+use ck_economy_consumption::internal::opening::tier_target_units;
 
 #[test]
 fn luxury_dominant_comfort_want_uses_the_larger_tier_target() {
@@ -370,7 +372,7 @@ fn pop_comfort_orders_subtract_pop_storehouse_accounts_once() {
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
-            boat_wear: boat_wear::BoatWear::default(),
+            boat_wear: ck_economy_consumption::boat_wear::BoatWear::default(),
             paused: false,
             number: 0,
             method: 0,

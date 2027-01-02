@@ -1,6 +1,8 @@
 //! Neighbour bids, hungry-pop priorities, trade saves, concurrency, and rollback tests.
 
 use super::*;
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, want};
 
 #[test]
 fn neighbour_pop_bids_next_door_and_two_hops_away_refused() {

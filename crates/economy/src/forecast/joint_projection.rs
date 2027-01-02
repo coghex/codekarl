@@ -598,7 +598,7 @@ impl<'src> LookMonth<'_, 'src> {
             raw_by_level.push((count, row));
         }
         let spare = projected.recipe_state.spare_fuel.as_ref();
-        let before = crate::fuel::after_homes::held(rules, projected, spare);
+        let before = crate::ledger_ops::held(rules, projected, spare);
         let forecast = crate::upkeep::forecast_month_upkeep_disposable(
             rules,
             prices,
@@ -609,7 +609,7 @@ impl<'src> LookMonth<'_, 'src> {
             month,
         )?;
         let spare = projected.recipe_state.spare_fuel.as_ref();
-        let now = crate::fuel::after_homes::held(rules, projected, spare);
+        let now = crate::ledger_ops::held(rules, projected, spare);
         let spare = projected.recipe_state.spare_fuel.as_mut();
         crate::fuel::after_homes::spend_upkeep(spare, &before, &now);
         Ok(KeptMonth {
@@ -1220,7 +1220,7 @@ mod month_output_rows_tests {
             ore_factor_pm,
             weight_pm: ore_factor_pm,
             boat: None,
-            boat_wear: crate::boat_wear::BoatWear::default(),
+            boat_wear: crate::state_records::work::BoatWear::default(),
             paused,
             number: 0,
             method,

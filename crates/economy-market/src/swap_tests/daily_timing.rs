@@ -1,15 +1,7 @@
 //! Noon exchange within daily economy, spoilage, payments and prices.
 
 use super::*;
-
-pub(super) fn on(month: u8, day: u8) -> Date {
-    Date {
-        year: 768,
-        month,
-        day,
-        hour: 12,
-    }
-}
+use ck_economy::fixtures::good;
 
 // ---------------------------------------------------------------- one swap: the worked cases
 

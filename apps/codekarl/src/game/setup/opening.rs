@@ -216,7 +216,7 @@ pub(in crate::game) fn new_game_characters(
     let mut logs = open_logs(storage);
     let ledger = ck_characters::Ledger::with_nearby(economy, &reach)
         .with_place_names(&names)
-        .with_economy_rules(rules)
+        .with_economy_rules(rules, &ck_economy::CarriedAssets)
         .with_start_safety_net();
     let mut world = ck_characters::World {
         rules: &rules.events,

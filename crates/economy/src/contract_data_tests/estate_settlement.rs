@@ -3,23 +3,6 @@
 use super::*;
 
 #[test]
-fn held_personal_stock_is_not_shed_when_the_pop_dies() {
-    let rules = crate::fixtures::rules();
-    let oats = crate::fixtures::good(&rules, "oats");
-    let mut place = crate::fixtures::place(&rules, 1);
-    place.pops[0].id = 42;
-    place.pops[0].stock[oats] = 4;
-    let mut book = ContractBook::default();
-    book.capture_estate(&place, 0).unwrap();
-    place.pops[0].workers = 0;
-    place.pops[0].dependents = 0;
-    let locks = PlaceEstateLocks::snapshot(&place, &book).unwrap();
-    let mut ledger = crate::DailyConsumptionLedger::default();
-    crate::shed_pop_surplus(&rules, &mut place, 0, &mut ledger, &locks).unwrap();
-    assert_eq!(place.pops[0].stock[oats], 4);
-}
-
-#[test]
 fn successive_estate_captures_keep_each_deceased_owners_share() {
     let rules = crate::fixtures::rules();
     let oats = crate::fixtures::good(&rules, "oats");

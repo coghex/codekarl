@@ -4,7 +4,7 @@ use super::{Plan, Requirement, Rules};
 use crate::{
     DataError, Good, Method, PlaceState, Recipe, RecipeInput,
     fractions::Fraction,
-    missing_data, room_past_store, salting, spoilage,
+    missing_data, salting, spoilage,
     start_formulas::KEEPS_DAYS,
     stock_receipts::{own_store_room, own_store_room_without},
     workshop_store,
@@ -96,12 +96,18 @@ std::thread_local! {
     pub(crate) static PLANNED_AGAIN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// How many units of a building's own make past its store would find room now: the rules, the place, the building, the good and the units.
+pub(crate) type RoomPastStore =
+    fn(&Rules, &PlaceState, usize, usize, u64) -> Result<u64, DataError>;
+
 /// A building at its keeping work after supper. Its recipes make no more than finds room, with the holdings as they stand when it comes
 /// to work (CK-822).
-pub(crate) struct Keeper<'a> {
+pub struct Keeper<'a> {
     rules: &'a Rules,
     place: &'a PlaceState,
     index: usize,
+    /// The room past the store, which the alms of the day decide.
+    room_past_store: RoomPastStore,
     /// The thousandths of kept food that its recipes have planned this evening. They are not in a store yet.
     planned: Vec<(usize, Fraction)>,
     /// The pounds of salted meat that the place still wants this evening, which all its buildings share (CK-835).
@@ -109,26 +115,34 @@ pub(crate) struct Keeper<'a> {
 }
 
 /// How the levels of a building salt in the evening (CK-835).
-pub(crate) struct EveningSalting<'a> {
+pub struct EveningSalting<'a> {
     /// The tools' part of the speed of each level that salts, by its number.
-    pub(crate) speeds: &'a super::CuttingSpeeds,
+    pub speeds: &'a super::CuttingSpeeds,
     /// The pounds of salted meat that the place still wants.
-    pub(crate) room: Option<&'a mut ExactRatio>,
+    pub room: Option<&'a mut ExactRatio>,
 }
 
 impl<'a> Keeper<'a> {
-    pub(crate) fn new(rules: &'a Rules, place: &'a PlaceState, index: usize) -> Self {
+    /// A keeper who has the rest of these days of work.
+    pub fn new(
+        rules: &'a Rules,
+        place: &'a PlaceState,
+        index: usize,
+        room_past_store: RoomPastStore,
+    ) -> Self {
         Self {
             rules,
             place,
             index,
+            room_past_store,
             planned: Vec::new(),
             salting: None,
         }
     }
 
     /// The same keeper, who salts no more meat than there is `room` for.
-    pub(crate) fn salting_within(mut self, room: Option<&'a mut ExactRatio>) -> Self {
+    #[must_use]
+    pub fn salting_within(mut self, room: Option<&'a mut ExactRatio>) -> Self {
         self.salting = room;
         self
     }
@@ -224,7 +238,7 @@ impl<'a> Keeper<'a> {
             past
         } else {
             let leaving = workshop_store::rounded_up(&all)? - free;
-            *past.insert(room_past_store(
+            *past.insert((self.room_past_store)(
                 self.rules, self.place, self.index, good, leaving,
             )?)
         };

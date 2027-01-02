@@ -1,18 +1,26 @@
 //! Overflow routes.
 
-use super::{
-    BTreeMap, BuildingState, DataError, HomeSize, LiveCaps, PlaceProductionLedger, PlaceState,
-    PopState, Rules, StorehouseAccounts, bigint, building_room, building_target_cap, food_credit,
-    food_plan::AlmsDay,
-    fuel::{Origin, SurplusDay},
-    is_craft_workshop, largest_remainder, missing_data, pop_occupied_stock, pop_store_accepts,
-    receive_building, receive_pop, receive_storehouse, resolve_owner_shares_for,
-    resolved_owner_shares_readonly, settle_own_output, split_with_caps, spoilage,
-    stock_receipts::storehouse_room,
-    store_capacity_ml,
-    workshop_earnings::makes,
-    workshop_store::made_room_ml,
-};
+use crate::BTreeMap;
+use crate::BuildingState;
+use crate::DataError;
+use crate::PopState;
+use crate::ReceiptCaps;
+use crate::Rules;
+use crate::StorehouseAccounts;
+use crate::building_room;
+use crate::food_plan::AlmsDay;
+use crate::is_craft_workshop;
+use crate::largest_remainder;
+use crate::missing_data;
+use crate::receive_pop;
+use crate::resolve_owner_shares_for;
+use crate::split_with_caps;
+use crate::spoilage;
+use crate::stock_receipts::receive_building_with_caps;
+use crate::stock_receipts::receive_storehouse_with_caps;
+use crate::store_capacity_ml;
+use crate::workshop_earnings::makes;
+use crate::workshop_store::made_room_ml;
 
 /// A pop's held kcal over its daily burn, kept as the two whole numbers and compared by cross-multiplying.
 struct AlmsRatio(u128, u128);
@@ -30,7 +38,8 @@ impl AlmsRatio {
 }
 
 /// The account table of every storehouse of a place.
-pub(super) fn storehouse_accounts(buildings: &[BuildingState]) -> Vec<&StorehouseAccounts> {
+#[must_use]
+pub fn storehouse_accounts(buildings: &[BuildingState]) -> Vec<&StorehouseAccounts> {
     buildings
         .iter()
         .filter_map(|building| building.storehouse_accounts.as_ref())
@@ -100,7 +109,7 @@ pub fn alms_order(
         } else {
             AlmsRatio(food, u128::from(people) * 2400)
         };
-        if crate::food_plan::alms::in_need(alms, index, ratio.0, ratio.1)? {
+        if crate::state_records::food::in_need(alms, index, ratio.0, ratio.1)? {
             hungry.push((ratio, index));
         }
     }
@@ -203,7 +212,11 @@ pub struct Placed {
 ///
 /// # Errors
 /// Returns an error when a store on the way cannot be read or take its part.
-pub fn place_surplus(goods: &mut impl Surplus, route: &Route<'_>) -> Result<Placed, DataError> {
+pub fn place_surplus(
+    goods: &mut impl Surplus,
+    route: &Route<'_>,
+    caps: &impl ReceiptCaps,
+) -> Result<Placed, DataError> {
     let offered = goods.left();
     if offered == 0 {
         return Ok(Placed::default());
@@ -230,7 +243,7 @@ pub fn place_surplus(goods: &mut impl Surplus, route: &Route<'_>) -> Result<Plac
         } else if share > 0 {
             if building.storage.is_some() {
                 stores.push((building.kind != "granary", larger_first, index));
-            } else if has_use(goods.rules(), building, goods.good())? {
+            } else if has_use(goods.rules(), building, goods.good(), caps)? {
                 ordinary.push((index, share));
             }
         }
@@ -260,7 +273,7 @@ pub fn place_surplus(goods: &mut impl Surplus, route: &Route<'_>) -> Result<Plac
             });
             let mut workplaces = Vec::new();
             for (index, workers) in staffed {
-                if has_use(goods.rules(), &goods.buildings()[index], goods.good())? {
+                if has_use(goods.rules(), &goods.buildings()[index], goods.good(), caps)? {
                     workplaces.push((index, workers));
                 }
             }
@@ -276,11 +289,16 @@ pub fn place_surplus(goods: &mut impl Surplus, route: &Route<'_>) -> Result<Plac
 
 /// Whether surplus of this good may enter an ordinary building. A workshop or lumber camp takes only what it makes or uses, because
 /// other goods would take the room of its own products.
-fn has_use(rules: &Rules, building: &BuildingState, good: usize) -> Result<bool, DataError> {
+fn has_use(
+    rules: &Rules,
+    building: &BuildingState,
+    good: usize,
+    caps: &impl ReceiptCaps,
+) -> Result<bool, DataError> {
     if !is_craft_workshop(&building.kind) && building.kind != "lumber_camp" {
         return Ok(true);
     }
-    Ok(makes(rules, &building.kind, good) || building_target_cap(rules, building, good)? > 0)
+    Ok(makes(rules, &building.kind, good) || caps.target(rules, building, good)? > 0)
 }
 
 /// How much of `offered` surplus may enter the building at all, before its caps. What a workshop only uses enters only the room that its
@@ -295,8 +313,9 @@ pub fn open_to_surplus(
     stock: &[u64],
     good: usize,
     offered: u64,
+    caps: &impl ReceiptCaps,
 ) -> Result<u64, DataError> {
-    if !has_use(rules, building, good)? {
+    if !has_use(rules, building, good, caps)? {
         return Ok(0);
     }
     let item = &rules.goods[good];
@@ -404,9 +423,10 @@ fn split_among(goods: &mut impl Surplus, weighted: &[(usize, u64)]) -> Result<()
 }
 
 /// A surplus in the live place. It moves the goods' age with them and lists where they landed.
-pub struct LiveSurplus<'a> {
+pub struct LiveSurplus<'a, C> {
     rules: &'a Rules,
     alms: &'a AlmsDay,
+    caps: &'a C,
     pops: &'a mut [PopState],
     buildings: &'a mut [BuildingState],
     good: usize,
@@ -416,14 +436,19 @@ pub struct LiveSurplus<'a> {
     landings: Vec<(Landing, u64)>,
 }
 
-impl<'a> LiveSurplus<'a> {
+impl<'a, C: ReceiptCaps> LiveSurplus<'a, C> {
     /// The surplus of the places within reach, still to be counted.
     ///
     /// # Errors
     /// Refuses a good whose index is too large.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "A surplus goes its way with the day it is given on, the caps of the stores and its giver."
+    )]
     pub fn new(
         rules: &'a Rules,
         alms: &'a AlmsDay,
+        caps: &'a C,
         pops: &'a mut [PopState],
         buildings: &'a mut [BuildingState],
         good: usize,
@@ -435,6 +460,7 @@ impl<'a> LiveSurplus<'a> {
         Ok(Self {
             rules,
             alms,
+            caps,
             pops,
             buildings,
             good,
@@ -464,8 +490,10 @@ impl<'a> LiveSurplus<'a> {
             .storehouse_accounts
             .as_ref()
             .map_or(0, |accounts| accounts.communal[self.good]);
-        let received =
-            self.left - receive_storehouse(self.rules, building, None, self.good, self.left)?;
+        let received = self.left
+            - receive_storehouse_with_caps(
+                self.rules, building, None, self.good, self.left, self.caps,
+            )?;
         carry_age(
             self.age,
             &mut building.recipe_state.communal_spoilage,
@@ -545,7 +573,7 @@ fn carry_age(
     Ok(())
 }
 
-impl Surplus for LiveSurplus<'_> {
+impl<C: ReceiptCaps> Surplus for LiveSurplus<'_, C> {
     fn rules(&self) -> &Rules {
         self.rules
     }
@@ -564,8 +592,15 @@ impl Surplus for LiveSurplus<'_> {
 
     fn room(&self, index: usize) -> Result<u64, DataError> {
         let building = &self.buildings[index];
-        let offered = open_to_surplus(self.rules, building, &building.stock, self.good, self.left)?;
-        building_room(self.rules, building, self.good, offered, &LiveCaps)
+        let offered = open_to_surplus(
+            self.rules,
+            building,
+            &building.stock,
+            self.good,
+            self.left,
+            self.caps,
+        )?;
+        building_room(self.rules, building, self.good, offered, self.caps)
     }
 
     fn give_building(&mut self, index: usize, offered: u64) -> Result<(), DataError> {
@@ -574,7 +609,8 @@ impl Surplus for LiveSurplus<'_> {
         }
         let building = &mut self.buildings[index];
         let before = building.stock[self.good];
-        let received = offered - receive_building(self.rules, building, self.good, offered)?;
+        let received = offered
+            - receive_building_with_caps(self.rules, building, self.good, offered, self.caps)?;
         carry_age(
             self.age,
             &mut building.recipe_state.stock_spoilage,
@@ -598,8 +634,15 @@ impl Surplus for LiveSurplus<'_> {
             .and_then(|accounts| accounts.pops.get(pop)?.get(self.good))
             .copied()
             .unwrap_or(0);
-        let received =
-            self.left - receive_storehouse(self.rules, building, Some(pop), self.good, self.left)?;
+        let received = self.left
+            - receive_storehouse_with_caps(
+                self.rules,
+                building,
+                Some(pop),
+                self.good,
+                self.left,
+                self.caps,
+            )?;
         if received > 0 {
             let owner = u32::try_from(pop)
                 .map_err(|_| missing_data("spoilage.route".into(), "pop index overflow"))?;
@@ -740,7 +783,12 @@ impl<'a, R: Rooms> Reckoned<'a, R> {
     ///
     /// # Errors
     /// Returns an error for invalid owners or a store on the way that cannot be read.
-    pub fn past_store(mut self, source: usize, shares: &[Vec<u64>]) -> Result<u64, DataError> {
+    pub fn past_store(
+        mut self,
+        source: usize,
+        shares: &[Vec<u64>],
+        caps: &impl ReceiptCaps,
+    ) -> Result<u64, DataError> {
         if shares[source].iter().all(|share| *share == 0) {
             for pop in self.rooms.alms_order(&self.given)? {
                 self.give_pop(pop)?;
@@ -772,6 +820,7 @@ impl<'a, R: Rooms> Reckoned<'a, R> {
                     accounts: true,
                     reach: Reach::Voucher,
                 },
+                caps,
             )?;
             unplaced += self.left;
         }
@@ -831,68 +880,6 @@ impl<R: Rooms> Surplus for Reckoned<'_, R> {
     }
 }
 
-/// The stores of a live place, as they stand.
-pub(super) struct StandingRooms<'a> {
-    pub(super) rules: &'a Rules,
-    pub(super) place: &'a PlaceState,
-    pub(super) good: usize,
-}
-
-impl Rooms for StandingRooms<'_> {
-    fn rules(&self) -> &Rules {
-        self.rules
-    }
-
-    fn buildings(&self) -> &[BuildingState] {
-        &self.place.buildings
-    }
-
-    fn home(&self, pop: usize) -> Result<u64, DataError> {
-        let pop = &self.place.pops[pop];
-        let home = HomeSize::of(self.rules, pop)?;
-        let stock = pop_occupied_stock(self.rules, pop)?;
-        pop_store_accepts(self.rules, home, &stock, self.good, u64::MAX)
-    }
-
-    fn building(&self, index: usize) -> Result<u64, DataError> {
-        let building = &self.place.buildings[index];
-        let offered = open_to_surplus(self.rules, building, &building.stock, self.good, u64::MAX)?;
-        building_room(self.rules, building, self.good, offered, &LiveCaps)
-    }
-
-    fn storehouse(&self, index: usize, account: Option<usize>) -> Result<u64, DataError> {
-        storehouse_room(self.rules, &self.place.buildings[index], account, self.good)
-    }
-
-    fn alms_order(&self, given: &StorehouseAccounts) -> Result<Vec<usize>, DataError> {
-        let mut accounts = storehouse_accounts(&self.place.buildings);
-        accounts.push(given);
-        alms_order(
-            self.rules,
-            &crate::food_plan::alms::alms_day_of(self.rules, self.place)?,
-            &self.place.pops,
-            &accounts,
-        )
-    }
-}
-
-/// How much of `units` of a building's own make past its store would find room now, as [`super::settle_own_output`] sends it (CK-822).
-/// Nothing is changed or booked.
-pub(crate) fn room_past_store(
-    rules: &Rules,
-    place: &PlaceState,
-    source: usize,
-    good: usize,
-    units: u64,
-) -> Result<u64, DataError> {
-    let shares = (0..place.buildings.len())
-        .map(|index| resolved_owner_shares_readonly(place, index).map(|(shares, _)| shares))
-        .collect::<Result<Vec<_>, _>>()?;
-    let rooms = StandingRooms { rules, place, good };
-    let lost = Reckoned::new(&rooms, good, units).past_store(source, &shares)?;
-    Ok(units - lost)
-}
-
 /// The ownership shares of every building of a place.
 pub(super) fn resolve_all_shares(
     pops: &[PopState],
@@ -907,9 +894,14 @@ pub(super) fn resolve_all_shares(
 ///
 /// # Errors
 /// Returns an error for a state that does not fit the rules.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "A surplus goes its way with the day it is given on, the caps of the stores and its giver."
+)]
 pub fn route_pop_surplus(
     rules: &Rules,
     alms: &AlmsDay,
+    caps: &impl ReceiptCaps,
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
     giver: usize,
@@ -919,6 +911,7 @@ pub fn route_pop_surplus(
     route_pop_surplus_aged(
         rules,
         alms,
+        caps,
         pops,
         buildings,
         giver,
@@ -928,13 +921,18 @@ pub fn route_pop_surplus(
     )
 }
 
+/// Sends what a home has too much of on its way, with its age. Returns what nobody takes.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
 #[expect(
     clippy::too_many_arguments,
     reason = "A surplus goes its way with the day it is given on, its age and its giver."
 )]
-pub(super) fn route_pop_surplus_aged(
+pub fn route_pop_surplus_aged(
     rules: &Rules,
     alms: &AlmsDay,
+    caps: &impl ReceiptCaps,
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
     giver: usize,
@@ -945,6 +943,7 @@ pub(super) fn route_pop_surplus_aged(
     route_pop_surplus_excluding(
         rules,
         alms,
+        caps,
         pops,
         buildings,
         giver,
@@ -956,13 +955,18 @@ pub(super) fn route_pop_surplus_aged(
     )
 }
 
+/// As [`route_pop_surplus_aged`], past one building and some homes.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
 #[expect(
     clippy::too_many_arguments,
     reason = "Liquidation carries its excluded debtor and owners through every surplus route."
 )]
-pub(super) fn route_pop_surplus_excluding(
+pub fn route_pop_surplus_excluding(
     rules: &Rules,
     alms: &AlmsDay,
+    caps: &impl ReceiptCaps,
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
     giver: usize,
@@ -976,7 +980,7 @@ pub(super) fn route_pop_surplus_excluding(
         return Ok(0);
     }
     let shares = resolve_all_shares(pops, buildings)?;
-    let mut goods = LiveSurplus::new(rules, alms, pops, buildings, good, remaining, age)?;
+    let mut goods = LiveSurplus::new(rules, alms, caps, pops, buildings, good, remaining, age)?;
     place_surplus(
         &mut goods,
         &Route {
@@ -987,18 +991,23 @@ pub(super) fn route_pop_surplus_excluding(
             accounts: true,
             reach: Reach::Alms,
         },
+        caps,
     )?;
     Ok(goods.left())
 }
 
 /// Place what a pop with nobody left still held, past its accounts, and return what is lost.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
 #[expect(
     clippy::too_many_arguments,
     reason = "A surplus goes its way with the day it is given on, its age and its giver."
 )]
-pub(super) fn route_past_account(
+pub fn route_past_account(
     rules: &Rules,
     alms: &AlmsDay,
+    caps: &impl ReceiptCaps,
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
     giver: usize,
@@ -1010,7 +1019,7 @@ pub(super) fn route_past_account(
         return Ok(0);
     }
     let shares = resolve_all_shares(pops, buildings)?;
-    let mut goods = LiveSurplus::new(rules, alms, pops, buildings, good, remaining, age)?;
+    let mut goods = LiveSurplus::new(rules, alms, caps, pops, buildings, good, remaining, age)?;
     place_surplus(
         &mut goods,
         &Route {
@@ -1021,136 +1030,9 @@ pub(super) fn route_past_account(
             accounts: false,
             reach: Reach::Alms,
         },
+        caps,
     )?;
     Ok(goods.left())
-}
-
-/// Route daily raw output through its source, the homes' need of fuel and then its owners' stores (CK-661).
-/// Units retained at their source become make; food credits follow where units land.
-///
-/// # Errors
-/// Returns an error for invalid dimensions, overflowing food credit or failed routing.
-pub fn route_daily_raw(
-    rules: &Rules,
-    place: &mut PlaceState,
-    source: usize,
-    output: &[u64],
-    date: ck_sim::Date,
-    ledger: &mut PlaceProductionLedger,
-) -> Result<(), DataError> {
-    if output.len() != rules.goods.len() || source >= place.buildings.len() {
-        return Err(missing_data(
-            "production.raw".into(),
-            "invalid output dimensions",
-        ));
-    }
-    let day = SurplusDay {
-        origin: Origin::Raw,
-        date,
-        anchor: date.month,
-        degree_hours: &place.dh_months,
-        days: &place.dh_month_days,
-    };
-    let alms = crate::food_plan::alms::alms_day_of(rules, place)?;
-    for (good, &units) in output.iter().enumerate() {
-        if units == 0 {
-            continue;
-        }
-        let lot = food_credit::CreditLot {
-            units,
-            per_unit: rules.goods[good].kcal,
-            extra: 0,
-            spoilage_age: 0,
-            owner_move: None,
-            own_make: true,
-        };
-        settle_own_output(
-            rules,
-            &alms,
-            &mut place.pops,
-            &mut place.buildings,
-            source,
-            good,
-            &[(None, lot)],
-            &mut place.counters,
-            ledger,
-            true,
-            Some(&day),
-        )?;
-    }
-    Ok(())
-}
-
-/// Route daily recipe output with the building kind's exact CK-517 gain rate.
-/// Retained units join the month's make and food credit follows the landing.
-///
-/// # Errors
-/// Returns an error for invalid dimensions, rates or overflowing credit.
-pub fn route_daily_recipe(
-    rules: &Rules,
-    place: &mut PlaceState,
-    source: usize,
-    output: &[u64],
-    rates: &[Option<crate::fractions::Fraction>],
-    date: ck_sim::Date,
-    ledger: &mut PlaceProductionLedger,
-) -> Result<(), DataError> {
-    let fail = || {
-        missing_data(
-            "production.recipe".into(),
-            "invalid recipe output or credit",
-        )
-    };
-    if output.len() != rules.goods.len()
-        || rates.len() != output.len()
-        || source >= place.buildings.len()
-    {
-        return Err(fail());
-    }
-    let day = SurplusDay {
-        origin: Origin::Recipe,
-        date,
-        anchor: date.month,
-        degree_hours: &place.dh_months,
-        days: &place.dh_month_days,
-    };
-    let alms = crate::food_plan::alms::alms_day_of(rules, place)?;
-    for (good, &units) in output.iter().enumerate() {
-        if units == 0 {
-            continue;
-        }
-        let kcal = if let Some(rate) = &rates[good] {
-            if rate.denominator == bigint::Big::default() {
-                return Err(fail());
-            }
-            let total = rate
-                .numerator
-                .mul(&bigint::Big::new(u128::from(units)))
-                .divmod(&rate.denominator)
-                .0
-                .to_u128()
-                .ok_or_else(fail)?;
-            u64::try_from(total).map_err(|_| fail())?
-        } else {
-            0
-        };
-        let mut lot = food_credit::CreditLot::new(units, kcal).ok_or_else(fail)?;
-        lot.own_make = true;
-        settle_own_output(
-            rules,
-            &alms,
-            &mut place.pops,
-            &mut place.buildings,
-            source,
-            good,
-            &[(None, lot)],
-            &mut place.counters,
-            ledger,
-            true,
-            Some(&day),
-        )?;
-    }
-    Ok(())
 }
 
 /// The storehouses of a place, in building order. A home may have an account in each of them.
@@ -1175,87 +1057,6 @@ pub fn needs_draw_order(buildings: &[BuildingState]) -> Vec<usize> {
         (tier, index)
     });
     order
-}
-
-/// The living peasant and labourer pops of a place, in alms order.
-///
-/// # Errors
-/// Refuses a place whose day of alms or order of alms cannot be found.
-pub fn alms_receivers(rules: &Rules, place: &PlaceState) -> Result<Vec<usize>, &'static str> {
-    let mut order = alms_order(
-        rules,
-        &crate::food_plan::alms::alms_day_of(rules, place)
-            .map_err(|_| "estate alms day invalid")?,
-        &place.pops,
-        &storehouse_accounts(&place.buildings),
-    )
-    .map_err(|_| "estate alms order invalid")?;
-    order.retain(|&index| {
-        let pop = &place.pops[index];
-        matches!(pop.kind.as_str(), "peasant" | "labourer")
-            && (pop.workers > 0 || pop.dependents > 0)
-    });
-    Ok(order)
-}
-
-/// Pass the free vehicles of a released estate, or of any pop with nobody left, to the largest living owner of the place's first
-/// owned church, else to the first pop that alms reach. With neither they stay with the dead pop's slot, as does a vehicle that the
-/// plan of a job it still holds names: a saved plan's vehicles are its trader's.
-///
-/// # Errors
-/// Returns an error for a state that does not fit the rules.
-pub fn release_vehicles(
-    rules: &Rules,
-    place: &mut PlaceState,
-    dead: usize,
-) -> Result<(), &'static str> {
-    let slot = u32::try_from(dead).map_err(|_| "estate pop invalid")?;
-    let mut passed: std::collections::BTreeSet<_> = place
-        .trade
-        .vehicles
-        .iter()
-        .filter(|vehicle| vehicle.pop == slot && vehicle.free)
-        .map(|vehicle| vehicle.number)
-        .collect();
-    for job in place.trade.jobs.iter().filter(|job| job.pop == slot) {
-        if let crate::trade_data::JobKind::Trade { plan } = &job.kind {
-            passed.retain(|number| !plan.vehicles.contains(number));
-        }
-    }
-    if passed.is_empty() {
-        return Ok(());
-    }
-    // Reading the owners settles the buildings' records, so it is done on a copy.
-    let mut buildings = place.buildings.clone();
-    let mut receiver = None;
-    for index in 0..buildings.len() {
-        if !is_church(rules, &buildings[index]) {
-            continue;
-        }
-        let shares = resolve_owner_shares_for(&place.pops, &mut buildings, index)
-            .map_err(|_| "estate church owners invalid")?;
-        receiver = (0..shares.len())
-            .filter(|&pop| {
-                shares[pop] > 0 && (place.pops[pop].workers > 0 || place.pops[pop].dependents > 0)
-            })
-            .max_by_key(|&pop| (shares[pop], std::cmp::Reverse(pop)));
-        if receiver.is_some() {
-            break;
-        }
-    }
-    if receiver.is_none() {
-        receiver = alms_receivers(rules, place)?.first().copied();
-    }
-    let Some(receiver) = receiver else {
-        return Ok(());
-    };
-    let receiver = u32::try_from(receiver).map_err(|_| "estate pop invalid")?;
-    for vehicle in &mut place.trade.vehicles {
-        if passed.contains(&vehicle.number) {
-            vehicle.pop = receiver;
-        }
-    }
-    Ok(())
 }
 
 /// Whether a building is a church.

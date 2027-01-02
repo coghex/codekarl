@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::clock::tick;
-use crate::fixtures::expeditions::{at, hours, the_plan, two_places};
+use crate::fixtures::expeditions::{at, hours, the_plan};
+use ck_economy_consumption::fixtures::expeditions::two_places;
 
 fn assert_ck477_settling_keeps_market_membership(rules: &Rules, state: &EconomyState) {
     let membership: Vec<Vec<u32>> = state

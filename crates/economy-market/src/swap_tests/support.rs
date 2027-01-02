@@ -1,5 +1,7 @@
 //! Shared swap rules, ownership, stock, storehouse and herd fixtures.
 
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, want};
 use std::collections::BTreeMap;
 
 use super::*;

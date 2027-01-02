@@ -1,4 +1,5 @@
 use super::*;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare};
 
 #[test]
 fn hired_hands_are_paid_in_goods_when_the_job_starts_and_eat_at_supper() {

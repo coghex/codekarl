@@ -93,3 +93,37 @@ pub fn account_units(place: &PlaceState, house: usize, pop: usize, good: usize) 
     let accounts = place.buildings[house].storehouse_accounts.as_ref();
     accounts.unwrap().pops[pop][good]
 }
+
+/// Settle one lot from a building and return the units counted as lost.
+pub fn settle(
+    rules: &Rules,
+    place: &mut PlaceState,
+    source: usize,
+    account_pop: Option<usize>,
+    lot: crate::food_credit::CreditLot,
+    record_food: bool,
+) -> u64 {
+    let oats = good(rules, "oats");
+    let mut ledger = crate::PlaceProductionLedger::new("fixture", rules.goods.len(), 0);
+    crate::settle_overflow_credited(
+        rules,
+        &crate::food_plan::AlmsDay::default(),
+        &crate::LiveCaps,
+        &mut place.pops,
+        &mut place.buildings,
+        source,
+        oats,
+        &[(account_pop, lot)],
+        &mut place.counters,
+        &mut ledger,
+        record_food,
+    )
+    .unwrap();
+    assert_eq!(place.counters.current.losses, ledger.lost[oats]);
+    ledger.lost[oats]
+}
+
+/// A lot of food without credit.
+pub fn plain(units: u64) -> crate::food_credit::CreditLot {
+    crate::food_credit::CreditLot::new(units, 0).unwrap()
+}

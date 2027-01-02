@@ -1,6 +1,8 @@
 //! Capacity rules, allowance, pool accounting and bounded search.
 
 use super::*;
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, target, want};
 
 /// Copies a directory tree: the rules sit beside the files they name.
 fn copy_tree(from: &Path, to: &Path) {

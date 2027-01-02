@@ -4,12 +4,10 @@ use std::{collections::BTreeMap, path::Path};
 
 use crate::{
     BuildingForm, BuildingState, BuildingType, CounterBuckets, Digging, EconomyState, Employment,
-    LandCounts, LevelRecords, LocalTools, NobleStart, PlaceProductionLedger, PlaceState,
-    PlaceTrade, PlaceWaters, PopConsumption, PopGenetics, PopState, RecipeState, Rules,
-    ScenarioEconomy, StartDefaults, StartOverride, WAGE_HISTORY_MONTHS, WorkersPart, births,
-    building_condition, clothing, cold, collect_monthly_rent, deaths, disease, food_plan,
-    good_market, housing_fill, population, security, supply, total_stored_goods, weight,
-    workshop_earnings,
+    LandCounts, LevelRecords, LocalTools, NobleStart, PlaceState, PlaceTrade, PlaceWaters,
+    PopConsumption, PopGenetics, PopState, RecipeState, Rules, ScenarioEconomy, StartDefaults,
+    StartOverride, WAGE_HISTORY_MONTHS, WorkersPart, births, building_condition, cold, deaths,
+    disease, food_plan, good_market, population, security, supply, weight, workshop_earnings,
 };
 
 pub fn pasture(cells: u32, fertility_each: u64) -> LandCounts {
@@ -340,7 +338,7 @@ pub fn place_of(
             condition_states: None,
             cell_weights: weight::CellWeights::default(),
             cold_state: cold::ColdState::default(),
-            clothing_state: clothing::ClothingState::default(),
+            clothing_state: crate::state_records::body::ClothingState::default(),
             disease_state: disease::DiseaseStates::default(),
             death_plans: deaths::DeathPlans::default(),
             demography: deaths::DemographyCounters::default(),
@@ -391,21 +389,6 @@ pub fn rent_rules() -> Rules {
             .insert(profile.to_owned(), BTreeMap::from([(id.to_owned(), 1000)]));
     }
     rules
-}
-
-/// Run the rent pass on a place once, as the monthly pass does after the housing fill.
-pub fn pay_rent(
-    rules: &Rules,
-    place: &mut PlaceState,
-    shelter: u64,
-    days: u64,
-) -> PlaceProductionLedger {
-    let fill = housing_fill(rules, place, shelter).unwrap();
-    let mut ledger =
-        PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
-    ledger.stock_after = total_stored_goods(rules, place).unwrap();
-    collect_monthly_rent(rules, place, &fill, days, &mut ledger).unwrap();
-    ledger
 }
 
 pub fn paid_and_short(pop: &PopState) -> (u64, u64) {

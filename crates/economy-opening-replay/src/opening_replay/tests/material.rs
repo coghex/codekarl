@@ -6,11 +6,8 @@ use super::super::{
 };
 use super::payday::{fixture, routes, staffed, working_building};
 use super::*;
-use crate::{
-    building_condition::{RepairAmount, RepairIntent},
-    fixtures::boat_camp::Camp,
-    supply::reserve::boats_and_repairs_lack,
-};
+use crate::building_condition::{RepairAmount, RepairIntent};
+use crate::supply::reserve::boats_and_repairs_lack;
 
 struct Round {
     rules: Rules,
@@ -334,7 +331,7 @@ fn a_year_with_a_weaver_balances_and_pays_the_homes_that_brought_the_wool() {
 
 #[test]
 fn hides_for_the_boats_of_the_month_stay_in_the_homes() {
-    let camp = Camp::new("currach", 1, false);
+    let camp = ck_economy_consumption::fixtures::boat_camp::Camp::new("currach", 1, false);
     let rules = camp.rules.clone();
     let land = camp.land().clone();
     let hides = good(&rules, "hides");

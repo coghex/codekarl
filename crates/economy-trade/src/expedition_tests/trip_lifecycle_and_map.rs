@@ -1,6 +1,7 @@
 //! Dispatch splitting, roster reload, map markers, noon turnarounds, and mid-trip saves.
 
 use super::*;
+use ck_economy_consumption::fixtures::target;
 
 #[test]
 fn ck518_dispatch_splits_waiting_job_age_between_cargo_and_supplies() {
@@ -127,61 +128,6 @@ fn gathered_planning_roster_survives_reload_before_a_different_hand_leaves() {
             "the pace changes as soon as supplies run out"
         );
     }
-}
-
-#[test]
-fn everyone_away_has_no_household_burn_but_keeps_a_return_reserve() {
-    let mut rules = herd_rules();
-    let mut state = two_places(&mut rules);
-    let pop = &mut state.places[0].pops[PEASANT];
-    pop.workers = 2;
-    pop.dependents = 0;
-    pop.cells = population::Population::default();
-    pop.cells.men.adults = 2;
-    pop.disease_state = disease::DiseaseStates::default();
-    fixtures::seed_planning_cells(&mut state);
-    let made = hours(at(10, 5));
-    state
-        .order_trade(&rules, 0, PEASANT, first_noon_plan(&rules, 6, 5), made)
-        .unwrap();
-    tick(&rules, &mut state, at(10, 5));
-    let place = &mut state.places[0];
-    let all_home = food_energy::all_home_burn(&rules, place, PEASANT).unwrap();
-    assert!(all_home > 0);
-    let reserve = food_energy::household_target(
-        &rules.food_energy,
-        0,
-        all_home,
-        &food_energy::FoodAhead::year(0),
-    )
-    .unwrap();
-    assert_eq!(reserve, u128::from(all_home) * 60);
-    let mut ledger = DailyConsumptionLedger::default();
-    let mut allowances = vec![vec![0; rules.goods.len()]];
-    let meal = food_energy::feed_noon(
-        &rules,
-        place,
-        PEASANT,
-        &[],
-        &mut allowances,
-        &food_energy::FoodAhead::year(0),
-        530_000,
-        1,
-        &mut ledger,
-    )
-    .unwrap();
-    assert_eq!((meal.sustainability, meal.realised), (None, 0));
-    assert_eq!(place.pops[PEASANT].consumption.food_part_pm, 1_000);
-    assert_eq!(
-        births::held_factor(None),
-        ck_sim::exact_ratio::ExactRatio::from(1_000)
-    );
-    for hour in 6..=16 {
-        tick(&rules, &mut state, at(10, hour));
-    }
-    assert!(state.places[0].trade.expeditions.is_empty());
-    let home = food_energy::household_burn(&rules, &state.places[0], PEASANT).unwrap();
-    assert!(home.cells.iter().any(|cell| cell.burn > 0));
 }
 
 #[test]
@@ -363,7 +309,7 @@ fn returning_expedition_offers_a_flagged_worker_a_place() {
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
-            boat_wear: boat_wear::BoatWear::default(),
+            boat_wear: ck_economy_consumption::boat_wear::BoatWear::default(),
             paused: false,
             number: 0,
             method: 0,

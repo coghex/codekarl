@@ -1,6 +1,7 @@
 //! Whole-day supply cache test (moved from `ck-economy` in CK-924).
 
-use ck_economy::internal::testing::{disable_supply_cache, survival_draw_fixture};
+use ck_economy::internal::testing::disable_supply_cache;
+use ck_economy_consumption::fixtures::supply_support::survival_draw_fixture;
 
 use super::*;
 

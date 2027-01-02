@@ -9,7 +9,7 @@
         reason = "the modules keep the names that they had below, through the root of the crate"
     )
 )]
-use ck_economy::internal::opening_replay::*;
+use ck_economy::*;
 #[cfg_attr(
     not(test),
     expect(
@@ -17,8 +17,10 @@ use ck_economy::internal::opening_replay::*;
         reason = "the modules keep the names that they had below, through the root of the crate"
     )
 )]
-use ck_economy::*;
+use ck_economy_consumption::internal::opening_replay::*;
 
+use ck_economy::internal::stores::LiveCaps;
+use ck_economy_consumption::{boat_wear, clothing, diet_classes, food_plan, fuel};
 use ck_sim::Date;
 
 #[cfg(test)]
@@ -46,17 +48,17 @@ mod daily_recipe {
     }
 }
 mod food_energy {
-    pub(crate) use ck_economy::food_energy::*;
-    pub(crate) use ck_economy::internal::opening_replay::food_energy::*;
+    pub(crate) use ck_economy_consumption::food_energy::*;
+    pub(crate) use ck_economy_consumption::internal::opening_replay::food_energy::*;
 }
 mod spoilage {
     pub(crate) use ck_economy::internal::opening_replay::spoilage::*;
     pub(crate) use ck_economy::spoilage::*;
 }
 mod stored_feed {
-    pub(crate) use ck_economy::internal::opening_replay::stored_feed::*;
     #[cfg(test)]
     pub(crate) use ck_economy::internal::replay_testing::stored_feed::*;
+    pub(crate) use ck_economy_consumption::internal::opening_replay::stored_feed::*;
 }
 mod supply {
     pub(crate) use ck_economy::internal::opening_replay::supply::*;

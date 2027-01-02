@@ -1,6 +1,8 @@
 //! Spare and want positions, source ordering and trade conservation.
 
 use super::*;
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, target, want};
 
 #[test]
 fn personal_source_is_followed_by_building_source() {

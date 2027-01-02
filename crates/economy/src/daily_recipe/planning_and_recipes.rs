@@ -282,12 +282,12 @@ pub(super) fn allowed_stock<'a>(
     prices: &[u64],
     method: &crate::Method,
     recipe: &crate::Recipe,
-    spare: Option<&crate::fuel::SpareFuel>,
-    spare_tallow: Option<&crate::fuel::SpareTallow>,
+    spare: Option<&crate::state_records::fuel::SpareFuel>,
+    spare_tallow: Option<&crate::state_records::fuel::SpareTallow>,
     available: &'a [u64],
 ) -> std::borrow::Cow<'a, [u64]> {
     match spare {
-        Some(spare) if method.fuel_after_homes => crate::fuel::after_homes::within_spare_for(
+        Some(spare) if method.fuel_after_homes => crate::ledger_ops::within_spare_for(
             rules,
             spare,
             spare_tallow,
@@ -303,16 +303,16 @@ pub(super) fn allowed_stock<'a>(
 
 /// Take a recipe's debits, in thousandths by good, out of the accounts of spare fuel and soap tallow.
 pub(super) fn spend_fuel(
-    spare: &mut Option<crate::fuel::SpareFuel>,
-    spare_tallow: &mut Option<crate::fuel::SpareTallow>,
+    spare: &mut Option<crate::state_records::fuel::SpareFuel>,
+    spare_tallow: &mut Option<crate::state_records::fuel::SpareTallow>,
     method: &crate::Method,
     debits: &[u64],
 ) {
     for (good, &milli) in debits.iter().enumerate().filter(|(_, milli)| **milli > 0) {
         if let Some(spare) = spare.as_mut() {
-            crate::fuel::after_homes::spend(spare, good, milli, method.fuel_after_homes);
+            crate::ledger_ops::spend(spare, good, milli, method.fuel_after_homes);
         }
-        crate::fuel::after_homes::spend_tallow(
+        crate::ledger_ops::spend_tallow(
             spare_tallow.as_mut(),
             good,
             milli,
@@ -382,9 +382,9 @@ fn members(
         Input::Good(good) if *good < rules.goods.len() => Ok(vec![(*good, Fraction::integer(1))]),
         Input::Good(_) | Input::BuildingClass(_) => Err(fail()),
         Input::Class { id, quality } => {
-            let mut order = crate::fuel::class_ranking(rules, prices, id, quality, false)?;
+            let mut order = crate::rules_data::class_ranking(rules, prices, id, quality, false)?;
             if home_fuels_only && id == "fuel" {
-                order.retain(|&index| crate::fuel::is_home_fuel(&rules.goods[index]));
+                order.retain(|&index| crate::rules_data::is_home_fuel(&rules.goods[index]));
             }
             Ok(order
                 .into_iter()
@@ -465,10 +465,10 @@ pub(super) fn plan_recipe_prepaid(
             if good_item.category_supplied("fuel", 1) == 0 {
                 return false;
             }
-            if !crate::fuel::is_home_fuel(good_item) {
+            if !crate::rules_data::is_home_fuel(good_item) {
                 return !matches!(&item.input, crate::RecipeInput::Good(id) if id == &good_item.id);
             }
-            !crate::fuel::after_homes::fuel_margin_allows(rules, prices, method, item, good)
+            !crate::ledger_ops::fuel_margin_allows(rules, prices, method, item, good)
         });
         let credit = rounding
             .monthly_inputs

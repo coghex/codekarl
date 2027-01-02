@@ -35,7 +35,7 @@ pub fn pop_store_limits(
 pub struct HomeSize {
     pub(super) people: u64,
     /// The volume of the feed that lies open in its store (CK-887).
-    pub(super) open_ml: u128,
+    pub open_ml: u128,
 }
 
 impl HomeSize {
@@ -253,7 +253,7 @@ pub(super) fn own_make_room(
 }
 
 /// How many of `offered` units of its own make an ordinary building would keep if it held `stock`.
-pub(super) fn own_make_accepts(
+pub(crate) fn own_make_accepts(
     rules: &Rules,
     building: &BuildingState,
     stock: &[u64],
@@ -264,7 +264,10 @@ pub(super) fn own_make_accepts(
 }
 
 /// The units that a storehouse would take now for a pop's account, or for its common stock.
-pub(super) fn storehouse_room(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn storehouse_room(
     rules: &Rules,
     building: &BuildingState,
     account_pop: Option<usize>,
@@ -285,7 +288,7 @@ pub(super) fn storehouse_room(
 }
 
 /// The units of its own `good` that a building of any kind would keep now.
-pub(super) fn own_store_room(
+pub(crate) fn own_store_room(
     rules: &Rules,
     building: &BuildingState,
     good: usize,

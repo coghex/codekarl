@@ -7,10 +7,11 @@ publish.workspace = true
 
 [features]
 # The fixture places and rules for tests. Only [dev-dependencies] may enable it.
-test-fixtures = ["ck-economy/test-fixtures", "ck-economy-contracts/test-fixtures", "ck-economy-hiring/test-fixtures", "ck-economy-market/test-fixtures", "ck-economy-opening/test-fixtures", "ck-economy-opening-replay/test-fixtures", "ck-economy-switching/test-fixtures", "ck-economy-trade/test-fixtures", "dep:ck-economy-test-support"]
+test-fixtures = ["ck-economy/test-fixtures", "ck-economy-consumption/test-fixtures", "ck-economy-contracts/test-fixtures", "ck-economy-hiring/test-fixtures", "ck-economy-market/test-fixtures", "ck-economy-opening/test-fixtures", "ck-economy-opening-replay/test-fixtures", "ck-economy-switching/test-fixtures", "ck-economy-trade/test-fixtures", "dep:ck-economy-test-support"]
 
 [dependencies]
 ck-economy = { path = "../economy" }
+ck-economy-consumption = { path = "../economy-consumption" }
 ck-economy-contracts = { path = "../economy-contracts" }
 ck-economy-hiring = { path = "../economy-hiring" }
 ck-economy-market = { path = "../economy-market" }

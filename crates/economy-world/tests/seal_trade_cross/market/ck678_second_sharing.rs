@@ -4,8 +4,10 @@ use ck_economy_market::internal::testing::{Destination, NoonGroup, NoonVisit};
 
 use crate::TradeOrders as _;
 use crate::common::tick;
-use crate::fixtures::expeditions::{at, hours, the_plan, two_places};
-use crate::fixtures::{CLERGY, PEASANT, good, herd_rules, place, settle_the_rest, spare};
+use crate::fixtures::expeditions::{at, hours, the_plan};
+use crate::fixtures::{CLERGY, PEASANT, good, herd_rules, place};
+use ck_economy_consumption::fixtures::expeditions::two_places;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare};
 
 #[test]
 fn ck678_a_good_is_on_offer_if_another_can_sell_it_here() {

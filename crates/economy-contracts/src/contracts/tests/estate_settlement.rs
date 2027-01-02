@@ -50,7 +50,7 @@ fn ck517_sole_owner_estate_collection_and_release_after_reload() {
         let locks = PlaceEstateLocks::snapshot(&world.places[0], &world.contracts).unwrap();
         let mut supply = locks.supply_view(&world.places[0], &rules).unwrap();
         let shares = crate::resolve_owner_shares(&mut supply, farm).unwrap();
-        crate::food_energy::held_kcal(&rules, &supply, 1, &[shares]).unwrap()
+        ck_economy_consumption::food_energy::held_kcal(&rules, &supply, 1, &[shares]).unwrap()
     };
     assert_eq!(held(&world), 0);
     world = crate::EconomyState::from_bytes(&world.to_bytes().unwrap()).unwrap();
@@ -141,7 +141,7 @@ fn saved_estate_settles_its_locked_building_stock_at_noon() {
         let locks = PlaceEstateLocks::snapshot(place, &world.contracts).unwrap();
         let mut supply = locks.supply_view(place, &rules).unwrap();
         let shares = crate::resolve_owner_shares(&mut supply, farm).unwrap();
-        crate::food_energy::held_kcal(&rules, &supply, 1, &[shares]).unwrap()
+        ck_economy_consumption::food_energy::held_kcal(&rules, &supply, 1, &[shares]).unwrap()
     };
     assert_eq!(held(&world), 243_600);
     let mut released = world.clone();

@@ -4,12 +4,11 @@ use super::wage_goods_with_locks;
 use crate::TradeOrders as _;
 use crate::contracts::PlaceEstateLocks;
 use crate::expedition_tests::{at, hours, the_plan, tick, two_places};
-use crate::fixtures::{
-    CLERGY, PEASANT, THIRD, good, herd_rules, place, rules, set_price, settle_the_rest, want,
-};
+use crate::fixtures::{CLERGY, PEASANT, THIRD, good, herd_rules, place, rules, set_price};
 use crate::fixtures::{account, storehouse};
-use crate::food_plan::{FOOD_DAYS_KEPT, short_of_food};
+use crate::food_plan::short_of_food;
 use crate::{PlaceState, Rules};
+use ck_economy_consumption::fixtures::{settle_the_rest, want};
 
 /// The good that pays the monks a wage of one unit from a trader who holds these goods, ten of each.
 fn paid_from(rules: &Rules, place: &PlaceState, held: &[&str]) -> Option<String> {
@@ -34,7 +33,7 @@ fn hungry_monks() -> (Rules, PlaceState) {
     assert_eq!(rules.goods[herbs].kcal, 0);
     let mut place = place(&rules, 2);
     let oats = good(&rules, "oats");
-    let target = crate::fixtures::target(&rules, &place, CLERGY, "oats");
+    let target = ck_economy_consumption::fixtures::target(&rules, &place, CLERGY, "oats");
     rules.goods[oats].kcal *= target.div_ceil(20);
     settle_the_rest(&rules, &mut place, &[]);
     for (index, item) in rules.goods.iter().enumerate() {
@@ -43,7 +42,7 @@ fn hungry_monks() -> (Rules, PlaceState) {
         }
     }
     want(&rules, &mut place, CLERGY, "herbs", 300);
-    let lack = crate::fixtures::target(&rules, &place, CLERGY, "oats");
+    let lack = ck_economy_consumption::fixtures::target(&rules, &place, CLERGY, "oats");
     assert!((1..=20).contains(&lack), "{lack}");
     assert!(short_of_food(&rules, &place, &place, CLERGY).unwrap());
     (rules, place)
@@ -57,7 +56,7 @@ fn ck699_a_household_short_of_food_is_paid_in_food() {
     // Nothing that could pay before is lost: the comfort alone, or a food that it does not lack.
     assert_eq!(paid(&["herbs"]).unwrap(), "herbs");
     assert_eq!(
-        crate::fixtures::target(&rules, &place, CLERGY, "beef"),
+        ck_economy_consumption::fixtures::target(&rules, &place, CLERGY, "beef"),
         0,
         "beef is no part of the monks' food"
     );
@@ -132,29 +131,6 @@ fn ck699_a_trip_with_two_hired_households_still_leaves() {
             let gave = stock(&before, PEASANT) - stock(home, PEASANT);
             assert_eq!(gave, got(CLERGY) + got(THIRD));
         }
-    }
-}
-
-#[test]
-fn ck699_the_line_counts_stores_accounts_and_opened_food() {
-    let rules = rules();
-    let mut place = place(&rules, 2);
-    let oats = good(&rules, "oats");
-    let house = storehouse(&rules, &mut place);
-    place.pops[CLERGY].stock.fill(0);
-    place.pops[CLERGY].stock[oats] = 2;
-    account(&mut place, house, CLERGY, oats, 3);
-    let burn = crate::food_energy::household_burn(&rules, &place, CLERGY)
-        .unwrap()
-        .total;
-    let line = burn * FOOD_DAYS_KEPT;
-    let opened = line - 5 * rules.goods[oats].kcal;
-    for (kcal, short) in [(opened, false), (opened - 1, true)] {
-        place.pops[CLERGY].consumption.pantry_kcal[oats] = kcal;
-        assert_eq!(
-            short_of_food(&rules, &place, &place, CLERGY).unwrap(),
-            short
-        );
     }
 }
 

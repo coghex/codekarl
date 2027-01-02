@@ -1,9 +1,8 @@
 //! Nothing leaves a stock with several owners that one of them would miss when it is divided again (CK-895).
 
-use ck_economy::internal::testing::PlaceFood;
-
-use crate::fixtures::food_homes::{Case, farm_of, needs, waits};
+use crate::fixtures::food_homes::waits;
 use crate::trade;
+use ck_economy_consumption::fixtures::food_homes::{Case, farm_of, needs};
 
 #[test]
 fn ck895_sales_and_loads_leave_the_other_owner_its_grain_at_the_next_division() {
@@ -13,7 +12,13 @@ fn ck895_sales_and_loads_leave_the_other_owner_its_grain_at_the_next_division() 
             let (rules, oats) = (&case.rules, case.oats);
             let before = needs(&case, farm);
             let prices = case.place.prices_milli.clone();
-            let food = PlaceFood::now(rules, &case.place, &prices, None).unwrap();
+            let food = ck_economy_consumption::internal::testing::PlaceFood::now(
+                rules,
+                &case.place,
+                &prices,
+                None,
+            )
+            .unwrap();
             // What both may sell may go at once.
             let sold: u64 = (0..2).map(|pop| food.spare(farm, pop, oats)).sum();
             let mut after = Case {

@@ -1,8 +1,6 @@
 //! What `ck-economy-opening` needs of the private parts of this crate. An item leaves once the module that holds it has a crate of its own.
 
-pub use crate::culture_targets::culture_populations;
 pub use crate::economy_state::allocate_pop_id;
-pub use crate::food_targets::projected_pop_orders;
 pub use crate::herd_capacity::herd_levels;
 pub use crate::household_state::make_pop;
 pub use crate::household_state::merge_into_cohort;
@@ -45,20 +43,10 @@ pub use crate::storage_capacity::storehouse_group_levels;
 pub use crate::storage_capacity::storehouse_physical_stock;
 pub use crate::wage_payments::WAGE_HISTORY_MONTHS;
 
-// What its tests need beside that.
-pub use crate::building_orders::building_supply_protection;
 pub use crate::contracts::PlaceAssetStage;
 pub use crate::contracts::Resource;
 pub use crate::food_energy::rules_and_ledgers::YearFood;
 pub use crate::food_expedition::meals::feed;
-pub use crate::food_targets::live_food_targets;
-pub use crate::food_targets::tier_target_units;
-pub use crate::food_targets::tier_target_units_for_days;
-pub use crate::fuel::fuel_daily_need_at;
-pub use crate::fuel::fuel_spare;
-pub use crate::fuel::initial_cold_coverage;
-pub use crate::fuel::surplus::Origin;
-pub use crate::home_goods::HomeParts;
 pub use crate::local_employment::JobBudget;
 pub use crate::local_employment::fill_monthly_hiring;
 pub use crate::local_employment::hiring_cap;
@@ -68,9 +56,9 @@ pub use crate::opening_recipes::project_herds;
 pub use crate::overflow_routes::route_pop_surplus;
 pub use crate::recipe::monthly_projection::MonthlyRecipeProjection;
 pub use crate::recipe::monthly_projection::monthly_recipe_projection;
-pub use crate::rent_collection::rent_basket_milli;
 pub use crate::seasonal_accounts::method_suitability_pm;
 pub use crate::staffed_production::good_staffing;
+pub use crate::state_records::fuel::Origin;
 pub use crate::stock_receipts::ProjectedStock;
 pub use crate::stock_receipts::pop_store_limits;
 pub use crate::stock_receipts::receive_building_with_caps;
@@ -133,9 +121,6 @@ pub mod expedition {
 /// Parts of `food_energy`.
 pub mod food_energy {
     pub use crate::food_energy::FoodHistory;
-    pub use crate::food_energy::is_table_salt;
-    pub use crate::food_energy::sun_millionths;
-    pub use crate::food_energy::table_salt_for_a_year;
 }
 
 /// Parts of `food_plan`.
@@ -143,19 +128,11 @@ pub mod food_plan {
     pub use crate::food_plan::FoodDay;
 }
 
-/// Parts of `fresh_food`.
-pub mod fresh_food {
-    pub use crate::fresh_food::FreshWants;
-    pub use crate::fresh_food::household_wants;
-}
-
 /// Parts of `fuel`.
 pub mod fuel {
-    pub use crate::fuel::assign_comfort_with_locks;
-    pub use crate::fuel::comfort_target;
-    pub use crate::fuel::fuel_holding;
-    pub use crate::fuel::fuel_year_need;
-    pub use crate::fuel::fuel_year_target;
+    pub use crate::ledger_ops::fuel_holding;
+    pub use crate::ledger_ops::fuel_year_need;
+    pub use crate::ledger_ops::fuel_year_target;
 }
 
 /// Parts of `herd`.
@@ -171,7 +148,7 @@ pub mod land_claims {
 
 /// Parts of `meal_energy`.
 pub mod meal_energy {
-    pub use crate::meal_energy::class_burning_order;
+    pub use crate::food_rules::class_burning_order;
 }
 
 /// Parts of `opening_hands`.

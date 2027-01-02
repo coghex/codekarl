@@ -4,10 +4,12 @@
 use super::*;
 use crate::budget::{Destination, Want};
 use crate::fixtures::{
-    building_wants, full_smithy, handles_needed, handles_short, place, rules, set_price,
-    settle_the_rest, warm_by_turf,
+    building_wants, handles_needed, handles_short, place, rules, set_price, warm_by_turf,
 };
 use crate::swap_tests::small;
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::{full_smithy, settle_the_rest};
+use ck_economy_consumption::fixtures::{spare, want};
 
 const WOOD: &str = "hardwood";
 const BONE: &str = "bone";
@@ -69,7 +71,7 @@ fn open<'a>(rules: &'a Rules, place: &PlaceState) -> GroupMarket<'a> {
 
 fn spare_herbs(rules: &Rules, place: &PlaceState) -> u64 {
     let held = place.pops[PEASANT].stock[good(rules, HERBS)];
-    held - crate::fixtures::target(rules, place, PEASANT, HERBS)
+    held - ck_economy_consumption::fixtures::target(rules, place, PEASANT, HERBS)
 }
 
 /// The smithy's orders of wood and bone, each as units and units paid for, wood first.

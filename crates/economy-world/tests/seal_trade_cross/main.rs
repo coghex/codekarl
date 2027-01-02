@@ -12,14 +12,11 @@
     reason = "the tests keep the paths that they had in `ck-economy`"
 )]
 
-use ck_economy::internal::{
-    food_lots,
-    opening::owner_shares_readonly,
-    trade::{
-        TasteSnapshot, building_market_sells, ownership_shares, pop_market_holding, trade_data,
-    },
-    trade_tests::food_expedition,
+use ck_economy::internal::opening::owner_shares_readonly;
+use ck_economy::internal::trade::{
+    TasteSnapshot, ownership_shares, pop_market_holding, trade_data,
 };
+use ck_economy::internal::trade_tests::food_expedition;
 use ck_economy_market::internal::market_prices::update_daily_prices_at;
 use ck_economy_trade::internal::trade;
 use ck_economy_world::fixtures as swap_tests;

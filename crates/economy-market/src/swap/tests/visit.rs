@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 
 use super::*;
 
-use crate::swap_tests::{good, herd_rules, spare};
+use crate::swap_tests::herd_rules;
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::spare;
 
 // These tests isolate funding and ownership from structural-material rows.
 fn no_structural_materials(rules: &mut Rules) {
@@ -119,7 +121,11 @@ fn ck499_full_storehouse_buys_and_uses_communal_upkeep() {
     for good in [barley, straw, iron] {
         place.prices_milli[good] = 1000;
     }
-    crate::fixtures::settle_the_rest(&rules, &mut place, &["barley", "straw", "iron_tools"]);
+    ck_economy_consumption::fixtures::settle_the_rest(
+        &rules,
+        &mut place,
+        &["barley", "straw", "iron_tools"],
+    );
     spare(&rules, &mut place, 0, "barley", 10_000);
     spare(&rules, &mut place, 1, "straw", 1000);
     spare(&rules, &mut place, 1, "iron_tools", 1000);
@@ -398,7 +404,7 @@ fn ck462_price_and_exchange_books_share_a_funded_trial() {
     assert_eq!(price_orders.buy_units[fish], funded);
     assert_eq!(
         book.target[0][fish],
-        crate::live_food_targets_cultured(
+        ck_economy_consumption::live_food_targets_cultured(
             &rules,
             &place,
             0,

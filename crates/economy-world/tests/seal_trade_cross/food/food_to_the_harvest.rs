@@ -1,6 +1,6 @@
 //! A home keeps the food that lasts it to its next harvest or payday, and offers the rest (CK-786, rule 7).
 
-use ck_economy::internal::testing::cargo_ahead;
+use ck_economy_consumption::internal::testing::cargo_ahead;
 
 use crate::common::tick;
 use crate::{TradeOrders as _, fixtures, fixtures::good, food_energy, run_daily_consumption};
@@ -8,7 +8,8 @@ use crate::{TradeOrders as _, fixtures, fixtures::good, food_energy, run_daily_c
 /// Whatever the place's clock says, a meal counts the days ahead, and those to a cargo's arrival, from its own date.
 #[test]
 fn a_meal_by_itself_goes_by_its_own_date() {
-    use crate::expedition_tests::{at, hours, the_plan, two_places};
+    use crate::expedition_tests::{at, hours, the_plan};
+    use ck_economy_consumption::fixtures::expeditions::two_places;
     let mut rules = fixtures::herd_rules();
     let mut state = two_places(&mut rules);
     let fish = good(&rules, "white_fish");

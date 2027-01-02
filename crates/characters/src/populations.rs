@@ -356,7 +356,7 @@ impl Populations for ck_economy::EconomyState {
 #[derive(Debug)]
 pub struct Ledger<'a> {
     economy: RefCell<&'a mut ck_economy::EconomyState>,
-    economy_rules: Option<&'a ck_economy::Rules>,
+    economy_rules: Option<(&'a ck_economy::Rules, &'a dyn ck_economy::MovedAssets)>,
     places: BTreeMap<String, usize>,
     /// The places within reach of each place, nearest first, for the marriage pool (CK-366); none known without a map.
     nearby: Option<&'a BTreeMap<String, Vec<NearbyPlace>>>,
@@ -422,10 +422,14 @@ impl<'a> Ledger<'a> {
         self.place_names = Some(names);
         self
     }
-    /// Give the ledger the economy rules for sex-specific job releases.
+    /// Give the ledger the economy rules for sex-specific job releases, and who carries the goods of a character who moves.
     #[must_use]
-    pub fn with_economy_rules(mut self, rules: &'a ck_economy::Rules) -> Self {
-        self.economy_rules = Some(rules);
+    pub fn with_economy_rules(
+        mut self,
+        rules: &'a ck_economy::Rules,
+        assets: &'a dyn ck_economy::MovedAssets,
+    ) -> Self {
+        self.economy_rules = Some((rules, assets));
         self
     }
     /// Turn on the start's safety net (CK-370 §3 step 1): a pop that would hold fewer heads than characters is raised by one dependent
@@ -460,14 +464,14 @@ impl Populations for Ledger<'_> {
         .flatten()
     }
     fn food_energy_rules(&self) -> ck_economy::food_energy::FoodEnergyRules {
-        self.economy_rules
-            .map_or_else(ck_economy::food_energy::FoodEnergyRules::default, |rules| {
-                rules.food_energy.clone()
-            })
+        self.economy_rules.map_or_else(
+            ck_economy::food_energy::FoodEnergyRules::default,
+            |(rules, _)| rules.food_energy.clone(),
+        )
     }
     fn body_rules(&self) -> ck_economy::body::BodyRules {
         self.economy_rules
-            .map_or_else(ck_economy::body::BodyRules::default, |rules| {
+            .map_or_else(ck_economy::body::BodyRules::default, |(rules, _)| {
                 rules.body.clone()
             })
     }
@@ -635,14 +639,14 @@ impl Populations for Ledger<'_> {
             let mut economy = self.economy.borrow_mut();
             let (place, slot) = (locator.place.as_str(), locator.slot as usize);
             // With the economy's rules a pop's last death ends its waiting trade jobs into its estate.
-            let result = if let Some(rules) = self.economy_rules {
+            let result = if let Some((rules, _)) = self.economy_rules {
                 economy.remove_character_head_named_with_rules(place, slot, person, cause, rules)
             } else {
                 economy.remove_character_head_named(place, slot, person, cause)
             };
             return result.map_err(|_| Error::MissingPop);
         }
-        let rules = self.economy_rules.ok_or(Error::Lifecycle)?;
+        let (rules, _) = self.economy_rules.ok_or(Error::Lifecycle)?;
         self.economy
             .borrow_mut()
             .remove_character_head_provisional(
@@ -680,8 +684,8 @@ impl Populations for Ledger<'_> {
         let from_slot = (from.place.as_str(), from.slot as usize);
         let to_slot = (to.place.as_str(), to.slot as usize);
         // With the economy's rules the pop's body and stores are settled with the head (CK-538 rule 11).
-        let undo = if let Some(rules) = self.economy_rules {
-            economy.move_character_head_with_rules(from_slot, to_slot, minor, rules)
+        let undo = if let Some((rules, assets)) = self.economy_rules {
+            economy.move_character_head_with_rules(from_slot, to_slot, minor, rules, assets)
         } else {
             economy.move_character_head(from_slot, to_slot, minor)
         }
@@ -701,12 +705,13 @@ impl Populations for Ledger<'_> {
     ) -> Result<MoveUndo, Error> {
         if self.raised.borrow().is_none() {
             let mut economy = self.economy.borrow_mut();
-            let result = if let Some(rules) = self.economy_rules {
+            let result = if let Some((rules, assets)) = self.economy_rules {
                 economy.move_character_head_named_with_rules(
                     (&from.place, from.slot as usize),
                     (&to.place, to.slot as usize),
                     person,
                     rules,
+                    assets,
                 )
             } else {
                 economy.move_character_head_named(
@@ -717,7 +722,7 @@ impl Populations for Ledger<'_> {
             };
             return result.map_err(|_| Error::MissingPop);
         }
-        let rules = self.economy_rules.ok_or(Error::Lifecycle)?;
+        let (rules, assets) = self.economy_rules.ok_or(Error::Lifecycle)?;
         let undo = self
             .economy
             .borrow_mut()
@@ -727,6 +732,7 @@ impl Populations for Ledger<'_> {
                 minor,
                 person,
                 rules,
+                assets,
             )
             .map_err(|_| Error::MissingPop)?;
         self.moved.borrow_mut().push((from.clone(), to.clone()));

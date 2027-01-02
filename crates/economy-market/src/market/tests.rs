@@ -1,8 +1,7 @@
 //! Barred bid and opening sweep regression tests.
 
 use super::*;
-use crate::fixtures::expeditions::two_places;
-use crate::swap_tests::{CLERGY, PEASANT, THIRD, good, herd_rules, spare, want};
+use crate::swap_tests::{CLERGY, PEASANT, THIRD, herd_rules};
 
 mod ck656_fair_payment_tests;
 mod ck659_repair_tests;

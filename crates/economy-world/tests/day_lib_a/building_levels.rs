@@ -1,6 +1,6 @@
 //! Whole-day building-level test (moved from `ck-economy` in CK-924).
 
-use ck_economy::internal::testing::butcher_emergency;
+use ck_economy_consumption::internal::testing::butcher_emergency;
 
 use super::*;
 

@@ -1,6 +1,7 @@
 //! Whole days: population state.
 
 use super::*;
+use ck_economy_consumption::fixtures::home_place;
 
 #[test]
 fn ck456_non_joint_daily_path_keeps_population_totals_equal_to_cells() {

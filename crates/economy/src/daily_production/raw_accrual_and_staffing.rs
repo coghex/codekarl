@@ -8,7 +8,7 @@ pub use crate::ledger_ops::level_staffed_exact;
 /// How the levels' carrying factors enter an exact yield: each level's weight and the one scale they are divided by.
 /// While every level makes the whole both are 1, and the yield is reckoned in the smaller numbers.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct CarryScale {
+pub struct CarryScale {
     carried: bool,
 }
 
@@ -24,14 +24,16 @@ impl CarryScale {
     }
 
     /// The scale of one level alone.
-    pub(crate) fn for_level(record: &crate::LevelRecord) -> Self {
+    #[must_use]
+    pub fn for_level(record: &crate::LevelRecord) -> Self {
         Self {
             carried: record.ore_factor_pm != 1000,
         }
     }
 
     /// A level's weight on this scale.
-    pub(crate) fn of(self, record: &crate::LevelRecord) -> u16 {
+    #[must_use]
+    pub fn of(self, record: &crate::LevelRecord) -> u16 {
         if self.carried {
             record.ore_factor_pm
         } else {
@@ -40,7 +42,8 @@ impl CarryScale {
     }
 
     /// What the weights are divided by.
-    pub(crate) fn scale(self) -> u16 {
+    #[must_use]
+    pub fn scale(self) -> u16 {
         if self.carried { 1000 } else { 1 }
     }
 }
@@ -210,7 +213,8 @@ fn weighted_exact_over(
 
 /// The production days and the share of them left after repair that one level can use: a level held by its boat uses no more
 /// than its places (CK-740).
-pub(crate) fn within_the_boat(
+#[must_use]
+pub fn within_the_boat(
     record: &crate::LevelRecord,
     (filled, places): (u64, u64),
     work_share: Option<ck_sim::exact_ratio::ExactRatio>,

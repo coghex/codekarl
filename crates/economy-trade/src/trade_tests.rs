@@ -9,7 +9,7 @@ use ck_sim::{Canonical, GameTime, Reader};
 
 use super::fixtures::{
     CLERGY, PEASANT, THIRD, add_building, capacity, cattle_farm, demography_fixture_rules, good,
-    head, herd_rules, leave_nobody, own, place, set_price, settle_the_rest, spare, stock, want,
+    head, herd_rules, leave_nobody, own, place, set_price, stock,
 };
 use super::*;
 

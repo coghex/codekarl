@@ -26,7 +26,7 @@ mod input_allocation;
 pub(crate) mod milk_year;
 pub(crate) mod monthly_projection;
 pub(crate) mod pooled_settlement;
-mod yearly_projection;
+pub(crate) mod yearly_projection;
 
 pub(crate) use batch_settlement::ForecastTrace;
 use batch_settlement::OutputAttribution;
@@ -35,8 +35,10 @@ use batch_settlement::credit_recipe_amount;
 use batch_settlement::priced_outputs;
 use batch_settlement::settle_batch_method;
 
+pub(crate) use cutting::CutYear;
+pub(crate) use cutting::Cutting;
 use cutting::cut_carcass;
-pub(crate) use cutting::{CutYear, Cutting, cuts_carcasses, cutters};
+pub(crate) use cutting::cutters;
 #[cfg(test)]
 pub(crate) use milk_year::milk_food_of_the_whole_year;
 pub(crate) use milk_year::{MilkMade, milk_stands_alone, milks};

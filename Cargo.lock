@@ -89,10 +89,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ck-economy-consumption"
+version = "0.1.0"
+dependencies = [
+ "ck-economy",
+ "ck-economy-test-support",
+ "ck-sim",
+ "num-bigint",
+ "rayon",
+ "serde",
+]
+
+[[package]]
 name = "ck-economy-contracts"
 version = "0.1.0"
 dependencies = [
  "ck-economy",
+ "ck-economy-consumption",
  "ck-economy-hiring",
  "ck-economy-test-support",
  "ck-sim",
@@ -104,6 +117,7 @@ name = "ck-economy-hiring"
 version = "0.1.0"
 dependencies = [
  "ck-economy",
+ "ck-economy-consumption",
  "ck-economy-test-support",
  "ck-sim",
  "num-bigint",
@@ -115,6 +129,7 @@ name = "ck-economy-market"
 version = "0.1.0"
 dependencies = [
  "ck-economy",
+ "ck-economy-consumption",
  "ck-economy-contracts",
  "ck-economy-test-support",
  "ck-sim",
@@ -127,6 +142,7 @@ name = "ck-economy-opening"
 version = "0.1.0"
 dependencies = [
  "ck-economy",
+ "ck-economy-consumption",
  "ck-economy-contracts",
  "ck-economy-market",
  "ck-economy-opening-replay",
@@ -145,6 +161,7 @@ name = "ck-economy-opening-replay"
 version = "0.1.0"
 dependencies = [
  "ck-economy",
+ "ck-economy-consumption",
  "ck-economy-test-support",
  "ck-sim",
  "rayon",
@@ -155,6 +172,7 @@ name = "ck-economy-switching"
 version = "0.1.0"
 dependencies = [
  "ck-economy",
+ "ck-economy-consumption",
  "ck-economy-hiring",
  "ck-economy-market",
  "ck-economy-test-support",
@@ -176,6 +194,7 @@ name = "ck-economy-trade"
 version = "0.1.0"
 dependencies = [
  "ck-economy",
+ "ck-economy-consumption",
  "ck-economy-hiring",
  "ck-economy-market",
  "ck-economy-test-support",
@@ -190,6 +209,7 @@ name = "ck-economy-world"
 version = "0.1.0"
 dependencies = [
  "ck-economy",
+ "ck-economy-consumption",
  "ck-economy-contracts",
  "ck-economy-hiring",
  "ck-economy-market",

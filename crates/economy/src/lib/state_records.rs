@@ -1,5 +1,9 @@
 //! Small records and exact rules that saved state, contracts and stock share.
 
+#[path = "state_records/culture.rs"]
+pub(crate) mod culture;
+#[path = "state_records/evening.rs"]
+pub(crate) mod evening;
 #[path = "state_records/spoilage.rs"]
 pub(crate) mod spoilage;
 

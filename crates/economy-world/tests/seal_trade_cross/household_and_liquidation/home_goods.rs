@@ -1,12 +1,14 @@
 //! What a home gives out of its store and its accounts (CK-831).
 
-use ck_economy::internal::testing::{HomeParts, Kept, debit_storehouse, leave_parts};
+use ck_economy::internal::testing::{Kept, debit_storehouse};
+use ck_economy_consumption::fixtures::home_stores::Case;
+use ck_economy_consumption::internal::testing::leave_parts;
 use ck_economy_market::internal::testing::pay_out_of_home;
-use ck_economy_world::fixtures::{account as credit, home_stores::Case, own};
+use ck_economy_world::fixtures::{account as credit, own};
 
-use crate::{
-    DataError, PlaceState, contracts::PlaceEstateLocks, food_lots::FoodStore, spoilage::Ages,
-};
+use crate::contracts::PlaceEstateLocks;
+use crate::spoilage::Ages;
+use crate::{DataError, PlaceState};
 
 /// A job that loads oats of the home.
 trait Load {
@@ -21,7 +23,13 @@ impl Load for Case {
         goods[self.oats] = wanted;
         stock[self.oats] = held;
         let prices = place.prices_milli.clone();
-        let mut store = FoodStore::plain(&self.rules, place, &self.locks, &prices).unwrap();
+        let mut store = ck_economy_consumption::internal::food_lots::FoodStore::plain(
+            &self.rules,
+            place,
+            &self.locks,
+            &prices,
+        )
+        .unwrap();
         let none = vec![0; self.rules.herd_species.len()];
         crate::trade::take(
             &self.rules,
@@ -43,7 +51,7 @@ impl Load for Case {
 
 #[test]
 fn four_of_five_come_out_of_a_second_account_also_on_a_voucher() {
-    let mut case = Case::new();
+    let mut case = ck_economy_consumption::fixtures::home_stores::Case::new();
     case.locks = PlaceEstateLocks::default();
     let key = u32::try_from(case.oats).unwrap();
     let first = &mut case.place.buildings[case.houses[0]];
@@ -82,7 +90,7 @@ fn four_of_five_come_out_of_a_second_account_also_on_a_voucher() {
 
 #[test]
 fn a_job_takes_what_there_is_in_every_account() {
-    let case = Case::new();
+    let case = ck_economy_consumption::fixtures::home_stores::Case::new();
     let key = u32::try_from(case.oats).unwrap();
     // Of the second account's four units, which are 800,000 old, two go in the first case and three in the other.
     let cases = [
@@ -113,7 +121,7 @@ const PAYMENTS: [Payment; 2] = [
 
 #[test]
 fn a_payment_comes_from_the_store_and_then_from_each_account() {
-    let case = Case::new();
+    let case = ck_economy_consumption::fixtures::home_stores::Case::new();
     let key = u32::try_from(case.oats).unwrap();
     for pay in PAYMENTS {
         let mut place = case.place.clone();
@@ -134,7 +142,7 @@ fn a_payment_comes_from_the_store_and_then_from_each_account() {
 
 #[test]
 fn a_payment_that_fails_at_the_last_storehouse_takes_nothing() {
-    let mut case = Case::new();
+    let mut case = ck_economy_consumption::fixtures::home_stores::Case::new();
     let key = u32::try_from(case.oats).unwrap();
     // The second storehouse has nothing of what its account says.
     case.place.buildings[case.houses[1]].stock[case.oats] = 0;
@@ -143,7 +151,7 @@ fn a_payment_that_fails_at_the_last_storehouse_takes_nothing() {
         assert!(pay(&case, &mut place, 5).is_err());
         assert_eq!(place, case.place);
     }
-    let parts = HomeParts::of(
+    let parts = ck_economy_consumption::internal::testing::HomeParts::of(
         &case.place,
         Some(&case.locks),
         0,

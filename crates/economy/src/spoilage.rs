@@ -535,7 +535,6 @@ pub enum StoreHolding {
 
 pub(crate) mod eaten_early;
 pub(crate) mod losses;
-pub(crate) use eaten_early::coming_loss;
 pub use losses::spoil_expedition;
 #[cfg(test)]
 pub(crate) use losses::spoil_place;

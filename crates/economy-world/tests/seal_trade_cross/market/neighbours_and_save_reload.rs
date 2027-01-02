@@ -3,8 +3,10 @@
 use crate::Phase;
 use crate::TradeOrders as _;
 use crate::common::tick;
-use crate::fixtures::expeditions::{at, hours, the_plan, two_places};
-use crate::fixtures::{PEASANT, THIRD, good, herd_rules, spare, stock, target, want};
+use crate::fixtures::expeditions::{at, hours, the_plan};
+use crate::fixtures::{PEASANT, THIRD, good, herd_rules, stock};
+use ck_economy_consumption::fixtures::expeditions::two_places;
+use ck_economy_consumption::fixtures::{spare, target, want};
 
 #[test]
 fn caravan_posts_cargo_bids_receives_what_fits_never_reposts_and_starts_home() {

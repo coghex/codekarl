@@ -3,8 +3,10 @@
 use super::*;
 use crate::TradeOrders as _;
 use crate::expedition::{Delays, ratio};
-use crate::fixtures::{CLERGY, PEASANT, THIRD, good, spare, want};
-use crate::fixtures::{dest_place, home_place, rules_with, seed_planning_cells, world};
+use crate::fixtures::{CLERGY, PEASANT, THIRD, good};
+use crate::fixtures::{rules_with, seed_planning_cells, world};
+use ck_economy_consumption::fixtures::{dest_place, home_place};
+use ck_economy_consumption::fixtures::{spare, want};
 
 struct FixedWays {
     pairs: Vec<(String, String)>,

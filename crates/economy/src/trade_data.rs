@@ -19,7 +19,7 @@ pub(crate) mod market_report;
 mod vehicle;
 
 pub use apart::TakenApart;
-pub(crate) use apart::to_take_apart;
+pub use apart::to_take_apart;
 pub use apart::{Need, let_go, number_held, take_apart, valid_taken_apart};
 #[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) use hands::hand_buildings;

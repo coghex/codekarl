@@ -1,6 +1,7 @@
 //! Tests for storehouse fees.
 
 use super::*;
+use ck_economy_consumption::internal::testing::move_open_positions_with_floors;
 
 #[test]
 fn ck519_new_year_resets_the_previous_upkeep_schedule_before_daily_work() {

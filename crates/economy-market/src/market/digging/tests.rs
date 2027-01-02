@@ -1,9 +1,11 @@
 //! CK-680: digging by the day at noon, for the owners' own buildings and for paying orders.
 
 use super::*;
-use crate::fixtures::{CLERGY, PEASANT, THIRD, good, settle_the_rest, spare, want, world};
+use crate::fixtures::{CLERGY, PEASANT, THIRD, world};
 use crate::swap_tests::{add_building, capacity, own};
 use crate::{Digging, LandCounts, NearbyPlace};
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, want};
 
 const DAY: u64 = 1_000_000;
 

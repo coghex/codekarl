@@ -2,10 +2,12 @@
 
 use super::*;
 use crate::budget::Destination;
-pub(super) use crate::fixtures::fuel_homes::{Homes, fuel_rules, held, homes};
+pub(super) use crate::fixtures::fuel_homes::{Homes, fuel_rules, held};
 use crate::market::opening_and_dispatch::connected_groups;
 pub(super) use crate::market::testing::market;
 use crate::swap_tests::{add_building, cattle_farm};
+use ck_economy::fixtures::good;
+pub(super) use ck_economy_consumption::fixtures::fuel_homes::homes;
 
 pub(super) fn alone(rules: &Rules, place: PlaceState) -> GroupOutcome {
     market(

@@ -232,7 +232,7 @@ pub(crate) fn yearly_butcher_value(
 }
 
 /// Project all recipe methods together for business value, holding the herd at today's heads.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) fn yearly_recipe_value(
     rules: &Rules,
     definition: &BuildingType,
@@ -272,7 +272,7 @@ pub(crate) fn yearly_business_value(
     .0)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 fn yearly_recipe_projection(
     rules: &Rules,
     definition: &BuildingType,
@@ -486,7 +486,7 @@ impl BusinessMonth<'_> {
             gross.push(value);
         }
         let spare = projected.recipe_state.spare_fuel.as_ref();
-        let before = crate::fuel::after_homes::held(rules, projected, spare);
+        let before = crate::ledger_ops::held(rules, projected, spare);
         let forecast = crate::upkeep::forecast_month_upkeep(
             rules,
             prices,
@@ -497,7 +497,7 @@ impl BusinessMonth<'_> {
             self.month,
         )?;
         let spare = projected.recipe_state.spare_fuel.as_ref();
-        let now = crate::fuel::after_homes::held(rules, projected, spare);
+        let now = crate::ledger_ops::held(rules, projected, spare);
         let spare = projected.recipe_state.spare_fuel.as_mut();
         crate::fuel::after_homes::spend_upkeep(spare, &before, &now);
         Ok(BusinessKept {

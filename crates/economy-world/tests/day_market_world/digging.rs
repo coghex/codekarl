@@ -1,5 +1,6 @@
 //! Whole-day digging test (moved from `ck-economy` in CK-924).
 
+use ck_economy_consumption::fixtures::settle_the_rest;
 use std::collections::BTreeMap;
 
 use super::*;

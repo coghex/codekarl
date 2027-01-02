@@ -1,4 +1,5 @@
 use super::*;
+use ck_economy_consumption::fixtures::expeditions::two_places;
 
 #[test]
 fn ck622_actual_returns_before_at_and_after_supper() {

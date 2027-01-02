@@ -3,7 +3,8 @@
 use ck_sim::{Canonical, CanonicalError, Reader, encode_length};
 use std::collections::BTreeMap;
 
-pub(crate) const SCALE: u128 = 1_000_000;
+/// The parts of a unit in which an age is counted.
+pub const SCALE: u128 = 1_000_000;
 
 /// Sparse per-good spoilage age for one holding, in millionths of its unit.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -192,7 +193,8 @@ pub fn moved_remainder(stock: u64, remainder: u128, moved: u64) -> Option<u128> 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Opened {
     pub units: u64,
-    pub(crate) age: u128,
+    /// The spoilage age that went with them.
+    pub age: u128,
 }
 
 /// What was opened of a building's own fresh food since the last pass of spoilage, by good. It is no stock: it has no worth and takes no

@@ -3,9 +3,13 @@
 //!
 //! A module here has the name of the module whose items it opens, beside what that one shows to everyone.
 
+pub mod consumption;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod consumption_tests;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod contract_tests;
 pub mod contracts;
+pub mod day;
 pub mod hiring;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod hiring_tests;
@@ -15,17 +19,13 @@ pub mod market_tests;
 pub mod trade;
 pub mod trade_tests;
 
-pub use crate::building_orders::no_building_fuel_reserves;
 pub use crate::counter_records::{
     add_counter_units, prepare_place_counters, roll_counter_month,
     roll_counter_month_preserving_demography,
 };
-pub use crate::culture_targets::culture_populations;
-pub use crate::culture_targets::record_trial_contacts;
-pub use crate::daily_consumption::{ConsumptionError, run_noon_consumption_in_transaction};
 pub use crate::herd_capacity::herding_care;
 pub use crate::herd_capacity::{herd_standard_level, herding_soft_maximums_exact};
-pub use crate::liquidation_payday::liquidate_insolvent_with_locks;
+pub use crate::ledger_ops::no_building_fuel_reserves;
 pub use crate::overflow_settlement::settle_overflow;
 pub use crate::overflow_settlement::settle_overflow_credited;
 pub use crate::ownership_shares::record_workshop_owners;
@@ -35,7 +35,6 @@ pub use crate::rules_data::missing_data;
 pub use crate::seasonal_accounts::{method_suitability_pm, production_season, seasonal_accounts};
 pub use crate::staffed_production::{manager_factor, pool_staffing};
 pub use crate::stock_ledger::{reconcile_intervening_stock, total_herds, total_stored_goods};
-pub use crate::storehouse_payments::storage_keeper_claims_with_days;
 pub use crate::wage_payments::{WAGE_HISTORY_MONTHS, pay_committed_wages_with_locks};
 
 pub mod opening;
@@ -44,38 +43,6 @@ pub mod opening_replay;
 pub mod replay_testing;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod testing;
-
-/// The wear of boats.
-pub mod boat_wear {
-    pub use crate::boat_wear::owes;
-
-    /// Work out the ways still missing in the places whose land is given.
-    ///
-    /// # Errors
-    /// Returns an error for a boat that does not fit its level or its land.
-    #[inline]
-    pub fn fill_ways(
-        rules: &crate::Rules,
-        land_by_place: &std::collections::BTreeMap<String, crate::LandCounts>,
-        state: &mut crate::EconomyState,
-    ) -> Result<(), crate::DataError> {
-        crate::boat_wear::fill_ways(rules, land_by_place, state)
-    }
-
-    /// Pay the wear that is due on the 1st, and add what it took to `taken`.
-    ///
-    /// # Errors
-    /// Returns an error for wear or stock that does not fit the rules.
-    #[inline]
-    pub fn settle(
-        rules: &crate::Rules,
-        place: &mut crate::PlaceState,
-        locks: &crate::contracts::PlaceEstateLocks,
-        taken: &mut [u64],
-    ) -> Result<(), crate::DataError> {
-        crate::boat_wear::settle(rules, place, locks, taken)
-    }
-}
 
 /// What the strength of workers does to their output.
 pub mod body {
@@ -160,11 +127,7 @@ pub mod daily_production {
 
 /// The steps of a day's production.
 pub mod daily_stage {
-    pub use crate::daily_stage::feeding::{feed_place, release_starved};
-    pub use crate::daily_stage::morning_planning::{PlaceMorning, has_process_input};
     pub use crate::daily_stage::production_ledger::{add_production, production_snapshots};
-    pub use crate::daily_stage::work_to_order::work_orders;
-    pub use crate::daily_stage::{RawBuildingDay, RawPlaceDay};
 }
 
 /// Health by diet.
@@ -184,11 +147,6 @@ pub mod diet_rows {
     }
 }
 
-/// Work left for the evening.
-pub mod evening_keeping {
-    pub use crate::evening_keeping::work_left;
-}
-
 /// The food worth of recipe goods.
 pub mod food_credit {
     pub use crate::food_credit::building_recipe_rates;
@@ -196,35 +154,26 @@ pub mod food_credit {
 
 /// The homes' shares of stored food.
 pub mod food_lots {
-    pub use crate::food_lots::{FoodLots, FoodStore};
+    pub use crate::state_records::food::FoodLots;
+}
+
+/// The caps of the stores as they stand.
+pub mod stores {
+    pub use crate::storage_capacity::LiveCaps;
 }
 
 /// The food plans of homes.
 pub mod food_plan {
-    pub use crate::food_plan::alms::{AlmsDay, alms_day_of};
-    pub use crate::food_plan::work::{renew, tell};
+    pub use crate::state_records::food::AlmsDay;
 }
 
 /// Fuel for homes, and what it leaves for work.
 pub mod fuel {
     pub use crate::fuel::after_homes::{LookFuel, SpareFuel, SpareTallow};
     pub use crate::fuel::after_homes::{is_zero_procurement_input, only_spare_fuel};
-    pub use crate::fuel::class_ranking;
-    pub use crate::fuel::fuel_year_target;
-    pub use crate::fuel::surplus::is_home_fuel;
-
-    /// Set the warmth beyond need that each home of a place can afford from what the locks leave it.
-    ///
-    /// # Errors
-    /// Returns an error for inconsistent stock or fuel rules.
-    #[inline]
-    pub fn assign_comfort_with_locks(
-        rules: &crate::Rules,
-        place: &mut crate::PlaceState,
-        locks: &crate::contracts::PlaceEstateLocks,
-    ) -> Result<(), crate::DataError> {
-        crate::fuel::assign_comfort_with_locks(rules, place, locks)
-    }
+    pub use crate::ledger_ops::fuel_year_target;
+    pub use crate::rules_data::class_ranking;
+    pub use crate::rules_data::is_home_fuel;
 
     /// The fuel that homes can spare for work.
     pub mod after_homes {
@@ -416,11 +365,6 @@ pub mod salting {
     pub use crate::salting::{Forecast, batches_for, good, room, salts};
 }
 
-/// The fresh food of the homes.
-pub mod fresh_food {
-    pub use crate::fresh_food::{FreshWants, household_wants};
-}
-
 /// The ground that levels may use.
 pub mod ground_capacity {
     pub use crate::ground_capacity::{
@@ -506,23 +450,7 @@ pub mod production_validation {
     pub use crate::production_validation::{check_level_records, check_production_carries};
 }
 
-/// What homes want in a year.
-pub mod food_targets {
-    pub use crate::food_targets::projected_pop_orders;
-}
-
 /// The room of stores.
 pub mod storage_capacity {
     pub use crate::storage_capacity::{store_capacity_ml, volume_used};
-}
-
-/// The hiring of one place as tests use it.
-#[cfg(any(test, feature = "test-fixtures"))]
-pub mod local_employment {
-    pub use crate::local_employment::fill_local_hiring;
-}
-
-/// What homes lack over a year, and what would mend it.
-pub mod pop_diets {
-    pub use crate::pop_diets::YearNeeds;
 }

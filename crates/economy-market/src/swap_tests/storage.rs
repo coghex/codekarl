@@ -1,6 +1,8 @@
 //! Receipt room, storehouse accounts and blocked exchanges.
 
 use super::*;
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, target, want};
 
 // ---------------------------------------------------------------- receipt and room
 

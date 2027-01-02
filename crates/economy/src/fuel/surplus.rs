@@ -6,7 +6,7 @@
 
 use ck_sim::{Date, exact_ratio::ExactRatio};
 
-use super::{fuel_holding, fuel_year_need};
+use crate::ledger_ops::{fuel_holding, fuel_year_need};
 pub use crate::rules_data::is_home_fuel;
 pub use crate::state_records::fuel::Homes;
 pub use crate::state_records::fuel::Origin;
@@ -25,13 +25,17 @@ fn fail(problem: &str) -> DataError {
 }
 
 /// The days of a month. The replay's year nought has 365 days.
-pub(super) fn month_days(year: u16, month: u8) -> Result<u64, DataError> {
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn month_days(year: u16, month: u8) -> Result<u64, DataError> {
     ck_sim::days_in_month(year.clamp(1, 9999), month)
         .map(u64::from)
         .map_err(|_| fail("invalid month"))
 }
 
-pub(super) fn next_month(year: &mut u16, month: &mut u8) {
+/// Goes on to the first month after this one.
+pub fn next_month(year: &mut u16, month: &mut u8) {
     if *month == 12 {
         *year = year.saturating_add(1);
         *month = 1;
@@ -60,7 +64,10 @@ fn days_to_opening(season: &[u16], date: Date) -> Result<Option<u64>, DataError>
 }
 
 /// The season of `good` in each method that `building` works and that makes it. None where the method makes it all the year round.
-pub(super) fn seasons_of<'a>(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn seasons_of<'a>(
     rules: &'a Rules,
     building: &BuildingState,
     good: usize,
@@ -91,7 +98,10 @@ pub(super) fn seasons_of<'a>(
 }
 
 /// For how many days, from `date` on, a surplus of `good` at `building` is to cover the homes.
-pub(super) fn days_to_cover(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn days_to_cover(
     rules: &Rules,
     building: &BuildingState,
     good: usize,
@@ -114,7 +124,10 @@ pub(super) fn days_to_cover(
 
 /// How many of `units` of `good`, which `building` made and cannot keep, each home takes for its need in all the rounds: none of a
 /// good that is not a home's fuel. Where there is an `allowance`, no home takes more than its part of it, and what it takes comes off.
-pub(crate) fn surplus_shares(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn surplus_shares(
     lot_day: &SurplusDay<'_>,
     rules: &Rules,
     building: &BuildingState,
@@ -210,10 +223,10 @@ fn rounds_of(
 }
 
 /// The next `left` days month by month: the days of each run, and the degree-hours the record gives them.
-pub(super) fn runs_of(
-    lot_day: &SurplusDay<'_>,
-    mut left: u64,
-) -> Result<Vec<(u64, u64)>, DataError> {
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn runs_of(lot_day: &SurplusDay<'_>, mut left: u64) -> Result<Vec<(u64, u64)>, DataError> {
     if lot_day.degree_hours.len() != 12
         || lot_day.days.len() != 12
         || !(1..=12).contains(&lot_day.anchor)
@@ -245,7 +258,10 @@ pub(super) fn runs_of(
 }
 
 /// Add to each home's need what it burns in a run of days with their degree-hours.
-pub(super) fn add_needs(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn add_needs(
     rules: &Rules,
     pops: &[PopState],
     (days, heat): (u64, u64),

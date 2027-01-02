@@ -2,10 +2,8 @@
 
 use super::*;
 use crate::expedition::Delays;
-use crate::fixtures::{
-    CLERGY, PEASANT, dest_place, good, home_place, rules_with, seed_planning_cells, set_price,
-    settle_the_rest, spare, want, world,
-};
+use crate::fixtures::{CLERGY, PEASANT, good, rules_with, seed_planning_cells, set_price, world};
+use ck_economy_consumption::fixtures::{dest_place, home_place, settle_the_rest, spare, want};
 
 pub(super) const ON_FOOT: Shape = Shape {
     land: None,

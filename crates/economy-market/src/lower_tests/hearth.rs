@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::budget::{self, Destination};
-use crate::fixtures::good as at;
-use crate::fixtures::hearths::{MANURE, cold_homes, only_fuels};
+use crate::fixtures::hearths::{MANURE, only_fuels};
+use ck_economy::fixtures::good as at;
+use ck_economy_consumption::fixtures::hearths::cold_homes;
 
 /// The heat that a household's orders ask for, against the cold and for extra fires, with the value set on each.
 fn orders(rules: &Rules, place: &PlaceState) -> [(u128, u128); 2] {

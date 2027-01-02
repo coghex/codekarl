@@ -119,7 +119,8 @@ impl PlaceEstateLocks {
     }
 
     /// The units held for a building's workers of a food.
-    pub(crate) fn part(&self, building: usize, good: u32) -> u64 {
+    #[must_use]
+    pub fn part(&self, building: usize, good: u32) -> u64 {
         self.workers
             .get(&(building, good))
             .map_or(0, |hold| hold.old + hold.made)
@@ -238,7 +239,7 @@ impl PlaceEstateLocks {
     }
 
     /// Release repair earmarks, never estate holds, for an owner's survival fuel.
-    pub(crate) fn displace_repair_fuel(
+    pub fn displace_repair_fuel(
         &mut self,
         building: &mut crate::BuildingState,
         index: usize,
@@ -278,7 +279,9 @@ impl PlaceEstateLocks {
             .unwrap_or_default()
     }
 
-    pub(crate) fn repair_fuel_units(&self, building: usize, good: u32) -> Option<u64> {
+    /// The whole units of a fuel that a building holds for its repairs. None if they do not fit.
+    #[must_use]
+    pub fn repair_fuel_units(&self, building: usize, good: u32) -> Option<u64> {
         let Some(split) = self.repair_whole.get(&(building, good)) else {
             return Some(0);
         };
@@ -287,7 +290,7 @@ impl PlaceEstateLocks {
 
     /// Add a temporary recipe reservation to a day's inventory view. The reservation
     /// binds old units first and is discarded with this view after processing.
-    pub(crate) fn reserve_building_good(
+    pub fn reserve_building_good(
         &mut self,
         building: usize,
         good: u32,
@@ -528,7 +531,7 @@ impl PlaceEstateLocks {
     }
 
     /// The households' own stores less what is held of them, for those that something is held of.
-    pub(crate) fn free_personal_stocks(
+    pub fn free_personal_stocks(
         &self,
         place: &crate::PlaceState,
     ) -> Option<std::collections::BTreeMap<usize, Vec<u64>>> {
@@ -560,7 +563,7 @@ impl PlaceEstateLocks {
     }
 
     /// A home's own store without what is held of it. None if any home has less than is held of its own.
-    pub(crate) fn free_at_home(&self, place: &crate::PlaceState, pop: usize) -> Option<Vec<u64>> {
+    pub fn free_at_home(&self, place: &crate::PlaceState, pop: usize) -> Option<Vec<u64>> {
         for (&(home, good), &units) in &self.personal {
             place.pops.get(home)?.stock.get(good)?.checked_sub(units)?;
         }

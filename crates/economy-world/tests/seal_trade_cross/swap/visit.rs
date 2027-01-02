@@ -6,8 +6,10 @@ use ck_economy_market::internal::testing::{NoonFlow, NoonPlace, noon_visits, run
 
 use crate::TradeOrders as _;
 use crate::common::tick;
-use crate::expedition_tests::{at, hours, the_plan, two_places};
-use crate::swap_tests::{PEASANT, good, herd_rules, spare};
+use crate::expedition_tests::{at, hours, the_plan};
+use crate::swap_tests::{PEASANT, good, herd_rules};
+use ck_economy_consumption::fixtures::expeditions::two_places;
+use ck_economy_consumption::fixtures::spare;
 
 #[test]
 fn ck462_visitor_introduces_a_trial_comfort_good_to_the_price_step_and_exchange() {

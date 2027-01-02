@@ -1,14 +1,14 @@
 //! In the year before the start, too, keeping work makes only what finds room (CK-822).
 
 use super::*;
-use crate::{
-    daily_recipe::keeping::{keeping_main_good, planned_again},
-    fixtures,
-    fixtures::evening_keeping::room::{
-        CATCH, CURER, FIVE_PLANS, FULL_STORES, a_little_less_each_time, add_home, add_store,
-        building_leaves, curer, farm as farm_with, full_of_fish, home_leaves, indoor_rules,
-        nearly_fed, rules as oat_rules,
-    },
+use crate::daily_recipe::keeping::{keeping_main_good, planned_again};
+use crate::fixtures;
+use crate::fixtures::evening_keeping::room::{
+    CATCH, CURER, FIVE_PLANS, FULL_STORES, add_store, building_leaves, farm as farm_with,
+    indoor_rules, rules as oat_rules,
+};
+use ck_economy_consumption::fixtures::evening_keeping::room::{
+    a_little_less_each_time, add_home, curer, full_of_fish, home_leaves, nearly_fed,
 };
 
 fn work(rules: &Rules, case: &mut Case, farm: usize, id: &str, thousandths: u64) {

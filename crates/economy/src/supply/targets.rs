@@ -199,12 +199,15 @@ pub(super) fn annual_targets_parts(
             let makes = crate::recipe_batch::makes(rules, item)?;
             for requirement in crate::recipe_batch::requirements(rules, method, item)? {
                 // Fuel and comfort-profile ingredients (soap's tallow) for a method on spare fuel keep their slot and ask for none (CK-809, CK-820).
-                let target =
-                    if crate::fuel::is_zero_procurement_input(rules, method, &requirement.input) {
-                        zero.clone()
-                    } else {
-                        requirement.per_batch * &batches
-                    };
+                let target = if crate::rules_data::is_zero_procurement_input(
+                    rules,
+                    method,
+                    &requirement.input,
+                ) {
+                    zero.clone()
+                } else {
+                    requirement.per_batch * &batches
+                };
                 result.push(Purpose {
                     input: requirement.input,
                     target,

@@ -1,6 +1,7 @@
 //! Priority for noon payments, freed hands, and household and job receipts.
 
 use super::*;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, want};
 
 /// A buyer whose job lacks four hides, with a store that takes three of them, and a seller of four hides for oats at equal prices:
 /// `starter` is the pop that has the day's capacity and so starts the swap.
@@ -70,7 +71,7 @@ fn funded_household_oats_are_received_before_a_waiting_jobs_oats() {
         hands: None,
         given_up: None,
     });
-    let target = fixtures::target(&rules, &place, PEASANT, "oats");
+    let target = ck_economy_consumption::fixtures::target(&rules, &place, PEASANT, "oats");
     let mut state = state_of(place);
     swap::run_daily_swaps(&rules, &mut state).unwrap();
     assert_eq!(state.places[0].pops[PEASANT].stock[oats], target);

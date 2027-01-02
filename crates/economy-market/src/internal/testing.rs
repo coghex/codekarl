@@ -191,3 +191,27 @@ pub fn funded_building_input(
         .map(|row| row.funded)
         .sum())
 }
+
+/// The orders of a day's homes by what a culture knows.
+///
+/// # Errors
+/// Returns an error for a place that does not fit the rules.
+pub fn daily_market_orders_with_taste(
+    rules: &Rules,
+    place: &PlaceState,
+    taste: Option<&TasteSnapshot<'_>>,
+) -> Result<DailyMarketOrders, DataError> {
+    crate::market_orders::daily_market_orders_with_taste(rules, place, taste)
+}
+
+/// What the homes of a place can pay for at the opening of a market day.
+///
+/// # Errors
+/// Returns an error for a place that does not fit the rules.
+pub fn funded_at_opening(
+    rules: &Rules,
+    place: &PlaceState,
+    opening: &[u64],
+) -> Result<Option<Vec<Vec<Want>>>, DataError> {
+    crate::market::PlaceDay::new_with(rules, place, opening, Vec::new()).map(|day| day.book.funded)
+}

@@ -1,6 +1,7 @@
 //! Value and cargo fitting, spoken-for stock and animal bounds.
 
 use super::*;
+use ck_economy_consumption::fixtures::{dest_place, home_place, spare, want};
 
 #[test]
 fn when_it_cannot_have_all_it_wants_the_worth_it_can_pay_is_divided_among_the_goods_in_the_ratio_of_their_deficits()

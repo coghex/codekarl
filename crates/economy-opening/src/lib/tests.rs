@@ -15,8 +15,6 @@ mod clientship_tests;
 mod construction;
 #[path = "tests/fuel_opening.rs"]
 mod fuel_opening;
-#[path = "tests/fuel_storage.rs"]
-mod fuel_storage;
 #[path = "tests/herd_opening.rs"]
 mod herd_opening_tests;
 #[path = "tests/herd_seeding.rs"]
@@ -47,8 +45,6 @@ mod seasonal_levels;
 mod shearing_opening;
 #[path = "tests/shipped_levels_witness.rs"]
 mod shipped_levels_witness;
-#[path = "tests/smithy_start.rs"]
-mod smithy_start;
 #[path = "tests/stock_payments.rs"]
 mod stock_payments;
 #[path = "tests/storage_keeper_pay.rs"]
@@ -57,8 +53,6 @@ mod storage_keeper_pay;
 mod storage_opening_tests;
 #[path = "tests/storage_receipts.rs"]
 mod storage_receipts;
-#[path = "tests/storehouse_fees.rs"]
-mod storehouse_fees;
 #[path = "tests/validation.rs"]
 mod validation;
 #[path = "tests/workshops.rs"]

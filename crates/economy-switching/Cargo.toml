@@ -11,6 +11,7 @@ test-fixtures = []
 
 [dependencies]
 ck-economy = { path = "../economy" }
+ck-economy-consumption = { path = "../economy-consumption" }
 ck-economy-hiring = { path = "../economy-hiring" }
 ck-economy-market = { path = "../economy-market" }
 ck-sim = { path = "../sim" }
@@ -19,6 +20,7 @@ rayon = "1"
 
 [dev-dependencies]
 ck-economy = { path = "../economy", features = ["legacy-hunger", "lenient-forecasts"] }
+ck-economy-consumption = { path = "../economy-consumption", features = ["test-fixtures"] }
 ck-economy-hiring = { path = "../economy-hiring", features = ["test-fixtures"] }
 ck-economy-market = { path = "../economy-market", features = ["test-fixtures"] }
 ck-economy-test-support = { path = "../economy-test-support" }

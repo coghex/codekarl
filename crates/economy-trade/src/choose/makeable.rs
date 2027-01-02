@@ -1010,7 +1010,8 @@ mod tests {
             let farm = crate::fixtures::add_building(&rules, &mut lock_place, "farm", 1);
             crate::fixtures::own(&mut lock_place, farm, 0, 1);
             lock_place.buildings[farm].stock[fish] =
-                crate::fixtures::target(&rules, &lock_place, 0, "white_fish") + 100;
+                ck_economy_consumption::fixtures::target(&rules, &lock_place, 0, "white_fish")
+                    + 100;
             let mut book = crate::contracts::ContractBook::default();
             let mut hold = crate::contracts::EstateHold {
                 pop: 2,

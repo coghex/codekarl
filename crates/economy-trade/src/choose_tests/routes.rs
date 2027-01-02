@@ -1,6 +1,7 @@
 //! Vehicle selection and usual routes across land and water.
 
 use super::*;
+use ck_economy_consumption::fixtures::{dest_place, home_place};
 
 #[test]
 fn a_plan_on_foot_is_chosen_over_a_cart_when_it_costs_less_to_run() {

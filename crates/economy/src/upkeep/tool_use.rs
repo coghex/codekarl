@@ -15,7 +15,8 @@ pub struct ToolUse {
 
 impl ToolUse {
     /// The building's levels at this staffing, without its cutters. A level works while somebody is at one of its jobs.
-    pub(crate) fn of(
+    #[must_use]
+    pub fn of(
         rules: &Rules,
         definition: &BuildingType,
         building: &BuildingState,

@@ -1,8 +1,8 @@
 //! What is saved of the bodies, the clothes and the warmth of a pop.
 
-use crate::clothing::ClothingGood;
 use crate::cold::ColdRules;
 use crate::food_energy::FoodEnergyRules;
+use crate::food_rules::ClothingGood;
 use ck_sim::exact_ratio::ExactRatio;
 use ck_sim::{Canonical, CanonicalError, Reader};
 use num_bigint::BigInt;
@@ -63,6 +63,7 @@ pub const FULL_STORE: u32 = 1_000_000;
 
 impl NutrientStatus {
     /// A store in whole millionths of full.
+    #[inline]
     #[must_use]
     pub fn millionths(&self, index: usize) -> i64 {
         i64::from(self.units[index])
@@ -180,6 +181,7 @@ pub(crate) fn gcd(mut a: i128, mut b: i128) -> i128 {
 }
 
 /// The product of two exact fractions, cancelled crosswise before the checked products.
+#[must_use]
 pub(crate) fn frac_mul(a: Fraction, b: Fraction) -> Option<Fraction> {
     let (g1, g2) = (gcd(a.0, b.1), gcd(b.0, a.1));
     Some((
@@ -189,6 +191,7 @@ pub(crate) fn frac_mul(a: Fraction, b: Fraction) -> Option<Fraction> {
 }
 
 /// A fraction rounded once to whole millionths, halves away from zero.
+#[must_use]
 pub(crate) fn frac_millionths(value: Fraction) -> Option<i64> {
     let scaled = frac_mul(value, (1_000_000, 1))?;
     i64::try_from(nearest(scaled.0, scaled.1)?).ok()
@@ -208,6 +211,7 @@ pub fn shortage_fraction(status_millionths: i64, threshold_pm: u16) -> Option<Fr
 }
 
 /// `1 + shortage x (maximum - 1000) / 1000` as an exact fraction.
+#[must_use]
 pub(crate) fn shortage_factor(short: Fraction, maximum_pm: u16) -> Option<Fraction> {
     let extra = i128::from(maximum_pm) - 1000;
     Some((
@@ -221,6 +225,7 @@ pub(crate) fn shortage_factor(short: Fraction, maximum_pm: u16) -> Option<Fracti
 
 /// The exact multiplier of a death's chance from low A, C and D stores, or none for a cause with no authored
 /// multiplier (which is one).
+#[must_use]
 pub(crate) fn vulnerability_fraction(
     rules: &FoodEnergyRules,
     cause: &str,
@@ -273,6 +278,7 @@ pub struct Activity {
 
 /// `numerator / denominator` to the nearest whole number, halves away from zero, or none for a denominator that is not
 /// positive (CK-538 rule 2: one rounding, never wrapped).
+#[inline]
 #[must_use]
 pub fn nearest(numerator: i128, denominator: i128) -> Option<i128> {
     (denominator > 0).then(|| crate::genetics::round_div(numerator, denominator))
@@ -583,4 +589,33 @@ impl Canonical for ColdState {
             icon_hours,
         })
     }
+}
+
+/// Selected mother's mortality multiplier, stillbirth multiplier and independent iodine disability probability, each
+/// in whole millionths and each rounded once from its own exact value (CK-538 rule 17).
+#[must_use]
+pub fn delivery_effects(
+    rules: &FoodEnergyRules,
+    status: &NutrientStatus,
+    marked: bool,
+    obesity_pm: u16,
+) -> Option<(i64, i64, i64)> {
+    let iron = shortage_fraction(status.millionths(2), rules.anaemia_threshold_pm)?;
+    let iodine = shortage_fraction(status.millionths(3), rules.iodine_threshold_pm)?;
+    let mut maternal = frac_mul(
+        vulnerability_fraction(rules, "childbirth", status)?,
+        shortage_factor(iron, rules.anaemia_maternal_pm)?,
+    )?;
+    let mut stillbirth = shortage_factor(iodine, rules.iodine_stillbirth_pm)?;
+    if marked {
+        maternal = frac_mul(maternal, (i128::from(rules.pelvis_delivery_pm[0]), 1000))?;
+        stillbirth = frac_mul(stillbirth, (i128::from(rules.pelvis_delivery_pm[1]), 1000))?;
+    }
+    maternal = frac_mul(maternal, (i128::from(obesity_pm), 1000))?;
+    let disability = frac_mul(iodine, (i128::from(rules.iodine_disability_pm), 1000))?;
+    Some((
+        frac_millionths(maternal)?,
+        frac_millionths(stillbirth)?,
+        frac_millionths(disability)?,
+    ))
 }

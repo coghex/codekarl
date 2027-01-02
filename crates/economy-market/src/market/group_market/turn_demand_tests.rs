@@ -1,9 +1,9 @@
 //! Market turns against the live per-good control.
 
 use super::*;
-use crate::swap_tests::{
-    CLERGY, PEASANT, capacity, good, place, rules, set_price, settle_the_rest, spare, want,
-};
+use crate::swap_tests::{CLERGY, PEASANT, capacity, place, rules, set_price};
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, want};
 
 fn snapshot(group: &GroupMarket<'_>) -> String {
     format!(

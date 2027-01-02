@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn market_orders_exclude_held_stock_without_changing_physical_storage() {
     let rules = crate::fixtures::rules();
-    let oats = crate::fixtures::good(&rules, "oats");
+    let oats = ck_economy::fixtures::good(&rules, "oats");
     let mut place = crate::fixtures::place(&rules, 1);
     place.pops[0].id = 42;
     place.pops[0].stock[oats] = 1_000_000;
@@ -31,7 +31,7 @@ fn market_orders_exclude_held_stock_without_changing_physical_storage() {
 #[test]
 fn ck519_recipe_reservation_excludes_building_stock_from_noon_offers() {
     let rules = crate::fixtures::rules();
-    let oats = crate::fixtures::good(&rules, "oats");
+    let oats = ck_economy::fixtures::good(&rules, "oats");
     let mut place = crate::fixtures::place(&rules, 1);
     let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
     crate::swap_tests::own(&mut place, farm, 0, 10);
@@ -50,7 +50,7 @@ fn ck519_recipe_reservation_excludes_building_stock_from_noon_offers() {
 fn ck499_cached_market_snapshot_excludes_repair_reserved_stock() {
     use crate::building_condition::{RepairReserveLot, RepairSource};
     let rules = crate::fixtures::shipped();
-    let oats = crate::fixtures::good(&rules, "oats");
+    let oats = ck_economy::fixtures::good(&rules, "oats");
     let mut place = crate::fixtures::place(&rules, 1);
     let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
     crate::swap_tests::own(&mut place, farm, 0, 10);
@@ -85,7 +85,7 @@ fn ck499_cached_market_snapshot_excludes_repair_reserved_stock() {
 #[test]
 fn fuel_refresh_excludes_reserved_personal_stock() {
     let rules = crate::fixtures::rules();
-    let peat = crate::fixtures::good(&rules, "peat");
+    let peat = ck_economy::fixtures::good(&rules, "peat");
     let mut place = crate::fixtures::place(&rules, 1);
     place.pops[0].id = 42;
     place.pops[0].stock[peat] = 10;
@@ -115,7 +115,7 @@ fn fuel_refresh_excludes_reserved_personal_stock() {
 #[test]
 fn payment_skips_locked_personal_goods_and_uses_only_unlocked_account() {
     let rules = crate::fixtures::rules();
-    let oats = crate::fixtures::good(&rules, "oats");
+    let oats = ck_economy::fixtures::good(&rules, "oats");
     let mut place = crate::fixtures::place(&rules, 1);
     place.pops[0].id = 42;
     place.pops[0].stock[oats] = 4;
@@ -186,8 +186,8 @@ struct LockedTasteFixture {
 
 fn locked_taste_fixture() -> LockedTasteFixture {
     let rules = crate::fixtures::rules();
-    let oats = crate::fixtures::good(&rules, "oats");
-    let barley = crate::fixtures::good(&rules, "barley");
+    let oats = ck_economy::fixtures::good(&rules, "oats");
+    let barley = ck_economy::fixtures::good(&rules, "barley");
     let mut place = crate::fixtures::place(&rules, 2);
     place.pops[0].id = 101;
     place.pops[1].id = 102;
@@ -235,7 +235,7 @@ fn place_market_snapshot_matches_accepted_base_with_locks_and_taste() {
         cultures,
         present,
     } = locked_taste_fixture();
-    let barley = crate::fixtures::good(&rules, "barley");
+    let barley = ck_economy::fixtures::good(&rules, "barley");
     assert!(!locks.is_empty());
     let taste = crate::TasteSnapshot {
         cultures: &cultures,
@@ -436,7 +436,7 @@ fn expected_locked_funded_orders() -> crate::budget::FundedOrders {
 )]
 fn live_exchange_with_buildings_and_visitor_preserves_visitor_rows() {
     let rules = crate::fixtures::rules();
-    let [oats, barley] = ["oats", "barley"].map(|id| crate::fixtures::good(&rules, id));
+    let [oats, barley] = ["oats", "barley"].map(|id| ck_economy::fixtures::good(&rules, id));
     let mut place = crate::fixtures::place(&rules, 2);
     place.pops[0].id = 101;
     place.pops[1].id = 102;
@@ -546,7 +546,7 @@ fn ck886_one_payment_joins_each_herd_and_job_once() {
     use crate::budget::{Destination, Route};
     use crate::herd_condition::{Condition, HerdTransfer};
     let rules = crate::fixtures::herd_rules();
-    let cattle = crate::fixtures::good(&rules, "cattle");
+    let cattle = ck_economy::fixtures::good(&rules, "cattle");
     let mut place = crate::fixtures::place(&rules, 1);
     let farm = crate::swap_tests::cattle_farm(&rules, &mut place, 1, &[(0, 1)]);
     let condition = Condition {

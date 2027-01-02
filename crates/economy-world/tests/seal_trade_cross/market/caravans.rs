@@ -10,12 +10,13 @@ use ck_economy_market::internal::testing::{
 use ck_sim::{Canonical as _, Reader};
 
 use crate::common::tick;
-use crate::fixtures::expeditions::{at, hours, the_plan, two_places};
+use crate::fixtures::expeditions::{at, hours, the_plan};
 use crate::fixtures::{
-    CLERGY, PEASANT, THIRD, add_building, capacity, good, herd_rules, own, set_price,
-    settle_the_rest, small, spare, target,
+    CLERGY, PEASANT, THIRD, add_building, capacity, good, herd_rules, own, set_price, small,
 };
 use crate::*;
+use ck_economy_consumption::fixtures::expeditions::two_places;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, target};
 
 #[test]
 fn ck477_opening_market_trades_once_then_sends_a_partly_filled_caravan_home() {

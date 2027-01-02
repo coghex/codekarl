@@ -1,4 +1,5 @@
 use super::*;
+use ck_economy_consumption::fixtures::expeditions::two_places;
 
 #[test]
 fn ck480_waiting_and_away_daily_reference() {

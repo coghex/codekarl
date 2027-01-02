@@ -12,11 +12,11 @@ use super::expedition::{Delays, MOST_UNITS, ratio};
 use super::expedition_tests::{self, at, date_of, hours};
 use super::fixtures::{
     CLERGY, PEASANT, THIRD, account, cattle_farm, good, herd_rules, leave_nobody, place, set_price,
-    settle_the_rest, spare, stock, storehouse, want,
+    stock, storehouse,
 };
 use ck_sim::{Canonical, Reader};
 
-use super::fixtures::{clipped_way, dest_place, home_place, rules_with, world};
+use super::fixtures::{clipped_way, rules_with, world};
 use super::*;
 
 /// Runs one hour's looks at the hour of `date`.

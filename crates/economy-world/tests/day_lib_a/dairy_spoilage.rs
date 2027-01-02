@@ -1,5 +1,6 @@
 //! Whole-day dairy spoilage tests (moved from `ck-economy` in CK-924).
 
+use ck_economy_consumption::fixtures::home_place;
 use std::collections::BTreeMap;
 
 use ck_economy::internal::spoilage::spoil_place;

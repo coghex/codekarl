@@ -119,7 +119,8 @@ impl MonthlyRound {
     }
 
     /// The exact milliunits already debited beyond this month's exact use.
-    pub(crate) fn prepaid(&self) -> Option<Fraction> {
+    #[must_use]
+    pub fn prepaid(&self) -> Option<Fraction> {
         let exact = self.as_fraction()?;
         if self.numerator.is_empty() {
             return Some(Fraction::integer(0));
@@ -300,7 +301,7 @@ impl MonthlyRound {
 
 /// The store of a home as it will be once what is on its way has come.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct HomeStore {
+pub struct HomeStore {
     pub(crate) people: u64,
     pub(crate) stock: Vec<u64>,
     /// The feed that lies open in it (CK-887).
@@ -308,7 +309,7 @@ pub(crate) struct HomeStore {
 }
 
 /// The stores of homes, by pop slot.
-pub(crate) type Homes = BTreeMap<u32, HomeStore>;
+pub type Homes = BTreeMap<u32, HomeStore>;
 
 /// Whole units of one good that somebody wants made in a building.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -333,10 +334,10 @@ pub struct ToOrder {
     pub(crate) unfinished: BTreeMap<u32, BTreeMap<Option<u32>, RecipeFraction>>,
     /// The workers' share of each main input that lies opened in the building: the share they had in the units it comes from.
     pub(crate) theirs: BTreeMap<u32, MonthlyRound>,
-    /// The stores of the homes that have ordered something, with what is on its way to them ([`note_homes`]). It is not saved.
-    pub(crate) homes: Homes,
+    /// The stores of the homes that have ordered something, with what is on its way to them (`note_homes`). It is not saved.
+    pub homes: Homes,
     /// Whole units by good made in the pass that is being settled, until they are put in the store. It is not saved.
-    pub(crate) finished: BTreeMap<u32, u64>,
+    pub finished: BTreeMap<u32, u64>,
 }
 
 impl Canonical for ToOrder {
@@ -471,9 +472,9 @@ pub struct BoatWay {
 #[derive(Clone, Debug)]
 pub struct BoatWear {
     /// Staffed days since the boat's wear was last paid.
-    pub(crate) days: ExactRatio,
+    pub days: ExactRatio,
     /// The boat's way. It is worked out from the level's cells, is not saved and does not participate in state equality.
-    pub(crate) way: Option<BoatWay>,
+    pub way: Option<BoatWay>,
 }
 
 impl PartialEq for BoatWear {

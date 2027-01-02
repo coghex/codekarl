@@ -449,7 +449,7 @@ impl Receipts {
             reckoned.taken_by(index, room);
         }
         let owners = self.owners(place)?;
-        Ok(units - reckoned.past_store(source, &owners)?)
+        Ok(units - reckoned.past_store(source, &owners, &crate::LiveCaps)?)
     }
 
     fn owners(&self, place: &PlaceState) -> Result<Rc<Vec<Vec<u64>>>, DataError> {
@@ -854,7 +854,14 @@ impl Receipts {
     ) -> Result<u64, DataError> {
         let building = &place.buildings[index];
         let stock = self.projected_stock(rules, place, index)?;
-        let offered = open_to_surplus(rules, building, &stock.stock, good, offered)?;
+        let offered = open_to_surplus(
+            rules,
+            building,
+            &stock.stock,
+            good,
+            offered,
+            &crate::LiveCaps,
+        )?;
         stock.building_accepts(rules, building, good, offered, &self.caps.at(index))
     }
 
@@ -977,6 +984,7 @@ impl Receipts {
                     accounts: true,
                     reach: Reach::Voucher,
                 },
+                &crate::LiveCaps,
             )?;
             unplaced += goods.left;
         }

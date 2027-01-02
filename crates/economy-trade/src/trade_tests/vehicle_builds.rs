@@ -1,6 +1,7 @@
 //! Vehicle orders, construction stock, wages, and ownership.
 
 use super::*;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare};
 
 #[test]
 fn the_shipped_vehicles_are_one_entry_for_each_kind_with_every_field_of_the_table() {

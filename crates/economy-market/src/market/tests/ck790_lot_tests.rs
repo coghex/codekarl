@@ -1,12 +1,15 @@
 //! CK-790 at the end of the noon market: what a building that looks today may count on buying.
 
-use super::ck789_input_tests::{Dairy, SALT, dairy, paid};
+use super::ck789_input_tests::{Dairy, SALT, paid};
 use super::*;
 use crate::Date;
 use crate::fixtures::dairy::worth;
 use crate::market::testing::dairy_noon;
 use crate::market::testing::{leave, of_salt};
 use crate::swap_tests::{add_building, own};
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::dairy::dairy;
+use ck_economy_consumption::fixtures::spare;
 
 /// The dairy's lot of salt in this noon, with money for `pounds` of it left of the cheese nobody sells.
 fn lot(dairy: &Dairy, places: &[PlaceState], pounds: u128) -> u64 {

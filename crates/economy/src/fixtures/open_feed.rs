@@ -8,12 +8,9 @@
 
 use ck_sim::exact_ratio::ExactRatio;
 
-use crate::{
-    PlaceState, Rules,
-    fixtures::{self, good},
-    food_plan::GrainPlace,
-    stored_feed::{Eater, Holder, Home, OpenFeed, Used, reserve},
-};
+use crate::fixtures::good;
+use crate::stored_feed::{Eater, Holder, Home, OpenFeed};
+use crate::{PlaceState, Rules, fixtures};
 
 /// A farm of the first household, with these levels on their ground and these animals. Its pasture is all alike.
 pub fn place_with(levels: &[(&str, &str)], heads: &[(&str, u64)]) -> (Rules, PlaceState) {
@@ -71,37 +68,6 @@ pub fn herd(rules: &Rules, building: usize, animal: &str, heads: u64, grazed: u6
         heads,
         grazed: days(grazed),
     }
-}
-
-/// Feeds these groups out of all that lies in the place but its grain, when `left` of their heads are still there.
-pub fn serve(
-    rules: &Rules,
-    place: &mut PlaceState,
-    eaters: Vec<Eater>,
-    left: impl Fn(&Eater) -> u64,
-) -> Used {
-    let view = place.clone();
-    let free = |at, pop: usize, good: usize| match at {
-        GrainPlace::Store => view.pops[pop].stock[good],
-        GrainPlace::Share(building) => {
-            let building = &view.buildings[building];
-            let accounts = building.storehouse_accounts.as_ref();
-            accounts.map_or(building.stock[good], |accounts| accounts.communal[good])
-        }
-        GrainPlace::Account(building) => {
-            let accounts = view.buildings[building].storehouse_accounts.as_ref();
-            accounts.map_or(0, |accounts| accounts.pops[pop][good])
-        }
-    };
-    let prices = place.prices_milli.clone();
-    let feed = reserve(rules, &view, eaters, &prices, &free, false).unwrap();
-    let take = |place: &mut PlaceState, building: usize, good: usize, units: u64| {
-        place.buildings[building].stock[good] -= units;
-        Ok(())
-    };
-    let feed = feed.expect("there is feed");
-    feed.eat(rules, place, |_, eater| left(eater), take)
-        .unwrap()
 }
 
 pub fn all(eater: &Eater) -> u64 {

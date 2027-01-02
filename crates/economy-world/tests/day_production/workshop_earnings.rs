@@ -1,12 +1,12 @@
 //! Whole-day workshop earnings tests (moved from `ck-economy` in CK-924).
 
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, want};
 use std::collections::BTreeMap;
 
-use ck_economy::internal::testing::{
-    pay_committed_wages, plan_place_morning_at, set_supper_last_completed,
-};
+use ck_economy::internal::testing::{pay_committed_wages, set_supper_last_completed};
 use ck_economy::internal::workshop_earnings::close_quarters;
 use ck_economy::workshop_earnings::WorkshopEarnings;
+use ck_economy_consumption::internal::testing::plan_place_morning_at;
 use ck_economy_market::internal::testing::{
     fill_payment, fill_price_milli, run_noon_market_traced,
 };
@@ -331,9 +331,10 @@ fn a_trip_and_an_estate() {
     loading.buildings[index].earnings.test_set_running(i64::MAX);
     let mut forecast = loading.clone();
     let none = PlaceEstateLocks::default();
-    let mut store =
-        ck_economy::internal::food_lots::FoodStore::plain(&rules, &loading, &none, &prices)
-            .unwrap();
+    let mut store = ck_economy_consumption::internal::food_lots::FoodStore::plain(
+        &rules, &loading, &none, &prices,
+    )
+    .unwrap();
     let taken = ck_economy_trade::internal::trade::take_job_goods(
         &rules,
         &mut forecast,
@@ -417,7 +418,7 @@ fn an_order_that_cannot_be_recorded() {
     let timber = good(&rules, "hewn_timber_hard");
     rules.goods[timber].weight_g = 1;
     rules.goods[timber].volume_ml = 1;
-    let mut ready = expeditions::two_places(&mut rules);
+    let mut ready = ck_economy_consumption::fixtures::expeditions::two_places(&mut rules);
     let cart = rules
         .vehicles
         .iter_mut()
@@ -529,6 +530,7 @@ fn paydays_and_overflow() {
             ck_economy::internal::settle_overflow_credited(
                 &rules,
                 &ck_economy::internal::food_plan::AlmsDay::default(),
+                &ck_economy::internal::stores::LiveCaps,
                 &mut place.pops,
                 &mut place.buildings,
                 building,

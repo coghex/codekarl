@@ -118,7 +118,7 @@ fn covers(rules: &Rules, vehicle: &Vehicle, need: Need) -> Result<u128, DataErro
 ///
 /// # Errors
 /// Returns an error for vehicles that do not fit the rules.
-pub(crate) fn to_take_apart(
+pub fn to_take_apart(
     rules: &Rules,
     place: &PlaceState,
     pop: usize,

@@ -484,8 +484,10 @@ impl Rules {
             .map_or(0, |good| good.category_supplied("tools", 1))
     }
 
+    /// The index of the good with this id.
     #[inline]
-    pub(crate) fn good_index_by_id(&self, id: &str) -> Option<usize> {
+    #[must_use]
+    pub fn good_index_by_id(&self, id: &str) -> Option<usize> {
         let index = self.class_index();
         if index.matches_goods(self) {
             return index
@@ -521,7 +523,7 @@ impl Rules {
         let live = crate::live_species(self);
         Cow::Owned(
             (0..self.goods.len())
-                .filter(|&good| crate::food_lots::is_market_food(self, &live, good))
+                .filter(|&good| crate::food_rules::is_market_food(self, &live, good))
                 .collect(),
         )
     }
@@ -1029,7 +1031,7 @@ mod tests {
 
         let live = crate::live_species(&rules);
         let expected_foods: Vec<usize> = (0..rules.goods.len())
-            .filter(|&g| crate::food_lots::is_market_food(&rules, &live, g))
+            .filter(|&g| crate::food_rules::is_market_food(&rules, &live, g))
             .collect();
         assert_eq!(rules.market_foods().as_ref(), expected_foods.as_slice());
 
@@ -1141,11 +1143,11 @@ mod tests {
         let prices: Vec<u64> = rules.goods.iter().map(|g| g.base_price * 1000).collect();
 
         // Warm RulesClassIndex, then zero out the fuel supply in place without invalidation.
-        let before = crate::meal_energy::class_burning_order(&rules, "fuel", &prices);
+        let before = crate::food_rules::class_burning_order(&rules, "fuel", &prices);
         assert!(before.iter().any(|&(idx, _)| idx == fuel_idx));
         rules.goods[fuel_idx].supplies.insert("fuel".into(), 0);
 
-        let after = crate::meal_energy::class_burning_order(&rules, "fuel", &prices);
+        let after = crate::food_rules::class_burning_order(&rules, "fuel", &prices);
         let direct: Vec<(usize, u128)> = rules
             .goods
             .iter()
@@ -1160,54 +1162,5 @@ mod tests {
         for &(i, s) in &after {
             assert_eq!(rules.goods[i].category_supplied("fuel", 1), s);
         }
-    }
-
-    #[test]
-    fn market_foods_tracks_same_length_in_place_herd_id_mutations() {
-        let mut rules = crate::fixtures::shipped();
-        let oats = rules
-            .goods
-            .iter()
-            .position(|g| g.id == "oats")
-            .expect("oats good");
-        let orig_animal = rules.herd_species[0].animal.clone();
-        let orig_idx = rules
-            .goods
-            .iter()
-            .position(|g| g.id == orig_animal)
-            .expect("original animal good");
-        rules.goods[orig_idx].kcal = 500;
-        rules.invalidate_derived_caches();
-
-        // Warm index: oats is a market food, original herd species is not.
-        assert!(rules.market_foods().contains(&oats));
-        assert!(!rules.market_foods().contains(&orig_idx));
-
-        // Mutate herd_species[0].animal in place (same length) to "oats" without invalidation.
-        rules.herd_species[0].animal = "oats".into();
-        let live = crate::live_species(&rules);
-        assert!(!crate::food_lots::is_market_food(&rules, &live, oats));
-        assert!(crate::food_lots::is_market_food(&rules, &live, orig_idx));
-        assert!(!rules.market_foods().contains(&oats));
-        assert!(rules.market_foods().contains(&orig_idx));
-
-        let mut place = crate::fixtures::place(&rules, 1);
-        crate::fixtures::fishery(&rules, &mut place);
-        place.buildings[0].opening_owner = Some(0);
-        let prices: Vec<u64> = rules.goods.iter().map(|g| g.base_price * 1000).collect();
-        place.prices_milli.clone_from(&prices);
-        place.buildings[0].stock[oats] = 10;
-        place.buildings[0].stock[orig_idx] = 10;
-        let lots_mutated = crate::food_lots::divide_lots(&rules, &place, &prices).unwrap();
-        assert_eq!(lots_mutated.of(0, 0, oats), 0);
-        assert_eq!(lots_mutated.of(0, 0, orig_idx), 10);
-
-        // Mutate back to original animal without invalidation: both goods flip back immediately.
-        rules.herd_species[0].animal = orig_animal;
-        assert!(rules.market_foods().contains(&oats));
-        assert!(!rules.market_foods().contains(&orig_idx));
-        let lots_restored = crate::food_lots::divide_lots(&rules, &place, &prices).unwrap();
-        assert_eq!(lots_restored.of(0, 0, oats), 10);
-        assert_eq!(lots_restored.of(0, 0, orig_idx), 0);
     }
 }

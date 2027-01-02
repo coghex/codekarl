@@ -7,8 +7,6 @@
 //! The work divides its inputs as finely as it needs. A unit that is only partly made stays with whoever it is made for until it is
 //! whole, past paydays and pauses. The other goods of the work, such as husks, lie together in the building until they make a unit.
 
-#[cfg(test)]
-use ck_sim::Canonical;
 use ck_sim::exact_ratio::ExactRatio;
 
 use super::{
@@ -21,11 +19,8 @@ use super::{
 
 pub(crate) mod room;
 
-#[cfg(test)]
-pub(crate) use room::note_rooms;
-pub(crate) use room::{
-    Homes, Promised, fit_task, keep_what_fits, note_homes, promise, release, without,
-};
+pub(crate) use room::fit_task;
+pub(crate) use room::without;
 
 #[cfg(test)]
 #[path = "to_order_tests.rs"]
@@ -234,7 +229,7 @@ pub(crate) fn book(
 
 /// Below sixty per cent a building's condition slows the work to order, while it takes its part of what other work has made. So all that is
 /// ground comes out of the mill.
-pub(crate) fn slow_by_condition(
+pub fn slow_by_condition(
     definition: &BuildingType,
     building: &BuildingState,
     level_work: &mut [Vec<(u32, Fraction)>],

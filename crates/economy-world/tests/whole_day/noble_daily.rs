@@ -3,9 +3,10 @@
 use super::*;
 use ck_economy::internal::opening::{building_good_cap, receive_pop, standing_places};
 use ck_economy::internal::{manager_factor, total_stored_goods};
+use ck_economy_consumption::fixtures::nobles::pay_rent;
 use ck_economy_world::fixtures::nobles::{
     Tenant, building, building_index, give_food, house, kind_index, paid_and_short, pasture,
-    pay_rent, place_of, rent_rules, rules, start_data,
+    place_of, rent_rules, rules, start_data,
 };
 use ck_sim::days_in_month;
 
@@ -19,7 +20,7 @@ fn fort(land: LandCounts) -> [StartLocation; 1] {
     }]
 }
 
-fn start(
+pub(super) fn start(
     rules: &Rules,
     data: &ScenarioEconomy,
     land: LandCounts,

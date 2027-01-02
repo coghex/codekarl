@@ -30,16 +30,14 @@ pub use holds_debits_and_attendance::draw_unlocked;
 pub use holds_debits_and_attendance::receive_own_make;
 pub use holds_debits_and_attendance::retain_locked;
 #[cfg(test)]
-pub(crate) use holds_debits_and_attendance::sample_attendance;
-#[cfg(test)]
 pub(crate) use holds_debits_and_attendance::sample_attendance_crews;
 pub use holds_debits_and_attendance::split_hold;
 pub(crate) use holds_debits_and_attendance::worked_pay;
 
-pub(crate) use raw_accrual_and_staffing::CarryScale;
 pub(crate) use raw_accrual_and_staffing::JobDays;
 pub(crate) use raw_accrual_and_staffing::PresentCrews;
 pub use raw_accrual_and_staffing::accrue_raw_good;
+#[cfg(test)]
 pub(crate) use raw_accrual_and_staffing::accrue_raw_pooled;
 pub use raw_accrual_and_staffing::accrue_raw_pooled_exact;
 pub use raw_accrual_and_staffing::effective_manager_factor;
@@ -53,4 +51,3 @@ pub use raw_accrual_and_staffing::remaining_raw_work_share;
 pub use raw_accrual_and_staffing::save_shearing_work;
 pub use raw_accrual_and_staffing::weighted_suitability;
 pub use raw_accrual_and_staffing::weighted_suitability_exact;
-pub(crate) use raw_accrual_and_staffing::within_the_boat;

@@ -2,14 +2,15 @@
 
 use std::collections::BTreeMap;
 
-use ck_economy::internal::trade_tests::live_pop_target_units;
+use ck_economy_consumption::internal::market::live_pop_target_units;
 use ck_economy_market::internal::testing::{Destination, Want, budget_orders};
 
 use crate::pop_market_holding;
 
 #[test]
 fn waiting_job_changes_the_exchange_snapshot_after_taking_stock() {
-    use crate::swap_tests::{good, herd_rules, place, settle_the_rest, spare};
+    use crate::swap_tests::{good, herd_rules, place};
+    use ck_economy_consumption::fixtures::{settle_the_rest, spare};
     let rules = herd_rules();
     let mut place = place(&rules, 1);
     settle_the_rest(&rules, &mut place, &[]);

@@ -283,7 +283,7 @@ pub(crate) fn standing_way(
     land: Option<&crate::LandCounts>,
     method: &crate::Method,
     record: &crate::LevelRecord,
-) -> Result<crate::boat_wear::BoatWay, &'static str> {
+) -> Result<crate::state_records::work::BoatWay, &'static str> {
     let cut = rules
         .outside_ground
         .reach_of(method)

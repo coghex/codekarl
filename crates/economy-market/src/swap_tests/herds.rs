@@ -1,6 +1,8 @@
 //! Live-animal exchange, herd targets and payments in goods or fuel.
 
 use super::*;
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, target, want};
 
 /// All the cattle of the place: every herd and every store (an animal is in a herd only).
 fn all_cattle(rules: &Rules, place: &PlaceState) -> u64 {
@@ -488,7 +490,7 @@ fn barter() -> (Rules, PlaceState, [usize; 2], usize) {
             ore_factor_pm: 1000,
             weight_pm: 1000,
             boat: None,
-            boat_wear: boat_wear::BoatWear::default(),
+            boat_wear: ck_economy_consumption::boat_wear::BoatWear::default(),
             paused: false,
             number: 1,
             method: u32::try_from(sheep_method_index).unwrap(),

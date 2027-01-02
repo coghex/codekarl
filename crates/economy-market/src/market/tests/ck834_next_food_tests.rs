@@ -4,11 +4,14 @@
 use super::*;
 use crate::budget::Destination;
 use crate::culture_goods::CultureGood;
-use crate::fixtures::{place, rules, settle_the_rest, target};
+use crate::fixtures::{place, rules};
 use crate::food_energy::FULL_STORE;
 use crate::market::repair_orders::{Floors, Purse, extra_demand, repair_orders, tool_orders};
 use crate::swap::PlaceMarketSnapshot;
 use crate::swap_tests::{account, capacity, own, storehouse};
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::{settle_the_rest, target};
+use ck_economy_consumption::fixtures::{spare, want};
 
 fn ck834_buyer(rules: &mut Rules, status_pm: u16, hungry: bool) -> PlaceState {
     let oats = good(rules, "oats");

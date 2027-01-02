@@ -1,4 +1,10 @@
 use super::*;
+use ck_economy::fixtures::expeditions::{at, farm_workers, hours, only_workers, state_of, wood};
+use ck_economy::fixtures::{CLERGY, PEASANT, good, herd_rules, place};
+use ck_economy::internal::consumption_tests::fill_monthly_hiring;
+use ck_economy::internal::opening::select_provisional_release;
+use ck_economy::{DailyConsumptionLedger, EconomyState, Rules, SexCounts, resolve_owner_shares};
+use ck_economy_trade::{TradeOrders, run_trade_hour};
 
 #[test]
 fn days_away_count_a_worker_as_that_much_less_of_a_worker_at_the_payday() {
@@ -198,4 +204,130 @@ fn a_crew_of_a_rehired_hand_and_a_new_one_is_counted_against_each_ones_own_farm(
     assert_eq!(away.get(&(u32::try_from(a).unwrap(), 0)), Some(&1));
     assert_eq!(away.get(&(u32::try_from(b).unwrap(), 0)), Some(&1));
     assert_eq!(away.len(), 2, "one person-day against each farm");
+}
+
+fn assert_build_noon_feeds_both(
+    rules: &Rules,
+    state: &EconomyState,
+    during_build: &food_energy::HouseholdBurn,
+) {
+    // At noon both the resident and the held build hand eat from the same household.
+    let mut noon = state.places[0].clone();
+    let oats = good(rules, "oats");
+    noon.pops[PEASANT].stock[oats] = 1;
+    let owners = (0..noon.buildings.len())
+        .map(|index| resolve_owner_shares(&mut noon, index).unwrap())
+        .collect::<Vec<_>>();
+    let burn = during_build.total;
+    let held = food_energy::held_kcal(rules, &noon, PEASANT, &owners).unwrap();
+    let expected = (u128::from(burn) * 365).saturating_sub(held);
+    let mut ledger = DailyConsumptionLedger {
+        opened: vec![0; rules.goods.len()],
+        butchered: vec![0; rules.goods.len()],
+        lost: vec![0; rules.goods.len()],
+        herd_slaughter: vec![0; rules.herd_species.len()],
+        ..DailyConsumptionLedger::default()
+    };
+    let mut allowances = vec![vec![0; rules.goods.len()]; noon.pops.len()];
+    let meal = food_energy::feed_noon(
+        rules,
+        &mut noon,
+        PEASANT,
+        &owners,
+        &mut allowances,
+        &food_energy::FoodAhead::year(expected),
+        530_000,
+        1,
+        &mut ledger,
+    )
+    .unwrap();
+    assert_eq!(meal.burn, burn);
+    assert!(
+        meal.realised + 1 >= burn,
+        "burn {burn}, requested {}, eaten {}",
+        meal.requested,
+        meal.realised
+    );
+    assert!(noon.pops[PEASANT].consumption.food_part_pm >= 999);
+}
+
+#[test]
+fn a_worker_away_keeps_the_job_when_home_workers_quit_for_low_pay() {
+    let mut rules = herd_rules();
+    rules
+        .pop_types
+        .iter_mut()
+        .find(|pop| pop.id == "peasant")
+        .unwrap()
+        .min_wage_pm = 1000;
+    let mut place = place(&rules, 3);
+    only_workers(&mut place, PEASANT, 2);
+    place.pops[PEASANT].dependents = 0;
+    place.pops[PEASANT].cells = population::Population::default();
+    place.pops[PEASANT].cells.men.adults = 2;
+    let farm = farm_workers(&rules, &mut place, PEASANT, 2);
+    place.buildings[farm].levels = 1;
+    place.buildings[farm].method_levels[0] = 1;
+    place.buildings[farm].employment[PEASANT]
+        .sex_jobs
+        .insert("peasant_labour".into(), SexCounts { men: 2, women: 0 });
+    place.pops[PEASANT].employment[farm] = place.buildings[farm].employment[PEASANT].clone();
+    place.pops[PEASANT].stock[wood(&rules)] = 4;
+    place.pops[PEASANT].consumption.necessities_pm = 1000;
+    let male = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    let mut track = disease::DiseaseTrack {
+        introduction_ppm: 0,
+        cells: std::array::from_fn(|_| disease::DiseaseCell::default()),
+    };
+    track.cells[male] = disease::DiseaseCell::new(2, 0, 0);
+    place.pops[PEASANT]
+        .disease_state
+        .diseases
+        .insert("smallpox".into(), track);
+    place.pops[PEASANT].disease_state.plague[male] = disease::PlagueCell::new(2, 0, 0, 0);
+    let before_build = food_energy::household_burn(&rules, &place, PEASANT).unwrap();
+    let mut state = state_of(place);
+    state
+        .order_build(&rules, 0, PEASANT, "hand_cart", hours(at(5, 6)))
+        .unwrap();
+    run_trade_hour(&rules, &mut state, at(5, 6)).unwrap();
+    let during_build = food_energy::household_burn(&rules, &state.places[0], PEASANT).unwrap();
+    assert_eq!(during_build, before_build);
+    assert_build_noon_feeds_both(&rules, &state, &during_build);
+    state.places[0].buildings[farm].method_levels[0] = 0;
+    let paused = food_energy::household_burn(&rules, &state.places[0], PEASANT).unwrap();
+    let male = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    assert!(paused.cells[male].burn < during_build.cells[male].burn);
+    state.places[0].buildings[farm].method_levels[0] = 1;
+    assert_eq!(
+        food_energy::household_burn(&rules, &state.places[0], PEASANT).unwrap(),
+        during_build
+    );
+    assert_eq!(
+        state.places[0].trade.jobs[0].hands.as_ref().unwrap().rows[0].building,
+        Some(u32::try_from(farm).unwrap())
+    );
+    assert_eq!(
+        select_provisional_release(&rules, &state.places[0], PEASANT, population::Sex::Man)
+            .unwrap(),
+        Some((farm, "peasant_labour".into(), population::Sex::Man))
+    );
+    state.places[0].buildings[farm]
+        .wage_offers
+        .insert("peasant_labour".into(), 0);
+    // Another household has inherited the farm: an owner's workers would stay (CK-700).
+    state.places[0].buildings[farm].heir = Some(u32::try_from(CLERGY).unwrap());
+    fill_monthly_hiring(&rules, &mut state.places[0]).unwrap();
+    let employment = &state.places[0].buildings[farm].employment[PEASANT];
+    assert_eq!(employment.workers, 1);
+    assert_eq!(
+        employment.sex_jobs["peasant_labour"],
+        SexCounts { men: 1, women: 0 }
+    );
+    assert_eq!(state.places[0].pops[PEASANT].employment[farm], *employment);
+    assert!(
+        select_provisional_release(&rules, &state.places[0], PEASANT, population::Sex::Man)
+            .unwrap()
+            .is_none()
+    );
 }

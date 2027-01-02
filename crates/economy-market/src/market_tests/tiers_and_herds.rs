@@ -1,6 +1,8 @@
 //! Exhausted-sale closure, nicety hold rounds, zero-volume pools, and herd receipt tests.
 
 use super::*;
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, want};
 
 #[test]
 fn partially_filled_exhausted_sale_closes_and_live_neighbour_fills() {

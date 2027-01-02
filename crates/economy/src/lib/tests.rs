@@ -22,12 +22,8 @@ mod church_light;
 mod cloth_and_leather;
 #[path = "tests/clothing.rs"]
 mod clothing_tests;
-#[path = "tests/comfort_orders.rs"]
-mod comfort_orders;
 #[path = "tests/construction.rs"]
 mod construction;
-#[path = "tests/culture_goods.rs"]
-mod culture_goods_tests;
 #[path = "tests/daily_food.rs"]
 mod daily_food;
 #[path = "tests/daily_ledger.rs"]
@@ -36,18 +32,12 @@ mod daily_ledger_tests;
 mod dairy_spoilage;
 #[path = "tests/economy_save.rs"]
 mod economy_save;
-#[path = "tests/emergency_butchering.rs"]
-mod emergency_butchering;
 #[path = "tests/field_ground.rs"]
 pub(crate) mod field_ground;
 #[path = "tests/food_receipts.rs"]
 mod food_receipts;
 #[path = "tests/fuel_balances.rs"]
 mod fuel_balances;
-#[path = "tests/fuel_comfort.rs"]
-mod fuel_comfort;
-#[path = "tests/fuel_opening.rs"]
-mod fuel_opening;
 #[path = "tests/fuel_stacks.rs"]
 mod fuel_stacks;
 #[path = "tests/fuel_storage.rs"]
@@ -62,12 +52,8 @@ mod herd_seeding;
 mod herd_work;
 #[path = "tests/housing.rs"]
 mod housing;
-#[path = "tests/inland_diet.rs"]
-mod inland_diet;
 #[path = "tests/job_attendance.rs"]
 mod job_attendance;
-#[path = "tests/last_person_assets.rs"]
-mod last_person_assets;
 #[path = "tests/level_paydays.rs"]
 mod level_paydays;
 #[path = "tests/liquidation.rs"]
@@ -128,17 +114,19 @@ mod validation;
 mod wages_tests;
 #[path = "tests/water_and_extraction.rs"]
 mod water_and_extraction;
-#[path = "tests/worker_moves.rs"]
-mod worker_moves;
+use crate::fixtures::accounting_state;
+use crate::fixtures::daily_accounting_fixture;
+use crate::fixtures::employed_place;
+pub(crate) use crate::fixtures::good_at;
+use crate::fixtures::install_fixture_herds;
+use crate::fixtures::jobs;
+use crate::fixtures::provisional_accounting_state;
+pub(crate) use crate::fixtures::shipped_rules;
+use crate::fixtures::stock_daily_fixture_upkeep;
+pub(crate) use crate::fixtures::tiny_rules;
+use crate::fixtures::tiny_start_data;
 use crate::fixtures::{accounting_rules, without_horses};
-use crate::fixtures::{
-    accounting_state, daily_accounting_fixture, direct_diet_fixture, employed_place, inland_pop,
-    install_fixture_herds, jobs, provisional_accounting_state, reserve_test_building,
-    reserve_test_place, reserve_test_pop, stock_daily_fixture_upkeep, tiny_start_data,
-};
 pub(crate) use crate::fixtures::{
     farm_with, flatten_pasture, level, level_rules, shipped_production_fixture,
     stock_fixture_upkeep, sync_levels, with_farm_wood,
 };
-pub(crate) use crate::fixtures::{good_at, prepare_test_people, shipped_rules, tiny_rules};
-use recruitment::monastery_movement_fixture;

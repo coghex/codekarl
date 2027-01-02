@@ -11,7 +11,7 @@ use crate::fixtures::noon as date;
 fn contract_cannot_draw_an_expeditions_cargo() {
     let mut rules = crate::fixtures::herd_rules();
     let barley = crate::fixtures::good(&rules, "barley");
-    let mut state = crate::expedition_tests::two_places(&mut rules);
+    let mut state = ck_economy_consumption::fixtures::expeditions::two_places(&mut rules);
     for (place_index, place) in state.places.iter_mut().enumerate() {
         for (pop_index, pop) in place.pops.iter_mut().enumerate() {
             pop.id = u64::try_from(place_index * 10 + pop_index + 1).unwrap();

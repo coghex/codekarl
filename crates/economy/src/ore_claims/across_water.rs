@@ -5,7 +5,6 @@
 
 use super::free_ground::{CutGround, OutsideReach, WHOLE_CELL_PM};
 use super::{OreReach, OutsideCell, SavedOreClaim, mean_factor_pm};
-use crate::boat_wear::BoatWay;
 pub use crate::state_records::land::AcrossWater;
 pub use crate::state_records::land::BoatPace;
 pub use crate::state_records::land::ByGround;
@@ -13,6 +12,7 @@ pub use crate::state_records::land::CellAcross;
 pub use crate::state_records::land::ClassAcross;
 pub use crate::state_records::land::Crossing;
 pub use crate::state_records::land::CrossingRules;
+use crate::state_records::work::BoatWay;
 use crate::{Method, Rules};
 
 /// How far a level's ground is, reckoned as carrying, and how much of a level's yield can be brought.

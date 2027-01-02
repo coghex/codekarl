@@ -4,13 +4,10 @@ use std::collections::BTreeMap;
 
 use ck_sim::Date;
 
-use crate::{
-    BuildingState, DataError, PlaceState, Rules,
-    contracts::{PlaceEstateLocks, Resource},
-    daily_production::{DrawSource, debit_building},
-    meal_energy::class_burning_order,
-    missing_data,
-};
+use crate::contracts::{PlaceEstateLocks, Resource};
+use crate::daily_production::{DrawSource, debit_building};
+use crate::food_rules::class_burning_order;
+use crate::{BuildingState, DataError, PlaceState, Rules, missing_data};
 
 /// The class of goods that lamps burn.
 pub const LIGHT: &str = "light";
@@ -174,7 +171,10 @@ pub fn kept_by_building(
 }
 
 /// What the churches of a place in play keep from the homes, beyond what the buildings protect for their other work.
-pub(crate) fn kept_from_homes(
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn kept_from_homes(
     rules: &Rules,
     place: &PlaceState,
     prices: &[u64],
@@ -264,7 +264,7 @@ pub fn orders(
 ///
 /// # Errors
 /// Returns an error for invalid locks, plans or balances. The place and the count keep what was burned before it.
-pub(crate) fn burn(
+pub fn burn(
     rules: &Rules,
     place: &mut PlaceState,
     date: Date,

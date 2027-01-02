@@ -1,6 +1,8 @@
 //! Payment settlement ordering, equal-status ties, unwanted goods, and pool volume/weight bounds.
 
 use super::*;
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, target, want};
 
 #[test]
 fn bidder_skips_cheapest_sale_whose_seller_wants_nothing_it_has() {

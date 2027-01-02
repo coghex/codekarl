@@ -31,17 +31,19 @@ pub struct MorningPlan {
     /// Exact uncommitted work by method for possible noon arrivals.
     pub remaining_work: Vec<Fraction>,
     /// A craft workshop's main goods planned today, in thousandths by good; empty for every other building (CK-657).
-    pub(crate) planned_milli: std::collections::BTreeMap<u32, u64>,
+    pub planned_milli: std::collections::BTreeMap<u32, u64>,
     /// The fuel left for a method that burns only what the homes leave, after this plan; none when it stands still (CK-809).
-    pub spare_fuel: Option<crate::fuel::SpareFuel>,
+    pub spare_fuel: Option<crate::state_records::fuel::SpareFuel>,
     /// The daily soap tallow allowance left after this plan; none if tallow does not exist or homes lacked heat (CK-820).
-    pub(crate) spare_tallow: Option<crate::fuel::SpareTallow>,
+    pub spare_tallow: Option<crate::state_records::fuel::SpareTallow>,
 }
 
 /// The milking of one species by one recipe, as if its animals were healthy.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct MilkLot {
+pub struct MilkLot {
+    /// The recipe that milks.
     pub method: usize,
+    /// The species milked.
     pub species: usize,
     /// The animals milked.
     pub milked: Fraction,
@@ -50,16 +52,24 @@ pub(crate) struct MilkLot {
 }
 
 /// One opening allocation, before upkeep factors are known.
-pub(crate) struct SharedMorning {
+pub struct SharedMorning {
+    /// What the recipes take of the stock.
     pub stock: MorningPlan,
+    /// What each level makes of the stock.
     pub stock_nominal:
         std::collections::BTreeMap<u32, std::collections::BTreeMap<String, Fraction>>,
+    /// What each level takes of the herd.
     pub herd_nominal: std::collections::BTreeMap<u32, std::collections::BTreeMap<String, Fraction>>,
+    /// What each level makes of the milk, by recipe.
     pub milk_nominal:
         Vec<std::collections::BTreeMap<u32, std::collections::BTreeMap<String, Fraction>>>,
+    /// The milkings, by recipe and species.
     pub milk_lots: Vec<MilkLot>,
+    /// The work that each level has left, by recipe.
     pub remaining: Vec<Vec<(u32, Fraction)>>,
+    /// The building as it is once the allocation is carried out, where that changes it.
     pub preview: Option<crate::BuildingState>,
+    /// The animals slaughtered, by species.
     pub slaughtered: Vec<u64>,
 }
 
@@ -465,7 +475,7 @@ impl MorningPlan {
     }
 
     /// The same with levels that work at their own `speeds`, by their numbers. The others work at full speed.
-    pub(crate) fn attribute_at(
+    pub fn attribute_at(
         &self,
         definition: &crate::BuildingType,
         level_work: &mut [Vec<(u32, Fraction)>],
@@ -528,7 +538,7 @@ impl MorningPlan {
     ///
     /// # Errors
     /// Returns an error if a reservation no longer matches the saved inventory.
-    pub(crate) fn consume_shared(
+    pub fn consume_shared(
         &self,
         rules: &Rules,
         definition: &crate::BuildingType,
@@ -636,7 +646,7 @@ impl MorningPlan {
     ///
     /// # Errors
     /// Returns an error for a plan that does not fit the building's inputs.
-    pub(crate) fn orders(
+    pub fn orders(
         &self,
         rules: &Rules,
         building: &crate::BuildingState,
@@ -659,7 +669,7 @@ impl MorningPlan {
     ///
     /// # Errors
     /// Returns an error for orders that are not of this plan.
-    pub(crate) fn without_orders(
+    pub fn without_orders(
         &mut self,
         rules: &Rules,
         building: &crate::BuildingState,

@@ -516,7 +516,8 @@ fn transfer_validated(
     *target = target.checked_add(moved).ok_or_else(fail)?;
     for (place, pop) in [source, destination] {
         let pop = &mut next.places[place].pops[pop];
-        let fuel = crate::fuel::fuel_holding(rules, &pop.stock, pop.consumption.hearth_milli)?;
+        let fuel =
+            crate::ledger_ops::fuel_holding(rules, &pop.stock, pop.consumption.hearth_milli)?;
         pop.consumption.comfort_milli =
             u64::try_from(u128::from(pop.consumption.comfort_milli).min(fuel))
                 .map_err(|_| fail())?;

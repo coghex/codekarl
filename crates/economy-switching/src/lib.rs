@@ -9,7 +9,15 @@
         reason = "the planner names the economy's items by the paths that they have in `ck-economy`"
     )
 )]
-use ck_economy::{internal::*, *};
+use ck_economy::*;
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "the planner names what the homes do by the paths that it had in `ck-economy`"
+    )
+)]
+use ck_economy_consumption::internal::*;
 use ck_economy_hiring::internal::{
     job_ranking, structural_losses, vacated_jobs, worker_settlement,
 };
@@ -33,11 +41,9 @@ pub mod internal {
 }
 
 #[cfg(test)]
-use ck_economy::internal::{
-    food_targets::projected_pop_orders,
-    production_validation::{check_level_records, check_production_carries},
-    stock_receipts::receive_building,
-};
+use ck_economy::internal::production_validation::{check_level_records, check_production_carries};
+#[cfg(test)]
+use ck_economy::internal::stock_receipts::receive_building;
 #[cfg(test)]
 use ck_economy_market::internal::testing::daily_market_orders;
 #[cfg(test)]
@@ -56,7 +62,7 @@ mod swap_tests {
 }
 
 mod boat_wear {
-    pub(crate) use ck_economy::boat_wear::*;
+    pub(crate) use ck_economy_consumption::boat_wear::*;
 }
 
 mod body {
@@ -78,7 +84,7 @@ mod daily_production {
 }
 
 mod food_plan {
-    pub(crate) use ck_economy::internal::food_plan::*;
+    pub(crate) use ck_economy_consumption::internal::food_plan::*;
 }
 
 mod fractions {
@@ -87,7 +93,7 @@ mod fractions {
 
 mod fuel {
     pub(crate) use ck_economy::fuel::*;
-    pub(crate) use ck_economy::internal::fuel::*;
+    pub(crate) use ck_economy_consumption::internal::fuel::*;
 }
 
 mod herd_condition {
@@ -97,11 +103,6 @@ mod herd_condition {
 mod ore_claims {
     pub(crate) use ck_economy::internal::ore_claims::*;
     pub(crate) use ck_economy::ore_claims::*;
-}
-
-#[cfg(test)]
-mod pop_diets {
-    pub(crate) use ck_economy::internal::pop_diets::*;
 }
 
 #[cfg(test)]

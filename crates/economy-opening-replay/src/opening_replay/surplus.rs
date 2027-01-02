@@ -240,6 +240,7 @@ impl Lot {
                 accounts: true,
                 reach: Reach::Alms,
             },
+            &crate::LiveCaps,
         )?;
         Ok(goods.lot.remaining)
     }
@@ -273,7 +274,14 @@ impl Surplus for PaydaySurplus<'_> {
     fn room(&self, index: usize) -> Result<u64, DataError> {
         let building = &self.place.buildings[index];
         let (good, left) = (self.lot.good, self.lot.remaining);
-        let offered = open_to_surplus(self.rules, building, &building.stock, good, left)?;
+        let offered = open_to_surplus(
+            self.rules,
+            building,
+            &building.stock,
+            good,
+            left,
+            &crate::LiveCaps,
+        )?;
         building_room(
             self.rules,
             building,

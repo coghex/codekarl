@@ -1,54 +1,11 @@
 //! Light for services (CK-801): the lamps, the light opened for them, and the month of it that a church keeps.
 
 use super::*;
-use crate::{
-    church_light::{self, Month},
-    contracts::PlaceEstateLocks,
-    swap_tests::add_building,
-};
+use crate::church_light;
+use crate::church_light::Month;
+use crate::contracts::PlaceEstateLocks;
+use crate::fixtures::church_light::{choir, even_rules, on};
 use ck_sim::{Canonical, Reader};
-
-fn on(year: u16, month: u8, day: u8) -> Date {
-    Date {
-        year,
-        month,
-        day,
-        hour: 12,
-    }
-}
-
-/// The shipped rules with even pasture, as the shared fixture needs them.
-fn even_rules() -> Rules {
-    let mut rules = shipped_rules();
-    flatten_pasture(&mut rules);
-    rules
-}
-
-/// Monks who own these churches and have nothing, on days without cold, at the rules' prices.
-fn choir(rules: &Rules, people: u64, churches: &[&str]) -> EconomyState {
-    let mut state = shipped_production_fixture(rules);
-    let place = &mut state.places[0];
-    place.pops.truncate(1);
-    place.buildings.clear();
-    place.dh_months.fill(0);
-    place.supply_year = 767;
-    place.prices_milli = rules.goods.iter().map(|g| g.base_price * 1000).collect();
-    let pop = &mut place.pops[0];
-    pop.kind = "clergy".into();
-    pop.employment.clear();
-    pop.workers = people;
-    pop.dependents = 0;
-    pop.stock.fill(0);
-    pop.consumption.pantry_hunger_centi = vec![0; rules.goods.len()];
-    pop.consumption.ticking_carries = vec![0; rules.goods.len()];
-    pop.consumption.hearth_milli = 0;
-    pop.consumption.comfort_milli = 0;
-    for church in churches {
-        let b = add_building(rules, place, church, 1);
-        place.buildings[b].heir = Some(0);
-    }
-    state
-}
 
 fn lamps(rules: &Rules, place: &PlaceState) -> Vec<(usize, u64)> {
     let lamps = church_light::lamps(rules, place).unwrap();
@@ -242,65 +199,6 @@ fn a_failed_count_leaves_the_church_as_it_was() {
     .unwrap_err();
     assert_eq!(place.buildings, before.buildings);
     assert!(opened.iter().all(|&units| units == 0));
-}
-
-/// A noon on 1 April with this heat at home, in thousandths of the near need, this light at home and three of tallow in the church. Returns
-/// the tallow left in the church, the light opened there, and what it would order.
-fn noon_with_three(rules: &Rules, heat_pm: u128, light: u64) -> (u64, u64, u64) {
-    let tallow = good_at(rules, "tallow");
-    let mut state = choir(rules, 25, &["monastery"]);
-    let place = &mut state.places[0];
-    let year = fuel::fuel_year_target(rules, place, &place.pops[0]).unwrap();
-    let near = year * u128::from(rules.fuel_near_pm) / 1000;
-    let today = fuel::fuel_daily_need_at(rules, &place.pops[0], 0).unwrap();
-    assert!(today < near);
-    place.pops[0].consumption.hearth_milli = u64::try_from(near * heat_pm / 1000).unwrap();
-    place.pops[0].stock[good_at(rules, "beeswax")] = light;
-    place.buildings[0].stock[tallow] = 3;
-    run_daily_consumption_with_ledger(rules, &mut state, on(767, 4, 1)).unwrap();
-    let place = &state.places[0];
-    let orders = church_light::orders(rules, place, &PlaceEstateLocks::default(), 0, 2).unwrap();
-    let order = orders.into_iter().find(|&(good, _)| good == tallow);
-    let church = &place.buildings[0];
-    (
-        church.stock[tallow],
-        church.recipe_state.church_light,
-        order.map_or(0, |(_, units)| units),
-    )
-}
-
-#[test]
-fn a_home_that_is_short_takes_the_churchs_month_of_light() {
-    let rules = even_rules();
-    // Three months of heat and enough light at home: it takes the pound past the month, one lights the lamps, and nothing is ordered.
-    assert_eq!(noon_with_three(&rules, 3000, 10), (1, 952, 0));
-    // Half a month of heat, or no light: the home takes all three and the service is dark.
-    assert_eq!(noon_with_three(&rules, 500, 10), (0, 0, 2));
-    assert_eq!(noon_with_three(&rules, 3000, 0), (0, 0, 2));
-    // At the near need itself the church keeps its month.
-    assert_eq!(noon_with_three(&rules, 1000, 10), (1, 952, 0));
-}
-
-#[test]
-fn a_church_offers_only_the_light_past_its_month() {
-    let rules = even_rules();
-    let (tallow, wax) = (good_at(&rules, "tallow"), good_at(&rules, "beeswax"));
-    let mut state = choir(&rules, 25, &["monastery", "farm"]);
-    let place = &mut state.places[0];
-    for (held, offered) in [([3, 2], [1, 2]), ([1, 2], [0, 1]), ([0, 0], [0, 0])] {
-        for building in &mut place.buildings {
-            building.stock[tallow] = held[0];
-            building.stock[wax] = held[1];
-        }
-        let prices = place.prices_milli.clone();
-        let sells = building_market_sells(&rules, place, &prices).unwrap();
-        assert_eq!([sells[0][tallow], sells[0][wax]], offered);
-        assert_eq!(
-            [sells[1][tallow], sells[1][wax]],
-            held.map(u128::from),
-            "a farm keeps none"
-        );
-    }
 }
 
 #[test]

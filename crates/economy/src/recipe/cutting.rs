@@ -5,7 +5,6 @@ use super::{
     BTreeMap, BigInt, DataError, ExactRatio, OutputAttribution, RecipeState, Rules, WorkInHand,
     fraction_value, spend_carcass_exact, zero,
 };
-pub(crate) use crate::ledger_ops::cuts_carcasses;
 pub(crate) use crate::ledger_ops::cutters;
 
 /// How the levels cut and salt in a month that is settled, and what they make by it.

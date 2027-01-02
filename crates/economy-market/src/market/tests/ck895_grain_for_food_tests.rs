@@ -6,7 +6,9 @@ use crate::contracts::PlaceEstateLocks;
 use crate::fixtures::noon;
 use crate::food_plan::{GrainPlace, kept_at};
 use crate::market::testing::{quiet, resident, wants};
-use crate::swap_tests::grain_for_food::{HOME, SELLER, barter};
+use crate::swap_tests::grain_for_food::{HOME, SELLER};
+use ck_economy::fixtures::good;
+use ck_economy_consumption::fixtures::food_homes::barter;
 
 #[test]
 fn ck895_both_homes_are_reckoned_again_after_a_deal() {
@@ -111,7 +113,7 @@ fn settle(
 }
 
 /// The market of a lone place as it stands when every home knows what it may spend.
-fn budgeted(case: &crate::fixtures::food_homes::Case) -> GroupMarket<'_> {
+fn budgeted(case: &ck_economy_consumption::fixtures::food_homes::Case) -> GroupMarket<'_> {
     let place = case.place.clone();
     let day = PlaceDay::new_with_locks_and_orders(
         &case.rules,

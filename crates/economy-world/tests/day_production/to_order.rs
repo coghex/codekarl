@@ -1,5 +1,6 @@
 //! Whole-day hand-quern tests (moved from `ck-economy` in CK-924).
 
+use ck_economy_consumption::fixtures::{settle_the_rest, spare, want};
 use std::collections::BTreeMap;
 
 use ck_economy::internal::testing::{

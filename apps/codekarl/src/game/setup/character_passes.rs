@@ -58,7 +58,7 @@ pub(super) fn run_pre_economy_passes_cached(
     let mut archive = archive_cache.open(&path);
     let mut logs = open_logs(&path);
     let ledger = ck_characters::Ledger::new(&mut state.economy)
-        .with_economy_rules(rules)
+        .with_economy_rules(rules, &ck_economy::CarriedAssets)
         .with_place_names(place_names);
     let mut world = ck_characters::World {
         rules: &rules.events,
@@ -177,7 +177,7 @@ pub(crate) fn run_named_hour(
     let mut archive = DeferredArchive::new(&path);
     let mut logs = DeferredLog::new(&path);
     let populations = ck_characters::Ledger::new(&mut state.economy)
-        .with_economy_rules(rules)
+        .with_economy_rules(rules, &ck_economy::CarriedAssets)
         .with_place_names(names);
     let mut world = ck_characters::World {
         rules: &rules.events,
@@ -261,7 +261,7 @@ pub(super) fn run_character_passes_cached(
     let mut archive = archive_cache.open(&path);
     let mut logs = open_logs(&path);
     let ledger = ck_characters::Ledger::with_nearby(&mut state.economy, reach_by_place)
-        .with_economy_rules(rules)
+        .with_economy_rules(rules, &ck_economy::CarriedAssets)
         .with_place_names(place_names);
     let mut world = ck_characters::World {
         rules: &rules.events,

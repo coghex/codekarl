@@ -11,7 +11,10 @@ use crate::{fixtures::prepare_test_people, *};
 /// hand cart job that waits with two loads of wood, a hand cart and an ox cart. The clergy of `old` own its church. Two men are his
 /// next pop, in `old` (slot 2) or in `new` (slot 0); neither they nor the clergy are hungry enough for alms.
 fn one_man_household() -> (Rules, EconomyState) {
-    let mut rules = fixtures::rules();
+    one_man_household_by(fixtures::rules())
+}
+
+fn one_man_household_by(mut rules: Rules) -> (Rules, EconomyState) {
     let good = |id: &str| fixtures::good(&rules, id);
     let (butter, wine, ale, seaweed, oats, wood) = (
         good("butter"),
@@ -138,7 +141,13 @@ fn assert_left_nothing(old: &PlaceState) {
 fn move_with_assets(rules: &Rules, before: &EconomyState, to: (&str, usize)) -> EconomyState {
     let mut state = before.clone();
     let undo = state
-        .move_character_head_named_with_rules(("old", 0), to, MAN, rules)
+        .move_character_head_named_with_rules(
+            ("old", 0),
+            to,
+            MAN,
+            rules,
+            &ck_economy_consumption::CarriedAssets,
+        )
         .unwrap();
     assert_loads(rules, &state);
     let (old, slot) = (&state.places[0], to.1);
@@ -265,7 +274,7 @@ fn a_pop_emptied_by_the_monthly_hiring_leaves_nothing_in_its_slot() {
     assert_eq!(departed[seaweed], taken + lost);
     // The month reports nothing to the count for supper, which noon takes only now, after it.
     assert_eq!(state.supper, before.supper);
-    state.supper.finish_noon(&rules, &state.places).unwrap();
+    ck_economy_consumption::finish_noon(&mut state.supper, &rules, &state.places).unwrap();
     assert_loads(&rules, &state);
 }
 
@@ -277,7 +286,13 @@ fn a_last_person_brings_what_is_eaten_towards_a_load_of_night_soil() {
     before.places[1].pops[0].consumption.night_soil_kcal = 980_000;
     let mut state = before.clone();
     let undo = state
-        .move_character_head_named_with_rules(("old", 0), ("new", 0), MAN, &rules)
+        .move_character_head_named_with_rules(
+            ("old", 0),
+            ("new", 0),
+            MAN,
+            &rules,
+            &ck_economy_consumption::CarriedAssets,
+        )
         .unwrap();
     assert_loads(&rules, &state);
     let soil = fixtures::good(&rules, "night_soil");
@@ -312,7 +327,13 @@ fn a_person_who_leaves_others_takes_their_part_of_a_load_of_night_soil() {
         initialize_supper(&rules, &mut before, 14).unwrap();
         let mut state = before.clone();
         let undo = state
-            .move_character_head_named_with_rules(("old", 0), ("new", 0), MAN, &rules)
+            .move_character_head_named_with_rules(
+                ("old", 0),
+                ("new", 0),
+                MAN,
+                &rules,
+                &ck_economy_consumption::CarriedAssets,
+            )
             .unwrap();
         assert_loads(&rules, &state);
         let (old, new) = (&state.places[0].pops[0], &state.places[1]);
@@ -325,6 +346,96 @@ fn a_person_who_leaves_others_takes_their_part_of_a_load_of_night_soil() {
         // The household keeps its goods and its opened food, as ever.
         assert_eq!(old.stock, before.places[0].pops[0].stock);
         state.restore_character_move(&undo);
+        assert_eq!(state, before);
+    }
+}
+
+/// The same move, where the count to supper cannot take one load more. By then the load is made and has found no room, and all of that is
+/// put back (CK-926).
+#[test]
+fn a_move_whose_load_of_night_soil_cannot_be_counted_changes_nothing() {
+    let (mut rules, mut before) = one_man_household();
+    let soil = fixtures::good(&rules, "night_soil");
+    rules.goods[soil].pop_limit_milli = 4_000;
+    people(&mut before.places[0].pops[0], 3);
+    before.places[0].pops[0].consumption.night_soil_kcal = 150_000;
+    before.places[1].pops[0].consumption.night_soil_kcal = 980_000;
+    before.places[1].pops[0].stock[soil] = 12;
+    swap_tests::account(&mut before.places[1], 0, 0, soil, 100_000_000);
+    before.supper = SupperState::default();
+    initialize_supper(&rules, &mut before, 14).unwrap();
+    let full = units(&rules, &[("night_soil", u64::MAX)]);
+    for (reason, entering) in [("made from meals", true), ("moved goods lost", false)] {
+        let mut before = before.clone();
+        before
+            .supper
+            .interval_flow("new", reason, &full, entering)
+            .unwrap();
+        let mut state = before.clone();
+        state
+            .move_character_head_named_with_rules(
+                ("old", 0),
+                ("new", 0),
+                MAN,
+                &rules,
+                &ck_economy_consumption::CarriedAssets,
+            )
+            .unwrap_err();
+        assert_eq!(state, before, "{reason}");
+    }
+}
+
+/// Where grain must be milled, the cart that a man leaves goes to those who have no food to eat, though their barley is worth more than
+/// the cheese of the others. Where it is eaten as it is, the others are the needy. What fails later puts the cart back too (CK-926).
+#[test]
+fn a_cart_left_behind_goes_by_the_food_that_can_be_eaten_where_grain_is_milled() {
+    for (rules, receiver) in [
+        (fixtures::food_homes::marked(), 1),
+        (fixtures::shipped(), 2),
+    ] {
+        assert_eq!(ck_economy::food_plan::milling_active(&rules), receiver == 1);
+        let (rules, mut before) = one_man_household_by(rules);
+        let [oats, barley, cheese] =
+            ["oats", "barley", "cow_cheese"].map(|id| fixtures::good(&rules, id));
+        let old = &mut before.places[0];
+        // Nobody owns the church, and so it has no claim to the cart.
+        swap_tests::own(old, 0, 1, 0);
+        old.pops[1].kind = "peasant".into();
+        for (pop, good) in [(1, barley), (2, cheese)] {
+            let pop = &mut old.pops[pop];
+            pop.stock[oats] = 0;
+            pop.stock[good] = 2;
+            pop.consumption.last_food_burn = 1_000_000;
+        }
+        before.supper = SupperState::default();
+        initialize_supper(&rules, &mut before, 14).unwrap();
+        let moved = |before: &EconomyState| {
+            let mut state = before.clone();
+            let undo = state.move_character_head_named_with_rules(
+                ("old", 0),
+                ("new", 0),
+                MAN,
+                &rules,
+                &ck_economy_consumption::CarriedAssets,
+            );
+            (state, undo)
+        };
+        let (mut state, undo) = moved(&before);
+        let cart = state.places[0].trade.vehicles.iter();
+        let cart = cart.clone().find(|cart| cart.number == 1).unwrap();
+        assert_eq!(cart.pop, receiver);
+        assert_loads(&rules, &state);
+        state.restore_character_move(&undo.unwrap());
+        assert_eq!(state, before);
+
+        // The goods that he takes cannot be counted, which shows only after the cart and the goods have passed on.
+        let full = units(&rules, &[("butter", u64::MAX)]);
+        before
+            .supper
+            .interval_flow("old", "goods taken to another place", &full, false)
+            .unwrap();
+        let (state, undo) = moved(&before);
+        undo.unwrap_err();
         assert_eq!(state, before);
     }
 }

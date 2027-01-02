@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::fixtures::inland::inland_place;
+use ck_economy_consumption::internal::opening::rent_basket_milli;
 
 #[test]
 fn a_place_with_no_sea_posts_fish_buy_orders_and_no_fish_sell_order() {

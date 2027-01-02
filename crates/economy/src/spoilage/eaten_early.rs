@@ -55,7 +55,7 @@ pub fn night_loss(
 
 /// What the next pass of spoilage would take, as things stand, of the units of a good that a building holds as its own. The caps are those
 /// that the pass itself goes by.
-pub(crate) fn coming_loss(
+pub fn coming_loss(
     rules: &crate::Rules,
     building: &crate::BuildingState,
     definition: &crate::BuildingType,

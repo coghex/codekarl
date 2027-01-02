@@ -3,10 +3,11 @@
 use std::collections::BTreeMap;
 
 use ck_economy::internal::testing::{
-    EveningWork, evening_work_level, evening_work_place_segment, evening_work_set_building,
-    evening_work_set_factor_pm, evening_work_set_level, evening_work_set_tools, fraction_ratio,
-    supper_has_pending, supper_pending_keeping, supper_pending_prices,
+    EveningWork, evening_work_level, evening_work_set_building, evening_work_set_factor_pm,
+    evening_work_set_level, evening_work_set_tools, fraction_ratio, supper_has_pending,
+    supper_pending_keeping, supper_pending_prices,
 };
+use ck_economy_consumption::internal::testing::evening_work_place_segment;
 
 use super::*;
 
@@ -185,8 +186,10 @@ fn work(
         left[record.method as usize].push((*level, days.clone()));
     }
     let tools = vec![fractions::Fraction::integer(1); building.level_records.len()];
-    ck_economy::internal::evening_keeping::work_left(rules, building, 0, &left, factors, &tools)
-        .unwrap()
+    ck_economy_consumption::internal::evening_keeping::work_left(
+        rules, building, 0, &left, factors, &tools,
+    )
+    .unwrap()
 }
 
 /// Works the rows and returns the evening's row of the ledger.
@@ -339,7 +342,7 @@ fn a_meal_eaten_side_by_side_keeps_the_same_food_as_one_eaten_in_order() {
     let prices = supper_pending_prices(&state);
     let mut again = state.clone();
     let mut rows = Vec::new();
-    ck_economy::internal::testing::run_supper_phase(
+    meals::daily_consumption::run_supper_phase(
         &rules,
         &mut again,
         at(6, 18),

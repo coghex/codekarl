@@ -59,9 +59,9 @@ fn chooser_forecast_packs_purchases_before_unsold_cargo() {
     }
     rules.expedition.pack_g = 10;
     rules.expedition.pack_ml = 10;
-    let home = fixtures::home_place(&rules, "home", 8, 8);
-    let mut dest = fixtures::dest_place(&rules, "dest", 30, 50);
-    fixtures::spare(&rules, &mut dest, CLERGY, "oats", 1000);
+    let home = ck_economy_consumption::fixtures::home_place(&rules, "home", 8, 8);
+    let mut dest = ck_economy_consumption::fixtures::dest_place(&rules, "dest", 30, 50);
+    ck_economy_consumption::fixtures::spare(&rules, &mut dest, CLERGY, "oats", 1000);
     fixtures::set_price(&rules, &mut dest, "barley", 20);
     fixtures::set_price(&rules, &mut dest, "white_fish", 5);
     let state = fixtures::world(vec![home, dest]);
@@ -294,10 +294,10 @@ fn ck518_chooser_forecasts_outbound_spoilage() {
     rules.expedition.pack_g = 10;
     rules.expedition.pack_ml = 10;
     let barley = fixtures::good(&rules, "barley");
-    let mut home = fixtures::home_place(&rules, "home", 8, 8);
+    let mut home = ck_economy_consumption::fixtures::home_place(&rules, "home", 8, 8);
     home.pops[PEASANT].stock[barley] = 100;
-    let mut dest = fixtures::dest_place(&rules, "dest", 30, 50);
-    fixtures::spare(&rules, &mut dest, CLERGY, "oats", 1000);
+    let mut dest = ck_economy_consumption::fixtures::dest_place(&rules, "dest", 30, 50);
+    ck_economy_consumption::fixtures::spare(&rules, &mut dest, CLERGY, "oats", 1000);
     fixtures::set_price(&rules, &mut dest, "barley", 20);
     fixtures::set_price(&rules, &mut dest, "white_fish", 5);
     rules.goods[barley].spoil_ppm = 300_000;
@@ -503,8 +503,8 @@ fn ck462_direct_forecast_uses_the_saved_day_presence_for_trial_demand() {
     }
     rules.expedition.pack_g = 100;
     rules.expedition.pack_ml = 100;
-    let home = fixtures::home_place(&rules, "home", 8, 8);
-    let mut dest = fixtures::dest_place(&rules, "dest", 30, 50);
+    let home = ck_economy_consumption::fixtures::home_place(&rules, "home", 8, 8);
+    let mut dest = ck_economy_consumption::fixtures::dest_place(&rules, "dest", 30, 50);
     let fish = fixtures::good(&rules, "white_fish");
     let barley = fixtures::good(&rules, "barley");
     let wool = fixtures::good(&rules, "wool");
@@ -512,7 +512,7 @@ fn ck462_direct_forecast_uses_the_saved_day_presence_for_trial_demand() {
         pop.stock[barley] = 0;
         pop.stock[wool] = 1_000_000;
     }
-    fixtures::spare(&rules, &mut dest, CLERGY, "white_fish", 1000);
+    ck_economy_consumption::fixtures::spare(&rules, &mut dest, CLERGY, "white_fish", 1000);
     fixtures::set_price(&rules, &mut dest, "barley", 20);
     fixtures::set_price(&rules, &mut dest, "white_fish", 5);
     let mut state = fixtures::world(vec![home, dest]);

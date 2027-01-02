@@ -1,13 +1,12 @@
 //! Population moves.
 
-use super::{
+use crate::{
     CounterBuckets, DataError, Employment, PlaceState, PopConsumption, PopGenetics, PopState,
-    allocate_pop_id, births, clothing, cold, contracts, deaths, disease, missing_data, population,
-    weight,
+    allocate_pop_id, births, cold, contracts, deaths, disease, missing_data, population, weight,
 };
 
-#[cfg(any(test, feature = "test-fixtures"))]
-use super::{Rules, assign_worker, transfer_movement_assets};
+#[cfg(test)]
+use crate::Rules;
 
 /// Finds the pop of this kind, culture and religion at a place, or founds it.
 ///
@@ -71,7 +70,7 @@ pub fn ensure_pop_with_estates(
         condition_states: None,
         cell_weights: weight::CellWeights::default(),
         cold_state: cold::ColdState::default(),
-        clothing_state: clothing::ClothingState::default(),
+        clothing_state: crate::state_records::body::ClothingState::default(),
         disease_state: disease::DiseaseStates::default(),
         death_plans: deaths::DeathPlans::default(),
         demography: deaths::DemographyCounters::default(),
@@ -119,7 +118,11 @@ pub fn append_pop(place: &mut PlaceState, mut pop: PopState) -> usize {
     index
 }
 
-pub(super) fn scaled_share(amount: u64, movers: u64, source_size: u64) -> Result<u64, DataError> {
+/// The part of an amount that goes with those who leave, rounded down.
+///
+/// # Errors
+/// Returns an error for a state that does not fit the rules, or if an amount does not fit.
+pub fn scaled_share(amount: u64, movers: u64, source_size: u64) -> Result<u64, DataError> {
     if source_size == 0 {
         return Err(missing_data(
             "movement.share".to_owned(),
@@ -181,180 +184,4 @@ pub(super) fn weighted_average(
         .ok_or_else(|| missing_data("movement.average".to_owned(), "weighted average overflow"))?;
     u16::try_from(weighted / u128::from(total))
         .map_err(|_| missing_data("movement.average".to_owned(), "average exceeds u16"))
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "These indices and counts are one atomic cross-place transfer request; grouping them would obscure the source and destination invariants."
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The transfer commits population, employment, goods, pantry, balances, and storehouse claims together so refusals cannot leave partial state."
-)]
-#[cfg(any(test, feature = "test-fixtures"))]
-pub(super) fn transfer_pop(
-    rules: &Rules,
-    places: &mut [PlaceState],
-    next: &mut u64,
-    source_place_index: usize,
-    source_pop_index: usize,
-    destination_place_index: usize,
-    destination_pop_kind: &str,
-    destination_building_index: usize,
-    workers: u64,
-    dependents: u64,
-    source_workers_removed: u64,
-    source_dependents_removed: u64,
-) -> Result<usize, DataError> {
-    if source_place_index == destination_place_index
-        && destination_pop_kind == places[source_place_index].pops[source_pop_index].kind
-    {
-        let place = &mut places[source_place_index];
-        assign_worker(place, destination_building_index, source_pop_index, workers)?;
-        return Ok(source_pop_index);
-    }
-    let source_size = places[source_place_index].pops[source_pop_index]
-        .workers
-        .checked_add(places[source_place_index].pops[source_pop_index].dependents)
-        .ok_or_else(|| missing_data("movement.source".to_owned(), "source size overflow"))?;
-    let moved_people = workers
-        .checked_add(dependents)
-        .ok_or_else(|| missing_data("movement.transfer".to_owned(), "moved size overflow"))?;
-    let source_heads_removed = source_workers_removed
-        .checked_add(source_dependents_removed)
-        .ok_or_else(|| missing_data("movement.transfer".to_owned(), "source removal overflow"))?;
-    if source_size == 0 || source_heads_removed > source_size || moved_people == 0 {
-        return Err(missing_data(
-            "movement.transfer".to_owned(),
-            "invalid moved population",
-        ));
-    }
-
-    let source_snapshot = places[source_place_index].pops[source_pop_index].clone();
-    let destination_pop_index = ensure_pop(
-        &mut places[destination_place_index],
-        destination_pop_kind,
-        &source_snapshot.culture,
-        &source_snapshot.religion,
-        next,
-    )?;
-    let old_destination_size = places[destination_place_index].pops[destination_pop_index]
-        .workers
-        .checked_add(places[destination_place_index].pops[destination_pop_index].dependents)
-        .ok_or_else(|| {
-            missing_data(
-                "movement.destination".to_owned(),
-                "destination size overflow",
-            )
-        })?;
-    {
-        let destination = &mut places[destination_place_index].pops[destination_pop_index];
-        destination.literacy_pm = weighted_average(
-            destination.literacy_pm,
-            old_destination_size,
-            source_snapshot.literacy_pm,
-            moved_people,
-        )?;
-        destination.consumption.necessities_pm = weighted_average(
-            destination.consumption.necessities_pm,
-            old_destination_size,
-            source_snapshot.consumption.necessities_pm,
-            moved_people,
-        )?;
-        destination.consumption.niceties_pm = weighted_average(
-            destination.consumption.niceties_pm,
-            old_destination_size,
-            source_snapshot.consumption.niceties_pm,
-            moved_people,
-        )?;
-        destination.consumption.luxuries_pm = weighted_average(
-            destination.consumption.luxuries_pm,
-            old_destination_size,
-            source_snapshot.consumption.luxuries_pm,
-            moved_people,
-        )?;
-        let count = u128::from(old_destination_size) + u128::from(moved_people);
-        let weighted = u128::from(destination.consumption.sick_share_millionths)
-            * u128::from(old_destination_size)
-            + u128::from(source_snapshot.consumption.sick_share_millionths)
-                * u128::from(moved_people);
-        destination.consumption.sick_share_millionths = u32::try_from(weighted / count)
-            .map_err(|_| missing_data("movement.sick_share".to_owned(), "average exceeds u32"))?;
-        let all_people = old_destination_size
-            .checked_add(moved_people)
-            .ok_or_else(|| missing_data("movement.average".to_owned(), "population overflow"))?;
-        destination
-            .genetics
-            .blend(
-                old_destination_size,
-                &source_snapshot.genetics,
-                moved_people,
-            )
-            .map_err(|error| missing_data("movement.genetics".to_owned(), &error.to_string()))?;
-        let satisfaction_total = i128::from(destination.consumption.satisfaction)
-            .checked_mul(i128::from(old_destination_size))
-            .and_then(|value| {
-                value.checked_add(
-                    i128::from(source_snapshot.consumption.satisfaction) * i128::from(moved_people),
-                )
-            })
-            .ok_or_else(|| {
-                missing_data(
-                    "movement.average".to_owned(),
-                    "satisfaction average overflow",
-                )
-            })?;
-        destination.consumption.satisfaction =
-            i16::try_from(satisfaction_total / i128::from(all_people)).map_err(|_| {
-                missing_data(
-                    "movement.average".to_owned(),
-                    "satisfaction average exceeds i16",
-                )
-            })?;
-        destination.workers = destination.workers.checked_add(workers).ok_or_else(|| {
-            missing_data("movement.destination".to_owned(), "worker count overflow")
-        })?;
-        destination.dependents =
-            destination
-                .dependents
-                .checked_add(dependents)
-                .ok_or_else(|| {
-                    missing_data(
-                        "movement.destination".to_owned(),
-                        "dependent count overflow",
-                    )
-                })?;
-    }
-    assign_worker(
-        &mut places[destination_place_index],
-        destination_building_index,
-        destination_pop_index,
-        workers,
-    )?;
-
-    let source_pop = &mut places[source_place_index].pops[source_pop_index];
-    source_pop.workers = source_pop
-        .workers
-        .checked_sub(source_workers_removed)
-        .ok_or_else(|| missing_data("movement.source".to_owned(), "worker count underflow"))?;
-    source_pop.dependents = source_pop
-        .dependents
-        .checked_sub(source_dependents_removed)
-        .ok_or_else(|| missing_data("movement.source".to_owned(), "dependent removal underflow"))?;
-    crate::ForgottenOwner::clear(&mut places[source_place_index], source_pop_index);
-
-    transfer_movement_assets(
-        rules,
-        places,
-        source_place_index,
-        source_pop_index,
-        destination_place_index,
-        destination_pop_index,
-        &source_snapshot,
-        moved_people,
-        source_heads_removed,
-        source_size,
-    )?;
-    crate::resolve_emptied_pop(&mut places[source_place_index], source_pop_index)?;
-    Ok(destination_pop_index)
 }

@@ -1,4 +1,5 @@
 use super::*;
+use ck_economy_consumption::internal::market::live_pop_target_units;
 
 #[test]
 #[expect(
