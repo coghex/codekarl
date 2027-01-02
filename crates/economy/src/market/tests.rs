@@ -1,10 +1,9 @@
 //! Barred bid and opening sweep regression tests.
 
 use super::*;
-use crate::expedition_tests::{at, hours, the_plan, tick, two_places};
+use crate::expedition_tests::two_places;
 use crate::swap_tests::{CLERGY, PEASANT, THIRD, good, herd_rules, spare, want};
 
-mod ck474_barred_tests;
 mod ck656_fair_payment_tests;
 mod ck659_repair_tests;
 mod ck678_second_sharing_tests;

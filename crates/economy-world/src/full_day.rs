@@ -1,4 +1,4 @@
-//! Fixtures that run whole days. The tests of `ck-economy` take this file by path, as they take `step.rs`.
+//! Fixtures that run whole days.
 
 #![expect(
     clippy::must_use_candidate,

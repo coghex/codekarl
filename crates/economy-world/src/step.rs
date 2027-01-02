@@ -1,7 +1,4 @@
 //! The daily and monthly step: what it takes from the crates below, and its three parts.
-//!
-//! The tests of `ck-economy` that run whole days take this file by path until they move out of that crate (CK-913), so it names everything
-//! through `crate`, which has the same names there.
 
 use std::collections::BTreeMap;
 

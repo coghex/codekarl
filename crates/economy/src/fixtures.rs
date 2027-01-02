@@ -22,17 +22,33 @@ use super::{
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod boat_camp;
 #[cfg(any(test, feature = "test-fixtures"))]
+pub mod dairy;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod death_hours;
+#[cfg(any(test, feature = "test-fixtures"))]
 pub mod evening_keeping;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod expeditions;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod fee_state;
 #[cfg(any(test, feature = "test-fixtures"))]
+pub mod food_homes;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod food_lots;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod food_records;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod fuel_homes;
+#[cfg(any(test, feature = "test-fixtures"))]
 mod ground;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use ground::{oats_only, pasture_and_bog, rules_without_farm_upkeep, two_fields};
 #[cfg(any(test, feature = "test-fixtures"))]
+pub mod fuel_stacks;
+#[cfg(any(test, feature = "test-fixtures"))]
 pub mod home_fuel;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod home_stores;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod islands;
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -60,6 +76,8 @@ pub use places::{
     own, small, stock, storehouse,
 };
 #[cfg(any(test, feature = "test-fixtures"))]
+pub mod own_shops;
+#[cfg(any(test, feature = "test-fixtures"))]
 mod production;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod replay;
@@ -69,6 +87,10 @@ pub mod security_world;
 pub mod swaps;
 #[cfg(any(test, feature = "test-fixtures"))]
 mod synthetic;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod workers_farm;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod wrights;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use crate::daily_consumption::noon_replay_probe::NoonReplayProbe;
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -90,13 +112,6 @@ pub use synthetic::{
     reserve_test_building, reserve_test_place, reserve_test_pop, seed_test_worked_days,
     shipped_rules, stock_daily_fixture_upkeep, tiny_rules, tiny_start_data,
 };
-
-// As `step` in the crate root: the tests here that run whole days take the source by path until they move out (CK-913).
-#[cfg(test)]
-#[path = "../../economy-world/src/full_day.rs"]
-mod full_day;
-#[cfg(test)]
-pub use full_day::{household_meal_life, run_day_on};
 
 pub const PEASANT: usize = 0;
 pub const CLERGY: usize = 1;

@@ -1114,8 +1114,6 @@ use targets::annual_targets_parts;
 use targets::annual_work_tools;
 use targets::boat_purposes;
 pub(crate) use targets::monthly_batches;
-#[cfg(test)]
-pub(crate) use targets::yearly_batches;
 
 pub use fill::{Filled, fill};
 

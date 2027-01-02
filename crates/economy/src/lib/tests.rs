@@ -70,8 +70,6 @@ mod inland_diet;
 mod job_attendance;
 #[path = "tests/last_person_assets.rs"]
 mod last_person_assets;
-#[path = "tests/level_look.rs"]
-mod level_look;
 #[path = "tests/level_paydays.rs"]
 mod level_paydays;
 #[path = "tests/liquidation.rs"]

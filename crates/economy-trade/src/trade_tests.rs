@@ -15,11 +15,13 @@ use super::*;
 
 mod ageing_and_delivery;
 mod animal_method_jobs;
+mod completed_build;
 mod crew_attendance;
 mod death_plans;
 mod disease_disability;
 mod disease_imports;
 mod disease_onsets;
+mod fuel_stacks;
 mod group_movement;
 mod hiring_transactions;
 mod hourly_world;

@@ -53,6 +53,146 @@ pub mod trade {
         )?
         .goods)
     }
+
+    /// The goods that a job got.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub struct JobGoods {
+        /// The units of each good.
+        pub goods: Vec<u64>,
+    }
+
+    /// Takes from a pop what it holds of the given needs, for a job.
+    ///
+    /// # Errors
+    /// Returns an error for a job or stock that does not fit the rules.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "It passes on the arguments of the load it opens."
+    )]
+    pub fn take(
+        rules: &crate::Rules,
+        place: &mut crate::PlaceState,
+        prices: &[u64],
+        pop: usize,
+        goods: &[u64],
+        animals: &[u64],
+        locks: &crate::contracts::PlaceEstateLocks,
+        job_stock: &[u64],
+        job_age: &mut crate::spoilage::Ages,
+        for_vehicle: bool,
+        store: &mut crate::food_lots::FoodStore<'_>,
+    ) -> Result<JobGoods, crate::DataError> {
+        crate::trade::stock::take(
+            rules,
+            place,
+            prices,
+            pop,
+            goods,
+            animals,
+            locks,
+            job_stock,
+            job_age,
+            for_vehicle,
+            store,
+        )
+        .map(|taken| JobGoods { goods: taken.goods })
+    }
+
+    /// What [`take`] gives a new job of these needs, and the ages of its goods, on a copy of the place.
+    ///
+    /// # Errors
+    /// Returns an error for a job or stock that does not fit the rules.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "It passes on the arguments of the preview it opens."
+    )]
+    pub fn try_take(
+        rules: &crate::Rules,
+        place: &crate::PlaceState,
+        prices: &[u64],
+        pop: usize,
+        goods: &[u64],
+        animals: &[u64],
+        locks: &crate::contracts::PlaceEstateLocks,
+        for_vehicle: bool,
+        homes: &crate::food_lots::PlaceFood,
+        taste: Option<&crate::TasteSnapshot<'_>>,
+    ) -> Result<(JobGoods, crate::spoilage::Ages), crate::DataError> {
+        crate::trade::stock::try_take(
+            rules,
+            place,
+            prices,
+            pop,
+            goods,
+            animals,
+            locks,
+            for_vehicle,
+            homes,
+            taste,
+        )
+        .map(|(taken, ages)| (JobGoods { goods: taken.goods }, ages))
+    }
+
+    /// The goods and animals that [`take`] for a vehicle would draw, without a copy of the place.
+    ///
+    /// # Errors
+    /// Returns an error for a job or stock that does not fit the rules.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "It passes on the arguments of the preview it opens."
+    )]
+    pub fn preview_take_for_vehicle(
+        rules: &crate::Rules,
+        place: &crate::PlaceState,
+        supply_view: &crate::PlaceState,
+        prices: &[u64],
+        pop: usize,
+        goods: &[u64],
+        animals: &[u64],
+        locks: &crate::contracts::PlaceEstateLocks,
+        sells: &[Vec<u128>],
+        ownership: &[Vec<u64>],
+        unlocked_herds: &[Vec<u64>],
+        harnessed: &[Vec<u64>],
+        homes: &crate::food_lots::PlaceFood,
+        taste: Option<&crate::TasteSnapshot<'_>>,
+    ) -> Result<(Vec<u64>, Vec<u64>), crate::DataError> {
+        crate::trade::stock::preview_take_for_vehicle(
+            rules,
+            place,
+            supply_view,
+            prices,
+            pop,
+            goods,
+            animals,
+            locks,
+            sells,
+            ownership,
+            unlocked_herds,
+            harnessed,
+            homes,
+            taste,
+        )
+    }
+
+    /// Takes units of a good from a pop: its store first, then its storehouse accounts. Nothing leaves it where they are too few.
+    ///
+    /// # Errors
+    /// Returns an error for a pop that holds too little.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub fn pay_from_with_locks(
+        rules: &crate::Rules,
+        place: &mut crate::PlaceState,
+        pop: usize,
+        good: usize,
+        units: u64,
+        locks: &crate::contracts::PlaceEstateLocks,
+    ) -> Result<crate::spoilage::Ages, crate::DataError> {
+        crate::trade::wages::pay_from_with_locks(rules, place, pop, good, units, locks)
+    }
 }
 
 /// The trips under way.

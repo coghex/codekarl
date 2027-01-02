@@ -1,58 +1,11 @@
 //! What estates hold of a home's food counts for nobody, in its own store, in an account and in a building, but it loses with the rest.
 
 use super::*;
-use crate::contracts::{EstateHold, Resource};
-use crate::food_plan::{renew, tell};
+use crate::food_plan::renew;
 use crate::spoilage::SCALE;
-
-fn key(index: usize) -> u32 {
-    u32::try_from(index).unwrap()
-}
-
-/// An estate of the first home that holds so many units of a good in a place.
-fn estate(case: &Case, at: GrainPlace, good: usize, units: u64) -> ContractBook {
-    let mut hold = EstateHold {
-        pop: case.place.pops[0].id,
-        place: case.place.id.clone(),
-        ..Default::default()
-    };
-    let goods = BTreeMap::from([(key(good), units)]);
-    match at {
-        GrainPlace::Store => hold.personal = goods,
-        GrainPlace::Account(house) => hold.accounts = BTreeMap::from([(key(house), goods)]),
-        GrainPlace::Share(building) => {
-            let goods = BTreeMap::from([(Resource::Good(key(good)), units)]);
-            hold.buildings = BTreeMap::from([(key(building), goods)]);
-        }
-    }
-    let mut book = ContractBook::default();
-    book.estates.insert(hold.pop, hold);
-    book
-}
-
-/// The same place once it knows these holds, and the view of it without them.
-fn both(case: &Case, book: &ContractBook) -> [PlaceState; 2] {
-    let locks = PlaceEstateLocks::snapshot(&case.place, book).unwrap();
-    let mut told = case.place.clone();
-    tell(&case.rules, &mut told, &locks);
-    let view = locks.supply_view(&case.place, &case.rules).unwrap();
-    [told, view]
-}
 
 fn plan(rules: &Rules, place: &PlaceState) -> std::sync::Arc<HomePlan> {
     HomePlan::of(rules, place, 0, None, None).unwrap().unwrap()
-}
-
-fn lay(case: &mut Case, at: GrainPlace, good: usize, units: u64, age: u128) {
-    let ages = if let GrainPlace::Account(house) = at {
-        account(&mut case.place, house, 0, good, units);
-        let ages = &mut case.place.buildings[house].recipe_state.account_spoilage;
-        ages.entry(0).or_default()
-    } else {
-        case.place.pops[0].stock[good] += units;
-        &mut case.place.pops[0].consumption.stock_spoilage
-    };
-    ages.set(key(good), age);
 }
 
 #[test]
@@ -282,68 +235,4 @@ fn ck894_a_share_keeps_enough_for_the_losses_of_the_whole_barn() {
         found.push(kept);
     }
     assert_eq!(found[0], found[1]);
-}
-
-#[test]
-fn ck894_a_load_from_an_account_of_another_age_is_what_its_preview_said() {
-    for held in [0, 4] {
-        let mut case = case(1, 9, 1);
-        case.rules.goods[case.oats].spoil_ppm = 3_000;
-        let house = storehouse(&case.rules, &mut case.place);
-        let oats = case.oats;
-        lay(&mut case, STORE, oats, 40, 100_000);
-        lay(&mut case, GrainPlace::Account(house), oats, 20, 15_000_000);
-        let book = estate(&case, GrainPlace::Account(house), oats, held);
-        let locks = PlaceEstateLocks::snapshot(&case.place, &book).unwrap();
-        let [mut place, _] = both(&case, &book);
-        let mut goods = vec![0; case.rules.goods.len()];
-        goods[oats] = 60;
-        let animals = vec![0; case.rules.herd_species.len()];
-        let prices = place.prices_milli.clone();
-        let view = locks.supply_view(&place, &case.rules).unwrap();
-        let homes = PlaceFood::now(&case.rules, &view, &prices, None).unwrap();
-        let before = place.clone();
-        let (told, ages) = trade::stock::try_take(
-            &case.rules,
-            &place,
-            &prices,
-            0,
-            &goods,
-            &animals,
-            &locks,
-            false,
-            &homes,
-            None,
-        )
-        .unwrap();
-        assert_eq!(place, before);
-        let mut lots = FoodStore::plain(&case.rules, &place, &locks, &prices).unwrap();
-        let mut age = crate::spoilage::Ages::default();
-        let none = vec![0; goods.len()];
-        let got = trade::take(
-            &case.rules,
-            &mut place,
-            &prices,
-            0,
-            &goods,
-            &animals,
-            &locks,
-            &none,
-            &mut age,
-            false,
-            &mut lots,
-        )
-        .unwrap();
-        assert_eq!((&told.goods, &ages), (&got.goods, &age));
-        assert!(got.goods[oats] > 0);
-        // What stays still is what the home keeps now, and nothing that is held has left.
-        let kept = kept_at(&case.rules, &place, 0, &locks)
-            .unwrap()
-            .of(oats, false);
-        let accounts = place.buildings[house].storehouse_accounts.as_ref().unwrap();
-        assert!(accounts.pops[0][oats] >= held);
-        let stays = place.pops[0].stock[oats] + accounts.pops[0][oats] - held;
-        assert!(stays >= kept, "{stays} {kept}");
-        assert_eq!(stays + got.goods[oats], 60 - held);
-    }
 }

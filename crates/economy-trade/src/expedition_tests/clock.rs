@@ -1,4 +1,4 @@
-//! One hour of a game with trips. The tests of `ck-economy` that wait for a trip take this file by path.
+//! One hour of a game with trips. Tests of the crates above that wait for a trip take this file by path.
 
 use std::collections::BTreeMap;
 

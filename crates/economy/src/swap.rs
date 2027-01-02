@@ -939,7 +939,7 @@ pub(crate) struct BuildingParts {
 
 impl BuildingParts {
     /// The buildings' shares with `visitors` rows after the pops' that hold none.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(super) fn new_with(
         rules: &Rules,
         place: &PlaceState,

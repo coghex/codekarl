@@ -1,78 +1,10 @@
 //! CK-789 at the noon market: whose money may pay for a dairy's salt, and who gets it.
 
 use super::*;
-use crate::budget::{Destination, Want, fund};
-use crate::fixtures::{place, rules, set_price, settle_the_rest};
-use crate::swap_tests::{add_building, capacity, own};
-
-const SALT: &str = "sea_salt";
+pub(super) use crate::fixtures::dairy::{Dairy, SALT, dairy};
 const CHEESE: &str = "cow_cheese";
 
-pub(super) struct Dairy {
-    pub(super) rules: Rules,
-    pub(super) place: PlaceState,
-    pub(super) farm: usize,
-}
-
-/// A place whose peasants own a farm with one cheese level and an empty store. Nobody has anything to sell.
-pub(super) fn dairy() -> Dairy {
-    let mut rules = rules();
-    let herbs = good(&rules, "herbs");
-    rules.goods[herbs].base_price = 1;
-    let mut place = place(&rules, 3);
-    set_price(&rules, &mut place, "herbs", 1);
-    capacity(&mut rules, &mut place, PEASANT, 1_000_000_000);
-    settle_the_rest(&rules, &mut place, &[]);
-    let farm = add_building(&rules, &mut place, "farm", 1);
-    own(&mut place, farm, PEASANT, 1);
-    let mut kinds = rules.buildings.iter();
-    let kind = kinds.find(|kind| kind.id == "farm").unwrap();
-    let mut methods = kind.methods.iter();
-    let cheese = methods.position(|method| method.id == "cheese_making");
-    let cheese = cheese.unwrap();
-    let building = &mut place.buildings[farm];
-    building.units = building.units.max(1);
-    building.method_levels[cheese] = 1;
-    let level = crate::tests::level(0, u32::try_from(cheese).unwrap(), None, 13);
-    building.level_records.push(level);
-    Dairy { rules, place, farm }
-}
-
 impl Dairy {
-    /// The noon of these places in a row, each joined to the next. The peasants of the first have all their money set aside for a
-    /// `food`, and their list has `units` of salt for the farm in its step.
-    pub(super) fn noon(&self, food: &str, units: u128, places: &[PlaceState]) -> GroupMarket<'_> {
-        let day = |place: &PlaceState| {
-            PlaceDay::new_with(&self.rules, place, &place.prices_milli, Vec::new()).unwrap()
-        };
-        let days = places.iter().map(day).collect();
-        let near = |a: usize, b: usize| a.abs_diff(b) == 1;
-        let row = |a| (0..places.len()).map(|b| near(a, b)).collect();
-        let joined = (0..places.len()).map(row).collect();
-        let mut group = GroupMarket::new(&self.rules, 0, &[0, 1, 2], places.to_vec(), days, joined);
-        let salt = good(&self.rules, SALT);
-        let value = units * u128::from(self.rules.goods[salt].base_price) * 1000;
-        let input = Destination::BuildingInput {
-            building: self.farm,
-            good: salt,
-        };
-        let wish = Destination::Household(good(&self.rules, food));
-        let mut rows = [(0, wish), (2, input)].map(|(tier, destination)| Want {
-            tier,
-            units,
-            value,
-            funded: 0,
-            funded_value: 0,
-            destination,
-        });
-        fund(&mut rows, value).unwrap();
-        let book = &mut group.days[0].book;
-        book.funded.as_mut().unwrap()[PEASANT] = rows.to_vec();
-        book.budgets[PEASANT] = value;
-        group.share_out_again().unwrap();
-        group
-    }
-
     /// How many of ten pounds of salt the money for the food pays for, with these goods for sale: place, seller and good.
     pub(super) fn paid(&self, food: &str, sellers: &[(usize, usize, &str)]) -> u128 {
         let mut places = vec![self.place.clone(); 3];

@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use super::tests::{flatten_pasture, shipped_production_fixture};
+use super::tests::flatten_pasture;
 use super::*;
 
 fn shipped() -> Rules {

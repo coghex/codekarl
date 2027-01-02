@@ -1,6 +1,15 @@
 //! Tests for level look.
 
-use super::*;
+use std::collections::BTreeMap;
+
+use ck_sim::Canonical as _;
+
+use crate::{
+    fixtures::{
+        farm_with, good_at, level, level_rules, shipped_production_fixture, stock_fixture_upkeep,
+    },
+    *,
+};
 
 #[test]
 #[expect(

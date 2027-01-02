@@ -36,8 +36,7 @@ pub use step::{
     run_daily_economy_with_trade_neighbours, run_joint_daily_economy, run_noon_economy,
 };
 
-// The tests of the step's private parts. They are attached here and not in the files of the step, which `ck-economy` still takes by path
-// for its own tests: there they would run a second time.
+// The tests of the step's private parts.
 #[cfg(test)]
 mod daily_requests_degree_hour_tests;
 #[cfg(test)]

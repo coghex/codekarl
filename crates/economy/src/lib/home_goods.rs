@@ -193,6 +193,17 @@ fn account(place: &PlaceState, house: usize, pop: usize, good: usize) -> Option<
     accounts.pops.get(pop)?.get(good).copied()
 }
 
+/// [`account`] for the fixtures of the tests.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub(crate) fn account_units(
+    place: &PlaceState,
+    house: usize,
+    pop: usize,
+    good: usize,
+) -> Option<u64> {
+    account(place, house, pop, good)
+}
+
 #[cfg(test)]
 #[path = "home_goods_tests.rs"]
 mod tests;

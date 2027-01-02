@@ -99,7 +99,7 @@ fn release_held_places(trade: &mut crate::trade_data::PlaceTrade, building: usiz
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) fn liquidate_insolvent(
     rules: &Rules,
     place: &mut PlaceState,

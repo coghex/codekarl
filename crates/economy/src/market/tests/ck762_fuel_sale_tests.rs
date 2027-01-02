@@ -1,109 +1,11 @@
 //! CK-762: a home that holds more fuel than its place's bar sells what is above it to homes that hold less than the bar.
 
 use super::*;
-use crate::TradeOrders as _;
 use crate::budget::Destination;
-use crate::fixtures::{place, rules, settle_the_rest};
+pub(super) use crate::fixtures::fuel_homes::{Homes, fuel_rules, held, homes};
 use crate::market::opening_and_dispatch::connected_groups;
-use crate::swap_tests::{add_building, cattle_farm, small};
-
-/// People and hardwood of each home; a home needs 100 loads a year for each of its people.
-pub(super) type Homes<'a> = &'a [(u64, u64)];
-
-/// The common rules, with a month of 83 thousandths, room and carrying power for everything, and a load of fuel a day for each person.
-/// Oats are a small coin that a seller wants thousands of.
-pub(super) fn fuel_rules() -> Rules {
-    let mut rules = rules();
-    rules.fuel_near_pm = 83;
-    for item in &mut rules.goods {
-        (item.volume_ml, item.weight_g) = (0, 1);
-    }
-    let [oats, peat] = ["oats", "peat"].map(|id| good(&rules, id));
-    rules.goods[oats].kcal /= 1000;
-    // Hardwood is the cheapest heat, so an order of fuel pays for all it lacks in hardwood.
-    rules.goods[peat].base_price = 8;
-    for kind in &mut rules.pop_types {
-        kind.fuel_need_milli_day = 1000;
-    }
-    let farm = rules.buildings.iter_mut().find(|item| item.id == "farm");
-    let farm = farm.unwrap();
-    (
-        farm.market_capacity_ml_per_unit,
-        farm.market_capacity_g_per_unit,
-    ) = (1_000_000_000, 1_000_000_000);
-    rules
-}
-
-/// A place of these homes. The first wants oats and has wool to pay with; the others have oats to pay with.
-pub(super) fn homes(rules: &Rules, homes: Homes<'_>) -> PlaceState {
-    let mut place = place(rules, 1);
-    // A hundred days make a home's year a round number.
-    place.dh_month_days = vec![9, 9, 9, 9, 8, 8, 8, 8, 8, 8, 8, 8];
-    place.pops = vec![place.pops[0].clone(); homes.len()];
-    for (pop, &(people, _)) in homes.iter().enumerate() {
-        let mut one = place.clone();
-        small(&mut one, people);
-        place.pops[pop] = one.pops.swap_remove(pop);
-    }
-    settle_the_rest(rules, &mut place, &["hardwood"]);
-    for (pop, &(_, hardwood)) in homes.iter().enumerate() {
-        for item in 0..rules.goods.len() {
-            if rules.goods[item].category_supplied("fuel", 1) > 0 {
-                place.pops[pop].stock[item] = 0;
-            }
-        }
-        place.pops[pop].consumption.hearth_milli = 0;
-        place.pops[pop].stock[good(rules, "hardwood")] = hardwood;
-        if pop > 0 {
-            place.pops[pop].stock[good(rules, "oats")] += 1_000_000;
-        }
-    }
-    let oats = &mut place.pops[0].stock[good(rules, "oats")];
-    *oats /= 2;
-    // Its wool is worth little here, so that it puts its wood on sale first.
-    let wool = good(rules, "wool");
-    place.pops[0].stock[wool] += 90_000;
-    place.prices_milli[wool] = 1;
-    for (id, price) in [("hardwood", 10), ("oats", 1)] {
-        crate::fixtures::set_price(rules, &mut place, id, price);
-    }
-    let pool = add_building(rules, &mut place, "farm", 1);
-    place.buildings[pool].levels = 0;
-    place
-}
-
-/// The market of a group of places, or an opening's, with visitors at the first place. Where no day is given a home counts on nothing
-/// and keeps nothing for the days ahead.
-pub(super) fn market(
-    rules: &Rules,
-    places: Vec<PlaceState>,
-    local_adj: Vec<Vec<bool>>,
-    visitors: Vec<Visit>,
-    opening: bool,
-    noon: Option<&NoonDay<'_>>,
-) -> GroupOutcome {
-    let count = places.len();
-    let mut visits = vec![Vec::new(); count];
-    visits[0] = visitors;
-    let beside = local_adj
-        .iter()
-        .map(|row| (0..count).filter(|&other| row[other]).collect())
-        .collect();
-    let input = GroupInput {
-        place_indices: (0..count).collect(),
-        opening_prices: places
-            .iter()
-            .map(|place| place.prices_milli.clone())
-            .collect(),
-        locks: vec![PlaceEstateLocks::default(); count],
-        presence: Vec::new(),
-        places,
-        visits,
-        local_adj,
-        beside,
-    };
-    run_group_market(rules, &BTreeMap::new(), input, noon, opening).unwrap()
-}
+pub(super) use crate::market::testing::market;
+use crate::swap_tests::{add_building, cattle_farm};
 
 pub(super) fn alone(rules: &Rules, place: PlaceState) -> GroupOutcome {
     market(
@@ -116,11 +18,6 @@ pub(super) fn alone(rules: &Rules, place: PlaceState) -> GroupOutcome {
     )
 }
 
-pub(super) fn held(rules: &Rules, place: &PlaceState, id: &str) -> Vec<u64> {
-    let item = good(rules, id);
-    place.pops.iter().map(|pop| pop.stock[item]).collect()
-}
-
 /// The hardwood of a lone place's homes after the noon, and the prices paid for it.
 fn noon(list: Homes<'_>) -> (Vec<u64>, Vec<u128>) {
     let rules = fuel_rules();
@@ -129,32 +26,6 @@ fn noon(list: Homes<'_>) -> (Vec<u64>, Vec<u128>) {
     let prices = done.trace.iter().filter(|fill| fill.good == wood);
     let prices = prices.map(|fill| fill.price_milli).collect();
     (held(&rules, &done.places[0], "hardwood"), prices)
-}
-
-/// A merchant with oats who wants ten loads of hardwood and has five.
-pub(super) fn merchant(rules: &Rules) -> Visit {
-    let mut travel = herd_rules();
-    let mut state = two_places(&mut travel);
-    state
-        .order_trade(
-            &travel,
-            0,
-            PEASANT,
-            the_plan(&travel, 6, 5),
-            hours(at(10, 5)),
-        )
-        .unwrap();
-    for hour in 5..=11 {
-        tick(&travel, &mut state, at(10, hour));
-    }
-    let trip = state.places[0].trade.expeditions[0].clone();
-    let mut visit = Visit::new(rules, &state.places[0], 0, trip).unwrap();
-    visit.cargo.fill(0);
-    visit.cargo[good(rules, "oats")] = 1000;
-    visit.expedition.plan.wanted.fill(0);
-    visit.expedition.plan.wanted[good(rules, "hardwood")] = 10;
-    visit.expedition.received[good(rules, "hardwood")] = 5;
-    visit
 }
 
 #[test]
@@ -233,40 +104,6 @@ fn ck762_only_homes_in_reach_count_and_buy() {
         .map(|place| held(&rules, place, "hardwood")[0])
         .collect();
     assert_eq!(wood, [50, 10, 0]);
-}
-
-#[test]
-fn ck762_a_merchant_gets_none_from_under_the_year() {
-    let rules = fuel_rules();
-    let wood = good(&rules, "hardwood");
-    let run = |list: Homes<'_>, poor: Option<usize>, opening| {
-        let mut place = homes(&rules, list);
-        if let Some(poor) = poor {
-            place.pops[poor].stock[good(&rules, "oats")] -= 1_000_000;
-        }
-        let visitors = vec![merchant(&rules)];
-        let done = market(
-            &rules,
-            vec![place],
-            vec![vec![false]],
-            visitors,
-            opening,
-            None,
-        );
-        let visitor = &done.days[0].as_ref().unwrap().visitors[0];
-        (
-            held(&rules, &done.places[0], "hardwood"),
-            visitor.received[wood],
-        )
-    };
-    let month = [(10, 130), (2, 0), (1, 0)];
-    assert_eq!(run(&month, Some(1), false), (vec![122, 0, 8], 0));
-    assert_eq!(run(&month, Some(1), true), (vec![130, 0, 0], 0), "opening");
-    // The home under the bar outbids the merchant for the surplus of five and takes eleven more.
-    assert_eq!(run(&[(10, 1005), (2, 0)], None, false), (vec![989, 16], 0));
-    // Where it cannot pay, the merchant has the surplus.
-    let sold = run(&[(10, 1005), (2, 0)], Some(1), false);
-    assert_eq!(sold, (vec![1000, 0], 5));
 }
 
 #[test]

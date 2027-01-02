@@ -110,7 +110,7 @@ pub(super) struct TradePlan {
 }
 
 pub(super) struct GroupMarket<'a> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(super) suppress_barred_record: bool,
     #[cfg(test)]
     pub(super) rounds_run: usize,
@@ -160,7 +160,7 @@ impl<'a> GroupMarket<'a> {
         terms: Terms,
         valuation: &SellerValuation,
     ) -> Result<(), DataError> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-fixtures"))]
         if self.suppress_barred_record {
             return Ok(());
         }
@@ -274,7 +274,7 @@ impl<'a> GroupMarket<'a> {
             .collect();
         let sales_by_good = vec![Vec::new(); rules.goods.len()];
         Self {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-fixtures"))]
             suppress_barred_record: false,
             #[cfg(test)]
             rounds_run: 0,
@@ -790,7 +790,7 @@ impl<'a> GroupMarket<'a> {
     /// Per owner direction (Option A), buyers skip unavailable goods across tiers (necessities first,
     /// then niceties/luxuries), holding tier 1/2 bids until Round 2+ when any tier-0 necessity is
     /// unmet so higher-status sellers can post Round-1 necessities first.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(super) fn place_bid_turn(
         &mut self,
         round: usize,
