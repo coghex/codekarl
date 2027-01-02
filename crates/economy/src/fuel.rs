@@ -12,8 +12,6 @@ pub(crate) mod floor;
 mod schedule;
 pub(crate) mod surplus;
 
-#[cfg(test)]
-pub(crate) use after_homes::only_spare_fuel;
 pub(crate) use after_homes::{
     LookFuel, SpareFuel, SpareTallow, is_zero_procurement_input, is_zero_procurement_recipe_input,
 };

@@ -169,7 +169,7 @@ GUARDS_APP: tuple[Guard, ...] = (
     Guard(
         "crates/economy/src/fixtures.rs",
         "economy.core",
-        ("assets/game/economy.toml", "crates/economy-world/src/full_day.rs"),
+        ("assets/game/economy.toml",),
     ),
     # CK-561: register each trade test topic that directly reads shipped game inputs.
     Guard(

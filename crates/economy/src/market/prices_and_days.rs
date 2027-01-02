@@ -219,7 +219,7 @@ impl PlaceDay {
         cache.status_unmet.clone_from(&self.status_unmet);
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) fn new_with(
         rules: &Rules,
         place: &PlaceState,
@@ -237,7 +237,7 @@ impl PlaceDay {
         )
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) fn new_with_locks(
         rules: &Rules,
         place: &PlaceState,

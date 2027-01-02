@@ -2,104 +2,11 @@
 
 use super::*;
 use crate::daily_production::{DrawSource, HoldSplit, debit_building};
-use crate::fixtures::good;
+use crate::fixtures::{
+    fuel_stacks::{ledger, made, make, set_turf_levels, stack_rules, turf_farm},
+    good,
+};
 use crate::spoilage::{daily_loss_with_stack, effective_rate, multiplier, spoil_place};
-
-/// The shipped rules, with a limit for turf of 50 loads for each level that cuts it.
-fn stack_rules() -> Rules {
-    let mut rules = fixtures::shipped();
-    let peat = good(&rules, "peat");
-    rules.goods[peat].pop_limit_milli = 37_500;
-    rules
-}
-
-fn set_turf_levels(rules: &Rules, building: &mut BuildingState, levels: u32) {
-    let farm = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
-    let turf = farm.methods.iter().position(|m| m.id == "turf_cutting");
-    building.method_levels = vec![0; farm.methods.len()];
-    building.method_levels[turf.unwrap()] = levels;
-    building.levels = levels;
-    sync_levels(rules, building);
-}
-
-/// One household whose home is full of every fuel, and its farm with `levels` that cut turf.
-fn turf_farm(rules: &Rules, levels: u32) -> (PlaceState, usize) {
-    let mut place = fixtures::place(rules, 1);
-    for id in ["peat", "hardwood", "brushwood"] {
-        let good = good(rules, id);
-        let pop = &mut place.pops[0];
-        pop.stock[good] = pop_store_accepts(
-            rules,
-            pop.workers + pop.dependents,
-            &pop.stock,
-            good,
-            u64::MAX,
-        )
-        .unwrap();
-    }
-    let farm = swap_tests::add_building(rules, &mut place, "farm", levels);
-    swap_tests::own(&mut place, farm, 0, 1);
-    set_turf_levels(rules, &mut place.buildings[farm], levels);
-    (place, farm)
-}
-
-fn ledger(rules: &Rules, place: &PlaceState) -> PlaceProductionLedger {
-    PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len())
-}
-
-/// Route a day's own output of `units` and return what was lost.
-fn make(rules: &Rules, place: &mut PlaceState, farm: usize, good: usize, units: u64) -> u64 {
-    let mut ledger = ledger(rules, place);
-    let mut output = vec![0; rules.goods.len()];
-    output[good] = units;
-    route_daily_raw(
-        rules,
-        place,
-        farm,
-        &output,
-        fixtures::noon(768, 8, 1),
-        &mut ledger,
-    )
-    .unwrap();
-    assert_eq!(place.counters.current.losses, ledger.lost[good]);
-    ledger.lost[good]
-}
-
-fn made(place: &PlaceState, farm: usize, good: usize) -> u64 {
-    let key = u32::try_from(good).unwrap();
-    let make = &place.buildings[farm].monthly_make;
-    make.get(&key).copied().unwrap_or(0)
-}
-
-#[test]
-fn turf_nobody_has_room_for_stays_at_the_farm_outside_the_months_make() {
-    let rules = stack_rules();
-    let peat = good(&rules, "peat");
-    let (mut place, farm) = turf_farm(&rules, 1);
-    // The farm takes its 50 loads as make of the month. The other 250 stand beside it.
-    assert_eq!(make(&rules, &mut place, farm, peat, 300), 0);
-    assert_eq!(
-        (place.buildings[farm].stock[peat], made(&place, farm, peat)),
-        (300, 50)
-    );
-    assert_eq!(make(&rules, &mut place, farm, peat, 100), 0);
-    assert_eq!(
-        (place.buildings[farm].stock[peat], made(&place, farm, peat)),
-        (400, 50)
-    );
-
-    // A saved game takes it as it is.
-    let state = fixtures::world(vec![place]);
-    let mut bytes = Vec::new();
-    state.encode(&mut bytes).unwrap();
-    let mut input = Reader::new(&bytes);
-    let loaded = EconomyState::decode(&mut input).unwrap();
-    let mut again = Vec::new();
-    loaded.encode(&mut again).unwrap();
-    assert_eq!(again, bytes);
-    assert_eq!(loaded.places[0].buildings[farm].stock[peat], 400);
-    validate_trade_state(&rules, &loaded).unwrap();
-}
 
 #[test]
 fn only_a_makers_own_wood_and_turf_stay_and_only_when_no_one_has_room() {

@@ -17,15 +17,13 @@
 
 use std::collections::BTreeMap;
 
-use ck_sim::{Canonical, Reader};
-
-use super::expedition_tests::{at, hours, the_plan, tick, two_places};
+use super::expedition_tests::the_plan;
 use super::market::{
     MarketFill, ParticipantKind, PlacePool, asking_price, run_noon_market_traced, willing_price,
 };
 use super::swap_tests::{
-    CLERGY, PEASANT, THIRD, add_building, capacity, cattle_farm, exchange, good, head, herd_rules,
-    own, place, rules, set_price, settle_the_rest, small, spare, stock, target, want,
+    CLERGY, THIRD, add_building, capacity, cattle_farm, exchange, good, head, herd_rules, own,
+    place, rules, set_price, settle_the_rest, small, spare, target, want,
 };
 use super::*;
 

@@ -1,19 +1,6 @@
 //! Nothing leaves a stock with several owners that one of them would miss when it is divided again (CK-895).
 
 use super::*;
-use crate::food_lots::FoodLots;
-
-/// Homes with a farm of these shares and so many bushels, six days before the harvest is over. The first home has other food for a year.
-fn farm_of(shares: [u16; 2], bushels: u64) -> (Case, usize) {
-    let mut case = case(2, 9, 25);
-    let farm = crate::swap_tests::add_building(&case.rules, &mut case.place, "farm", 1);
-    for (pop, share) in shares.into_iter().enumerate() {
-        crate::swap_tests::own(&mut case.place, farm, pop, share.into());
-    }
-    case.place.buildings[farm].stock[case.oats] = bushels;
-    case.feed(0, 400);
-    (case, farm)
-}
 
 /// Leaves a home of one grown man who is away, so that nobody eats there.
 pub(crate) fn nobody_home(case: &mut Case, pop: usize) {
@@ -42,60 +29,6 @@ pub(crate) fn nobody_home(case: &mut Case, pop: usize) {
         });
     let burn = crate::food_energy::household_burn(&case.rules, &case.place, pop);
     assert_eq!(burn.unwrap().total, 0);
-}
-
-fn lots(case: &Case) -> FoodLots {
-    FoodLots::divide(&case.rules, &case.place, &case.place.prices_milli).unwrap()
-}
-
-/// What the second home's own plan keeps in the farm.
-fn needs(case: &Case, farm: usize) -> u64 {
-    let plan = HomePlan::of(&case.rules, &case.place, 1, Some(&lots(case)), None).unwrap();
-    let rows = plan.unwrap().grain().unwrap();
-    let at = |row: &&crate::food_plan::UsableGrain| row.source.at == GrainPlace::Share(farm);
-    rows.iter().find(at).map_or(0, |row| row.own_food_only)
-}
-
-#[test]
-fn ck895_sales_and_loads_leave_the_other_owner_its_grain_at_the_next_division() {
-    for shares in [[1, 1], [3, 1], [1, 3]] {
-        for bushels in [7, 12, 13, 25, 60] {
-            let (case, farm) = farm_of(shares, bushels);
-            let (rules, oats) = (&case.rules, case.oats);
-            let before = needs(&case, farm);
-            let prices = case.place.prices_milli.clone();
-            let food = PlaceFood::now(rules, &case.place, &prices, None).unwrap();
-            // What both may sell may go at once.
-            let sold: u64 = (0..2).map(|pop| food.spare(farm, pop, oats)).sum();
-            let mut after = Case {
-                rules: rules.clone(),
-                place: case.place.clone(),
-                ..case
-            };
-            after.place.buildings[farm].stock[oats] -= sold;
-            assert_eq!(needs(&after, farm), before, "{shares:?} {bushels} {sold}");
-            // A job of the first home loads no more than its part of that, and the next one finds nothing that the other owner needs.
-            let mut loaded = Case {
-                rules: rules.clone(),
-                place: case.place.clone(),
-                ..case
-            };
-            for _ in 0..2 {
-                waits(rules, &mut loaded.place, oats, 100);
-                trade::take_waiting(rules, &mut loaded.place, &prices).unwrap();
-                assert_eq!(needs(&loaded, farm), before, "{shares:?} {bushels}");
-            }
-            let taken: u64 = loaded
-                .place
-                .trade
-                .jobs
-                .iter()
-                .map(|job| job.stock[oats])
-                .sum();
-            assert_eq!(bushels - taken, loaded.place.buildings[farm].stock[oats]);
-            assert!(taken >= food.spare(farm, 0, oats));
-        }
-    }
 }
 
 #[test]

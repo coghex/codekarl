@@ -1,62 +1,12 @@
 //! CK-678: money set aside for goods that nobody sells goes to the household's other wishes.
 
 use super::*;
-use crate::TradeOrders as _;
-use crate::budget::{Destination, Want, fund};
+use crate::budget::{Destination, Want};
 use crate::fixtures::{place, rules, set_price, settle_the_rest};
+use crate::market::testing::{Given, Wish, joined as group, share};
 use crate::swap_tests::capacity;
-
-/// A step of the day's list, units, their worth, and what is wished for.
-type Wish = (usize, u128, u128, Destination);
-/// What each wish is given: units and worth.
-type Given = Vec<(u128, u128)>;
 /// The budget, the wishes, the goods on offer, the first list and the second.
 type Case<'a> = (u128, Vec<Wish>, &'a [&'a str], Given, Given);
-
-fn group(
-    rules: &Rules,
-    places: Vec<PlaceState>,
-    visits: Vec<Visit>,
-    joined: Vec<Vec<bool>>,
-) -> GroupMarket<'_> {
-    let mut visits = Some(visits);
-    let days = places
-        .iter()
-        .map(|place| {
-            let visits = visits.take().unwrap_or_default();
-            PlaceDay::new_with(rules, place, &place.prices_milli, visits).unwrap()
-        })
-        .collect();
-    GroupMarket::new(rules, 0, &[0, 1, 2], places, days, joined)
-}
-
-/// Gives the peasants of the group's first place these wishes and this budget. Returns what the first list and the second give.
-fn share(group: &mut GroupMarket<'_>, budget: u128, wishes: &[Wish]) -> (Given, Given) {
-    let given = |rows: &[Want]| {
-        rows.iter()
-            .map(|row| (row.funded, row.funded_value))
-            .collect::<Given>()
-    };
-    let mut rows: Vec<Want> = wishes
-        .iter()
-        .map(|&(tier, units, value, destination)| Want {
-            tier,
-            units,
-            value,
-            funded: 0,
-            funded_value: 0,
-            destination,
-        })
-        .collect();
-    fund(&mut rows, budget).unwrap();
-    let first = given(&rows);
-    let book = &mut group.days[0].book;
-    book.funded.as_mut().unwrap()[PEASANT] = rows;
-    book.budgets[PEASANT] = budget;
-    group.share_out_again().unwrap();
-    let second = given(&group.days[0].book.funded.as_ref().unwrap()[PEASANT]);
-    (first, second)
-}
 
 #[test]
 fn ck678_the_second_sharing_out_gives_what_the_spec_says() {
@@ -146,68 +96,6 @@ fn ck678_the_second_sharing_out_gives_what_the_spec_says() {
         // With everything on offer the second list is the first.
         let all = ["iron_tools", "oats", "herbs", "peat"];
         assert_eq!(run(&all, budget, &wishes), (first.clone(), first));
-    }
-}
-
-#[test]
-fn ck678_a_good_is_on_offer_if_another_can_sell_it_here() {
-    let mut rules = herd_rules();
-    let mut state = two_places(&mut rules);
-    let plan = the_plan(&rules, 6, 5);
-    state
-        .order_trade(&rules, 0, PEASANT, plan, hours(at(10, 5)))
-        .unwrap();
-    for hour in 5..=11 {
-        tick(&rules, &mut state, at(10, hour));
-    }
-    let trip = state.places[0].trade.expeditions[0].clone();
-    let mut settled = place(&rules, 2);
-    settle_the_rest(&rules, &mut settled, &[]);
-    // Whether the peasants of the first place find it on offer: they then share their budget between it and the herbs, which the
-    // monks beside them always sell. The second place is joined to theirs and the third is not.
-    let on_offer = |sellers: &[(usize, usize)], id: &str, wish: Destination, visited: bool| {
-        let mut places = vec![settled.clone(); 3];
-        spare(&rules, &mut places[0], CLERGY, "herbs", 10);
-        for &(at, pop) in sellers {
-            spare(&rules, &mut places[at], pop, id, 2000);
-        }
-        let visits = if visited {
-            vec![Visit::new(&rules, &state.places[0], 0, trip.clone()).unwrap()]
-        } else {
-            Vec::new()
-        };
-        let joined = [[0, 1, 0], [1, 0, 0], [0, 0, 0]].map(|row| row.map(|yes| yes == 1).to_vec());
-        let mut group = group(&rules, places, visits, joined.to_vec());
-        let herbs = Destination::Household(good(&rules, "herbs"));
-        let wishes = [(4, 1000, 1000, wish), (4, 1000, 1000, herbs)];
-        let (first, second) = share(&mut group, 1000, &wishes);
-        assert_eq!(first, vec![(500, 500), (500, 500)]);
-        assert_eq!(second[0], first[0]);
-        match second[1] {
-            (500, 500) => true,
-            (1000, 1000) => false,
-            other => panic!("{other:?}"),
-        }
-    };
-    let wish = |id: &str| Destination::Household(good(&rules, id));
-    let tools = wish("iron_tools");
-    assert!(on_offer(&[(1, CLERGY)], "iron_tools", tools, false));
-    assert!(!on_offer(&[(2, CLERGY)], "iron_tools", tools, false));
-    // Its own goods are not on offer to a household, though its neighbours could buy them.
-    assert!(!on_offer(&[(0, PEASANT)], "iron_tools", tools, false));
-    assert!(on_offer(
-        &[(0, PEASANT), (1, CLERGY)],
-        "iron_tools",
-        tools,
-        false
-    ));
-    // What a visiting trader has brought is.
-    assert!(!on_offer(&[], "barley", wish("barley"), false));
-    assert!(on_offer(&[], "barley", wish("barley"), true));
-    // Any fuel answers a wish for fuel.
-    for wish in [Destination::Fuel, Destination::ComfortFuel] {
-        assert!(!on_offer(&[], "peat", wish, false));
-        assert!(on_offer(&[(1, CLERGY)], "peat", wish, false));
     }
 }
 

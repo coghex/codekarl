@@ -3,121 +3,19 @@
 use super::*;
 use crate::{
     DailyConsumptionLedger,
-    contracts::{ContractBook, EstateHold, Resource},
+    contracts::{EstateHold, Resource},
     evening_keeping::{EveningWork, work_left, work_place},
     fixtures,
     food_energy::{FoodHistory, plate::Foods, supper::Table},
     swap_tests, tests as support, total_stored_goods,
 };
 
+use crate::fixtures::workers_farm::{Farm, HANDS, MORE_HANDS, OWNERS, at, method};
+
 #[path = "workers_part_tests/paths.rs"]
 mod paths;
 
-const OWNERS: usize = 0;
-const HANDS: usize = 1;
-const MORE_HANDS: usize = 2;
-
-fn at(month: u8, day: u8, hour: u8) -> Date {
-    Date {
-        year: 768,
-        month,
-        day,
-        hour,
-    }
-}
-
-fn method(rules: &Rules, id: &str) -> usize {
-    let farm = rules.buildings.iter().find(|kind| kind.id == "farm");
-    let mut methods = farm.unwrap().methods.iter();
-    methods.position(|method| method.id == id).unwrap()
-}
-
-/// A farm that a home of ten peasants owns, and where a home of ten labourers works for wages. 400 thousandths of its food are the
-/// labourers'. Every good costs 1, every nutrient is in the oats, and the homes have room for any amount of these foods.
-struct Farm {
-    rules: Rules,
-    place: PlaceState,
-    book: ContractBook,
-}
-
-const FOODS: [&str; 6] = [
-    "oats",
-    "cow_milk",
-    "white_fish",
-    "butter",
-    "buttermilk",
-    "ale",
-];
-
 impl Farm {
-    fn new(diet: &[(&str, u16)], levels: &[&str], stock: &[(&str, u64)]) -> Self {
-        let mut rules = fixtures::shipped();
-        support::flatten_pasture(&mut rules);
-        fixtures::enrich(&mut rules, "oats");
-        for kind in ["peasant", "labourer"] {
-            let diet = diet.iter().map(|&(id, share)| (id.to_owned(), share));
-            rules.diet_profiles.insert(kind.into(), diet.collect());
-        }
-        for id in FOODS {
-            let good = fixtures::good(&rules, id);
-            rules.goods[good].volume_ml = 1;
-            rules.goods[good].pop_limit_milli = 1_000_000_000;
-        }
-        for kind in &mut rules.buildings {
-            kind.labour_share_pm = 400;
-        }
-        let mut place = fixtures::place(&rules, 3);
-        for (pop, kind) in place
-            .pops
-            .iter_mut()
-            .zip(["peasant", "labourer", "labourer"])
-        {
-            pop.kind = kind.into();
-            (pop.workers, pop.dependents) = (10, 0);
-        }
-        (
-            place.pops[MORE_HANDS].workers,
-            place.pops[MORE_HANDS].dependents,
-        ) = (0, 0);
-        let farm = swap_tests::add_building(&rules, &mut place, "farm", 1);
-        swap_tests::own(&mut place, farm, OWNERS, 1);
-        let building = &mut place.buildings[farm];
-        // Without an heir all who work at a farm own it.
-        building.heir = Some(0);
-        building.method_levels.fill(0);
-        for id in levels {
-            building.method_levels[method(&rules, id)] = 1;
-        }
-        support::sync_levels(&rules, building);
-        for &(id, units) in stock {
-            building.stock[fixtures::good(&rules, id)] = units;
-        }
-        support::prepare_test_people(&mut place);
-        for (index, pop) in place.pops.iter_mut().enumerate() {
-            pop.id = ck_sim::pop_id(index as u64 + 1);
-        }
-        place.prices_milli.fill(1);
-        Self {
-            rules,
-            place,
-            book: ContractBook::default(),
-        }
-    }
-
-    fn good(&self, id: &str) -> usize {
-        fixtures::good(&self.rules, id)
-    }
-
-    fn key(&self, id: &str) -> u32 {
-        u32::try_from(self.good(id)).unwrap()
-    }
-
-    /// The farm owes a home this much for the month so far.
-    fn owes(&mut self, pop: usize, claim: u64) {
-        let slot = u32::try_from(pop).unwrap();
-        self.place.buildings[0].wage_current.insert(slot, claim);
-    }
-
     /// The store has room for this many units of a food and for the other foods besides.
     fn room(&mut self, id: &str, units: u64) {
         let good = self.good(id);
@@ -129,40 +27,6 @@ impl Farm {
         assert_eq!(room.unwrap(), units);
     }
 
-    /// Runs `with` on the farm's receipts of one hour.
-    fn day<T>(&mut self, with: impl FnOnce(&PartDay<'_>, &mut PlaceState) -> T) -> T {
-        let holds = PlaceEstateLocks::before_parts(&self.place, &self.book).unwrap();
-        let day = PartDay {
-            rules: &self.rules,
-            prices: &self.place.prices_milli.clone(),
-            date: at(6, 6, 12),
-            estate: &holds.building_rows(0, self.rules.goods.len()).unwrap(),
-        };
-        with(&day, &mut self.place)
-    }
-
-    /// The farm makes a food of nothing with a part. Returns the units that its owners' side sent on its way, those it kept among them.
-    fn makes(&mut self, id: &str, units: u64) -> u64 {
-        let good = self.good(id);
-        let mut ledger = crate::PlaceProductionLedger::new(
-            &self.place.id,
-            self.rules.goods.len(),
-            self.rules.herd_species.len(),
-        );
-        self.day(|day, place| {
-            let mut output = vec![0; day.rules.goods.len()];
-            output[good] = units;
-            let growth = raw_growth(day.rules, &place.buildings[0], &output).unwrap();
-            let mut routed = 0;
-            day.receive(place, 0, &output, &growth, |place, output| {
-                routed = output[good];
-                crate::route_daily_raw(day.rules, place, 0, output, day.date, &mut ledger)
-            })
-            .unwrap();
-            routed
-        })
-    }
-
     /// The next reckoning, as the day begins.
     fn reckon(&mut self) {
         let prices = self.place.prices_milli.clone();
@@ -170,16 +34,8 @@ impl Farm {
         begin_day(&self.rules, &mut self.place, &self.book, &prices, day).unwrap();
     }
 
-    fn store(&self, id: &str) -> u64 {
-        self.place.buildings[0].stock[self.good(id)]
-    }
-
     fn home(&self, pop: usize, id: &str) -> u64 {
         self.place.pops[pop].stock[self.good(id)]
-    }
-
-    fn part(&self, id: &str) -> u64 {
-        self.place.buildings[0].workers_part.counts(self.key(id))
     }
 
     fn drawn(&self, pop: usize) -> u64 {

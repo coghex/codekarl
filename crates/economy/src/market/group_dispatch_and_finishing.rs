@@ -316,7 +316,7 @@ pub(crate) fn can_stay(
 /// Phase 3 hand-off for one destination's visitors (rules 5d, 23): load unsold cargo that fits
 /// alongside received goods, give away what does not fit, record remaining losses, mark traded,
 /// and start home.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) fn finish_place_visitors(
     rules: &Rules,
     place: &mut PlaceState,

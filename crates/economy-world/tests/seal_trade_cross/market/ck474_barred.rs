@@ -1,22 +1,16 @@
 //! Tests for barred bids, unsold food on returning caravans, and opening requotes.
 
-use super::*;
-use crate::TradeOrders as _;
-use crate::market::fair_payment::Terms;
+use ck_economy::internal::testing::{
+    NoonFlow, NoonGroup, NoonPlace, NoonVisit, ParticipantKind, PlacePool,
+};
 
-fn sweep_snapshot(group: &GroupMarket<'_>) -> String {
-    format!(
-        "{:?}",
-        (
-            &group.places,
-            group.days[0].pool,
-            &group.sales,
-            &group.trace,
-            &group.days[0].visitors[0].cargo,
-            &group.days[0].visitors[0].received,
-        )
-    )
-}
+use crate::TradeOrders as _;
+use crate::common::tick;
+use crate::fixtures::{
+    CLERGY, PEASANT, THIRD,
+    expeditions::{at, hours, the_plan, two_places},
+    good, herd_rules, spare, want,
+};
 
 #[test]
 fn ck474_unsold_food_stays_aboard_until_departure() {
@@ -33,29 +27,31 @@ fn ck474_unsold_food_stays_aboard_until_departure() {
     // The existing cargo is too heavy to pack on the return, while the supplies still fit.
     rules.goods[barley].weight_g = 1_000_000;
     let trip = state.places[0].trade.expeditions[0].clone();
-    let mut visit = Visit::new(&rules, &state.places[0], 0, trip).unwrap();
-    visit.pool_barred = true;
+    let mut visit = NoonVisit::new(&rules, &state.places[0], 0, trip).unwrap();
+    visit.set_pool_barred(true);
     let mut dest = state.places[1].clone();
     let before = dest.pops[CLERGY].stock[barley];
-    let mut flow = MarketStockFlow::new(rules.goods.len());
-    let mut day = PlaceDay::new_with(&rules, &dest, &dest.prices_milli, vec![visit]).unwrap();
-    let mut stayed =
-        finish_place_visitors(&rules, &mut dest, &mut day, &mut flow, hours(at(10, 12))).unwrap();
+    let mut flow = NoonFlow::new(rules.goods.len());
+    let mut day = NoonPlace::new(&rules, &dest, &dest.prices_milli, vec![visit]).unwrap();
+    let mut stayed = day
+        .finish_visitors(&rules, &mut dest, &mut flow, hours(at(10, 12)))
+        .unwrap();
     assert_eq!(stayed.len(), 1);
-    assert_eq!(stayed[0].expedition.phase, crate::Phase::Waiting);
-    assert_eq!(stayed[0].expedition.cargo[barley], 10);
+    assert_eq!(stayed[0].trip().phase, crate::Phase::Waiting);
+    assert_eq!(stayed[0].trip().cargo[barley], 10);
     assert_eq!(dest.pops[CLERGY].stock[barley], before);
-    assert_eq!(flow.entered[barley], 0);
-    let mut trip = stayed.remove(0).expedition;
+    assert_eq!(flow.entered()[barley], 0);
+    let mut trip = stayed.remove(0).into_trip();
     crate::food_expedition::feed_one(&rules, &mut trip, hours(at(10, 18))).unwrap();
-    let visit = Visit::new(&rules, &state.places[0], 0, trip).unwrap();
-    let mut next = PlaceDay::new_with(&rules, &dest, &dest.prices_milli, vec![visit]).unwrap();
-    let finished =
-        finish_place_visitors(&rules, &mut dest, &mut next, &mut flow, hours(at(11, 12))).unwrap();
-    assert_eq!(finished[0].expedition.phase, crate::Phase::Homeward);
-    assert_eq!(finished[0].expedition.cargo[barley], 0);
+    let visit = NoonVisit::new(&rules, &state.places[0], 0, trip).unwrap();
+    let mut next = NoonPlace::new(&rules, &dest, &dest.prices_milli, vec![visit]).unwrap();
+    let finished = next
+        .finish_visitors(&rules, &mut dest, &mut flow, hours(at(11, 12)))
+        .unwrap();
+    assert_eq!(finished[0].trip().phase, crate::Phase::Homeward);
+    assert_eq!(finished[0].trip().cargo[barley], 0);
     assert_eq!(dest.pops[CLERGY].stock[barley], before + 10);
-    assert_eq!(flow.entered[barley], 10);
+    assert_eq!(flow.entered()[barley], 10);
 }
 
 #[test]
@@ -82,55 +78,36 @@ fn closing_requotes_against_opening_pool_without_mutating_the_market() {
             tick(&rules, &mut state, at(10, hour));
         }
         let trip = state.places[0].trade.expeditions[0].clone();
-        let visit = Visit::new(&rules, &state.places[0], 0, trip).unwrap();
+        let visit = NoonVisit::new(&rules, &state.places[0], 0, trip).unwrap();
         let place = state.places[1].clone();
-        let day = PlaceDay::new_with(&rules, &place, &place.prices_milli, vec![visit]).unwrap();
-        let mut group =
-            GroupMarket::new(&rules, 1, &[1], vec![place], vec![day], vec![vec![false]]);
-        let seller = group
-            .participants
-            .iter()
-            .position(|p| p.is_caravan())
-            .unwrap();
-        let buyer = group
-            .participants
-            .iter()
-            .position(|p| p.kind == ParticipantKind::Pop(CLERGY))
-            .unwrap();
+        let day = NoonPlace::new(&rules, &place, &place.prices_milli, vec![visit]).unwrap();
+        let mut group = NoonGroup::new(&rules, 1, &[1], vec![place], vec![day], vec![vec![false]]);
+        let seller = group.caravan().unwrap();
+        let buyer = group.turn_of(ParticipantKind::Pop(CLERGY)).unwrap();
         let good = good(&rules, "barley");
         let amount = group.participant_surplus(seller, good).unwrap();
         let ask = group.participant_asking_price(seller, good, amount);
-        group.sales.push(Sale {
-            id: 0,
-            seller,
-            local_place: 0,
-            good,
-            pm: 1000,
-            animals: Vec::new(),
-            ask,
-            amount,
-            bids: vec![Bid::new(buyer, quote, amount)],
-        });
-        group.days[0].pool = PlacePool {
+        group.put_on_sale(seller, good, (ask, amount), &[(buyer, quote, amount)]);
+        group.set_pool(PlacePool {
             volume_ml: 0,
             weight_g: 0,
-        };
+        });
         group.record_barred_closure(0).unwrap();
-        assert_eq!(group.days[0].visitors[0].pool_barred, expected);
-        assert_eq!(group.sales[0].amount, amount);
-        assert_eq!(group.sales[0].bids.len(), 1);
+        assert_eq!(group.visit(0).pool_barred(), expected);
+        assert_eq!(group.sale_amount(0), amount);
+        assert_eq!(group.sale_bids(0).len(), 1);
         assert_eq!(
-            group.days[0].pool,
+            group.pool(),
             PlacePool {
                 volume_ml: 0,
                 weight_g: 0
             }
         );
-        assert!(group.trace.is_empty());
-        group.days[0].visitors[0].pool_barred = false;
+        assert!(group.trace().is_empty());
+        group.set_visit_barred(0, false);
         assert_eq!(group.settle_round(0).unwrap(), 0);
-        assert_eq!(group.days[0].visitors[0].pool_barred, expected);
-        assert!(group.trace.is_empty());
+        assert_eq!(group.visit(0).pool_barred(), expected);
+        assert!(group.trace().is_empty());
     }
 }
 
@@ -154,7 +131,7 @@ fn ck474_successful_trade_sweep_records_a_pending_caravan_sale() {
     for hour in 5..=11 {
         tick(&rules, &mut state, at(10, hour));
     }
-    let visit = Visit::new(
+    let visit = NoonVisit::new(
         &rules,
         &state.places[0],
         0,
@@ -164,62 +141,35 @@ fn ck474_successful_trade_sweep_records_a_pending_caravan_sale() {
     let mut control = None;
     for suppress in [false, true] {
         let place = state.places[1].clone();
-        let day =
-            PlaceDay::new_with(&rules, &place, &place.prices_milli, vec![visit.clone()]).unwrap();
-        let mut group =
-            GroupMarket::new(&rules, 1, &[1], vec![place], vec![day], vec![vec![false]]);
-        group.suppress_barred_record = suppress;
-        let caravan = group.participants.iter().position(|p| p.is_caravan());
+        let day = NoonPlace::new(&rules, &place, &place.prices_milli, vec![visit.clone()]).unwrap();
+        let mut group = NoonGroup::new(&rules, 1, &[1], vec![place], vec![day], vec![vec![false]]);
+        group.suppress_barred_record(suppress);
+        let caravan = group.caravan();
         let caravan = caravan.unwrap();
-        let pop = |slot| {
-            let mut participants = group.participants.iter();
-            participants.position(|p| p.kind == ParticipantKind::Pop(slot))
-        };
+        let pop = |slot| group.turn_of(ParticipantKind::Pop(slot));
         let (seller, buyer) = (pop(CLERGY).unwrap(), pop(THIRD).unwrap());
         let caravan_amount = group.participant_surplus(caravan, barley).unwrap();
         let caravan_ask = group.participant_asking_price(caravan, barley, caravan_amount);
-        group.sales.push(Sale {
-            id: 0,
-            seller: caravan,
-            local_place: 0,
-            good: barley,
-            pm: 1000,
-            animals: Vec::new(),
-            ask: caravan_ask,
-            amount: caravan_amount,
-            bids: vec![Bid::new(seller, u128::MAX, caravan_amount)],
-        });
+        group.put_on_sale(
+            caravan,
+            barley,
+            (caravan_ask, caravan_amount),
+            &[(seller, u128::MAX, caravan_amount)],
+        );
         let amount = group.participant_surplus(seller, fish).unwrap();
         let ask = group.participant_asking_price(seller, fish, amount);
-        group.sales.push(Sale {
-            id: 1,
-            seller,
-            local_place: 0,
-            good: fish,
-            pm: 1000,
-            animals: Vec::new(),
-            ask,
-            amount,
-            bids: Vec::new(),
-        });
+        group.put_on_sale(seller, fish, (ask, amount), &[]);
         let valuation = group.seller_valuation(buyer, seller, fish).unwrap();
-        let terms = Terms {
-            price: ask,
-            bid: ask,
-        };
         let plan = group
-            .find_best_quantity(1, buyer, terms, None, true, &valuation)
+            .find_best_quantity((1, buyer), (ask, ask), None, true, &valuation)
             .unwrap()
             .expect("resident trade fits the opening pool");
         group.commit_trade(0, plan).unwrap();
-        assert_eq!(group.trace.len(), 1);
-        assert_eq!(
-            group.sales[0].amount, 0,
-            "the sweep closed the caravan sale"
-        );
-        assert_eq!(group.days[0].visitors[0].pool_barred, !suppress);
-        assert!(!group.days[0].visitors[0].traded_today);
-        let snapshot = sweep_snapshot(&group);
+        assert_eq!(group.trace().len(), 1);
+        assert_eq!(group.sale_amount(0), 0, "the sweep closed the caravan sale");
+        assert_eq!(group.visit(0).pool_barred(), !suppress);
+        assert!(!group.visit(0).traded_today());
+        let snapshot = group.sweep_snapshot();
         if let Some(first) = &control {
             assert_eq!(
                 &snapshot, first,

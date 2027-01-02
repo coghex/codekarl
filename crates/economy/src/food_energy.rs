@@ -98,8 +98,6 @@ pub use meals_and_nutrients::necessities;
 pub use meals_and_nutrients::open_kcal;
 pub use meals_and_nutrients::scurvy_onset;
 pub use meals_and_nutrients::shortage;
-#[cfg(test)]
-pub(crate) use meals_and_nutrients::shortage_fraction;
 pub use meals_and_nutrients::sun_millionths;
 pub use meals_and_nutrients::surplus_niceties_pm;
 pub use meals_and_nutrients::table_salt_for_a_year;

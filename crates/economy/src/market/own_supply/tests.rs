@@ -1,42 +1,16 @@
 //! CK-658: owners supply their own buildings, and a workshop keeps a month of materials.
 
 use super::*;
+pub(super) use crate::fixtures::add_building;
+pub(super) use crate::fixtures::own_shops::{
+    fill, full_shop, lacking, month_room, owned, shared, want, wright,
+};
 use crate::fixtures::{PEASANT, THIRD, good, settle_the_rest, world};
-use crate::swap_tests::add_building;
 
 mod barn;
 mod grain;
 mod kept;
 mod recipes;
-
-/// A one-level workshop nobody works in.
-fn wright(rules: &Rules, place: &mut PlaceState) -> usize {
-    let building =
-        crate::craft_workshop(rules, place.pops.len(), "wright", 1, Some("gaelic".into())).unwrap();
-    place.buildings.push(building);
-    for pop in &mut place.pops {
-        pop.employment.push(crate::Employment::default());
-    }
-    place.buildings.len() - 1
-}
-
-fn owned(rules: &Rules, place: &mut PlaceState, kind: &str, units: u32, pop: usize) -> usize {
-    let building = if kind == "wright" {
-        wright(rules, place)
-    } else {
-        add_building(rules, place, kind, units)
-    };
-    place.buildings[building].opening_owner = Some(u32::try_from(pop).unwrap());
-    building
-}
-
-fn want(rules: &Rules, place: &PlaceState, building: usize, good: usize) -> u64 {
-    let mut view = place.clone();
-    crate::budget::building_plan(rules, place, &mut view, building, &place.prices_milli)
-        .unwrap()
-        .unwrap()
-        .wants[good]
-}
 
 /// Stocks a building so that it still wants exactly `units`.
 fn wanting(rules: &Rules, place: &mut PlaceState, building: usize, good: usize, units: u64) {
@@ -155,61 +129,6 @@ fn ck658_wood_that_serves_a_workshops_repairs_does_not_count_for_its_month() {
         assert_eq!(noon.buildings[shop].stock[wood], 751, "{held} loads held");
         assert_eq!(noon.buildings[camp].stock[wood], 2000 - (751 - held));
         assert!(want(&rules, &noon, shop, wood) > 0);
-    }
-}
-
-/// A one-level workshop of a household that lacks nothing for its repairs or a year's work.
-fn full_shop(rules: &Rules, place: &mut PlaceState, kind: &str, pop: Option<usize>) -> usize {
-    let mut building =
-        crate::craft_workshop(rules, place.pops.len(), kind, 1, Some("gaelic".into())).unwrap();
-    building.opening_owner = pop.map(|pop| u32::try_from(pop).unwrap());
-    place.buildings.push(building);
-    for pop in &mut place.pops {
-        pop.employment.push(crate::Employment::default());
-    }
-    let shop = place.buildings.len() - 1;
-    fill(rules, place, shop);
-    shop
-}
-
-fn fill(rules: &Rules, place: &mut PlaceState, building: usize) {
-    for _ in 0..8 {
-        for good in 0..rules.goods.len() {
-            place.buildings[building].stock[good] += want(rules, place, building, good);
-        }
-    }
-}
-
-/// What a workshop's repairs and month still take of a good.
-fn month_room(rules: &Rules, place: &PlaceState, building: usize, good: usize) -> u64 {
-    let mut view = place.clone();
-    let prices = &place.prices_milli;
-    let plan = crate::budget::building_plan(rules, place, &mut view, building, prices);
-    let wants = plan.unwrap().unwrap().wants;
-    let limits = Limits::new(rules, place, &view, building, prices, &wants).unwrap();
-    limits.room(good).unwrap()
-}
-
-/// Stocks a workshop so that its month lacks exactly `units` of a good, and returns what it holds then.
-fn lacking(rules: &Rules, place: &mut PlaceState, building: usize, good: usize, units: u64) -> u64 {
-    place.buildings[building].stock[good] = 0;
-    let month = month_room(rules, place, building, good);
-    place.buildings[building].stock[good] = month - units;
-    assert_eq!(month_room(rules, place, building, good), units);
-    assert!(want(rules, place, building, good) > units);
-    month - units
-}
-
-/// Gives a workshop to two households, one worker each.
-fn shared(place: &mut PlaceState, building: usize, job: &str, pops: [usize; 2]) {
-    for pop in pops {
-        let job = crate::Employment {
-            workers: 1,
-            jobs: BTreeMap::from([(job.to_owned(), 1)]),
-            ..crate::Employment::default()
-        };
-        place.buildings[building].employment[pop] = job.clone();
-        place.pops[pop].employment[building] = job;
     }
 }
 

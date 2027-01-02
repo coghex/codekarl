@@ -717,16 +717,18 @@ GUARDS_CORE: tuple[Guard, ...] = (
         "economy.core",
         ("crates/economy-trade/src/expedition_tests/clock.rs",),
     ),
-    # CK-913, CK-917: the tests of `ck-economy` that run whole days compile the step of `ck-economy-world`, and the trade that it calls, by
-    # path until they move out.
-    Guard(
-        "crates/economy/src/lib.rs",
-        "economy.core",
-        (
-            "crates/economy-trade/src/",
-            "crates/economy-world/src/step.rs",
-            "crates/economy-switching/src",
-        ),
+    # CK-925: the monthly pause of a wright's workshop, and the comfort that a job takes off a home, start from the shipped rules.
+    *(
+        Guard(
+            f"crates/economy-world/tests/{topic}.rs",
+            "economy.core",
+            ("assets/game/economy.toml",),
+        )
+        for topic in (
+            "planner_pause",
+            "seal_trade_cross/household_and_liquidation/fuel_comfort",
+            "seal_trade_cross/market/funding",
+        )
     ),
     # CK-915: the planner's tests of whole days share the builders and looks of its unit tests.
     Guard(

@@ -2,50 +2,12 @@
 
 use super::*;
 use crate::contracts::{EstateHold, PlaceEstateLocks};
-use crate::food_plan::reader_tests::{Case, case, waits};
+pub(crate) use crate::fixtures::food_homes::{Case, HOME, SELLER, barter, lacks};
 use crate::food_plan::{GrainPlace, kept_at, tests::OAT_MEAL};
 use crate::market::{MarketFill, run_noon_market_traced};
 
 /// What a deal brings and how much of it, and what is paid.
 type Deal = (String, u64, Vec<(String, u64)>);
-
-pub(crate) const HOME: usize = 0;
-pub(crate) const SELLER: usize = 1;
-
-/// A home with so many oats and nothing else, 21 days before the harvest month is over, so that a bushel a day is its last resort. The second
-/// home has eaten for a year, has bags of meal to sell, and a job of it lacks `wanted` oats. A bag is a day's food. By what each side lacks and
-/// has to spare, a bushel is worth 100 to the second home and a bag costs 26.
-pub(crate) fn barter(pops: usize, oats: u64, bags: u64, wanted: u64) -> Case {
-    let mut case = case(pops, 9, 10);
-    for diet in case.rules.diet_profiles.values_mut() {
-        *diet = BTreeMap::from([(OAT_MEAL.to_owned(), 1000)]);
-    }
-    capacity(&mut case.rules, &mut case.place, HOME, 1_000_000_000);
-    // Budgets count by the base prices: 13 bushels and 50 bags are both worth 1,300.
-    case.rules.goods[case.oats].base_price = 100;
-    case.rules.goods[case.meal].base_price = 26;
-    case.rules.goods[case.meal].pop_limit_milli = 1_000_000;
-    case.rules.goods[case.meal].stacked_outside = true;
-    case.rules = case.rules.clone();
-    case.place.prices_milli[case.oats] = 66_667;
-    case.place.prices_milli[case.meal] = 52_000;
-    case.place.pops[HOME].stock[case.oats] = oats;
-    case.place.pops[SELLER].stock[case.meal] = bags;
-    // Money for all its orders, in a good that nobody wants.
-    case.place.pops[SELLER].stock[good(&case.rules, "wool")] = 500;
-    for pop in 1..pops {
-        case.feed(pop, 400);
-    }
-    lacks(&mut case, SELLER, "oats", wanted);
-    case
-}
-
-/// A job of this home lacks so many units.
-fn lacks(case: &mut Case, pop: usize, id: &str, units: u64) {
-    let at = good(&case.rules, id);
-    waits(&case.rules, &mut case.place, at, units);
-    case.place.trade.jobs.last_mut().unwrap().pop = u32::try_from(pop).unwrap();
-}
 
 /// What each deal of the noon brings and is paid with, by the ids of the goods.
 fn deals(case: &mut Case, locks: Option<&[PlaceEstateLocks]>) -> Vec<Deal> {

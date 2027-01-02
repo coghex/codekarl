@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::Rules;
-use crate::TradeOrders as _;
+use crate::fixtures::food_records::{DAY, months, record};
 use crate::food_energy::{
     FoodEnergyRules, YearFood, food_target, requested_intake, sustainability,
 };
@@ -13,30 +13,8 @@ use crate::food_plan::{
 };
 use ck_sim::exact_ratio::ExactRatio;
 
-/// A day of a household's burn, in kcal.
-const DAY: u64 = 1_000;
-
 fn day(year: u16, month: u8, day: u8) -> CalendarDay {
     CalendarDay { year, month, day }
-}
-
-/// A record in this month whose year brought these days of burn, by month, on the first days and on the other days. `so_far` of the
-/// month in progress have come on its other days.
-fn record(month: u8, first: [u64; 12], other: [u64; 12], so_far: u64) -> FoodHistory {
-    let kcal = |days: [u64; 12]| days.map(|days| days * DAY);
-    let year = YearFood {
-        first: kcal(first),
-        other: kcal(other),
-        so_far: so_far * DAY,
-    };
-    FoodHistory::of_year(&year, month).unwrap()
-}
-
-/// `each` in every month but this one, which has `there`.
-fn months(each: u64, month: usize, there: u64) -> [u64; 12] {
-    let mut months = [each; 12];
-    months[month - 1] = there;
-    months
 }
 
 fn plan(
@@ -226,52 +204,6 @@ fn a_cargo_feeds_no_day_before_it_comes() {
     assert_eq!(first.points.len(), MONTH_ENDS);
     assert_eq!(first.points[0].cargo, 0);
     assert_eq!(first.points[1].cargo, i128::from(100 * DAY));
-}
-
-/// A trip home with iron, or with nothing, gives a household no day to look to (CK-786).
-#[test]
-fn a_load_without_food_leaves_the_plan_as_it_is() {
-    use crate::expedition_tests::{at, hours, the_plan, tick, two_places};
-    let mut rules = crate::fixtures::herd_rules();
-    let mut state = two_places(&mut rules);
-    let of = |id: &str| crate::fixtures::good(&rules, id);
-    let mut wanted = the_plan(&rules, 6, 60);
-    wanted.wanted[of("white_fish")] = 4;
-    state
-        .order_trade(&rules, 0, 0, wanted, hours(at(10, 5)))
-        .unwrap();
-    for hour in 5..=12 {
-        tick(&rules, &mut state, at(10, hour));
-    }
-    // The first of October after the payday: half a day's food at home, a day's food on every other day of the month, and enough after it.
-    let place = &mut state.places[0];
-    place.now = ck_sim::GameTime::from_date(at(1, 13)).unwrap();
-    let mut received = record(9, months(100, 10, 0), months(0, 10, 30), 0);
-    received.advance_month();
-    place.pops[0].consumption.food_history = received;
-    place.pops[0].consumption.food_out_history = FoodHistory::default();
-    let ahead = |load: Option<(&str, u64)>| {
-        let mut place = state.places[0].clone();
-        assert_eq!(place.trade.expeditions.len(), 1);
-        let cargo = &mut place.trade.expeditions[0].cargo;
-        cargo.fill(0);
-        match load {
-            Some((id, units)) => cargo[of(id)] = units,
-            None => place.trade.expeditions.clear(),
-        }
-        FoodAhead::of(&rules, &place, 0).unwrap()
-    };
-    let figure = |ahead: &FoodAhead| {
-        let point = ahead.leanest(u128::from(DAY / 2)).unwrap();
-        (point.food, point.days)
-    };
-    let alone = ahead(None);
-    assert_eq!(figure(&alone), (30_500, 31));
-    assert_eq!(ahead(Some(("wrought_iron", 5))), alone);
-    assert_eq!(ahead(Some(("wrought_iron", 0))), alone);
-    // The same trip with fish comes on the third day, and until then the home must do with what is there.
-    let fish = ahead(Some(("white_fish", 5)));
-    assert_eq!(figure(&fish), (2500, 3));
 }
 
 #[test]

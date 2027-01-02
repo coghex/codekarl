@@ -1,39 +1,17 @@
 //! CK-790 at the end of the noon market: what a building that looks today may count on buying.
 
-use super::ck762_fuel_sale_tests::merchant;
-use super::ck789_input_tests::{Dairy, dairy};
+use super::ck789_input_tests::{Dairy, SALT, dairy};
 use super::*;
 use crate::Date;
-use crate::budget::HandedOn;
+use crate::fixtures::dairy::worth;
+use crate::market::testing::{leave, of_salt};
 use crate::swap_tests::{add_building, own};
-
-const SALT: &str = "sea_salt";
-
-/// Leaves the farm's payer this much for a food nobody sells, and for the later steps.
-fn leave(dairy: &Dairy, group: &mut GroupMarket<'_>, food: &str, redirect: u128, later: u128) {
-    let food = good(&dairy.rules, food);
-    group.days[0].book.handed_on[PEASANT] = HandedOn {
-        redirect: BTreeMap::from([(food, redirect)]),
-        later,
-    };
-}
-
-/// The price of so many pounds of salt.
-fn worth(dairy: &Dairy, units: u128) -> u128 {
-    units * u128::from(dairy.rules.goods[good(&dairy.rules, SALT)].base_price) * 1000
-}
 
 /// The dairy's lot of salt in this noon, with money for `pounds` of it left of the cheese nobody sells.
 fn lot(dairy: &Dairy, places: &[PlaceState], pounds: u128) -> u64 {
     let mut group = dairy.noon("cow_cheese", 1, places);
     leave(dairy, &mut group, "cow_cheese", worth(dairy, pounds), 0);
     of_salt(dairy, &group)
-}
-
-fn of_salt(dairy: &Dairy, group: &GroupMarket<'_>) -> u64 {
-    let lots = group.lots_for(0, dairy.farm).unwrap();
-    let salt = good(&dairy.rules, SALT);
-    lots.get(&salt).copied().unwrap_or(0)
 }
 
 /// Three places in a row, with these pounds of salt for sale: place, seller and pounds.
@@ -104,40 +82,6 @@ fn ck790_the_farms_own_store_is_no_offer_to_it() {
     assert_eq!(of_the_payer(&place), 200);
     spare(&dairy.rules, &mut place, CLERGY, SALT, 50);
     assert_eq!(lot(&dairy, &[place], 9600), 150);
-}
-
-#[test]
-fn ck790_what_was_sold_is_gone_and_a_visitors_goods_count() {
-    let dairy = dairy();
-    let salt = good(&dairy.rules, SALT);
-    let mut place = dairy.place.clone();
-    spare(&dairy.rules, &mut place, CLERGY, SALT, 1);
-    want(&dairy.rules, &mut place, CLERGY, "herbs", 300);
-    spare(&dairy.rules, &mut place, PEASANT, "herbs", 200);
-    let mut group = dairy.noon("cow_cheese", 1, &[place]);
-    let money = worth(&dairy, 9600);
-    leave(&dairy, &mut group, "cow_cheese", money, 0);
-    assert_eq!(of_salt(&dairy, &group), 1);
-    group.run().unwrap();
-    assert_eq!(group.places[0].buildings[dairy.farm].stock[salt], 1);
-    leave(&dairy, &mut group, "cow_cheese", money, 0);
-    assert_eq!(of_salt(&dairy, &group), 0);
-
-    let mut visit = merchant(&dairy.rules);
-    visit.cargo.fill(0);
-    visit.cargo[salt] = 200;
-    let day = PlaceDay::new_with(
-        &dairy.rules,
-        &dairy.place,
-        &dairy.place.prices_milli,
-        vec![visit],
-    )
-    .unwrap();
-    let places = vec![dairy.place.clone()];
-    let mut group = GroupMarket::new(&dairy.rules, 0, &[0], places, vec![day], vec![vec![false]]);
-    group.share_out_again().unwrap();
-    leave(&dairy, &mut group, "cow_cheese", money, 0);
-    assert_eq!(of_salt(&dairy, &group), 200);
 }
 
 #[test]

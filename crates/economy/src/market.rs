@@ -37,14 +37,16 @@ pub(crate) use own_supply::supply_own_buildings;
 pub(crate) mod own_workshops;
 pub(crate) mod prices_and_days;
 mod repair_orders;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub(crate) mod testing;
 
 use digging::DigDay;
 use digging::PlaceDigging;
 use group_dispatch_and_finishing::GroupInput;
 use group_dispatch_and_finishing::GroupOutcome;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) use group_dispatch_and_finishing::can_stay;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) use group_dispatch_and_finishing::finish_place_visitors;
 use group_dispatch_and_finishing::finish_place_visitors_with_mode;
 #[cfg(test)]
@@ -61,7 +63,7 @@ pub(crate) use opening_and_dispatch::run_noon_market;
 #[cfg(test)]
 pub(crate) use opening_and_dispatch::run_noon_market_traced;
 pub use opening_and_dispatch::run_opening_market;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) use opening_and_dispatch::stage_visits;
 
 use prices_and_days::Bid;
