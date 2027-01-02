@@ -20,13 +20,14 @@ pub(crate) mod short;
 pub(crate) mod tests;
 pub(crate) mod work;
 
-pub(crate) use alms::AlmsDay;
+pub use alms::AlmsDay;
 #[cfg(test)]
 pub(crate) use hold::{Lot, Wear};
 pub use home::HomePlan;
 #[cfg(test)]
 pub(crate) use home::kept_at;
-pub(crate) use home::{Kept, keep_grain, kept_after, kept_with, line, rate_in};
+pub use home::rate_in;
+pub(crate) use home::{Kept, keep_grain, kept_after, kept_with, line};
 pub(crate) use short::{
     FOOD_DAYS_KEPT, food_and_line, short_of_food, short_of_food_at_with_deductions,
     short_of_food_with,

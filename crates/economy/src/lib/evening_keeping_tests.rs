@@ -1,6 +1,7 @@
 //! Keeping work after supper (CK-792): what noon leaves to it, what it works on, and that it stands or falls with the meal.
 
 use super::*;
+pub(crate) use crate::fixtures::evening_keeping::{farm, method, rules};
 use crate::{EconomyState, contracts::ContractBook, fixtures, swap_tests, tests};
 use std::collections::BTreeMap;
 
@@ -16,55 +17,6 @@ fn at(day: u8, hour: u8) -> Date {
         day,
         hour,
     }
-}
-
-/// Everyone eats oats and lacks nothing by it, so that no home takes fresh food before the keeping work, and the first method of a farm yields a year of `raw`.
-pub(crate) fn rules(raw: &str, a_year: u64) -> Rules {
-    let mut rules = fixtures::rules();
-    tests::flatten_pasture(&mut rules);
-    for profile in rules.diet_profiles.values_mut() {
-        *profile = BTreeMap::from([("oats".into(), 1000)]);
-    }
-    fixtures::enrich(&mut rules, "oats");
-    let method = method(&rules, "mixed_farming");
-    let farm = rules.buildings.iter_mut().find(|kind| kind.id == "farm");
-    let method = &mut farm.unwrap().methods[method];
-    method.producer = Some("peasant_labour".into());
-    method.annual_output = BTreeMap::from([(raw.into(), a_year)]);
-    method.made_by.clear();
-    method.byproducts.clear();
-    method.weight_byproducts.clear();
-    rules
-}
-
-fn method(rules: &Rules, id: &str) -> usize {
-    let farm = rules.buildings.iter().find(|kind| kind.id == "farm");
-    let mut methods = farm.unwrap().methods.iter();
-    methods.position(|method| method.id == id).unwrap()
-}
-
-pub(crate) fn farm(
-    rules: &Rules,
-    levels: &[(&str, u32)],
-    hands: u64,
-    stock: &[(&str, u64)],
-) -> PlaceState {
-    let mut place = fixtures::place(rules, 1);
-    // Enough for three months, so that the home does not draw the farm's fresh food for its store.
-    place.pops[0].stock[fixtures::good(rules, "oats")] = 5000;
-    let farm = swap_tests::add_building(rules, &mut place, "farm", 1);
-    swap_tests::own(&mut place, farm, 0, hands);
-    let building = &mut place.buildings[farm];
-    building.method_levels.fill(0);
-    for &(id, count) in levels {
-        building.method_levels[method(rules, id)] = count;
-    }
-    tests::sync_levels(rules, building);
-    for &(id, units) in stock {
-        building.stock[fixtures::good(rules, id)] = units;
-    }
-    tests::prepare_test_people(&mut place);
-    place
 }
 
 const STORES: [(&str, u64); 2] = [("sea_salt", 50), ("hardwood", 20)];

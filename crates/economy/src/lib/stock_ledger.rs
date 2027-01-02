@@ -105,7 +105,8 @@ pub fn total_herds(place: &PlaceState, species_count: usize) -> Result<Vec<u64>,
 
 /// `floor(a * b / c)` exactly, or `None` when `c` is zero or the quotient does not fit `u128`.
 /// The product is formed in 256 bits when it does not fit 128, so it cannot overflow or round.
-pub(super) fn mul_div_floor(a: u128, b: u128, c: u128) -> Option<u128> {
+#[must_use]
+pub fn mul_div_floor(a: u128, b: u128, c: u128) -> Option<u128> {
     if c == 0 {
         return None;
     }

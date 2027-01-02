@@ -9,7 +9,7 @@ mod tests;
 
 /// What a household takes from under one limit of a draw. Draws under the same limit share one count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum TurnPool {
+pub enum TurnPool {
     /// A good's free stock: neither locked nor kept back by the building.
     Free(usize),
     /// A good's stock set aside for work, without a workshop's month.
@@ -26,7 +26,7 @@ pub(crate) enum TurnPool {
 
 /// A household's place in one pass over the households, and what it has taken in it. It lives for that turn and is never saved.
 #[derive(Debug, Default)]
-pub(crate) struct OwnerTurn<'a> {
+pub struct OwnerTurn<'a> {
     /// The household whose turn it is, and the households the pass goes past without a turn. `None` outside a pass.
     pass: Option<(usize, &'a [bool])>,
     taken: BTreeMap<(usize, TurnPool), u64>,
@@ -40,7 +40,8 @@ pub struct TestOwnerTurn<'a>(pub(crate) OwnerTurn<'a>);
 
 impl<'a> OwnerTurn<'a> {
     /// A turn of the household `pop` in a pass that goes past the households marked in `passed_over`.
-    pub(crate) fn of(pop: usize, passed_over: &'a [bool]) -> Self {
+    #[must_use]
+    pub fn of(pop: usize, passed_over: &'a [bool]) -> Self {
         Self {
             pass: Some((pop, passed_over)),
             taken: BTreeMap::new(),
@@ -62,13 +63,15 @@ impl<'a> OwnerTurn<'a> {
     }
 
     /// A draw outside any pass, which this rule does not limit.
-    pub(crate) fn outside() -> Self {
+    #[must_use]
+    pub fn outside() -> Self {
         Self::default()
     }
 
     /// How many more of the `there` units the household may take now: its share of what was there when its turn began among the owners
     /// whose turn has not come, to the nearest unit and a half up, less what it has taken since.
-    pub(crate) fn most(&self, shares: &[u64], building: usize, pool: TurnPool, there: u64) -> u64 {
+    #[must_use]
+    pub fn most(&self, shares: &[u64], building: usize, pool: TurnPool, there: u64) -> u64 {
         let Some((pop, passed_over)) = self.pass else {
             return there;
         };
@@ -96,7 +99,7 @@ impl<'a> OwnerTurn<'a> {
     }
 
     /// Counts what the household really took.
-    pub(crate) fn took(&mut self, building: usize, pool: TurnPool, units: u64) {
+    pub fn took(&mut self, building: usize, pool: TurnPool, units: u64) {
         if let (Some((pop, _)), TurnPool::Free(good), Some(rights)) =
             (self.pass, pool, &mut self.rights)
         {
@@ -113,7 +116,7 @@ impl<'a> OwnerTurn<'a> {
 /// Unlike a turn, it keeps a home's part for it while the others eat: what a home leaves is there when it comes again, and nobody else takes
 /// it.
 #[derive(Debug)]
-pub(crate) struct FreshRights {
+pub struct FreshRights {
     /// Which goods are fresh food.
     fresh: Vec<bool>,
     /// By building and good, the units each household may still take.
@@ -121,7 +124,9 @@ pub(crate) struct FreshRights {
 }
 
 impl FreshRights {
-    pub(crate) fn new(foods: &Foods) -> Self {
+    /// The rights to these fresh foods, with nothing opened yet.
+    #[must_use]
+    pub fn new(foods: &Foods) -> Self {
         Self {
             fresh: foods.are_fresh().to_vec(),
             open: BTreeMap::new(),
@@ -137,18 +142,23 @@ impl FreshRights {
     }
 
     /// The rights of a building's owners' homes in the food that keeps which it has set aside for its recipes (CK-795).
-    pub(crate) fn of_recipes(goods: usize) -> Self {
+    #[must_use]
+    pub fn of_recipes(goods: usize) -> Self {
         Self::of_workers(goods)
     }
 
     /// Whether what a home takes of a good goes by these rights.
-    pub(crate) fn hold(&self, good: usize) -> bool {
+    #[must_use]
+    pub fn hold(&self, good: usize) -> bool {
         self.fresh[good]
     }
 
     /// Divides `units` that a store holds free among the households by their shares, the odd units by the largest remainder and to the
     /// earlier household where two are equal. A household that does not eat has no share here.
-    pub(crate) fn divide(
+    ///
+    /// # Errors
+    /// Returns an error when the parts cannot be worked out.
+    pub fn divide(
         &mut self,
         building: usize,
         good: usize,
@@ -170,7 +180,8 @@ impl FreshRights {
     }
 
     /// How many of the `there` units the household may still take.
-    pub(crate) fn most(&self, pop: usize, building: usize, good: usize, there: u64) -> u64 {
+    #[must_use]
+    pub fn most(&self, pop: usize, building: usize, good: usize, there: u64) -> u64 {
         self.open
             .get(&(building, good))
             .and_then(|row| row.get(pop))
@@ -178,7 +189,7 @@ impl FreshRights {
     }
 
     /// Counts what the household really took.
-    pub(crate) fn took(&mut self, pop: usize, building: usize, good: usize, units: u64) {
+    pub fn took(&mut self, pop: usize, building: usize, good: usize, units: u64) {
         if let Some(open) = self
             .open
             .get_mut(&(building, good))
@@ -189,18 +200,17 @@ impl FreshRights {
     }
 
     /// The stores and the foods in which rights are open, as pairs of a building and a good.
-    pub(crate) fn stores(&self) -> Vec<(usize, usize)> {
+    #[must_use]
+    pub fn stores(&self) -> Vec<(usize, usize)> {
         self.open.keys().copied().collect()
     }
 
     /// Where a store holds less of a food than the rights still open in it, divides the `there` units that are left among them by those
     /// rights.
-    pub(crate) fn fit(
-        &mut self,
-        building: usize,
-        good: usize,
-        there: u64,
-    ) -> Result<(), DataError> {
+    ///
+    /// # Errors
+    /// Returns an error when the parts cannot be worked out.
+    pub fn fit(&mut self, building: usize, good: usize, there: u64) -> Result<(), DataError> {
         if let Some(row) = self.open.get_mut(&(building, good)) {
             let open = row.iter().map(|&units| u128::from(units)).sum::<u128>();
             if open > there.into() {

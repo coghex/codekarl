@@ -14,6 +14,14 @@ pub use ck_economy_switching::switching;
 use ck_economy_trade::internal as trade_step;
 pub use ck_economy_trade::*;
 
+/// The replay of the year before the start: what it hands over, and the report on it. The application uses these names.
+pub mod opening_replay {
+    pub use ck_economy_opening_replay::{
+        FoodReadiness, FuelCause, FuelReadiness, OPENING_STOCKS_RULE_VERSION, PlaceLedger,
+        ProductionReadiness, ReadinessReport, StageAHandoff, StageAPlace, readiness_report,
+    };
+}
+
 #[cfg(any(test, feature = "test-fixtures"))]
 #[doc(hidden)]
 pub mod fixtures;

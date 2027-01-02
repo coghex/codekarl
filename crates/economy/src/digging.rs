@@ -150,12 +150,16 @@ impl DugGround {
 }
 
 /// Units of the dug good at `index` of the rules' list that were dug at a place in `year`.
-pub(crate) fn dug_in_year(ground: &[DugGround], index: usize, year: u16) -> u64 {
+#[must_use]
+pub fn dug_in_year(ground: &[DugGround], index: usize, year: u16) -> u64 {
     ground.get(index).map_or(0, |count| count.used(year))
 }
 
 /// Adds units dug in `year` to a place's count, which is empty until something is dug there.
-pub(crate) fn add_dug(
+///
+/// # Errors
+/// Returns an error when the units overflow.
+pub fn add_dug(
     rules: &Rules,
     ground: &mut Vec<DugGround>,
     index: usize,
@@ -172,14 +176,20 @@ pub(crate) fn add_dug(
 }
 
 /// Worker-days that `units` of one good cost one building in one day, rounded up. A further pick costs the difference.
-pub(crate) fn charge(units: u64, rate: u64) -> Result<u64, DataError> {
+///
+/// # Errors
+/// Returns an error when the days overflow.
+pub fn charge(units: u64, rate: u64) -> Result<u64, DataError> {
     let days = (u128::from(units) * u128::from(DAY)).div_ceil(u128::from(rate));
     u64::try_from(days).map_err(|_| missing_data("digging.charge".into(), "days overflow"))
 }
 
 /// The most units one pick may be: what is asked, what the ground still allows, and what fits both in the allowance and in the days
 /// still open, after `dug_today` units of the good by the same building.
-pub(crate) fn most_units(
+///
+/// # Errors
+/// Returns an error when the days overflow.
+pub fn most_units(
     rate: u64,
     dug_today: u64,
     asked: u64,
@@ -196,7 +206,8 @@ pub(crate) fn most_units(
 }
 
 /// Units of a good a place may dig from its own ground in one year.
-pub(crate) fn ground_limit(dug: &DugGood, land: &LandCounts) -> u64 {
+#[must_use]
+pub fn ground_limit(dug: &DugGood, land: &LandCounts) -> u64 {
     let ground = land.material_pm.get(&dug.material).copied().unwrap_or(0);
     let units = u128::from(dug.annual_output) * u128::from(ground)
         / (u128::from(dug.cells_per_level) * 1000);
@@ -204,7 +215,8 @@ pub(crate) fn ground_limit(dug: &DugGood, land: &LandCounts) -> u64 {
 }
 
 /// Whether a dug good's season is open in `month`, 1 to 12.
-pub(crate) fn month_open(rules: &Rules, good: usize, month: u8) -> bool {
+#[must_use]
+pub fn month_open(rules: &Rules, good: usize, month: u8) -> bool {
     rules
         .seasons
         .get(&rules.goods[good].id)
@@ -213,7 +225,10 @@ pub(crate) fn month_open(rules: &Rules, good: usize, month: u8) -> bool {
 }
 
 /// Whether two buildings of a place have the same owners in the same shares. Buildings nobody owns have none in common.
-pub(crate) fn same_owners(place: &PlaceState, a: usize, b: usize) -> Result<bool, DataError> {
+///
+/// # Errors
+/// Returns an error when the owners of a building cannot be read.
+pub fn same_owners(place: &PlaceState, a: usize, b: usize) -> Result<bool, DataError> {
     let (a, _) = crate::owner_shares_readonly(place, a)?;
     let (b, _) = crate::owner_shares_readonly(place, b)?;
     let sum = |shares: &[u64]| shares.iter().copied().map(u128::from).sum::<u128>();

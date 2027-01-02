@@ -21,9 +21,10 @@ mod stores;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub(crate) use offer::{Eater, Home};
+pub use offer::{Eater, Home};
 use ration::Worth;
-pub(crate) use stores::{Reserved, any, live_free, reserve, take_free};
+pub(crate) use stores::{Reserved, live_free, take_free};
+pub use stores::{any, reserve};
 
 /// The class of the goods that animals eat.
 const CLASS: &str = "animal_feed";
@@ -298,7 +299,10 @@ impl OpenFeed {
     }
 
     /// The loss of one day, by the daily loss of each good in millionths.
-    pub(crate) fn spoil(
+    ///
+    /// # Errors
+    /// Returns an error for a good without a valid loss or an overflow.
+    pub fn spoil(
         &mut self,
         rate: impl Fn(usize) -> Result<u32, DataError>,
     ) -> Result<(), DataError> {
@@ -345,7 +349,10 @@ impl OpenFeed {
 }
 
 /// A day's loss of the opened feed of a building, whoever it belongs to.
-pub(crate) fn spoil_all(
+///
+/// # Errors
+/// Returns an error for a good without a valid loss or an overflow.
+pub fn spoil_all(
     feeds: &mut OpenHere,
     rate: impl Fn(usize) -> Result<u32, DataError>,
 ) -> Result<(), DataError> {
@@ -480,7 +487,7 @@ pub(crate) fn left_of(
 }
 
 /// The noon is over: the next day divides what there is anew.
-pub(crate) fn forget(place: &mut crate::PlaceState) {
+pub fn forget(place: &mut crate::PlaceState) {
     for building in &mut place.buildings {
         building.recipe_state.fed_units.clear();
     }

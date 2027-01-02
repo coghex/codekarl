@@ -5,11 +5,15 @@ use super::{
     Rules, bigint, daily_production, derive_level_sums, land_claims, recipe, seasonal_accounts,
 };
 
+/// Check that the recipe records of a building fit its methods and the rules.
+///
+/// # Errors
+/// Returns what does not fit, with `name` before it.
 #[expect(
     clippy::too_many_lines,
     reason = "This operation validates or settles its related holdings together. "
 )]
-pub(super) fn check_recipe_state(
+pub fn check_recipe_state(
     rules: &Rules,
     definition: &BuildingType,
     building: &BuildingState,

@@ -15,7 +15,7 @@ use crate::{
 
 /// What a place's homes and craft workshops share in the year before the start.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Schedule {
+pub struct Schedule {
     /// For each good, whether it is a home fuel that a craft workshop of the place uses in a recipe.
     used: Vec<bool>,
     /// For each level that makes a home fuel in a season: the season, and the heat of its yearly output in thousandths of a load.
@@ -108,7 +108,10 @@ fn needs(
 
 impl Schedule {
     /// The schedule of a place whose start is in the month `start`. Nobody moves and no level changes in the year before.
-    pub(crate) fn new(
+    ///
+    /// # Errors
+    /// Returns an error for invalid rules, levels or ground.
+    pub fn new(
         rules: &Rules,
         place: &PlaceState,
         land: &LandCounts,
@@ -169,7 +172,10 @@ impl Schedule {
     }
 
     /// Whether a lot of `good` that `building` cut on this day goes by the schedule, even if that gives the homes nothing.
-    pub(crate) fn applies(
+    ///
+    /// # Errors
+    /// Returns an error when the season of the good cannot be worked out.
+    pub fn applies(
         &self,
         rules: &Rules,
         day: &SurplusDay<'_>,
@@ -181,7 +187,10 @@ impl Schedule {
 
     /// How many of a lot of `good`, which `building` cut or dug and cannot keep, each home takes before the workshops of its place: by
     /// the rounds of `day`, up to what brings the home back on schedule.
-    pub(crate) fn shares(
+    ///
+    /// # Errors
+    /// Returns an error for stock that does not fit the goods, an unknown season or an overflow.
+    pub fn shares(
         &self,
         rules: &Rules,
         day: &SurplusDay<'_>,

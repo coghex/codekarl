@@ -167,7 +167,10 @@ pub fn receive_building_with_caps(
 }
 
 /// How many of the `offered` units a building that is not a storehouse would take now.
-pub(super) fn building_room(
+///
+/// # Errors
+/// Returns an error for a building or stock that does not fit the rules.
+pub fn building_room(
     rules: &Rules,
     building: &BuildingState,
     good_index: usize,
@@ -494,13 +497,18 @@ pub fn receive_own_make_with_caps(
 /// Today's projected physical holdings. Personal accounts stay borrowed from
 /// the original building; only communal stock receives the day's receipts.
 pub struct ProjectedStock {
-    pub(super) stock: Vec<u64>,
-    pub(super) communal: Option<Vec<u64>>,
+    /// What lies in the building, by good.
+    pub stock: Vec<u64>,
+    /// What lies on a storehouse's common account, by good. None for another building.
+    pub communal: Option<Vec<u64>>,
 }
 
 impl ProjectedStock {
     /// Takes units out of the physical stock, by good. The tables of whose they are stay as they were: only the room is asked for.
-    pub(super) fn take_out(&mut self, units: &[u64]) -> Result<(), DataError> {
+    ///
+    /// # Errors
+    /// Returns an error when more is taken out than is there.
+    pub fn take_out(&mut self, units: &[u64]) -> Result<(), DataError> {
         for (held, units) in self.stock.iter_mut().zip(units) {
             *held = held.checked_sub(*units).ok_or_else(|| {
                 missing_data("building.stock".into(), "more is opened than is there")
@@ -612,7 +620,11 @@ pub fn storehouse_physical_stock_checked(
     storehouse_stock_with_communal(rules, accounts, &accounts.communal)
 }
 
-pub(super) fn storehouse_stock_with_communal(
+/// What lies in a storehouse over all its accounts, with this stock in place of the common one.
+///
+/// # Errors
+/// Returns an error when an account does not fit the goods or a sum overflows.
+pub fn storehouse_stock_with_communal(
     rules: &Rules,
     accounts: &StorehouseAccounts,
     communal: &[u64],

@@ -69,27 +69,6 @@ pub use crate::market::prices_and_days::MarketFill;
 pub use crate::market::prices_and_days::ParticipantKind;
 pub use crate::named_population::select_provisional_release;
 pub use crate::opening_recipes::project_herds;
-pub use crate::opening_replay::OPENING_STOCKS_RULE_VERSION;
-pub use crate::opening_replay::PlaceLedger;
-pub use crate::opening_replay::ReplayEnd;
-pub use crate::opening_replay::caps::BuildingCapSource;
-pub use crate::opening_replay::caps::BuildingCaps;
-pub use crate::opening_replay::caps::CapTable;
-pub use crate::opening_replay::consumption::Households;
-pub use crate::opening_replay::error;
-pub use crate::opening_replay::food_made::FoodMade;
-pub use crate::opening_replay::food_pay::FoodPay;
-pub use crate::opening_replay::production::Production;
-pub use crate::opening_replay::protection::household::Household;
-pub use crate::opening_replay::receipts::Receipts;
-pub use crate::opening_replay::recipes::household_need;
-pub use crate::opening_replay::replay_place;
-pub use crate::opening_replay::replay_place_inner;
-pub use crate::opening_replay::stage_a::carry_goods;
-pub use crate::opening_replay::stage_a::export_surplus;
-pub use crate::opening_replay::stage_a::persist_balances;
-pub use crate::opening_replay::stage_a::validate_holdings;
-pub use crate::opening_replay::workers_part::WorkersPart as ReplayWorkersPart;
 pub use crate::overflow_routes::route_pop_surplus;
 pub use crate::place_deaths::remove_with_estates;
 pub use crate::recipe::monthly_projection::MonthlyRecipeProjection;
@@ -227,16 +206,6 @@ pub mod opening_hands {
     pub use crate::opening_hands::crew;
     pub use crate::opening_hands::work_output;
     pub use crate::opening_hands::working_crew;
-}
-
-/// Parts of `opening_replay`.
-pub mod opening_replay {
-    pub use crate::opening_replay::StageAInput;
-    pub use crate::opening_replay::replay_world;
-    pub use crate::opening_replay::seen_by;
-    pub use crate::opening_replay::without_pans;
-    pub use crate::opening_replay::year_before;
-    pub use crate::opening_replay::year_clip;
 }
 
 /// Parts of `ownership_shares`.

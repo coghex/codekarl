@@ -117,8 +117,6 @@ mod herd_condition {
     pub(crate) use ck_economy::internal::trade::herd_condition::{
         Group, carcasses, record_starved, validate,
     };
-    #[cfg(test)]
-    pub(crate) use ck_economy::internal::trade_tests::herd_condition::*;
 }
 /// What this crate takes of `market`: what it shows to everyone and its internal parts.
 mod market {

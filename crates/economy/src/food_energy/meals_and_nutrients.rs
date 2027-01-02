@@ -661,7 +661,8 @@ pub(super) fn prepare_meal(
 }
 
 /// The calories of each food in these rows of units.
-pub(crate) fn open_kcal(rules: &crate::Rules, open: &[(usize, Vec<u64>)]) -> Option<Vec<u128>> {
+#[must_use]
+pub fn open_kcal(rules: &crate::Rules, open: &[(usize, Vec<u64>)]) -> Option<Vec<u128>> {
     let mut kcal = vec![0_u128; rules.goods.len()];
     for (_, units) in open {
         for ((kcal, &units), good) in kcal.iter_mut().zip(units).zip(&rules.goods) {

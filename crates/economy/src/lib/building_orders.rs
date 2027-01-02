@@ -82,7 +82,10 @@ pub(crate) fn unlocked_supply_protection(
 
 /// Takes out of what a building protects the fresh food that it keeps back for its keeping recipes alone (CK-793): at a meal the homes
 /// come first, and those recipes work on what they leave.
-pub(super) fn keep_no_fresh_food_for_keeping(
+///
+/// # Errors
+/// Returns an error when the building's plan cannot be made.
+pub fn keep_no_fresh_food_for_keeping(
     rules: &Rules,
     place: &PlaceState,
     building: &BuildingState,

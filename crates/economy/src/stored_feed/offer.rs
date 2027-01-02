@@ -13,13 +13,23 @@ use crate::{DataError, Job, PlaceState, Rules, food_plan::GrainSource};
 
 /// Whose animals a group are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Home {
+pub enum Home {
     /// The herd of a building.
     Building(usize),
     /// Animals held for a job of this pop, by the order of the job.
-    Lot { job: usize, pop: usize },
+    Lot {
+        /// The place of the job among the jobs.
+        job: usize,
+        /// The pop that holds the animals.
+        pop: usize,
+    },
     /// The team of a vehicle of this pop, by the order of the vehicle (CK-882).
-    Team { vehicle: usize, pop: usize },
+    Team {
+        /// The place of the vehicle among the vehicles.
+        vehicle: usize,
+        /// The pop that holds the vehicle.
+        pop: usize,
+    },
 }
 
 impl Home {
@@ -43,12 +53,15 @@ impl Home {
 
 /// The animals of one species in one place to stand, which grazing has left hungry.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Eater {
-    pub(crate) home: Home,
-    pub(crate) species: usize,
-    pub(crate) heads: u64,
+pub struct Eater {
+    /// Whose they are.
+    pub home: Home,
+    /// Their species, by its place among the species of the rules.
+    pub species: usize,
+    /// How many they are.
+    pub heads: u64,
     /// What they have grazed, in days of one head.
-    pub(crate) grazed: ExactRatio,
+    pub grazed: ExactRatio,
 }
 
 /// Free feed of one good that lies together and belongs to one pop.

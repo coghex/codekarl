@@ -226,7 +226,10 @@ pub fn set_ways(
 }
 
 /// Works out the way of every boat of one building.
-pub(crate) fn set_ways_of(
+///
+/// # Errors
+/// Returns an error for a building or level that the rules do not have, or a way that cannot be worked out.
+pub fn set_ways_of(
     rules: &Rules,
     land: Option<&LandCounts>,
     building: &mut BuildingState,

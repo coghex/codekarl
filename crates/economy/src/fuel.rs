@@ -17,8 +17,8 @@ pub(crate) use after_homes::only_spare_fuel;
 pub(crate) use after_homes::{
     LookFuel, SpareFuel, SpareTallow, is_zero_procurement_input, is_zero_procurement_recipe_input,
 };
-pub(crate) use schedule::Schedule;
-pub(crate) use surplus::{Homes, Origin, Rounds, SurplusDay, is_home_fuel};
+pub use schedule::Schedule;
+pub use surplus::{Homes, Origin, Rounds, SurplusDay, is_home_fuel};
 
 #[inline]
 pub(crate) fn compare_effective_rate(
@@ -161,7 +161,8 @@ pub(super) fn fuel_ranking(
 
 /// Which fuels a home burns before others against the cold: ordinary fuel, then manure (CK-739), then what is also burned for light
 /// (CK-724).
-pub(super) fn heat_group(rules: &Rules, good: usize) -> usize {
+#[must_use]
+pub fn heat_group(rules: &Rules, good: usize) -> usize {
     if crate::meal_energy::burned_daily(rules, &rules.goods[good]) {
         2
     } else {
@@ -177,7 +178,8 @@ fn burning_ranking(rules: &Rules, prices: &[u64]) -> Result<Vec<usize>, DataErro
 }
 
 /// The heat of some units of a good in an extra fire. Manure keeps out cold but gives no extra comfort (CK-739).
-pub(super) fn comfort_heat(good: &crate::Good, units: u128) -> u128 {
+#[must_use]
+pub fn comfort_heat(good: &crate::Good, units: u128) -> u128 {
     if good.id == crate::manure::MANURE {
         0
     } else {
@@ -187,11 +189,10 @@ pub(super) fn comfort_heat(good: &crate::Good, units: u128) -> u128 {
 
 /// The heat that a stock can give an extra fire: that of its fuels but manure, with the hearth's, and none without a whole unit of such
 /// a fuel.
-pub(super) fn comfort_holding(
-    rules: &Rules,
-    stock: &[u64],
-    hearth: u64,
-) -> Result<u128, DataError> {
+///
+/// # Errors
+/// Returns an error when the heat overflows.
+pub fn comfort_holding(rules: &Rules, stock: &[u64], hearth: u64) -> Result<u128, DataError> {
     let overflow = || missing_data("fuel.comfort".to_owned(), "holding overflow");
     let heat = rules
         .goods
@@ -541,7 +542,10 @@ pub fn comfort_target(
 
 /// What a home sets aside for comfort of the fuel in `stock` and its hearth, when it had `set_aside` before: what it had, and the
 /// heat it holds above its year's need, up to a year's comfort and to the fuel that gives comfort.
-pub(super) fn comfort_set_aside(
+///
+/// # Errors
+/// Returns an error for stock that does not fit the goods or an overflow.
+pub fn comfort_set_aside(
     rules: &Rules,
     place: &PlaceState,
     pop: &PopState,

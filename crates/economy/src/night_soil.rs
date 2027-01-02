@@ -46,14 +46,18 @@ fn overflow() -> DataError {
 }
 
 /// The good's index and the calories for one unit, or none where homes make nothing from their meals.
-pub(crate) fn output(rules: &Rules) -> Option<(usize, u64)> {
+#[must_use]
+pub fn output(rules: &Rules) -> Option<(usize, u64)> {
     let output = rules.meal_output.as_ref()?;
     let good = rules.goods.iter().position(|good| good.id == output.good)?;
     Some((good, output.kcal_per_unit))
 }
 
 /// Adds calories to a home's remainder and takes the whole units out of it.
-pub(crate) fn whole_units(remainder: &mut u64, kcal: u64, per_unit: u64) -> Result<u64, DataError> {
+///
+/// # Errors
+/// Returns an error for a unit without calories or an overflow.
+pub fn whole_units(remainder: &mut u64, kcal: u64, per_unit: u64) -> Result<u64, DataError> {
     let (sum, per_unit) = (
         u128::from(*remainder) + u128::from(kcal),
         u128::from(per_unit),

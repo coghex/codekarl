@@ -185,9 +185,9 @@ pub struct RecipeState {
     /// Manure drying at the building (CK-739).
     pub drying: crate::manure::Drying,
     /// Light that a church has opened and its lamps have not burned (CK-801).
-    pub(crate) church_light: u64,
+    pub church_light: u64,
     /// The fresh food that the hungry ate out of the building's own store since the last pass of spoilage (CK-832).
-    pub(crate) eaten_early: spoilage::eaten_early::EatenEarly,
+    pub eaten_early: spoilage::eaten_early::EatenEarly,
     /// Opened feed, by whose it is (CK-887).
     pub open_feed: crate::stored_feed::OpenHere,
     /// What the building makes to order, and what it has begun of it (CK-877).
@@ -615,7 +615,8 @@ pub fn unclaimed(good: &Good) -> bool {
 
 /// Whether step R1 reserves for this building: one with standing level records, or a storehouse, barn or granary with levels
 /// and no records.
-pub(crate) fn keeps_a_month(building: &BuildingState) -> bool {
+#[must_use]
+pub fn keeps_a_month(building: &BuildingState) -> bool {
     !building.abandoned
         && (!building.level_records.is_empty()
             || (building.levels > 0

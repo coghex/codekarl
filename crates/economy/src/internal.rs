@@ -31,6 +31,9 @@ pub use crate::storehouse_payments::storage_keeper_claims_with_days;
 pub use crate::wage_payments::{WAGE_HISTORY_MONTHS, pay_committed_wages_with_locks};
 
 pub mod opening;
+pub mod opening_replay;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod replay_testing;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod testing;
 

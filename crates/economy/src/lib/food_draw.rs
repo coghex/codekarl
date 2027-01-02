@@ -62,7 +62,11 @@ fn pull_into_pop(
     Ok(moved)
 }
 
-pub(super) fn debit_storehouse(
+/// Take goods from the account of a pop at a storehouse, or from the common one.
+///
+/// # Errors
+/// Returns an error when the building has no such account or the account holds less.
+pub fn debit_storehouse(
     building: &mut BuildingState,
     pop_index: Option<usize>,
     good_index: usize,

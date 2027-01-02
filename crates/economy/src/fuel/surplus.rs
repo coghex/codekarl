@@ -27,18 +27,23 @@ pub enum Origin {
 /// The day of a building's output, and the place's record of its last twelve completed months, by which the homes' need from that
 /// day on is reckoned.
 #[derive(Clone, Copy)]
-pub(crate) struct SurplusDay<'a> {
-    pub(crate) origin: Origin,
-    pub(crate) date: Date,
+pub struct SurplusDay<'a> {
+    /// Where the lot came from.
+    pub origin: Origin,
+    /// The day.
+    pub date: Date,
     /// The month of the record's first entry.
-    pub(crate) anchor: u8,
-    pub(crate) degree_hours: &'a [u64],
-    pub(crate) days: &'a [u8],
+    pub anchor: u8,
+    /// The cold of each month of the record, in degree hours.
+    pub degree_hours: &'a [u64],
+    /// How many days of each month the record holds.
+    pub days: &'a [u8],
 }
 
 /// The rounds in which a lot is shared.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Rounds {
+pub enum Rounds {
+    /// Every day of the time that the lot covers.
     All,
     /// This day's, which on the last day of a month closes the month too.
     Today,
@@ -47,12 +52,13 @@ pub(crate) enum Rounds {
 }
 
 /// The homes that share a lot.
-pub(crate) struct Homes<'a> {
-    pub(crate) pops: &'a [PopState],
+pub struct Homes<'a> {
+    /// The homes.
+    pub pops: &'a [PopState],
     /// What each holds, with anything already on its way to it.
-    pub(crate) stocks: Vec<Vec<u64>>,
+    pub stocks: Vec<Vec<u64>>,
     /// Each home's share of the building that made the lot.
-    pub(crate) owners: &'a [u64],
+    pub owners: &'a [u64],
 }
 
 fn fail(problem: &str) -> DataError {
@@ -60,6 +66,7 @@ fn fail(problem: &str) -> DataError {
 }
 
 /// Whether the homes burn a good for its heat and it is kept for nothing else: wood, turf and dried manure, but not tallow.
+#[inline]
 #[must_use]
 pub fn is_home_fuel(good: &Good) -> bool {
     good.category == "fuel" && good.category_supplied("fuel", 1) > 0
@@ -168,7 +175,10 @@ impl SurplusDay<'_> {
     }
 
     /// The same in some of the rounds only.
-    pub(crate) fn shares_in(
+    ///
+    /// # Errors
+    /// Returns an error when the needs of the homes or the shares cannot be worked out.
+    pub fn shares_in(
         &self,
         rounds: Rounds,
         rules: &Rules,
@@ -207,7 +217,10 @@ impl SurplusDay<'_> {
     }
 
     /// What each home needs to the end of the last round in which a surplus of `good` at `building` is shared.
-    pub(crate) fn last_round(
+    ///
+    /// # Errors
+    /// Returns an error when the needs of the homes cannot be worked out.
+    pub fn last_round(
         &self,
         rules: &Rules,
         building: &BuildingState,

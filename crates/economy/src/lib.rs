@@ -80,7 +80,6 @@ mod manure;
 pub(crate) mod market;
 mod night_soil;
 mod opening_recipes;
-pub mod opening_replay;
 pub mod ore_claims;
 pub mod peoples;
 pub mod personality;
@@ -640,8 +639,9 @@ use movement_assets::transfer_wage_claims;
 pub use named_population::HeadUndo;
 pub use named_population::MoveUndo;
 
+#[cfg(any(test, feature = "test-fixtures"))]
+use overflow_routes::Rooms;
 use overflow_routes::alms_order;
-use overflow_routes::open_to_surplus;
 use overflow_routes::place_surplus;
 use overflow_routes::resolve_all_shares;
 pub(crate) use overflow_routes::room_past_store;
@@ -652,7 +652,7 @@ use overflow_routes::route_pop_surplus;
 use overflow_routes::route_pop_surplus_aged;
 use overflow_routes::route_pop_surplus_excluding;
 use overflow_routes::storehouse_accounts;
-use overflow_routes::{Landing, LiveSurplus, Reach, Reckoned, Rooms, Route, Surplus, give_away};
+use overflow_routes::{Landing, LiveSurplus, Reach, Route, Surplus, give_away};
 use overflow_routes::{needs_draw_order, storehouses};
 
 use overflow_settlement::receive_goods;
@@ -798,10 +798,7 @@ pub(crate) use staffed_production::{
 
 #[cfg(test)]
 use start_formulas::starting_method_output;
-use start_formulas::{
-    burns_only_fuel, food_shares, fuel_credit, herd_draw, makes_clothing,
-    opening_output_for_records,
-};
+use start_formulas::{fuel_credit, herd_draw, opening_output_for_records};
 
 pub(crate) use stock_ledger::GoodsMovements;
 use stock_ledger::add_daily_good;
@@ -820,11 +817,9 @@ use stock_receipts::pop_occupied_stock;
 use stock_receipts::pop_store_accepts;
 use stock_receipts::pop_store_limits;
 use stock_receipts::receive_building;
-use stock_receipts::receive_building_with_caps;
 use stock_receipts::receive_own_make_with_caps;
 use stock_receipts::receive_pop;
 use stock_receipts::receive_storehouse;
-use stock_receipts::receive_storehouse_with_caps;
 use stock_receipts::storehouse_physical_stock_checked;
 
 use storage_capacity::building_good_cap;
@@ -832,10 +827,8 @@ use storage_capacity::building_good_cap_with_caps;
 use storage_capacity::building_target_cap;
 #[cfg(test)]
 use storage_capacity::empty_storehouse_accounts;
-use storage_capacity::kept_capacity_ml;
 use storage_capacity::open_stack;
 pub use storage_capacity::receipt_capacity_ml;
-pub(crate) use storage_capacity::replayed_target_cap;
 use storage_capacity::room_by_cap_and_volume;
 use storage_capacity::split_with_caps;
 use storage_capacity::standing_places;

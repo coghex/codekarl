@@ -113,16 +113,6 @@ pub mod food_energy {
     }
 }
 
-/// The condition of animals.
-pub mod herd_condition {
-    /// A day as one number that grows with time.
-    #[inline]
-    #[must_use]
-    pub fn day_number(date: ck_sim::Date) -> u32 {
-        crate::herd_condition::day_number(date)
-    }
-}
-
 /// The ageing of homes.
 pub mod place_ageing {
     /// The jobs of a pop's women and men with those who hold them, or `None` for an inconsistent place.

@@ -1,21 +1,10 @@
 //! The wear of level boats through the days, the 1st of the month, saves and losses. The level by currach has nine places, 7,000
 //! thousandths of an hour under way and a cycle of 27,000: its hide is due after 29,160/7 staffed days.
 
-use std::collections::BTreeMap;
-
 use super::*;
-use crate::ore_claims::OreReach;
-use crate::ore_claims::across_water::tests::{SHORE, boat, island};
-use crate::ore_claims::across_water::{ByGround, CutReach};
-use crate::ore_claims::free_ground::CutGround::Forest;
+pub(crate) use crate::fixtures::boat_camp::Camp;
+use crate::ore_claims::across_water::tests::boat;
 use crate::tests::good_at;
-
-/// A place with a camp of levels that all cut across the water by one class of boat, unless a last one stands on own ground.
-pub(crate) struct Camp {
-    pub(crate) rules: Rules,
-    pub(crate) state: EconomyState,
-    lands: BTreeMap<String, LandCounts>,
-}
 
 fn days(whole: u128) -> ExactRatio {
     ExactRatio::from(whole)
@@ -35,98 +24,6 @@ fn at(year: u16, month: u8, day: u8) -> Date {
 }
 
 impl Camp {
-    pub(crate) fn new(class: &str, across: u32, own: bool) -> Self {
-        let mut rules = crate::fixtures::shipped();
-        crate::tests::flatten_pasture(&mut rules);
-        let mut shore = SHORE.to_vec();
-        shore.extend([14, 15, 16, 17].map(|index| (Forest, index, 1_118, 6_000)));
-        let place = island(&rules, ByGround::default(), &[(class, None, &shore)]);
-        let mut state = crate::tests::shipped_production_fixture(&rules);
-        // The camp stands in for the fixture's farm, and only its peasants work there.
-        let levels = across + u32::from(own);
-        let mut camp = crate::swap_tests::building_state(&rules, "lumber_camp", levels, 3);
-        camp.owner_type = Some("peasant".into());
-        camp.employment = vec![crate::Employment::default(); 3];
-        camp.units = 5 * levels;
-        camp.method_levels = vec![levels];
-        camp.level_records = Self::records(&rules, &place, across, own).into();
-        let definition = Self::definition(&rules);
-        for job in &definition.methods[0].jobs {
-            camp.wage_offers.insert(job.id.clone(), 1);
-        }
-        (camp.method_suitability, camp.herd_grazing_sums) =
-            crate::derive_level_sums(&rules, definition, &camp.level_records).unwrap();
-        state.places[0].buildings = vec![camp];
-        for pop in &mut state.places[0].pops {
-            pop.employment = vec![crate::Employment::default()];
-        }
-        let land = LandCounts {
-            land_cells: BTreeMap::from([("forest".into(), 4)]),
-            ore_reach: Some(place),
-            ..LandCounts::default()
-        };
-        let lands = BTreeMap::from([(state.places[0].id.clone(), land)]);
-        let mut camp = Self {
-            rules,
-            state,
-            lands,
-        };
-        set_ways(&camp.rules, &camp.lands, &mut camp.state).unwrap();
-        camp.staff();
-        crate::rehydrate_market_prices(&camp.rules, &mut camp.state).unwrap();
-        camp
-    }
-
-    pub(crate) fn land(&self) -> &LandCounts {
-        &self.lands[&self.state.places[0].id]
-    }
-
-    fn definition(rules: &Rules) -> &crate::BuildingType {
-        rules
-            .buildings
-            .iter()
-            .find(|kind| kind.id == "lumber_camp")
-            .unwrap()
-    }
-
-    fn records(rules: &Rules, place: &OreReach, across: u32, own: bool) -> Vec<LevelRecord> {
-        let method = &Self::definition(rules).methods[0];
-        let mut reach = CutReach::of(rules, place, method).unwrap();
-        let mut records = Vec::new();
-        for number in 0..across {
-            let cut = reach.level(|_| false).unwrap();
-            let held = cut.claim.clone().unwrap().cells;
-            reach.without(|cell| held.contains(&cell));
-            let mut record = crate::tests::level(number, 0, Some("forest"), 13);
-            record.ore_claim = cut.claim;
-            record.ore_factor_pm = cut.carriage.factor_pm;
-            record.weight_pm = cut.carriage.weight_pm;
-            record.boat = cut.boat;
-            records.push(record);
-        }
-        if own {
-            records.push(crate::tests::level(across, 0, Some("forest"), 13));
-        }
-        records
-    }
-
-    /// Fills every place of the working levels with the peasants.
-    fn staff(&mut self) {
-        let place = &mut self.state.places[0];
-        let camp = &mut place.buildings[0];
-        let pools = crate::building_job_pools(Self::definition(&self.rules), camp).unwrap();
-        let people: u64 = pools.iter().map(|pool| pool.places).sum();
-        let mut job = crate::Employment::default();
-        for pool in pools.iter().filter(|pool| pool.places > 0) {
-            job.jobs.insert(pool.job.id.clone(), pool.places);
-        }
-        job.workers = people;
-        camp.employment[0] = job.clone();
-        place.pops[0].employment[0] = job;
-        place.pops[0].workers = place.pops[0].workers.max(people);
-        crate::tests::prepare_test_people(place);
-    }
-
     /// One day's staffed days for the camp, as the tools' schedule gives them out.
     fn work(&mut self, people: u64) {
         let camp = &mut self.state.places[0].buildings[0];

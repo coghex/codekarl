@@ -93,6 +93,7 @@ name = "ck-economy-opening"
 version = "0.1.0"
 dependencies = [
  "ck-economy",
+ "ck-economy-opening-replay",
  "ck-economy-switching",
  "ck-economy-test-support",
  "ck-economy-trade",
@@ -101,6 +102,16 @@ dependencies = [
  "rayon",
  "serde",
  "toml",
+]
+
+[[package]]
+name = "ck-economy-opening-replay"
+version = "0.1.0"
+dependencies = [
+ "ck-economy",
+ "ck-economy-test-support",
+ "ck-sim",
+ "rayon",
 ]
 
 [[package]]
@@ -140,6 +151,7 @@ version = "0.1.0"
 dependencies = [
  "ck-economy",
  "ck-economy-opening",
+ "ck-economy-opening-replay",
  "ck-economy-switching",
  "ck-economy-test-support",
  "ck-economy-trade",
